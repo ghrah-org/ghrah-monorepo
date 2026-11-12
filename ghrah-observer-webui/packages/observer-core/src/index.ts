@@ -116,3 +116,20 @@ export { useTasksStore } from "./stores/tasks.js";
 export { getVisibleNodes } from "./visible-nodes.js";
 
 export { AgentEntity } from "./agent-entity.js";
+export {
+  agentControlClient,
+  setAgentControlClientFactory,
+  type AgentControlClientFactory,
+} from "./agent-client.js";
+export {
+  createAgentControlClient,
+  type AgentControlClient,
+  type AgentControlClientOptions,
+} from "./agent-control.js";
+export { classifyHttpFailure, type FailureKind } from "./failure-kind.js";
+export {
+  agentAdminKey,
+  type AgentDetailRecord,
+  type AgentListRecord,
+  useAgentAdminStore,
+} from "./stores/agent-admin.js";
