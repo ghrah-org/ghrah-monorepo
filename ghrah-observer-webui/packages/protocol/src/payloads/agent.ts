@@ -134,12 +134,16 @@ export const HITLResponsePayloadSchema = z
     approved: z.boolean(),
     reason: z.string().nullable().optional(),
     result: z.unknown().nullable().optional(),
+    decision_kind: z.enum(["timeout", "start_clock"]).nullable().optional(),
+    client_deadline_ms: z.number().int().min(0).max(253402300799999).nullable().optional(),
   })
   .refine((p) => Boolean(p.promise_id) || (p.agent_name && p.ability_name && p.tool_call_id), {
     message:
       "hitl_response requires either promise_id or the complete triplet " +
       "(agent_name + ability_name + tool_call_id); got neither",
-  });
+  })
+  .refine((p) => !p.decision_kind || (!p.approved && Boolean(p.promise_id)))
+  .refine((p) => (p.decision_kind === "start_clock") === (p.client_deadline_ms != null));
 
 export const HITLResolvedPayloadSchema = z.object({
   project_id: z.string().optional().default(""),
@@ -367,6 +371,9 @@ export const HITLRequestPayloadSchema = z.object({
   turn_id: z.string().nullable().optional(),
   delivery_id: z.string().nullable().optional(),
   deadline_at: z.string().nullable().optional(),
+  session_id: z.string().nullable().optional(),
+  batch_id: z.string().nullable().optional(),
+  wait_timeout: z.number().nonnegative().nullable().optional(),
 });
 export type HITLRequestPayload = z.infer<typeof HITLRequestPayloadSchema>;
 

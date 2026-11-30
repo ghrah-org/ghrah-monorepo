@@ -149,11 +149,8 @@ class CoreUnitConfig:
             make）。与内置 DEFAULT_SAFE_COMMANDS 并集合并，只增不减。
         safe_extra_sub_commands: 部署方追加的子命令 safe 白名单
             （{"pnpm": ("test", "lint")} 形状），与内置表并集合并。
-        hitl_consecutive_timeout_limit: HITL 连续超时熔断阈值——连续 N 次
-            审批超时后，后续 HITL 等待降级为 hitl_degraded_timeout 并在
-            错误中声明审批通道疑似离线（引导 agent 收敛/end_task）；任何
-            approve/reject 即复位。0 = 禁用（默认，零隐式）。
-        hitl_degraded_timeout: 熔断降级后的 HITL 等待秒数。
+        hitl_consecutive_timeout_limit: 保留给旧部署的配置字段，已停用。
+        hitl_degraded_timeout: 保留给旧部署的配置字段，已停用。
         environment_injection: 环境信息注入开关——True 时 spawn 流程组装
             环境快照（部署形态/授权根/HITL 参数）注入 AgentConfig，经
             AgentBuilder 渲染 [Environment] prompt 段。默认 False（零隐式）。
@@ -411,6 +408,9 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
                 "turn_id": event.turn_id,
                 "delivery_id": event.delivery_id,
                 "deadline_at": event.deadline_at,
+                "session_id": event.session_id,
+                "batch_id": event.batch_id,
+                "wait_timeout": event.wait_timeout,
                 "shell_remember": event.shell_remember.model_dump()
                 if event.shell_remember is not None
                 else None,
@@ -988,8 +988,8 @@ class CoreUnit:
             "default_working_dir": self._config.workspace_root,
             "allowed_roots": roots,
             "hitl_timeout": self._config.hitl_timeout,
-            "hitl_consecutive_timeout_limit": self._config.hitl_consecutive_timeout_limit,
-            "hitl_degraded_timeout": self._config.hitl_degraded_timeout,
+            "hitl_consecutive_timeout_limit": 0,
+            "hitl_degraded_timeout": 0,
         }
 
     @staticmethod
@@ -1525,9 +1525,6 @@ class CoreUnit:
             executor = getattr(info.actor_handle, "_ability_executor", None)
             if executor is not None and hasattr(executor, "_hitl_timeout"):
                 executor._hitl_timeout = self._config.hitl_timeout
-            if executor is not None and hasattr(executor, "_hitl_timeout_limit"):
-                executor._hitl_timeout_limit = self._config.hitl_consecutive_timeout_limit
-                executor._hitl_degraded_timeout = self._config.hitl_degraded_timeout
             if executor is not None and hasattr(executor, "update_hitl_promise_registry"):
                 executor.update_hitl_promise_registry(self._hitl_promises)
         except Exception:
@@ -1963,16 +1960,39 @@ class CoreUnit:
         turn_id = None
         durably_resolved = False
         cm = getattr(agent_handle, "_context_manager", None)
-        if (
+        executor = getattr(agent_handle, "_ability_executor", None)
+        durable = (
             isinstance(cm, ContextManager)
             and cm.persistence is not None
             and cm.persistence.turn_store is not None
-        ):
+        )
+        if hp.decision_kind:
             if active_promise is None:
                 return self._err("No pending HITL request matches the response")
-            stored = await cm.resolve_hitl_request(
-                active_promise, approved=hp.approved, resolved_by=None, resolution=result
-            )
+            if durable:
+                deadline = await cm.hitl_client_deadline(active_promise, hp.client_deadline_ms)
+            else:
+                read_deadline = getattr(executor, "hitl_client_deadline", None)
+                deadline = (
+                    read_deadline(active_promise, hp.client_deadline_ms) if read_deadline else None
+                )
+            if deadline is None:
+                if durable:
+                    stored = await cm.read_hitl_request(active_promise)
+                    if stored.persisted and stored.status != "pending":
+                        return self._ok({"resolved": False, "status": "already_resolved"})
+                return self._err("No client deadline for HITL request")
+            if hp.decision_kind == "start_clock":
+                return self._ok({"client_deadline_ms": deadline})
+        if durable:
+            if active_promise is None:
+                return self._err("No pending HITL request matches the response")
+            if hp.decision_kind == "timeout":
+                stored = await cm.expire_hitl_request(active_promise)
+            else:
+                stored = await cm.resolve_hitl_request(
+                    active_promise, approved=hp.approved, resolved_by=None, resolution=result
+                )
             if stored.error is not None:
                 return self._err("Could not confirm persistent HITL decision")
             if not stored.persisted:
@@ -1984,13 +2004,13 @@ class CoreUnit:
         if active_promise:
             self._hitl_promises.remove(active_promise)
 
-        executor = getattr(agent_handle, "_ability_executor", None)
         if executor is not None and hasattr(executor, "receive_hitl_response"):
             resolved = executor.receive_hitl_response(
                 ability_name=ability_name,
                 tool_call_id=tool_call_id,
                 approved=hp.approved,
                 result=result,
+                **({"timed_out": True} if hp.decision_kind == "timeout" and not durable else {}),
             )
         else:
             await agent_handle.receive_hitl_response(
@@ -2010,7 +2030,7 @@ class CoreUnit:
                     "promise_id": active_promise,
                     "ability_name": ability_name,
                     "tool_call_id": tool_call_id,
-                    "status": "approved" if hp.approved else "rejected",
+                    "status": hp.decision_kind or ("approved" if hp.approved else "rejected"),
                     "turn_id": turn_id,
                 },
             )

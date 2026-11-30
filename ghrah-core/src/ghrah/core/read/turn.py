@@ -165,6 +165,10 @@ def _hitl_view(row: aiosqlite.Row) -> HitlRequestView:
     data = {key: row[key] for key in HitlRequestView.model_fields if key in keys}
     for field in ("tool_call", "options", "resolution"):
         data[field] = json.loads(data[field])
+    if isinstance(data["options"], dict):
+        data["batch_id"] = data["options"].pop("_hitl_batch_id", None)
+        data["wait_timeout"] = data["options"].pop("_hitl_wait_timeout", None)
+        data["options"].pop("_hitl_deadline_ms", None)
     data["shell_remember"] = _shell_remember_of(data["options"])
     return HitlRequestView.model_validate(data)
 

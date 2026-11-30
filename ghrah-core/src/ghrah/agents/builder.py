@@ -157,10 +157,6 @@ def _render_environment_section(environment_info: dict[str, Any]) -> str:
         lines.append("hitl_timeout: unlimited")
     elif hitl_timeout is not None:
         lines.append(f"hitl_timeout: {hitl_timeout}s")
-    limit = environment_info.get("hitl_consecutive_timeout_limit")
-    if limit and (hitl_timeout is None or hitl_timeout >= 0):
-        lines.append(f"hitl_consecutive_timeout_limit: {limit}")
-        lines.append(f"hitl_degraded_timeout: {environment_info.get('hitl_degraded_timeout')}s")
     return "\n".join(lines)
 
 

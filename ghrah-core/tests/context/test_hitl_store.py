@@ -13,7 +13,7 @@ import pytest
 from ghrah.ability.execution.execution_services import CONTEXT_MANAGER, ExecutionServices
 from ghrah.ability.execution.executor import LocalAbilityExecutor
 from ghrah.ability.execution.hooks import HookResult
-from ghrah.ability.execution.invocation import MemberReference, OperationCall
+from ghrah.ability.execution.invocation import HitlBatch, MemberReference, OperationCall
 from ghrah.ability.permissions.hitl import HITLApprovalHook
 from ghrah.communication import MessageManager
 from ghrah.context import ContextManager
@@ -24,10 +24,12 @@ from ghrah.core.wiring import build_core_port
 from ghrah.types.results import ActionOutcome, ActionResult
 
 
-def approval(executor, cm, call_id):
+def approval(executor, cm, call_id, *, batch=None):
     return executor.handle_hitl_hook_result(
         HookResult(should_continue=False, requires_hitl=True, message="approval required"),
-        OperationCall(member=MemberReference(member="tool"), tool_call_id=call_id),
+        OperationCall(
+            member=MemberReference(member="tool"), tool_call_id=call_id, hitl_batch=batch
+        ),
         ExecutionServices({CONTEXT_MANAGER: cm}),
     )
 
@@ -58,7 +60,9 @@ async def test_pending_visible_before_events_and_resolution_is_idempotent(
                     view = await port.hitl.get(agent_id="agent", promise_id=event.promise_id)
                     assert view.status == "pending"
                     assert view.deadline_at == event.deadline_at
-                    assert (view.deadline_at is None) == (hitl_timeout < 0)
+                    assert view.deadline_at is None
+                    assert view.wait_timeout == (hitl_timeout if hitl_timeout >= 0 else None)
+                    assert view.session_id == event.session_id == cm.active_session_id
                     assert event.turn_id == view.turn_id == turn_id
                     assert (await port.turns.get(agent_id="agent", turn_id=turn_id)).status == (
                         "waiting_hitl"
@@ -115,30 +119,67 @@ async def test_pending_visible_before_events_and_resolution_is_idempotent(
                 await port.aclose()
 
 
-async def test_executor_timeout_expires_before_resolved_event(tmp_path):
-    path = tmp_path / "core.sqlite"
-    async with SqliteBackend(path) as backend:
+async def test_client_timeout_persists_and_late_requests_use_original_batch_deadline(
+    tmp_path, monkeypatch
+):
+    async with SqliteBackend(tmp_path / "core.sqlite") as backend:
         cm = ContextManager("agent", persistence=backend)
         await cm.persist()
         turn_id = await cm.open_turn()
-        resolved = []
+        requests = asyncio.Queue()
+        events = []
+        unit = CoreUnit(CoreUnitConfig())
+        monkeypatch.setattr(unit, "_emit_event", lambda _, payload: events.append(payload))
 
         async def publish(event):
-            if isinstance(event, HITLResolvedEvent):
-                assert event.status == "timeout"
-                assert event.turn_id == turn_id
-                assert (await backend.load_turn("agent", turn_id))["status"] == "open"
-                row = await backend.load_hitl_request("agent", event.promise_id)
-                assert row["status"] == "expired"
-                assert row["resolved_at"]
-                resolved.append(event.promise_id)
+            if isinstance(event, HITLRequestEvent):
+                requests.put_nowait(event)
 
         executor = LocalAbilityExecutor(
-            "display", event_publisher=SimpleNamespace(publish=publish), hitl_timeout=0.01
+            "display",
+            event_publisher=SimpleNamespace(publish=publish),
+            hitl_promise_registry=unit._hitl_promises,
+            hitl_timeout=0,
         )
-        outcome = await approval(executor, cm, "call")
-        assert outcome.outcome == "timeout"
-        assert resolved == [outcome.promise_id]
+        unit._supervisor = SimpleNamespace(
+            get_agent_handle=AsyncMock(
+                return_value=SimpleNamespace(_context_manager=cm, _ability_executor=executor)
+            )
+        )
+
+        async def feedback(promise, **decision):
+            return await unit._handle_hitl_response(
+                {"promise_id": promise, "approved": False, **decision}, None
+            )
+
+        batch = HitlBatch("batch")
+        async with asyncio.TaskGroup() as group:
+            first = group.create_task(approval(executor, cm, "first", batch=batch))
+            request = await asyncio.wait_for(requests.get(), 1)
+            assert request.batch_id == batch.id and request.wait_timeout == 0
+            assert request.deadline_at is None
+            assert not first.done()
+            assert not (await feedback(request.promise_id, decision_kind="timeout"))["success"]
+            one = await feedback(
+                request.promise_id, decision_kind="start_clock", client_deadline_ms=100
+            )
+            assert one["data"] == {"client_deadline_ms": 100}
+            assert (await feedback(request.promise_id, decision_kind="timeout"))["data"]["resolved"]
+            assert (await asyncio.wait_for(first, 1)).outcome == "timeout"
+
+            second = group.create_task(approval(executor, cm, "late", batch=batch))
+            late = await asyncio.wait_for(requests.get(), 1)
+            two = await feedback(
+                late.promise_id, decision_kind="start_clock", client_deadline_ms=200
+            )
+            assert two["data"] == {"client_deadline_ms": 100}
+            assert (await feedback(late.promise_id, decision_kind="timeout"))["data"]["resolved"]
+            assert (await asyncio.wait_for(second, 1)).outcome == "timeout"
+        assert [event["status"] for event in events] == ["timeout", "timeout"]
+        assert (await backend.load_turn("agent", turn_id))["status"] == "open"
+        for event in events:
+            row = await backend.load_hitl_request("agent", event["promise_id"])
+            assert row["status"] == "expired" and row["resolved_at"]
 
 
 async def test_turn_close_cancels_pending_and_startup_orphans_other_requests(tmp_path):
@@ -185,7 +226,7 @@ async def test_turn_close_cancels_pending_and_startup_orphans_other_requests(tmp
             assert ack["data"] == {"resolved": False, "status": "already_resolved"}
 
 
-async def test_approval_committed_before_local_timeout_takes_precedence(tmp_path):
+async def test_waiter_uses_committed_approval_even_if_wakeup_says_timeout(tmp_path):
     async with SqliteBackend(tmp_path / "core.sqlite") as backend:
         cm = ContextManager("agent", persistence=backend)
         await cm.persist()
@@ -197,8 +238,9 @@ async def test_approval_committed_before_local_timeout_takes_precedence(tmp_path
                     event.promise_id, approved=True, resolved_by="operator", resolution={"ok": True}
                 )
                 assert decided.changed
+                executor.receive_hitl_response("tool", "call", False, timed_out=True)
 
-        # 模拟已经提交审批，但回包尚未唤醒内存 Future。
+        # 执行器以已提交的终态为准。
         executor = LocalAbilityExecutor(
             "display", event_publisher=SimpleNamespace(publish=publish), hitl_timeout=0.01
         )
@@ -310,7 +352,7 @@ async def test_memory_wake_cannot_approve_a_persistent_request(tmp_path):
         assert (await backend.load_hitl_request("agent", result.promise_id))["status"] == "pending"
 
 
-async def test_unconfirmed_expiry_does_not_count_as_timeout(tmp_path):
+async def test_failed_client_timeout_does_not_wake_waiter(tmp_path):
     async with SqliteBackend(tmp_path / "core.sqlite") as backend:
         cm = ContextManager("agent", persistence=backend)
         await cm.persist()
@@ -320,14 +362,39 @@ async def test_unconfirmed_expiry_does_not_count_as_timeout(tmp_path):
                 "CREATE TRIGGER fail_hitl_expiry BEFORE UPDATE OF status ON hitl_requests "
                 "WHEN NEW.status='expired' BEGIN SELECT RAISE(ABORT, 'injected'); END"
             )
-        publish = AsyncMock()
+        published = asyncio.Queue()
+
+        async def publish(event):
+            if isinstance(event, HITLRequestEvent):
+                published.put_nowait(event)
+
+        unit = CoreUnit(CoreUnitConfig())
         executor = LocalAbilityExecutor(
-            "display", event_publisher=SimpleNamespace(publish=publish), hitl_timeout=0
+            "display",
+            event_publisher=SimpleNamespace(publish=publish),
+            hitl_timeout=0,
+            hitl_promise_registry=unit._hitl_promises,
         )
-        result = await approval(executor, cm, "call")
-        assert result.outcome == "storage_error"
-        assert executor._consecutive_hitl_timeouts == 0
-        assert (await backend.load_hitl_request("agent", result.promise_id))["status"] == "pending"
-        assert not any(
-            isinstance(args.args[0], HITLResolvedEvent) for args in publish.await_args_list
+        unit._supervisor = SimpleNamespace(
+            get_agent_handle=AsyncMock(
+                return_value=SimpleNamespace(_context_manager=cm, _ability_executor=executor)
+            )
         )
+        async with asyncio.TaskGroup() as group:
+            waiting = group.create_task(approval(executor, cm, "call"))
+            event = await asyncio.wait_for(published.get(), 1)
+            payload = {"promise_id": event.promise_id, "approved": False}
+            assert (
+                await unit._handle_hitl_response(
+                    {**payload, "decision_kind": "start_clock", "client_deadline_ms": 100}, None
+                )
+            )["success"]
+            payload["decision_kind"] = "timeout"
+            assert not (await unit._handle_hitl_response(payload, None))["success"]
+            assert not waiting.done()
+            row = await backend.load_hitl_request("agent", event.promise_id)
+            assert row["status"] == "pending"
+            async with backend.transaction() as db:
+                await db.execute("DROP TRIGGER fail_hitl_expiry")
+            assert (await unit._handle_hitl_response(payload, None))["success"]
+            assert (await asyncio.wait_for(waiting, 1)).outcome == "timeout"

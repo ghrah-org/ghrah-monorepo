@@ -203,3 +203,7 @@ class TurnStore(Protocol):
     async def read_hitl_request(
         self, agent_name: str | None, promise_id: str
     ) -> HitlWriteResult: ...
+
+    async def hitl_client_deadline(
+        self, agent_name: str, promise_id: str, proposed: int | None
+    ) -> int | None: ...

@@ -445,3 +445,10 @@ class SqliteTurnStore:
                 resolution=json.loads(row["resolution"]),
             )
         return HitlWriteResult()
+
+    async def hitl_client_deadline(
+        self, agent_name: str, promise_id: str, proposed: int | None
+    ) -> int | None:
+        """登记和读取共用同一事务，保证同批只提交一个截止值。"""
+        async with self.transaction() as db:
+            return await hitl.client_deadline(db, agent_name, promise_id, proposed)

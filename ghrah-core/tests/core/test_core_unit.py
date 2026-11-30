@@ -379,35 +379,6 @@ class TestHITL:
         assert resp["success"] is True
         assert resp["data"]["resolved"] is False
 
-    async def test_hitl_timeout_blocks_execution(self, unit: CoreUnit, ctx: FakeCtx) -> None:
-        """HITL 超时路径：future 超时 → ability 不执行 → ability_result(success=False)。"""
-        assert unit.supervisor is not None
-        await _spawn(unit, "agent-1")
-
-        # 缩短 HITL 等待超时（CoreUnitConfig.hitl_timeout 的 best-effort 应用
-        # 仅覆盖 unit 命令面 spawn 路径，直挂 spawn 时直接调 executor 字段）
-        handle = await unit.supervisor.get_agent_handle("agent-1")
-        handle._ability_executor._hitl_timeout = 0.05
-
-        result = await unit.handle_command(
-            "execute_ability",
-            {
-                "request_id": "req-timeout",
-                "agent_name": "agent-1",
-                "ability_name": "spawn_agent",
-                "tool_args": _child_args("call-t"),
-            },
-            None,
-        )
-        assert unit.supervisor._registry.exists("call-t") is False
-        assert result["success"] is True
-        assert result["data"]["success"] is False
-        name, payload = next(
-            e for e in ctx.events if e[0] == f"core:{EventType.ABILITY_RESULT.value}"
-        )
-        assert payload["request_id"] == "req-timeout"
-        assert payload["success"] is False
-
     async def test_stop_cancels_pending_hitl(self, unit: CoreUnit, ctx: FakeCtx) -> None:
         """stop() 清理路径：cancel_all 取消 pending future，在途 execute_ability 终结。"""
         assert unit.supervisor is not None
@@ -543,16 +514,42 @@ class TestHITL:
         handle = await unit.supervisor.get_agent_handle("agent-1")
         handle._ability_executor._hitl_timeout = 0.05
 
-        result = await unit.handle_command(
-            "execute_ability",
-            {
-                "request_id": "req-tmo",
-                "agent_name": "agent-1",
-                "ability_name": "spawn_agent",
-                "tool_args": _child_args("call-tmo"),
-            },
-            None,
+        task = asyncio.create_task(
+            unit.handle_command(
+                "execute_ability",
+                {
+                    "request_id": "req-tmo",
+                    "agent_name": "agent-1",
+                    "ability_name": "spawn_agent",
+                    "tool_args": _child_args("call-tmo"),
+                },
+                None,
+            )
         )
+        try:
+            for _ in range(100):
+                if handle._ability_executor.hitl_store.list_pending():
+                    break
+                await asyncio.sleep(0.01)
+            payload = next(
+                e[1] for e in ctx.events if e[0] == f"core:{EventType.HITL_REQUEST.value}"
+            )
+            assert payload["wait_timeout"] == 0.05 and payload["deadline_at"] is None
+            response = {"promise_id": payload["promise_id"], "approved": False}
+            registered = await unit.handle_command(
+                "hitl_response",
+                {**response, "decision_kind": "start_clock", "client_deadline_ms": 100},
+                None,
+            )
+            assert registered["data"]["client_deadline_ms"] == 100
+            feedback = await unit.handle_command(
+                "hitl_response", {**response, "decision_kind": "timeout"}, None
+            )
+            assert feedback["data"]["resolved"]
+            result = await asyncio.wait_for(task, timeout=2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         assert result["success"] is True
         assert result["data"]["success"] is False
         assert result["data"]["result"]["hitl_timeout"] is True
@@ -565,7 +562,7 @@ class TestHITL:
             for e in ctx.events
             if e[0] == f"core:{EventType.HITL_RESOLVED.value}" and e[1]["status"] == "timeout"
         ]
-        assert resolved
+        assert len(resolved) == 1
         assert unit.supervisor._registry.exists("call-tmo") is False
 
     async def test_hitl_reject_reason_passed_to_result(self, unit: CoreUnit, ctx: FakeCtx) -> None:

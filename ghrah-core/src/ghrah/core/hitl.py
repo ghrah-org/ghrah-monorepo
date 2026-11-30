@@ -40,6 +40,7 @@ class HITLResult:
 
     approved: bool
     result: Any = None
+    timed_out: bool = False
 
 
 class HITLFutureStore:

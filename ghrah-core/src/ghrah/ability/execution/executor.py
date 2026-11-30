@@ -20,7 +20,6 @@ import math
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -30,7 +29,7 @@ from ghrah.ability.execution.execution_services import CONTEXT_MANAGER, Executio
 from ghrah.ability.execution.hook_runner import HookRunner
 from ghrah.ability.execution.hook_store import HookStore
 from ghrah.ability.execution.hooks import HookPoint, HookResult
-from ghrah.ability.execution.invocation import MemberReference, OperationCall
+from ghrah.ability.execution.invocation import HitlBatch, MemberReference, OperationCall
 from ghrah.ability.paths import ABILITY_PATH_SPECS
 from ghrah.ability.permissions.authority.model import (
     PermissionDecision,
@@ -70,16 +69,12 @@ class HITLWaitResult:
     agent 侧错误自足的最小信息面：outcome 之外附 promise_id / tool_call_id
     （并行工具调用各自超时时可归因到具体调用），rejected 时携带审批人
     拒绝理由（HITLResult.result 中 unit 组装的 {"reason": ...}）。
-    timeout 且熔断降级生效时 degraded=True（等待已缩短，错误信息引导
-    agent 收敛）。
     """
 
     outcome: HitlOutcome
     promise_id: str = ""
     tool_call_id: str = ""
     reason: Any = None
-    degraded: bool = False
-    degraded_timeout: float = 0.0
 
 
 class AbilityExecutor(ABC):
@@ -232,8 +227,6 @@ class LocalAbilityExecutor(AbilityExecutor):
         workspace_root: str | None = None,
         hitl_promise_registry: HITLPromiseRegistry | None = None,
         supervisor: Any = None,
-        hitl_consecutive_timeout_limit: int = 0,
-        hitl_degraded_timeout: float = 30.0,
     ) -> None:
         """初始化本地执行器。
 
@@ -248,9 +241,6 @@ class LocalAbilityExecutor(AbilityExecutor):
                 按 promise_id 翻译回三元组；None 时 standalone 模式跳过注册）
             supervisor: Supervisor 引用（tool-call 路径注入集群上下文用；
                 None 时集群类 ability 在 LLM 工具调用下按 standalone 报错指路）
-            hitl_consecutive_timeout_limit: 连续超时熔断阈值（连续 N 次超时后
-                后续等待降级为 hitl_degraded_timeout；0 = 禁用）
-            hitl_degraded_timeout: 熔断降级后的 HITL 等待秒数
         """
         self._agent_name = agent_name
         self._deferred_invocations: dict[str, list[tuple[OperationCall, ExecutionServices]]] = {}
@@ -266,15 +256,10 @@ class LocalAbilityExecutor(AbilityExecutor):
             self._event_publisher = NullEventPublisher()
         self._hitl_store = HITLFutureStore()
         self._hitl_timeout = hitl_timeout
+        self._local_hitl_clocks: dict[str, HitlBatch] = {}
         self._workspace_root = Path(workspace_root).resolve() if workspace_root else None
         self._hitl_promise_registry = hitl_promise_registry
         self._supervisor = supervisor
-        # 连续超时熔断（per-agent，零隐式默认禁用）：审批人不在场时避免
-        # 每次 300s 空等；任何 approve/reject 即复位（不硬快速失败，
-        # 避免"离线误判 + 无法解除"的解除信号死锁）
-        self._hitl_timeout_limit = hitl_consecutive_timeout_limit
-        self._hitl_degraded_timeout = hitl_degraded_timeout
-        self._consecutive_hitl_timeouts = 0
 
     @property
     def hitl_store(self) -> HITLFutureStore:
@@ -530,6 +515,7 @@ class LocalAbilityExecutor(AbilityExecutor):
             task_ability_names.append(ability_name)
 
         if tool_call_tasks:
+            hitl_batch = HitlBatch(uuid.uuid4().hex)
             logger.debug(
                 "AbilityExecutor: executing %d tool_call(s) in parallel: %s",
                 len(tool_call_tasks),
@@ -546,6 +532,7 @@ class LocalAbilityExecutor(AbilityExecutor):
                         last_action_result,
                         invocation_factory,
                         tool_call_id=_tc_id,
+                        hitl_batch=hitl_batch,
                     )
                     for ability, args, _tc_id in tool_call_tasks
                 ],
@@ -595,6 +582,7 @@ class LocalAbilityExecutor(AbilityExecutor):
         invocation_factory: Any,
         *,
         tool_call_id: str = "",
+        hitl_batch: HitlBatch | None = None,
     ) -> dict:
         """执行单个 ability（用于并行执行），调用对象由装配者构造。
 
@@ -621,6 +609,7 @@ class LocalAbilityExecutor(AbilityExecutor):
             accumulated_data,
             tool_call_id=tool_call_id,
         )
+        call = replace(call, hitl_batch=hitl_batch)
         action_result = await self.execute_ability(ability, call, services)
 
         return {"ability_name": ability.name, "action_result": action_result}
@@ -761,26 +750,11 @@ class LocalAbilityExecutor(AbilityExecutor):
                 },
             )
         if hitl_wait.outcome == "timeout":
-            if hitl_wait.degraded:
-                error_msg = (
-                    f"HITL approval timed out after "
-                    f"{hitl_wait.degraded_timeout}s (degraded wait; approval "
-                    f"channel likely offline after {self._hitl_timeout_limit}+ "
-                    f"consecutive timeouts); {attribution}; consider wrapping "
-                    f"up and calling end_task instead of requesting more "
-                    f"approvals"
-                )
-            else:
-                error_msg = (
-                    f"HITL approval timed out after {self._hitl_timeout}s "
-                    f"with no response delivered; {attribution}"
-                )
             return ActionResult(
                 outcome=ActionOutcome.FAILURE,
                 data={
-                    "error": error_msg,
+                    "error": f"HITL approval timed out in the Observer; {attribution}",
                     "hitl_timeout": True,
-                    "hitl_degraded": hitl_wait.degraded,
                     "promise_id": hitl_wait.promise_id,
                     "tool_call_id": hitl_wait.tool_call_id,
                 },
@@ -825,22 +799,11 @@ class LocalAbilityExecutor(AbilityExecutor):
         reason: str,
         shell_remember: Any = None,
     ) -> HITLWaitResult:
-        """登记审批请求后发布事件，等待人工审批或超时。"""
+        """登记审批并等待裁定反馈或轮次中止。"""
         tool_call_id = call.tool_call_id or uuid.uuid4().hex
         promise_id = uuid.uuid4().hex
-        finite_wait = math.isfinite(self._hitl_timeout) and self._hitl_timeout >= 0
-        degraded = (
-            finite_wait
-            and self._hitl_timeout_limit > 0
-            and self._consecutive_hitl_timeouts >= self._hitl_timeout_limit
-        )
-        configured_timeout = self._hitl_degraded_timeout if degraded else self._hitl_timeout
-        wait_timeout = configured_timeout if 0 <= configured_timeout < math.inf else None
-        deadline_at = (
-            (datetime.now(UTC) + timedelta(seconds=wait_timeout)).isoformat()
-            if wait_timeout is not None
-            else None
-        )
+        batch = call.hitl_batch or HitlBatch(promise_id)
+        wait_timeout = self._hitl_timeout if 0 <= self._hitl_timeout < math.inf else None
         cm = services.get(CONTEXT_MANAGER)
         previous_phase = cm.execution_phase if cm is not None else "unknown"
         turn_id = None
@@ -855,14 +818,18 @@ class LocalAbilityExecutor(AbilityExecutor):
                     tool_call_id=tool_call_id,
                     tool_call=dict(call.arguments),
                     reason=reason,
-                    options=shell_remember.model_dump(mode="json")
-                    if shell_remember is not None
-                    else {},
-                    deadline_at=deadline_at,
+                    options={
+                        **(shell_remember.model_dump(mode="json") if shell_remember else {}),
+                        "_hitl_batch_id": batch.id,
+                        "_hitl_wait_timeout": wait_timeout,
+                    },
+                    deadline_at=None,
                 )
                 if stored.error is not None:
                     return HITLWaitResult("storage_error", promise_id, tool_call_id)
                 turn_id = stored.turn_id
+            if wait_timeout is not None and not (stored and stored.persisted):
+                self._local_hitl_clocks[promise_id] = batch
             future = self._hitl_store.create_future(
                 agent_name=self._agent_name,
                 ability_name=call.member.member,
@@ -886,7 +853,9 @@ class LocalAbilityExecutor(AbilityExecutor):
                     shell_remember=shell_remember,
                     turn_id=turn_id,
                     delivery_id=stored.delivery_id if stored else None,
-                    deadline_at=deadline_at,
+                    session_id=stored.session_id if stored else None,
+                    batch_id=batch.id,
+                    wait_timeout=wait_timeout,
                 )
             )
             if stored and stored.changed and stored.turn_id and stored.session_id:
@@ -901,41 +870,24 @@ class LocalAbilityExecutor(AbilityExecutor):
                     )
                 except Exception:
                     logger.warning("Could not publish turn_waiting_hitl", exc_info=True)
-            hitl_result = None
-            timed_out = False
-            try:
-                event = cm.turn_abort_event() if cm is not None else None
-                if event is None:
-                    hitl_result = await asyncio.wait_for(future, timeout=wait_timeout)
-                else:
-                    aborted = asyncio.create_task(event.wait())
-                    try:
-                        done, _ = await asyncio.wait(
-                            (future, aborted),
-                            timeout=wait_timeout,
-                            return_when=asyncio.FIRST_COMPLETED,
-                        )
-                        if event.is_set():
-                            raise TurnRevokedError("turn aborted while waiting for HITL")
-                        if future not in done:
-                            raise TimeoutError
-                        hitl_result = future.result()
-                    finally:
-                        aborted.cancel()
-                        await asyncio.gather(aborted, return_exceptions=True)
-            except TimeoutError:
-                timed_out = True
+            event = cm.turn_abort_event() if cm is not None else None
+            if event is None:
+                hitl_result = await future
+            else:
+                aborted = asyncio.create_task(event.wait())
+                try:
+                    await asyncio.wait((future, aborted), return_when=asyncio.FIRST_COMPLETED)
+                    if event.is_set():
+                        raise TurnRevokedError("turn aborted while waiting for HITL")
+                    hitl_result = future.result()
+                finally:
+                    aborted.cancel()
+                    await asyncio.gather(aborted, return_exceptions=True)
 
             publish_resolved = True
             if cm is not None and stored is not None and stored.persisted:
-                if timed_out:
-                    terminal = await cm.expire_hitl_request(promise_id)
-                    publish_resolved = terminal.changed
-                    if terminal.error is not None:
-                        terminal = await cm.read_hitl_request(promise_id)
-                else:
-                    publish_resolved = False
-                    terminal = await cm.read_hitl_request(promise_id)
+                publish_resolved = False
+                terminal = await cm.read_hitl_request(promise_id)
                 cm.require_turn(turn_id)
                 if terminal.turn_id is not None and terminal.turn_id != turn_id:
                     raise TurnRevokedError("HITL request belongs to a different turn")
@@ -951,19 +903,11 @@ class LocalAbilityExecutor(AbilityExecutor):
                     return HITLWaitResult("storage_error", promise_id, tool_call_id)
 
             outcome: HitlOutcome
-            if hitl_result is None:
+            if hitl_result is None or hitl_result.timed_out:
                 outcome = "timeout"
-                self._consecutive_hitl_timeouts += 1
-                logger.warning(
-                    "HITL request timed out: ability=%s, tool_call_id=%s, consecutive=%s",
-                    call.member.member,
-                    tool_call_id,
-                    self._consecutive_hitl_timeouts,
-                )
             else:
                 outcome = "approved" if hitl_result.approved else "rejected"
-                self._consecutive_hitl_timeouts = 0
-            if publish_resolved:
+            if publish_resolved and not (hitl_result and hitl_result.timed_out):
                 await self._event_publisher.publish(
                     HITLResolvedEvent(
                         agent_name=self._agent_name,
@@ -979,10 +923,9 @@ class LocalAbilityExecutor(AbilityExecutor):
                 promise_id=promise_id,
                 tool_call_id=tool_call_id,
                 reason=hitl_result.result if hitl_result is not None else None,
-                degraded=degraded if outcome == "timeout" else False,
-                degraded_timeout=self._hitl_degraded_timeout if outcome == "timeout" else 0.0,
             )
         finally:
+            self._local_hitl_clocks.pop(promise_id, None)
             if cm is not None:
                 cm.execution_phase = previous_phase
             if self._hitl_promise_registry is not None:
@@ -994,12 +937,23 @@ class LocalAbilityExecutor(AbilityExecutor):
             ):
                 self._hitl_store.cancel_future(self._agent_name, call.member.member, tool_call_id)
 
+    def hitl_client_deadline(self, promise_id: str, proposed: int | None) -> int | None:
+        """记录没有持久轮次时首个客户端提交的批次截止值。"""
+        batch = self._local_hitl_clocks.get(promise_id)
+        if batch is None:
+            return None
+        if batch.client_deadline_ms is None:
+            batch.client_deadline_ms = proposed
+        return batch.client_deadline_ms
+
     def receive_hitl_response(
         self,
         ability_name: str,
         tool_call_id: str,
         approved: bool,
         result: Any = None,
+        *,
+        timed_out: bool = False,
     ) -> bool:
         """接收 HITL 审批结果（由外部调用）。
 
@@ -1014,7 +968,7 @@ class LocalAbilityExecutor(AbilityExecutor):
         Returns:
             是否成功解析 Future
         """
-        hitl_result = HITLResult(approved=approved, result=result)
+        hitl_result = HITLResult(approved=approved, result=result, timed_out=timed_out)
         resolved = self._hitl_store.resolve_future(
             agent_name=self._agent_name,
             ability_name=ability_name,

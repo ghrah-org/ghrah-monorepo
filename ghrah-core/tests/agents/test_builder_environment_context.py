@@ -74,8 +74,8 @@ class TestEnvironmentInjection:
         # 无 allowed_roots 时不渲染该行
         assert "allowed_roots:" not in text
 
-    def test_injection_degraded_timeout_only_with_limit(self) -> None:
-        """熔断 limit=0（禁用）→ 不渲染熔断两行；非零才渲染。"""
+    def test_injection_ignores_removed_degradation(self) -> None:
+        """旧部署的熔断字段不再出现在环境提示中。"""
         off = _build_agent(
             environment_context_injection=True,
             environment_info={"hitl_timeout": 300, "hitl_consecutive_timeout_limit": 0},
@@ -91,8 +91,8 @@ class TestEnvironmentInjection:
             },
         )
         text = on[0]
-        assert "hitl_consecutive_timeout_limit: 3" in text
-        assert "hitl_degraded_timeout: 30s" in text
+        assert "hitl_consecutive_timeout_limit" not in text
+        assert "hitl_degraded_timeout" not in text
 
     def test_unlimited_wait_hides_degradation(self) -> None:
         paragraphs = _build_agent(

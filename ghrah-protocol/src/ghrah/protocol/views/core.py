@@ -410,6 +410,9 @@ class HitlRequestView(BaseModel):
     status: str
     created_at: str
     deadline_at: str | None = None
+    session_id: str | None = None
+    batch_id: str | None = None
+    wait_timeout: float | None = None
     resolved_at: str | None = None
     resolved_by: str | None = None
     resolution: Any = None
