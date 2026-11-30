@@ -45,6 +45,7 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
+from ghrah.protocol.permission_control import PermissionPolicy, PermissionPolicyView
 
 from ghrah.ability.access import AbilityAccessStore, AccessError, AccessIdentity
 from ghrah.ability.package.archive import ArchiveError, detect_format, extract_package
@@ -251,6 +252,21 @@ class AbilityReadStore:
                 runtime_tools=runtime_tools,
                 grant_policy=grant_policy if grant_policy is not None else self._grant_policy,
             )
+
+    async def permission_policy(self, *, agent_id: str) -> PermissionPolicyView:
+        """读取本作用域内该 Agent 的策略与修订。"""
+        async with self._reader() as store:
+            return await store.permission_policy(self._operator(), agent_id)
+
+    async def update_permission_policy(
+        self, *, agent_id: str, policy: PermissionPolicy | None, expected_revision: int
+    ) -> PermissionPolicyView:
+        """在可信管理身份下提交一次策略保存或重置。"""
+        store = await self.store()
+        actor = self._operator()
+        if policy is None:
+            return await store.reset_permission_policy(actor, agent_id, expected_revision)
+        return await store.write_permission_policy(actor, agent_id, policy, expected_revision)
 
     async def content(
         self,

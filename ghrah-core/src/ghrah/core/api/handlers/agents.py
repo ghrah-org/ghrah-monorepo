@@ -10,12 +10,16 @@ Agent 的真实生命周期由 CoreUnit 承载，本层只做协议转换与错�
 from __future__ import annotations
 
 import uuid
+from dataclasses import asdict
 from typing import Any
 
 from ghrah.protocol.interface import Handler
 from ghrah.protocol.problem import Problem, ProblemCode
 from ghrah.protocol.views.common import AckView, AgentIdView, Page
 from ghrah.protocol.views.core import (
+    AgentConfigModelPatch,
+    AgentConfigPermissionReplace,
+    AgentConfigUpdateView,
     AgentConfigView,
     AgentRuntimeView,
     AgentSpawnSpec,
@@ -32,6 +36,7 @@ from ghrah.core.api.interfaces import (
     AgentAssemblyTargetRequest,
     AgentAssemblyUpdateRequest,
     AgentConfigRequest,
+    AgentConfigUpdateRequest,
     AgentCreateAssemblyRequest,
     AgentCreateFromTemplateRequest,
     AgentCreateRequest,
@@ -41,9 +46,11 @@ from ghrah.core.api.interfaces import (
     AgentModelUpdateRequest,
     AgentRuntimeRequest,
 )
+from ghrah.core.read.agent_config import AgentConfigReadStore
 from ghrah.core.units.registry import RuntimeRegistry
+from ghrah.types.config_types import ModelOverrides
 
-__all__ = ["make_agent_handlers"]
+__all__ = ["make_agent_config_handlers", "make_agent_handlers"]
 
 
 def _fail(capability: str, result: dict[str, Any]) -> CoreApiError:
@@ -108,6 +115,73 @@ def _spec_from_template(template: AgentTemplateSpec, agent_id: str | None) -> Ag
         window=policy.window if policy is not None else None,
         model_overrides=model.model_overrides if model is not None else None,
     )
+
+
+def make_agent_config_handlers(
+    store: AgentConfigReadStore, *, writable: bool
+) -> dict[str, Handler]:
+    """配置读写处理器，直接通过各事实存储读写。"""
+
+    def missing(capability: str, agent_id: str) -> CoreApiError:
+        return CoreApiError(
+            Problem.make(
+                ProblemCode.NOT_FOUND, capability=capability, detail=f"agent {agent_id!r} not found"
+            )
+        )
+
+    async def config(request: AgentConfigRequest) -> AgentConfigView:
+        view = await store.read(request.agent_id)
+        if view is None:
+            raise missing("agents.config", request.agent_id)
+        return view
+
+    async def update(request: AgentConfigUpdateRequest) -> AgentConfigUpdateView:
+        if not writable:
+            raise CoreApiError(
+                Problem.make(ProblemCode.PERMISSION_DENIED, capability="agents.update_config")
+            )
+        agent_id = request.agent_id
+        patch = request.change.root
+        if isinstance(patch, AgentConfigModelPatch):
+            updates = patch.model.model_dump(exclude_unset=True)
+            overrides = updates.get("model_overrides")
+            if overrides is not None:
+                try:
+                    updates["model_overrides"] = asdict(ModelOverrides(**overrides))
+                except TypeError as error:
+                    raise ValueError("invalid model_overrides") from error
+            async with store.instances(read_only=False) as instances:
+                record = (
+                    await instances.update_model(
+                        agent_id, updates, expected_revision=patch.expected_revision
+                    )
+                    if instances is not None
+                    else None
+                )
+            if record is None:
+                raise missing("agents.update_config", agent_id)
+            return AgentConfigUpdateView(
+                agent_id=agent_id,
+                kind=patch.kind,
+                revision=record.config_revision,
+                effective="next_start",
+            )
+        permission = await store.update_policy(
+            agent_id,
+            patch.policy if isinstance(patch, AgentConfigPermissionReplace) else None,
+            patch.expected_revision,
+        )
+        if permission is None:
+            raise missing("agents.update_config", agent_id)
+        return AgentConfigUpdateView(
+            agent_id=agent_id,
+            kind=patch.kind,
+            revision=permission.revision,
+            effective="inactive",
+            permission=permission,
+        )
+
+    return {"agents.config": config, "agents.update_config": update}
 
 
 def make_agent_handlers(registry: RuntimeRegistry) -> dict[str, Handler]:
@@ -217,16 +291,6 @@ def make_agent_handlers(registry: RuntimeRegistry) -> dict[str, Handler]:
         if not result.get("success"):
             raise _fail("agents.update_model", result)
         return AgentStartView.model_validate(result.get("data") or {})
-
-    async def config(request: AgentConfigRequest) -> AgentConfigView:
-        """按 ``agent_id`` 读 Core 持有的配置事实。"""
-        result = await registry.handle_command(
-            command="get_agent_config",
-            payload={"agent_id": request.agent_id},
-        )
-        if not result.get("success"):
-            raise _fail("agents.config", result)
-        return AgentConfigView.model_validate(result.get("data") or {})
 
     async def create_from_template(request: AgentCreateFromTemplateRequest) -> AgentIdView:
         """按模板创建 Agent：模板先解析成 spawn 规格。"""
@@ -377,7 +441,6 @@ def make_agent_handlers(registry: RuntimeRegistry) -> dict[str, Handler]:
         "agents.update_assembly": update_assembly,
         "agents.delete_assembly": delete_assembly,
         "agents.update_model": update_model,
-        "agents.config": config,
         "agents.create_from_template": create_from_template,
         "agents.get": get_agent,
         "agents.list": list_agents,

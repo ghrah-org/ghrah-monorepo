@@ -1210,14 +1210,8 @@ class CoreUnit:
         if not result.get("success"):
             return result
         store = self._require_agent_instances()
-        await store.save(
-            agent_id=record.agent_id,
-            name=record.name,
-            config=record.config,
-            members=record.members,
-            surface=record.surface,
-            mcp_refs=record.mcp_refs,
-            incarnation_id=(result.get("data") or {}).get("incarnation_id"),
+        await store.set_incarnation(
+            record.agent_id, (result.get("data") or {}).get("incarnation_id")
         )
         return result
 
@@ -1330,15 +1324,7 @@ class CoreUnit:
             await supervisor.terminate_agent(str(online.get("name") or ""))
         result = await self._spawn_resolved(resolved)
         if result.get("success"):
-            await store.save(
-                agent_id=agent_id,
-                name=resolved.config.name,
-                config=config_to_snapshot(resolved.config),
-                members=members,
-                surface=surface,
-                mcp_refs=list(spec.config.mcp_refs),
-                incarnation_id=(result.get("data") or {}).get("incarnation_id"),
-            )
+            await store.set_incarnation(agent_id, (result.get("data") or {}).get("incarnation_id"))
         return result
 
     async def _handle_delete_agent_assembly(
@@ -1376,9 +1362,7 @@ class CoreUnit:
 
         在线实例需要重启才能载入新模型；离线时只落库，下次启动生效。
         """
-        from dataclasses import replace as _replace
-
-        from ghrah.core.agents import config_from_snapshot, config_to_snapshot
+        from dataclasses import asdict
 
         del cmd_ctx
         agent_id = str(payload.get("agent_id") or "").strip()
@@ -1391,26 +1375,18 @@ class CoreUnit:
             store = self._require_agent_instances()
         except RuntimeError as error:
             return self._err(str(error))
-        record = await store.get(agent_id)
+        overrides = payload.get("model_overrides")
+        record = await store.update_model(
+            agent_id,
+            {
+                "endpoint_name": endpoint_name,
+                "model_overrides": asdict(self._model_overrides(overrides))
+                if overrides is not None
+                else None,
+            },
+        )
         if record is None:
             return self._err(f"agent instance snapshot not found: {agent_id}")
-        config = config_from_snapshot(record.config)
-        overrides = payload.get("model_overrides")
-        updated = _replace(
-            config,
-            endpoint_name=endpoint_name,
-            model_overrides=(None if overrides is None else self._model_overrides(overrides)),
-        )
-        snapshot = config_to_snapshot(updated)
-        await store.save(
-            agent_id=agent_id,
-            name=record.name,
-            config=snapshot,
-            members=record.members,
-            surface=record.surface,
-            mcp_refs=record.mcp_refs,
-            incarnation_id=record.incarnation_id,
-        )
         # 在线才重启（新模型需要重新装配）；离线时只落库，下次启动生效。
         if self._supervisor is None:
             return self._ok(
@@ -1451,22 +1427,8 @@ class CoreUnit:
     async def _handle_get_agent_config(
         self, payload: dict[str, Any], cmd_ctx: Any
     ) -> dict[str, Any]:
-        """按 ``agent_id`` 读 Core 的实例配置事实。
-
-        事实来源是实例快照（配置）与快照里冻结的成员申请（路径）；``grants`` 是
-        授权关系库的事实，本命令不复制它——需要成员级授权时走 ``abilities`` 面。
-        """
-        from dataclasses import asdict as _asdict
-
-        from ghrah.protocol.views.core import (
-            AgentConfigContextView,
-            AgentConfigCoreOnlyView,
-            AgentConfigModelView,
-            AgentConfigPathView,
-            AgentConfigPersistenceView,
-            AgentConfigPromptView,
-            AgentConfigView,
-        )
+        """读取当前 Core 单元的实例快照及部署审批配置。"""
+        from ghrah.core.read.agent_config import snapshot_config
 
         del cmd_ctx
         try:
@@ -1477,49 +1439,7 @@ class CoreUnit:
         record = await store.get(request.agent_id)
         if record is None:
             return self._err(f"agent instance snapshot not found: {request.agent_id}")
-        from ghrah.core.agents import config_from_snapshot
-
-        config = config_from_snapshot(record.config)
-        persistence = None
-        if config.context is not None:
-            context_data = _asdict(config.context)
-            persistence = AgentConfigPersistenceView(
-                type=context_data.get("persistence_type"),
-                compress=context_data.get("persistence_compress"),
-                auto_persist=context_data.get("auto_persist"),
-                root_dir=context_data.get("persistence_root_dir"),
-                run_id=context_data.get("persistence_run_id"),
-            )
-        paths = [
-            AgentConfigPathView(root=str(root), access="write", deny=False)
-            for item in record.members
-            for root in ((item.get("permissions") or {}).get("allowed_paths") or [])
-        ]
-        view = AgentConfigView(
-            agent_id=record.agent_id,
-            name=config.name,
-            description=config.description,
-            model=AgentConfigModelView(
-                endpoint_name=config.endpoint_name,
-                model_overrides=(
-                    _asdict(config.model_overrides) if config.model_overrides is not None else None
-                ),
-            ),
-            prompt=AgentConfigPromptView(system_prompt=config.system_prompt),
-            context=AgentConfigContextView(
-                max_iterations=config.max_iterations,
-                communication_timeout=config.communication_timeout,
-                window=_asdict(config.window) if config.window is not None else None,
-                persistence=persistence,
-            ),
-            paths=paths,
-            core_only=AgentConfigCoreOnlyView(
-                workspace_root=config.workspace_root or "",
-                cluster_context_injection=config.cluster_context_injection,
-                environment_context_injection=config.environment_context_injection,
-            ),
-        )
-        return self._ok(view.model_dump(mode="json"))
+        return self._ok(snapshot_config(record, self._config).model_dump(mode="json"))
 
     async def _materialize_builtin_abilities(self, agent: str, resolved: Any) -> Any:
         """经授权装配边界物化工具表。"""

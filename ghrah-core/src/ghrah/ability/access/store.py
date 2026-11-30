@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -32,6 +33,7 @@ from ghrah.protocol.ability_tree import (
     TreeId,
     UnbindToolRequest,
 )
+from ghrah.protocol.permission_control import PermissionPolicy, PermissionPolicyView
 from pydantic import ConfigDict, TypeAdapter
 
 from ghrah.ability.access.backends import admission_for, file_member_paths
@@ -46,6 +48,7 @@ from ghrah.ability.content import (
 )
 from ghrah.ability.contracts import operation_result_schema
 from ghrah.ability.execution.invocation import MemberReference
+from ghrah.ability.permissions.command_scope import normalize_command_entry
 from ghrah.ability.provider_contracts import MCP_CONTRACT, PYTHON_CONTRACT
 from ghrah.ability.versions import AbilityVersion
 
@@ -55,8 +58,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS ability_tree_schema (version INTEGER PRIMARY KEY CHECK(version=6));
-INSERT OR IGNORE INTO ability_tree_schema VALUES(6);
+CREATE TABLE IF NOT EXISTS ability_tree_schema (version INTEGER PRIMARY KEY CHECK(version=7));
+INSERT OR IGNORE INTO ability_tree_schema VALUES(7);
 CREATE TABLE IF NOT EXISTS ability_versions (
  scope TEXT NOT NULL, digest TEXT NOT NULL, definition TEXT NOT NULL,
  implementation TEXT NOT NULL, manifest TEXT NOT NULL DEFAULT '{}',
@@ -88,11 +91,15 @@ CREATE TABLE IF NOT EXISTS ability_changes (
 CREATE TABLE IF NOT EXISTS ability_registrations (
  scope TEXT NOT NULL, agent TEXT NOT NULL, token TEXT NOT NULL, state TEXT NOT NULL,
  owned_revision INTEGER NOT NULL, PRIMARY KEY(scope,agent));
+CREATE TABLE IF NOT EXISTS permission_policies (
+ scope TEXT NOT NULL, agent TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+ policy TEXT, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
+ PRIMARY KEY(scope,agent));
 CREATE INDEX IF NOT EXISTS idx_ability_changes_scope_seq ON ability_changes(scope,seq);
 """
 
-_SCHEMA_VERSION = 6
-_UPGRADABLE_VERSIONS = (5,)
+_SCHEMA_VERSION = 7
+_UPGRADABLE_VERSIONS = (5, 6)
 _LEGACY_V5_TABLES = (
     "ability_versions",
     "ability_content",
@@ -109,12 +116,25 @@ async def _upgrade_v5_to_v6(db: aiosqlite.Connection) -> None:
     """把 v5 的 ``project`` 租户列原地改名为 ``scope``。
 
     只做标识改名，不改写授权事实；调用方须已持有写事务。旧版本标记表带
-    ``CHECK(version=5)`` 无法原地更新，由后续 ``_SCHEMA`` 重建为 v6。
+    ``CHECK(version=5)`` 无法原地更新，由后续 DDL 重建为当前版本。
     """
     for table in _LEGACY_V5_TABLES:
         await db.execute(f"ALTER TABLE {table} RENAME COLUMN project TO scope")
     await db.execute("DROP INDEX IF EXISTS idx_ability_changes_project_seq")
     await db.execute("DROP TABLE ability_tree_schema")
+
+
+async def _upgrade_v6_to_v7(db: aiosqlite.Connection) -> None:
+    """移除固定旧版本的标记，随后在同一事务创建 v7 标记和策略表。"""
+    await db.execute("DROP TABLE ability_tree_schema")
+
+
+class PermissionPolicyConflictError(AccessError):
+    """保存失败时返回同一事务中读取的最新策略。"""
+
+    def __init__(self, current: PermissionPolicyView) -> None:
+        super().__init__("conflict")
+        self.current = current
 
 
 @dataclass
@@ -374,7 +394,7 @@ class AbilityAccessStore:
                 if not exists:
                     async with db.execute(
                         "SELECT name FROM sqlite_master WHERE type='table' "
-                        "AND name GLOB 'ability_*'"
+                        "AND (name GLOB 'ability_*' OR name='permission_policies')"
                     ) as cursor:
                         if await cursor.fetchone() is not None:
                             raise ValueError(
@@ -389,8 +409,10 @@ class AbilityAccessStore:
                             "Ability 关系数据库使用旧主体语义；稳定 Agent ID 需要显式重建 "
                             "Ability 域（scripts/reset_ability_grants.py），不能按名称继承授权"
                         )
-                    if version != _SCHEMA_VERSION:
+                    if version == 5:
                         await _upgrade_v5_to_v6(db)
+                    if version == 6:
+                        await _upgrade_v6_to_v7(db)
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         await db.execute(statement)
@@ -734,6 +756,85 @@ class AbilityAccessStore:
             if row is None:
                 raise AccessError("not_found")
             return int(row["revision"])
+
+    async def _permission_policy(self, agent: str) -> PermissionPolicyView:
+        row = await self._row("permission_policies", "agent=?", agent)
+        if row is None:
+            return PermissionPolicyView(policy=None, revision=0)
+        body = row["policy"]
+        return PermissionPolicyView(
+            policy=PermissionPolicy.model_validate_json(body) if body is not None else None,
+            revision=row["revision"],
+            updated_at=row["updated_at"],
+            updated_by=row["updated_by"],
+        )
+
+    async def permission_policy(self, actor: AccessIdentity, agent: str) -> PermissionPolicyView:
+        """按受信身份读取本作用域内同一 Agent 的策略。"""
+        async with self._tx():
+            await self._agent(actor, agent)
+            return await self._permission_policy(agent)
+
+    async def write_permission_policy(
+        self, actor: AccessIdentity, agent: str, policy: PermissionPolicy, expected_revision: int
+    ) -> PermissionPolicyView:
+        """条件保存策略并归一化命令选择器。"""
+        self._require_operator(actor)
+        rules = []
+        for rule in policy.rules:
+            prefix = rule.match.command_prefix
+            if prefix is not None:
+                base, subcommand = normalize_command_entry(prefix)
+                if not base or (" " in prefix and subcommand is None):
+                    raise AccessError("invalid_change", "invalid_command_selector")
+                entry = " ".join(filter(None, (base, subcommand)))
+                match = rule.match.model_copy(update={"command_prefix": entry})
+                rule = rule.model_copy(update={"match": match})
+            rules.append(rule)
+        normalized = policy.model_copy(update={"rules": rules})
+        return await self._set_permission_policy(actor, agent, normalized, expected_revision)
+
+    async def reset_permission_policy(
+        self, actor: AccessIdentity, agent: str, expected_revision: int
+    ) -> PermissionPolicyView:
+        """恢复部署默认并保留已推进的策略修订。"""
+        return await self._set_permission_policy(actor, agent, None, expected_revision)
+
+    async def _set_permission_policy(
+        self,
+        actor: AccessIdentity,
+        agent: str,
+        policy: PermissionPolicy | None,
+        expected_revision: int,
+    ) -> PermissionPolicyView:
+        self._require_operator(actor)
+        async with self._tx(write=True):
+            await self._agent(actor, agent)
+            current = await self._permission_policy(agent)
+            if current.revision != expected_revision:
+                raise PermissionPolicyConflictError(current)
+            revision = current.revision + 1
+            updated_at = datetime.now(UTC).isoformat()
+            await self._db.execute(
+                "INSERT INTO permission_policies VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(scope,agent) DO UPDATE SET revision=excluded.revision, "
+                "policy=excluded.policy, updated_at=excluded.updated_at, "
+                "updated_by=excluded.updated_by",
+                (
+                    self.scope_id,
+                    agent,
+                    revision,
+                    policy.model_dump_json() if policy is not None else None,
+                    updated_at,
+                    actor.subject_id,
+                ),
+            )
+            return PermissionPolicyView(
+                policy=policy,
+                revision=revision,
+                updated_at=updated_at,
+                updated_by=actor.subject_id,
+            )
 
     async def migrated(self, actor: AccessIdentity, agent: str) -> bool:
         """该 Agent 是否已完成一次性迁移；迁移幂等标记，不随撤销消失。

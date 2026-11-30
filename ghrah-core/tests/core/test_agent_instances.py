@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from ghrah.core.agents import (
     AssemblyError,
     resolve_assembly,
 )
+from ghrah.core.agents.instance_store import AgentConfigConflictError
 from ghrah.manifest.types import PermissionFlags
 
 FS_MEMBER = "ghrah.fs.read_file"
@@ -118,6 +120,90 @@ async def test_snapshot_rejects_newer_schema(tmp_path: Path) -> None:
     reopened = AgentInstanceStore(path)
     with pytest.raises(AgentInstanceStoreError):
         await reopened.start()
+
+
+async def test_v1_snapshot_read_and_upgrade_preserve_fields(tmp_path: Path) -> None:
+    path = tmp_path / "agents.sqlite3"
+    async with aiosqlite.connect(path) as db:
+        await db.executescript(
+            """
+            CREATE TABLE agent_schema_versions(component TEXT PRIMARY KEY, version INTEGER);
+            INSERT INTO agent_schema_versions VALUES ('agent_instance_store', 1);
+            CREATE TABLE agent_instances (
+                agent_id TEXT PRIMARY KEY, name TEXT, config TEXT, members TEXT,
+                surface TEXT, mcp_refs TEXT, incarnation_id TEXT, created_at TEXT, updated_at TEXT
+            );
+            INSERT INTO agent_instances VALUES (
+                'a', 'weekly', '{"endpoint_name":"old"}',
+                '[{"member":"ghrah.fs.read_file","axes":{"bind":true}}]',
+                NULL, '["search"]', 'inc-1', 'created', 'updated'
+            );
+            """
+        )
+    reader = AgentInstanceStore(path, read_only=True)
+    await reader.start()
+    try:
+        old = await reader.get("a")
+        assert old is not None and old.config_revision == 0
+        async with aiosqlite.connect(path) as db:
+            assert await db.execute_fetchall("SELECT version FROM agent_schema_versions") == [(1,)]
+    finally:
+        await reader.close()
+    writer = AgentInstanceStore(path)
+    async with aiosqlite.connect(path) as db:
+        await db.execute(
+            "CREATE TRIGGER block_upgrade BEFORE UPDATE ON agent_schema_versions "
+            "BEGIN SELECT RAISE(ABORT, 'migration rejected'); END"
+        )
+        await db.commit()
+    with pytest.raises(aiosqlite.IntegrityError, match="migration rejected"):
+        await writer.start()
+    async with aiosqlite.connect(path) as db:
+        columns = {
+            row[1] for row in await db.execute_fetchall("PRAGMA table_info(agent_instances)")
+        }
+        assert "config_revision" not in columns
+        await db.execute("DROP TRIGGER block_upgrade")
+        await db.commit()
+    for _ in range(2):
+        await writer.start()
+        try:
+            assert await writer.get("a") == old
+            async with aiosqlite.connect(path) as db:
+                assert await db.execute_fetchall("SELECT version FROM agent_schema_versions") == [
+                    (2,)
+                ]
+        finally:
+            await writer.close()
+
+
+async def test_model_cas_does_not_overwrite_bindings_or_incarnation(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    binding_store = AgentInstanceStore(store.path)
+    await binding_store.start()
+    try:
+        await store.save(
+            agent_id="a",
+            name="weekly",
+            config={"endpoint_name": "old", "system_prompt": "keep"},
+            members=[{"member": FS_MEMBER, "axes": {"bind": False, "available": False}}],
+        )
+        await asyncio.gather(
+            store.update_model("a", {"endpoint_name": "new"}, expected_revision=0),
+            binding_store.set_member_bindings("a", {FS_MEMBER}),
+            binding_store.set_incarnation("a", "inc-2"),
+        )
+        with pytest.raises(AgentConfigConflictError) as conflict:
+            await binding_store.update_model("a", {"endpoint_name": "stale"}, expected_revision=0)
+        assert conflict.value.revision == 1
+        current = await store.get("a")
+        assert current is not None
+        assert current.config == {"endpoint_name": "new", "system_prompt": "keep"}
+        assert current.members[0]["axes"] == {"bind": True, "available": True}
+        assert current.incarnation_id == "inc-2"
+    finally:
+        await binding_store.close()
+        await store.close()
 
 
 def test_resolve_assembly_maps_config() -> None:

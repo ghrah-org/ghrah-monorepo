@@ -33,12 +33,14 @@ from ghrah.protocol.ability_control import (
 from ghrah.protocol.ability_tree import (
     AbilityTreeView,
     BindToolRequest,
+    EmptyTreeRequest,
     GrantAbilityRequest,
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
 from ghrah.protocol.interface import Interface, InterfaceRegistry
 from ghrah.protocol.payloads.content import InputContentBlock
+from ghrah.protocol.permission_control import PermissionPresetsView
 from ghrah.protocol.shell_allow import (
     ShellAllowValidationRequest,
     ShellBuiltinRulesRequest,
@@ -54,6 +56,8 @@ from ghrah.protocol.views.common import (
 )
 from ghrah.protocol.views.core import (
     AgentAssemblySpec,
+    AgentConfigPatch,
+    AgentConfigUpdateView,
     AgentConfigView,
     AgentRuntimeView,
     AgentSpawnSpec,
@@ -306,7 +310,13 @@ class AgentConfigRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    agent_id: str
+    agent_id: str = Field(min_length=1)
+
+
+class AgentConfigUpdateRequest(AgentConfigRequest):
+    """在指定 Agent 上应用一条配置变更。"""
+
+    change: AgentConfigPatch
 
 
 class AgentCreateAssemblyRequest(BaseModel):
@@ -829,6 +839,8 @@ CORE_INTERFACES = InterfaceRegistry(
         Interface("agents.create_from_template", AgentCreateFromTemplateRequest, AgentIdView),
         Interface("agents.get", AgentGetRequest, AgentView),
         Interface("agents.config", AgentConfigRequest, AgentConfigView),
+        Interface("agents.update_config", AgentConfigUpdateRequest, AgentConfigUpdateView),
+        Interface("permissions.presets", EmptyTreeRequest, PermissionPresetsView),
         Interface("agents.create_assembly", AgentCreateAssemblyRequest, AgentStartView),
         Interface("agents.start_assembly", AgentAssemblyTargetRequest, AgentStartView),
         Interface("agents.stop_assembly", AgentAssemblyTargetRequest, AckView),
