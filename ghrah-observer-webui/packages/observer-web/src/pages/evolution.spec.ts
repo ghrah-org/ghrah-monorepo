@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// @vitest-environment happy-dom
+
+import { mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import Evolution from "./evolution.vue";
+
+const TASK = {
+  task_id: "evo-test-1",
+  status: "rejected",
+  error_code: "no_evolvable_member",
+  ability: { full_name: "demo.cutter", version: "0.1.0", digest: "sha256:" + "a".repeat(64) },
+  created_at: "2026-11-30T00:00:00Z",
+  pool: { count: 2 },
+  goal_report: { total: 2, included: 1, excluded: 1, needs_review: 0, excluded_ratio: 0.5 },
+  goal_records: [],
+  participation: { summary: { participating: 1, evolvable: 0, skipped: 0 }, members: [] },
+  subtasks: [],
+  artifacts: [{ path: "task.json", size: 10 }],
+};
+
+function response(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("Evolution page", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.history.replaceState(null, "", "/");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/evolution/tasks")) return response([TASK]);
+        if (url.includes("/catalog/trajectories")) {
+          return response([
+            {
+              session_id: "s1",
+              project_id: "p1",
+              project_name: "Project One",
+              branch_id: "b1",
+              title: "Demo trajectory",
+              node_count: 2,
+              updated_at: "2026-11-30T00:00:00Z",
+              ability_names: ["tool-a"],
+            },
+          ]);
+        }
+        if (url.includes("/catalog/abilities")) {
+          return response([
+            {
+              full_name: "demo.cutter",
+              version: "0.1.0",
+              title: "Demo ability",
+              member_count: 1,
+              skill_count: 1,
+            },
+          ]);
+        }
+        if (url.endsWith("/api/v1/evolution/models")) {
+          return response([{ name: "demo-model", model_name: "demo-model" }]);
+        }
+        return response({});
+      }),
+    );
+  });
+
+  it("loads live tasks and opens the task catalog", async () => {
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-test-1"));
+    expect(wrapper.text()).toContain("no_evolvable_member");
+    expect(wrapper.text()).toContain("task.json");
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("New task"))!
+      .trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Demo trajectory"));
+    expect(wrapper.text()).toContain("Demo ability");
+  });
+
+  it("creates a task from selected trajectory and ability", async () => {
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-test-1"));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("New task"))!
+      .trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Demo trajectory"));
+
+    await wrapper.find('input[type="checkbox"]').setValue(true);
+    await wrapper.find('input[type="radio"]').setValue(true);
+    const create = wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Create task"))!;
+    await vi.waitFor(() => expect(create.attributes("disabled")).toBeUndefined());
+    await create.trigger("click");
+
+    await vi.waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(
+          ([url, init]) =>
+            String(url).endsWith("/api/v1/evolution/tasks") && init?.method === "POST",
+        );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+        session_ids: ["s1"],
+        ability_full_name: "demo.cutter",
+        mode: "full",
+      });
+    });
+  });
+});

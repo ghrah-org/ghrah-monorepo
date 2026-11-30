@@ -10,10 +10,13 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectFixedNav from "./project-fixed-nav.vue";
 
-const DEMO_ROWS = 2; // 「自进化」「质量检查」不属于 project 视图，始终可点
+const DEMO_ROWS = 2; // evolution and quality switch in-app hash routes
 
 describe("ProjectFixedNav", () => {
-  beforeEach(() => setActivePinia(createPinia()));
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    window.location.hash = "";
+  });
 
   it("disables project views without an active project", () => {
     const wrapper = mount(ProjectFixedNav);
@@ -23,7 +26,7 @@ describe("ProjectFixedNav", () => {
     expect(projectRows.every((button) => button.attributes("disabled") !== undefined)).toBe(true);
   });
 
-  it("opens the quality demo in a new tab", async () => {
+  it("opens the quality page through the in-app hash route", async () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const wrapper = mount(ProjectFixedNav);
     const rows = wrapper.findAll("button");
@@ -31,8 +34,17 @@ describe("ProjectFixedNav", () => {
 
     await rows[1].trigger("click");
 
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(String(open.mock.calls[0][0])).toContain("quality-demo/index.html");
+    expect(window.location.hash).toBe("#/quality");
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("opens the evolution page through the in-app hash route", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const wrapper = mount(ProjectFixedNav);
+    await wrapper.findAll("button")[0].trigger("click");
+    expect(window.location.hash).toBe("#/evolution");
+    expect(open).not.toHaveBeenCalled();
     open.mockRestore();
   });
 

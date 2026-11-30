@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 -->
 
 <script setup lang="ts">
-import { useConnectionStore, useProjectsStore } from "@ghrah/observer-core";
+import { useProjectsStore } from "@ghrah/observer-core";
 import { useI18n } from "vue-i18n";
 import SidebarList from "@/components/ui/sidebar-list.vue";
 import SidebarRow from "@/components/ui/sidebar-row.vue";
@@ -15,7 +15,6 @@ const emit = defineEmits<{
   openProjectView: [view: { kind: ProjectViewKind; projectId: string }];
 }>();
 const projects = useProjectsStore();
-const connection = useConnectionStore();
 const { t } = useI18n();
 
 function open(kind: ProjectViewKind) {
@@ -23,18 +22,12 @@ function open(kind: ProjectViewKind) {
   if (projectId) emit("openProjectView", { kind, projectId });
 }
 
-function openDemo(path: string) {
-  const url = new URL(path, document.baseURI);
-  if (connection.httpBaseUrl) url.searchParams.set("api", connection.httpBaseUrl);
-  window.open(url.toString(), "_blank", "noopener");
-}
-
 function openEvolution() {
-  openDemo("evolution-demo/index.html");
+  window.location.hash = "#/evolution";
 }
 
 function openQuality() {
-  openDemo("quality-demo/index.html");
+  window.location.hash = "#/quality";
 }
 </script>
 
