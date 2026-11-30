@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
@@ -36,6 +37,7 @@ from ghrah.quality.service import QualityCheckService, QualityCheckSettings
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghrah.subject.quality.config import QualityHttpConfig
+from ghrah.subject.quality.locate import locate_ability_package
 
 __all__ = ["create_router"]
 
@@ -53,11 +55,17 @@ _STATUS_BY_CODE: dict[str, int] = {
 
 
 class CreateTaskBody(BaseModel):
-    """创建检查任务的请求体；未知字段一律拒绝，避免"静默忽略参数"。"""
+    """创建检查任务的请求体；未知字段一律拒绝，避免"静默忽略参数"。
+
+    ``package``（能力包绝对路径）与 ``ability``（Ability 身份）二选一：页面从能力包
+    分组接口只拿得到身份，由服务端定位成真实目录；两条都给或都不给都拒绝。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    package: str
+    package: str | None = None
+    ability: str | None = None
+    ability_version: str | None = None
     skill: str | None = None
     project_id: str | None = None
     model_endpoint: str | None = None
@@ -100,6 +108,36 @@ async def _call(function: Callable[..., Awaitable[Any]], *args: Any, **kwargs: A
         raise _http_error(exc) from exc
 
 
+def _resolve_package(body: CreateTaskBody, ability_roots: tuple[Path, ...]) -> str:
+    """把请求体解析成能力包目录：``package`` 与 ``ability`` 二选一。
+
+    Raises:
+        HTTPException: 两个都给 / 都没给（400），或身份定位失败（按领域错误码映射）
+    """
+
+    if body.package is not None and body.ability is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_request", "detail": "package 与 ability 只能二选一"},
+        )
+    if body.package is not None:
+        return body.package
+    if body.ability is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "invalid_request", "detail": "必须提供 package 或 ability 之一"},
+        )
+    try:
+        located = locate_ability_package(
+            body.ability,
+            body.ability_version,
+            ability_roots=ability_roots,
+        )
+    except QualityCheckError as exc:
+        raise _http_error(exc) from exc
+    return str(located)
+
+
 def _handle_payload(handle: QualityCheckHandle) -> dict[str, Any]:
     """句柄 → wire 视图。"""
 
@@ -137,6 +175,7 @@ def create_router(
     *,
     config: QualityHttpConfig | None = None,
     project_store: Any | None = None,
+    ability_roots: tuple[Path, ...] = (),
 ) -> APIRouter:
     """构造质量检查路由；测试可注入 service 与配置。
 
@@ -144,6 +183,7 @@ def create_router(
         service: 质量检查服务实例；``None`` 时用 ``config`` 构造默认服务
         config: HTTP 层配置；``None`` 时读环境变量
         project_store: Project 存储端口；装配了就在创建时校验 ``project_id`` 存在
+        ability_roots: 解析 ``ability`` 身份用的用户安装根（``<root>/<ns>/<name>/<ver>``）
 
     Returns:
         挂在 ``/api/v1/quality`` 下的路由
@@ -210,13 +250,13 @@ def create_router(
 
     @router.post("/tasks", status_code=status.HTTP_201_CREATED)
     async def create_task(body: CreateTaskBody) -> dict[str, Any]:
-        """创建一次检查任务；``auto_start=false`` 时只入库，等 ``/start``。"""
+        """创建一次检查任务；``package`` 与 ``ability`` 二选一，``auto_start=false`` 只入库。"""
 
         await ensure_project(body.project_id)
         handle = await _call(
             resolved.create,
             root=resolved_config.root,
-            package=body.package,
+            package=_resolve_package(body, ability_roots),
             skill=body.skill,
             project_id=body.project_id,
             model_endpoint=body.model_endpoint,

@@ -50,7 +50,7 @@ def _all_pass_items() -> list[StaticItem]:
     ]
 
 
-def _make_package(root: Path) -> Path:
+def _make_package(root: Path, *, version: str = "0.1.0") -> Path:
     """在 ``root`` 下造一个最小可用 ability 包（单 skill 成员）。"""
 
     body = (
@@ -69,7 +69,7 @@ def _make_package(root: Path) -> Path:
     definition = {
         "format": "ghrah.ability-definition",
         "schema_version": "1",
-        "identity": {"namespace": "fixtures", "name": "demo", "version": "0.1.0"},
+        "identity": {"namespace": "fixtures", "name": "demo", "version": version},
         "title": "demo",
         "description": "demo 包。",
         "members": {
@@ -118,13 +118,19 @@ async def _client(
     tmp_path: Path,
     *,
     project_store: Any | None = None,
+    ability_roots: tuple[Path, ...] = (),
 ) -> AsyncIterator[httpx.AsyncClient]:
     """用 ASGI transport 直接跑路由，不起 uvicorn。"""
 
     config = QualityHttpConfig(root=tmp_path / "checks", max_attempts=3)
     app = FastAPI()
     app.include_router(
-        create_router(_service(), config=config, project_store=project_store)
+        create_router(
+            _service(),
+            config=config,
+            project_store=project_store,
+            ability_roots=ability_roots,
+        )
     )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -306,3 +312,78 @@ async def test_unknown_project_is_404_when_project_store_is_wired(tmp_path: Path
         )
         assert rejected.status_code == 404
         assert rejected.json()["detail"]["code"] == "not_found"
+
+
+async def test_create_with_ability_identity(tmp_path: Path) -> None:
+    """POST ``{ability, ability_version, skill}`` → 201，列表里能看到该任务。"""
+
+    ability_root = tmp_path / "ability"
+    _make_package(ability_root / "fixtures" / "demo" / "0.1.0")
+    async with _client(tmp_path, ability_roots=(ability_root,)) as client:
+        created = await client.post(
+            "/api/v1/quality/tasks",
+            json={"ability": "fixtures.demo", "ability_version": "0.1.0", "skill": _SKILL},
+        )
+        assert created.status_code == 201
+        handle = created.json()
+        assert handle["state"] == "pending"
+        assert handle["check_id"]
+
+        listed = await client.get("/api/v1/quality/tasks")
+        assert [item["check_id"] for item in listed.json()["items"]] == [handle["check_id"]]
+
+
+async def test_create_with_ability_identity_without_version(tmp_path: Path) -> None:
+    """不给 ``ability_version`` 时按安装根里的最大版本目录创建。"""
+
+    ability_root = tmp_path / "ability"
+    _make_package(ability_root / "fixtures" / "demo" / "0.1.0")
+    _make_package(ability_root / "fixtures" / "demo" / "0.2.0", version="0.2.0")
+    async with _client(tmp_path, ability_roots=(ability_root,)) as client:
+        created = await client.post(
+            "/api/v1/quality/tasks",
+            json={"ability": "fixtures.demo", "skill": _SKILL},
+        )
+        assert created.status_code == 201
+        assert created.json()["state"] == "pending"
+
+
+async def test_package_and_ability_together_is_400(tmp_path: Path) -> None:
+    """``package`` 与 ``ability`` 同时提供 → 400。"""
+
+    package = _make_package(tmp_path / "pkg")
+    async with _client(tmp_path) as client:
+        response = await client.post(
+            "/api/v1/quality/tasks",
+            json={"package": str(package), "ability": "fixtures.demo"},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "invalid_request"
+
+
+async def test_neither_package_nor_ability_is_400(tmp_path: Path) -> None:
+    """``package`` 与 ``ability`` 都不给 → 400。"""
+
+    async with _client(tmp_path) as client:
+        response = await client.post(
+            "/api/v1/quality/tasks",
+            json={"skill": _SKILL},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "invalid_request"
+
+
+async def test_unknown_ability_is_400(tmp_path: Path) -> None:
+    """未知 Ability 身份 → 400，detail 说明搜索过的根。"""
+
+    ability_root = tmp_path / "ability"
+    ability_root.mkdir()
+    async with _client(tmp_path, ability_roots=(ability_root,)) as client:
+        response = await client.post(
+            "/api/v1/quality/tasks",
+            json={"ability": "fixtures.missing", "ability_version": "0.1.0"},
+        )
+        assert response.status_code == 400
+        detail = response.json()["detail"]
+        assert detail["code"] == "invalid_request"
+        assert "找不到能力包" in detail["detail"]

@@ -342,11 +342,16 @@ def _create_observer_app(
                 await quality_service.aclose()
 
     app.router.lifespan_context = observer_lifespan
+    # 质量检查按 Ability 身份创建任务时复用实例能力根；未装配时退回 workbench 默认安装根。
+    quality_ability_roots = instance_roots or (
+        Path("~/.ghrah/workbench/ability").expanduser(),
+    )
     app.include_router(
         create_quality_router(
             quality_service,
             config=quality_config,
             project_store=project_store,
+            ability_roots=quality_ability_roots,
         )
     )
     # 本地 web dev server 跨端口访问管理面；生产同源部署不需要 CORS。
