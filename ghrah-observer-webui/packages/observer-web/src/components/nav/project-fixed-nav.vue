@@ -10,7 +10,7 @@ import { useI18n } from "vue-i18n";
 import SidebarList from "@/components/ui/sidebar-list.vue";
 import SidebarRow from "@/components/ui/sidebar-row.vue";
 
-type ProjectViewKind = "changes" | "agents" | "assembly" | "artifacts" | "project";
+type ProjectViewKind = "changes" | "agents" | "assembly" | "artifacts" | "project" | "quality";
 const emit = defineEmits<{
   openProjectView: [view: { kind: ProjectViewKind; projectId: string }];
 }>();
@@ -27,7 +27,7 @@ function openEvolution() {
 }
 
 function openQuality() {
-  window.location.hash = "#/quality";
+  emit("openProjectView", { kind: "quality", projectId: projects.activeProjectId ?? "" });
 }
 </script>
 

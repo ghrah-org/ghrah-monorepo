@@ -34,6 +34,7 @@ import ProjectSelector from "@/components/nav/project-selector.vue";
 import RoomSelector from "@/components/nav/room-selector.vue";
 import ProjectChangesPanel from "@/components/project-changes-panel.vue";
 import ProjectSettingsPanel from "@/components/project-settings-panel.vue";
+import QualityPanel from "@/components/quality/quality-panel.vue";
 import UiIconButton from "@/components/ui/icon-button.vue";
 import SidebarToggle from "@/components/ui/sidebar-toggle.vue";
 import { useObserver } from "@/composables/useObserver";
@@ -54,7 +55,7 @@ type AgentTab = {
 };
 type ProjectTab = {
   id: string;
-  kind: "changes" | "project" | "agents" | "assembly" | "artifacts";
+  kind: "changes" | "project" | "agents" | "assembly" | "artifacts" | "quality";
   target: { projectId: string };
   fallbackLabel: string;
 };
@@ -160,6 +161,7 @@ function tabLabel(tab: WorkspaceTab): string {
   if (tab.kind === "agents") return t("dashboard.tabAgents", { project: projectName });
   if (tab.kind === "assembly") return t("dashboard.tabAssembly", { project: projectName });
   if (tab.kind === "artifacts") return t("dashboard.tabArtifacts", { project: projectName });
+  if (tab.kind === "quality") return t("dashboard.tabQuality", { project: projectName });
   return t("dashboard.tabProject", { project: projectName });
 }
 
@@ -171,6 +173,7 @@ function tabIcon(kind: WorkspaceTab["kind"]): string {
     agents: "◆",
     assembly: "◇",
     artifacts: "▤",
+    quality: "✓",
     project: "▣",
   }[kind];
 }
@@ -446,6 +449,11 @@ watch(
           />
           <ArtifactsPanel
             v-else-if="activeTab?.kind === 'artifacts'"
+            :key="activeTab.id"
+            :project-id="activeTab.target.projectId"
+          />
+          <QualityPanel
+            v-else-if="activeTab?.kind === 'quality'"
             :key="activeTab.id"
             :project-id="activeTab.target.projectId"
           />

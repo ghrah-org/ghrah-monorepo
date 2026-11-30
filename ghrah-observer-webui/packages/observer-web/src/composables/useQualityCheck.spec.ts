@@ -20,8 +20,9 @@ const SUMMARY = {
   check_id: "abc12345",
   state: "pending",
   package: "/pkg",
-  ability: "fixtures.demo@0.1.0",
-  target_skill: "demo",
+  ability: "research.research@0.1.0",
+  target_skill: "research",
+  project_id: "p1",
   verdict: null,
   created_at: "2026-01-01T00:00:00Z",
   finished_at: null,
@@ -48,7 +49,7 @@ describe("useQualityCheck", () => {
     vi.restoreAllMocks();
   });
 
-  it("loads tasks with the api base override", async () => {
+  it("loads tasks scoped to the project", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ root: "/root" }))
@@ -58,20 +59,19 @@ describe("useQualityCheck", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const quality = useQualityCheck();
-    await quality.connect();
+    await quality.connect("p1");
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BASE}/api/v1/quality/config`);
-    expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/v1/quality/tasks?limit=100`);
-    expect(quality.root.value).toBe("/root");
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("project_id=p1");
     expect(quality.tasks.value).toHaveLength(1);
     expect(quality.connected.value).toBe(true);
   });
 
-  it("scopes the list and the created task to the project", async () => {
+  it("creates a task with the ability identity and project", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse({ root: "/root" }))
-      .mockResolvedValueOnce(jsonResponse({ items: [SUMMARY], next_cursor: null, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ items: [], next_cursor: null, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ check_id: "abc12345", state: "pending" }, 201))
       .mockResolvedValueOnce(
         jsonResponse({ items: [SUMMARY], next_cursor: null, has_more: false }),
@@ -80,46 +80,83 @@ describe("useQualityCheck", () => {
 
     const quality = useQualityCheck();
     await quality.connect("p1");
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("project_id=p1");
-
-    await quality.create({
-      package: "/pkg",
-      skill: null,
-      model_endpoint: null,
-      max_turns: null,
-      max_tool_calls: null,
-      auto_start: false,
-    });
-    const call = fetchMock.mock.calls[2];
-    const init = call?.[1] as RequestInit | undefined;
-    const posted = JSON.parse(String(init?.body ?? "{}"));
-    expect(posted.project_id).toBe("p1");
-  });
-
-  it("creates a task and refreshes the list", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse({ check_id: "abc12345", state: "pending" }, 201))
-      .mockResolvedValueOnce(
-        jsonResponse({ items: [SUMMARY], next_cursor: null, has_more: false }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const quality = useQualityCheck();
     const created = await quality.create({
-      package: "/pkg",
-      skill: null,
-      model_endpoint: null,
+      ability: "research.research",
+      ability_version: "0.1.0",
+      skill: "research",
+      model_endpoint: "glm-5.3",
       max_turns: 12,
       max_tool_calls: 40,
       auto_start: false,
     });
 
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toMatchObject({ package: "/pkg", auto_start: false });
+    const call = fetchMock.mock.calls[2];
+    const posted = JSON.parse(String((call?.[1] as RequestInit).body));
+    expect(posted).toMatchObject({
+      ability: "research.research",
+      ability_version: "0.1.0",
+      skill: "research",
+      model_endpoint: "glm-5.3",
+      project_id: "p1",
+      auto_start: false,
+    });
     expect(created?.check_id).toBe("abc12345");
-    expect(quality.tasks.value).toHaveLength(1);
+  });
+
+  it("loads model endpoints and skill options", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/agentconf/endpoints")) {
+        return Promise.resolve(
+          jsonResponse({
+            endpoints: [
+              {
+                id: "e1",
+                name: "glm-5.3",
+                model_name: "glm-5.3",
+                provider_name: "provider",
+                api_format: "openai.chat_completions",
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.resolve(
+        jsonResponse({
+          groups: [
+            {
+              full_name: "research.research",
+              title: "research",
+              skills: ["research"],
+              latest_version: "0.1.0",
+              versions: [{ version: "0.1.0", is_latest: true, origin: "installed" }],
+            },
+            {
+              full_name: "demo.commit_lint",
+              title: "Commit Lint",
+              skills: [],
+              latest_version: "0.1.0",
+              versions: [{ version: "0.1.0", is_latest: true, origin: "installed" }],
+            },
+          ],
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const quality = useQualityCheck();
+    const endpoints = await quality.loadEndpoints();
+    const skills = await quality.loadSkills();
+
+    expect(endpoints[0]?.name).toBe("glm-5.3");
+    expect(skills).toEqual([
+      {
+        ability: "research.research",
+        version: "0.1.0",
+        title: "research",
+        skill: "research",
+        origin: "installed",
+      },
+    ]);
   });
 
   it("starts a task and stores the returned status", async () => {

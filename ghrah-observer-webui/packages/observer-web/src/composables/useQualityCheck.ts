@@ -15,9 +15,26 @@ import { computed, getCurrentInstance, onUnmounted, ref } from "vue";
 
 export type QualityTask = QualityCheckSummaryView;
 
+export type QualityEndpointOption = {
+  id: string;
+  name: string;
+  modelName: string;
+  providerName: string;
+  apiFormat: string;
+};
+
+export type QualitySkillOption = {
+  ability: string;
+  version: string;
+  title: string;
+  skill: string;
+  origin: string;
+};
+
 export type CreateQualityTaskInput = {
-  package: string;
-  skill: string | null;
+  ability: string;
+  ability_version: string;
+  skill: string;
   model_endpoint: string | null;
   max_turns: number | null;
   max_tool_calls: number | null;
@@ -55,11 +72,21 @@ export class QualityApiError extends Error {
   }
 }
 
-async function request(path: string, init?: RequestInit): Promise<unknown> {
+/** 统一的 JSON 请求：带 token（若有）、把 `{code, detail}` 错误映射成异常。 */
+export async function qualityRequest(path: string, init?: RequestInit): Promise<unknown> {
   const base = resolveQualityApiBase();
   if (!base) throw new QualityApiError("not_connected", "observer http base is unavailable", 0);
+  let token: string | undefined;
+  try {
+    token = useConnectionStore().apiToken;
+  } catch {
+    token = undefined;
+  }
   const response = await fetch(base + path, {
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     ...init,
   });
   if (!response.ok) {
@@ -83,6 +110,43 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   return response.json();
 }
 
+type RawEndpoint = {
+  id?: string;
+  name?: string;
+  model_name?: string;
+  provider_name?: string;
+  api_format?: string;
+};
+
+type RawGroupVersion = {
+  version?: string;
+  is_latest?: boolean;
+  origin?: string;
+  skills?: string[];
+};
+
+type RawGroup = {
+  full_name?: string;
+  title?: string;
+  origin?: string;
+  latest_version?: string | null;
+  skills?: string[];
+  versions?: RawGroupVersion[];
+};
+
+function pickVersion(group: RawGroup): string {
+  if (group.latest_version) return group.latest_version;
+  const versions = group.versions ?? [];
+  const latest = versions.find((item) => item.is_latest);
+  if (latest?.version) return latest.version;
+  return (
+    versions
+      .map((item) => item.version ?? "")
+      .sort()
+      .at(-1) ?? ""
+  );
+}
+
 export function useQualityCheck() {
   const root = ref("");
   const projectId = ref<string | null>(null);
@@ -97,7 +161,7 @@ export function useQualityCheck() {
   const activeTasks = computed(() => tasks.value.filter((task) => ACTIVE_STATES.has(task.state)));
 
   async function loadConfig(): Promise<void> {
-    const payload = (await request(`${API_PREFIX}/config`)) as { root?: string };
+    const payload = (await qualityRequest(`${API_PREFIX}/config`)) as { root?: string };
     root.value = payload.root ?? "";
   }
 
@@ -106,7 +170,7 @@ export function useQualityCheck() {
     try {
       const query = new URLSearchParams({ limit: "100" });
       if (projectId.value) query.set("project_id", projectId.value);
-      const payload = (await request(`${API_PREFIX}/tasks?${query.toString()}`)) as {
+      const payload = (await qualityRequest(`${API_PREFIX}/tasks?${query.toString()}`)) as {
         items?: unknown[];
       };
       const items = Array.isArray(payload.items) ? payload.items : [];
@@ -119,9 +183,48 @@ export function useQualityCheck() {
     }
   }
 
+  /** 模型端点下拉：来自 agentconf；只取 llm 端点。 */
+  async function loadEndpoints(): Promise<QualityEndpointOption[]> {
+    const payload = (await qualityRequest("/api/v1/agentconf/endpoints")) as {
+      endpoints?: RawEndpoint[];
+    };
+    return (payload.endpoints ?? [])
+      .filter((item) => item.name)
+      .map((item) => ({
+        id: item.id ?? item.name ?? "",
+        name: item.name ?? "",
+        modelName: item.model_name ?? "",
+        providerName: item.provider_name ?? "",
+        apiFormat: item.api_format ?? "",
+      }));
+  }
+
+  /** 能力包/技能：只保留至少有一个 Skill 的能力包，版本取最新。 */
+  async function loadSkills(): Promise<QualitySkillOption[]> {
+    const payload = (await qualityRequest("/api/v1/ability-package-groups")) as {
+      groups?: RawGroup[];
+    };
+    const options: QualitySkillOption[] = [];
+    for (const group of payload.groups ?? []) {
+      const version = pickVersion(group);
+      const origin = group.versions?.find((item) => item.version === version)?.origin ?? "";
+      const skills = group.skills ?? [];
+      for (const skill of skills) {
+        options.push({
+          ability: group.full_name ?? "",
+          version,
+          title: group.title ?? group.full_name ?? "",
+          skill,
+          origin,
+        });
+      }
+    }
+    return options.filter((item) => item.ability && item.version && item.skill);
+  }
+
   async function fetchStatus(checkId: string): Promise<QualityCheckStatusView | null> {
     try {
-      const payload = await request(`${API_PREFIX}/tasks/${encodeURIComponent(checkId)}`);
+      const payload = await qualityRequest(`${API_PREFIX}/tasks/${encodeURIComponent(checkId)}`);
       const status = QualityCheckStatusViewSchema.parse(payload);
       statuses.value = { ...statuses.value, [checkId]: status };
       return status;
@@ -133,7 +236,9 @@ export function useQualityCheck() {
 
   async function fetchReport(checkId: string): Promise<QualityCheckReportView | null> {
     try {
-      const payload = await request(`${API_PREFIX}/tasks/${encodeURIComponent(checkId)}/report`);
+      const payload = await qualityRequest(
+        `${API_PREFIX}/tasks/${encodeURIComponent(checkId)}/report`,
+      );
       const report = QualityCheckReportViewSchema.parse(payload);
       reports.value = { ...reports.value, [checkId]: report };
       return report;
@@ -145,7 +250,7 @@ export function useQualityCheck() {
 
   async function create(input: CreateQualityTaskInput): Promise<QualityTask | null> {
     try {
-      const payload = (await request(`${API_PREFIX}/tasks`, {
+      const payload = (await qualityRequest(`${API_PREFIX}/tasks`, {
         method: "POST",
         body: JSON.stringify({ ...input, project_id: projectId.value }),
       })) as { check_id?: string };
@@ -160,9 +265,10 @@ export function useQualityCheck() {
 
   async function start(checkId: string): Promise<boolean> {
     try {
-      const payload = await request(`${API_PREFIX}/tasks/${encodeURIComponent(checkId)}/start`, {
-        method: "POST",
-      });
+      const payload = await qualityRequest(
+        `${API_PREFIX}/tasks/${encodeURIComponent(checkId)}/start`,
+        { method: "POST" },
+      );
       statuses.value = {
         ...statuses.value,
         [checkId]: QualityCheckStatusViewSchema.parse(payload),
@@ -228,6 +334,8 @@ export function useQualityCheck() {
     activeTasks,
     connect,
     refresh,
+    loadEndpoints,
+    loadSkills,
     fetchStatus,
     fetchReport,
     create,

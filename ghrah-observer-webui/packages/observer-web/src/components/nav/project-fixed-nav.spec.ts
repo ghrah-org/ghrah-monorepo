@@ -7,10 +7,10 @@
 import { useProjectsStore } from "@ghrah/observer-core";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import ProjectFixedNav from "./project-fixed-nav.vue";
 
-const ALWAYS_ENABLED_ROWS = 2; // 「自进化」「质量检查」不依赖 Project；其余是 Project 视图
+const ALWAYS_ENABLED_ROWS = 2; // 「自进化」走 hash 页；「质量检查」进工作区 tab（无 Project 也可打开）
 
 describe("ProjectFixedNav", () => {
   beforeEach(() => {
@@ -26,28 +26,10 @@ describe("ProjectFixedNav", () => {
     expect(projectRows.every((button) => button.attributes("disabled") !== undefined)).toBe(true);
   });
 
-  it("opens the quality page without a project so it can prompt for one", async () => {
+  it("opens the quality view without a project so the panel can prompt", async () => {
     const wrapper = mount(ProjectFixedNav);
     await wrapper.findAll("button")[1].trigger("click");
-    expect(window.location.hash).toBe("#/quality");
-  });
-
-  it("opens the quality page through the in-app hash route", async () => {
-    const projects = useProjectsStore();
-    projects.setProjectsFromList([
-      { project_id: "p1", name: "Project One", archived_at: null } as never,
-    ]);
-    projects.setActiveProject("p1");
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
-    const wrapper = mount(ProjectFixedNav);
-    const rows = wrapper.findAll("button");
-    expect(rows[1].text()).toContain("Quality check");
-
-    await rows[1].trigger("click");
-
-    expect(window.location.hash).toBe("#/quality");
-    expect(open).not.toHaveBeenCalled();
-    open.mockRestore();
+    expect(wrapper.emitted("openProjectView")).toEqual([[{ kind: "quality", projectId: "" }]]);
   });
 
   it("opens the evolution page through the in-app hash route", async () => {
@@ -57,7 +39,6 @@ describe("ProjectFixedNav", () => {
   });
 
   it("emits project-scoped fixed views", async () => {
-    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const projects = useProjectsStore();
     projects.setProjectsFromList([
       { project_id: "p1", name: "Project One", archived_at: null } as never,
@@ -68,12 +49,12 @@ describe("ProjectFixedNav", () => {
     for (const button of wrapper.findAll("button")) await button.trigger("click");
 
     expect(wrapper.emitted("openProjectView")).toEqual([
+      [{ kind: "quality", projectId: "p1" }],
       [{ kind: "changes", projectId: "p1" }],
       [{ kind: "agents", projectId: "p1" }],
       [{ kind: "assembly", projectId: "p1" }],
       [{ kind: "artifacts", projectId: "p1" }],
       [{ kind: "project", projectId: "p1" }],
     ]);
-    open.mockRestore();
   });
 });
