@@ -17,6 +17,7 @@ from ghrah.protocol.views.core import (
     MessageView,
     NodeView,
     SessionCatalogView,
+    TrajectoryCatalogView,
     TurnListView,
     TurnView,
 )
@@ -29,6 +30,8 @@ class ChainQueries(Protocol):
     async def node(self, *, agent_id: str, node_id: str) -> NodeView | None: ...
 
     async def catalog(self, *, agent_id: str) -> SessionCatalogView: ...
+
+    async def trajectories(self) -> TrajectoryCatalogView: ...
 
     async def meta(self, *, agent_id: str) -> ChainMetaView: ...
 

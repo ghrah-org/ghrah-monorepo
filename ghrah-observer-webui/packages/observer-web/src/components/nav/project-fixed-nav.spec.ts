@@ -7,21 +7,37 @@
 import { useProjectsStore } from "@ghrah/observer-core";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectFixedNav from "./project-fixed-nav.vue";
+
+const DEMO_ROWS = 2; // 「自进化」「质量检查」不属于 project 视图，始终可点
 
 describe("ProjectFixedNav", () => {
   beforeEach(() => setActivePinia(createPinia()));
 
-  it("disables all entries without an active project", () => {
+  it("disables project views without an active project", () => {
     const wrapper = mount(ProjectFixedNav);
     expect(wrapper.text()).toContain("Select a project to open project views");
-    expect(
-      wrapper.findAll("button").every((button) => button.attributes("disabled") !== undefined),
-    ).toBe(true);
+    const projectRows = wrapper.findAll("button").slice(DEMO_ROWS);
+    expect(projectRows).toHaveLength(5);
+    expect(projectRows.every((button) => button.attributes("disabled") !== undefined)).toBe(true);
+  });
+
+  it("opens the quality demo in a new tab", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const wrapper = mount(ProjectFixedNav);
+    const rows = wrapper.findAll("button");
+    expect(rows[1].text()).toContain("Quality check");
+
+    await rows[1].trigger("click");
+
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(String(open.mock.calls[0][0])).toContain("quality-demo/index.html");
+    open.mockRestore();
   });
 
   it("emits project-scoped fixed views", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const projects = useProjectsStore();
     projects.setProjectsFromList([
       { project_id: "p1", name: "Project One", archived_at: null } as never,
@@ -38,5 +54,6 @@ describe("ProjectFixedNav", () => {
       [{ kind: "artifacts", projectId: "p1" }],
       [{ kind: "project", projectId: "p1" }],
     ]);
+    open.mockRestore();
   });
 });

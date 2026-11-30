@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Evolution worker 的数据库扫描与领取契约测试。"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from ghrah.evolution.domain.models import TaskRecord
+from ghrah.evolution.tasks.store import TaskStore
+
+from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
+from ghrah.subject.evolution.worker import EvolutionWorker
+
+
+def _config(root: Path) -> EvolutionConfig:
+    return EvolutionConfig(root=root, default_model="test", mode="ingest")
+
+
+def _task(root: Path, task_id: str) -> None:
+    task_dir = root / task_id
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text("{}", encoding="utf-8")
+    with TaskStore(task_dir / "evolution.db") as store:
+        store.create_task(
+            TaskRecord(
+                task_id=task_id,
+                ability_full_name="demo.cutter",
+                base_version="0.1.0",
+                base_digest="sha256:" + "0" * 64,
+                pool_sha256="sha256:" + "1" * 64,
+                report_sha256="sha256:" + "2" * 64,
+                status="created",
+                created_at="2026-11-26T00:00:00Z",
+            )
+        )
+
+
+def test_claim_next_scans_task_store(tmp_path: Path) -> None:
+    _task(tmp_path, "t1")
+    service = EvolutionService(_config(tmp_path))
+    assert service.claim_next() == "t1"
+    with TaskStore(tmp_path / "t1" / "evolution.db") as store:
+        assert store.get_task("t1").status == "ingesting"
+    assert service.claim_next() is None
+
+
+def test_recover_orphans_requeues_intermediate_task(tmp_path: Path) -> None:
+    _task(tmp_path, "t1")
+    with TaskStore(tmp_path / "t1" / "evolution.db") as store:
+        store.update_task("t1", status="running")
+    service = EvolutionService(_config(tmp_path))
+    assert service.recover_orphans() == 1
+    with TaskStore(tmp_path / "t1" / "evolution.db") as store:
+        assert store.get_task("t1").status == "created"
+
+
+async def test_worker_executes_claimed_task() -> None:
+    class FakeService:
+        def __init__(self) -> None:
+            self.pending = ["t1"]
+            self.executed: list[str] = []
+
+        def claim_next(self) -> str | None:
+            return self.pending.pop(0) if self.pending else None
+
+        def recover_orphans(self) -> int:
+            return 0
+
+        async def execute_claim(self, task_id: str) -> None:
+            self.executed.append(task_id)
+
+    fake = FakeService()
+    worker = EvolutionWorker(fake, interval=0.01)  # type: ignore[arg-type]
+    worker.start()
+    for _ in range(50):
+        if fake.executed:
+            break
+        await asyncio.sleep(0.01)
+    await worker.stop()
+    assert fake.executed == ["t1"]

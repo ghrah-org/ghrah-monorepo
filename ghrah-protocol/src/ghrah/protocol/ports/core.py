@@ -37,6 +37,12 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
+from ghrah.protocol.quality_control import (
+    QualityCheckHandleView,
+    QualityCheckReportView,
+    QualityCheckStatusView,
+    QualityCheckSummaryView,
+)
 from ghrah.protocol.shell_allow import ShellAllowValidationRequest, ShellBuiltinRulesView
 from ghrah.protocol.views.common import Page
 from ghrah.protocol.views.core import (
@@ -65,6 +71,7 @@ from ghrah.protocol.views.core import (
     PublishedMessageView,
     SessionCatalogView,
     ToolView,
+    TrajectoryCatalogView,
     TurnAbortView,
     TurnListView,
     TurnRollbackPreviewView,
@@ -117,6 +124,10 @@ class SessionOperations(Protocol):
 
     async def catalog(self, *, agent_id: AgentId) -> SessionCatalogView:
         """读取会话目录与分支表；无链数据时返回空目录。"""
+        ...
+
+    async def trajectories(self) -> TrajectoryCatalogView:
+        """读取当前 Core 分区内全部可见会话轨迹摘要。"""
         ...
 
     async def history(
@@ -728,6 +739,69 @@ class CoreCatalogPort(Protocol):
 
         Raises:
             ApiError: 归档格式不支持、包内容不合法或安装失败
+        """
+        ...
+
+    async def quality_create(
+        self,
+        *,
+        root: str,
+        package: str,
+        skill: str | None = None,
+        model_endpoint: str | None = None,
+        max_turns: int | None = None,
+        max_tool_calls: int | None = None,
+        timeout_s: int | None = None,
+    ) -> QualityCheckHandleView:
+        """创建一次质量检查任务（异步执行，立即返回句柄）。
+
+        Args:
+            root: 任务存储根目录（绝对路径，不得落在被检查包内）
+            package: ability 包根目录
+            skill: 目标 skill 成员键；单成员包可省略
+            model_endpoint: 模型端点名（覆盖配置默认值）
+            max_turns: 模型轮次上限（覆盖配置默认值）
+            max_tool_calls: 工具调用上限（覆盖配置默认值）
+            timeout_s: 整体超时秒数（覆盖配置默认值）
+
+        Returns:
+            任务句柄；后续 ``quality_status`` / ``quality_result`` 用它定位
+
+        Raises:
+            ApiError: ``INVALID_ARGUMENT``（参数）/ ``INVALID_PACKAGE``（包内容）/
+                ``UNAVAILABLE``（模型端点不可用或目录不可写）
+        """
+        ...
+
+    async def quality_status(self, *, root: str, check_id: str) -> QualityCheckStatusView:
+        """查询质量检查任务状态（读盘，重启后仍可用）。
+
+        Raises:
+            ApiError: ``NOT_FOUND``（任务不存在）
+        """
+        ...
+
+    async def quality_result(self, *, root: str, check_id: str) -> QualityCheckReportView:
+        """读取质量检查报告。
+
+        Raises:
+            ApiError: ``NOT_FOUND``（任务不存在）/ ``FAILED_PRECONDITION``（任务未完成，
+                ``details.state`` 给出当前状态）
+        """
+        ...
+
+    async def quality_list(
+        self, *, root: str, limit: int = 50, cursor: str | None = None
+    ) -> Page[QualityCheckSummaryView]:
+        """列出根下的质量检查任务（创建时间降序）。"""
+        ...
+
+    async def quality_start(self, *, root: str, check_id: str) -> QualityCheckStatusView:
+        """启动一条待启动（或被中断）的质量检查任务。
+
+        Raises:
+            ApiError: ``NOT_FOUND``（任务不存在）/ ``FAILED_PRECONDITION``（状态不可启动、
+                已被其它执行者认领，或重试次数用尽）/ ``UNAVAILABLE``（模型端点不可用）
         """
         ...
 

@@ -75,6 +75,8 @@ __all__ = [
     "HitlRequestView",
     "HitlRequestListView",
     "HistoryView",
+    "TrajectoryCatalogView",
+    "TrajectoryView",
     "MailboxSummaryView",
     "MessageIdListView",
     "MessageView",
@@ -189,6 +191,29 @@ class HistoryView(BaseModel):
     branch_id: str = ""
     active_session_id: str = ""
     nodes: list[NodeView] = Field(default_factory=list)
+
+
+class TrajectoryView(BaseModel):
+    """跨 agent 的会话轨迹摘要（``sessions.trajectories``）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str
+    agent_id: str = ""
+    branch_id: str = ""
+    title: str = ""
+    node_count: int = 0
+    started_at: str = ""
+    updated_at: str = ""
+    ability_names: list[str] = Field(default_factory=list)
+
+
+class TrajectoryCatalogView(BaseModel):
+    """当前 Core 分区内的全部可见轨迹摘要。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trajectories: list[TrajectoryView] = Field(default_factory=list)
 
 
 class ChainMetaView(BaseModel):

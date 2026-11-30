@@ -84,6 +84,7 @@ from ghrah.protocol.views.core import (
     SessionCatalogView,
     ToolListView,
     ToolView,
+    TrajectoryCatalogView,
     TurnAbortView,
     TurnListView,
     TurnRollbackPreviewView,
@@ -380,6 +381,11 @@ class _Sessions:
         """按 id 读取会话目录。"""
         raw = await self._facade._call("sessions.catalog", agent_id=agent_id)
         return SessionCatalogView.model_validate(raw)
+
+    async def trajectories(self) -> TrajectoryCatalogView:
+        """读取当前 Core 分区内全部可见轨迹摘要。"""
+        raw = await self._facade._call("sessions.trajectories")
+        return TrajectoryCatalogView.model_validate(raw)
 
     async def history(
         self,

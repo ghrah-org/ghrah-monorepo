@@ -27,6 +27,8 @@ from ghrah.protocol.views.core import (
     NodeView,
     SessionCatalogView,
     SessionView,
+    TrajectoryCatalogView,
+    TrajectoryView,
 )
 from ghrah.protocol.views.observer_room import (
     RoomTranscriptView,
@@ -60,6 +62,8 @@ __all__ = [
     "SessionCatalogView",
     "SessionIdView",
     "SessionView",
+    "TrajectoryCatalogView",
+    "TrajectoryView",
     "TurnCardView",
     "TurnDetailView",
     "TurnStatsView",

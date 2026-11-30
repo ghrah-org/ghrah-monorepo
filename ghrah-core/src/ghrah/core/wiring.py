@@ -170,17 +170,25 @@ def build_core_catalog(
     install_root: str | None = None,
     agentconf_db_path: str | None = None,
     grant_policy: Any = None,
+    quality_settings: Any = None,
+    quality_service: Any = None,
 ) -> CoreCatalog:
     """构造全局目录端口（无作用域）。
 
     Args:
         install_root: 能力包安装根
-        agentconf_db_path: MCP 探测使用的受信配置库路径
+        agentconf_db_path: MCP 探测与质量检查使用的受信配置库路径
         grant_policy: 部署显式配置的启动授权策略
+        quality_settings: 质量检查配置（``QualityCheckSettings``）；``None`` 时按
+            ``agentconf_db_path`` 构造默认值。装配层显式注入，Core 不读环境变量。
+        quality_service: 已构造好的质量检查服务（测试注入确定性引擎用）；
+            ``None`` 时按 ``quality_settings`` 新建一个
 
     Returns:
         目录端口；零项目时也可用，不打开数据库、不建单元
     """
+    from ghrah.quality import QualityCheckService, QualityCheckSettings
+
     abilities = AbilityReadStore(
         db_path=Path(""),
         scope_id=None,
@@ -188,5 +196,16 @@ def build_core_catalog(
         agentconf_db_path=agentconf_db_path,
         grant_policy=grant_policy,
     )
-    runtime = CoreCatalogRuntime(build_catalog_handlers(abilities))
-    return CoreCatalog(runtime=runtime, closer=abilities.aclose)
+    settings = (
+        quality_settings
+        if quality_settings is not None
+        else QualityCheckSettings(agentconf_db_path=agentconf_db_path)
+    )
+    quality = (
+        quality_service if quality_service is not None else QualityCheckService(settings=settings)
+    )
+    runtime = CoreCatalogRuntime(build_catalog_handlers(abilities, quality))
+    return CoreCatalog(
+        runtime=runtime,
+        closer=lambda: _close_all(abilities.aclose, quality.aclose),
+    )

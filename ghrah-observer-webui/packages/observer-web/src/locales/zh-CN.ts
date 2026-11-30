@@ -330,6 +330,8 @@ export default {
   },
   projectNav: {
     label: "Project 视图",
+    evolution: "自进化",
+    quality: "质量检查",
     changes: "变更",
     agents: "Agent 概览",
     assembly: "装配",

@@ -350,6 +350,8 @@ export default {
   },
   projectNav: {
     label: "Project views",
+    evolution: "Evolution",
+    quality: "Quality check",
     changes: "Changes",
     agents: "Agent overview",
     assembly: "Assembly",
