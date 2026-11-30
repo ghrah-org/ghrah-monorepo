@@ -89,6 +89,7 @@ class ToolSurfaceRuntime:
         bound: Collection[str] | None = None,
         on_bound_change: Callable[[frozenset[str]], Awaitable[None]] | None = None,
         member_snapshot: Callable[[], Awaitable[list[Any] | None]] | None = None,
+        scripts_enabled: bool = True,
     ) -> None:
         if type(loaded_limit) is not int or loaded_limit < 0:
             raise ValueError("loaded_limit 必须是非负整数")
@@ -111,6 +112,7 @@ class ToolSurfaceRuntime:
         self._on_bound_change = on_bound_change
         # 实例快照成员的只读回调（`search_tools` 读 axes）；None = 未接线实例库。
         self._member_snapshot = member_snapshot
+        self.scripts_enabled = scripts_enabled
 
     def bind_run(self, run: str) -> None:
         """由生命周期边界固定 run，不允许旧对象绑定新代次。"""
@@ -228,7 +230,9 @@ class ToolSurfaceRuntime:
             for skill in node.skills
             for script in skill.scripts
         )
-        extras = controls + ([RunScriptTool(self).bind_tool()] if scripts else [])
+        extras = controls + (
+            [RunScriptTool(self).bind_tool()] if self.scripts_enabled and scripts else []
+        )
         config = self.config
         if self._bound is not None:
             # 绑定集合决定常驻集：bound 的成员进静态装配，其余可见成员留给
@@ -557,6 +561,8 @@ class ToolSurfaceRuntime:
 
     async def run_script(self, call: OperationCall) -> ActionResult:
         """复用已有脚本运行器；受信身份由本次装配固定。"""
+        if not self.scripts_enabled:
+            return _failure("Script execution is unavailable under permission authority v2")
         try:
             self.validate_call(call)
             request = ScriptInput.model_validate(call.arguments)

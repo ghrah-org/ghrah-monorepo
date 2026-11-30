@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
@@ -43,7 +44,7 @@ from ghrah.context.turn import TurnRevokedError
 from ghrah.core.ability_protocol import AbilityProtocol
 from ghrah.core.event_publisher import EventPublisher
 from ghrah.core.events import HITLRequestEvent, HITLResolvedEvent, TurnWaitingHitlEvent
-from ghrah.core.hitl import HITLFutureStore, HITLPromiseRegistry, HITLResult
+from ghrah.core.hitl import DEFAULT_HITL_TIMEOUT, HITLFutureStore, HITLPromiseRegistry, HITLResult
 from ghrah.types.results import ActionOutcome, ActionResult
 
 if TYPE_CHECKING:
@@ -227,7 +228,7 @@ class LocalAbilityExecutor(AbilityExecutor):
         hooks: list[Hook] | None = None,
         hook_runner: HookRunner | None = None,
         event_publisher: EventPublisher | None = None,
-        hitl_timeout: float = 300.0,
+        hitl_timeout: float = DEFAULT_HITL_TIMEOUT,
         workspace_root: str | None = None,
         hitl_promise_registry: HITLPromiseRegistry | None = None,
         supervisor: Any = None,
@@ -241,7 +242,7 @@ class LocalAbilityExecutor(AbilityExecutor):
             hooks: 已注册的 Hook 列表
             hook_runner: 可选共享 HookRunner（由 ActorAgent 注入）
             event_publisher: 事件发布器（默认 NullEventPublisher）
-            hitl_timeout: HITL 等待超时时间（秒）
+            hitl_timeout: HITL 等待超时时间（秒），负值表示无限等待
             workspace_root: 工作区根目录，用于将相对路径解析到沙盒内（None 表示不解析）
             hitl_promise_registry: HITL promise 注册表（CoreUnit 注入，unit 命令面
                 按 promise_id 翻译回三元组；None 时 standalone 模式跳过注册）
@@ -353,34 +354,50 @@ class LocalAbilityExecutor(AbilityExecutor):
         reviewer = getattr(ability, "permission_reviewer", None)
         decision: PermissionDecision | None = None
         if reviewer is not None:
-            decision = await reviewer.begin(call)
-            if decision.enforce:
-                denial = await self._enforce_permission_review(decision, reviewer, call, services)
-                if denial is not None:
-                    return denial
+            try:
+                decision = await reviewer.begin(call)
+            except TurnRevokedError:
+                raise
+            except Exception:
+                logger.exception("Permission review failed for %s", call.member.member)
+                if reviewer.enforce:
+                    return ActionResult(
+                        outcome=ActionOutcome.FAILURE,
+                        data={"error": "Permission review unavailable"},
+                    )
+        if decision is not None and decision.enforce:
+            denial = await self._enforce_permission_review(decision, reviewer, call, services)
+            if denial is not None:
+                return denial
 
         # PRE_EXECUTE hook（ability 级）
         hook_result = await self._hook_runner.run(HookPoint.PRE_EXECUTE, call, services)
 
         # 审查之后、执行之前，参数不得被改写；批准只覆盖被审查的那一份参数。
-        if decision is not None and arguments_digest(call.arguments) != (
-            decision.verdict.arguments_digest
-        ):
-            decision = reviewer.re_review(decision, arguments=call.arguments)
-            if decision.enforce and decision.verdict.decision is not PermissionEffect.ALLOW:
-                return self._permission_failure(
-                    decision.verdict, prefix="Parameters changed after review"
-                )
+        if decision is not None and decision.enforce:
+            if arguments_digest(call.arguments) != decision.verdict.arguments_digest:
+                decision = reviewer.re_review(decision, arguments=call.arguments)
+                if decision.verdict.decision is not PermissionEffect.ALLOW:
+                    return self._permission_failure(
+                        decision.verdict, prefix="Parameters changed after review"
+                    )
 
         if decision is not None and not decision.enforce:
-            record_permission_shadow(
-                compare_permission_shadow(
-                    agent=self._agent_name,
-                    call=call,
-                    decision=decision,
-                    hook_result=hook_result,
+            try:
+                if arguments_digest(call.arguments) != decision.verdict.arguments_digest:
+                    decision = reviewer.re_review(decision, arguments=call.arguments)
+                record_permission_shadow(
+                    compare_permission_shadow(
+                        agent=self._agent_name,
+                        call=call,
+                        decision=decision,
+                        hook_result=hook_result,
+                    )
                 )
-            )
+            except TurnRevokedError:
+                raise
+            except Exception:
+                logger.exception("Shadow permission comparison failed for %s", call.member.member)
 
         # 处理 Hook 结果
         if hook_result is not None:
@@ -811,14 +828,17 @@ class LocalAbilityExecutor(AbilityExecutor):
         """登记审批请求后发布事件，等待人工审批或超时。"""
         tool_call_id = call.tool_call_id or uuid.uuid4().hex
         promise_id = uuid.uuid4().hex
+        finite_wait = math.isfinite(self._hitl_timeout) and self._hitl_timeout >= 0
         degraded = (
-            self._hitl_timeout_limit > 0
+            finite_wait
+            and self._hitl_timeout_limit > 0
             and self._consecutive_hitl_timeouts >= self._hitl_timeout_limit
         )
-        wait_timeout = self._hitl_degraded_timeout if degraded else self._hitl_timeout
+        configured_timeout = self._hitl_degraded_timeout if degraded else self._hitl_timeout
+        wait_timeout = configured_timeout if 0 <= configured_timeout < math.inf else None
         deadline_at = (
             (datetime.now(UTC) + timedelta(seconds=wait_timeout)).isoformat()
-            if 0 <= wait_timeout < float("inf")
+            if wait_timeout is not None
             else None
         )
         cm = services.get(CONTEXT_MANAGER)

@@ -23,6 +23,7 @@ from ghrah.ability.access import (
     StartupGrantMaterializer,
 )
 from ghrah.ability.assembly import AbilityAssembly
+from ghrah.core.agents import AgentInstanceStore
 from ghrah.core.unit import CoreUnitConfig
 from ghrah.core.wiring import build_core_port
 from ghrah.manifest.parser import parse_agent_manifest
@@ -81,7 +82,7 @@ async def _materialized(
     return db_path, workspace
 
 
-def _port(tmp_path: Path, db_path: Path, workspace: Path):
+def _port(tmp_path: Path, db_path: Path, workspace: Path, **deployment):
     """构造不启动 Core 单元的作用域端口。"""
 
     def unexpected_core_start(_):
@@ -94,6 +95,7 @@ def _port(tmp_path: Path, db_path: Path, workspace: Path):
         config_factory=lambda: CoreUnitConfig(
             project_id="project",
             workspace_root=str(workspace),
+            **deployment,
         ),
         unit_factory=unexpected_core_start,
     )
@@ -114,6 +116,35 @@ async def test_explain_standard_allows_inside_workspace(tmp_path: Path) -> None:
         assert view.decision is PermissionEffect.ALLOW
         assert view.policy_revision == 0
         assert "auto-approved" in view.reason
+    finally:
+        await port.aclose()
+
+
+async def test_explain_applies_the_saved_member_request(tmp_path: Path) -> None:
+    db_path, workspace = await _materialized(tmp_path)
+    path = tmp_path / "agents.sqlite3"
+    instances = AgentInstanceStore(path)
+    await instances.start()
+    try:
+        await instances.save(
+            agent_id=AGENT_ID,
+            name="explainer",
+            config={},
+            members=[{"member": "ghrah.fs.write_file", "permissions": {"fs_read_only": True}}],
+        )
+    finally:
+        await instances.close()
+
+    port = _port(tmp_path, db_path, workspace, agent_instances_path=str(path))
+    try:
+        view = await port.permissions.explain(
+            agent_id=AGENT_ID,
+            request=PermissionExplainRequest(
+                tool_name="write_file",
+                arguments={"file_path": str(workspace / "note.txt")},
+            ),
+        )
+        assert view.decision is PermissionEffect.DENY and "fs_write" in view.reason
     finally:
         await port.aclose()
 

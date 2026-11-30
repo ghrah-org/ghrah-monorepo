@@ -115,6 +115,7 @@ class PermissionFacts:
         require_approval_by_default: 兼容层中未声明审批要求时的兜底策略。
         safe_extra_commands: 部署方追加的基础命令 safe 白名单。
         safe_extra_sub_commands: 部署方追加的子命令 safe 白名单。
+        shell_allow: 本次审查读到的项目命令记忆。
     """
 
     ceiling: tuple[str, ...] = ()
@@ -130,6 +131,7 @@ class PermissionFacts:
     require_approval_by_default: bool = True
     safe_extra_commands: tuple[str, ...] = ()
     safe_extra_sub_commands: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    shell_allow: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

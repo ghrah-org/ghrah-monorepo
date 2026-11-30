@@ -83,6 +83,7 @@ class HITLPolicyConfig:
     - safe_extra_commands：部署方追加的基础命令 safe 白名单（如 pnpm、make）
     - safe_extra_sub_commands：部署方追加的子命令 safe 白名单
       （{"pnpm": ("test", "type-check")} 形状；只增不减，保持 fail-closed）
+    - wait_timeout：审批等待秒数，默认 -1 表示无限等待
     - hitl_consecutive_timeout_limit：连续超时熔断阈值（连续 N 次审批超时后
       后续等待降级为 hitl_degraded_timeout；0 = 禁用，默认零隐式）
     - hitl_degraded_timeout：熔断降级后的等待秒数
@@ -102,6 +103,7 @@ class HITLPolicyConfig:
     hitl_consecutive_timeout_limit: int = 0
     hitl_degraded_timeout: float = 30.0
     environment_injection: bool = False
+    wait_timeout: float = -1.0
 
 
 @dataclass
@@ -554,7 +556,7 @@ class SubjectConfig:
         例如：GHRAH_SUBJECT_CORE_URL, GHRAH_SUBJECT_HITL_POLICY_WORKSPACE_ROOT
 
         - GHRAH_SUBJECT_SANDBOX_DEFAULT_TIMEOUT（回退 GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT）
-        - GHRAH_SUBJECT_ABILITY_HITL_TIMEOUT（回退 GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT）
+        - GHRAH_SUBJECT_HITL_WAIT_TIMEOUT（默认 -1。兼容旧审批变量及显式的旧命令超时）
         - GHRAH_SUBJECT_TRANSPORT_CORE_KIND / GHRAH_SUBJECT_TRANSPORT_OBSERVER_KIND
         - GHRAH_SUBJECT_ENABLED_UNITS（逗号分隔，第三方 Unit allowlist）
         - GHRAH_SUBJECT_PROJECT_BOOTSTRAP_WORKSPACE_LOCATOR
@@ -590,7 +592,17 @@ class SubjectConfig:
         - GHRAH_SUBJECT_HITL_DEGRADED_TIMEOUT（熔断降级后的等待秒数，默认 30）
         - GHRAH_SUBJECT_ENVIRONMENT_INJECTION（环境信息注入开关，true/false）
         """
+        wait_timeout = -1.0
+        for name in (
+            "GHRAH_SUBJECT_HITL_WAIT_TIMEOUT",
+            "GHRAH_SUBJECT_ABILITY_HITL_TIMEOUT",
+            "GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT",
+        ):
+            if (value := os.environ.get(name)) is not None:
+                wait_timeout = _safe_float(value, -1.0, name)
+                break
         hitl_policy = HITLPolicyConfig(
+            wait_timeout=wait_timeout,
             auto_approve_abilities=os.environ.get(
                 "GHRAH_SUBJECT_HITL_AUTO_APPROVE_ABILITIES", ""
             ).split(",")

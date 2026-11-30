@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from ghrah.protocol.ability_tree import RevokeAbilityRequest
+from ghrah.protocol.permission_control import PermissionMode, PermissionPolicy
 
 from ghrah.ability.access import (
     AbilityAccessStore,
@@ -16,9 +18,13 @@ from ghrah.ability.access import (
     StartupGrantMaterializer,
 )
 from ghrah.ability.assembly import AbilityAssembly
+from ghrah.ability.execution.execution_services import ExecutionServices
+from ghrah.ability.execution.executor import HITLWaitResult, LocalAbilityExecutor
+from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.permissions.command_safety import CommandApprovalHook
 from ghrah.ability.permissions.fs_permissions import AccessApprovalHook
 from ghrah.manifest.parser import parse_agent_manifest
+from ghrah.manifest.types import PermissionFlags
 
 AGENT_ID = "a" * 32
 AGENT_YAML = """\
@@ -119,6 +125,9 @@ async def test_v2_removes_permission_hooks_and_enforces_reviewer(store, tmp_path
     assert command.permission_reviewer is not None
     assert not any(isinstance(hook.inner, AccessApprovalHook) for hook in write_file.get_hooks())
     assert not any(isinstance(hook.inner, CommandApprovalHook) for hook in command.get_hooks())
+    assert all(tool.name != "run_script" for tool in result.abilities)
+    script = await result.abilities.tool_surface.run_script(OperationCall())
+    assert "unavailable under permission authority v2" in script.data["error"]
 
 
 async def test_v2_projects_facts_from_current_authorities(store, tmp_path: Path) -> None:
@@ -142,6 +151,81 @@ def test_config_defaults_to_legacy() -> None:
     from ghrah.core.unit import CoreUnitConfig
 
     assert CoreUnitConfig().permission_authority == "legacy"
+
+
+async def test_grant_revocation_during_approval_stops_real_projected_tool(
+    store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assembly, resolved = _resolved()
+    materializer = _materializer(store, assembly, tmp_path, "v2")
+    built = await materializer.materialize(agent=AGENT_ID, resolved=resolved)
+    await materializer.bind_run(AGENT_ID, built)
+    tool = next(tool for tool in built.abilities if tool.name == "read_file")
+    binding = _tools(built)["read_file"]
+    await store.write_permission_policy(
+        OPERATOR,
+        AGENT_ID,
+        PermissionPolicy.model_validate(
+            {"rules": [{"id": "ask-read", "match": {"member": "read_file"}, "effect": "ask"}]}
+        ),
+        0,
+    )
+    note = tmp_path / "note.txt"
+    note.write_text("must not be returned", encoding="utf-8")
+    executor = LocalAbilityExecutor(agent_name="test")
+    approval_requested = False
+
+    async def approve_after_revocation(*_args, **_kwargs):
+        nonlocal approval_requested
+        approval_requested = True
+        await store.write_revoke(
+            OPERATOR,
+            AGENT_ID,
+            RevokeAbilityRequest(
+                alias=binding.alias,
+                expected_revision=built.revision,
+                members=["operations/read_file"],
+            ),
+        )
+        return HITLWaitResult(outcome="approved")
+
+    monkeypatch.setattr(executor, "_await_hitl_request", approve_after_revocation)
+    result = await executor.execute_ability(
+        tool, OperationCall(arguments={"file_path": str(note)}), ExecutionServices()
+    )
+    assert approval_requested
+    assert result.outcome.value == "failure"
+    assert "grant or tool binding was revoked" in result.data["error"]
+
+
+async def test_full_access_keeps_path_bound_for_restored_tool(store, tmp_path: Path) -> None:
+    assembly, resolved = _resolved()
+    entry = next(item for item in resolved.abilities if item.ability_name == "ghrah.fs.read_file")
+    inside = tmp_path / "allowed"
+    inside.mkdir()
+    entry.requested_permissions = PermissionFlags(allowed_paths=[str(inside)], require_hitl=False)
+    materializer = _materializer(store, assembly, tmp_path, "v2")
+    await materializer.materialize(agent=AGENT_ID, resolved=resolved)
+    built = await materializer.materialize_stored(agent=AGENT_ID, resolved=resolved)
+    await materializer.bind_run(AGENT_ID, built)
+    await store.write_permission_policy(
+        OPERATOR, AGENT_ID, PermissionPolicy(mode=PermissionMode.FULL_ACCESS), 0
+    )
+    tool = next(tool for tool in built.abilities if tool.name == "read_file")
+    executor = LocalAbilityExecutor(agent_name="test")
+    allowed, denied = inside / "note.txt", tmp_path / "note.txt"
+    for path in (allowed, denied):
+        path.write_text("contents", encoding="utf-8")
+
+    ok = await executor.execute_ability(
+        tool, OperationCall(arguments={"file_path": str(allowed)}), ExecutionServices()
+    )
+    blocked = await executor.execute_ability(
+        tool, OperationCall(arguments={"file_path": str(denied)}), ExecutionServices()
+    )
+    assert ok.outcome.value == "success"
+    assert blocked.outcome.value == "failure"
+    assert "outside the declared access scope" in blocked.data["error"]
 
 
 def test_deployment_permission_reports_configured_authority() -> None:

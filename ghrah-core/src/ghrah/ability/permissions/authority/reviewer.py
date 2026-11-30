@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -26,6 +27,10 @@ from ghrah.ability.permissions.authority.model import (
     PermissionVerdict,
 )
 from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
+from ghrah.ability.permissions.bash_classify_frontend import (
+    classify_command_expression,
+    iter_classified_segments,
+)
 from ghrah.ability.permissions.command_safety import (
     CommandSafetyCategory,
     CommandSafetyChecker,
@@ -33,8 +38,10 @@ from ghrah.ability.permissions.command_safety import (
 from ghrah.ability.permissions.command_scope import (
     command_entry_covers,
     command_in_scope,
+    parse_command_entry,
 )
 from ghrah.ability.permissions.fs_permissions import FSPermissionChecker
+from ghrah.ability.permissions.shell_allow import ShellAllowLookup
 
 __all__ = ["PermissionReviewer", "review"]
 
@@ -67,7 +74,7 @@ def _command_category(facts: PermissionFacts, intent: CallIntent) -> CommandSafe
             ),
             workspace_root=facts.workspace_root,
             denied_paths=list(facts.scope.denied_paths) or None,
-            require_approval=True,
+            require_approval=facts.scope.require_hitl,
             deny_all_paths=facts.scope.allowed_paths == (),
             read_only=(
                 facts.scope.fs_read_only
@@ -83,18 +90,27 @@ def _command_category(facts: PermissionFacts, intent: CallIntent) -> CommandSafe
             extra_commands=facts.safe_extra_commands,
             extra_sub_commands=dict(facts.safe_extra_sub_commands),
         )
-    return checker.check_command(intent.command or "", working_dir=intent.working_dir).category
+    return checker.check_command(
+        intent.command or "",
+        working_dir=intent.working_dir,
+        shell_allow=[{"kind": kind, "key": key} for kind, key in facts.shell_allow],
+    ).category
 
 
 def _path_auto_approved(facts: PermissionFacts, path: str) -> bool:
     """路径是否落在声明的自动批准范围内。"""
     allowed = facts.scope.allowed_paths
     if allowed is None:
-        return _inside(path, facts.effective)
+        return facts.workspace_root is not None and _inside(path, (facts.workspace_root,))
     return bool(allowed) and _inside(path, allowed)
 
 
-def _rule_matches(rule: PermissionRule, facts: PermissionFacts, intent: CallIntent) -> bool:
+def _rule_matches(
+    rule: PermissionRule,
+    facts: PermissionFacts,
+    intent: CallIntent,
+    command_entries: tuple[tuple[str, str | None], ...],
+) -> bool:
     """规则的全部选择器须同时满足。"""
     match = rule.match
     if match.member is not None and match.member != intent.member:
@@ -105,10 +121,15 @@ def _rule_matches(rule: PermissionRule, facts: PermissionFacts, intent: CallInte
         if not any(_inside(path, tuple(targets)) for path in intent.paths):
             return False
     if match.command_prefix is not None:
-        if not intent.command_base:
-            return False
-        if not command_entry_covers(match.command_prefix, intent.command_base, intent.command_sub):
-            return False
+        accepted = [
+            command_entry_covers(match.command_prefix, base, sub) for base, sub in command_entries
+        ]
+        # 一个允许规则必须覆盖整条表达式；限制规则命中任一段即生效。
+        return (
+            bool(accepted) and all(accepted)
+            if rule.effect is PermissionEffect.ALLOW
+            else any(accepted)
+        )
     return True
 
 
@@ -128,6 +149,12 @@ def _hard_denial(
             return f"path is outside the effective granted roots: {path}", None
         if facts.scope.denied_paths and _inside(path, facts.scope.denied_paths):
             return f"path is explicitly denied: {path}", None
+        if (
+            intent.command is None
+            and not facts.scope.require_hitl
+            and not _path_auto_approved(facts, path)
+        ):
+            return f"path is outside the declared access scope with approval disabled: {path}", None
     category = None
     if intent.command is not None:
         if facts.scope.denied_commands and command_in_scope(
@@ -137,6 +164,8 @@ def _hard_denial(
         category = _command_category(facts, intent)
         if category is CommandSafetyCategory.DANGEROUS:
             return f"command is classified as dangerous: {intent.command}", category
+        if not intent.command_base and category is not CommandSafetyCategory.SAFE:
+            return "complex command has no safe classification", category
     return None, category
 
 
@@ -263,8 +292,15 @@ def _evaluate(
             arguments_digest=intent.arguments_digest,
         )
 
+    command_entries: tuple[tuple[str, str | None], ...] = ()
+    if intent.command is not None and any(rule.match.command_prefix for rule in policy.rules):
+        segments = iter_classified_segments(classify_command_expression(intent.command))
+        parsed = [parse_command_entry(shlex.join(segment.argv)) for segment in segments]
+        if any(entry.ambiguous for entry in parsed):
+            return _deny("cannot match all command segments against policy", intent, facts)
+        command_entries = tuple((entry.base, entry.sub) for entry in parsed)
     for rule in policy.rules:
-        if not _rule_matches(rule, facts, intent):
+        if not _rule_matches(rule, facts, intent, command_entries):
             continue
         effect = rule.effect
         if effect is PermissionEffect.ASK and approved:
@@ -309,6 +345,7 @@ class PermissionReviewer:
         provider: PermissionPolicyProvider,
         enforce: bool,
         member_type: str = "operation",
+        shell_allow_lookup: ShellAllowLookup | None = None,
     ) -> None:
         self._definition = definition
         self._member = member
@@ -316,6 +353,7 @@ class PermissionReviewer:
         self._provider = provider
         self._enforce = enforce
         self._member_type = member_type
+        self._shell_allow_lookup = shell_allow_lookup
 
     @property
     def enforce(self) -> bool:
@@ -354,6 +392,11 @@ class PermissionReviewer:
             policy_revision=snapshot.revision,
         )
         intent = self._intent(facts, call.arguments)
+        if intent.command is not None and not snapshot.explicit and self._shell_allow_lookup:
+            entries = await self._shell_allow_lookup()
+            facts = replace(
+                facts, shell_allow=tuple((entry["kind"], entry["key"]) for entry in entries)
+            )
         verdict = review(
             facts,
             snapshot.policy,

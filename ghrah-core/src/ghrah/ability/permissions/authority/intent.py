@@ -9,8 +9,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ghrah.ability.permissions.authority.model import CallIntent, arguments_digest
+from ghrah.ability.permissions.authority.model import (
+    CallIntent,
+    PermissionFacts,
+    arguments_digest,
+    deployment_roots,
+    intersect_roots,
+)
 from ghrah.ability.permissions.command_scope import normalize_command_entry
+from ghrah.ability.permissions.scope import EffectivePermission
 from ghrah.ability.provider_contracts import (
     CLUSTER_CONTRACT,
     CORE_CONTRACT,
@@ -25,6 +32,7 @@ __all__ = [
     "FS_WRITE_MEMBERS",
     "classify_member",
     "extract_intent",
+    "permission_facts",
 ]
 
 
@@ -32,6 +40,38 @@ FS_WRITE_MEMBERS = frozenset({"write_file", "edit_file", "delete_file", "move_fi
 """文件成员中会修改磁盘的成员键。"""
 
 _CAPABILITIES = ("fs_write", "shell_access", "net_access")
+
+
+def permission_facts(
+    definition: Mapping[str, Any],
+    member: str,
+    declared: PermissionFlags,
+    scope: EffectivePermission,
+    *,
+    grant: tuple[str, ...],
+    workspace_root: str | None,
+    filesystem_roots: tuple[str, ...],
+    auto_approved: bool,
+    require_approval_by_default: bool,
+    safe_extra_commands: tuple[str, ...],
+    safe_extra_sub_commands: tuple[tuple[str, tuple[str, ...]], ...],
+) -> PermissionFacts:
+    """按同一口径为运行审查与配置试算派生成员事实。"""
+    ceiling = deployment_roots(workspace_root, filesystem_roots)
+    required, mutation = classify_member(definition, member, declared)
+    return PermissionFacts(
+        ceiling=ceiling,
+        grant=grant,
+        effective=intersect_roots(grant, ceiling),
+        scope=scope,
+        workspace_root=workspace_root,
+        required=required,
+        mutation=mutation,
+        auto_approved=auto_approved,
+        require_approval_by_default=require_approval_by_default,
+        safe_extra_commands=safe_extra_commands,
+        safe_extra_sub_commands=safe_extra_sub_commands,
+    )
 
 
 def _required_string(schema: Mapping[str, Any], name: str) -> bool:
@@ -99,10 +139,11 @@ def extract_intent(
         schema = {}
 
     paths: list[str] = []
+    properties = schema.get("properties", {})
     for name in admission.path_arguments:
         raw = arguments.get(name)
         if raw is None:
-            if name in schema and _required_string(schema, name):
+            if _required_string(schema, name):
                 return CallIntent(
                     member=member,
                     member_type=member_type,
@@ -111,7 +152,12 @@ def extract_intent(
                     reason=f"path argument '{name}' is missing",
                     arguments_digest=digest,
                 )
-            continue
+            if name in arguments:
+                continue
+            property_schema = properties.get(name) if isinstance(properties, Mapping) else None
+            raw = property_schema.get("default") if isinstance(property_schema, Mapping) else None
+            if raw is None:
+                continue
         if not isinstance(raw, str) or not raw.strip():
             return CallIntent(
                 member=member,
@@ -149,15 +195,6 @@ def extract_intent(
                 arguments_digest=digest,
             )
         command_base, command_sub = normalize_command_entry(raw_command)
-        if not command_base:
-            return CallIntent(
-                member=member,
-                member_type=member_type,
-                mutation=mutation,
-                undecidable=True,
-                reason="command expression cannot be parsed without ambiguity",
-                arguments_digest=digest,
-            )
         command = raw_command
         raw_working_dir = arguments.get("working_dir")
         if isinstance(raw_working_dir, str) and raw_working_dir.strip():

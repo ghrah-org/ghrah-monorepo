@@ -135,6 +135,12 @@ class CommandRunner(Protocol):
     ) -> CommandResult: ...
 
 
+async def resolve_shell_cwd(provider: Callable[[], Awaitable[str | None]] | None) -> str | None:
+    """将部署提供的默认工作目录归一为运行与试算共用的参数。"""
+    value = await provider() if provider is not None else None
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
 class ExecuteCommandAbility(Ability):
     """命令执行能力 — 支持单体和 Subject 双模式。
 
@@ -203,7 +209,7 @@ class ExecuteCommandAbility(Ability):
         """在审批前确定本次调用的工作目录，随后复用同一份参数。"""
         if call.arguments_prepared or call.arguments.get("working_dir") is not None:
             return call
-        cwd = await self._default_shell_cwd()
+        cwd = await resolve_shell_cwd(self._shell_cwd_provider)
         return replace(
             call,
             arguments={**call.arguments, "working_dir": cwd},
@@ -233,16 +239,6 @@ class ExecuteCommandAbility(Ability):
         if self._command_runner is not None:
             return await self._execute_via_runner(command, working_dir)
         return await self._execute_subprocess(command, working_dir)
-
-    async def _default_shell_cwd(self) -> str | None:
-        """Project 配置的 shell 初始目录；未配置或读取失败时不覆盖。"""
-        if self._shell_cwd_provider is None:
-            return None
-        value = await self._shell_cwd_provider()
-        if not isinstance(value, str):
-            return None
-        text = value.strip()
-        return text or None
 
     async def _execute_via_runner(self, command: str, working_dir: str | None) -> ActionResult:
         try:

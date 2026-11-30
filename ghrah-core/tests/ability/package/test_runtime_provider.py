@@ -23,6 +23,7 @@ from ghrah.ability.access import (
 )
 from ghrah.ability.assembly import AbilityAssembly, AbilityAssemblyError
 from ghrah.ability.execution.execution_services import ExecutionServices
+from ghrah.ability.execution.executor import LocalAbilityExecutor
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.package.generate import build
 from ghrah.ability.package.installer import AbilityInstaller
@@ -109,7 +110,7 @@ async def store(tmp_path):
         await db.close()
 
 
-async def _materialize(store, tmp_path, installer, *, policy=GrantPolicy()):
+async def _materialize(store, tmp_path, installer, *, policy=GrantPolicy(), authority="legacy"):
     assembly = AbilityAssembly.select("builtin", install_root=str(installer.root))
     resolved = assembly.source.resolver().resolve(parse_agent_manifest(AGENT_YAML))
     materializer = StartupGrantMaterializer(
@@ -118,6 +119,7 @@ async def _materialize(store, tmp_path, installer, *, policy=GrantPolicy()):
         actor=ACTOR,
         policy=policy,
         workspace_root=str(tmp_path),
+        permission_authority=authority,
     )
     result = await materializer.materialize(agent=AGENT, resolved=resolved)
     await materializer.bind_run(AGENT, result)
@@ -176,6 +178,21 @@ async def test_installed_operation_survives_source_removal_and_uninstall_invalid
             agent=AGENT,
             resolved=assembly.source.resolver().resolve(parse_agent_manifest(AGENT_YAML)),
         )
+
+
+@pytest.mark.parametrize("authority", ["shadow", "v2"])
+async def test_installed_operation_reads_agent_policy(store, tmp_path, authority):
+    installer, _ = _install(tmp_path)
+    note = tmp_path / "memo.txt"
+    note.write_text("installed operation", encoding="utf-8")
+    _, _, _, tool = await _materialize(store, tmp_path, installer, authority=authority)
+    result = await LocalAbilityExecutor(agent_name="test").execute_ability(
+        tool,
+        OperationCall(arguments={"file_path": str(note)}),
+        ExecutionServices(),
+    )
+    assert result.outcome == ActionOutcome.SUCCESS
+    assert result.data == {"text": "installed operation"}
 
 
 @pytest.mark.parametrize(

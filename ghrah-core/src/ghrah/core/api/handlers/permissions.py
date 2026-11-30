@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from typing import Any
 
 from ghrah.protocol.ability_tree import EmptyTreeRequest
@@ -14,19 +13,17 @@ from ghrah.protocol.interface import Handler
 from ghrah.protocol.permission_control import (
     PermissionEffect,
     PermissionExplainView,
-    PermissionPolicy,
     PermissionPresetsView,
 )
 
-from ghrah.ability.permissions.authority.intent import classify_member, extract_intent
-from ghrah.ability.permissions.authority.model import (
-    PermissionFacts,
-    deployment_roots,
-    intersect_roots,
-)
+from ghrah.ability.execution.invocation import OperationCall
+from ghrah.ability.loading.ability_schema import AbilityIdentity
+from ghrah.ability.permissions.authority.intent import permission_facts
 from ghrah.ability.permissions.authority.presets import permission_presets
-from ghrah.ability.permissions.authority.reviewer import review
+from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
+from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
 from ghrah.ability.permissions.scope import resolve_effective_permission
+from ghrah.core.agents.assembly import snapshot_member_permissions
 from ghrah.core.api.interfaces import PermissionExplainCommand
 from ghrah.core.read.ability import AbilityReadStore
 from ghrah.core.read.agent_config import AgentConfigReadStore
@@ -66,8 +63,9 @@ async def _explain(
 ) -> PermissionExplainView:
     """按工具绑定解析成员并用同一审查器试算，不执行效果也不发审批。"""
     deployment = config.deployment()
-    policy_view = await abilities.permission_policy(agent_id=request.agent_id)
-    policy = policy_view.policy or PermissionPolicy()
+    policy_view, target = await abilities.permission_target(
+        agent_id=request.agent_id, tool_name=request.tool_name
+    )
     revision = policy_view.revision
 
     def deny(reason: str) -> PermissionExplainView:
@@ -77,60 +75,58 @@ async def _explain(
             policy_revision=revision,
         )
 
-    target = await abilities.permission_target(
-        agent_id=request.agent_id, tool_name=request.tool_name
-    )
     if target is None:
         return deny(f"unknown tool binding '{request.tool_name}'")
-    binding = target["binding"]
-    grant = target["grant"]
-    definition = target["definition"]
+    member = target.member
+    definition = target.definition
     operation = definition.get("operations", {})
-    member_definition: Any = (
-        operation.get(binding.member) if isinstance(operation, Mapping) else None
-    )
-    if not isinstance(member_definition, Mapping):
-        return deny(f"unknown member '{binding.member}'")
+    member_definition: Any = operation.get(member) if isinstance(operation, Mapping) else None
+    if not isinstance(member_definition, Mapping) or not member_definition.get("expose", True):
+        return deny(f"unknown member '{member}'")
 
     declared = PermissionFlags.model_validate(member_definition.get("permissions") or {})
+    requested = None
+    if deployment.agent_instances_path:
+        async with config.instances(read_only=True) as instances:
+            record = await instances.get(request.agent_id) if instances is not None else None
+        if record is None:
+            return deny("agent instance snapshot is unavailable")
+        identity = AbilityIdentity.model_validate(definition["identity"])
+        requested = snapshot_member_permissions(record.members, identity, member)
     scope = resolve_effective_permission(
         declared,
-        None,
+        requested,
         workspace_root=deployment.workspace_root,
     )
-    ceiling = deployment_roots(deployment.workspace_root, deployment.ability_filesystem_roots)
-    granted = tuple(grant.roots)
-    required, mutation = classify_member(definition, binding.member, declared)
-    facts = replace(
-        PermissionFacts(
-            ceiling=ceiling,
-            grant=granted,
-            effective=intersect_roots(granted, ceiling),
-            scope=scope,
-            workspace_root=deployment.workspace_root,
-            required=required,
-            mutation=mutation,
-            auto_approved=binding.member in deployment.auto_approve_abilities,
-            require_approval_by_default=deployment.require_approval_by_default,
-            safe_extra_commands=deployment.safe_extra_commands,
-            safe_extra_sub_commands=deployment.safe_extra_sub_commands,
-        ),
-        mode=policy.mode,
-        policy_revision=revision,
-    )
-    intent = extract_intent(
+    facts = permission_facts(
         definition,
-        binding.member,
-        request.arguments,
+        member,
+        declared,
+        scope,
+        grant=target.roots,
         workspace_root=deployment.workspace_root,
-        mutation=mutation,
+        filesystem_roots=deployment.ability_filesystem_roots,
+        auto_approved=member in deployment.auto_approve_abilities,
+        require_approval_by_default=deployment.require_approval_by_default,
+        safe_extra_commands=deployment.safe_extra_commands,
+        safe_extra_sub_commands=deployment.safe_extra_sub_commands,
     )
-    verdict = review(
-        facts,
-        policy,
-        intent,
-        legacy_compat=policy_view.policy is None,
+
+    async def load_policy():
+        return policy_view
+
+    reviewer = PermissionReviewer(
+        definition=definition,
+        member=member,
+        facts=facts,
+        provider=PermissionPolicyProvider(load_policy),
+        enforce=False,
+        shell_allow_lookup=deployment.shell_allow_lookup,
     )
+    arguments = dict(request.arguments)
+    if member == "execute_command" and arguments.get("working_dir") is None:
+        arguments["working_dir"] = await deployment.command_working_dir()
+    verdict = (await reviewer.begin(OperationCall(arguments=arguments))).verdict
     return PermissionExplainView(
         decision=verdict.decision,
         reason=verdict.reason,

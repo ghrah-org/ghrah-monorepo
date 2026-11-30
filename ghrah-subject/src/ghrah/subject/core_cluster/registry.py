@@ -629,7 +629,7 @@ def default_core_unit_factory(
 
         core_config = CoreUnitConfig(
             project_id=project_id,
-            hitl_timeout=config.core.command_timeout,
+            hitl_timeout=config.hitl.wait_timeout,
             workspace_root=config.workspace_root,
             # AgentConf 库路径与 REST 控制面同源：spawn 校验/默认 LLM 工厂读同一份库。
             # 仅在非空时传入：旧版 ghrah-core 没有该字段，未配置路径的部署不应因此起不来。

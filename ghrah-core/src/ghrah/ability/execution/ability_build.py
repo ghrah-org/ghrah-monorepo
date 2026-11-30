@@ -183,7 +183,7 @@ def _instantiate_ability(
             permissions,
             workspace_root=workspace_root,
             scope=scope,
-            auto_approved=auto_approved,
+            auto_approved=auto_approved and permission_hooks,
         )
         params: dict[str, Any] = {"permission_checker": checker}
         # Hook 同时负责在审批之前执行硬拒绝；效果处继续复核同一检查器。
@@ -197,8 +197,8 @@ def _instantiate_ability(
             permissions,
             workspace_root=workspace_root,
             scope=scope,
-            auto_approved=auto_approved,
-            require_approval_by_default=require_approval_by_default,
+            auto_approved=auto_approved and permission_hooks,
+            require_approval_by_default=require_approval_by_default or not permission_hooks,
             command_runner=command_runner,
             safe_extra_commands=safe_extra_commands,
             safe_extra_sub_commands=safe_extra_sub_commands,

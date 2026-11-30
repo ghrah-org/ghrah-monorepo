@@ -70,6 +70,7 @@ from ghrah.ability.assembly import (
     AbilityAssembly,
     AbilitySourceMode,
 )
+from ghrah.ability.builtin.shell.operations.execute_command import resolve_shell_cwd
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
 from ghrah.ability.surface.assembly import SurfaceThresholds
 from ghrah.ability.surface.config import (
@@ -106,7 +107,7 @@ from ghrah.core.events import (
     TurnOpenedEvent,
     TurnWaitingHitlEvent,
 )
-from ghrah.core.hitl import HITLPromiseRegistry
+from ghrah.core.hitl import DEFAULT_HITL_TIMEOUT, HITLPromiseRegistry
 from ghrah.core.host_command_bridge import HostCommandBridge
 from ghrah.core.host_command_port import HostCommandPort
 from ghrah.core.room_protocol import SerialRoomBridge
@@ -134,7 +135,7 @@ class CoreUnitConfig:
 
     Attributes:
         default_timeout: Agent 间通信默认超时（秒）
-        hitl_timeout: HITL 审批等待超时（秒）。
+        hitl_timeout: HITL 审批等待超时（秒），负值表示无限等待。
             AgentBuilder 不透传 hitl_timeout 到 LocalAbilityExecutor，
             CoreUnit 在 spawn 后对 executor 做 best-effort 调整。
         workspace_root: 工作区根目录默认值；AgentConfig 未显式指定时应用
@@ -199,7 +200,7 @@ class CoreUnitConfig:
     # 装配层显式传入；standalone 亦须传入。
     project_id: str = ""
     default_timeout: float = 300.0
-    hitl_timeout: float = 300.0
+    hitl_timeout: float = DEFAULT_HITL_TIMEOUT
     workspace_root: str | None = None
     auto_approve_abilities: tuple[str, ...] = ()
     require_approval_by_default: bool = True
@@ -256,6 +257,10 @@ class CoreUnitConfig:
     # value = 允许派发的不透明命令名。空表 = 任何成员都不注入 HostCommandPort。
     # 领域命令名与包身份由装配方（Subject）写入，Core 不解读。
     host_command_grants: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+    async def command_working_dir(self) -> str | None:
+        """返回部署为命令提供的默认目录，供执行和试算共用。"""
+        return await resolve_shell_cwd(self.shell_cwd_provider)
 
 
 # ----------------------------------------------------------------
@@ -757,7 +762,7 @@ class CoreUnit:
                 filesystem_roots=self._config.ability_filesystem_roots,
                 require_approval_by_default=self._config.require_approval_by_default,
                 command_runner=self._config.command_runner,
-                shell_cwd_provider=self._config.shell_cwd_provider,
+                shell_cwd_provider=self._config.command_working_dir,
                 shell_allow_lookup=self._config.shell_allow_lookup,
                 safe_extra_commands=self._config.safe_extra_commands,
                 safe_extra_sub_commands=self._config.safe_extra_sub_commands,

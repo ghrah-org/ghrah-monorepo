@@ -24,7 +24,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HITLResult", "HITLFutureStore", "HITLPromiseRegistry"]
+__all__ = ["DEFAULT_HITL_TIMEOUT", "HITLResult", "HITLFutureStore", "HITLPromiseRegistry"]
+
+DEFAULT_HITL_TIMEOUT = -1.0
 
 
 @dataclass

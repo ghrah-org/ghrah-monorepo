@@ -91,6 +91,23 @@ class ReviewedAbility(Ability):
         return None
 
 
+@pytest.mark.parametrize("enforce", [False, True])
+async def test_review_unavailable_fails_closed_only_when_enforced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enforce: bool
+) -> None:
+    reviewer = _reviewer(tmp_path, enforce=enforce)
+
+    async def unavailable(_call):
+        raise OSError("permission store unavailable")
+
+    monkeypatch.setattr(reviewer, "begin", unavailable)
+    ability = ReviewedAbility(reviewer)
+    executor = LocalAbilityExecutor(agent_name="test-agent")
+    result = await executor.execute_ability(ability, _call(tmp_path, "call"), make_services())
+    assert ability.executed == (0 if enforce else 1)
+    assert result.outcome is (ActionOutcome.FAILURE if enforce else ActionOutcome.SUCCESS)
+
+
 class ContinueHook(Hook):
     """不改变判定的 PRE_EXECUTE Hook。"""
 

@@ -48,6 +48,7 @@ from ghrah.protocol.ability_tree import (
 from ghrah.protocol.permission_control import PermissionPolicy, PermissionPolicyView
 
 from ghrah.ability.access import AbilityAccessStore, AccessError, AccessIdentity
+from ghrah.ability.access.store import PermissionTarget
 from ghrah.ability.package.archive import ArchiveError, detect_format, extract_package
 from ghrah.ability.package.installed_store import parse_full_name
 from ghrah.ability.package.installer import (
@@ -258,45 +259,12 @@ class AbilityReadStore:
         async with self._reader() as store:
             return await store.permission_policy(self._operator(), agent_id)
 
-    async def permission_target(self, *, agent_id: str, tool_name: str) -> dict[str, Any] | None:
-        """按模型可见工具名解析当前授予与定义面，离线也可读。
-
-        Args:
-            agent_id: 稳定 Agent 标识。
-            tool_name: 工具绑定上模型可见的名字。
-
-        Returns:
-            含 ``binding`` / ``grant`` / ``definition`` 的只读上下文；未绑定或
-            未授予时返回 ``None``。
-        """
+    async def permission_target(
+        self, *, agent_id: str, tool_name: str
+    ) -> tuple[PermissionPolicyView, PermissionTarget | None]:
+        """按稳定 Agent ID 和工具名读取同一关系快照用于试算。"""
         async with self._reader() as store:
-            operator = self._operator()
-            binding = next(
-                (
-                    item
-                    for item in await store.tool_bindings(operator, agent_id)
-                    if item.name == tool_name
-                ),
-                None,
-            )
-            if binding is None:
-                return None
-            grant = next(
-                (
-                    item
-                    for item in await store.grants(operator, agent_id)
-                    if item.alias == binding.alias
-                ),
-                None,
-            )
-            if grant is None:
-                return None
-            instance = await store.instance(grant.instance_id)
-            return {
-                "binding": binding,
-                "grant": grant,
-                "definition": instance["definition"],
-            }
+            return await store.permission_target(self._operator(), agent_id, tool_name)
 
     async def agent_retired(self, agent_id: str) -> bool:
         """检查关系库中的持久删除标记；缺失文件时直接返回。"""

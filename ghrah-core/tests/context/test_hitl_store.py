@@ -32,7 +32,10 @@ def approval(executor, cm, call_id):
     )
 
 
-async def test_pending_visible_before_events_and_resolution_is_idempotent(tmp_path, monkeypatch):
+@pytest.mark.parametrize("hitl_timeout", [2, -1])
+async def test_pending_visible_before_events_and_resolution_is_idempotent(
+    tmp_path, monkeypatch, hitl_timeout
+):
     path = tmp_path / "core.sqlite"
     async with SqliteBackend(path) as backend:
         cm = ContextManager("agent", persistence=backend)
@@ -55,6 +58,7 @@ async def test_pending_visible_before_events_and_resolution_is_idempotent(tmp_pa
                     view = await port.hitl.get(agent_id="agent", promise_id=event.promise_id)
                     assert view.status == "pending"
                     assert view.deadline_at == event.deadline_at
+                    assert (view.deadline_at is None) == (hitl_timeout < 0)
                     assert event.turn_id == view.turn_id == turn_id
                     assert (await port.turns.get(agent_id="agent", turn_id=turn_id)).status == (
                         "waiting_hitl"
@@ -65,7 +69,7 @@ async def test_pending_visible_before_events_and_resolution_is_idempotent(tmp_pa
                 "display",
                 event_publisher=SimpleNamespace(publish=publish),
                 hitl_promise_registry=unit._hitl_promises,
-                hitl_timeout=2,
+                hitl_timeout=hitl_timeout,
             )
             unit._supervisor = SimpleNamespace(
                 get_agent_handle=AsyncMock(

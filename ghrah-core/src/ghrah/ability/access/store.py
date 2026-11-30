@@ -295,6 +295,15 @@ class GrantRecord:
     source: str
 
 
+@dataclass(frozen=True)
+class PermissionTarget:
+    """试算使用的当前已绑定成员及其关系事实。"""
+
+    member: str
+    roots: tuple[str, ...]
+    definition: dict[str, Any]
+
+
 class AbilityAccessStore:
     """作用域关系的唯一写入口；独立连接可与 ContextBackend 使用同一数据库文件。"""
 
@@ -838,6 +847,38 @@ class AbilityAccessStore:
         async with self._tx():
             await self._agent(actor, agent)
             return await self._permission_policy(agent)
+
+    async def permission_target(
+        self, actor: AccessIdentity, agent: str, tool_name: str
+    ) -> tuple[PermissionPolicyView, PermissionTarget | None]:
+        """在同一快照读取 Policy 与当前有效的工具绑定，支持离线试算。"""
+        self._require_operator(actor)
+        async with self._tx():
+            await self._agent(actor, agent)
+            policy = await self._permission_policy(agent)
+            tool = await self._row("ability_tools", "agent=? AND name=?", agent, tool_name)
+            if tool is None:
+                return policy, None
+            grant = await self._row("ability_grants", "agent=? AND alias=?", agent, tool["alias"])
+            if grant is None or grant["revision"] != tool["grant_revision"]:
+                return policy, None
+            member = tool["member"]
+            axes = json.loads(grant["axes"]).get(f"operations/{member}", {})
+            if (
+                member not in json.loads(grant["members"])
+                or not axes.get("visible", True)
+                or not axes.get("available", True)
+            ):
+                return policy, None
+            instance = await self._row("ability_instances", "id=?", grant["instance"])
+            if instance is None:
+                return policy, None
+            version = await self._row("ability_versions", "digest=?", instance["digest"])
+            if version is None or not self._version_available(version):
+                return policy, None
+            return policy, PermissionTarget(
+                member, tuple(json.loads(grant["roots"])), json.loads(version["definition"])
+            )
 
     async def write_permission_policy(
         self, actor: AccessIdentity, agent: str, policy: PermissionPolicy, expected_revision: int

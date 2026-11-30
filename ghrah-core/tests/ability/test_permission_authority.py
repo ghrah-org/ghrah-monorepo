@@ -273,6 +273,54 @@ def test_read_only_folds_rule_ask_into_deny(tmp_path: Path) -> None:
     assert "read_only" in verdict.reason
 
 
+def test_safe_shell_composition_and_segment_rules(tmp_path: Path) -> None:
+    facts = _facts(tmp_path, scope=EffectivePermission(shell_access=True))
+    for command in ("ls | head", "git status && ls"):
+        assert review(facts, PermissionPolicy(), _command_intent(tmp_path, command)).decision is (
+            PermissionEffect.ALLOW
+        )
+    policy = PermissionPolicy.model_validate(
+        {
+            "default": "deny",
+            "rules": [{"id": "list-only", "match": {"command_prefix": "ls"}, "effect": "allow"}],
+        }
+    )
+    assert review(facts, policy, _command_intent(tmp_path, "ls")).decision is PermissionEffect.ALLOW
+    assert review(facts, policy, _command_intent(tmp_path, "ls | head")).decision is (
+        PermissionEffect.DENY
+    )
+    policy = PermissionPolicy.model_validate(
+        {"rules": [{"id": "no-head", "match": {"command_prefix": "head"}, "effect": "deny"}]}
+    )
+    verdict = review(facts, policy, _command_intent(tmp_path, "ls | head"))
+    assert verdict.matched_rule_id == "no-head"
+
+
+async def test_implicit_standard_respects_project_shell_memory(tmp_path: Path) -> None:
+    from ghrah.ability.execution.invocation import OperationCall
+
+    current = PermissionPolicyView(policy=None, revision=0)
+
+    async def load_policy() -> PermissionPolicyView:
+        return current
+
+    async def load_shell_allow() -> list[dict[str, str]]:
+        return [{"kind": "exact", "key": "pnpm lint"}]
+
+    reviewer = PermissionReviewer(
+        definition=_definition("shell"),
+        member="execute_command",
+        facts=_facts(tmp_path, scope=EffectivePermission(shell_access=True)),
+        provider=PermissionPolicyProvider(load_policy),
+        enforce=True,
+        shell_allow_lookup=load_shell_allow,
+    )
+    call = OperationCall(arguments={"command": "pnpm lint", "working_dir": str(tmp_path)})
+    assert (await reviewer.begin(call)).verdict.decision is PermissionEffect.ALLOW
+    current = PermissionPolicyView(policy=PermissionPolicy(), revision=1)
+    assert (await reviewer.begin(call)).verdict.decision is PermissionEffect.ASK
+
+
 def test_full_access_exempts_rules_but_not_hard_invariants(tmp_path: Path) -> None:
     """full_access 跳过规则与默认，但不拆授予、天花板与 DANGEROUS。"""
     facts = _facts(tmp_path, mode=PermissionMode.FULL_ACCESS)

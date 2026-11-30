@@ -94,6 +94,18 @@ class TestEnvironmentInjection:
         assert "hitl_consecutive_timeout_limit: 3" in text
         assert "hitl_degraded_timeout: 30s" in text
 
+    def test_unlimited_wait_hides_degradation(self) -> None:
+        paragraphs = _build_agent(
+            environment_context_injection=True,
+            environment_info={
+                "hitl_timeout": -1,
+                "hitl_consecutive_timeout_limit": 3,
+                "hitl_degraded_timeout": 30,
+            },
+        )
+        assert "hitl_timeout: unlimited" in paragraphs[0]
+        assert "hitl_degraded_timeout" not in paragraphs[0]
+
     def test_empty_prompt_section_only(self) -> None:
         """原 prompt 为空 → 段即完整 system prompt。"""
         agent = AgentBuilder.from_config(

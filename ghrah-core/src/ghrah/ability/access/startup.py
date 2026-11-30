@@ -51,12 +51,8 @@ from ghrah.ability.execution.invocation import (
     OperationCall,
 )
 from ghrah.ability.loading.ability_roots import builtin_root
-from ghrah.ability.permissions.authority.intent import classify_member
-from ghrah.ability.permissions.authority.model import (
-    PermissionFacts,
-    deployment_roots,
-    intersect_roots,
-)
+from ghrah.ability.permissions.authority.intent import permission_facts
+from ghrah.ability.permissions.authority.model import PermissionFacts
 from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
 from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
@@ -573,7 +569,7 @@ class StartupGrantMaterializer:
     ) -> StartupMaterialization:
         """仅从管理员维护的权威授权和工具选择恢复，不执行启动策略写回。"""
         validate_agent_id(agent)
-        control, _ = self._split(self._source.definitions(), resolved.abilities)
+        control, requested = self._split(self._source.definitions(), resolved.abilities)
         versions = {
             version.digest: version for version in await self._store.list_versions(self._actor)
         }
@@ -606,8 +602,9 @@ class StartupGrantMaterializer:
             )
             for tool in await self._store.tool_bindings(self._actor, agent)
         )
+        sources = {instance.alias: requested.get(instance.package, {}) for instance in instances}
         abilities = self._instantiate(
-            agent, control, instances, desired, bindings, {}, agent_name=resolved.config.name
+            agent, control, instances, desired, bindings, sources, agent_name=resolved.config.name
         )
         abilities.ability_content = self.content_provider(agent)
         from ghrah.ability.surface.runtime import RunScriptTool, ToolSurfaceRuntime
@@ -624,9 +621,11 @@ class StartupGrantMaterializer:
             bound=self._bound_names(resolved),
             on_bound_change=self._bound_writer(agent),
             member_snapshot=self._member_snapshot(agent),
+            scripts_enabled=self._permission_authority != "v2",
         )
         abilities.tool_surface = surface
-        abilities.append(RunScriptTool(surface))
+        if surface.scripts_enabled:
+            abilities.append(RunScriptTool(surface))
         self._surface_services.setdefault(agent, []).append(surface)
         return StartupMaterialization(
             abilities, bindings, await self._store.agent_revision(self._actor, agent), (), ()
@@ -769,9 +768,11 @@ class StartupGrantMaterializer:
             bound=self._bound_names(resolved),
             on_bound_change=self._bound_writer(agent),
             member_snapshot=self._member_snapshot(agent),
+            scripts_enabled=self._permission_authority != "v2",
         )
         abilities.tool_surface = surface
-        abilities.append(RunScriptTool(surface))
+        if surface.scripts_enabled:
+            abilities.append(RunScriptTool(surface))
         self._surface_services.setdefault(agent, []).append(surface)
         return StartupMaterialization(
             abilities=abilities,
@@ -1088,7 +1089,7 @@ class StartupGrantMaterializer:
         async def load_policy():
             return await self._store.permission_policy(self._actor, agent)
 
-        provider = PermissionPolicyProvider(load_policy)
+        policy_provider = PermissionPolicyProvider(load_policy)
         for binding in bindings:
             instance = definitions[binding.alias]
             address = f"operations/{binding.member}"
@@ -1106,10 +1107,10 @@ class StartupGrantMaterializer:
             if file_member_paths(instance.definition, binding.member):
                 scope = replace(scope, sandbox_roots=instance.allowed_roots)
             if resolved.implementation.type == "python":
-                provider = self._source.packages
-                if provider is None:
+                package_provider = self._source.packages
+                if package_provider is None:
                     raise StartupGrantError("安装包 Provider 未接线")
-                inner = provider.create_operation(
+                inner = package_provider.create_operation(
                     instance.package,
                     binding.member,
                     instance.version_digest,
@@ -1161,8 +1162,9 @@ class StartupGrantMaterializer:
                     member=binding.member,
                     member_type=binding.member_type,
                     facts=self._permission_facts(instance, binding.member, resolved, scope),
-                    provider=provider,
+                    provider=policy_provider,
                     enforce=authority == "v2",
+                    shell_allow_lookup=self._shell_allow_lookup,
                 )
             abilities.append(
                 ProjectedAbility(
@@ -1209,10 +1211,6 @@ class StartupGrantMaterializer:
             )
         return AuthorizedToolTable(abilities)
 
-    def _deployment_roots(self) -> tuple[str, ...]:
-        """部署包络根：显式文件根优先，否则用工作区根。"""
-        return deployment_roots(self._workspace_root, self._filesystem_roots)
-
     def _permission_facts(
         self,
         instance: GrantInstance,
@@ -1221,18 +1219,15 @@ class StartupGrantMaterializer:
         scope: Any,
     ) -> PermissionFacts:
         """按当前权威构造成员事实：包络、授予根、交集与声明范围。"""
-        ceiling = self._deployment_roots()
-        grant = tuple(instance.allowed_roots)
-        required, mutation = classify_member(instance.definition, member, resolved.permissions)
         handler = resolved.implementation.handler or member
-        return PermissionFacts(
-            ceiling=ceiling,
-            grant=grant,
-            effective=intersect_roots(grant, ceiling),
-            scope=scope,
+        return permission_facts(
+            instance.definition,
+            member,
+            resolved.permissions,
+            scope,
+            grant=tuple(instance.allowed_roots),
             workspace_root=self._workspace_root,
-            required=required,
-            mutation=mutation,
+            filesystem_roots=self._filesystem_roots,
             auto_approved=handler in self._auto_approve_abilities,
             require_approval_by_default=self._require_approval_by_default,
             safe_extra_commands=self._safe_extra_commands,

@@ -226,7 +226,7 @@ class TestLocalAbilityExecutor:
         assert executor._agent_name == "test-agent"
         assert executor._hook_store.list_all() == []
         assert isinstance(executor._event_publisher, NullEventPublisher)
-        assert executor._hitl_timeout == 300.0
+        assert executor._hitl_timeout == -1.0
 
     def test_init_with_hooks(self):
         """测试带 hooks 初始化。"""
@@ -960,6 +960,32 @@ class TestAbilityExecutorInterface:
 
 class TestHitlConsecutiveTimeoutCircuit:
     """连续超时熔断：降级等待 + 人工响应复位（默认禁用零隐式）。"""
+
+    async def test_unlimited_wait_disables_degradation(self):
+        published = asyncio.Queue()
+        publisher = MagicMock()
+        publisher.publish = AsyncMock(side_effect=published.put_nowait)
+        executor = LocalAbilityExecutor(
+            agent_name="test-agent",
+            event_publisher=publisher,
+            hitl_consecutive_timeout_limit=1,
+            hitl_degraded_timeout=0,
+        )
+        executor._consecutive_hitl_timeouts = 1
+        call, services = _make_context(member="tool", tool_call_id="approval")
+        hook = HookResult.hitl(message="requires approval")
+
+        async with asyncio.TaskGroup() as group:
+            waiting = group.create_task(executor.handle_hitl_hook_result(hook, call, services))
+            request = await asyncio.wait_for(published.get(), 1)
+            assert isinstance(request, HITLRequestEvent)
+            assert request.deadline_at is None
+            done, _ = await asyncio.wait({waiting}, timeout=0.01)
+            assert not done
+            executor.receive_hitl_response(
+                ability_name="tool", tool_call_id="approval", approved=False
+            )
+            assert (await asyncio.wait_for(waiting, 1)).outcome == "rejected"
 
     @pytest.mark.asyncio
     async def test_disabled_by_default_full_wait(self):
