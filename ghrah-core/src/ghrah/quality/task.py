@@ -168,7 +168,7 @@ def build_task(
 
     described = definition.skills[target]
     body_path = str(PurePosixPath(described.body.path))
-    declared = _declared_mapping(raw, target)
+    declared = _declared_from_definition(described)
     resources = _resource_paths(declared)
 
     members = Members(
@@ -209,17 +209,16 @@ def build_task(
     return task, facts
 
 
-def _declared_mapping(raw: dict[str, Any], key: str) -> dict[str, Any]:
-    """从原始定义面取出某个 skill 成员的声明映射。"""
+def _declared_from_definition(skill: Any) -> dict[str, Any]:
+    """把解析后的成员定义转成取证层使用的声明映射。
 
-    members = raw.get("members")
-    if not isinstance(members, dict):
-        return {}
-    skills = members.get("skills")
-    if not isinstance(skills, dict):
-        return {}
-    declared = skills.get(key)
-    return declared if isinstance(declared, dict) else {}
+    定义面有 v1（``members.skills`` 映射）与 v2（``members`` 列表 + ``data`` 包装）
+    两种写法。取证与报告只认归一化后的结构：直接去 raw 里按 v1 形状取值，会让
+    v2 包的正文、references/scripts/assets 全部落空（模型只拿到空正文和空事实）。
+    """
+
+    dumped = skill.model_dump(mode="json", exclude_none=True)
+    return dumped if isinstance(dumped, dict) else {}
 
 
 def _role_paths(declared: dict[str, Any], role: str) -> list[str]:

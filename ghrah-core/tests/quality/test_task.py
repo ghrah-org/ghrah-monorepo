@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from importlib import resources
+from pathlib import Path
+
 import pytest
 from quality_helpers import make_package
 
@@ -89,3 +92,16 @@ def test_operation_members_are_listed(tmp_path):
     package = make_package(tmp_path / "pkg", operation=True)
     task, _ = build_task(package=package)
     assert task.members.operations == ["render"]
+
+
+def test_v2_definition_facts_are_populated():
+    """schema v2（members 列表 + data 包装）也要取证到正文与成员声明。"""
+
+    package = Path(str(resources.files("ghrah.ability.builtin"))) / "ability-builder"
+    task, facts = build_task(package=package)
+
+    assert task.skill.body == "skills/ability-package-development-guide/SKILL.md"
+    assert facts.body_text
+    assert facts.body_chars == len(facts.body_text)
+    assert facts.declared["body"]["path"] == task.skill.body
+    assert facts.notes == []
