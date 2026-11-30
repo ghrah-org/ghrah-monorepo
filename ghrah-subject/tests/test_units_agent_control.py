@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlencode
@@ -21,8 +22,17 @@ from ghrah.protocol.errors import ApiError
 from ghrah.protocol.problem import Problem, ProblemCode
 from ghrah.protocol.views.core import AgentConfigPatch, AgentConfigUpdateView, AgentConfigView
 
-from ghrah.subject.project.models import AgentRecord, ProjectRecord, make_project_record
-from ghrah.subject.units.ability_control import register_ability_control_error_handlers
+from ghrah.subject.config import SubjectConfig
+from ghrah.subject.project.models import (
+    AgentDeletionState,
+    AgentRecord,
+    ProjectRecord,
+    make_project_record,
+)
+from ghrah.subject.units.ability_control import (
+    build_ability_control_router,
+    register_ability_control_error_handlers,
+)
 from ghrah.subject.units.agent_control import build_agent_control_router
 
 PROJECT_ID = "project-1"
@@ -49,6 +59,9 @@ class _Projects:
     async def handle_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         self.commands.append((command, payload))
         return self.result
+
+    def lifecycle_lock(self, project_id: str) -> nullcontext[None]:
+        return nullcontext()
 
 
 def _record() -> ProjectRecord:
@@ -127,6 +140,48 @@ async def test_config_resource_checks_project_identity_and_maps_policy_conflict(
     assert status == 409 and conflict["error"]["detail"]["revision"] == 2
     status, saved = await _request(app, "PATCH", path, body=change)
     assert status == 200 and saved["revision"] == 3
+
+
+async def test_project_deletion_progress_blocks_config_and_ability_writes() -> None:
+    record = _record().model_copy(
+        update={"deletions": [AgentDeletionState(agent_id=AGENT_ID, name="requirement")]}
+    )
+    store = _ProjectStore(record)
+    projects = _Projects({})
+
+    def unexpected_port(_project_id: str) -> Any:
+        pytest.fail("已进入删除进度的 Agent 不应进入 Core 写侧")
+
+    ports = SimpleNamespace(for_project=unexpected_port, remember_locator=lambda *_: None)
+    app = _app(store, projects, core_ports=ports)
+    app.include_router(
+        build_ability_control_router(
+            config=SubjectConfig(observer_http_api_enabled=True),
+            project_store=store,
+            core_ports=ports,
+            project_lock=projects.lifecycle_lock,
+        )
+    )
+    path = f"/api/v1/projects/{PROJECT_ID}/agents/{AGENT_ID}"
+    for change in (
+        {"kind": "permission.reset", "expected_revision": 0},
+        {"kind": "model", "expected_revision": 0, "model": {"endpoint_name": "test"}},
+    ):
+        status, payload = await _request(app, "PATCH", f"{path}/config", body=change)
+        assert status == 404 and payload["error"]["code"] == "not_found"
+    status, payload = await _request(
+        app, "DELETE", f"{path}/ability-tree/grants/files", query="expected_revision=0"
+    )
+    assert status == 404 and payload["error"]["code"] == "not_found"
+
+
+async def test_delete_agent_reports_room_failure_as_retryable_http_error() -> None:
+    projects = _Projects(
+        {"success": False, "error": "agent_room_cleanup_failed", "error_detail": "Room unavailable"}
+    )
+    status, payload = await _delete(_app(_ProjectStore(_record()), projects))
+    assert status == 503
+    assert payload["error"]["code"] == "agent_room_cleanup_failed"
 
 
 async def _delete(app: FastAPI, *, expected_revision: int = 1) -> tuple[int, dict[str, Any]]:

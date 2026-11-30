@@ -61,6 +61,7 @@ _COMMAND_STATUS: dict[str, tuple[str, int]] = {
     "agent_not_found": ("not_found", 404),
     "project_not_active": ("project_not_active", 409),
     "agent_terminate_failed": ("agent_terminate_failed", 503),
+    "agent_room_cleanup_failed": ("agent_room_cleanup_failed", 503),
     "agent_stop_failed": ("agent_stop_failed", 503),
     "agent_start_failed": ("agent_start_failed", 503),
     "agent_runtime_unavailable": ("agent_runtime_unavailable", 503),
@@ -371,8 +372,8 @@ def build_agent_control_router(
         request: Request,
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
-        project = await _project(request, project_id)
-        await _find(project, agent_id)
+        if not _authorized(request, config):
+            raise AbilityApiError("access_denied", "非回环请求需要有效 Bearer token")
         try:
             change = AgentConfigPatch.model_validate(await _body(request))
         except ValidationError as error:
@@ -381,9 +382,14 @@ def build_agent_control_router(
                 "配置修改不合法",
                 detail={"errors": error.errors(include_context=False)},
             ) from error
-        result = await _call_config(
-            _config_port(project).agents.update_config(agent_id=agent_id, change=change)
-        )
+        async with projects.lifecycle_lock(project_id):
+            project = await _project(request, project_id)
+            await _find(project, agent_id)
+            if project.find_deletion(agent_id=agent_id) is not None:
+                raise AbilityApiError("not_found", f"Agent {agent_id} 正在删除")
+            result = await _call_config(
+                _config_port(project).agents.update_config(agent_id=agent_id, change=change)
+            )
         return result.model_dump(mode="json")
 
     @router.get("/projects/{project_id}/permission-policy/presets")

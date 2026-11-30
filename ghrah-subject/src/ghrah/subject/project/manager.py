@@ -20,7 +20,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -47,6 +48,7 @@ from ghrah.protocol.types import (
     ProjectUnlinkTaskPayload,
     ProjectUpdatePayload,
     RecoveryAction,
+    RoomMember,
     RoomSubjectType,
 )
 from pydantic import ValidationError
@@ -446,6 +448,21 @@ class ProjectManager:
             lock = ProjectLock()
             self._lifecycle_locks[project_id] = lock
         return lock
+
+    @asynccontextmanager
+    async def guard_room_agent(self, project_id: str, subject: str) -> AsyncIterator[bool]:
+        """在项目生命周期锁内核对 Agent 归属及删除状态。"""
+        async with self.lifecycle_lock(project_id):
+            project, error = await self._get_active_project(project_id)
+            if project is None or error is not None:
+                yield False
+                return
+            matches = [agent for agent in project.agents if subject in (agent.agent_id, agent.name)]
+            eligible = False
+            if len(matches) == 1:
+                agent = matches[0]
+                eligible = project.find_deletion(agent_id=agent.agent_id, name=agent.name) is None
+            yield eligible
 
     async def _get_active_project(
         self, project_id: str
@@ -1153,12 +1170,15 @@ class ProjectManager:
             (
                 a
                 for a in existing.agents
-                if (p.agent_id and a.agent_id == p.agent_id)
-                or (not p.agent_id and a.name == p.agent_name)
+                if _agent_matches(a, agent_id=p.agent_id, name=p.agent_name)
             ),
             None,
         )
-        progress = existing.find_deletion(agent_id=p.agent_id, name=p.agent_name)
+        progress = (
+            existing.find_deletion(agent_id=target.agent_id, name=target.name)
+            if target is not None
+            else existing.find_deletion(agent_id=p.agent_id, name=p.agent_name)
+        )
         if target is None and progress is None:
             identity = p.agent_id or p.agent_name
             return _err_code("agent_not_found", str(identity))
@@ -1176,34 +1196,34 @@ class ProjectManager:
 
         # 忙碌守卫：正在处理消息时拒绝删除，避免 terminate 杀掉在途轮次。
         # 运行态读不到（offline / unknown）时 busy 为 None，不阻塞删除。
-        if target is not None:
+        if target is not None and (progress is None or progress.stage == "core_cleanup"):
             runtime = await self.agents.runtime(existing, target)
             if runtime.get("busy") is True:
                 return _err_code("agent_busy", f"agent {target.name} is processing messages")
 
         current = existing
         pending = progress
-        if target is not None and (pending is None or pending.stage == "core_cleanup"):
-            # Core 清理是唯一不可撤销的一步：失败保留项目记录并写可重试进度。
-            core_error = await self._delete_agent_core(current, target)
+        if pending is None:
+            assert target is not None
+            current, pending = await self._begin_agent_deletion(existing, target)
+        removed = target or AgentRecord(name=pending.name, agent_id=pending.agent_id)
+        if pending.stage == "core_cleanup":
+            core_error = await self._delete_agent_core(current, removed)
             if core_error is not None:
-                pending_record = await self._mark_deletion_pending(
-                    current, target, pending, core_error
+                pending_record = await self._save_deletion_state(
+                    current.project_id, pending, error=core_error
                 )
                 await self._emit("project_updated", pending_record)
                 logger.warning(
                     "remove_agent: core cleanup %s failed: %s (definition kept)",
-                    target.name,
+                    removed.name,
                     core_error,
                 )
                 return _err_code("agent_terminate_failed", core_error)
-            current, pending = await self._advance_after_core(current, target, pending)
-        elif target is not None and pending is not None:
-            # 进度已越过 Core，但记录仍在（异常恢复）：只补删项目记录。
-            current = await self._drop_agent_record(current, target)
-            pending = current.find_deletion(agent_id=p.agent_id, name=p.agent_name)
+            pending = pending.model_copy(update={"stage": "local_cleanup"})
+            current = await self._save_deletion_state(current.project_id, pending, error="")
 
-        if pending is not None and pending.stage == "completed":
+        if pending.stage == "completed":
             # 重复删除：Core 已清理、记录已移除，按成功返回，不重复发事件。
             return _ok(
                 {
@@ -1213,9 +1233,15 @@ class ProjectManager:
                 }
             )
 
-        assert pending is not None
-        removed = target or AgentRecord(name=pending.name, agent_id=pending.agent_id)
-        await self._purge_room_members(current.project_id, removed)
+        try:
+            await self._purge_room_members(current, pending)
+        except Exception as error:
+            detail = str(error) or type(error).__name__
+            await self._save_deletion_state(current.project_id, pending, error=detail)
+            logger.warning(
+                "remove_agent: Room cleanup failed for %s", pending.agent_id, exc_info=True
+            )
+            return _err_code("agent_room_cleanup_failed", detail)
         if pending.origin_template_id and not pending.template_decremented:
             # 先记意图再递减：崩溃后重试只会少计，不会重复递减。
             current, pending = await self._mark_template_decremented(current, pending)
@@ -1275,33 +1301,18 @@ class ProjectManager:
                     raise
         raise AssertionError("unreachable")
 
-    async def _mark_deletion_pending(
-        self,
-        project: ProjectRecord,
-        target: AgentRecord,
-        progress: AgentDeletionState | None,
-        error: str,
-    ) -> ProjectRecord:
-        """Core 清理失败：保留记录、标记为删除中，并落下可重试进度。"""
+    async def _begin_agent_deletion(
+        self, project: ProjectRecord, target: AgentRecord
+    ) -> tuple[ProjectRecord, AgentDeletionState]:
+        """按首次请求核对的版本落下删除进度，再允许调用 Core。"""
         now = datetime.now(UTC)
         origin = target.origin
         state = AgentDeletionState(
             agent_id=target.agent_id,
             name=target.name,
-            stage="core_cleanup",
-            error=error,
-            origin_template_id=(
-                progress.origin_template_id
-                if progress is not None
-                else (origin.template_id if origin is not None else "")
-            ),
-            origin_revision=(
-                progress.origin_revision
-                if progress is not None
-                else (origin.revision if origin is not None else 0)
-            ),
-            template_decremented=(progress.template_decremented if progress is not None else False),
-            started_at=progress.started_at if progress is not None else now,
+            origin_template_id=origin.template_id if origin is not None else "",
+            origin_revision=origin.revision if origin is not None else 0,
+            started_at=now,
             updated_at=now,
         )
         agent_id = target.agent_id
@@ -1323,55 +1334,17 @@ class ProjectManager:
             ]
             return _record_deletion(record.model_copy(update={"agents": agents}), state)
 
-        return await self._update_project_current(project.project_id, mutator)
-
-    async def _advance_after_core(
-        self,
-        project: ProjectRecord,
-        target: AgentRecord,
-        progress: AgentDeletionState | None,
-    ) -> tuple[ProjectRecord, AgentDeletionState]:
-        """Core 清理成功：移除项目记录，进度推进到本地清理。"""
-        now = datetime.now(UTC)
-        origin = target.origin
-        state = AgentDeletionState(
-            agent_id=target.agent_id,
-            name=target.name,
-            stage="local_cleanup",
-            origin_template_id=origin.template_id if origin is not None else "",
-            origin_revision=origin.revision if origin is not None else 0,
-            template_decremented=(progress.template_decremented if progress is not None else False),
-            started_at=progress.started_at if progress is not None else now,
-            updated_at=now,
-        )
-
-        def mutator(record: ProjectRecord) -> ProjectRecord:
-            agents = [
-                item
-                for item in record.agents
-                if not _agent_matches(item, agent_id=target.agent_id, name=target.name)
-            ]
-            return _record_deletion(record.model_copy(update={"agents": agents}), state)
-
-        updated = await self._update_project_current(project.project_id, mutator)
+        updated = await self._store.update(project.project_id, project.version, mutator)
         return updated, state
 
-    async def _drop_agent_record(
-        self, project: ProjectRecord, target: AgentRecord
+    async def _save_deletion_state(
+        self, project_id: str, progress: AgentDeletionState, *, error: str
     ) -> ProjectRecord:
-        """进度已越过 Core 时补删项目记录（异常恢复路径）。"""
-        agent_id = target.agent_id
-        name = target.name
-
-        def mutator(record: ProjectRecord) -> ProjectRecord:
-            agents = [
-                item
-                for item in record.agents
-                if not _agent_matches(item, agent_id=agent_id, name=name)
-            ]
-            return record.model_copy(update={"agents": agents, "updated_at": datetime.now(UTC)})
-
-        return await self._update_project_current(project.project_id, mutator)
+        """保存当前阶段和最近一次失败，保留其余项目记录。"""
+        state = progress.model_copy(update={"error": error, "updated_at": datetime.now(UTC)})
+        return await self._update_project_current(
+            project_id, lambda record: _record_deletion(record, state)
+        )
 
     async def _mark_template_decremented(
         self, project: ProjectRecord, progress: AgentDeletionState
@@ -1409,43 +1382,50 @@ class ProjectManager:
         )
 
         def mutator(record: ProjectRecord) -> ProjectRecord:
-            return _record_deletion(record, state)
+            agents = [
+                item
+                for item in record.agents
+                if not _agent_matches(item, agent_id=state.agent_id, name=state.name)
+            ]
+            return _record_deletion(record.model_copy(update={"agents": agents}), state)
 
         return await self._update_project_current(project.project_id, mutator), state
 
-    async def _purge_room_members(self, project_id: str, agent: AgentRecord) -> None:
-        """删除 Agent 后清掉项目内所有 Room 的成员关系；日志不动。"""
+    async def _purge_room_members(
+        self, project: ProjectRecord, deletion: AgentDeletionState
+    ) -> None:
+        """清理目标身份的 Room 成员，存储故障交由删除流程重试。"""
         if self._room_store is None:
             return
-        keys = {value for value in (agent.agent_id, agent.name) if value}
-        try:
-            rooms = await self._room_store.list(project_id=project_id)
-        except Exception:
-            logger.warning("remove_agent: list rooms failed", exc_info=True)
-            return
+
+        # 旧 Room 成员可能用名称作为 subject。名称已有新主时，无法将旧式成员
+        # 可靠归给被删身份。显示字段 subject_name 始终不能用于匹配稳定 ID。
+        name_reused = any(
+            agent.name == deletion.name and agent.agent_id != deletion.agent_id
+            for agent in project.agents
+        )
+        subjects = {deletion.agent_id} if deletion.agent_id else set()
+        if deletion.name and not name_reused:
+            subjects.add(deletion.name)
+
+        def matches(member: RoomMember) -> bool:
+            return member.subject_type == RoomSubjectType.AGENT and member.subject in subjects
+
+        rooms = await self._room_store.list(project_id=project.project_id)
         for room in rooms:
-            removed = [
-                member
-                for member in room.members
-                if member.subject_type == RoomSubjectType.AGENT
-                and (member.subject in keys or member.subject_name in keys)
-            ]
+            removed = [member for member in room.members if matches(member)]
             if not removed:
                 continue
-            keep = [member for member in room.members if member not in removed]
-            try:
-                updated = await self._room_store.update(
-                    room.room_id,
-                    expected_version=None,
-                    mutator=lambda current: current.model_copy(
-                        update={"members": keep, "updated_at": now_iso()}
-                    ),
-                )
-            except Exception:
-                logger.warning(
-                    "remove_agent: room %s member purge failed", room.room_id, exc_info=True
-                )
-                continue
+            updated = await self._room_store.update(
+                room.room_id,
+                expected_version=room.version,
+                mutator=lambda current: current.model_copy(
+                    update={
+                        "members": [member for member in current.members if not matches(member)],
+                        "updated_at": now_iso(),
+                    }
+                ),
+            )
             if updated is None:
                 continue
             for member in removed:

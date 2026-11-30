@@ -18,13 +18,15 @@ online``）。旧判定只认稳定码，导致「spawn 失败或已停止」的
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
-from ghrah.ability.access import AbilityAccessStore, AccessIdentity
+from ghrah.ability.access import AbilityAccessStore, AccessIdentity, GrantPolicy
 from ghrah.core.agents import AgentInstanceStore
 from ghrah.core.unit import CoreUnitConfig
 from ghrah.core.wiring import build_core_port
@@ -32,6 +34,7 @@ from ghrah.protocol.errors import ApiError
 from ghrah.protocol.payloads.entity import AgentEntityPayload
 from ghrah.protocol.problem import Problem, ProblemCode
 from ghrah.protocol.types import RoomStatus, RoomSubjectType
+from ghrah.protocol.views.core import AgentAssemblySpec, AgentConfigPatch
 
 from ghrah.subject.errors import StableError
 from ghrah.subject.project.manager import ProjectManager, _is_terminate_absent
@@ -41,6 +44,8 @@ from ghrah.subject.project.models import (
     ProjectRecord,
     make_project_record,
 )
+from ghrah.subject.project.store import ProjectStore
+from ghrah.subject.room.manager import RoomManager
 from ghrah.subject.room.models import (
     RoomRecord,
     make_room_log_record,
@@ -238,7 +243,7 @@ async def test_remove_agent_accepts_absent_instance() -> None:
     result = await manager.handle_command("project_remove_agent", _remove_payload(record))
 
     assert result["success"] is True, result
-    assert store.update_calls == 2
+    assert store.update_calls == 3
     assert store.record.agents == []
     assert handle.delete_calls == [AGENT_ID]
 
@@ -260,7 +265,7 @@ async def test_remove_agent_accepts_raised_port_api_error() -> None:
     result = await manager.handle_command("project_remove_agent", _remove_payload(record))
 
     assert result["success"] is True, result
-    assert store.update_calls == 2
+    assert store.update_calls == 3
     assert store.record.agents == []
 
 
@@ -276,7 +281,7 @@ async def test_remove_agent_keeps_definition_on_real_terminate_failure() -> None
     assert result["success"] is False, result
     assert result["error"] == "agent_terminate_failed"
     assert result["error_detail"] == "supervisor unavailable"
-    assert store.update_calls == 1
+    assert store.update_calls == 2
     # 定义保留，但显式标记为删除中：不可被当作正常 Agent 拉起。
     kept = store.record.agents[0]
     assert kept.agent_id == AGENT_ID
@@ -313,7 +318,7 @@ async def test_remove_agent_when_not_busy_deletes_and_terminates() -> None:
     result = await manager.handle_command("project_remove_agent", _remove_payload(record))
 
     assert result["success"] is True, result
-    assert store.update_calls == 2
+    assert store.update_calls == 3
     assert store.record.agents == []
     assert handle.runtime_calls == [AGENT_ID]
     assert handle.delete_calls == [AGENT_ID]
@@ -422,12 +427,12 @@ async def test_remove_agent_without_room_store_still_deletes() -> None:
     result = await manager.handle_command("project_remove_agent", _remove_payload(record))
 
     assert result["success"] is True, result
-    assert store.update_calls == 2
+    assert store.update_calls == 3
     assert handle.delete_calls == [AGENT_ID]
 
 
 async def test_remove_agent_purges_members_joined_by_name(tmp_path: Path) -> None:
-    """历史成员用名字登记：``subject`` 或 ``subject_name`` 等于 Agent 名字时同样移除。"""
+    """兼容以名字登记的旧成员，显示名相同的其他稳定 ID 保留。"""
     record = _record()
     room_store = await _room_store(tmp_path)
     try:
@@ -449,11 +454,11 @@ async def test_remove_agent_purges_members_joined_by_name(tmp_path: Path) -> Non
         assert result["success"] is True, result
         after = await room_store.get(room.room_id)
         assert after is not None
-        assert [member.subject for member in after.members] == ["human:yuki"]
+        assert [member.subject for member in after.members] == ["d" * 32, "human:yuki"]
         left_subjects = sorted(
             payload["subject"] for event, payload in events if event == "room_member_left"
         )
-        assert left_subjects == sorted([AGENT_NAME, "d" * 32])
+        assert left_subjects == [AGENT_NAME]
     finally:
         await room_store.stop()
 
@@ -529,6 +534,153 @@ async def test_remove_agent_retries_after_core_cleanup_failure() -> None:
     completed = store.record.find_deletion(agent_id=AGENT_ID)
     assert completed is not None
     assert completed.stage == "completed"
+
+
+async def test_delete_progress_survives_interruption_in_core(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = _record()
+    path = tmp_path / "projects.sqlite3"
+    handle = _FakeHandle(project_id=record.project_id)
+
+    def manager(store: ProjectStore) -> ProjectManager:
+        return ProjectManager(
+            store=store,
+            workspace_mgr=None,  # type: ignore[arg-type]
+            task_mgr=None,  # type: ignore[arg-type]
+            cluster_registry=_FakeTransport(handle),  # type: ignore[arg-type]
+        )
+
+    store = ProjectStore(path)
+    await store.start()
+    try:
+        await store.upsert(record)
+        delete = handle.delete_assembly
+
+        async def interrupt(agent_id: str) -> dict[str, Any]:
+            await delete(agent_id)
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(handle, "delete_assembly", interrupt)
+            with pytest.raises(asyncio.CancelledError):
+                await manager(store).handle_command("project_remove_agent", _remove_payload(record))
+    finally:
+        await store.stop()
+
+    store = ProjectStore(path)
+    await store.start()
+    try:
+        saved = await store.get(record.project_id)
+        assert saved is not None and saved.version > record.version
+        assert saved.agents[0].desired_state == "stopped"
+        progress = saved.find_deletion(agent_id=AGENT_ID)
+        assert progress is not None and progress.stage == "core_cleanup"
+        result = await manager(store).handle_command(
+            "project_remove_agent", _remove_payload(record)
+        )
+        assert result["success"], result
+        assert result["data"]["project"]["agents"] == []
+        assert handle.delete_calls == [AGENT_ID, AGENT_ID]
+    finally:
+        await store.stop()
+
+
+@pytest.mark.parametrize("operation", ["list", "update", "conflict"])
+async def test_delete_retries_room_failure_without_repeating_core(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    record = _record()
+    rooms = await _room_store(tmp_path)
+    try:
+        room = await _seed_room(
+            rooms,
+            project_id=record.project_id,
+            name="cleanup",
+            members=[make_room_member(AGENT_ID, RoomSubjectType.AGENT, AGENT_NAME)],
+        )
+        events: list[tuple[str, dict[str, Any]]] = []
+        manager, store, handle = _manager(record, room_store=rooms, events=events)
+        payload = _remove_payload(record)
+        human = make_room_member("human:new", RoomSubjectType.HUMAN)
+        update = rooms.update
+
+        async def concurrent_join(room_id, *, expected_version, mutator):
+            await update(
+                room_id,
+                expected_version=None,
+                mutator=lambda current: current.model_copy(
+                    update={"members": [*current.members, human]}
+                ),
+            )
+            return await update(room_id, expected_version=expected_version, mutator=mutator)
+
+        with monkeypatch.context() as patch:
+            if operation == "conflict":
+                patch.setattr(rooms, "update", concurrent_join)
+            else:
+                patch.setattr(rooms, operation, AsyncMock(side_effect=OSError("Room unavailable")))
+            first = await manager.handle_command("project_remove_agent", payload)
+        assert first["success"] is False and first["error"] == "agent_room_cleanup_failed"
+        progress = store.record.find_deletion(agent_id=AGENT_ID)
+        assert progress is not None and progress.stage == "local_cleanup"
+        expected_error = "modified:" if operation == "conflict" else "Room unavailable"
+        assert expected_error in progress.error
+        assert store.record.agents[0].agent_id == AGENT_ID
+        assert not events
+        room_manager = RoomManager(rooms, guard_agent_join=manager.guard_room_agent)
+        join = await room_manager.handle_command(
+            "room_join", {"room_id": room.room_id, "subject": AGENT_ID, "subject_type": "agent"}
+        )
+        assert join["success"] is False and join["error"] == "agent_project_mismatch"
+
+        second = await manager.handle_command("project_remove_agent", payload)
+        assert second["success"], second
+        after = await rooms.get(room.room_id)
+        assert after is not None
+        assert after.members == ([human] if operation == "conflict" else [])
+        assert store.record.agents == []
+        completed = store.record.find_deletion(agent_id=AGENT_ID)
+        assert completed is not None and completed.stage == "completed" and not completed.error
+        assert handle.delete_calls == [AGENT_ID]
+        assert [event for event, _ in events] == ["room_member_left", "project_agent_removed"]
+    finally:
+        await rooms.stop()
+
+
+async def test_old_delete_retry_preserves_same_name_replacement(tmp_path: Path) -> None:
+    """兼容旧版本已先移除项目记录、随后同名重建的 local_cleanup。"""
+    original = _record()
+    record = original.model_copy(
+        update={
+            "agents": [original.agents[0].model_copy(update={"agent_id": OTHER_AGENT_ID})],
+            "deletions": [
+                AgentDeletionState(agent_id=AGENT_ID, name=AGENT_NAME, stage="local_cleanup")
+            ],
+        }
+    )
+    rooms = await _room_store(tmp_path)
+    try:
+        room = await _seed_room(
+            rooms,
+            project_id=record.project_id,
+            name="same-name",
+            members=[
+                make_room_member(AGENT_ID, RoomSubjectType.AGENT, AGENT_NAME),
+                make_room_member(OTHER_AGENT_ID, RoomSubjectType.AGENT, AGENT_NAME),
+                make_room_member(AGENT_NAME, RoomSubjectType.AGENT),
+            ],
+        )
+        manager, store, handle = _manager(record, room_store=rooms)
+        result = await manager.handle_command("project_remove_agent", _remove_payload(original))
+        assert result["success"], result
+        after = await rooms.get(room.room_id)
+        assert after is not None
+        assert [member.subject for member in after.members] == [OTHER_AGENT_ID, AGENT_NAME]
+        assert [agent.agent_id for agent in store.record.agents] == [OTHER_AGENT_ID]
+        assert handle.delete_calls == []
+    finally:
+        await rooms.stop()
 
 
 async def test_remove_agent_repeat_delete_returns_success() -> None:
@@ -661,6 +813,109 @@ async def test_cold_project_delete_cleans_core_without_mounting(tmp_path: Path) 
             db.execute("SELECT 1 FROM agent_instances WHERE agent_id=?", (AGENT_ID,)).fetchone()
             is None
         )
+
+
+async def test_online_delete_through_subject_retires_id_and_keeps_history(tmp_path: Path) -> None:
+    record = _record()
+    chain = tmp_path / "action-chains.sqlite3"
+    instances = tmp_path / "agents.sqlite3"
+    spec = AgentAssemblySpec.model_validate(
+        {
+            "name": AGENT_NAME,
+            "config": {
+                "model": {"endpoint_name": "test"},
+                "prompt": {"system_prompt": "Test agent"},
+                "limits": {"max_iterations": 1, "communication_timeout": 10},
+            },
+            "members": [{"member": "ghrah.core.session_info"}],
+        }
+    )
+
+    def no_model(_config: Any) -> Any:
+        pytest.fail("删除测试不应请求模型")
+
+    def factory(project_id: str) -> Any:
+        return build_core_port(
+            scope_id=project_id,
+            db_path=str(chain),
+            config_factory=lambda: CoreUnitConfig(
+                project_id=project_id,
+                workspace_root=str(tmp_path),
+                agent_instances_path=str(instances),
+                ability_grant_policy=GrantPolicy(),
+                llm_factory=no_model,
+            ),
+        )
+
+    ports = CorePorts(factory)
+    transport = PortClusterTransport(ports)
+    rooms = await _room_store(tmp_path)
+    try:
+        handle = await transport.ensure_cluster(
+            record.project_id,
+            project_id=record.project_id,
+            project_root_locator=record.project_root_locator,
+        )
+        port = transport.port_for(record.project_id)
+        created = await handle.create_assembly(spec)
+        agent_id = created.agent_id
+        assert (await port.agents.runtime(agent_id=agent_id)).availability == "online"
+        assert (
+            await port.agents.update_config(
+                agent_id=agent_id,
+                change=AgentConfigPatch.model_validate(
+                    {"kind": "permission.reset", "expected_revision": 0}
+                ),
+            )
+        ).revision == 1
+        room = await _seed_room(
+            rooms,
+            project_id=record.project_id,
+            name="online",
+            members=[make_room_member(agent_id, RoomSubjectType.AGENT, AGENT_NAME)],
+        )
+        store = _FakeStore(
+            record.model_copy(update={"agents": [AgentRecord(name=AGENT_NAME, agent_id=agent_id)]})
+        )
+        manager = ProjectManager(
+            store=store,  # type: ignore[arg-type]
+            workspace_mgr=None,  # type: ignore[arg-type]
+            task_mgr=None,  # type: ignore[arg-type]
+            cluster_registry=transport,  # type: ignore[arg-type]
+        )
+        manager.register_scoped_resource(rooms, room_store=True)
+        deleted = await manager.handle_command(
+            "project_remove_agent", {**_remove_payload(record), "agent_id": agent_id}
+        )
+        assert deleted["success"], deleted
+        assert store.record.agents == []
+        assert (await port.agents.runtime(agent_id=agent_id)).availability == "offline"
+        prior = await port.sessions.catalog(agent_id=agent_id)
+        assert prior.sessions
+        after = await rooms.get(room.room_id)
+        assert after is not None and after.members == []
+        with closing(sqlite3.connect(chain)) as db:
+            assert db.execute(
+                "SELECT 1 FROM ability_retired_agents WHERE scope=? AND agent=?",
+                (record.project_id, agent_id),
+            ).fetchone()
+            assert (
+                db.execute(
+                    "SELECT 1 FROM permission_policies WHERE scope=? AND agent=?",
+                    (record.project_id, agent_id),
+                ).fetchone()
+                is None
+            )
+
+        replacement = await handle.create_assembly(spec)
+        assert replacement.agent_id != agent_id
+        view = await port.agents.config(agent_id=replacement.agent_id)
+        assert view.permission.saved_policy is not None
+        assert view.permission.saved_policy.revision == 0
+        assert view.state.active_session_id != prior.active_session_id
+    finally:
+        await rooms.stop()
+        await ports.aclose()
 
 
 async def test_remove_agent_progress_stays_out_of_wire() -> None:

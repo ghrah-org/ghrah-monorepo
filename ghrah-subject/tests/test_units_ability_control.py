@@ -10,6 +10,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,12 +53,14 @@ from ouroboros_testutil import wait_active
 from starlette.requests import Request
 
 from ghrah.subject.config import SubjectConfig
+from ghrah.subject.project.models import make_project_record
 from ghrah.subject.runtime.core_ports import CorePorts
 from ghrah.subject.runtime.ouroboros_bridge import mount_unit
 from ghrah.subject.runtime.service_keys import (
     CORE_CATALOG_SERVICE,
     CORE_PORT_SERVICE,
     OBSERVER_EVENT_BUS,
+    PROJECT_MANAGER,
     PROJECT_STORE,
 )
 from ghrah.subject.units.ability_control import (
@@ -88,7 +91,9 @@ class _ProjectStore:
         del include_archived, include_deleted
         if project_id != self._project_id:
             return None
-        return SimpleNamespace(project_id=project_id, project_root_locator=self._locator)
+        return make_project_record(name="test", project_root_locator=self._locator).model_copy(
+            update={"project_id": project_id}
+        )
 
 
 @dataclass(frozen=True)
@@ -313,6 +318,7 @@ async def test_unit_mounts_router_and_status_route_on_observer_app() -> None:
         )
         ctx.provide(CORE_PORT_SERVICE.name, object())
         ctx.provide(CORE_CATALOG_SERVICE.name, build_core_catalog())
+        ctx.provide(PROJECT_MANAGER.name, SimpleNamespace(lifecycle_lock=lambda _: nullcontext()))
         unit = AbilityControlUnit(config)
         fiber = ctx.plugin(mount_unit(unit))
         await wait_active(fiber)

@@ -13,6 +13,7 @@ CAPABILITY_REGISTRY/CLUSTER_TRANSPORT_MANAGER）随旧实现剔除。
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ghrah.subject.sandbox.executor import SandboxExecutor
@@ -136,6 +137,12 @@ class ProjectManagerService(Protocol):
 
     async def handle_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Dispatch a project command. Returns a dispatcher-shape result dict."""
+
+    def lifecycle_lock(self, project_id: str) -> AbstractAsyncContextManager[object]:
+        """与删除和启停串行执行项目操作。"""
+
+    def guard_room_agent(self, project_id: str, subject: str) -> AbstractAsyncContextManager[bool]:
+        """检查当前项目 Agent 能否加入 Room，并持有项目锁直到写入结束。"""
 
     async def bootstrap_default_project(self) -> ProjectRecord:
         """建 default project 并 ProjectStore.upsert，返回记录。"""
