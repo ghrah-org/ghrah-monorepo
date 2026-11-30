@@ -42,6 +42,8 @@ const GROUPS = {
   groups: [
     {
       full_name: "research.research",
+      namespace: "research",
+      name: "research",
       title: "research",
       skills: ["research"],
       latest_version: "0.1.0",

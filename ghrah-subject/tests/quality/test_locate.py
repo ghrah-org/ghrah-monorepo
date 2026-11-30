@@ -99,7 +99,10 @@ def test_builtin_version_mismatch_is_not_found() -> None:
 
 
 def test_invalid_ability_format_is_rejected() -> None:
-    """``ability`` 必须是 ``namespace.name`` 形式。"""
+    """``ability`` 只能是 ``name`` 或 ``namespace.name``，且不得含路径穿越段。"""
 
-    with pytest.raises(QualityRequestError, match="namespace.name"):
-        locate_ability_package("demo", None)
+    with pytest.raises(QualityRequestError, match="name 或 namespace.name"):
+        locate_ability_package("bad/name", None)
+
+    with pytest.raises(QualityRequestError, match="路径段"):
+        locate_ability_package("..", None)

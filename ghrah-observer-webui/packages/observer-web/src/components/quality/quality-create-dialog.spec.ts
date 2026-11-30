@@ -21,6 +21,7 @@ const ENDPOINTS = [
 const SKILLS = [
   {
     ability: "research.research",
+    identity: "research.research",
     version: "0.1.0",
     title: "research",
     skill: "research",
@@ -28,6 +29,7 @@ const SKILLS = [
   },
   {
     ability: "ghrah.ability-builder",
+    identity: "ghrah.ability-builder",
     version: "0.1.1",
     title: "Ability Builder",
     skill: "ability-package-development-guide",

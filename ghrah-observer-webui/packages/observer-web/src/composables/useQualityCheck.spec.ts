@@ -131,6 +131,15 @@ describe("useQualityCheck", () => {
               versions: [{ version: "0.1.0", is_latest: true, origin: "installed" }],
             },
             {
+              namespace: "skill-distiller",
+              name: null,
+              full_name: "skill-distiller",
+              title: "Skill Distiller",
+              skills: ["skill-distiller"],
+              latest_version: "0.1.0",
+              versions: [{ version: "0.1.0", is_latest: true, origin: "installed" }],
+            },
+            {
               full_name: "demo.commit_lint",
               title: "Commit Lint",
               skills: [],
@@ -151,9 +160,18 @@ describe("useQualityCheck", () => {
     expect(skills).toEqual([
       {
         ability: "research.research",
+        identity: "research.research",
         version: "0.1.0",
         title: "research",
         skill: "research",
+        origin: "installed",
+      },
+      {
+        ability: "skill-distiller",
+        identity: "skill-distiller.skill-distiller",
+        version: "0.1.0",
+        title: "Skill Distiller",
+        skill: "skill-distiller",
         origin: "installed",
       },
     ]);

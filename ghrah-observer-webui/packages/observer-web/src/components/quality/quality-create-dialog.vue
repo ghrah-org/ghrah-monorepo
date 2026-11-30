@@ -105,7 +105,7 @@ function submit(): void {
   }
   localError.value = null;
   emit("submit", {
-    ability: picked.value.ability,
+    ability: picked.value.identity,
     ability_version: picked.value.version,
     skill: picked.value.skill,
     model_endpoint: modelEndpoint.value || null,

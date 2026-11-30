@@ -34,7 +34,7 @@ __all__ = ["locate_ability_package"]
 _DEFINITION_FILE = "ability.yaml"
 """能力包定义面文件名（``<包根>/ability.yaml``）。"""
 
-_ABILITY_PATTERN = re.compile(r"^[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+$")
+_ABILITY_PATTERN = re.compile(r"^[A-Za-z0-9._-]+(?:\.[A-Za-z0-9._-]+)?$")
 """``namespace.name`` 身份全名：点分两段，字符集与文件系统环境无关。"""
 
 _BUILTIN_PACKAGE = "ghrah.ability.builtin"
@@ -63,13 +63,16 @@ def locate_ability_package(
     """
 
     namespace, name = _split_identity(ability)
+    bare = "." not in ability
     searched: list[str] = []
     for root in ability_roots:
         searched.append(str(root))
-        located = _locate_under(Path(root), namespace=namespace, name=name, version=version)
+        located = _locate_under(
+            Path(root), namespace=namespace, name=name, version=version, bare=bare
+        )
         if located is not None:
             return located
-    located = _locate_builtin(namespace=namespace, name=name, version=version)
+    located = _locate_builtin(namespace=namespace, name=name, version=version, bare=bare)
     if located is not None:
         return located
     searched.append(f"package:{_BUILTIN_PACKAGE}")
@@ -79,17 +82,24 @@ def locate_ability_package(
 
 
 def _split_identity(ability: str) -> tuple[str, str]:
-    """拆分并校验 ``namespace.name``。
+    """拆分并校验 ``namespace.name``（也接受裸名）。
+
+    提供裸名是为了兼容 identity 只声明 ``namespace`` 的能力包：这类包在分组接口里
+    ``full_name`` 就是一个词（如 ``skill-distiller``），磁盘位置仍是
+    ``<root>/<namespace>/<name>/<version>``，且 ``name`` 与 ``namespace`` 相同。
 
     Raises:
-        QualityRequestError: 不符合 ``namespace.name`` 形式，或含路径穿越段
+        QualityRequestError: 不符合 ``name`` / ``namespace.name`` 形式，或含路径穿越段
     """
 
     if not _ABILITY_PATTERN.fullmatch(ability):
         raise QualityRequestError(
-            f"ability 必须是 namespace.name 形式（字符集 [A-Za-z0-9._-]）: {ability!r}"
+            f"ability 必须是 name 或 namespace.name 形式（字符集 [A-Za-z0-9._-]）: {ability!r}"
         )
-    namespace, _, name = ability.partition(".")
+    if "." in ability:
+        namespace, _, name = ability.partition(".")
+    else:
+        namespace, name = ability, ability
     if not _is_path_segment(namespace) or not _is_path_segment(name):
         raise QualityRequestError(f"ability 含非法路径段: {ability!r}")
     return namespace, name
@@ -107,6 +117,7 @@ def _locate_under(
     namespace: str,
     name: str,
     version: str | None,
+    bare: bool,
 ) -> Path | None:
     """在单个安装根下定位 ``<namespace>/<name>/<version>``；不存在返回 ``None``。
 
@@ -115,20 +126,49 @@ def _locate_under(
         QualityUnavailableError: 版本目录读不了
     """
 
-    container = root / namespace / name
-    if not container.is_dir():
-        return None
-    if version is None:
-        resolved = _latest_version(container)
-        if resolved is None:
-            return None
-    else:
-        if not (container / version).is_dir():
-            return None
-        resolved = version
-    package = container / resolved
-    _verify_identity(package, namespace=namespace, name=name, version=resolved)
-    return package
+    for container in _containers(root, namespace=namespace, name=name):
+        if not container.is_dir():
+            continue
+        if version is None:
+            resolved = _latest_version(container)
+            if resolved is None:
+                continue
+        else:
+            if not (container / version).is_dir():
+                continue
+            resolved = version
+        package = container / resolved
+        try:
+            _verify_identity(
+                package,
+                namespace=None if bare else namespace,
+                name=name,
+                version=resolved,
+            )
+        except QualityRequestError:
+            # namespace-only 身份允许 name 落在别的 namespace 目录下，逐个候选试完再报错。
+            if namespace != name:
+                raise
+            continue
+        return package
+    return None
+
+
+def _containers(root: Path, *, namespace: str, name: str) -> list[Path]:
+    """按优先级给出候选容器目录 ``<namespace>/<name>``。
+
+    非裸名只有一种布局；裸名（namespace==name）额外扫一层
+    ``<root>/<other>/<name>``，兼容"identity 只有 namespace"的安装结果。
+    """
+
+    candidates = [root / namespace / name]
+    if namespace == name:
+        try:
+            children = sorted(entry for entry in root.iterdir() if entry.is_dir())
+        except OSError:
+            children = []
+        candidates.extend(child / name for child in children if child.name != namespace)
+    return candidates
 
 
 def _latest_version(container: Path) -> str | None:
@@ -145,7 +185,7 @@ def _latest_version(container: Path) -> str | None:
     return versions[-1] if versions else None
 
 
-def _verify_identity(package: Path, *, namespace: str, name: str, version: str) -> None:
+def _verify_identity(package: Path, *, namespace: str | None, name: str, version: str) -> None:
     """核对包目录 ``ability.yaml`` 的 identity 与入参一致。
 
     Raises:
@@ -157,7 +197,14 @@ def _verify_identity(package: Path, *, namespace: str, name: str, version: str) 
     identity = _read_identity(definition)
     actual_namespace = _identity_text(identity, "namespace")
     actual_name = _identity_text(identity, "name")
-    if actual_namespace != namespace or actual_name != name:
+    if actual_name is None:
+        # namespace-only 身份：布局约定 name 与 namespace 相同。
+        mismatch = name != actual_namespace or (
+            namespace is not None and actual_namespace != namespace
+        )
+    else:
+        mismatch = actual_name != name or (namespace is not None and actual_namespace != namespace)
+    if mismatch:
         raise QualityRequestError(
             f"能力包身份不匹配: 期望 {namespace}.{name}，"
             f"实际 {actual_namespace}.{actual_name}（{definition}）"
@@ -169,7 +216,7 @@ def _verify_identity(package: Path, *, namespace: str, name: str, version: str) 
         )
 
 
-def _locate_builtin(*, namespace: str, name: str, version: str | None) -> Path | None:
+def _locate_builtin(*, namespace: str, name: str, version: str | None, bare: bool) -> Path | None:
     """在内置能力树里按 ``name`` 定位；定义面 identity 不匹配视为不存在。
 
     Raises:
@@ -187,10 +234,12 @@ def _locate_builtin(*, namespace: str, name: str, version: str | None) -> Path |
     if not exists:
         return None
     identity = _read_identity(definition)
-    matches = (
-        _identity_text(identity, "namespace") == namespace
-        and _identity_text(identity, "name") == name
-    )
+    actual_namespace = _identity_text(identity, "namespace")
+    actual_name = _identity_text(identity, "name")
+    if actual_name is None:
+        matches = name == actual_namespace and (bare or actual_namespace == namespace)
+    else:
+        matches = actual_name == name and (bare or actual_namespace == namespace)
     if not matches:
         return None
     if version is not None and _identity_text(identity, "version") != version:

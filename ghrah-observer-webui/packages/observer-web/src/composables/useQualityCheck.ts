@@ -24,7 +24,10 @@ export type QualityEndpointOption = {
 };
 
 export type QualitySkillOption = {
+  /** 展示用的 full_name（分组接口原样返回）。 */
   ability: string;
+  /** 提交给后端的身份：namespace.name；identity 只有 namespace 时补成 ns.ns。 */
+  identity: string;
   version: string;
   title: string;
   skill: string;
@@ -126,6 +129,8 @@ type RawGroupVersion = {
 };
 
 type RawGroup = {
+  namespace?: string;
+  name?: string | null;
   full_name?: string;
   title?: string;
   origin?: string;
@@ -209,11 +214,18 @@ export function useQualityCheck() {
       const version = pickVersion(group);
       const origin = group.versions?.find((item) => item.version === version)?.origin ?? "";
       const skills = group.skills ?? [];
+      // identity 只有 namespace 的包（如 skill-distiller）full_name 是一个词，
+      // 磁盘布局仍是 <namespace>/<name>，这里补成 ns.ns 再交给后端。
+      const namespace = group.namespace ?? "";
+      const identity = namespace
+        ? `${namespace}.${group.name ?? namespace}`
+        : (group.full_name ?? "");
       for (const skill of skills) {
         options.push({
-          ability: group.full_name ?? "",
+          ability: group.full_name ?? identity,
+          identity,
           version,
-          title: group.title ?? group.full_name ?? "",
+          title: group.title ?? group.full_name ?? identity,
           skill,
           origin,
         });
