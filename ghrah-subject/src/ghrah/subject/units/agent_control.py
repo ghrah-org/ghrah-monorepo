@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from ghrah.protocol.agent_control import (
     AgentAbilitySummary,
     AgentAdminView,
+    AgentConfigResourceView,
     AgentCreateRequest,
     AgentDeletedView,
     AgentDesiredStateRequest,
@@ -33,6 +34,7 @@ from ghrah.protocol.agent_control import (
 )
 from ghrah.protocol.errors import ApiError
 from ghrah.protocol.payloads.entity import AgentEntityPayload
+from ghrah.protocol.views.core import AgentConfigPatch
 from pydantic import ValidationError
 
 from ghrah.subject.config import SubjectConfig
@@ -45,7 +47,7 @@ from ghrah.subject.runtime.service_keys import (
     PROJECT_STORE,
 )
 from ghrah.subject.unit.base import RouteSpec, SubjectUnit, UnitMeta
-from ghrah.subject.units.ability_control import AbilityApiError, _authorized
+from ghrah.subject.units.ability_control import PROBLEM_TO_HTTP, AbilityApiError, _authorized
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +221,22 @@ def build_agent_control_router(
             raise AbilityApiError("not_found", f"Agent 不存在：{agent_id}")
         return agent
 
+    def _config_port(project: ProjectRecord) -> Any:
+        if core_ports is None:
+            raise AbilityApiError("capability_unavailable", "Core 配置端口未装配")
+        core_ports.remember_locator(project.project_id, project.project_root_locator)
+        return core_ports.for_project(project.project_id)
+
+    async def _call_config(awaitable: Any) -> Any:
+        try:
+            return await awaitable
+        except ApiError as error:
+            problem = error.problem
+            code = PROBLEM_TO_HTTP.get(problem.code.value, "internal")
+            raise AbilityApiError(
+                code, problem.detail or code, detail=problem.details or None
+            ) from error
+
     async def _fail_command(
         result: dict[str, Any],
         *,
@@ -331,6 +349,52 @@ def build_agent_control_router(
         return view.model_dump(mode="json")
 
     router.add_api_route("/projects/{project_id}/agents/{agent_id}", _get, methods=["GET"])
+
+    @router.get("/projects/{project_id}/agents/{agent_id}/config")
+    async def _get_config(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        agent = await _find(project, agent_id)
+        view = await _call_config(_config_port(project).agents.config(agent_id=agent_id))
+        return AgentConfigResourceView(
+            project_id=project_id, specification=_summary_spec(project, agent), config=view
+        ).model_dump(mode="json")
+
+    @router.patch("/projects/{project_id}/agents/{agent_id}/config")
+    async def _patch_config(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        await _find(project, agent_id)
+        try:
+            change = AgentConfigPatch.model_validate(await _body(request))
+        except ValidationError as error:
+            raise AbilityApiError(
+                "invalid_request",
+                "配置修改不合法",
+                detail={"errors": error.errors(include_context=False)},
+            ) from error
+        result = await _call_config(
+            _config_port(project).agents.update_config(agent_id=agent_id, change=change)
+        )
+        return result.model_dump(mode="json")
+
+    @router.get("/projects/{project_id}/permission-policy/presets")
+    async def _permission_presets(
+        project_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        view = await _call_config(_config_port(project).permissions.presets())
+        return view.model_dump(mode="json")
 
     async def _create(
         project_id: str,
