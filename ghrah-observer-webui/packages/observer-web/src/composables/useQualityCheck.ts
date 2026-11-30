@@ -11,7 +11,7 @@ import {
   QualityCheckSummaryViewSchema,
 } from "@ghrah/protocol";
 import { useConnectionStore } from "@ghrah/observer-core";
-import { computed, onUnmounted, ref } from "vue";
+import { computed, getCurrentInstance, onUnmounted, ref } from "vue";
 
 export type QualityTask = QualityCheckSummaryView;
 
@@ -85,6 +85,7 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
 
 export function useQualityCheck() {
   const root = ref("");
+  const projectId = ref<string | null>(null);
   const tasks = ref<QualityTask[]>([]);
   const statuses = ref<Record<string, QualityCheckStatusView>>({});
   const reports = ref<Record<string, QualityCheckReportView>>({});
@@ -103,7 +104,11 @@ export function useQualityCheck() {
   async function refresh(): Promise<void> {
     loading.value = true;
     try {
-      const payload = (await request(`${API_PREFIX}/tasks?limit=100`)) as { items?: unknown[] };
+      const query = new URLSearchParams({ limit: "100" });
+      if (projectId.value) query.set("project_id", projectId.value);
+      const payload = (await request(`${API_PREFIX}/tasks?${query.toString()}`)) as {
+        items?: unknown[];
+      };
       const items = Array.isArray(payload.items) ? payload.items : [];
       tasks.value = items.map((item) => QualityCheckSummaryViewSchema.parse(item));
       error.value = null;
@@ -142,7 +147,7 @@ export function useQualityCheck() {
     try {
       const payload = (await request(`${API_PREFIX}/tasks`, {
         method: "POST",
-        body: JSON.stringify(input),
+        body: JSON.stringify({ ...input, project_id: projectId.value }),
       })) as { check_id?: string };
       await refresh();
       const created = tasks.value.find((task) => task.check_id === payload.check_id);
@@ -196,16 +201,24 @@ export function useQualityCheck() {
     if (activeTasks.value.length === 0) stopPolling();
   }
 
-  async function connect(): Promise<void> {
+  async function connect(nextProjectId: string | null = null): Promise<void> {
+    if (projectId.value !== nextProjectId) {
+      stopPolling();
+      tasks.value = [];
+      statuses.value = {};
+      reports.value = {};
+      projectId.value = nextProjectId;
+    }
     await loadConfig();
     await refresh();
     if (activeTasks.value.length > 0) startPolling();
   }
 
-  onUnmounted(stopPolling);
+  if (getCurrentInstance()) onUnmounted(stopPolling);
 
   return {
     root,
+    projectId,
     tasks,
     statuses,
     reports,

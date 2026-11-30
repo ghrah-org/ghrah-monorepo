@@ -350,6 +350,10 @@ export default {
     noSelection: "选择左侧任务查看详情。",
     empty: "当前过滤条件下没有任务。",
     notConnected: "未连接 Observer HTTP API，无法加载质量检查任务。",
+    project: {
+      label: "Project",
+      required: "先在左侧选择一个 Project，再查看它的质量检查。",
+    },
     list: { title: "任务列表" },
     filter: { all: "全部", pending: "待启动", active: "进行中", done: "已完成", abnormal: "异常" },
     state: {

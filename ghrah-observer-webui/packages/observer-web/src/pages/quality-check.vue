@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 
 <script setup lang="ts">
 import type { QualityCheckSummaryView } from "@ghrah/protocol";
+import { useProjectsStore } from "@ghrah/observer-core";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import QualityReport from "@/components/quality/quality-report.vue";
@@ -22,6 +23,10 @@ const FILTERS = ["all", "pending", "active", "done", "abnormal"] as const;
 type QualityFilter = (typeof FILTERS)[number];
 
 const quality = useQualityCheck();
+const projects = useProjectsStore();
+const queryProjectId = new URLSearchParams(window.location.search).get("project");
+const projectId = computed(() => projects.activeProjectId ?? queryProjectId);
+const projectName = computed(() => projects.activeProject?.name ?? "");
 const selectedId = ref<string | null>(null);
 const filter = ref<QualityFilter>("all");
 const createOpen = ref(false);
@@ -79,10 +84,20 @@ watch(
   },
 );
 
-onMounted(async () => {
-  await quality.connect();
-  if (!selectedId.value) selectedId.value = quality.tasks.value[0]?.check_id ?? null;
+async function loadProject(project: string | null): Promise<void> {
+  selectedId.value = null;
+  if (!project) return;
+  await quality.connect(project);
+  selectedId.value = quality.tasks.value[0]?.check_id ?? null;
   if (selectedId.value) await ensureReport(selectedId.value);
+}
+
+onMounted(async () => {
+  await loadProject(projectId.value);
+});
+
+watch(projectId, async (next) => {
+  await loadProject(next);
 });
 
 async function ensureReport(checkId: string): Promise<void> {
@@ -157,6 +172,9 @@ function backToWorkbench(): void {
           <span class="quality-brand-sub">{{ t("quality.eyebrow") }}</span>
         </span>
       </div>
+      <span v-if="projectName" class="quality-project"
+        >{{ t("quality.project.label") }}: {{ projectName }}</span
+      >
       <div class="quality-header-actions">
         <UiButton variant="secondary" size="sm" @click="quality.refresh()">
           {{ t("quality.refresh") }}
@@ -167,7 +185,8 @@ function backToWorkbench(): void {
       </div>
     </header>
 
-    <p v-if="!quality.connected.value" class="quality-notice">
+    <p v-if="!projectId" class="quality-notice">{{ t("quality.project.required") }}</p>
+    <p v-else-if="!quality.connected.value" class="quality-notice">
       {{ t("quality.notConnected") }}
     </p>
     <p v-else-if="quality.error.value" class="quality-notice is-error">{{ quality.error.value }}</p>
@@ -403,10 +422,19 @@ function backToWorkbench(): void {
   text-transform: uppercase;
 }
 
+.quality-project {
+  margin-left: auto;
+  padding: 0 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-muted);
+  font-size: var(--font-ui-eyebrow);
+}
+
 .quality-header-actions {
   display: flex;
   gap: var(--spacing-2);
-  margin-left: auto;
+  margin-left: var(--spacing-2);
 }
 
 .quality-notice {

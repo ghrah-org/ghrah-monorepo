@@ -67,6 +67,35 @@ describe("useQualityCheck", () => {
     expect(quality.connected.value).toBe(true);
   });
 
+  it("scopes the list and the created task to the project", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ root: "/root" }))
+      .mockResolvedValueOnce(jsonResponse({ items: [SUMMARY], next_cursor: null, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ check_id: "abc12345", state: "pending" }, 201))
+      .mockResolvedValueOnce(
+        jsonResponse({ items: [SUMMARY], next_cursor: null, has_more: false }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const quality = useQualityCheck();
+    await quality.connect("p1");
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("project_id=p1");
+
+    await quality.create({
+      package: "/pkg",
+      skill: null,
+      model_endpoint: null,
+      max_turns: null,
+      max_tool_calls: null,
+      auto_start: false,
+    });
+    const call = fetchMock.mock.calls[2];
+    const init = call?.[1] as RequestInit | undefined;
+    const posted = JSON.parse(String(init?.body ?? "{}"));
+    expect(posted.project_id).toBe("p1");
+  });
+
   it("creates a task and refreshes the list", async () => {
     const fetchMock = vi
       .fn()

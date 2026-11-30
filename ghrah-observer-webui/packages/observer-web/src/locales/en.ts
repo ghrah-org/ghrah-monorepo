@@ -370,6 +370,10 @@ export default {
     noSelection: "Select a task to inspect it.",
     empty: "No tasks match the current filter.",
     notConnected: "Observer HTTP API is not connected, so quality tasks cannot be loaded.",
+    project: {
+      label: "Project",
+      required: "Select a project to view its quality checks.",
+    },
     list: { title: "Tasks" },
     filter: {
       all: "All",
