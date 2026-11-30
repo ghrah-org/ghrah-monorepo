@@ -4,6 +4,7 @@
 """Core 读写存储的装配接口及 SQLite 默认实现。"""
 
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Protocol
 
@@ -30,6 +31,8 @@ class RuntimeStorage(Protocol):
     def context_backend(self, agent_config: object) -> PersistenceBackend: ...
 
     async def start_messages(self, *, start_dispatcher: bool = True) -> MessageManager: ...
+
+    def reserve_offline(self) -> AbstractAsyncContextManager[None]: ...
 
     async def aclose(self) -> None: ...
 
@@ -71,6 +74,10 @@ class SqliteRuntimeStorage:
         manager = MessageManager.from_store(self._store)
         await manager.open(prepare_context=True, start_dispatcher=start_dispatcher)
         return manager
+
+    def reserve_offline(self) -> AbstractAsyncContextManager[None]:
+        """占用本域写侧所有权，供冷操作核对运行时确已停止。"""
+        return self._store.reserve_offline()
 
     async def aclose(self) -> None:
         """在注册表关闭写运行时后释放本域只读资源。"""

@@ -21,7 +21,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -97,6 +98,12 @@ class RuntimeRegistry:
     def set_ability_store_factory(self, factory: AbilityStoreFactory | None) -> None:
         """设置启动授权关系库工厂（装配方在构造后注入）。"""
         self._ability_store_factory = factory
+
+    @asynccontextmanager
+    async def lifecycle(self) -> AsyncIterator[None]:
+        """在持久化生命周期操作期间保持作用域挂载状态稳定。"""
+        async with self._lock:
+            yield
 
     async def ensure(self) -> RuntimeHandle:
         """取（或懒启动）本作用域单元。

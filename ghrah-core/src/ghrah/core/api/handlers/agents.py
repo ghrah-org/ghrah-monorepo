@@ -118,7 +118,7 @@ def _spec_from_template(template: AgentTemplateSpec, agent_id: str | None) -> Ag
 
 
 def make_agent_config_handlers(
-    store: AgentConfigReadStore, *, writable: bool
+    store: AgentConfigReadStore, registry: RuntimeRegistry, *, writable: bool
 ) -> dict[str, Handler]:
     """配置读写处理器，直接通过各事实存储读写。"""
 
@@ -140,6 +140,12 @@ def make_agent_config_handlers(
             raise CoreApiError(
                 Problem.make(ProblemCode.PERMISSION_DENIED, capability="agents.update_config")
             )
+        async with registry.lifecycle():
+            if await store.agent_retired(request.agent_id):
+                raise missing("agents.update_config", request.agent_id)
+            return await apply_update(request)
+
+    async def apply_update(request: AgentConfigUpdateRequest) -> AgentConfigUpdateView:
         agent_id = request.agent_id
         patch = request.change.root
         if isinstance(patch, AgentConfigModelPatch):
@@ -184,11 +190,15 @@ def make_agent_config_handlers(
     return {"agents.config": config, "agents.update_config": update}
 
 
-def make_agent_handlers(registry: RuntimeRegistry) -> dict[str, Handler]:
+def make_agent_handlers(
+    registry: RuntimeRegistry, config: AgentConfigReadStore | None = None, *, writable: bool = True
+) -> dict[str, Handler]:
     """构造 ``agents`` 分组处理器。
 
     Args:
         registry: 运行时注册表
+        config: 未挂载时使用的 Agent 持久化入口
+        writable: 当前作用域能否修改存储
 
     Returns:
         能力名到处理器的映射
@@ -269,13 +279,24 @@ def make_agent_handlers(registry: RuntimeRegistry) -> dict[str, Handler]:
         return AgentStartView.model_validate(result.get("data") or {})
 
     async def delete_assembly(request: AgentAssemblyTargetRequest) -> AckView:
-        """停止（若在线）并删除实例快照；不存在时幂等成功。"""
-        result = await registry.handle_command(
-            command="delete_agent_assembly",
-            payload={"agent_id": request.agent_id},
-        )
-        if not result.get("success"):
-            raise _fail("agents.delete_assembly", result)
+        """经当前运行时或冷存储清理同一 Agent。"""
+        if not writable:
+            raise CoreApiError(
+                Problem.make(ProblemCode.PERMISSION_DENIED, capability="agents.delete_assembly")
+            )
+        agent_id = request.agent_id.strip()
+        if not agent_id:
+            raise ValueError("agent_id is required")
+        async with registry.lifecycle():
+            if registry.get() is None and config is not None:
+                await config.delete_offline(agent_id)
+            else:
+                result = await registry.try_dispatch_command(
+                    command="delete_agent_assembly",
+                    payload={"agent_id": agent_id},
+                )
+                if result is None or not result.get("success"):
+                    raise _fail("agents.delete_assembly", result or {"error": "unavailable"})
         return AckView(ok=True)
 
     async def update_model(request: AgentModelUpdateRequest) -> AgentStartView:

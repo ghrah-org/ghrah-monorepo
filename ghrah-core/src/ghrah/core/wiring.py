@@ -162,7 +162,7 @@ def build_core_port(
             registry,
             store.turns,
             store.transcript,
-            AgentConfigReadStore(unit_config, abilities, store.chain, registry),
+            AgentConfigReadStore(unit_config, abilities, store, registry),
             writable=not getattr(store, "immutable_reads", False),
         )
     )

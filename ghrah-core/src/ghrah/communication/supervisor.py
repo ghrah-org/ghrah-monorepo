@@ -218,6 +218,12 @@ class SupervisorActor:
             raise RegistryError("Agent ID is not declared in MessageManager")
 
     @asynccontextmanager
+    async def exclude_spawns(self) -> AsyncIterator[None]:
+        """等待已受理的注册完成，并在删除期间拒绝并发注册进入。"""
+        async with self._spawn_lock:
+            yield
+
+    @asynccontextmanager
     async def spawn_reservation(self, config: AgentConfig) -> AsyncIterator[None]:
         """串行保护授权核定到注册完成，重复启动在授权写入前拒绝。"""
         task = asyncio.current_task()

@@ -126,6 +126,10 @@ class MessageManager:
         self._delivery_store: DeliveryStore = self._sqlite
         self._query: MessageQuery = self._sqlite
         self._agent_ids = frozenset(agent_ids)
+        self._retired_agent_ids: frozenset[str] = frozenset()
+        self._read_retired_agents: Callable[[], Awaitable[frozenset[str]]] | None = None
+        self._agent_retired: Callable[[str], Awaitable[bool]] | None = None
+        self._admission_lock = asyncio.Lock()
         self._poll_interval = poll_interval
         self._session_routing = session_routing
         self._allow_persisted_agents = allow_persisted_agents
@@ -286,6 +290,7 @@ class MessageManager:
         agent_id = agent.config.effective_agent_id
         self._sqlite.require_open()
         self._check_identity(agent_id)
+        await self._check_agent_retirement(agent_id)
         if agent_id in self._receivers:
             raise ValueError(f"Agent already bound: {agent_id}")
         cm = agent._context_manager
@@ -447,6 +452,7 @@ class MessageManager:
             raise ValueError("Response identity is reserved")
         for target in targets:
             self._check_identity(target)
+            await self._check_agent_retirement(target)
         prepared = await self._delivery_store.prepare_outbound(
             MessageSubmission(
                 sender_id=scope.agent_id,
@@ -501,8 +507,6 @@ class MessageManager:
         """原子受理一对一或一对多消息；同键同载荷返回原消息。"""
         if delivery_policy not in ("inject", "queue") or not isinstance(await_reply, bool):
             raise ValueError("Invalid delivery policy or reply expectation")
-        if not _external_sender:
-            self._check_identity(sender_id)
         if _ATOMIC.get() is not None:
             raise RuntimeError(
                 "Use prepare_send during atomic receive; immediate send is forbidden"
@@ -518,27 +522,30 @@ class MessageManager:
             raise ValueError("recipients, content and idempotency_key are required")
         if idempotency_key.startswith("response:"):
             raise ValueError("response: is a reserved idempotency key prefix")
-        for target in targets:
-            self._check_identity(target)
         kind = MessageKind(kind)
         if kind == MessageKind.RESPONSE:
             raise ValueError("Responses are generated from completed requests")
-        accepted = await self._delivery_store.accept_message(
-            MessageSubmission(
-                sender_id=sender_id,
-                recipient_ids=targets,
-                content=content,
-                kind=kind,
-                idempotency_key=idempotency_key,
-                session_routing=self._session_routing,
-                sender_session_id=sender_session_id,
-                target_sessions=target_sessions,
-                metadata=metadata,
-                external_sender=_external_sender,
-                delivery_policy=delivery_policy,
-                await_reply=await_reply,
+        participants = targets if _external_sender else (sender_id, *targets)
+        async with self._admission_lock:
+            for agent_id in participants:
+                self._check_identity(agent_id)
+                await self._check_agent_retirement(agent_id)
+            accepted = await self._delivery_store.accept_message(
+                MessageSubmission(
+                    sender_id=sender_id,
+                    recipient_ids=targets,
+                    content=content,
+                    kind=kind,
+                    idempotency_key=idempotency_key,
+                    session_routing=self._session_routing,
+                    sender_session_id=sender_session_id,
+                    target_sessions=target_sessions,
+                    metadata=metadata,
+                    external_sender=_external_sender,
+                    delivery_policy=delivery_policy,
+                    await_reply=await_reply,
+                )
             )
-        )
         self._wake.set()
         return accepted
 
@@ -764,7 +771,9 @@ class MessageManager:
 
     async def retry(self, delivery_id: str) -> None:
         """显式重试失败或中断投递；调用方须确认重复副作用风险。"""
-        await self._delivery_store.retry_delivery(delivery_id)
+        async with self._admission_lock:
+            await self._check_delivery_retirement(delivery_id)
+            await self._delivery_store.retry_delivery(delivery_id)
         self._wake.set()
 
     async def get_progress(self, delivery_id: str) -> DeliveryProgress:
@@ -790,14 +799,20 @@ class MessageManager:
             worker = self._workers.get(agent_id)
             return worker is not None and not worker.done()
 
-        await self._delivery_store.request_resume(
-            delivery_id, expected_last_node_id=expected_last_node_id, recipient_busy=recipient_busy
-        )
+        async with self._admission_lock:
+            await self._check_delivery_retirement(delivery_id)
+            await self._delivery_store.request_resume(
+                delivery_id,
+                expected_last_node_id=expected_last_node_id,
+                recipient_busy=recipient_busy,
+            )
         self._wake.set()
 
     async def resume_delivery(self, delivery_id: str) -> None:
         """目标会话恢复开放后解除阻塞，保留原归属，不自动改投其他会话。"""
-        await self._delivery_store.unblock_delivery(delivery_id)
+        async with self._admission_lock:
+            await self._check_delivery_retirement(delivery_id)
+            await self._delivery_store.unblock_delivery(delivery_id)
         self._wake.set()
 
     async def dispatch_pending(self) -> None:
@@ -872,17 +887,51 @@ class MessageManager:
                         logger.warning("Room projection remains pending: %s: %s", message_id, exc)
             return completed
 
+    async def configure_agent_retirement(
+        self,
+        read_retired_agents: Callable[[], Awaitable[frozenset[str]]],
+        agent_retired: Callable[[str], Awaitable[bool]],
+    ) -> None:
+        """接入作用域删除标记，历史 session 不再赋予旧 ID 投递资格。"""
+        self._read_retired_agents = read_retired_agents
+        self._agent_retired = agent_retired
+        await self.refresh_agent_ids()
+
+    async def retire_agent(
+        self, agent_id: str, persist_retirement: Callable[[], Awaitable[None]]
+    ) -> None:
+        """由 Core 持久化删除标记，并与本作用域的消息受理串行。"""
+        async with self._admission_lock:
+            await persist_retirement()
+            self._retired_agent_ids |= {agent_id}
+            self._agent_ids -= {agent_id}
+
     async def refresh_agent_ids(self) -> None:
-        """从 Core sessions 重建身份校验缓存，不独立写入身份事实。"""
-        if not self._allow_persisted_agents:
-            return
-        ids = await self._query.list_session_agent_ids()
-        if ids is not None:
-            self._agent_ids = ids
+        """从 Core sessions 和删除标记重建身份校验缓存。"""
+        if self._allow_persisted_agents:
+            ids = await self._query.list_session_agent_ids()
+            if ids is not None:
+                self._agent_ids = ids
+        if self._read_retired_agents is not None:
+            self._retired_agent_ids |= await self._read_retired_agents()
+            self._agent_ids -= self._retired_agent_ids
 
     def _check_identity(self, agent_id: str) -> None:
-        if agent_id not in self._agent_ids:
+        if agent_id not in self._agent_ids or agent_id in self._retired_agent_ids:
             raise ValueError(f"Unknown agent ID: {agent_id}")
+
+    async def _check_agent_retirement(self, agent_id: str) -> None:
+        if self._agent_retired is not None and await self._agent_retired(agent_id):
+            raise ValueError(f"Unknown agent ID: {agent_id}")
+
+    async def _check_delivery_retirement(self, delivery_id: str) -> None:
+        if self._agent_retired is None:
+            return
+        try:
+            progress = await self._delivery_store.delivery_progress(delivery_id)
+        except KeyError:
+            return  # 由既有写入口报告未知 ID。
+        await self._check_agent_retirement(progress.delivery.recipient_id)
 
     async def _commit_atomic(self, scope: _AtomicDelivery, changes: ContextChanges) -> None:
         scope.committing = True
@@ -892,13 +941,17 @@ class MessageManager:
             scope.committing = False
 
     async def _apply_atomic(self, scope: _AtomicDelivery, changes: ContextChanges) -> None:
-        committed = await self._delivery_store.commit_iteration(
-            scope.execution,
-            changes,
-            drafts=tuple(scope.drafts),
-            consumed_deliveries=frozenset(scope.consumed_deliveries),
-            inline_updates=dict(scope.inline_updates),
-        )
+        async with self._admission_lock:
+            recipients = {agent_id for draft in scope.drafts for agent_id in draft.recipient_ids}
+            for agent_id in recipients:
+                await self._check_agent_retirement(agent_id)
+            committed = await self._delivery_store.commit_iteration(
+                scope.execution,
+                changes,
+                drafts=tuple(scope.drafts),
+                consumed_deliveries=frozenset(scope.consumed_deliveries),
+                inline_updates=dict(scope.inline_updates),
+            )
         scope.drafts.clear()
         scope.inline_updates.clear()
         scope.consumed_deliveries.clear()
@@ -941,7 +994,7 @@ class MessageManager:
                 await self._repair_deliveries()
             saw_worker = False
             for agent_id, receiver in tuple(self._receivers.items()):
-                if agent_id in self._paused_agents:
+                if agent_id in self._paused_agents or agent_id in self._retired_agent_ids:
                     continue
                 if agent_id in self._workers:
                     saw_worker = True
@@ -982,12 +1035,15 @@ class MessageManager:
         closure = None
         publish_closure = self._turn_closure_publishers.get(agent_id)
         try:
-            claim = await self._delivery_store.claim_delivery(
-                agent_id,
-                session_aware=agent_id in self._session_receivers,
-                session_routing=self._session_routing,
-                require_turns=bool(self._session_receivers),
-            )
+            async with self._admission_lock:
+                if self._agent_retired is not None and await self._agent_retired(agent_id):
+                    return
+                claim = await self._delivery_store.claim_delivery(
+                    agent_id,
+                    session_aware=agent_id in self._session_receivers,
+                    session_routing=self._session_routing,
+                    require_turns=bool(self._session_receivers),
+                )
             if claim is None:
                 return
             execution = claim.execution

@@ -152,6 +152,7 @@ class AgentInstanceStore:
             db = await aiosqlite.connect(target, uri=self._read_only, isolation_level=None)
             db.row_factory = aiosqlite.Row
             try:
+                await db.execute("PRAGMA busy_timeout=5000")
                 if self._read_only:
                     await self._check_version(db, initialize=False)
                 else:

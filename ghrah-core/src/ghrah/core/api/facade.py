@@ -825,7 +825,7 @@ class _Agents:
         return AgentStartView.model_validate(raw)
 
     async def delete_assembly(self, *, agent_id: AgentId) -> None:
-        """停止（若在线）并删除实例快照；不存在时幂等成功。"""
+        """硬删除实例快照、授权和 Policy，保留会话历史。"""
         await self._facade._call("agents.delete_assembly", agent_id=agent_id)
 
     async def update_model(

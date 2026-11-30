@@ -35,10 +35,10 @@ from ghrah.protocol.views.core import (
 from ghrah.ability.access.errors import AccessError
 from ghrah.core.agents import AgentInstanceRecord, AgentInstanceStore, config_from_snapshot
 from ghrah.core.read.ability import AbilityReadStore, AbilityUnavailableError
-from ghrah.core.read.queries import ChainQueries
 from ghrah.core.units.registry import RuntimeRegistry
 
 if TYPE_CHECKING:
+    from ghrah.core.runtime_storage import RuntimeStorage
     from ghrah.core.unit import CoreUnitConfig
 
 
@@ -164,19 +164,24 @@ class AgentConfigReadStore:
         self,
         config: Callable[[], CoreUnitConfig],
         abilities: AbilityReadStore,
-        chain: ChainQueries,
+        storage: RuntimeStorage,
         runtime: RuntimeRegistry,
     ) -> None:
         self._config = config
         self._abilities = abilities
-        self._chain = chain
+        self._storage = storage
         self._runtime = runtime
 
     @asynccontextmanager
     async def instances(self, *, read_only: bool) -> AsyncIterator[AgentInstanceStore | None]:
         """打开已存在的实例库。"""
         path = self._config().agent_instances_path
-        if not path or not Path(path).is_file():
+        if not path:
+            yield None
+            return
+        try:
+            Path(path).stat()
+        except FileNotFoundError:
             yield None
             return
         store = AgentInstanceStore(path, read_only=read_only)
@@ -185,6 +190,25 @@ class AgentConfigReadStore:
             yield store
         finally:
             await store.close()
+
+    async def delete_offline(self, agent_id: str) -> None:
+        """用绑定的持久化权威删除 Agent，不挂载 Core 或消息运行时。"""
+        from ghrah.core.agents.deletion import delete_agent_data
+
+        async with self._storage.reserve_offline():
+            deployment = self._config()
+            relations = deployment.ability_store
+            if relations is None:
+                relations = await self._abilities.store(create=True)
+            async with self.instances(read_only=False) as instances:
+                await delete_agent_data(agent_id, relations=relations, instances=instances)
+
+    async def agent_retired(self, agent_id: str) -> bool:
+        """从授权关系库核对稳定 ID 的持久删除标记。"""
+        relations = self._config().ability_store
+        if relations is not None:
+            return await relations.agent_retired(agent_id)
+        return await self._abilities.agent_retired(agent_id)
 
     async def read(self, agent_id: str) -> AgentConfigView | None:
         """返回按可信作用域聚合的配置详情。"""
@@ -231,7 +255,7 @@ class AgentConfigReadStore:
             )
         else:
             view.sections["permission"] = AgentConfigSectionView(availability="available")
-        catalog = await self._chain.meta(agent_id=agent_id)
+        catalog = await self._storage.chain.meta(agent_id=agent_id)
         tools = runtime.get("loaded_abilities")
         if online and isinstance(tools, (list, tuple)):
             view.ability.loaded_tools = [str(tool) for tool in tools]

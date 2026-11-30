@@ -28,6 +28,7 @@ provide**——Ouroboros 同名服务全局唯一（无 isolate 时），每实�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
@@ -297,6 +298,19 @@ def _wire_recovery_mode(mode: str) -> str:
     """把运行时的恢复方式折成 wire 词表；未知值按"新建"返回，保持视图 always-valid。"""
     return _WIRE_RECOVERY_MODES.get(mode, "created")
 
+
+_AGENT_LIFECYCLE_COMMANDS = frozenset(
+    {
+        CommandType.SPAWN_AGENT.value,
+        CommandType.TERMINATE_AGENT.value,
+        CommandType.CREATE_AGENT_ASSEMBLY.value,
+        CommandType.START_AGENT_ASSEMBLY.value,
+        CommandType.STOP_AGENT_ASSEMBLY.value,
+        CommandType.UPDATE_AGENT_ASSEMBLY.value,
+        CommandType.UPDATE_AGENT_MODEL.value,
+        CommandType.DELETE_AGENT_ASSEMBLY.value,
+    }
+)
 
 _COMMANDS: frozenset[str] = frozenset(
     {
@@ -577,6 +591,7 @@ class CoreUnit:
         self._mcp_deployment: Any = None
         # 实例配置快照（运行期配置权威）；未注入路径时为 None（standalone）。
         self._agent_instances: Any = None
+        self._agent_lifecycle_lock = asyncio.Lock()
 
         self._handlers: dict[str, _CommandHandler] = {
             CommandType.SPAWN_AGENT.value: self._handle_spawn_agent,
@@ -721,6 +736,11 @@ class CoreUnit:
             from ghrah.ability.access import build_startup_materializer
             from ghrah.core.agents.bindings import MemberBindingState
 
+            if self._config.message_manager is not None:
+                await self._config.message_manager.configure_agent_retirement(
+                    self._config.ability_store.retired_agents,
+                    self._config.ability_store.agent_retired,
+                )
             startup_materializer = build_startup_materializer(
                 store=self._config.ability_store,
                 source=assembly.source,
@@ -847,6 +867,22 @@ class CoreUnit:
         if handler is None:
             return {"success": False, "error": f"Unknown command: {command}"}
         try:
+            if command in _AGENT_LIFECYCLE_COMMANDS:
+                async with self._agent_lifecycle_lock:
+                    agent_id = str(payload.get("agent_id") or "").strip()
+                    if (
+                        command
+                        in {
+                            CommandType.START_AGENT_ASSEMBLY.value,
+                            CommandType.UPDATE_AGENT_ASSEMBLY.value,
+                            CommandType.UPDATE_AGENT_MODEL.value,
+                        }
+                        and agent_id
+                        and self._config.ability_store is not None
+                        and await self._config.ability_store.agent_retired(agent_id)
+                    ):
+                        return self._err(f"agent not found: {agent_id}")
+                    return await handler(payload, cmd_ctx)
             return await handler(payload, cmd_ctx)
         except Exception as e:
             logger.exception(f"CoreUnit: error handling {command}: {e}")
@@ -1330,30 +1366,30 @@ class CoreUnit:
     async def _handle_delete_agent_assembly(
         self, payload: dict[str, Any], cmd_ctx: Any
     ) -> dict[str, Any]:
-        """停止（若在线）并删除快照；两边都不存在时幂等成功。"""
-        del cmd_ctx
+        """停止（若在线）并清理关系和快照；重复删除幂等。"""
+        from ghrah.core.agents.deletion import delete_agent_data
+
         agent_id = str(payload.get("agent_id") or "").strip()
         if not agent_id:
             return self._err("agent_id is required")
-        try:
-            store = self._require_agent_instances()
-        except RuntimeError as error:
-            return self._err(str(error))
+        relations = self._config.ability_store
+        if relations is None and self._agent_instances is None:
+            return self._err("agent instance and ability stores not configured")
         supervisor = self._require_supervisor()
-        online = await self._online_agent(agent_id)
-        if online is not None:
-            name = str(online.get("name") or "")
-            await supervisor.terminate_agent(name)
-            self._emit_event(
-                EventType.AGENT_TERMINATED.value,
-                {
-                    "name": name,
-                    "agent_id": agent_id,
-                    "incarnation_id": online.get("incarnation_id"),
-                },
+
+        async def stop() -> bool:
+            result = await self._handle_stop_agent_assembly(payload, cmd_ctx)
+            return bool(result["data"]["stopped"])
+
+        async with supervisor.exclude_spawns():
+            stopped, deleted = await delete_agent_data(
+                agent_id,
+                relations=relations,
+                instances=self._agent_instances,
+                stop=stop,
+                messages=self._config.message_manager,
             )
-        deleted = await store.delete(agent_id)
-        return self._ok({"agent_id": agent_id, "deleted": deleted, "stopped": online is not None})
+        return self._ok({"agent_id": agent_id, "deleted": deleted, "stopped": stopped})
 
     async def _handle_update_agent_model(
         self, payload: dict[str, Any], cmd_ctx: Any

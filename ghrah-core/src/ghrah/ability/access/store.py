@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS permission_policies (
  scope TEXT NOT NULL, agent TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
  policy TEXT, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
  PRIMARY KEY(scope,agent));
+CREATE TABLE IF NOT EXISTS ability_retired_agents (
+ scope TEXT NOT NULL, agent TEXT NOT NULL, PRIMARY KEY(scope,agent));
 CREATE INDEX IF NOT EXISTS idx_ability_changes_scope_seq ON ability_changes(scope,seq);
 """
 
@@ -304,12 +306,14 @@ class AbilityAccessStore:
         runs: Callable[[str], str | None],
         *,
         reclaim_stale: bool = False,
+        has_retired_agents: bool = True,
     ) -> None:
         self._db = db
         self.scope_id = TypeAdapter(TreeId).validate_python(scope_id)
         self._operators = operators
         self._runs = runs
         self._reclaim_stale = reclaim_stale
+        self._has_retired_agents = has_retired_agents
         self._lock = asyncio.Lock()
         self._startup_context: ContextVar[tuple[str, str, asyncio.Task[Any] | None] | None] = (
             ContextVar("ability_startup", default=None)
@@ -382,7 +386,13 @@ class AbilityAccessStore:
                 rows = await db.execute_fetchall("SELECT version FROM ability_tree_schema")
                 if not rows or rows[0][0] != _SCHEMA_VERSION:
                     raise AccessError("ability_schema_not_current")
-                store = cls(db, scope_id, operators, runs)
+                retirement_table = await db.execute_fetchall(
+                    "SELECT 1 FROM sqlite_master WHERE name='ability_retired_agents' "
+                    "AND type='table'"
+                )
+                store = cls(
+                    db, scope_id, operators, runs, has_retired_agents=bool(retirement_table)
+                )
                 store.read_limit = read_limit
                 return store
             await db.execute("BEGIN IMMEDIATE")
@@ -474,12 +484,60 @@ class AbilityAccessStore:
             raise AccessError("unavailable")
         return TypeAdapter(TreeId).validate_python(run)
 
+    async def _agent_retired(self, agent: str) -> bool:
+        return self._has_retired_agents and (
+            await self._row("ability_retired_agents", "agent=?", agent) is not None
+        )
+
+    async def retired_agents(self) -> frozenset[str]:
+        """读取本作用域已经接受硬删除的稳定 ID。"""
+        if not self._has_retired_agents:
+            return frozenset()
+        async with self._tx():
+            rows = await self._db.execute_fetchall(
+                "SELECT agent FROM ability_retired_agents WHERE scope=?", (self.scope_id,)
+            )
+            return frozenset(row["agent"] for row in rows)
+
+    async def agent_retired(self, agent: str) -> bool:
+        """查询稳定 ID 是否已开始或完成硬删除。"""
+        async with self._tx():
+            return await self._agent_retired(agent)
+
+    async def retire_agent(self, actor: AccessIdentity, agent: str) -> None:
+        """写入不可撤销的删除标记，在停止运行前阻断新的装配和授权写入。"""
+        self._require_operator(actor)
+        TypeAdapter(TreeId).validate_python(agent)
+        async with self._tx(write=True):
+            await self._db.execute(
+                "INSERT OR IGNORE INTO ability_retired_agents VALUES(?,?)",
+                (self.scope_id, agent),
+            )
+
+    async def purge_agent_relations(self, actor: AccessIdentity, agent: str) -> None:
+        """事务清理已停止且标记删除的 Agent，保留共享实例与授权审计。"""
+        self._require_operator(actor)
+        async with self._tx(write=True):
+            if not await self._agent_retired(agent) or self._runs(agent) is not None:
+                raise AccessError("conflict")
+            for table, column in (
+                ("ability_tools", "agent"),
+                ("ability_grants", "agent"),
+                ("ability_registrations", "agent"),
+                ("permission_policies", "agent"),
+                ("ability_agents", "id"),
+            ):
+                await self._db.execute(
+                    f"DELETE FROM {table} WHERE scope=? AND {column}=?",
+                    (self.scope_id, agent),
+                )
+
     async def _agent(self, actor: AccessIdentity, agent: str) -> Any:
         """核对目标 Agent 行；操作员不依赖运行实例身份，Agent 自身必须匹配当前 run。"""
         if actor.scope_id != self.scope_id:
             raise AccessError("access_denied")
         row = await self._row("ability_agents", "id=?", agent)
-        if row is None:
+        if row is None or await self._agent_retired(agent):
             raise AccessError("not_found")
         if self._operator(actor):
             return row
@@ -544,6 +602,8 @@ class AbilityAccessStore:
         token = uuid4().hex
         snapshots: dict[str, list[dict[str, Any]]] = {}
         async with self._tx(write=True):
+            if await self._agent_retired(agent):
+                raise AccessError("not_found", "agent_retired")
             row = await self._row("ability_registrations", "agent=?", agent)
             if row is not None:
                 if not self._reclaim_stale:
@@ -700,6 +760,8 @@ class AbilityAccessStore:
         TypeAdapter(TreeId).validate_python(agent)
         self.current_run(agent)
         async with self._tx(write=True):
+            if await self._agent_retired(agent):
+                raise AccessError("not_found", "agent_retired")
             row = await self._row("ability_agents", "id=?", agent)
             if row is None:
                 if expected_revision:
@@ -729,6 +791,8 @@ class AbilityAccessStore:
         self._require_operator(actor)
         TypeAdapter(TreeId).validate_python(agent)
         async with self._tx(write=True):
+            if await self._agent_retired(agent):
+                raise AccessError("not_found", "agent_retired")
             row = await self._row("ability_agents", "id=?", agent)
             if row is None:
                 await self._db.execute(
@@ -994,7 +1058,9 @@ class AbilityAccessStore:
             )
             if invalidate_grants:
                 async with self._db.execute(
-                    "SELECT agent,alias FROM ability_grants WHERE scope=? AND instance=?",
+                    "SELECT g.agent,g.alias FROM ability_grants g WHERE g.scope=? AND g.instance=? "
+                    "AND NOT EXISTS (SELECT 1 FROM ability_retired_agents r "
+                    "WHERE r.scope=g.scope AND r.agent=g.agent)",
                     (self.scope_id, instance),
                 ) as cursor:
                     affected = await cursor.fetchall()

@@ -258,6 +258,23 @@ class AbilityReadStore:
         async with self._reader() as store:
             return await store.permission_policy(self._operator(), agent_id)
 
+    async def agent_retired(self, agent_id: str) -> bool:
+        """检查关系库中的持久删除标记；缺失文件时直接返回。"""
+        if self._store is None:
+            try:
+                self._db_path.stat()
+            except FileNotFoundError:
+                return False
+        try:
+            async with self._reader() as store:
+                return await store.agent_retired(agent_id)
+        except AccessError as error:
+            if error.code in {"unavailable", "ability_schema_not_current"}:
+                # 配置写入前检查关系库；旧库沿用唯一的迁移入口。
+                store = await self.store()
+                return await store.agent_retired(agent_id)
+            raise
+
     async def update_permission_policy(
         self, *, agent_id: str, policy: PermissionPolicy | None, expected_revision: int
     ) -> PermissionPolicyView:
