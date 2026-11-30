@@ -10,7 +10,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectFixedNav from "./project-fixed-nav.vue";
 
-const ALWAYS_ENABLED_ROWS = 1; // 「自进化」不依赖 Project；其余（含质量检查）都是 Project 视图
+const ALWAYS_ENABLED_ROWS = 2; // 「自进化」「质量检查」不依赖 Project；其余是 Project 视图
 
 describe("ProjectFixedNav", () => {
   beforeEach(() => {
@@ -22,8 +22,14 @@ describe("ProjectFixedNav", () => {
     const wrapper = mount(ProjectFixedNav);
     expect(wrapper.text()).toContain("Select a project to open project views");
     const projectRows = wrapper.findAll("button").slice(ALWAYS_ENABLED_ROWS);
-    expect(projectRows).toHaveLength(6);
+    expect(projectRows).toHaveLength(5);
     expect(projectRows.every((button) => button.attributes("disabled") !== undefined)).toBe(true);
+  });
+
+  it("opens the quality page without a project so it can prompt for one", async () => {
+    const wrapper = mount(ProjectFixedNav);
+    await wrapper.findAll("button")[1].trigger("click");
+    expect(window.location.hash).toBe("#/quality");
   });
 
   it("opens the quality page through the in-app hash route", async () => {

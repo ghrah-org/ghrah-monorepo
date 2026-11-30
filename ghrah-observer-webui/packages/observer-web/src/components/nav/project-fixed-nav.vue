@@ -37,7 +37,7 @@ function openQuality() {
       <SidebarRow @select="openEvolution">
         <template #leading>◈</template>{{ t("projectNav.evolution") }}
       </SidebarRow>
-      <SidebarRow :disabled="!projects.activeProjectId" @select="openQuality">
+      <SidebarRow @select="openQuality">
         <template #leading>✓</template>{{ t("projectNav.quality") }}
       </SidebarRow>
       <SidebarRow :disabled="!projects.activeProjectId" @select="open('changes')">

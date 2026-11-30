@@ -179,7 +179,7 @@ function backToWorkbench(): void {
         <UiButton variant="secondary" size="sm" @click="quality.refresh()">
           {{ t("quality.refresh") }}
         </UiButton>
-        <UiButton variant="primary" size="sm" @click="openCreate">
+        <UiButton variant="primary" size="sm" :disabled="!projectId" @click="openCreate">
           {{ t("quality.create") }}
         </UiButton>
       </div>
