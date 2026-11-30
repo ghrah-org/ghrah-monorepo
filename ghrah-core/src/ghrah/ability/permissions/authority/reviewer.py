@@ -69,7 +69,11 @@ def _command_category(facts: PermissionFacts, intent: CallIntent) -> CommandSafe
             denied_paths=list(facts.scope.denied_paths) or None,
             require_approval=True,
             deny_all_paths=facts.scope.allowed_paths == (),
-            read_only=facts.scope.fs_read_only or not facts.scope.fs_write,
+            read_only=(
+                facts.scope.fs_read_only
+                or not facts.scope.fs_write
+                or facts.mode is PermissionMode.READ_ONLY
+            ),
             sandbox_roots=facts.effective,
         ),
         workspace_root=facts.workspace_root,
@@ -201,11 +205,15 @@ def review(
     legacy_compat: bool = False,
     approved: bool = False,
 ) -> PermissionVerdict:
-    """对一次调用求值三态判定。
+    """对一次调用求值三态判定，并保证 ``read_only`` 不产生 ``ASK``。
 
     求值顺序固定为：硬不变量 → 模式 → 规则 → 默认 → 命令兜底。函数不读写
     数据库、不发起审批、不执行效果；``approved`` 只表示本次调用的审批已经
     通过，用于消解可豁免的 ``ASK``，不影响任何 ``DENY``。
+
+    ``read_only`` 不提供审批开口：命令按既有 shell 分析器分类，``SAFE`` 与
+    ``standard`` 一致放行，需要审批的命令与规则产生的 ``ASK`` 一律折成
+    ``DENY``；非命令的修改类成员直接拒绝。
 
     Args:
         facts: 本次调用钉住的事实。
@@ -217,12 +225,35 @@ def review(
     Returns:
         三态判定及原因。
     """
+    verdict = _evaluate(facts, policy, intent, legacy_compat=legacy_compat, approved=approved)
+    if verdict.decision is PermissionEffect.ASK and facts.mode is PermissionMode.READ_ONLY:
+        return PermissionVerdict(
+            decision=PermissionEffect.DENY,
+            reason=f"read_only mode does not request approval: {verdict.reason}",
+            matched_rule_id=verdict.matched_rule_id,
+            policy_revision=verdict.policy_revision,
+            arguments_digest=verdict.arguments_digest,
+        )
+    return verdict
+
+
+def _evaluate(
+    facts: PermissionFacts,
+    policy: PermissionPolicy,
+    intent: CallIntent,
+    *,
+    legacy_compat: bool,
+    approved: bool,
+) -> PermissionVerdict:
+    """按固定顺序求值，返回未折叠的三态判定。"""
     hard, category = _hard_denial(facts, intent)
     if hard is not None:
         return _deny(hard, intent, facts)
 
     mode = facts.mode
-    if mode is PermissionMode.READ_ONLY and intent.mutation:
+    # 命令按既有 shell 分析器分类：SAFE 与 standard 一致放行，需审批的调用
+    # 由外层折叠成 DENY。非命令成员仍按成员级是否修改直接拒绝。
+    if mode is PermissionMode.READ_ONLY and intent.command is None and intent.mutation:
         return _deny("read_only mode denies mutation calls", intent, facts)
     if mode is PermissionMode.FULL_ACCESS:
         return PermissionVerdict(

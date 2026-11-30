@@ -69,6 +69,16 @@ def _write_intent(root: Path, path: Path, *, mutation: bool = True):
     )
 
 
+def _command_intent(root: Path, command: str):
+    return extract_intent(
+        _definition("shell"),
+        "execute_command",
+        {"command": command, "working_dir": str(root)},
+        workspace_root=str(root),
+        mutation=True,
+    )
+
+
 def test_intent_extracts_filesystem_paths_and_required_capabilities(tmp_path: Path) -> None:
     """文件成员提取绝对路径，分类出修改类与必备能力。"""
     target = tmp_path / "note.txt"
@@ -203,6 +213,64 @@ def test_read_only_denies_mutation_even_with_rule_or_approval(tmp_path: Path) ->
         mutation=False,
     )
     assert review(facts, policy, read_intent).decision is PermissionEffect.ALLOW
+
+
+def test_read_only_keeps_safe_commands_like_standard(tmp_path: Path) -> None:
+    """read_only 只拦修改：分析器判 SAFE 的命令与 standard 一致放行。"""
+    policy = PermissionPolicy()
+    for command in ("ls -la", "git status --short"):
+        standard = review(_facts(tmp_path), policy, _command_intent(tmp_path, command))
+        read_only = review(
+            _facts(tmp_path, mode=PermissionMode.READ_ONLY),
+            policy,
+            _command_intent(tmp_path, command),
+        )
+        assert standard.decision is PermissionEffect.ALLOW
+        assert read_only.decision is PermissionEffect.ALLOW
+
+
+def test_read_only_denies_commands_that_would_ask(tmp_path: Path) -> None:
+    """需要审批的命令在 read_only 下直接拒绝，不返回 ASK。"""
+    verdict = review(
+        _facts(tmp_path, mode=PermissionMode.READ_ONLY),
+        PermissionPolicy(),
+        _command_intent(tmp_path, "git push origin main"),
+    )
+    assert verdict.decision is PermissionEffect.DENY
+    assert "read_only" in verdict.reason
+
+
+def test_read_only_denies_workspace_write_command(tmp_path: Path) -> None:
+    """写重定向在 read_only 下按危险命令拒绝。"""
+    verdict = review(
+        _facts(tmp_path, mode=PermissionMode.READ_ONLY),
+        PermissionPolicy(),
+        _command_intent(tmp_path, "echo hi > out.txt"),
+    )
+    assert verdict.decision is PermissionEffect.DENY
+
+
+def test_read_only_folds_rule_ask_into_deny(tmp_path: Path) -> None:
+    """read_only 不提供审批开口：规则产生的 ASK 折成 DENY。"""
+    policy = PermissionPolicy(
+        rules=[
+            PermissionRule(
+                id="ask-read",
+                match={"member": "read_file"},
+                effect=PermissionEffect.ASK,
+            )
+        ]
+    )
+    intent = extract_intent(
+        _definition("fs"),
+        "read_file",
+        {"file_path": str(tmp_path / "a.txt")},
+        workspace_root=str(tmp_path),
+        mutation=False,
+    )
+    verdict = review(_facts(tmp_path, mode=PermissionMode.READ_ONLY), policy, intent)
+    assert verdict.decision is PermissionEffect.DENY
+    assert "read_only" in verdict.reason
 
 
 def test_full_access_exempts_rules_but_not_hard_invariants(tmp_path: Path) -> None:
