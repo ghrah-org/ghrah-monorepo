@@ -329,6 +329,11 @@ class AgentEntityManager:
             project, agent = await self._load(identity)
             op = request.operation.model_dump(mode="json")
             kind = op["type"]
+            if kind in {"start", "model.configure"}:
+                pending = project.find_deletion(agent_id=agent.agent_id, name=agent.name)
+                if pending is not None and pending.stage != "completed":
+                    # 删除中的稳定 ID 不再允许拉起或改配置，与 Core 的拦截一致。
+                    raise StableError("agent_not_found")
             if kind == "snapshot":
                 return await self._snapshot(project, agent)
             if kind == "abilities.list":

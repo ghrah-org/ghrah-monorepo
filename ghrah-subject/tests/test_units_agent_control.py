@@ -233,10 +233,17 @@ async def test_delete_agent_maps_missing_target_to_404(missing: str) -> None:
     record = _record()
     if missing == "project":
         store = _ProjectStore(record.model_copy(update={"project_id": "other"}))
+        result: dict[str, Any] = {"success": True, "data": {}}
     else:
         store = _ProjectStore(record.model_copy(update={"agents": []}))
+        result = {
+            "success": False,
+            "data": None,
+            "error": "agent_not_found",
+            "error_detail": AGENT_ID,
+        }
 
-    status, payload = await _delete(_app(store, _Projects({"success": True, "data": {}})))
+    status, payload = await _delete(_app(store, _Projects(result)))
 
     assert status == 404, payload
     assert payload["error"]["code"] == "not_found"

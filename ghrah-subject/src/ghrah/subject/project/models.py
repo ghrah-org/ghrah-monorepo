@@ -31,6 +31,7 @@ from pydantic import (
 __all__ = [
     "PROJECT_TRANSITIONS",
     "AGENT_TRANSITIONS_NOTE",
+    "AgentDeletionState",
     "AgentOrigin",
     "AgentPresentation",
     "AgentRecord",
@@ -185,6 +186,46 @@ class AgentRecord(BaseModel):
         return value
 
 
+class AgentDeletionState(BaseModel):
+    """一次 Agent 硬删除的可重试进度（Subject 内部状态，不进 wire）。
+
+    Core 侧的删除标记一旦写入即不可撤销；项目记录必须保留到 Core 清理成功，
+    并在之后的本地步骤里继续可重试。``stage`` 表示最近一个已确认的阶段：
+
+    - ``core_cleanup``：Core 清理尚未确认成功（记录仍像 Agent，但已标记失败）；
+    - ``local_cleanup``：Core 已清理，Agent 已从项目记录移除，待清 Room 与引用；
+    - ``completed``：整个删除流程结束，保留作重复删除的墓碑。
+
+    ``template_decremented`` 在真正递减前先落库（意图标记），使崩溃后的重试
+    只会少计一次，不会重复递减。
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    agent_id: str = ""
+    name: str
+    stage: Literal["core_cleanup", "local_cleanup", "completed"] = "core_cleanup"
+    error: str = ""
+    origin_template_id: str = ""
+    origin_revision: int = 0
+    template_decremented: bool = False
+    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @field_serializer("started_at", "updated_at")
+    def _ser_dt(self, value: datetime) -> str:
+        return value.isoformat()
+
+    @field_validator("started_at", "updated_at", mode="before")
+    @classmethod
+    def _coerce_dt(cls, value: Any) -> Any:
+        if value is None or isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            return datetime.fromisoformat(value)
+        return value
+
+
 class IsolationSpec(BaseModel):
     """Project 隔离配置（Foxtrail Stage 3b 施加依据，MVP 仅记录）。
     agent_path_grants: agent_name → 其 PathGrant 列表（runtime 写操作前
@@ -270,6 +311,7 @@ class ProjectRecord(BaseModel):
     - ``archived_at`` 是资源可用性轴；``deleted_at`` 仅保留旧数据兼容读取。
     - ``config`` 是内部装配语义（plugins 装配清单），``to_wire()`` 不输出。
     - ``shell_allow`` 保存项目 Shell 记忆，由专用接口访问，``to_wire()`` 不输出。
+    - ``deletions`` 保存可重试的 Agent 硬删除进度，``to_wire()`` 不输出。
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -310,6 +352,7 @@ class ProjectRecord(BaseModel):
     status: ProjectStatus = ProjectStatus.ACTIVE
     recovery: RecoverySpec = Field(default_factory=RecoverySpec)
     config: ProjectRuntimeConfig | None = None
+    deletions: list[AgentDeletionState] = Field(default_factory=list)
 
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -345,15 +388,27 @@ class ProjectRecord(BaseModel):
             return RecoverySpec.model_validate(value)
         return value
 
+    def find_deletion(self, *, agent_id: str = "", name: str = "") -> AgentDeletionState | None:
+        """按稳定 ID 或显示名查删除进度；两者都给时以 ID 优先。"""
+        for item in self.deletions:
+            if agent_id and item.agent_id == agent_id:
+                return item
+        if not agent_id:
+            for item in self.deletions:
+                if name and item.name == name:
+                    return item
+        return None
+
     def to_wire(self) -> dict[str, Any]:
         """输出 ``ProjectInfoPayload`` 形态 dict。
 
         recovery 为 ``RecoveryAction.value`` 字符串，时间戳 ISO str，含
         version/archived_at/deleted_at/workspaces/agents/task_ids。
         ``isolation`` 已纳入 ``ProjectInfoPayload``，Observer 可对运行时实际返回的
-        隔离配置进行强类型读取。``config`` 与 ``shell_allow`` 不进此 wire。
+        隔离配置进行强类型读取。``config``、``shell_allow`` 与 ``deletions`` 不
+        进此 wire。
         """
-        return self.model_dump(mode="json", exclude={"config", "shell_allow"})
+        return self.model_dump(mode="json", exclude={"config", "shell_allow", "deletions"})
 
 
 def make_project_record(

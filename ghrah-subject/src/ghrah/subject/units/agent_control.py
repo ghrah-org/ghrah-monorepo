@@ -524,13 +524,13 @@ def build_agent_control_router(
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
         project = await _project(request, project_id)
-        agent = await _find(project, agent_id)
+        agent = next((item for item in project.agents if item.agent_id == agent_id), None)
         result = await projects.handle_command(
             "project_remove_agent",
             {
                 "project_id": project_id,
                 "agent_id": agent_id,
-                "agent_name": agent.name,
+                "agent_name": agent.name if agent is not None else "",
                 "expected_version": expected_revision,
             },
         )

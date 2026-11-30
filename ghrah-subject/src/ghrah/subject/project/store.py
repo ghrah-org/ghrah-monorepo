@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS subject_projects (
     version               INTEGER NOT NULL DEFAULT 1,
     archived_at           TEXT,
     deleted_at            TEXT,
-    config                TEXT
+    config                TEXT,
+    deletions             TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_subject_projects_status  ON subject_projects(status);
 CREATE INDEX IF NOT EXISTS idx_subject_projects_deleted ON subject_projects(deleted_at);
@@ -98,12 +99,21 @@ _COLUMNS = (
     "archived_at",
     "deleted_at",
     "config",
+    "deletions",
 )
 # JSON 列：复数资源与结构化字段经 json.dumps/json.loads 往返。
 # recovery 不在此列（单值字符串列）。
-_JSON_COLUMNS = ("workspaces", "agents", "task_ids", "isolation", "config", "shell_allow")
+_JSON_COLUMNS = (
+    "workspaces",
+    "agents",
+    "task_ids",
+    "isolation",
+    "config",
+    "shell_allow",
+    "deletions",
+)
 _SCHEMA_COMPONENT = "project_store"
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 _MIGRATION_COLUMNS: dict[int, tuple[str, str]] = {
     1: ("description", "TEXT NOT NULL DEFAULT ''"),
     2: ("project_root_locator", "TEXT NOT NULL DEFAULT ''"),
@@ -111,6 +121,7 @@ _MIGRATION_COLUMNS: dict[int, tuple[str, str]] = {
     4: ("config", "TEXT"),
     5: ("shell_cwd", "TEXT NOT NULL DEFAULT ''"),
     6: ("shell_allow", "TEXT NOT NULL DEFAULT '[]'"),
+    7: ("deletions", "TEXT NOT NULL DEFAULT '[]'"),
 }
 
 
