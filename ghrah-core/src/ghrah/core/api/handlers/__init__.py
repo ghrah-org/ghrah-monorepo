@@ -19,7 +19,7 @@ from ghrah.core.api.handlers.mailbox import make_mailbox_handlers
 from ghrah.core.api.handlers.manifests import make_manifest_handlers
 from ghrah.core.api.handlers.messages import make_message_handlers
 from ghrah.core.api.handlers.nodes import make_node_handlers
-from ghrah.core.api.handlers.permissions import presets
+from ghrah.core.api.handlers.permissions import make_permission_handlers
 from ghrah.core.api.handlers.session_write import make_session_write_handlers
 from ghrah.core.api.handlers.sessions import make_session_handlers
 from ghrah.core.api.handlers.shell import make_shell_handlers
@@ -70,7 +70,7 @@ def build_handlers(
         **make_ability_handlers(abilities),
         **make_agent_handlers(agents, config, writable=writable),
         **make_agent_config_handlers(config, agents, writable=writable),
-        "permissions.presets": presets,
+        **make_permission_handlers(abilities, config),
         **make_session_write_handlers(agents),
         **make_message_handlers(agents),
         **make_manifest_handlers(agents),

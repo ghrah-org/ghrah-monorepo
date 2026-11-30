@@ -23,12 +23,21 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from ghrah.protocol.permission_control import PermissionEffect
+
 from ghrah.ability.execution.execution_services import CONTEXT_MANAGER, ExecutionServices
 from ghrah.ability.execution.hook_runner import HookRunner
 from ghrah.ability.execution.hook_store import HookStore
 from ghrah.ability.execution.hooks import HookPoint, HookResult
 from ghrah.ability.execution.invocation import MemberReference, OperationCall
 from ghrah.ability.paths import ABILITY_PATH_SPECS
+from ghrah.ability.permissions.authority.model import (
+    PermissionDecision,
+    PermissionVerdict,
+    arguments_digest,
+)
+from ghrah.ability.permissions.authority.shadow import compare as compare_permission_shadow
+from ghrah.ability.permissions.authority.shadow import record as record_permission_shadow
 from ghrah.chat.content import ToolCallBlock
 from ghrah.context.turn import TurnRevokedError
 from ghrah.core.ability_protocol import AbilityProtocol
@@ -339,8 +348,39 @@ class LocalAbilityExecutor(AbilityExecutor):
         if callable(prepare_arguments):
             call = await prepare_arguments(call)
 
+        # 内核权限审查阶段：在参数准备之后、PRE_EXECUTE 之前。
+        # 该阶段不扩展 HookPoint，旧权限 Hook 在 v2 下不挂载。
+        reviewer = getattr(ability, "permission_reviewer", None)
+        decision: PermissionDecision | None = None
+        if reviewer is not None:
+            decision = await reviewer.begin(call)
+            if decision.enforce:
+                denial = await self._enforce_permission_review(decision, reviewer, call, services)
+                if denial is not None:
+                    return denial
+
         # PRE_EXECUTE hook（ability 级）
         hook_result = await self._hook_runner.run(HookPoint.PRE_EXECUTE, call, services)
+
+        # 审查之后、执行之前，参数不得被改写；批准只覆盖被审查的那一份参数。
+        if decision is not None and arguments_digest(call.arguments) != (
+            decision.verdict.arguments_digest
+        ):
+            decision = reviewer.re_review(decision, arguments=call.arguments)
+            if decision.enforce and decision.verdict.decision is not PermissionEffect.ALLOW:
+                return self._permission_failure(
+                    decision.verdict, prefix="Parameters changed after review"
+                )
+
+        if decision is not None and not decision.enforce:
+            record_permission_shadow(
+                compare_permission_shadow(
+                    agent=self._agent_name,
+                    call=call,
+                    decision=decision,
+                    hook_result=hook_result,
+                )
+            )
 
         # 处理 Hook 结果
         if hook_result is not None:
@@ -349,61 +389,7 @@ class LocalAbilityExecutor(AbilityExecutor):
                     # 需要 HITL 审批：创建 Future 等待人工审批
                     hitl_wait = await self.handle_hitl_hook_result(hook_result, call, services)
                     if hitl_wait.outcome != "approved":
-                        # 人工拒绝或等待超时——错误信息区分两者，超时不得
-                        # 折算成"用户拒绝"信号进 LLM 上下文
-                        attribution = self._hitl_attribution(hitl_wait, call)
-                        if hitl_wait.outcome == "storage_error":
-                            return ActionResult(
-                                outcome=ActionOutcome.FAILURE,
-                                data={
-                                    "error": f"Could not confirm HITL storage state; {attribution}",
-                                    "hitl_storage_error": True,
-                                    "promise_id": hitl_wait.promise_id,
-                                    "tool_call_id": hitl_wait.tool_call_id,
-                                },
-                            )
-                        if hitl_wait.outcome == "timeout":
-                            if hitl_wait.degraded:
-                                error_msg = (
-                                    f"HITL approval timed out after "
-                                    f"{hitl_wait.degraded_timeout}s (degraded wait; approval "
-                                    f"channel likely offline after {self._hitl_timeout_limit}+ "
-                                    f"consecutive timeouts); {attribution}; consider wrapping "
-                                    f"up and calling end_task instead of requesting more "
-                                    f"approvals"
-                                )
-                            else:
-                                error_msg = (
-                                    f"HITL approval timed out after {self._hitl_timeout}s "
-                                    f"with no response delivered; {attribution}"
-                                )
-                            return ActionResult(
-                                outcome=ActionOutcome.FAILURE,
-                                data={
-                                    "error": error_msg,
-                                    "hitl_timeout": True,
-                                    "hitl_degraded": hitl_wait.degraded,
-                                    "promise_id": hitl_wait.promise_id,
-                                    "tool_call_id": hitl_wait.tool_call_id,
-                                },
-                            )
-                        # 人工拒绝：优先透传审批人填写的理由（unit 组装进
-                        # HITLResult.result），无理由时退回 hook 拦截原因
-                        reason = self._extract_reject_reason(hitl_wait.reason)
-                        error_msg = (
-                            f"HITL request rejected by human: {reason}"
-                            if reason
-                            else (hook_result.message or "Execution blocked by HITL")
-                        )
-                        return ActionResult(
-                            outcome=ActionOutcome.FAILURE,
-                            data={
-                                "error": error_msg,
-                                "hitl_rejected": True,
-                                "promise_id": hitl_wait.promise_id,
-                                "tool_call_id": hitl_wait.tool_call_id,
-                            },
-                        )
+                        return self._hitl_wait_failure(hitl_wait, call, hook_result.message)
                     # HITL 批准，继续执行
                 else:
                     # 直接拦截，不进入 HITL 等待流程
@@ -683,11 +669,144 @@ class LocalAbilityExecutor(AbilityExecutor):
             return value.strip() if isinstance(value, str) else ""
         return reason.strip() if isinstance(reason, str) and reason.strip() else ""
 
+    async def _enforce_permission_review(
+        self,
+        decision: PermissionDecision,
+        reviewer: Any,
+        call: OperationCall,
+        services: ExecutionServices,
+    ) -> ActionResult | None:
+        """执行审查判定；需要审批时等待人工，批准后用同一快照复核。
+
+        Returns:
+            需要中止时返回失败结果；放行时返回 ``None``。
+        """
+        verdict = decision.verdict
+        if verdict.decision is PermissionEffect.DENY:
+            return self._permission_failure(verdict)
+        if verdict.decision is not PermissionEffect.ASK:
+            return None
+        wait = await self._await_hitl_request(
+            call,
+            services,
+            reason=self._permission_ask_message(verdict),
+        )
+        if wait.outcome != "approved":
+            return self._hitl_wait_failure(wait, call, verdict.reason)
+        reviewed = reviewer.re_review(decision, approved=True)
+        if reviewed.verdict.decision is not PermissionEffect.ALLOW:
+            return self._permission_failure(
+                reviewed.verdict, prefix="Approval did not clear the permission review"
+            )
+        return None
+
+    @staticmethod
+    def _permission_ask_message(verdict: PermissionVerdict) -> str:
+        """组装审批卡片说明：三态原因与策略修订。"""
+        return (
+            f"Permission review requires approval: {verdict.reason} "
+            f"(policy_revision={verdict.policy_revision})"
+        )
+
+    @staticmethod
+    def _permission_failure(
+        verdict: PermissionVerdict, *, prefix: str = "Permission denied"
+    ) -> ActionResult:
+        """把拒绝判定转换为模型可读的失败回执。"""
+        return ActionResult(
+            outcome=ActionOutcome.FAILURE,
+            data={
+                "error": (
+                    f"{prefix}: {verdict.reason} (policy_revision={verdict.policy_revision})"
+                ),
+                "permission_revision": verdict.policy_revision,
+                "permission_matched_rule_id": verdict.matched_rule_id,
+            },
+        )
+
+    def _hitl_wait_failure(
+        self, hitl_wait: HITLWaitResult, call: OperationCall, fallback_message: str | None
+    ) -> ActionResult:
+        """把 HITL 拒绝、超时或存储失败翻译成失败回执。
+
+        人工拒绝或等待超时——错误信息区分两者，超时不得折算成"用户拒绝"
+        信号进 LLM 上下文。
+        """
+        attribution = self._hitl_attribution(hitl_wait, call)
+        if hitl_wait.outcome == "storage_error":
+            return ActionResult(
+                outcome=ActionOutcome.FAILURE,
+                data={
+                    "error": f"Could not confirm HITL storage state; {attribution}",
+                    "hitl_storage_error": True,
+                    "promise_id": hitl_wait.promise_id,
+                    "tool_call_id": hitl_wait.tool_call_id,
+                },
+            )
+        if hitl_wait.outcome == "timeout":
+            if hitl_wait.degraded:
+                error_msg = (
+                    f"HITL approval timed out after "
+                    f"{hitl_wait.degraded_timeout}s (degraded wait; approval "
+                    f"channel likely offline after {self._hitl_timeout_limit}+ "
+                    f"consecutive timeouts); {attribution}; consider wrapping "
+                    f"up and calling end_task instead of requesting more "
+                    f"approvals"
+                )
+            else:
+                error_msg = (
+                    f"HITL approval timed out after {self._hitl_timeout}s "
+                    f"with no response delivered; {attribution}"
+                )
+            return ActionResult(
+                outcome=ActionOutcome.FAILURE,
+                data={
+                    "error": error_msg,
+                    "hitl_timeout": True,
+                    "hitl_degraded": hitl_wait.degraded,
+                    "promise_id": hitl_wait.promise_id,
+                    "tool_call_id": hitl_wait.tool_call_id,
+                },
+            )
+        # 人工拒绝：优先透传审批人填写的理由（unit 组装进
+        # HITLResult.result），无理由时退回调用方提供的拦截原因。
+        reason = self._extract_reject_reason(hitl_wait.reason)
+        error_msg = (
+            f"HITL request rejected by human: {reason}"
+            if reason
+            else (fallback_message or "Execution blocked by HITL")
+        )
+        return ActionResult(
+            outcome=ActionOutcome.FAILURE,
+            data={
+                "error": error_msg,
+                "hitl_rejected": True,
+                "promise_id": hitl_wait.promise_id,
+                "tool_call_id": hitl_wait.tool_call_id,
+            },
+        )
+
     async def handle_hitl_hook_result(
         self,
         hook_result: HookResult,
         call: OperationCall,
         services: ExecutionServices,
+    ) -> HITLWaitResult:
+        """旧 PRE_EXECUTE HITL Hook 的适配器；等待逻辑与审查阶段共用。"""
+        return await self._await_hitl_request(
+            call,
+            services,
+            reason=hook_result.message or "",
+            shell_remember=hook_result.shell_remember,
+        )
+
+    async def _await_hitl_request(
+        self,
+        call: OperationCall,
+        services: ExecutionServices,
+        *,
+        reason: str,
+        shell_remember: Any = None,
     ) -> HITLWaitResult:
         """登记审批请求后发布事件，等待人工审批或超时。"""
         tool_call_id = call.tool_call_id or uuid.uuid4().hex
@@ -715,9 +834,9 @@ class LocalAbilityExecutor(AbilityExecutor):
                     ability_name=call.member.member,
                     tool_call_id=tool_call_id,
                     tool_call=dict(call.arguments),
-                    reason=hook_result.message or "",
-                    options=hook_result.shell_remember.model_dump(mode="json")
-                    if hook_result.shell_remember is not None
+                    reason=reason,
+                    options=shell_remember.model_dump(mode="json")
+                    if shell_remember is not None
                     else {},
                     deadline_at=deadline_at,
                 )
@@ -743,8 +862,8 @@ class LocalAbilityExecutor(AbilityExecutor):
                     tool_call=dict(call.arguments),
                     context={"tool_call_id": tool_call_id},
                     promise_id=promise_id,
-                    reason=hook_result.message or "",
-                    shell_remember=hook_result.shell_remember,
+                    reason=reason,
+                    shell_remember=shell_remember,
                     turn_id=turn_id,
                     delivery_id=stored.delivery_id if stored else None,
                     deadline_at=deadline_at,

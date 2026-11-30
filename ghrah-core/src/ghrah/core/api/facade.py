@@ -28,7 +28,11 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
-from ghrah.protocol.permission_control import PermissionPresetsView
+from ghrah.protocol.permission_control import (
+    PermissionExplainRequest,
+    PermissionExplainView,
+    PermissionPresetsView,
+)
 from ghrah.protocol.ports.core import (
     AbilityOperations,
     AgentId,
@@ -900,6 +904,18 @@ class _Permissions:
     async def presets(self) -> PermissionPresetsView:
         """读取 Core 提供的基本档位。"""
         return PermissionPresetsView.model_validate(await self._facade._call("permissions.presets"))
+
+    async def explain(
+        self, *, agent_id: AgentId, request: PermissionExplainRequest
+    ) -> PermissionExplainView:
+        """对一次假想调用做只读试算。"""
+        raw = await self._facade._call(
+            "permissions.explain",
+            agent_id=agent_id,
+            tool_name=request.tool_name,
+            arguments=request.arguments,
+        )
+        return PermissionExplainView.model_validate(raw)
 
 
 class _Abilities:

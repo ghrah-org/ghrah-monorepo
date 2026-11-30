@@ -49,6 +49,7 @@ def build_startup_materializer(
     surface_search_limit: int = 8,
     surface_loaded_limit: int = 8,
     binding_state: Any = None,
+    permission_authority: str = "legacy",
 ) -> StartupGrantMaterializer:
     """构造本次部署唯一的启动核定器（授权装配边界）。
 
@@ -64,6 +65,7 @@ def build_startup_materializer(
         command_runner: 命令执行器注入（duck-typed）。
         safe_extra_commands: 部署方追加的基础命令 safe 白名单。
         safe_extra_sub_commands: 部署方追加的子命令 safe 白名单。
+        permission_authority: 权限判定路径（``legacy`` / ``shadow`` / ``v2``）。
 
     Returns:
         启动核定器；同一部署内复用一个实例，按需对每个 Agent 调用
@@ -88,4 +90,5 @@ def build_startup_materializer(
         surface_search_limit=surface_search_limit,
         surface_loaded_limit=surface_loaded_limit,
         binding_state=binding_state,
+        permission_authority=permission_authority,
     )

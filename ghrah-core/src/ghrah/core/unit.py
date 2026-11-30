@@ -33,7 +33,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 from ghrah.protocol.types import (
     AbilityResultPayload,
@@ -190,6 +190,9 @@ class CoreUnitConfig:
         surface_hard_cap: auto 模式下切渐进的总成员数默认上限。
         surface_search_limit: 单次搜索结果默认上限（硬上限 20，不可配置）。
         surface_loaded_limit: 已加载集默认上限。
+        permission_authority: 权限判定路径——``legacy`` 只走旧 Hook，
+            ``shadow`` 旧 Hook 决定行为并对照记录新审查，``v2`` 由新审查层
+            决定且不挂载旧权限 Hook。默认 ``legacy``。
     """
 
     # 空 = 未归属：Agent 作用域事件将按契约跳过发布（绝不猜测归属）。
@@ -226,6 +229,9 @@ class CoreUnitConfig:
     # 本地包 Provider 的显式安装根；None 不读取安装存储。
     ability_install_root: str | None = None
     ability_filesystem_roots: tuple[str, ...] = ()
+    # 权限判定路径：legacy 只走旧 Hook；shadow 旧 Hook 决定行为、新审查只记
+    # 分歧；v2 由新审查层决定且不挂载旧权限 Hook。默认保持既有生产行为。
+    permission_authority: Literal["legacy", "shadow", "v2"] = "legacy"
     max_cluster_members: int = 20
     # 工具表面阈值：本层只承载配置，表面装配读取；默认值单源在
     # ghrah.ability.surface.config。显式 static 的绝对上限固定 64，不开放配置。
@@ -760,6 +766,7 @@ class CoreUnit:
                 surface_search_limit=self._config.surface_search_limit,
                 surface_loaded_limit=self._config.surface_loaded_limit,
                 binding_state=MemberBindingState(self._require_agent_instances),
+                permission_authority=self._config.permission_authority,
             )
         self._startup_materializer = startup_materializer
 

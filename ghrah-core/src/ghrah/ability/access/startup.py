@@ -51,6 +51,14 @@ from ghrah.ability.execution.invocation import (
     OperationCall,
 )
 from ghrah.ability.loading.ability_roots import builtin_root
+from ghrah.ability.permissions.authority.intent import classify_member
+from ghrah.ability.permissions.authority.model import (
+    PermissionFacts,
+    deployment_roots,
+    intersect_roots,
+)
+from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
+from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
 from ghrah.ability.permissions.scope import resolve_effective_permission
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
@@ -204,6 +212,7 @@ class ProjectedAbility:
         admission: Any = None,
         current_run: Any = None,
         input_model: Any = None,
+        permission_reviewer: Any = None,
     ) -> None:
         self._inner = inner
         self._tool_name = tool_name
@@ -215,11 +224,17 @@ class ProjectedAbility:
         self._admission = admission
         self._run_resolver = current_run
         self._input_model = input_model
+        self._permission_reviewer = permission_reviewer
 
     @property
     def name(self) -> str:
         """模型可见的工具名。"""
         return self._tool_name
+
+    @property
+    def permission_reviewer(self) -> Any:
+        """该成员的权限审查器；``legacy`` 模式下为 ``None``。"""
+        return self._permission_reviewer
 
     @property
     def member(self) -> str:
@@ -472,9 +487,12 @@ class StartupGrantMaterializer:
         surface_search_limit: int = 8,
         surface_loaded_limit: int = 8,
         binding_state: Any = None,
+        permission_authority: str = "legacy",
     ) -> None:
         if policy is not None and not isinstance(policy, GrantPolicy):
             raise TypeError("policy 必须是 GrantPolicy 或 None")
+        if permission_authority not in {"legacy", "shadow", "v2"}:
+            raise ValueError("permission_authority 必须是 legacy / shadow / v2")
         self._store = store
         self._source = source
         self._store.set_version_availability(source.version_available)
@@ -482,6 +500,7 @@ class StartupGrantMaterializer:
         self._policy = policy
         self._workspace_root = workspace_root
         self._filesystem_roots = filesystem_roots
+        self._permission_authority = permission_authority
         self._auto_approve_abilities = auto_approve_abilities
         self._require_approval_by_default = require_approval_by_default
         self._command_runner = command_runner
@@ -1052,6 +1071,7 @@ class StartupGrantMaterializer:
     ) -> AuthorizedToolTable:
         """把选定成员实例化成工具，并把固定 schema、权限范围与接纳绑到包装层。"""
         definitions = {instance.alias: instance for instance in instances}
+        authority = self._permission_authority
         abilities: list[Any] = instantiate_resolved_abilities(
             control,
             workspace_root=self._workspace_root,
@@ -1062,7 +1082,13 @@ class StartupGrantMaterializer:
             safe_extra_sub_commands=self._safe_extra_sub_commands,
             shell_cwd_provider=self._shell_cwd_provider,
             shell_allow_lookup=self._shell_allow_lookup,
+            permission_hooks=authority != "v2",
         )
+
+        async def load_policy():
+            return await self._store.permission_policy(self._actor, agent)
+
+        provider = PermissionPolicyProvider(load_policy)
         for binding in bindings:
             instance = definitions[binding.alias]
             address = f"operations/{binding.member}"
@@ -1095,14 +1121,20 @@ class StartupGrantMaterializer:
                     for name in ("fs_write", "shell_access", "net_access")
                     if getattr(resolved.permissions, name)
                 ]
-                if any(not getattr(scope, name) for name in required):
-                    inner = PermissionDeniedAbility(inner, "Permission denied by effective scope")
-                if scope.require_hitl and resolved.ability_name not in self._auto_approve_abilities:
-                    inner = HITLRequiredAbility(
-                        inner,
-                        ability_name=binding.member,
-                        reason="Operation requires HITL approval",
-                    )
+                if authority != "v2":
+                    if any(not getattr(scope, name) for name in required):
+                        inner = PermissionDeniedAbility(
+                            inner, "Permission denied by effective scope"
+                        )
+                    if (
+                        scope.require_hitl
+                        and resolved.ability_name not in self._auto_approve_abilities
+                    ):
+                        inner = HITLRequiredAbility(
+                            inner,
+                            ability_name=binding.member,
+                            reason="Operation requires HITL approval",
+                        )
                 built = [inner]
             else:
                 built = instantiate_resolved_abilities(
@@ -1116,10 +1148,21 @@ class StartupGrantMaterializer:
                     permission_scopes={resolved.ability_name: scope},
                     shell_cwd_provider=self._shell_cwd_provider,
                     shell_allow_lookup=self._shell_allow_lookup,
+                    permission_hooks=authority != "v2",
                 )
             if not built:
                 raise StartupGrantError(
                     f"成员 {binding.alias}/{binding.member} 无法实例化——builtin 来源不支持该后端"
+                )
+            reviewer = None
+            if authority != "legacy":
+                reviewer = PermissionReviewer(
+                    definition=instance.definition,
+                    member=binding.member,
+                    member_type=binding.member_type,
+                    facts=self._permission_facts(instance, binding.member, resolved, scope),
+                    provider=provider,
+                    enforce=authority == "v2",
                 )
             abilities.append(
                 ProjectedAbility(
@@ -1161,9 +1204,40 @@ class StartupGrantMaterializer:
                         if resolved.implementation.type == "builtin"
                         else None
                     ),
+                    permission_reviewer=reviewer,
                 )
             )
         return AuthorizedToolTable(abilities)
+
+    def _deployment_roots(self) -> tuple[str, ...]:
+        """部署包络根：显式文件根优先，否则用工作区根。"""
+        return deployment_roots(self._workspace_root, self._filesystem_roots)
+
+    def _permission_facts(
+        self,
+        instance: GrantInstance,
+        member: str,
+        resolved: ResolvedAbility,
+        scope: Any,
+    ) -> PermissionFacts:
+        """按当前权威构造成员事实：包络、授予根、交集与声明范围。"""
+        ceiling = self._deployment_roots()
+        grant = tuple(instance.allowed_roots)
+        required, mutation = classify_member(instance.definition, member, resolved.permissions)
+        handler = resolved.implementation.handler or member
+        return PermissionFacts(
+            ceiling=ceiling,
+            grant=grant,
+            effective=intersect_roots(grant, ceiling),
+            scope=scope,
+            workspace_root=self._workspace_root,
+            required=required,
+            mutation=mutation,
+            auto_approved=handler in self._auto_approve_abilities,
+            require_approval_by_default=self._require_approval_by_default,
+            safe_extra_commands=self._safe_extra_commands,
+            safe_extra_sub_commands=self._safe_extra_sub_commands,
+        )
 
     def _admission(self, agent: str, binding: StartupToolBinding, version_digest: str) -> Any:
         """按启动时固定的成员、版本与受信 run 在当前关系中复核。

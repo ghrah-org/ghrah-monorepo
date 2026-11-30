@@ -40,7 +40,7 @@ from ghrah.protocol.ability_tree import (
 )
 from ghrah.protocol.interface import Interface, InterfaceRegistry
 from ghrah.protocol.payloads.content import InputContentBlock
-from ghrah.protocol.permission_control import PermissionPresetsView
+from ghrah.protocol.permission_control import PermissionExplainView, PermissionPresetsView
 from ghrah.protocol.shell_allow import (
     ShellAllowValidationRequest,
     ShellBuiltinRulesRequest,
@@ -776,6 +776,16 @@ class HitlListRequest(BaseModel):
     session_id: str | None = None
 
 
+class PermissionExplainCommand(BaseModel):
+    """只读试算的入参：Agent、模型可见工具名与本次参数。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    tool_name: str = Field(min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class MessageAppendResponse(RootModel[MessageReplyView | MessageAcceptanceView]):
     """同步回复或异步受理回执，按实际载荷校验。"""
 
@@ -841,6 +851,7 @@ CORE_INTERFACES = InterfaceRegistry(
         Interface("agents.config", AgentConfigRequest, AgentConfigView),
         Interface("agents.update_config", AgentConfigUpdateRequest, AgentConfigUpdateView),
         Interface("permissions.presets", EmptyTreeRequest, PermissionPresetsView),
+        Interface("permissions.explain", PermissionExplainCommand, PermissionExplainView),
         Interface("agents.create_assembly", AgentCreateAssemblyRequest, AgentStartView),
         Interface("agents.start_assembly", AgentAssemblyTargetRequest, AgentStartView),
         Interface("agents.stop_assembly", AgentAssemblyTargetRequest, AckView),

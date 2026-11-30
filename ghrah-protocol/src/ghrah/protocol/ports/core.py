@@ -37,7 +37,11 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
-from ghrah.protocol.permission_control import PermissionPresetsView
+from ghrah.protocol.permission_control import (
+    PermissionExplainRequest,
+    PermissionExplainView,
+    PermissionPresetsView,
+)
 from ghrah.protocol.shell_allow import ShellAllowValidationRequest, ShellBuiltinRulesView
 from ghrah.protocol.views.common import Page
 from ghrah.protocol.views.core import (
@@ -627,6 +631,12 @@ class PermissionOperations(Protocol):
 
     async def presets(self) -> PermissionPresetsView:
         """读取 Core 提供的基本档位。"""
+        ...
+
+    async def explain(
+        self, *, agent_id: AgentId, request: PermissionExplainRequest
+    ) -> PermissionExplainView:
+        """对一次假想调用做只读试算，不执行效果也不发审批。"""
         ...
 
 

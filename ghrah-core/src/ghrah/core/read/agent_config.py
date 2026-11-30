@@ -110,7 +110,7 @@ def deployment_permission(deployment: CoreUnitConfig) -> AgentConfigPermissionVi
             (command, list(subcommands))
             for command, subcommands in deployment.safe_extra_sub_commands
         ],
-        authority_mode="legacy",
+        authority_mode=deployment.permission_authority,
         effective_unavailable="filesystem_scope_unavailable",
     )
 
@@ -171,6 +171,10 @@ class AgentConfigReadStore:
         self._abilities = abilities
         self._storage = storage
         self._runtime = runtime
+
+    def deployment(self) -> CoreUnitConfig:
+        """返回只读组装使用的可信部署配置。"""
+        return self._config()
 
     @asynccontextmanager
     async def instances(self, *, read_only: bool) -> AsyncIterator[AgentInstanceStore | None]:
