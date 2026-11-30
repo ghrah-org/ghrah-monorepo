@@ -55,7 +55,9 @@ async function jumpToInbox() {
   const toggle = document.querySelector<HTMLButtonElement>('[aria-controls="hitl-bar-panel"]');
   if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
   await nextTick();
-  const panel = document.getElementById("hitl-bar-panel");
+  const panel =
+    document.getElementById(`hitl-request-${props.request.requestId}`) ??
+    document.getElementById("hitl-bar-panel");
   panel?.scrollIntoView?.({ block: "nearest" });
   panel?.focus({ preventScroll: true });
 }

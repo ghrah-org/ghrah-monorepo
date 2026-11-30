@@ -9,6 +9,8 @@ import {
   AgentConfigResourceViewSchema,
   AgentConfigUpdateViewSchema,
   AgentDeletedViewSchema,
+  PermissionExplainRequestSchema,
+  PermissionExplainViewSchema,
   PermissionPresetsViewSchema,
   type AgentAdminView,
   type AgentConfigPatch,
@@ -16,6 +18,8 @@ import {
   type AgentConfigUpdateView,
   type AgentDeletedView,
   type PermissionPresetsView,
+  type PermissionExplainRequest,
+  type PermissionExplainView,
 } from "@ghrah/protocol";
 import { HttpClient } from "./http.js";
 import { useConnectionStore } from "./stores/connection.js";
@@ -39,6 +43,10 @@ export interface AgentControlClient {
   config(agentId: string): Promise<AgentConfigResourceView>;
   updateConfig(agentId: string, change: AgentConfigPatch): Promise<AgentConfigUpdateView>;
   permissionPresets(): Promise<PermissionPresetsView>;
+  explainPermission(
+    agentId: string,
+    request: PermissionExplainRequest,
+  ): Promise<PermissionExplainView>;
   setDesiredState(
     agentId: string,
     state: AgentDesiredState,
@@ -91,6 +99,14 @@ export function createAgentControlClient(
     async permissionPresets() {
       return PermissionPresetsViewSchema.parse(
         await http.get<unknown>(`/api/v1/projects/${projectId}/permission-policy/presets`),
+      );
+    },
+    async explainPermission(agentId, request) {
+      return PermissionExplainViewSchema.parse(
+        await http.post<unknown>(
+          agentPath(agentId, "/config/permission/explain"),
+          PermissionExplainRequestSchema.parse(request),
+        ),
       );
     },
     async setDesiredState(agentId, state, expectedRevision) {

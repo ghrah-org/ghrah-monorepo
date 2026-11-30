@@ -21,6 +21,35 @@ async function openProject(page: Page) {
   await expect(page.locator(".room-list-row")).toHaveCount(4);
 }
 
+test("审批队列默认显示，Observer 到期才提交超时拒绝", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+  let timeoutSent = false;
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      if (payload.toString().includes('"decision_kind":"timeout"')) timeoutSent = true;
+    });
+  });
+  await openProject(page);
+  const panel = page.locator("#hitl-bar-panel");
+  await expect(panel).toBeVisible({ timeout: 25_000 });
+  await expect(panel.getByText(/Automatically rejects in/)).toBeVisible();
+  for (const width of [1600, 1024]) {
+    for (const scale of [1, 1.1]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((value) => {
+        document.documentElement.style.fontSize = `${100 * value}%`;
+      }, scale);
+      await expect(panel).toBeVisible();
+      const overflow = await panel.evaluate((element) => element.scrollWidth - element.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(timeoutSent).toBe(false);
+  await page.clock.setFixedTime(new Date(Date.now() + 601_000));
+  await expect.poll(() => timeoutSent).toBe(true);
+  await expect(panel).toHaveCount(0);
+});
+
 test.describe("样式护栏", () => {
   test("reset：html/body 计算盒模型为 border-box", async ({ page }) => {
     await page.goto("/");

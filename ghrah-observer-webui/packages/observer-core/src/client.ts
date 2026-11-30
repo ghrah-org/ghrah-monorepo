@@ -379,8 +379,10 @@ export class ObserverClient extends ServerClient {
     promiseId: string,
     approved: boolean,
     reason?: string,
+    feedback?:
+      { decision_kind: "timeout" } | { decision_kind: "start_clock"; client_deadline_ms: number },
   ): Promise<CommandResultPayload | null> {
-    const payload: Record<string, unknown> = { promise_id: promiseId, approved };
+    const payload: Record<string, unknown> = { promise_id: promiseId, approved, ...feedback };
     if (reason != null) payload["reason"] = reason;
 
     const msg: ServerMessage = {

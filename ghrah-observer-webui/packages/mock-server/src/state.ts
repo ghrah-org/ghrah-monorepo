@@ -162,8 +162,8 @@ export interface PendingHitl {
   payload: HITLRequestPayload;
   sessionId: string | undefined;
   createdAt: string;
-  deadlineAt: string | null;
-  status: "pending" | "approved" | "rejected";
+  clientDeadlineMs?: number;
+  status: "pending" | "approved" | "rejected" | "timeout";
   reason: string | null;
 }
 
@@ -287,25 +287,22 @@ export class MockState {
     string,
     { input: number; output: number; cache_read: number }
   >();
-  private readonly _hitlTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(options: MockStateOptions = {}) {
     this._roomTurnExamples = options.roomTurnExamples ?? false;
-    this._hitlTimeoutMs = options.hitlTimeoutMs ?? 30_000;
+    this._hitlTimeoutMs = options.hitlTimeoutMs ?? -1;
     this._chainIntervalMs = options.chainIntervalMs ?? 2_000;
     this._simulateChains = options.simulateChains ?? false;
     this._deliveryIntervalMs = options.deliveryIntervalMs ?? 1_200;
     this._simulateDeliveries = options.simulateDeliveries ?? false;
   }
 
-  /** 清理所有定时器（chain 模拟 + 投递推进 + HITL 超时）。 */
+  /** 清理所有定时器（chain 模拟和投递推进）。 */
   dispose(): void {
     for (const timer of this._chainTimers.values()) clearInterval(timer);
     this._chainTimers.clear();
     for (const timer of this._deliveryTimers.values()) clearTimeout(timer);
     this._deliveryTimers.clear();
-    for (const timer of this._hitlTimers.values()) clearTimeout(timer);
-    this._hitlTimers.clear();
   }
 
   // ─── 命令路由 ───
@@ -599,7 +596,13 @@ export class MockState {
       // HITL 单路径（core 侧）：按 promise_id 匹配 pending（协议 HITLResponsePayload 无 tool_call_id 字段）
       case CommandType.HITL_RESPONSE:
         return this._parse(HITLResponsePayloadSchema, rawPayload, (p) =>
-          this.resolveHitl(p.promise_id, p.approved, p.reason ?? null),
+          this.resolveHitl(
+            p.promise_id,
+            p.approved,
+            p.reason ?? null,
+            p.decision_kind,
+            p.client_deadline_ms,
+          ),
         );
 
       default:
@@ -1606,7 +1609,10 @@ export class MockState {
         options: payload.shell_remember ?? {},
         status: "pending",
         created_at: pending.createdAt,
-        deadline_at: pending.deadlineAt,
+        deadline_at: null,
+        session_id: payload.session_id ?? null,
+        batch_id: payload.batch_id ?? null,
+        wait_timeout: payload.wait_timeout ?? null,
         resolved_at: null,
         resolved_by: null,
         resolution: null,
@@ -2254,9 +2260,6 @@ export class MockState {
     }
     for (const [promiseId, pending] of this.pendingHitl) {
       if (pending.payload.project_id !== projectId) continue;
-      const timer = this._hitlTimers.get(promiseId);
-      if (timer != null) clearTimeout(timer);
-      this._hitlTimers.delete(promiseId);
       this.pendingHitl.delete(promiseId);
     }
     for (let index = this._directMessages.length - 1; index >= 0; index -= 1) {
@@ -3092,7 +3095,7 @@ export class MockState {
 
   // ─── HITL 单路径（core 侧，不模拟 notary） ───
 
-  /** 广播 HITL_REQUEST 并挂起审批；超时（hitlTimeoutMs，默认 30s）自动拒绝。 */
+  /** 广播 HITL_REQUEST 并挂起审批，有限等待由 Observer 反馈。 */
   triggerHitl(
     agentName: string,
     abilityName: string,
@@ -3100,6 +3103,7 @@ export class MockState {
     context: Record<string, unknown> = {},
     projectId?: string,
     shellRemember?: HITLRequestPayload["shell_remember"],
+    batchId?: string,
   ): HITLRequestPayload {
     const matches = [...this.agents.values()].filter(
       (agent) =>
@@ -3116,10 +3120,12 @@ export class MockState {
       agentKey(agent.projectId, agent.agentId),
     )?.activeSessionId;
     const createdAt = isoNow();
-    const deadlineAt = new Date(Date.now() + this._hitlTimeoutMs).toISOString();
     const payload: HITLRequestPayload = {
       promise_id: promiseId,
-      turn_id: `mock-turn-${promiseId}`,
+      turn_id: `mock-turn-${batchId ?? promiseId}`,
+      batch_id: batchId ?? promiseId,
+      session_id: sessionId ?? null,
+      wait_timeout: this._hitlTimeoutMs >= 0 ? this._hitlTimeoutMs / 1000 : null,
       agent_id: agent.agentId,
       project_id: agent.projectId,
       agent_name: agentName,
@@ -3133,7 +3139,6 @@ export class MockState {
       payload,
       sessionId,
       createdAt,
-      deadlineAt,
       status: "pending",
       reason: null,
     });
@@ -3146,28 +3151,43 @@ export class MockState {
       );
       if (room) this.seedRoomTurnExamples(room.room_id, agent.agentId, payload.turn_id);
     }
-    const timer = setTimeout(() => {
-      const pending = this.pendingHitl.get(payload.promise_id);
-      if (pending && pending.status === "pending") {
-        this._settleHitl(pending, "timeout", "hitl timeout");
-      }
-      this._hitlTimers.delete(payload.promise_id);
-    }, this._hitlTimeoutMs);
-    this._hitlTimers.set(payload.promise_id, timer);
     this.emit(EventType.HITL_REQUEST, payload as unknown as Record<string, unknown>);
     return payload;
   }
 
-  resolveHitl(promiseId: string, approved: boolean, reason: string | null): CommandOutcome {
+  resolveHitl(
+    promiseId: string,
+    approved: boolean,
+    reason: string | null,
+    decisionKind?: "start_clock" | "timeout" | null,
+    proposed?: number | null,
+  ): CommandOutcome {
     const pending = this.pendingHitl.get(promiseId);
-    if (pending?.status !== "pending") {
-      return fail(`unknown hitl request: ${promiseId}`);
+    if (!pending) return fail(`unknown hitl request: ${promiseId}`);
+    if (pending.status !== "pending") return ok({ resolved: false, status: "already_resolved" });
+    if (decisionKind) {
+      const { project_id, agent_id, batch_id, wait_timeout } = pending.payload;
+      if (!batch_id || wait_timeout == null) return fail("No client deadline for HITL request");
+      const clock = [...this.pendingHitl.values()].find(
+        (item) =>
+          item.payload.project_id === project_id &&
+          item.payload.agent_id === agent_id &&
+          item.payload.batch_id === batch_id &&
+          item.clientDeadlineMs !== undefined,
+      );
+      if (decisionKind === "start_clock" && proposed != null) {
+        const deadline = clock?.clientDeadlineMs ?? proposed;
+        if (!clock) pending.clientDeadlineMs = deadline;
+        return ok({ client_deadline_ms: deadline });
+      }
+      if (!clock) return fail("No client deadline for HITL request");
     }
-    this._settleHitl(pending, approved ? "approved" : "rejected", reason);
-    const timer = this._hitlTimers.get(promiseId);
-    if (timer != null) clearTimeout(timer);
-    this._hitlTimers.delete(promiseId);
-    return ok({ promise_id: promiseId, status: pending.status, reason });
+    this._settleHitl(
+      pending,
+      decisionKind === "timeout" ? "timeout" : approved ? "approved" : "rejected",
+      reason,
+    );
+    return ok({ promise_id: promiseId, resolved: true, status: pending.status, reason });
   }
 
   private _settleHitl(
@@ -3175,7 +3195,7 @@ export class MockState {
     status: "approved" | "rejected" | "timeout",
     reason: string | null,
   ) {
-    pending.status = status === "timeout" ? "rejected" : status;
+    pending.status = status;
     pending.reason = reason;
     const { payload } = pending;
     this.emit(EventType.HITL_RESOLVED, {

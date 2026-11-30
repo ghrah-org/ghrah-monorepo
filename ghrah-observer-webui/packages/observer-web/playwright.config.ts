@@ -45,8 +45,8 @@ export default defineConfig({
   webServer: [
     {
       // e2e/mock-server.mjs 固定了场景参数：replay-on-connect 让“晚连”的页面也能拿到
-      // 完整演示状态；--no-chains 关掉随时间追加的 ActionChain 事件；hitl-timeout 调大，
-      // 避免待审批项 30 秒后自动消失。ws 服务对 GET 返回 426，健康端点由该包装脚本提供。
+      // 完整演示状态；--no-chains 关掉随时间追加的 ActionChain 事件。
+      // HITL 用显式有限时长验证客户端计时。健康端点由包装脚本提供。
       command: "node e2e/mock-server.mjs",
       url: "http://127.0.0.1:4114/health",
       cwd: import.meta.dirname,

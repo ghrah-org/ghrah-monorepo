@@ -17,6 +17,11 @@ export interface HitlRequest {
   context: Record<string, unknown>;
   reason: string;
   turnId?: string | null;
+  sessionId?: string | null;
+  batchId?: string | null;
+  waitTimeout?: number | null;
+  arrivedAt?: number;
+  highlightedUntil?: number;
   deadline?: string | null;
   shellRemember?: HITLRequestPayload["shell_remember"];
 }
@@ -25,10 +30,12 @@ export const useHitlStore = defineStore("ghrah-hitl", () => {
   const requests = ref<HitlRequest[]>([]);
   const pendingRequests = computed(() => requests.value);
   const selectedIds = ref<Set<string>>(new Set());
+  const resolved = new Set<string>();
   const pendingReads = new Map<string, { target: AgentTarget; changed: Set<string> }>();
 
   function onHitlRequest(payload: HITLRequestPayload): boolean {
     if (!payload.project_id || !payload.agent_id) return false;
+    if (resolved.has(payload.promise_id)) return false;
     pendingReads
       .get(agentKey({ projectId: payload.project_id, agentId: payload.agent_id }))
       ?.changed.add(payload.promise_id);
@@ -43,6 +50,11 @@ export const useHitlStore = defineStore("ghrah-hitl", () => {
       context: payload.context,
       reason: payload.reason ?? "",
       ...(payload.turn_id ? { turnId: payload.turn_id } : {}),
+      sessionId: payload.session_id ?? null,
+      batchId: payload.batch_id ?? null,
+      waitTimeout: payload.wait_timeout ?? null,
+      arrivedAt: Date.now(),
+      highlightedUntil: Date.now() + 5000,
       ...(payload.deadline_at ? { deadline: payload.deadline_at } : {}),
       shellRemember: payload.shell_remember ?? null,
     });
@@ -50,6 +62,11 @@ export const useHitlStore = defineStore("ghrah-hitl", () => {
   }
 
   function removeRequest(promiseId: string) {
+    resolved.add(promiseId);
+    if (resolved.size > 2048) {
+      const oldest = resolved.values().next().value;
+      if (oldest !== undefined) resolved.delete(oldest);
+    }
     for (const read of pendingReads.values()) read.changed.add(promiseId);
     requests.value = requests.value.filter((request) => request.promiseId !== promiseId);
     selectedIds.value.delete(promiseId);
@@ -83,15 +100,22 @@ export const useHitlStore = defineStore("ghrah-hitl", () => {
         }
       }
       for (const item of items) {
-        if (read.changed.has(item.promise_id)) continue;
+        if (read.changed.has(item.promise_id) || resolved.has(item.promise_id)) continue;
+        const prior = next.get(item.promise_id);
         next.set(item.promise_id, {
           ...target,
           promiseId: item.promise_id,
           abilityName: item.ability_name,
           toolArgs: item.tool_call,
-          context: next.get(item.promise_id)?.context ?? {},
+          context: prior?.context ?? {},
           reason: item.reason,
           turnId: item.turn_id,
+          sessionId: item.session_id ?? null,
+          batchId: item.batch_id ?? null,
+          waitTimeout: item.wait_timeout ?? null,
+          arrivedAt: prior?.arrivedAt ?? (Date.parse(item.created_at) || Date.now()),
+          ...(prior?.highlightedUntil ? { highlightedUntil: prior.highlightedUntil } : {}),
+          ...(prior?.deadline ? { deadline: prior.deadline } : {}),
           ...(item.deadline_at ? { deadline: item.deadline_at } : {}),
           shellRemember: item.shell_remember ?? null,
         });
@@ -137,6 +161,7 @@ export const useHitlStore = defineStore("ghrah-hitl", () => {
 
   function clearAll() {
     cancelPendingReads();
+    resolved.clear();
     replaceRequests([]);
   }
 
