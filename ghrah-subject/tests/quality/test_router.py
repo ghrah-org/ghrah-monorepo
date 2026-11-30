@@ -103,13 +103,29 @@ def _service() -> QualityCheckService:
     return QualityCheckService(engine_factory=lambda task, store: FakeEngine(_all_pass_items()))
 
 
+class _Projects:
+    """最小 Project 存储端口：只实现路由用到的 ``get``。"""
+
+    def __init__(self, known: set[str]) -> None:
+        self.known = known
+
+    async def get(self, project_id: str) -> dict[str, Any] | None:
+        return {"project_id": project_id} if project_id in self.known else None
+
+
 @asynccontextmanager
-async def _client(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
+async def _client(
+    tmp_path: Path,
+    *,
+    project_store: Any | None = None,
+) -> AsyncIterator[httpx.AsyncClient]:
     """用 ASGI transport 直接跑路由，不起 uvicorn。"""
 
     config = QualityHttpConfig(root=tmp_path / "checks", max_attempts=3)
     app = FastAPI()
-    app.include_router(create_router(_service(), config=config))
+    app.include_router(
+        create_router(_service(), config=config, project_store=project_store)
+    )
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -244,3 +260,49 @@ async def test_missing_package_is_400(tmp_path: Path) -> None:
         detail = response.json()["detail"]
         assert detail["code"] == "invalid_request"
         assert "不存在" in detail["detail"]
+
+
+async def test_project_filter_scopes_list_and_validates_project(tmp_path: Path) -> None:
+    """创建时带 ``project_id``：列表按 Project 过滤；未装配 Project 时放行，未知 Project 404。"""
+
+    package = _make_package(tmp_path / "pkg")
+    async with _client(tmp_path) as client:
+        created = await client.post(
+            "/api/v1/quality/tasks",
+            json={"package": str(package), "project_id": "proj-a"},
+        )
+        assert created.status_code == 201
+        check_id = created.json()["check_id"]
+
+        other = await client.post(
+            "/api/v1/quality/tasks",
+            json={"package": str(package), "project_id": "proj-b"},
+        )
+        assert other.status_code == 201
+
+        page = await client.get("/api/v1/quality/tasks", params={"project_id": "proj-a"})
+        assert page.status_code == 200
+        assert [item["check_id"] for item in page.json()["items"]] == [check_id]
+        assert page.json()["items"][0]["project_id"] == "proj-a"
+
+        everything = await client.get("/api/v1/quality/tasks")
+        assert len(everything.json()["items"]) == 2
+
+
+async def test_unknown_project_is_404_when_project_store_is_wired(tmp_path: Path) -> None:
+    """装配了 Project 端口时，未知 ``project_id`` 在创建阶段就拒绝。"""
+
+    package = _make_package(tmp_path / "pkg")
+    async with _client(tmp_path, project_store=_Projects({"proj-a"})) as client:
+        ok = await client.post(
+            "/api/v1/quality/tasks",
+            json={"package": str(package), "project_id": "proj-a"},
+        )
+        assert ok.status_code == 201
+
+        rejected = await client.post(
+            "/api/v1/quality/tasks",
+            json={"package": str(package), "project_id": "nope"},
+        )
+        assert rejected.status_code == 404
+        assert rejected.json()["detail"]["code"] == "not_found"

@@ -59,6 +59,7 @@ class CreateTaskBody(BaseModel):
 
     package: str
     skill: str | None = None
+    project_id: str | None = None
     model_endpoint: str | None = None
     max_turns: int | None = Field(default=None, ge=1)
     max_tool_calls: int | None = Field(default=None, ge=0)
@@ -135,12 +136,14 @@ def create_router(
     service: QualityCheckService | None = None,
     *,
     config: QualityHttpConfig | None = None,
+    project_store: Any | None = None,
 ) -> APIRouter:
     """构造质量检查路由；测试可注入 service 与配置。
 
     Args:
         service: 质量检查服务实例；``None`` 时用 ``config`` 构造默认服务
         config: HTTP 层配置；``None`` 时读环境变量
+        project_store: Project 存储端口；装配了就在创建时校验 ``project_id`` 存在
 
     Returns:
         挂在 ``/api/v1/quality`` 下的路由
@@ -160,6 +163,18 @@ def create_router(
 
         return root or str(resolved_config.root)
 
+    async def ensure_project(project_id: str | None) -> None:
+        """校验 Project 存在；没有装配 project_store 时（如本地 dev app）直接放行。"""
+
+        if project_id is None or project_store is None:
+            return
+        project = await project_store.get(project_id)
+        if project is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "not_found", "detail": f"Project 不存在: {project_id}"},
+            )
+
     router = APIRouter(prefix="/api/v1/quality", tags=["quality"])
 
     @router.get("/config")
@@ -176,10 +191,17 @@ def create_router(
         limit: int = 50,
         cursor: str | None = None,
         root: str | None = None,
+        project_id: str | None = None,
     ) -> dict[str, Any]:
-        """列出根下的检查任务（创建时间降序，游标分页）。"""
+        """列出根下的检查任务（创建时间降序，游标分页）；给了 ``project_id`` 就只返回该 Project。"""
 
-        page = await _call(resolved.list, root=root_of(root), limit=limit, cursor=cursor)
+        page = await _call(
+            resolved.list,
+            root=root_of(root),
+            limit=limit,
+            cursor=cursor,
+            project_id=project_id,
+        )
         return {
             "items": [_summary_payload(item) for item in page.items],
             "next_cursor": page.next_cursor,
@@ -190,11 +212,13 @@ def create_router(
     async def create_task(body: CreateTaskBody) -> dict[str, Any]:
         """创建一次检查任务；``auto_start=false`` 时只入库，等 ``/start``。"""
 
+        await ensure_project(body.project_id)
         handle = await _call(
             resolved.create,
             root=resolved_config.root,
             package=body.package,
             skill=body.skill,
+            project_id=body.project_id,
             model_endpoint=body.model_endpoint,
             budget=_budget(body),
             auto_start=body.auto_start,

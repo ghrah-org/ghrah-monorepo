@@ -342,7 +342,13 @@ def _create_observer_app(
                 await quality_service.aclose()
 
     app.router.lifespan_context = observer_lifespan
-    app.include_router(create_quality_router(quality_service, config=quality_config))
+    app.include_router(
+        create_quality_router(
+            quality_service,
+            config=quality_config,
+            project_store=project_store,
+        )
+    )
     # 本地 web dev server 跨端口访问管理面；生产同源部署不需要 CORS。
     import os
 
