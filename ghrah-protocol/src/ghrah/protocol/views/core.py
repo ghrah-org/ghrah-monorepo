@@ -11,11 +11,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 from ghrah.protocol.payloads.agent import ShellRememberOptions
+from ghrah.protocol.permission_control import (
+    PermissionEffectiveView,
+    PermissionPolicy,
+    PermissionPolicyView,
+)
 
 AGENT_CONTROL_MEMBER_KEYS: frozenset[str] = frozenset({"conversation", "end_task"})
 """控制成员键：装配边界自己加的成员，模板与装配输入都不应显式列它们。"""
@@ -48,10 +53,14 @@ __all__ = [
     "AgentConfigOperationView",
     "AgentConfigPathView",
     "AgentConfigPermissionView",
+    "AgentConfigPatch",
     "AgentConfigPersistenceView",
     "AgentConfigPromptView",
     "AgentConfigScriptView",
+    "AgentConfigSectionView",
     "AgentConfigSkillView",
+    "AgentConfigStateView",
+    "AgentConfigUpdateView",
     "AgentConfigView",
     "AgentMemberAxes",
     "AgentMemberPermissions",
@@ -771,6 +780,8 @@ class AgentConfigGrantView(BaseModel):
 
     alias: str = ""
     package: str = ""
+    instance_id: str | None = None
+    revision: int | None = Field(default=None, ge=0)
     whole_container: bool = False
     operations: list[AgentConfigOperationView] = Field(default_factory=list)
     skills: list[AgentConfigSkillView] = Field(default_factory=list)
@@ -785,17 +796,45 @@ class AgentConfigAbilityView(BaseModel):
     surface: AgentSurfaceSpec | None = None
     grants: list[AgentConfigGrantView] = Field(default_factory=list)
     mcp_refs: list[str] = Field(default_factory=list)
+    revision: int | None = Field(default=None, ge=0)
+    bound_tools: list[str] | None = None
+    loaded_tools: list[str] | None = None
 
 
 class AgentConfigPermissionView(BaseModel):
-    """部署策略与该 Agent 覆盖合并后的有效审批策略。"""
+    """可信部署默认、保存的策略和派生范围。"""
 
     model_config = ConfigDict(extra="forbid")
 
     auto_approve: list[str] = Field(default_factory=list)
-    require_approval_by_default: bool = True
+    require_approval_by_default: bool | None = None
     safe_extra_commands: list[str] = Field(default_factory=list)
     safe_extra_sub_commands: list[tuple[str, list[str]]] | None = None
+    authority_mode: Literal["legacy", "shadow", "v2"] | None = None
+    saved_policy: PermissionPolicyView | None = None
+    effective: PermissionEffectiveView | None = None
+    effective_unavailable: str | None = None
+
+
+class AgentConfigSectionView(BaseModel):
+    """一个聚合段的来源是否已经可用。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    availability: Literal["available", "unassembled", "unavailable"]
+    reason: str | None = None
+
+
+class AgentConfigStateView(BaseModel):
+    """当前运行代次与 Context 会话摘要。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    availability: Literal["online", "offline", "unknown"] = "unknown"
+    incarnation_id: str | None = None
+    busy: bool | None = None
+    active_session_id: str | None = None
+    session_count: int | None = Field(default=None, ge=0)
 
 
 class AgentConfigPathView(BaseModel):
@@ -804,8 +843,9 @@ class AgentConfigPathView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     root: str
-    access: Literal["read", "write"] = "read"
+    access: Literal["read", "write", "unknown"] = "read"
     deny: bool = False
+    member: str | None = None
 
 
 class AgentConfigCoreOnlyView(BaseModel):
@@ -820,11 +860,7 @@ class AgentConfigCoreOnlyView(BaseModel):
 
 
 class AgentConfigView(BaseModel):
-    """``agents.config(agent_id)`` 返回的只读配置事实。
-
-    按 ``agent_id`` 取，**不含 ``project_id``**（Core 没有项目身份）；运行态仍走
-    ``agents.runtime``。``ability.grants`` 是授权事实，模板里的申请不在这里回放。
-    """
+    """指定作用域内同一 Agent 的配置、能力、状态与权限。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -838,6 +874,78 @@ class AgentConfigView(BaseModel):
     permission: AgentConfigPermissionView = Field(default_factory=AgentConfigPermissionView)
     paths: list[AgentConfigPathView] = Field(default_factory=list)
     core_only: AgentConfigCoreOnlyView | None = None
+    state: AgentConfigStateView = Field(default_factory=AgentConfigStateView)
+    config_revision: int | None = Field(default=None, ge=0)
+    sections: dict[str, AgentConfigSectionView] = Field(default_factory=dict)
+
+
+class AgentModelPatchFields(BaseModel):
+    """部分模型配置，只有覆盖参数支持显式清空。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint_name: str | None = Field(
+        default=None, pattern=r"^\S+$", json_schema_extra={"x-omit-default": True}
+    )
+    model_overrides: dict[str, Any] | None = Field(
+        default=None, json_schema_extra={"x-omit-default": True}
+    )
+
+    @model_validator(mode="after")
+    def validate_patch(self) -> Self:
+        """拒绝空修改和显式清空端点。"""
+        if not self.model_fields_set:
+            raise ValueError("at least one model field is required")
+        if "endpoint_name" in self.model_fields_set and self.endpoint_name is None:
+            raise ValueError("endpoint_name cannot be cleared")
+        return self
+
+
+class AgentConfigModelPatch(BaseModel):
+    """按实例配置修订更新模型。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["model"]
+    expected_revision: int = Field(ge=0, strict=True)
+    model: AgentModelPatchFields
+
+
+class AgentConfigPermissionReplace(BaseModel):
+    """按 Policy 修订保存新策略。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["permission.replace"]
+    expected_revision: int = Field(ge=0, strict=True)
+    policy: PermissionPolicy
+
+
+class AgentConfigPermissionReset(BaseModel):
+    """按 Policy 修订恢复兼容默认。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["permission.reset"]
+    expected_revision: int = Field(ge=0, strict=True)
+
+
+class AgentConfigPatch(
+    RootModel[AgentConfigModelPatch | AgentConfigPermissionReplace | AgentConfigPermissionReset]
+):
+    """每次请求只提交一个配置域的一条修改意图。"""
+
+
+class AgentConfigUpdateView(BaseModel):
+    """配置写入回执，修订和生效时点属于所修改的域。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    kind: Literal["model", "permission.replace", "permission.reset"]
+    revision: int = Field(ge=0)
+    effective: Literal["next_start", "next_call", "inactive"]
+    permission: PermissionPolicyView | None = None
 
 
 class AgentTemplateModel(BaseModel):

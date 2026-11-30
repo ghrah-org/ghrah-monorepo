@@ -18,10 +18,12 @@ from typing import Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from ghrah.protocol.ability_tree import TreeModel
+from ghrah.protocol.views.core import AgentConfigView
 
 __all__ = [
     "AgentAbilitySummary",
     "AgentAdminView",
+    "AgentConfigResourceView",
     "AgentCreateRequest",
     "AgentDeletedView",
     "AgentDesiredStateRequest",
@@ -149,6 +151,14 @@ class AgentAdminView(TreeModel):
     ability_unavailable: str | None = None
     effective: Literal["next_start", "stored"] | None = None
     spec_overrides_template: bool = False
+
+
+class AgentConfigResourceView(TreeModel):
+    """项目 Agent 的展示、期望态与 Core 配置详情。"""
+
+    project_id: str
+    specification: AgentSpecificationSummary
+    config: AgentConfigView
 
 
 class AgentCreateRequest(TreeModel):

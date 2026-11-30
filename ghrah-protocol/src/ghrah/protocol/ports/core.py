@@ -37,10 +37,13 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
+from ghrah.protocol.permission_control import PermissionPresetsView
 from ghrah.protocol.shell_allow import ShellAllowValidationRequest, ShellBuiltinRulesView
 from ghrah.protocol.views.common import Page
 from ghrah.protocol.views.core import (
     AgentAssemblySpec,
+    AgentConfigPatch,
+    AgentConfigUpdateView,
     AgentConfigView,
     AgentRuntimeView,
     AgentSpawnSpec,
@@ -454,13 +457,13 @@ class AgentOperations(Protocol):
         ...
 
     async def config(self, *, agent_id: AgentId) -> AgentConfigView:
-        """读取 Agent 的配置事实（只读）。
+        """读取作用域内同一 Agent 的配置、能力、权限与状态摘要。"""
+        ...
 
-        与 :meth:`runtime` 分工：本方法返回配置事实（模型、提示词、上限、
-        上下文、能力表面、审批策略、路径），运行态仍由 :meth:`runtime` 返回；
-        **不含 ``project_id``**（Core 没有项目身份）。查无或实例快照缺失抛
-        ``NOT_FOUND``，由调用方决定是否标记为丢失。
-        """
+    async def update_config(
+        self, *, agent_id: AgentId, change: AgentConfigPatch
+    ) -> AgentConfigUpdateView:
+        """按所属域的修订提交一条模型或策略修改。"""
         ...
 
     async def delete(self, *, agent_id: AgentId) -> None:
@@ -619,6 +622,14 @@ class HitlOperations(Protocol):
         ...
 
 
+class PermissionOperations(Protocol):
+    """Agent 权限管理的辅助读面。"""
+
+    async def presets(self) -> PermissionPresetsView:
+        """读取 Core 提供的基本档位。"""
+        ...
+
+
 class CorePort(Protocol):
     """Core 作用域端口：一个端口实例对应一个作用域。
 
@@ -652,6 +663,9 @@ class CorePort(Protocol):
 
     @property
     def agents(self) -> AgentOperations: ...
+
+    @property
+    def permissions(self) -> PermissionOperations: ...
 
     @property
     def messages(self) -> MessageOperations: ...
