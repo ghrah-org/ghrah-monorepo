@@ -252,6 +252,7 @@ class QualityCheckService:
         root: str | Path,
         package: str | Path,
         skill: str | None = None,
+        project_id: str | None = None,
         model_endpoint: str | None = None,
         budget: Budget | None = None,
         auto_start: bool = True,
@@ -262,6 +263,7 @@ class QualityCheckService:
             root: 任务存储根目录（必须是绝对路径，且不得落在被检查包内）
             package: ability 包根目录
             skill: 目标 skill 成员键；包内只有一个成员时可省略
+            project_id: 任务归属的 Project（列表过滤用；与判定无关）
             model_endpoint: 本次检查的模型端点名（覆盖配置默认值）
             budget: 本次检查的预算（覆盖配置默认值）
             auto_start: ``True`` 创建即执行；``False`` 只入库，等 ``start`` 显式启动
@@ -289,6 +291,7 @@ class QualityCheckService:
         task, facts = build_task(
             package=package_path,
             skill=skill,
+            project_id=project_id,
             model_endpoint=model_endpoint,
             budget=budget or self._budget(),
             created_at=utc_now(),
@@ -474,6 +477,7 @@ class QualityCheckService:
         root: str | Path,
         limit: int = 50,
         cursor: str | None = None,
+        project_id: str | None = None,
     ) -> Page[CheckSummary]:
         """列出根下的任务（创建时间降序）。
 
@@ -481,13 +485,14 @@ class QualityCheckService:
             root: 任务存储根目录
             limit: 本页条数（1–500）
             cursor: 上一页返回的 ``next_cursor``
+            project_id: 只看该 Project 的任务；``None`` 表示不按 Project 过滤
 
         Returns:
             摘要分页；``state`` 已按跨进程投影修正
         """
 
         store = await self._ensure_ready(root)
-        page = store.list_summaries(limit=limit, cursor=cursor)
+        page = store.list_summaries(limit=limit, cursor=cursor, project_id=project_id)
         items = [
             item.model_copy(
                 update={

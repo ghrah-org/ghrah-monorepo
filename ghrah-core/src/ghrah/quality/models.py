@@ -273,6 +273,8 @@ class CheckTask(BaseModel):
 
     check_id: str
     created_at: str
+    project_id: str | None = None
+    """创建任务时所在的 Project；只做列表归属，不参与判定。"""
     ability: AbilityRef
     target_skill: str
     skill: SkillRef
@@ -372,6 +374,7 @@ class CheckSummary(BaseModel):
     package: str = ""
     ability: str = ""
     target_skill: str = ""
+    project_id: str | None = None
     verdict: Verdict | None = None
     created_at: str = ""
     finished_at: str | None = None

@@ -33,9 +33,20 @@ from ghrah.quality.task import build_task
 _STALE = "2020-01-01T00:00:00Z"
 
 
-def _task(tmp_path, *, check_id: str, created_at: str = "2026-01-01T00:00:00Z"):
+def _task(
+    tmp_path,
+    *,
+    check_id: str,
+    created_at: str = "2026-01-01T00:00:00Z",
+    project_id: str | None = None,
+):
     package = make_package(tmp_path / "pkg")
-    task, facts = build_task(package=package, check_id=check_id, created_at=created_at)
+    task, facts = build_task(
+        package=package,
+        check_id=check_id,
+        created_at=created_at,
+        project_id=project_id,
+    )
     return task, facts
 
 
@@ -395,3 +406,70 @@ def test_v1_database_is_migrated_in_place(tmp_path):
         assert restored.owner_host == host_name()
     finally:
         store.close()
+
+
+def test_project_id_is_persisted_and_scopes_the_list(tmp_path) -> None:
+    """``project_id`` 落库；``list_summaries(project_id=...)`` 只回该 Project。"""
+
+    store = CheckStore(tmp_path / "checks")
+    for check_id, project in (("a" * 8, "proj-a"), ("b" * 8, "proj-b"), ("c" * 8, None)):
+        task, facts = _task(tmp_path, check_id=check_id, project_id=project)
+        store.create(task, facts)
+
+    everything = store.list_summaries()
+    assert [item.check_id for item in everything.items] == ["a" * 8, "b" * 8, "c" * 8]
+
+    only_a = store.list_summaries(project_id="proj-a")
+    assert [item.check_id for item in only_a.items] == ["a" * 8]
+    assert only_a.items[0].project_id == "proj-a"
+
+    only_c = store.list_summaries(project_id="missing")
+    assert only_c.items == []
+    assert only_c.has_more is False
+
+
+def test_schema_v2_database_gains_project_id(tmp_path) -> None:
+    """旧库（schema v2，无 ``project_id`` 列）打开时自动补列，老任务按 None 处理。"""
+
+    import sqlite3
+
+    root = tmp_path / "checks"
+    root.mkdir()
+    connection = sqlite3.connect(root / DB_FILE)
+    connection.executescript(
+        """
+        CREATE TABLE quality_checks (
+            check_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            package TEXT NOT NULL DEFAULT '',
+            ability TEXT NOT NULL DEFAULT '',
+            target_skill TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT,
+            heartbeat_at TEXT,
+            owner_pid INTEGER,
+            owner_host TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            progress_json TEXT NOT NULL DEFAULT '{}',
+            engine_json TEXT NOT NULL DEFAULT '{}',
+            error_json TEXT,
+            task_json TEXT NOT NULL,
+            facts_json TEXT,
+            report_json TEXT
+        );
+        PRAGMA user_version=2;
+        """
+    )
+    connection.execute(
+        "INSERT INTO quality_checks (check_id, state, created_at, task_json)"
+        " VALUES (?, 'done', '2026-01-01T00:00:00Z', '{}')",
+        ("d" * 8,),
+    )
+    connection.commit()
+    connection.close()
+
+    store = CheckStore(root)
+    page = store.list_summaries()
+    assert [item.check_id for item in page.items] == ["d" * 8]
+    assert page.items[0].project_id is None

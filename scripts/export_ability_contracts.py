@@ -515,13 +515,14 @@ def main() -> None:
     args = parser.parse_args()
     stale: list[str] = []
     for target, text in _targets():
-        current = target.read_text() if target.exists() else ""
-        if current == text:
+        # 按字节比较：``read_text`` 会把 CRLF 归一成 LF，行尾漂移就查不出来。
+        current = target.read_bytes() if target.exists() else b""
+        if current == text.encode():
             continue
         if args.check:
             stale.append(str(target))
             continue
-        target.write_text(text)
+        target.write_text(text, newline="\n")
     if stale:
         raise SystemExit("Ability contracts are stale: " + ", ".join(stale))
 

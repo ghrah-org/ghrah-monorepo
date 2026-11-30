@@ -166,6 +166,7 @@ def _summary_view(summary: CheckSummary) -> QualityCheckSummaryView:
         package=summary.package,
         ability=summary.ability,
         target_skill=summary.target_skill,
+        project_id=summary.project_id,
         verdict=QualityVerdict(str(summary.verdict)) if summary.verdict is not None else None,
         created_at=summary.created_at,
         finished_at=summary.finished_at,
@@ -215,6 +216,7 @@ def make_quality_handlers(service: QualityCheckService) -> dict[str, Handler]:
             root=request.root,
             package=request.package,
             skill=request.skill,
+            project_id=request.project_id,
             model_endpoint=request.model_endpoint,
             budget=_budget(request),
             auto_start=request.auto_start,
@@ -237,7 +239,12 @@ def make_quality_handlers(service: QualityCheckService) -> dict[str, Handler]:
         request: AbilitiesQualityListRequest,
     ) -> Page[QualityCheckSummaryView]:
         """列出根下的检查任务。"""
-        page = await service.list(root=request.root, limit=request.limit, cursor=request.cursor)
+        page = await service.list(
+            root=request.root,
+            limit=request.limit,
+            cursor=request.cursor,
+            project_id=request.project_id,
+        )
         return _list_view(page)
 
     async def quality_start(request: AbilitiesQualityStartRequest) -> QualityCheckStatusView:

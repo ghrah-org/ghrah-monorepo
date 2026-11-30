@@ -117,6 +117,7 @@ def build_task(
     *,
     package: Path,
     skill: str | None = None,
+    project_id: str | None = None,
     model_endpoint: str | None = None,
     budget: Budget | None = None,
     check_id: str | None = None,
@@ -127,6 +128,7 @@ def build_task(
     Args:
         package: ability 包根目录（调用方已确认是目录）
         skill: 目标 skill 成员键；包内只有一个成员时可省略
+        project_id: 任务归属的 Project（列表过滤用；与判定无关）
         model_endpoint: 本次检查使用的模型端点名（配置默认值的覆盖）
         budget: 本次检查的预算；``None`` 表示用默认值
         check_id: 指定任务 id（测试用）；``None`` 表示新生成
@@ -176,6 +178,7 @@ def build_task(
     task = CheckTask(
         check_id=check_id or uuid.uuid4().hex,
         created_at=created_at or utc_now(),
+        project_id=project_id,
         ability=AbilityRef(
             full_name=definition.full_name,
             version=definition.identity.version,

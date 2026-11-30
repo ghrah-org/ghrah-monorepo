@@ -270,6 +270,8 @@ class QualityCheckSummaryView(BaseModel):
     package: str = ""
     ability: str = ""
     target_skill: str = ""
+    project_id: str | None = None
+    """归属 Project；``None`` 表示创建时没有指定（旧任务/无 Project 场景）。"""
     verdict: QualityVerdict | None = None
     created_at: str = ""
     finished_at: str | None = None

@@ -725,6 +725,7 @@ class AbilitiesQualityCreateRequest(BaseModel):
     root: str
     package: str
     skill: str | None = None
+    project_id: str | None = None
     model_endpoint: str | None = None
     max_turns: int | None = Field(default=None, ge=1)
     max_tool_calls: int | None = Field(default=None, ge=0)
@@ -767,6 +768,7 @@ class AbilitiesQualityListRequest(BaseModel):
     root: str
     limit: int = Field(default=50, ge=1, le=500)
     cursor: str | None = None
+    project_id: str | None = None
 
 
 class TurnGetRequest(BaseModel):

@@ -70,8 +70,8 @@ DB_FILE = "quality.db"
 REPORT_EXPORT = "report.yaml"
 TRAJECTORY_FILE = "trajectory.jsonl"
 
-_SCHEMA_VERSION = 2
-"""schema 版本；2 起记录 ``owner_host``（同机才能用 pid 判死）。"""
+_SCHEMA_VERSION = 3
+"""schema 版本；2 起记录 ``owner_host``（同机才能用 pid 判死），3 起记录 ``project_id``。"""
 _CHECK_ID_PATTERN = re.compile(r"^[0-9a-f]{8,64}$")
 """``check_id`` 只允许小写十六进制：它进数据库主键，也进导出目录名。"""
 
@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS quality_checks (
     package       TEXT NOT NULL DEFAULT '',
     ability       TEXT NOT NULL DEFAULT '',
     target_skill  TEXT NOT NULL DEFAULT '',
+    project_id    TEXT,
     created_at    TEXT NOT NULL,
     started_at    TEXT,
     finished_at   TEXT,
@@ -191,10 +192,16 @@ def _migrate(connection: sqlite3.Connection) -> None:
     version = int(connection.execute("PRAGMA user_version").fetchone()[0] or 0)
     with connection:
         connection.executescript(_SCHEMA)
-        if version < 2:
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(quality_checks)")}
-            if "owner_host" not in columns:
-                connection.execute("ALTER TABLE quality_checks ADD COLUMN owner_host TEXT")
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(quality_checks)")}
+        if version < 2 and "owner_host" not in columns:
+            connection.execute("ALTER TABLE quality_checks ADD COLUMN owner_host TEXT")
+        if version < 3 and "project_id" not in columns:
+            connection.execute("ALTER TABLE quality_checks ADD COLUMN project_id TEXT")
+        # 索引必须在补列之后建：旧库的建表脚本会先跑，列还不存在。
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quality_checks_project"
+            " ON quality_checks (project_id, created_at DESC, check_id ASC)"
+        )
         connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
 
@@ -284,15 +291,16 @@ class CheckStore:
             with connection:
                 connection.execute(
                     "INSERT INTO quality_checks"
-                    " (check_id, state, package, ability, target_skill, created_at,"
+                    " (check_id, state, package, ability, target_skill, project_id, created_at,"
                     "  heartbeat_at, owner_pid, owner_host, task_json, facts_json)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         task.check_id,
                         state.value,
                         task.ability.path,
                         f"{task.ability.full_name}@{task.ability.version}",
                         task.target_skill,
+                        task.project_id,
                         task.created_at,
                         utc_now() if claimed else None,
                         os.getpid() if claimed else None,
@@ -474,12 +482,19 @@ class CheckStore:
 
     # ── 列表 ──
 
-    def list_summaries(self, *, limit: int = 50, cursor: str | None = None) -> Page[CheckSummary]:
+    def list_summaries(
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        project_id: str | None = None,
+    ) -> Page[CheckSummary]:
         """按创建时间倒序列出任务（游标分页）。
 
         Args:
             limit: 本页条数（1–500）
             cursor: 上一页的 ``next_cursor``
+            project_id: 只看该 Project 的任务；``None`` 表示不按 Project 过滤
 
         Returns:
             摘要分页
@@ -490,11 +505,15 @@ class CheckStore:
         limit = min(limit, 500)
         connection = self._db()
         params: list[Any] = []
-        where = ""
+        conditions: list[str] = []
+        if project_id is not None:
+            conditions.append("project_id = ?")
+            params.append(project_id)
         if cursor:
             created_at, check_id = _decode_cursor(cursor)
-            where = " WHERE created_at < ? OR (created_at = ? AND check_id > ?)"
+            conditions.append("(created_at < ? OR (created_at = ? AND check_id > ?))")
             params.extend([created_at, created_at, check_id])
+        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
         params.append(limit + 1)
         try:
             rows = connection.execute(
@@ -715,6 +734,7 @@ class CheckStore:
             package=row["package"],
             ability=row["ability"],
             target_skill=row["target_skill"],
+            project_id=row["project_id"],
             verdict=verdict,
             created_at=row["created_at"],
             finished_at=row["finished_at"],
