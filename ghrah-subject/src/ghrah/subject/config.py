@@ -84,9 +84,7 @@ class HITLPolicyConfig:
     - safe_extra_sub_commands：部署方追加的子命令 safe 白名单
       （{"pnpm": ("test", "type-check")} 形状；只增不减，保持 fail-closed）
     - wait_timeout：审批等待秒数，默认 -1 表示无限等待
-    - hitl_consecutive_timeout_limit：连续超时熔断阈值（连续 N 次审批超时后
-      后续等待降级为 hitl_degraded_timeout；0 = 禁用，默认零隐式）
-    - hitl_degraded_timeout：熔断降级后的等待秒数
+    - hitl_consecutive_timeout_limit / hitl_degraded_timeout：兼容旧配置，当前运行时已停用
     - environment_injection：环境信息注入开关——True 时 CoreUnit spawn
       流程组装环境快照注入 [Environment] prompt 段。默认 False（零隐式）
 
@@ -588,8 +586,8 @@ class SubjectConfig:
         - GHRAH_SUBJECT_SAFE_EXTRA_COMMANDS（逗号/分号/空白分隔，追加基础命令 safe 白名单）
         - GHRAH_SUBJECT_SAFE_EXTRA_SUB_COMMANDS（base:sub1,sub2;base2:sub3 形状，
           追加子命令 safe 白名单；只增不减，保持 fail-closed）
-        - GHRAH_SUBJECT_HITL_CONSECUTIVE_TIMEOUT_LIMIT（连续超时熔断阈值，0=禁用）
-        - GHRAH_SUBJECT_HITL_DEGRADED_TIMEOUT（熔断降级后的等待秒数，默认 30）
+        - GHRAH_SUBJECT_HITL_CONSECUTIVE_TIMEOUT_LIMIT / GHRAH_SUBJECT_HITL_DEGRADED_TIMEOUT
+          （兼容旧环境，当前运行时已停用）
         - GHRAH_SUBJECT_ENVIRONMENT_INJECTION（环境信息注入开关，true/false）
         """
         wait_timeout = -1.0

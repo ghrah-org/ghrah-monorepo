@@ -34,6 +34,7 @@ from ghrah.protocol.agent_control import (
 )
 from ghrah.protocol.errors import ApiError
 from ghrah.protocol.payloads.entity import AgentEntityPayload
+from ghrah.protocol.permission_control import PermissionExplainRequest
 from ghrah.protocol.views.core import AgentConfigPatch
 from pydantic import ValidationError
 
@@ -391,6 +392,30 @@ def build_agent_control_router(
                 _config_port(project).agents.update_config(agent_id=agent_id, change=change)
             )
         return result.model_dump(mode="json")
+
+    @router.post("/projects/{project_id}/agents/{agent_id}/config/permission/explain")
+    async def _permission_explain(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        await _find(project, agent_id)
+        if project.find_deletion(agent_id=agent_id) is not None:
+            raise AbilityApiError("not_found", f"Agent {agent_id} 正在删除")
+        try:
+            query = PermissionExplainRequest.model_validate(await _body(request))
+        except ValidationError as error:
+            raise AbilityApiError(
+                "invalid_request",
+                "权限试算请求不合法",
+                detail={"errors": error.errors(include_context=False)},
+            ) from error
+        view = await _call_config(
+            _config_port(project).permissions.explain(agent_id=agent_id, request=query)
+        )
+        return view.model_dump(mode="json")
 
     @router.get("/projects/{project_id}/permission-policy/presets")
     async def _permission_presets(

@@ -19,6 +19,11 @@ from urllib.parse import urlencode
 import pytest
 from fastapi import FastAPI
 from ghrah.protocol.errors import ApiError
+from ghrah.protocol.permission_control import (
+    PermissionEffect,
+    PermissionExplainRequest,
+    PermissionExplainView,
+)
 from ghrah.protocol.problem import Problem, ProblemCode
 from ghrah.protocol.views.core import AgentConfigPatch, AgentConfigUpdateView, AgentConfigView
 
@@ -140,6 +145,30 @@ async def test_config_resource_checks_project_identity_and_maps_policy_conflict(
     assert status == 409 and conflict["error"]["detail"]["revision"] == 2
     status, saved = await _request(app, "PATCH", path, body=change)
     assert status == 200 and saved["revision"] == 3
+
+
+async def test_permission_explain_is_scoped_to_the_agent_path() -> None:
+    calls = []
+
+    async def explain(*, agent_id: str, request: PermissionExplainRequest) -> PermissionExplainView:
+        calls.append((agent_id, request))
+        return PermissionExplainView(
+            decision=PermissionEffect.DENY, reason="scope", policy_revision=5
+        )
+
+    ports = SimpleNamespace(
+        remember_locator=lambda *_: None,
+        for_project=lambda _: SimpleNamespace(permissions=SimpleNamespace(explain=explain)),
+    )
+    app = _app(_ProjectStore(_record()), _Projects({}), core_ports=ports)
+    path = f"/api/v1/projects/{PROJECT_ID}/agents/{AGENT_ID}/config/permission/explain"
+    body = {"tool_name": "read_file", "arguments": {"file_path": "note.txt"}}
+    assert (await _request(app, "POST", path.replace(AGENT_ID, "missing"), body=body))[0] == 404
+    assert (await _request(app, "POST", path, body={**body, "agent_id": "spoofed"}))[0] == 400
+    status, view = await _request(app, "POST", path, body=body)
+    assert status == 200
+    assert view["decision"] == "deny" and view["policy_revision"] == 5
+    assert calls == [(AGENT_ID, PermissionExplainRequest.model_validate(body))]
 
 
 async def test_project_deletion_progress_blocks_config_and_ability_writes() -> None:
