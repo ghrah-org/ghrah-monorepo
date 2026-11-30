@@ -52,6 +52,10 @@ const detail = computed(() => {
   return undefined;
 });
 const nodes = computed(() => detail.value?.nodes ?? []);
+// 空缓存只可能是轮次刚打开时的 0 节点快照；轮次已有节点时应重新拉取。
+const needsDetail = computed(
+  () => !detail.value || (nodes.value.length === 0 && props.turn.stats.node_count > 0),
+);
 const compactNode = computed(() => {
   const [first] = nodes.value;
   return nodes.value.length === 1 && first && isCompactNode(first) ? first : undefined;
@@ -133,7 +137,7 @@ watch(
 watch(
   [storageKey, expanded],
   ([, open]) => {
-    if (open && !detail.value && !props.loading) emit("expand", props.turn);
+    if (open && needsDetail.value && !props.loading) emit("expand", props.turn);
   },
   { immediate: true },
 );
@@ -184,13 +188,21 @@ function toggle() {
           <div v-if="loading || (!detail && !error)" class="tc-skeleton" role="status">
             {{ t("room.card.loading") }}
           </div>
-          <div v-else-if="error && !detail" class="tc-error">
+          <div
+            v-else-if="error && (!detail || (nodes.length === 0 && turn.stats.node_count > 0))"
+            class="tc-error"
+          >
             <p role="alert">{{ t("room.card.loadFailed") }}</p>
             <UiButton variant="secondary" size="xs" type="button" @click="emit('expand', turn)">
               {{ t("room.card.retry") }}
             </UiButton>
           </div>
-          <div v-else-if="nodes.length === 0" class="tc-empty">{{ t("room.card.emptyNodes") }}</div>
+          <div v-else-if="nodes.length === 0 && turn.stats.node_count === 0" class="tc-empty">
+            {{ t("room.card.emptyNodes") }}
+          </div>
+          <div v-else-if="nodes.length === 0" class="tc-skeleton" role="status">
+            {{ t("room.card.loading") }}
+          </div>
           <div v-else class="tc-timeline">
             <template v-for="{ node, inserts } in timeline.rows" :key="node.id">
               <NodeRow :node="node" :project-id="projectId ?? ''" />

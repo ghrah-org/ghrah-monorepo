@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { ActionNodeSchema } from "@ghrah/protocol";
 import type { RoomTranscriptView, TranscriptEntryView, TurnDetailView } from "@ghrah/protocol";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -236,6 +237,31 @@ it.each(["manual", "timer"])(
     ]);
   },
 );
+
+it("refetches a cached empty detail once the turn reports recorded nodes", async () => {
+  const { reader, roomTranscript, turnDetail } = setup();
+  const active = turn("open", {
+    stats: { ...turn().stats, steps: 2, node_count: 2 },
+  });
+  const nodes = [ActionNodeSchema.parse({ id: "n1", ability_names: ["read_file"] })];
+  const scope = {
+    projectId: target.projectId,
+    agentId: active.agent_name,
+    turnId: active.turn_id,
+  };
+  roomTranscript.mockResolvedValueOnce(page([entry(1)], { turns: [active] }));
+  turnDetail
+    .mockResolvedValueOnce({ turn: active, nodes: [] })
+    .mockResolvedValueOnce({ turn: active, nodes });
+
+  await reader.loadInitial(target);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(useTranscriptStore().turnDetail(scope)?.nodes).toEqual([]);
+
+  await reader.loadTurnDetail(target, active.turn_id);
+  expect(turnDetail).toHaveBeenCalledTimes(2);
+  expect(useTranscriptStore().turnDetail(scope)?.nodes).toHaveLength(1);
+});
 
 it("drops only the missing turn when its detail returns 404", async () => {
   const { reader, roomTranscript, turnDetail } = setup();

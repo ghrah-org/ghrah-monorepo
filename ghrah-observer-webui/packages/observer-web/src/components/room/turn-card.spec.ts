@@ -59,6 +59,8 @@ describe("TurnCard", () => {
 
   it("requests detail on expansion and shows loading, retry and a resolved empty state", async () => {
     const failed = turn({ status: "failed", abort_reason: "invalid arguments" });
+    failed.stats.steps = 0;
+    failed.stats.node_count = 0;
     const wrapper = mount(TurnCard, { props: { roomId, turn: failed } });
     expect(wrapper.emitted("expand")).toBeUndefined();
     await wrapper.get(".tc-toggle").trigger("click");
@@ -73,6 +75,18 @@ describe("TurnCard", () => {
     expect(wrapper.get(".tc-empty").text()).toBe("No steps recorded");
     expect(wrapper.get(".tc-phase-text").text()).toBe("Failed · invalid arguments");
     expect(wrapper.find(".tc-skeleton").exists()).toBe(false);
+  });
+
+  it("does not treat an empty cached detail as an empty turn when nodes are recorded", async () => {
+    const wrapper = mount(TurnCard, {
+      props: { roomId, turn: completed, detail: { turn: completed, nodes: [] } },
+    });
+    await wrapper.get(".tc-toggle").trigger("click");
+    expect(wrapper.find(".tc-empty").exists()).toBe(false);
+    expect(wrapper.get(".tc-skeleton").text()).toBe("Loading steps…");
+
+    await wrapper.setProps({ error: "request failed" });
+    expect(wrapper.get(".tc-error [role=alert]").text()).toBe("Failed to load steps");
   });
 
   it("restores the expansion choice for the same room and turn", async () => {

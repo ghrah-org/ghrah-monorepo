@@ -177,9 +177,9 @@ def block_to_dict(block: ContentBlock | ToolCallChunkBlock) -> dict[str, Any]:
             if val:
                 result["frames"] = [block_to_dict(frame) for frame in val]
             continue
-        if val is not None and not (
-            isinstance(val, (list, dict)) and len(val) == 0 and f.name == "arguments"
-        ):
+        # 空参数工具调用也必须保留 ``arguments: {}``：wire 契约（TS 侧
+        # ContentBlockSchema）把它声明为必填，省略键会让观测端整轮详情解析失败。
+        if val is not None:
             result[f.name] = val
     return result
 

@@ -226,7 +226,9 @@ export const ContentBlockSchema = z.discriminatedUnion("type", [
     type: z.literal("tool_call"),
     id: z.string(),
     name: z.string(),
-    arguments: z.record(z.unknown()),
+    // 旧版 Core 序列化空参数工具调用时会省略该键；缺键按空对象读，
+    // 避免已落库的节点让整轮详情解析失败。
+    arguments: z.record(z.unknown()).default({}),
   }),
   z.object({
     type: z.literal("tool_result"),

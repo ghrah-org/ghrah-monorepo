@@ -118,6 +118,25 @@ it("groups replies and inserts under the transcript anchor and lazily reads a cl
   expect(wrapper.find(".bubble").exists()).toBe(false);
 });
 
+it("reloads a cached empty detail when the turn has recorded nodes", async () => {
+  const open = turn();
+  const { store, state } = hydrate([entry()], [open]);
+  const scope = { projectId: target.projectId, agentId: open.agent_name, turnId: open.turn_id };
+  store.setTurnDetail(state, scope, { turn: open, nodes: [] });
+  const nodes = [ActionNodeSchema.parse({ id: "n1", ability_names: ["read_file"] })];
+  loadTurnDetail.mockImplementation(async () => {
+    store.setTurnDetail(state, scope, { turn: open, nodes });
+  });
+  const wrapper = mount(RoomConversation, { props: target });
+  expect(wrapper.get(".turn-card").attributes("data-expanded")).toBe("false");
+
+  await wrapper.get(".tc-toggle").trigger("click");
+  await flushPromises();
+  expect(loadTurnDetail).toHaveBeenCalledExactlyOnceWith(target.roomId, open.turn_id);
+  expect(wrapper.find(".tc-empty").exists()).toBe(false);
+  expect(wrapper.findAll(".node")).toHaveLength(1);
+});
+
 it("shows the optimistic row and a loading skeleton in an empty room", () => {
   useChatStore().addPendingEntry({
     ...target,

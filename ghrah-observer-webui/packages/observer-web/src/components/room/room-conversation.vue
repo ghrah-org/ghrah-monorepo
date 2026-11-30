@@ -82,7 +82,9 @@ function detailOf(turn: TurnCardView) {
 async function expand(turn: TurnCardView) {
   const { roomId } = props;
   const id = turn.turn_id;
-  if (detailOf(turn) || details.get(id) === "loading") return;
+  const cached = detailOf(turn);
+  const stale = cached !== undefined && cached.nodes.length === 0 && turn.stats.node_count > 0;
+  if ((cached && !stale) || details.get(id) === "loading") return;
   details.set(id, "loading");
   try {
     await loadTurnDetail(roomId, id);

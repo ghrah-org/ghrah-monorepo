@@ -447,7 +447,10 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         agentId: turn.agent_name,
         turnId,
       });
-      if (!cached && work.state.turns.has(turnId)) {
+      // 空缓存可能是轮次刚打开时拉到的 0 节点快照；轮次已有节点时必须重拉，
+      // 否则详情会一直停在「没有记录步骤」。
+      const stale = cached !== undefined && cached.nodes.length === 0 && turn.stats.node_count > 0;
+      if ((!cached || stale) && work.state.turns.has(turnId)) {
         await enqueueSupplement(work, () => loadDetail(work, turn));
       }
     });
