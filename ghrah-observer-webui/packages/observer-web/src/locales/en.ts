@@ -413,7 +413,7 @@ export default {
       counts: { pass: "pass", warn: "warn", fail: "fail", unresolved: "unresolved" },
       pending: "The report appears after the task completes.",
       loading: "Loading report...",
-      failedHint: "Task failed. Press Start to retry within the retry limit.",
+      failedHint: "Task failed. This version does not retry in place; create a new task to re-run.",
       skillGroup: "Skill group (six checks)",
       operationGroup: "Operation group (reserved)",
       item: "Check",

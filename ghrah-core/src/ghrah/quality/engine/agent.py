@@ -150,7 +150,14 @@ class AgentCheckEngine:
                         input_tokens += usage.input_tokens or 0
                         output_tokens += usage.output_tokens or 0
 
-                    messages.append(ChatMessage.ai(content_blocks=list(response.content_blocks)))
+                    # 保留适配器返回的原生元数据：Responses 推理模型下一轮必须重放
+                    # ``responses_output``（含不透明推理项），否则多轮调用会失败。
+                    messages.append(
+                        ChatMessage.ai(
+                            content_blocks=list(response.content_blocks),
+                            metadata=dict(getattr(response, "response_metadata", None) or {}),
+                        )
+                    )
                     self._record(
                         {
                             "turn": turns,

@@ -387,7 +387,7 @@ export default {
       counts: { pass: "pass", warn: "warn", fail: "fail", unresolved: "无法裁决" },
       pending: "任务完成后这里显示报告。",
       loading: "正在读取报告…",
-      failedHint: "任务失败；可在重试上限内点「启动」重跑。",
+      failedHint: "任务失败；当前版本不支持原地重试，请新建任务后重跑。",
       skillGroup: "Skill 组（六项实跑）",
       operationGroup: "Operation 组（预留）",
       item: "检查项",
