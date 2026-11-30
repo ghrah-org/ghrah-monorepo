@@ -215,6 +215,8 @@ class EvolutionService:
         *,
         project_store: Any | None = None,
         core_ports: Any | None = None,
+        project_store_provider: Any | None = None,
+        core_ports_provider: Any | None = None,
     ) -> None:
         self.config = config
         self._jobs: dict[str, asyncio.Task[None]] = {}
@@ -223,6 +225,8 @@ class EvolutionService:
         self.catalog = EvolutionCatalog(
             project_store=project_store,
             core_ports=core_ports,
+            project_store_provider=project_store_provider,
+            core_ports_provider=core_ports_provider,
             ability_roots=config.ability_roots,
         )
 

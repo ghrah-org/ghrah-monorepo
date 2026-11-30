@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,20 +66,40 @@ class EvolutionCatalog:
         *,
         project_store: Any | None = None,
         core_ports: Any | None = None,
+        project_store_provider: Callable[[], Any | None] | None = None,
+        core_ports_provider: Callable[[], Any | None] | None = None,
         ability_roots: tuple[Path, ...] = (),
     ) -> None:
         self._project_store = project_store
         self._core_ports = core_ports
+        self._project_store_provider = project_store_provider
+        self._core_ports_provider = core_ports_provider
         self._ability_roots = ability_roots
 
+    def _dependencies(self) -> tuple[Any | None, Any | None]:
+        """取 ProjectStore 与 Core 端口；显式实例优先，否则每次查询时回查。
+
+        观测端单元先于 Core/Project 单元装配，初始化时上下文里还没有这两个
+        服务；用 provider 延迟取值，避免把「装配顺序」固化成「目录不可用」。
+        """
+
+        project_store = self._project_store
+        if project_store is None and self._project_store_provider is not None:
+            project_store = self._project_store_provider()
+        core_ports = self._core_ports
+        if core_ports is None and self._core_ports_provider is not None:
+            core_ports = self._core_ports_provider()
+        return project_store, core_ports
+
     async def list_trajectories(self) -> list[TrajectoryItem]:
-        if self._project_store is None or self._core_ports is None:
+        project_store, core_ports = self._dependencies()
+        if project_store is None or core_ports is None:
             raise CatalogError("轨迹目录需要 ProjectStore 与 Core 端口")
-        records = await self._project_store.list(archived=False)
+        records = await project_store.list(archived=False)
         items: list[TrajectoryItem] = []
         for record in records:
             try:
-                port = self._core_ports.for_project(str(record.project_id))
+                port = core_ports.for_project(str(record.project_id))
                 catalog = await port.sessions.trajectories()
             except Exception:
                 continue

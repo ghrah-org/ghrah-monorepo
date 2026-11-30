@@ -117,6 +117,26 @@ async def test_catalog_lists_session_grouped_trajectories(tmp_path: Path) -> Non
         await catalog.resolve_trajectories(("s1", "s2"))
 
 
+async def test_catalog_resolves_late_dependencies_through_provider(
+    tmp_path: Path,
+) -> None:
+    """装配时取不到 Core/Project 时，provider 在查询时补上。"""
+
+    store, ports = _projects(tmp_path)
+    available: dict[str, object] = {}
+    catalog = EvolutionCatalog(
+        project_store_provider=lambda: available.get("projects"),
+        core_ports_provider=lambda: available.get("ports"),
+    )
+    with pytest.raises(CatalogError):
+        await catalog.list_trajectories()
+
+    available["projects"] = store
+    available["ports"] = ports
+    items = await catalog.list_trajectories()
+    assert {item.session_id for item in items} == {"s1", "s2"}
+
+
 def test_catalog_keeps_latest_ability_version(tmp_path: Path) -> None:
     _ability(tmp_path / "abilities", "0.1.0")
     _ability(tmp_path / "abilities", "0.2.0")

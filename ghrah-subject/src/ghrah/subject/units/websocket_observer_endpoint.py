@@ -285,21 +285,26 @@ def _create_observer_app(
         mode=base.mode,
         api_token=base.api_token,
     )
-    project_store = None
-    core_ports = None
-    if ctx is not None:
+
+    def _lookup(name: str) -> Any | None:
+        """在上下文里取服务；观测端先于 Core/Project 单元装配，取值可能为空。"""
+
+        if ctx is None:
+            return None
         try:
-            project_store = ctx.get(PROJECT_STORE.name, strict=False)
+            return ctx.get(name, strict=False)
         except Exception:
-            project_store = None
-        try:
-            core_ports = ctx.get(CORE_PORT_SERVICE.name, strict=False)
-        except Exception:
-            core_ports = None
+            return None
+
+    project_store = _lookup(PROJECT_STORE.name)
+    core_ports = _lookup(CORE_PORT_SERVICE.name)
     service = EvolutionService(
         service_config,
         project_store=project_store,
         core_ports=core_ports,
+        # 装配时还没有 Core/Project 时留 provider，请求时再回查一次。
+        project_store_provider=lambda: _lookup(PROJECT_STORE.name),
+        core_ports_provider=lambda: _lookup(CORE_PORT_SERVICE.name),
     )
     from ghrah.subject.evolution.worker import EvolutionWorker
 
