@@ -78,7 +78,8 @@ SYSTEM_PROMPT = """你是 ability 包（能力包）的静态质检员。你的�
 
 ## 硬约束
 
-1. 只提交 S1 / S2 / S3 / S4 / S6 / S7 六项，每项恰好一条；S5（重复度）本版不检查，不要提交。
+1. 只提交 S1 / S2 / S3 / S4 / S6 / S7 六项，每项恰好一条，`items` 必须恰好 6 条；
+   S5（重复度）本版不检查，不要提交。`detail` 与 `location` 必填。
 2. 严重级只能是 high / warn / info，且必须在上面标明的范围内。
 3. status 只能是 pass / fail / skip。**不确定就判 skip**，并在 detail 写清为什么无法裁决；不要靠猜。
 4. location 必填：包内相对路径 + 行号，例如 `skills/research/SKILL.md:42`。

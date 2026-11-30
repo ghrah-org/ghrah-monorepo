@@ -128,7 +128,7 @@ async def test_invalid_submission_is_rejected(tmp_path):
             )
         ]
     )
-    engine = _engine(package, [bad])
+    engine = _engine(package, [bad, bad])
 
     with pytest.raises(QualityEngineError, match="提交格式不合法"):
         await engine.run(task=task, facts=facts, budget=Budget())

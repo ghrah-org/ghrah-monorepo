@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -24,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ghrah.chat.message import ChatMessage
 from ghrah.chat.response import extract_token_usage
+from ghrah.quality.checks import SKILL_CHECKS
 from ghrah.quality.engine.base import EngineEvent, EngineOutcome
 from ghrah.quality.engine.prompt import (
     PROMPT_VERSION,
@@ -51,6 +53,9 @@ __all__ = ["AgentCheckEngine"]
 
 _MAX_EMPTY_TURNS = 2
 """模型连续多少轮不调工具就判定"它不会提交了"。"""
+
+_MAX_INVALID_SUBMISSIONS = 2
+"""``submit_findings`` 参数不合法时，允许模型收到错误后重试的次数。"""
 
 type TrajectoryWriter = Callable[[dict[str, Any]], None]
 
@@ -135,6 +140,7 @@ class AgentCheckEngine:
         turns = 0
         tool_calls = 0
         empty_turns = 0
+        invalid_submissions = 0
         input_tokens = 0
         output_tokens = 0
         started = time.monotonic()
@@ -194,7 +200,33 @@ class AgentCheckEngine:
                                 f"工具调用超预算（上限 {budget.max_tool_calls}）"
                             )
                         if call.name == "submit_findings":
-                            submitted = self._parse_submission(call.arguments)
+                            self._record(
+                                {
+                                    "turn": turns,
+                                    "tool": "submit_findings",
+                                    "arguments": _summarise_arguments(call.arguments),
+                                }
+                            )
+                            try:
+                                submitted = self._parse_submission(call.arguments)
+                            except QualityEngineError as exc:
+                                invalid_submissions += 1
+                                if invalid_submissions >= _MAX_INVALID_SUBMISSIONS:
+                                    raise
+                                # 把校验错误回灌给模型，让它在预算内自我纠正；不终止任务。
+                                messages.append(
+                                    ChatMessage.tool(
+                                        call.id,
+                                        json.dumps(
+                                            {"ok": False, "error": str(exc)},
+                                            ensure_ascii=False,
+                                        ),
+                                        name=call.name,
+                                        success=False,
+                                        error=str(exc),
+                                    )
+                                )
+                                continue
                             messages.append(
                                 ChatMessage.tool(call.id, '{"ok": true}', name=call.name)
                             )
@@ -264,12 +296,23 @@ class AgentCheckEngine:
             raise QualityEngineError(f"模型调用失败: {exc}") from exc
 
     def _parse_submission(self, arguments: dict[str, Any]) -> _Submission:
-        """校验模型提交的参数。"""
+        """校验模型提交的参数。
 
+        容忍两类常见偏差：枚举值大小写（``HIGH`` / ``Pass``），以及模型多塞的
+        辅助字段（``name`` / ``reason`` 之类，报告只认 rubric 字段）。真正的结构
+        错误会把 locator 与原因带上，便于模型自我纠正、也便于事后排查。
+        """
+
+        payload = dict(arguments or {})
+        items = payload.get("items")
+        if isinstance(items, list):
+            payload["items"] = [_normalise_item(item) for item in items if isinstance(item, dict)]
         try:
-            return _Submission.model_validate(dict(arguments or {}))
+            submission = _Submission.model_validate(payload)
         except ValidationError as exc:
-            raise QualityEngineError(f"提交格式不合法: {exc.error_count()} 处错误") from exc
+            raise QualityEngineError(f"提交格式不合法: {_format_validation_errors(exc)}") from exc
+        _check_submitted_ids(submission.items)
+        return submission
 
     def _record(self, record: dict[str, Any]) -> None:
         """写一条轨迹（失败不影响检查）。"""
@@ -280,6 +323,69 @@ class AgentCheckEngine:
             self._trajectory(record)
         except Exception:  # noqa: BLE001 - 轨迹是辅助信息
             return
+
+
+_ITEM_FIELDS = frozenset({"id", "severity", "status", "detail", "location", "evidence"})
+
+_EXPECTED_IDS = tuple(spec.check_id for spec in SKILL_CHECKS)
+"""rubric 的六项编号（S5 预留不在内）。"""
+
+
+def _check_submitted_ids(items: list[_SubmissionItem]) -> None:
+    """校验提交恰好覆盖 rubric 六项且不重复；否则回灌具体差异让模型重交。"""
+
+    submitted = [item.id for item in items]
+    missing = [check_id for check_id in _EXPECTED_IDS if check_id not in submitted]
+    unexpected = sorted(set(submitted) - set(_EXPECTED_IDS))
+    duplicated = sorted({item for item in submitted if submitted.count(item) > 1})
+    if missing or unexpected or duplicated:
+        details = []
+        if missing:
+            details.append(f"缺少 {missing}")
+        if unexpected:
+            details.append(f"多余 {unexpected}")
+        if duplicated:
+            details.append(f"重复 {duplicated}")
+        raise QualityEngineError(
+            "提交格式不合法: items 必须恰好包含 "
+            f"{'/'.join(_EXPECTED_IDS)} 六项（{'；'.join(details)}）"
+        )
+
+
+def _normalise_item(item: dict[str, Any]) -> dict[str, Any]:
+    """把单条结论收敛成 rubric 字段：去未知字段、枚举值小写化、evidence 转文本。"""
+
+    normalised = {key: value for key, value in item.items() if key in _ITEM_FIELDS}
+    for key in ("severity", "status"):
+        value = normalised.get(key)
+        if isinstance(value, str):
+            normalised[key] = value.strip().lower()
+    evidence = normalised.get("evidence")
+    if isinstance(evidence, list):
+        normalised["evidence"] = [str(entry) for entry in evidence]
+    return normalised
+
+
+def _format_validation_errors(exc: ValidationError) -> str:
+    """把 pydantic 错误压成 ``字段: 原因`` 的短串（最多 3 条）。"""
+
+    errors = exc.errors()
+    parts = []
+    for error in errors[:3]:
+        location = ".".join(str(part) for part in error.get("loc", ())) or "<root>"
+        parts.append(f"{location}: {error.get('msg', 'invalid')}")
+    if len(errors) > 3:
+        parts.append(f"（共 {len(errors)} 处）")
+    return "; ".join(parts)
+
+
+def _summarise_arguments(arguments: dict[str, Any] | None) -> str:
+    """把提交参数压成轨迹里的一行摘要。"""
+
+    try:
+        return json.dumps(arguments or {}, ensure_ascii=False)[:1500]
+    except TypeError, ValueError:  # pragma: no cover - 参数来自 JSON，正常可序列化
+        return repr(arguments)[:1500]
 
 
 def _safe_arguments(arguments: dict[str, Any] | None) -> str:
