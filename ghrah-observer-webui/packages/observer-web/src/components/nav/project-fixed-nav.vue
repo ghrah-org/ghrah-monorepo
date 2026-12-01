@@ -22,10 +22,6 @@ function open(kind: ProjectViewKind) {
   if (projectId) emit("openProjectView", { kind, projectId });
 }
 
-function openEvolution() {
-  window.location.hash = "#/evolution";
-}
-
 function openQuality() {
   emit("openProjectView", { kind: "quality", projectId: projects.activeProjectId ?? "" });
 }
@@ -34,9 +30,6 @@ function openQuality() {
 <template>
   <nav class="project-fixed-nav" :aria-label="t('projectNav.label')">
     <SidebarList>
-      <SidebarRow @select="openEvolution">
-        <template #leading>◈</template>{{ t("projectNav.evolution") }}
-      </SidebarRow>
       <SidebarRow @select="openQuality">
         <template #leading>✓</template>{{ t("projectNav.quality") }}
       </SidebarRow>
