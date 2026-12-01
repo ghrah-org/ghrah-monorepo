@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ghrah.ability.access.errors import AccessError
 from ghrah.ability.access.store import AccessIdentity
 from ghrah.ability.execution.base import Ability
+from ghrah.ability.execution.directory import WorkingDirectory
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.scripts.runner import execute_run_script
 from ghrah.ability.surface.assembly import SurfaceThresholds, assemble_surface
@@ -90,6 +91,8 @@ class ToolSurfaceRuntime:
         on_bound_change: Callable[[frozenset[str]], Awaitable[None]] | None = None,
         member_snapshot: Callable[[], Awaitable[list[Any] | None]] | None = None,
         scripts_enabled: bool = True,
+        directory: WorkingDirectory | None = None,
+        ceiling: tuple[str, ...] = (),
     ) -> None:
         if type(loaded_limit) is not int or loaded_limit < 0:
             raise ValueError("loaded_limit 必须是非负整数")
@@ -113,6 +116,8 @@ class ToolSurfaceRuntime:
         # 实例快照成员的只读回调（`search_tools` 读 axes）；None = 未接线实例库。
         self._member_snapshot = member_snapshot
         self.scripts_enabled = scripts_enabled
+        self._directory = directory
+        self._ceiling = ceiling
 
     def bind_run(self, run: str) -> None:
         """由生命周期边界固定 run，不允许旧对象绑定新代次。"""
@@ -576,6 +581,9 @@ class ToolSurfaceRuntime:
             script=request.script,
             arguments=request.arguments,
             tool_call_id=call.tool_call_id,
+            directory=self._directory,
+            working_dir=request.working_dir,
+            ceiling=self._ceiling,
         )
         self._audit.append(
             {
@@ -601,6 +609,7 @@ class ScriptInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     script: str = Field(description="Registered skills/<skill>/scripts/<key> address.")
+    working_dir: str | None = Field(default=None, description="One-time working directory.")
     arguments: dict[str, Any] = Field(
         description="JSON object passed to the registered Python script."
     )

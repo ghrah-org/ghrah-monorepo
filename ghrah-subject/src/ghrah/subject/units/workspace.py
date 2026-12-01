@@ -80,6 +80,10 @@ class _WorkspaceServiceAdapter:
         """
         return self.resolve_agent_path(agent_name)
 
+    def agent_working_directory(self, project: Any, agent_id: str, protected_roots: Any) -> Any:
+        """提供 Workspace 解析出的受信运行目录。"""
+        return self._manager.agent_working_directory(project, agent_id, protected_roots)
+
     def get_workspace_record(self, workspace_id: str) -> Any | None:
         return self._manager.get_record(workspace_id)
 
@@ -130,7 +134,6 @@ class WorkspaceUnit(SubjectUnit):
             db_path=self._config.persistence.db_path,
             subject_id="default",
             bootstrap_locator=self._config.project.bootstrap_workspace_locator,
-            filesystem_roots=self._config.ability.filesystem_roots,
         )
         self._service = _WorkspaceServiceAdapter(self._manager)
         ctx.provide(WORKSPACE_SERVICE.name, self._service)

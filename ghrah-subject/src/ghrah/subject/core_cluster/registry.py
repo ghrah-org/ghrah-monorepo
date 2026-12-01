@@ -511,6 +511,7 @@ def default_core_unit_factory(
     shell_allow_lookup: Callable[[str], Awaitable[list[dict[str, str]]]] | None = None,
     *,
     workspace_root: str | None = None,
+    working_directory_lookup: Callable[[str, str], Awaitable[Any]] | None = None,
 ) -> Callable[[str, str, str], Any]:
     """生产工厂：(cluster_id, project_id, root_locator) → CoreUnit。
 
@@ -651,6 +652,9 @@ def default_core_unit_factory(
                 ProjectPaths.from_locator(project_root_locator).db_dir / "agents.sqlite3"
             ),
             shell_cwd_provider=shell_cwd_provider if shell_cwd_lookup is not None else None,
+            working_directory_provider=partial(working_directory_lookup, project_id)
+            if working_directory_lookup is not None
+            else None,
             shell_allow_lookup=partial(shell_allow_lookup, project_id)
             if shell_allow_lookup is not None
             else None,

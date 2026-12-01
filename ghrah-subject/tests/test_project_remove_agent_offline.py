@@ -55,6 +55,7 @@ from ghrah.subject.room.models import (
 from ghrah.subject.room.store import RoomStore
 from ghrah.subject.runtime.core_ports import CorePorts
 from ghrah.subject.runtime.port_transport import PortClusterTransport
+from ghrah.subject.sandbox.workspace import WorkspaceManager
 
 AGENT_ID = "a" * 32
 OTHER_AGENT_ID = "b" * 32
@@ -203,7 +204,7 @@ def _manager(
     store = _FakeStore(record)
     manager = ProjectManager(
         store=store,  # type: ignore[arg-type]
-        workspace_mgr=None,  # type: ignore[arg-type]
+        workspace_mgr=WorkspaceManager(root_path="."),
         task_mgr=None,  # type: ignore[arg-type]
         cluster_registry=_FakeTransport(handle),  # type: ignore[arg-type]
         on_event=on_event if events is not None else None,
@@ -546,7 +547,7 @@ async def test_delete_progress_survives_interruption_in_core(
     def manager(store: ProjectStore) -> ProjectManager:
         return ProjectManager(
             store=store,
-            workspace_mgr=None,  # type: ignore[arg-type]
+            workspace_mgr=WorkspaceManager(root_path="."),
             task_mgr=None,  # type: ignore[arg-type]
             cluster_registry=_FakeTransport(handle),  # type: ignore[arg-type]
         )
@@ -778,7 +779,7 @@ async def test_cold_project_delete_cleans_core_without_mounting(tmp_path: Path) 
     store = _FakeStore(record)
     manager = ProjectManager(
         store=store,  # type: ignore[arg-type]
-        workspace_mgr=None,  # type: ignore[arg-type]
+        workspace_mgr=WorkspaceManager(root_path="."),
         task_mgr=None,  # type: ignore[arg-type]
         cluster_registry=transport,  # type: ignore[arg-type]
     )
@@ -879,7 +880,7 @@ async def test_online_delete_through_subject_retires_id_and_keeps_history(tmp_pa
         )
         manager = ProjectManager(
             store=store,  # type: ignore[arg-type]
-            workspace_mgr=None,  # type: ignore[arg-type]
+            workspace_mgr=WorkspaceManager(root_path="."),
             task_mgr=None,  # type: ignore[arg-type]
             cluster_registry=transport,  # type: ignore[arg-type]
         )

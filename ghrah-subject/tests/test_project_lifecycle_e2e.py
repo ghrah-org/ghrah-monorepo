@@ -12,7 +12,7 @@ from typing import Any
 import httpx2
 from ouroboros import Context  # type: ignore[import-untyped]
 
-from ghrah.subject.config import ProjectConfig, SubjectConfig, TaskStoreConfig
+from ghrah.subject.config import AbilityConfig, ProjectConfig, SubjectConfig, TaskStoreConfig
 from ghrah.subject.project.models import ProjectRecord, WorkspaceMount, make_project_record
 from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command
@@ -348,3 +348,92 @@ async def test_project_mounts_migrate_with_former_ids_and_survive_restart(tmp_pa
         assert removed["storage_purged"]
         assert not paths.root.exists()
         assert file.read_text(encoding="utf-8") == "workspace data"
+
+
+async def test_workspace_override_is_bound_to_the_current_run(tmp_path: Path) -> None:
+    from ghrah.ability.access import GrantPolicy
+    from ghrah.protocol.views.core import AgentAssemblySpec
+
+    config = _config(tmp_path)
+    config.ability_grant_policy = GrantPolicy()
+    work = tmp_path / "workspace" / "checkout"
+    (work / "nested").mkdir(parents=True)
+    config.ability = AbilityConfig(filesystem_roots=(str(work),))
+    async with Context() as ctx:
+        await mount_builtin_units(ctx, config, profile="full")
+        project = _data(
+            await bridge_command(
+                ctx,
+                "project_create",
+                {"name": "work", "writable_workspaces": [{"locator": str(work)}]},
+            )
+        )["project"]
+        project_id = project["project_id"]
+        handle = ctx.get("core_cluster_registry").get_handle(project_id)
+        spec = AgentAssemblySpec.model_validate(
+            {
+                "name": "directory",
+                "config": {
+                    "model": {"endpoint_name": "test"},
+                    "prompt": {"system_prompt": "Directory test"},
+                    "limits": {"max_iterations": 1, "communication_timeout": 10},
+                },
+                "members": [{"member": "ghrah.fs.read_file"}],
+            }
+        )
+        created = await handle.create_assembly(spec)
+        await ctx.get("project_manager").adopt_existing_agents(project_id)
+        app = ctx.get("observer_endpoint").app
+        url = f"/api/v1/projects/{project_id}/agents/{created.agent_id}/config"
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
+            initial = await client.get(url)
+            assert initial.status_code == 200, initial.text
+            state = initial.json()["workspace"]
+            assert state["current"] == state["next_start"] == str(work)
+            assert state["override"] is None and state["revision"] == 0
+
+            explain = {
+                "tool_name": "read_file",
+                "arguments": {"file_path": "../visible"},
+            }
+            trial = await client.post(url + "/permission/explain", json=explain)
+            assert trial.status_code == 200, trial.text
+            assert trial.json()["decision"] == "deny"
+
+            change = {
+                "kind": "workspace",
+                "expected_revision": 0,
+                "override": {
+                    "workspace_id": project["workspaces"][0]["workspace_id"],
+                    "subpath": "nested",
+                },
+            }
+            updated = await client.patch(url, json=change)
+            assert updated.status_code == 200, updated.text
+            state = updated.json()["workspace"]
+            assert state["revision"] == 1
+            assert state["current"] == str(work)
+            assert state["next_start"] == str(work / "nested")
+            trial = await client.post(url + "/permission/explain", json=explain)
+            assert trial.status_code == 200 and trial.json()["decision"] == "deny", trial.text
+            assert (await client.patch(url, json=change)).status_code == 409
+
+            await handle.stop_assembly(created.agent_id)
+            stopped = (await client.get(url)).json()["workspace"]
+            assert stopped["current"] is None
+            assert stopped["next_start"] == str(work / "nested")
+
+            restarted = await handle.start_assembly(created.agent_id)
+            assert restarted.incarnation_id != created.incarnation_id
+            online = (await client.get(url)).json()["workspace"]
+            assert online["current"] == str(work / "nested")
+            trial = await client.post(url + "/permission/explain", json=explain)
+            assert trial.status_code == 200 and trial.json()["decision"] != "deny", trial.text
+
+            cleared = await client.patch(
+                url, json={"kind": "workspace", "expected_revision": 1, "override": None}
+            )
+            assert cleared.status_code == 200, cleared.text
+            assert cleared.json()["workspace"]["current"] == str(work / "nested")
+            assert cleared.json()["workspace"]["next_start"] == str(work)

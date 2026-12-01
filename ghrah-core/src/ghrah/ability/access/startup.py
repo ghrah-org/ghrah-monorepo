@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib import import_module
 from os.path import commonpath
 from pathlib import Path
@@ -43,6 +44,11 @@ from ghrah.ability.access.reconcile import (
 )
 from ghrah.ability.access.store import AbilityAccessStore, AccessError, AccessIdentity
 from ghrah.ability.execution.ability_build import instantiate_resolved_abilities
+from ghrah.ability.execution.directory import (
+    WorkingDirectory,
+    WorkingDirectoryError,
+    prepare_working_paths,
+)
 from ghrah.ability.execution.execution_services import ExecutionServices
 from ghrah.ability.execution.hooks import Hook, HookResult, HookScope
 from ghrah.ability.execution.invocation import (
@@ -51,8 +57,11 @@ from ghrah.ability.execution.invocation import (
     OperationCall,
 )
 from ghrah.ability.loading.ability_roots import builtin_root
-from ghrah.ability.permissions.authority.intent import permission_facts
-from ghrah.ability.permissions.authority.model import PermissionFacts
+from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
+from ghrah.ability.permissions.authority.model import (
+    PermissionFacts,
+    deployment_roots,
+)
 from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
 from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
@@ -99,6 +108,7 @@ class AuthorizedToolTable(list):
         self.ability_content = ability_content
         self.tool_surface = None
         self._bound_run = ""
+        self.directory: WorkingDirectory | None = None
 
     @property
     def bound_run(self) -> str:
@@ -209,6 +219,7 @@ class ProjectedAbility:
         current_run: Any = None,
         input_model: Any = None,
         permission_reviewer: Any = None,
+        directory_preparer: Any = None,
     ) -> None:
         self._inner = inner
         self._tool_name = tool_name
@@ -221,6 +232,7 @@ class ProjectedAbility:
         self._run_resolver = current_run
         self._input_model = input_model
         self._permission_reviewer = permission_reviewer
+        self._directory_preparer = directory_preparer
 
     @property
     def name(self) -> str:
@@ -303,6 +315,13 @@ class ProjectedAbility:
                 )
         return check(call, services) if callable(check) else None
 
+    async def prepare_arguments(self, call: OperationCall) -> OperationCall:
+        """归一化本次调用，并在效果边界重新核对当前目录。"""
+        if self._directory_preparer is not None:
+            return await self._directory_preparer(call)
+        prepare = getattr(self._inner, "prepare_arguments", None)
+        return await prepare(call) if callable(prepare) else call
+
     async def execute(self, call: OperationCall, services: ExecutionServices) -> Any:
         """先做执行接纳，再委托给本地执行实例。
 
@@ -315,9 +334,10 @@ class ProjectedAbility:
         denied = self.check_call(call, services)
         if denied is not None:
             return denied
-        prepare_arguments = getattr(self._inner, "prepare_arguments", None)
-        if callable(prepare_arguments):
-            call = await prepare_arguments(call)
+        try:
+            call = await self.prepare_arguments(call)
+        except WorkingDirectoryError as error:
+            return ActionResult(ActionOutcome.FAILURE, {"error": str(error)})
         if self._admission is not None:
             error = await self._admission(call)
             if error is not None:
@@ -375,6 +395,7 @@ async def register_package_instance(
     source: Any = None,
     filesystem_roots: tuple[str, ...] = (),
     invalidate_grants: bool = True,
+    retain_existing_roots: bool = False,
 ) -> RegisteredPackage:
     """捕获包版本并登记实例；启动核定与迁移 bootstrap 共用这一条登记路径。
 
@@ -436,7 +457,14 @@ async def register_package_instance(
     instance_id = _instance_id(package)
     expected_revision = 0
     try:
-        expected_revision = int((await store.instance(instance_id))["revision"])
+        existing = await store.instance(instance_id)
+        expected_revision = int(existing["revision"])
+        if retain_existing_roots and existing["digest"] == version.digest and existing["root"]:
+            previous = Path(existing["root"])
+            instance_root = (
+                Path(commonpath((previous, instance_root))) if instance_root else previous
+            )
+            invalidate_grants = False
     except AccessError:
         expected_revision = 0
     await store.select_instance(
@@ -484,6 +512,7 @@ class StartupGrantMaterializer:
         surface_loaded_limit: int = 8,
         binding_state: Any = None,
         permission_authority: str = "legacy",
+        working_directory_provider: Any = None,
     ) -> None:
         if policy is not None and not isinstance(policy, GrantPolicy):
             raise TypeError("policy 必须是 GrantPolicy 或 None")
@@ -497,6 +526,8 @@ class StartupGrantMaterializer:
         self._workspace_root = workspace_root
         self._filesystem_roots = filesystem_roots
         self._permission_authority = permission_authority
+        self._directory_provider = working_directory_provider
+        self._directories: dict[str, tuple[str, WorkingDirectory]] = {}
         self._auto_approve_abilities = auto_approve_abilities
         self._require_approval_by_default = require_approval_by_default
         self._command_runner = command_runner
@@ -530,6 +561,7 @@ class StartupGrantMaterializer:
 
     async def close_agent_resources(self, agent: str) -> None:
         """先停止本次主体资源接纳，再释放其会话；不关闭共享配置源或关系库。"""
+        self._directories.pop(agent, None)
         for surface in self._surface_services.pop(agent, []):
             await surface.close()
         providers = self._content_services.pop(agent, [])
@@ -569,6 +601,7 @@ class StartupGrantMaterializer:
     ) -> StartupMaterialization:
         """仅从管理员维护的权威授权和工具选择恢复，不执行启动策略写回。"""
         validate_agent_id(agent)
+        directory = await self._directory_provider(agent) if self._directory_provider else None
         control, requested = self._split(self._source.definitions(), resolved.abilities)
         versions = {
             version.digest: version for version in await self._store.list_versions(self._actor)
@@ -604,8 +637,16 @@ class StartupGrantMaterializer:
         )
         sources = {instance.alias: requested.get(instance.package, {}) for instance in instances}
         abilities = self._instantiate(
-            agent, control, instances, desired, bindings, sources, agent_name=resolved.config.name
+            agent,
+            control,
+            instances,
+            desired,
+            bindings,
+            sources,
+            agent_name=resolved.config.name,
+            directory=directory,
         )
+        abilities.directory = directory
         abilities.ability_content = self.content_provider(agent)
         from ghrah.ability.surface.runtime import RunScriptTool, ToolSurfaceRuntime
 
@@ -622,6 +663,8 @@ class StartupGrantMaterializer:
             on_bound_change=self._bound_writer(agent),
             member_snapshot=self._member_snapshot(agent),
             scripts_enabled=self._permission_authority != "v2",
+            directory=directory,
+            ceiling=deployment_roots(self._workspace_root, self._filesystem_roots),
         )
         abilities.tool_surface = surface
         if surface.scripts_enabled:
@@ -646,6 +689,7 @@ class StartupGrantMaterializer:
                 任何可用工具时失败，不回退到模板自动授予。
         """
         validate_agent_id(agent)
+        directory = await self._directory_provider(agent) if self._directory_provider else None
         catalog = self._source.definitions()
         control, containers = self._split(catalog, resolved.abilities)
         if self._policy is not None:
@@ -732,9 +776,19 @@ class StartupGrantMaterializer:
                 desired,
                 instances=instances,
                 policy_digest=self._policy.digest if self._policy is not None else None,
+                retain_existing_roots=directory is not None,
             )
         except AccessError as error:
             raise StartupGrantError(f"启动授权写入失败：{error.code}") from error
+        if directory is not None:
+            grants = {
+                record.alias: record.roots
+                for record in await self._store.grants(self._actor, agent)
+            }
+            instances = [
+                replace(instance, allowed_roots=grants.get(instance.alias, ()))
+                for instance in instances
+            ]
         bindings, revision = await self._bind(
             agent,
             desired,
@@ -752,7 +806,9 @@ class StartupGrantMaterializer:
             sources,
             run=run,
             agent_name=resolved.config.name,
+            directory=directory,
         )
+        abilities.directory = directory
         abilities.ability_content = self.content_provider(agent)
         from ghrah.ability.surface.runtime import RunScriptTool, ToolSurfaceRuntime
 
@@ -769,6 +825,8 @@ class StartupGrantMaterializer:
             on_bound_change=self._bound_writer(agent),
             member_snapshot=self._member_snapshot(agent),
             scripts_enabled=self._permission_authority != "v2",
+            directory=directory,
+            ceiling=deployment_roots(self._workspace_root, self._filesystem_roots),
         )
         abilities.tool_surface = surface
         if surface.scripts_enabled:
@@ -781,6 +839,11 @@ class StartupGrantMaterializer:
             granted=result.granted,
             revoked=result.revoked,
         )
+
+    def working_directory_for(self, agent: str, run: str) -> WorkingDirectory | None:
+        """读取受信运行代次绑定的目录。"""
+        binding = self._directories.get(agent)
+        return binding[1] if binding is not None and binding[0] == run else None
 
     async def bind_run(
         self, agent: str, materialization: StartupMaterialization | AuthorizedToolTable
@@ -800,6 +863,13 @@ class StartupGrantMaterializer:
         except AccessError as error:
             raise StartupGrantError(f"Agent {agent} has no trusted run to bind") from error
         materialization.bind_run(run)
+        table = (
+            materialization.abilities
+            if isinstance(materialization, StartupMaterialization)
+            else materialization
+        )
+        if table.directory is not None:
+            self._directories[agent] = (run, table.directory)
         logger.info("builtin spawn: agent %s 绑定受信 run=%s", agent, run)
 
     def tool_table_projector(self, agent: str, materialization: StartupMaterialization) -> Any:
@@ -943,6 +1013,7 @@ class StartupGrantMaterializer:
             source=self._source,
             filesystem_roots=self._filesystem_roots,
             invalidate_grants=invalidate_grants,
+            retain_existing_roots=self._directory_provider is not None,
         )
         return registered.instance, registered.version
 
@@ -1069,13 +1140,20 @@ class StartupGrantMaterializer:
         *,
         run: str = "",
         agent_name: str = "",
+        directory: WorkingDirectory | None = None,
     ) -> AuthorizedToolTable:
         """把选定成员实例化成工具，并把固定 schema、权限范围与接纳绑到包装层。"""
         definitions = {instance.alias: instance for instance in instances}
         authority = self._permission_authority
+        base = (
+            self._workspace_root
+            if directory is None
+            else (str(directory.path) if directory.path is not None else None)
+        )
+        ceiling = deployment_roots(self._workspace_root, self._filesystem_roots)
         abilities: list[Any] = instantiate_resolved_abilities(
             control,
-            workspace_root=self._workspace_root,
+            workspace_root=base,
             auto_approve_abilities=self._auto_approve_abilities,
             require_approval_by_default=self._require_approval_by_default,
             command_runner=self._command_runner,
@@ -1104,8 +1182,22 @@ class StartupGrantMaterializer:
                 template.requested_permissions if template is not None else None,
                 workspace_root=self._workspace_root,
             )
-            if file_member_paths(instance.definition, binding.member):
-                scope = replace(scope, sandbox_roots=instance.allowed_roots)
+            fields = file_member_paths(instance.definition, binding.member)
+            if fields:
+                if directory is not None:
+                    scope = with_working_roots(scope, instance.allowed_roots, ceiling)
+                else:
+                    scope = replace(scope, sandbox_roots=instance.allowed_roots)
+            preparer = None
+            if fields and directory is not None:
+                preparer = partial(
+                    prepare_working_paths,
+                    directory,
+                    fields=fields,
+                    schema=operation["input_schema"],
+                    ceiling=ceiling,
+                    shell=binding.member == "execute_command",
+                )
             if resolved.implementation.type == "python":
                 package_provider = self._source.packages
                 if package_provider is None:
@@ -1115,7 +1207,7 @@ class StartupGrantMaterializer:
                     binding.member,
                     instance.version_digest,
                     scope=scope,
-                    workspace_root=self._workspace_root,
+                    workspace_root=base,
                 )
                 required = [
                     name
@@ -1140,7 +1232,7 @@ class StartupGrantMaterializer:
             else:
                 built = instantiate_resolved_abilities(
                     [resolved],
-                    workspace_root=self._workspace_root,
+                    workspace_root=base,
                     auto_approve_abilities=self._auto_approve_abilities,
                     require_approval_by_default=self._require_approval_by_default,
                     command_runner=self._command_runner,
@@ -1161,7 +1253,9 @@ class StartupGrantMaterializer:
                     definition=instance.definition,
                     member=binding.member,
                     member_type=binding.member_type,
-                    facts=self._permission_facts(instance, binding.member, resolved, scope),
+                    facts=self._permission_facts(
+                        instance, binding.member, resolved, scope, base, ceiling
+                    ),
                     provider=policy_provider,
                     enforce=authority == "v2",
                     shell_allow_lookup=self._shell_allow_lookup,
@@ -1207,6 +1301,7 @@ class StartupGrantMaterializer:
                         else None
                     ),
                     permission_reviewer=reviewer,
+                    directory_preparer=preparer,
                 )
             )
         return AuthorizedToolTable(abilities)
@@ -1217,6 +1312,8 @@ class StartupGrantMaterializer:
         member: str,
         resolved: ResolvedAbility,
         scope: Any,
+        base: str | None,
+        ceiling: tuple[str, ...],
     ) -> PermissionFacts:
         """按当前权威构造成员事实：包络、授予根、交集与声明范围。"""
         handler = resolved.implementation.handler or member
@@ -1226,8 +1323,8 @@ class StartupGrantMaterializer:
             resolved.permissions,
             scope,
             grant=tuple(instance.allowed_roots),
-            workspace_root=self._workspace_root,
-            filesystem_roots=self._filesystem_roots,
+            workspace_root=base,
+            filesystem_roots=ceiling,
             auto_approved=handler in self._auto_approve_abilities,
             require_approval_by_default=self._require_approval_by_default,
             safe_extra_commands=self._safe_extra_commands,

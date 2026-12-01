@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,18 @@ FS_WRITE_MEMBERS = frozenset({"write_file", "edit_file", "delete_file", "move_fi
 """文件成员中会修改磁盘的成员键。"""
 
 _CAPABILITIES = ("fs_write", "shell_access", "net_access")
+
+
+def with_working_roots(
+    scope: EffectivePermission, grant: tuple[str, ...], ceiling: tuple[str, ...]
+) -> EffectivePermission:
+    """目录只决定基座。隐式声明范围沿用已批准文件根。"""
+    roots = intersect_roots(grant, ceiling)
+    return replace(
+        scope,
+        sandbox_roots=roots,
+        allowed_paths=roots if scope.allowed_paths is None else scope.allowed_paths,
+    )
 
 
 def permission_facts(

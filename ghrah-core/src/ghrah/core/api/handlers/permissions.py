@@ -16,9 +16,12 @@ from ghrah.protocol.permission_control import (
     PermissionPresetsView,
 )
 
+from ghrah.ability.access.backends import file_member_paths
+from ghrah.ability.execution.directory import WorkingDirectoryError, prepare_working_paths
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.loading.ability_schema import AbilityIdentity
-from ghrah.ability.permissions.authority.intent import permission_facts
+from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
+from ghrah.ability.permissions.authority.model import deployment_roots
 from ghrah.ability.permissions.authority.presets import permission_presets
 from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
 from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
@@ -93,19 +96,42 @@ async def _explain(
             return deny("agent instance snapshot is unavailable")
         identity = AbilityIdentity.model_validate(definition["identity"])
         requested = snapshot_member_permissions(record.members, identity, member)
+    arguments = dict(request.arguments)
+    base = deployment.workspace_root
+    ceiling = deployment_roots(base, deployment.ability_filesystem_roots)
+    call = OperationCall(arguments=arguments)
+    fields = file_member_paths(definition, member)
+    try:
+        directory = await config.working_directory(request.agent_id) if fields else None
+        if directory is not None:
+            base = str(directory.path) if directory.path is not None else None
+            call = await prepare_working_paths(
+                directory,
+                call,
+                fields=fields,
+                schema=member_definition.get("input_schema", {}),
+                ceiling=ceiling,
+                shell=member == "execute_command",
+            )
+        elif member == "execute_command" and arguments.get("working_dir") is None:
+            arguments["working_dir"] = await deployment.command_working_dir()
+    except WorkingDirectoryError as error:
+        return deny(str(error))
     scope = resolve_effective_permission(
         declared,
         requested,
         workspace_root=deployment.workspace_root,
     )
+    if directory is not None:
+        scope = with_working_roots(scope, target.roots, ceiling)
     facts = permission_facts(
         definition,
         member,
         declared,
         scope,
         grant=target.roots,
-        workspace_root=deployment.workspace_root,
-        filesystem_roots=deployment.ability_filesystem_roots,
+        workspace_root=base,
+        filesystem_roots=ceiling,
         auto_approved=member in deployment.auto_approve_abilities,
         require_approval_by_default=deployment.require_approval_by_default,
         safe_extra_commands=deployment.safe_extra_commands,
@@ -123,10 +149,7 @@ async def _explain(
         enforce=False,
         shell_allow_lookup=deployment.shell_allow_lookup,
     )
-    arguments = dict(request.arguments)
-    if member == "execute_command" and arguments.get("working_dir") is None:
-        arguments["working_dir"] = await deployment.command_working_dir()
-    verdict = (await reviewer.begin(OperationCall(arguments=arguments))).verdict
+    verdict = (await reviewer.begin(call)).verdict
     return PermissionExplainView(
         decision=verdict.decision,
         reason=verdict.reason,

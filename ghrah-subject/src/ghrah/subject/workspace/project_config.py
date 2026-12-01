@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Literal
 
+from ghrah.protocol.agent_control import AgentWorkspaceLocation
 from ghrah.protocol.payloads.project import WorkspaceMountSchema
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -28,9 +29,11 @@ class MountedWorkspace(WorkspaceMountSchema):
 class ProjectWorkspaceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     project_id: str
     mounts: list[MountedWorkspace] = Field(default_factory=list)
+    revision: int = Field(default=0, ge=0)
+    overrides: dict[str, AgentWorkspaceLocation] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_mounts(self) -> ProjectWorkspaceConfig:
@@ -83,7 +86,10 @@ class ProjectWorkspaceStore:
         with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
             temporary = Path(stream.name)
             try:
-                stream.write(config.model_dump_json(indent=2).encode() + b"\n")
+                stream.write(
+                    config.model_dump_json(indent=2, exclude={"revision", "overrides"}).encode()
+                    + b"\n"
+                )
                 stream.flush()
                 os.fsync(stream.fileno())
                 stream.close()
@@ -105,6 +111,48 @@ class ProjectWorkspaceStore:
                 temporary.unlink(missing_ok=True)
         return True
 
+    def update_override(
+        self,
+        paths: ProjectPaths,
+        config: ProjectWorkspaceConfig,
+        agent_id: str,
+        override: AgentWorkspaceLocation | None,
+        expected_revision: int,
+    ) -> ProjectWorkspaceConfig:
+        """在项目生命周期锁内发布完整的新版本。"""
+        current = self.read(paths, config.project_id) or config
+        if current.revision != expected_revision:
+            raise WorkspaceRevisionConflictError(current.revision)
+        if current.overrides.get(agent_id) == override:
+            return current
+        overrides = dict(current.overrides)
+        if override is None:
+            overrides.pop(agent_id, None)
+        else:
+            overrides[agent_id] = override
+        updated = current.model_copy(
+            update={"schema_version": 2, "revision": current.revision + 1, "overrides": overrides}
+        )
+        with NamedTemporaryFile(dir=paths.root, delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(updated.model_dump_json(indent=2).encode() + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.close()
+                os.replace(temporary, self._path(paths))
+            finally:
+                temporary.unlink(missing_ok=True)
+        return updated
+
     def rollback_initialize(self, paths: ProjectPaths, project_id: str) -> None:
         paths.validate_owner(project_id)
         self._path(paths).unlink(missing_ok=True)
+
+
+class WorkspaceRevisionConflictError(ValueError):
+    """请求基于过期的 Workspace 配置修订。"""
+
+    def __init__(self, revision: int) -> None:
+        super().__init__(f"Workspace configuration changed (revision {revision})")
+        self.revision = revision

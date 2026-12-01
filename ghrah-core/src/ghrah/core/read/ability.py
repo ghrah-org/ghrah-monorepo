@@ -134,6 +134,7 @@ class AbilityReadStore:
         agentconf_db_path: str | None = None,
         reclaim_stale: bool = False,
         immutable: bool = False,
+        default_grant_roots: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self._db_path = Path(db_path)
         self._scope_id = scope_id
@@ -144,6 +145,7 @@ class AbilityReadStore:
         self._agentconf_db_path = agentconf_db_path
         self._reclaim_stale = reclaim_stale
         self._immutable = immutable
+        self._default_grant_roots = default_grant_roots
         self._store: AbilityAccessStore | None = None
         self._lock = asyncio.Lock()
 
@@ -528,8 +530,12 @@ class AbilityReadStore:
         """授予能力；返回写后的视图与修订号。"""
         store = await self.store()
         operator = self._operator()
+        roots = self._default_grant_roots() if self._default_grant_roots else ()
         return await self._write(
-            store, operator, agent_id, lambda: store.write_grant(operator, agent_id, change)
+            store,
+            operator,
+            agent_id,
+            lambda: store.write_grant(operator, agent_id, change, default_roots=roots),
         )
 
     async def revoke(

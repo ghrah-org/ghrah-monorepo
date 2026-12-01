@@ -1471,6 +1471,15 @@ export default {
       versions: "版本",
       changes: "变更",
     },
+    workspace: {
+      title: "工作目录",
+      current: "当前运行目录",
+      nextStart: "下次启动目录",
+      mount: "工作区",
+      inherit: "继承项目默认工作区",
+      subpath: "子目录",
+      saved: "已保存，下次启动生效。",
+    },
     permission: {
       authority: "运行时审批路径：{mode}",
       revision: "策略修订 {revision}",

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +148,7 @@ async def apply_grants(
     instances: Collection[GrantInstance],
     policy_digest: str | None = None,
     max_attempts: int = DEFAULT_CAS_ATTEMPTS,
+    retain_existing_roots: bool = False,
 ) -> ReconciliationResult:
     """把目标事实幂等地写进关系库。
 
@@ -179,7 +180,15 @@ async def apply_grants(
         try:
             for alias in sorted(desired):
                 instance = catalog[alias]
-                if alias in records and _matches(records[alias], desired[alias], instance):
+                previous = records.get(alias)
+                if (
+                    retain_existing_roots
+                    and previous is not None
+                    and previous.instance_id == instance.instance_id
+                    and previous.roots
+                ):
+                    instance = replace(instance, allowed_roots=previous.roots)
+                if previous is not None and _matches(previous, desired[alias], instance):
                     continue
                 revision = await store.write_grant(
                     actor,

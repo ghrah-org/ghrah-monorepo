@@ -1527,6 +1527,15 @@ export default {
       versions: "Versions",
       changes: "Changes",
     },
+    workspace: {
+      title: "Working directory",
+      current: "Current run",
+      nextStart: "Next start",
+      mount: "Workspace",
+      inherit: "Inherit project default",
+      subpath: "Subdirectory",
+      saved: "Saved. Takes effect on next start.",
+    },
     permission: {
       authority: "Runtime approval path: {mode}",
       revision: "Policy revision {revision}",

@@ -661,3 +661,49 @@ async def test_windows_selector_loop_fails_at_startup(monkeypatch) -> None:
     monkeypatch.setattr(process.asyncio, "ProactorEventLoop", Proactor, raising=False)
     with pytest.raises(RuntimeError, match="ProactorEventLoop"):
         process.ensure_script_runtime()
+
+
+async def test_script_uses_managed_cwd_and_one_time_override(tmp_path: Path) -> None:
+    from ghrah.ability.execution.directory import WorkingDirectory
+
+    version = _install_python(tmp_path, SUCCESS)
+    workspace = tmp_path / "workspace"
+    directory = workspace / "agent"
+    override = directory / "output"
+    db = await _store(tmp_path, ("tools", version))
+    override.mkdir(parents=True)
+
+    async def verify(_paths):
+        return None
+
+    try:
+        await db.write_grant(
+            ADMIN,
+            "alice",
+            GrantAbilityRequest(
+                alias="tools",
+                instance_id="tools",
+                skill=SkillReadScope(key="guide"),
+                axes=[MemberAxes(member="skill/guide/scripts/export", available=True)],
+                allowed_roots=[str(workspace)],
+                expected_revision=0,
+            ),
+        )
+        result = await execute_run_script(
+            store=db,
+            actor=ALICE,
+            agent="alice",
+            source=_source(tmp_path),
+            script=ADDRESS,
+            arguments={"format": "text"},
+            tool_call_id="managed",
+            directory=WorkingDirectory(directory, verify),
+            working_dir="output",
+            ceiling=(str(workspace),),
+        )
+        assert result.outcome == ActionOutcome.SUCCESS, result.data
+        assert result.data["working_dir"] == str(override)
+        assert (override / "marker.txt").read_text(encoding="utf-8") == "ok"
+        assert not (workspace / "marker.txt").exists()
+    finally:
+        await db.close()

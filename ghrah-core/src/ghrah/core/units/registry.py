@@ -281,6 +281,14 @@ class RuntimeRegistry:
             return None
         return tuple(str(item) for item in tools)
 
+    def working_directory_for(self, agent_id: str, run: str) -> Any:
+        """读取稳定身份及运行代次绑定的宿主目录。"""
+        handle = self._handle
+        if handle is None:
+            return None
+        read = getattr(handle.unit, "working_directory_for", None)
+        return read(agent_id, run) if callable(read) else None
+
     def run_id_for(self, agent_id: str) -> str | None:
         """同步解析某 Agent 当前的生命周期 run（离线返回 ``None``）。
 

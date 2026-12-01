@@ -835,6 +835,7 @@ class AgentConfigStateView(BaseModel):
 
     availability: Literal["online", "offline", "unknown"] = "unknown"
     incarnation_id: str | None = None
+    working_directory: str | None = None
     busy: bool | None = None
     active_session_id: str | None = None
     session_count: int | None = Field(default=None, ge=0)

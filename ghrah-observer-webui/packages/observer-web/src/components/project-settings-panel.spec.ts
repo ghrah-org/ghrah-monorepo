@@ -113,17 +113,8 @@ describe("ProjectSettingsPanel", () => {
     ]);
   });
 
-  it("saves a configured shell initial directory", async () => {
-    const wrapper = mountPanel();
-    await wrapper.get("#project-settings-shell-cwd").setValue("/work/repo");
-    await wrapper.get(".project-settings-form").trigger("submit");
-    expect(updateProject).toHaveBeenCalledWith("p1", {
-      name: "Alpha",
-      description: "Original",
-      manifestRef: "demo/project",
-      shellCwd: "/work/repo",
-      expectedVersion: 4,
-    });
+  it("leaves working directory configuration to the Agent", () => {
+    expect(mountPanel().find("#project-settings-shell-cwd").exists()).toBe(false);
   });
 
   it("updates editable fields with the current optimistic version", async () => {
@@ -135,7 +126,6 @@ describe("ProjectSettingsPanel", () => {
       name: "Alpha 2",
       description: "Updated",
       manifestRef: "demo/project",
-      shellCwd: "",
       expectedVersion: 4,
     });
   });

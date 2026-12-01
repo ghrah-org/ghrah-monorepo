@@ -50,6 +50,7 @@ def build_startup_materializer(
     surface_loaded_limit: int = 8,
     binding_state: Any = None,
     permission_authority: str = "legacy",
+    working_directory_provider: Any = None,
 ) -> StartupGrantMaterializer:
     """构造本次部署唯一的启动核定器（授权装配边界）。
 
@@ -91,4 +92,5 @@ def build_startup_materializer(
         surface_loaded_limit=surface_loaded_limit,
         binding_state=binding_state,
         permission_authority=permission_authority,
+        working_directory_provider=working_directory_provider,
     )

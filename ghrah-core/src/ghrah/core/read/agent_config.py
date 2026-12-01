@@ -33,6 +33,7 @@ from ghrah.protocol.views.core import (
 )
 
 from ghrah.ability.access.errors import AccessError
+from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
 from ghrah.core.agents import AgentInstanceRecord, AgentInstanceStore, config_from_snapshot
 from ghrah.core.read.ability import AbilityReadStore, AbilityUnavailableError
 from ghrah.core.units.registry import RuntimeRegistry
@@ -176,6 +177,19 @@ class AgentConfigReadStore:
         """返回只读组装使用的可信部署配置。"""
         return self._config()
 
+    async def working_directory(self, agent_id: str) -> WorkingDirectory | None:
+        """在线使用本次绑定，离线只解析下次启动配置。"""
+        provider = self.deployment().working_directory_provider
+        if provider is None:
+            return None
+        run = self._runtime.run_id_for(agent_id)
+        if run is None:
+            return await provider(agent_id)
+        directory = self._runtime.working_directory_for(agent_id, run)
+        if directory is None:
+            raise WorkingDirectoryError("Agent working directory is not bound to the current run")
+        return directory
+
     @asynccontextmanager
     async def instances(self, *, read_only: bool) -> AsyncIterator[AgentInstanceStore | None]:
         """打开已存在的实例库。"""
@@ -263,7 +277,17 @@ class AgentConfigReadStore:
         tools = runtime.get("loaded_abilities")
         if online and isinstance(tools, (list, tuple)):
             view.ability.loaded_tools = [str(tool) for tool in tools]
+        directory_path = None
+        if online and deployment.working_directory_provider is not None:
+            try:
+                directory = await self.working_directory(agent_id)
+                if directory is not None and directory.path is not None:
+                    await directory.verify(())
+                    directory_path = str(directory.path)
+            except WorkingDirectoryError:
+                pass
         view.state = AgentConfigStateView(
+            working_directory=directory_path,
             availability="online" if online else "offline",
             incarnation_id=runtime.get("incarnation_id"),
             busy=runtime.get("busy"),

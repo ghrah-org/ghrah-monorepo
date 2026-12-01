@@ -145,3 +145,42 @@ it("requires a second confirmation to save full access", async () => {
   });
   view.unmount();
 });
+
+it("saves a directory override using the Workspace revision", async () => {
+  const workspace = {
+    revision: 11,
+    override: null,
+    mounts: [{ workspace_id: "repo", label: "Repository" }],
+    current: "/work/repo",
+    next_start: "/work/repo",
+  };
+  api.config.mockResolvedValue({ ...configuration(5), workspace });
+  api.updateConfig.mockResolvedValue({
+    kind: "workspace",
+    revision: 12,
+    effective: "next_start",
+    workspace: {
+      ...workspace,
+      revision: 12,
+      override: { workspace_id: "repo", subpath: "src" },
+      next_start: "/work/repo/src",
+    },
+  });
+  const view = mount(PermissionPolicyPanel, {
+    props: { agentId: "a1", projectId: "p1", writable: true },
+  });
+  await flushPromises();
+  const section = view.get("section section");
+  await section.get("select").setValue("repo");
+  await section.get("input").setValue("src");
+  await button(view, "Save").trigger("click");
+  await flushPromises();
+  expect(api.updateConfig).toHaveBeenCalledWith("a1", {
+    kind: "workspace",
+    expected_revision: 11,
+    override: { workspace_id: "repo", subpath: "src" },
+  });
+  expect(section.text()).toContain("Current run /work/repo");
+  expect(section.text()).toContain("Next start /work/repo/src");
+  view.unmount();
+});

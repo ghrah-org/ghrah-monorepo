@@ -5,17 +5,17 @@
 import {
   AbilityTreeIdSchema,
   AgentAdminViewSchema,
-  AgentConfigPatchSchema,
+  AgentConfigResourcePatchSchema,
   AgentConfigResourceViewSchema,
-  AgentConfigUpdateViewSchema,
+  AgentConfigResourceUpdateViewSchema,
   AgentDeletedViewSchema,
   PermissionExplainRequestSchema,
   PermissionExplainViewSchema,
   PermissionPresetsViewSchema,
   type AgentAdminView,
-  type AgentConfigPatch,
+  type AgentConfigResourcePatch,
   type AgentConfigResourceView,
-  type AgentConfigUpdateView,
+  type AgentConfigResourceUpdateView,
   type AgentDeletedView,
   type PermissionPresetsView,
   type PermissionExplainRequest,
@@ -41,7 +41,10 @@ export interface AgentControlClientOptions {
 export interface AgentControlClient {
   get(agentId: string): Promise<AgentAdminView>;
   config(agentId: string): Promise<AgentConfigResourceView>;
-  updateConfig(agentId: string, change: AgentConfigPatch): Promise<AgentConfigUpdateView>;
+  updateConfig(
+    agentId: string,
+    change: AgentConfigResourcePatch,
+  ): Promise<AgentConfigResourceUpdateView>;
   permissionPresets(): Promise<PermissionPresetsView>;
   explainPermission(
     agentId: string,
@@ -87,8 +90,8 @@ export function createAgentControlClient(
       return view;
     },
     async updateConfig(agentId, change) {
-      const parsed = AgentConfigPatchSchema.parse(change);
-      const view = AgentConfigUpdateViewSchema.parse(
+      const parsed = AgentConfigResourcePatchSchema.parse(change);
+      const view = AgentConfigResourceUpdateViewSchema.parse(
         await http.patch<unknown>(agentPath(agentId, "/config"), parsed),
       );
       if (view.agent_id !== agentId || view.kind !== parsed.kind) {

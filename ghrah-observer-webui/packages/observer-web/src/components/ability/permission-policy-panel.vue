@@ -9,6 +9,7 @@ import {
   PermissionPolicySchema,
   type AgentConfigPatch,
   type AgentConfigView,
+  type AgentWorkspaceConfigView,
   type PermissionExplainView,
   type PermissionPolicy,
   type PermissionPresetsView,
@@ -21,6 +22,12 @@ import UiButton from "@/components/ui/button.vue";
 const props = defineProps<{ projectId: string; agentId: string; writable: boolean }>();
 const { t } = useI18n();
 const config = ref<AgentConfigView | null>(null);
+const workspace = ref<AgentWorkspaceConfigView | null>(null);
+const mount = ref("");
+const subpath = ref(".");
+const workspaceBusy = ref(false);
+const workspaceMessage = ref("");
+const workspaceError = ref("");
 const presets = ref<PermissionPresetsView["presets"]>([]);
 const draft = ref<PermissionPolicy>({ mode: "normal", default: "declaration", rules: [] });
 const busy = ref(false);
@@ -45,9 +52,46 @@ function readError(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function showWorkspace(value: AgentWorkspaceConfigView | null) {
+  workspace.value = value;
+  mount.value = value?.override?.workspace_id ?? "";
+  subpath.value = value?.override?.subpath ?? ".";
+}
+
+async function saveWorkspace() {
+  if (!workspace.value || workspaceBusy.value || !props.writable) return;
+  workspaceBusy.value = true;
+  workspaceMessage.value = "";
+  workspaceError.value = "";
+  try {
+    const api = agentControlClient(props.projectId);
+    const result = await api.updateConfig(props.agentId, {
+      kind: "workspace",
+      expected_revision: workspace.value.revision,
+      override: mount.value
+        ? { workspace_id: mount.value, subpath: subpath.value.trim() || "." }
+        : null,
+    });
+    if (result.kind === "workspace") showWorkspace(result.workspace);
+    workspaceMessage.value = t("assembly.workspace.saved");
+  } catch (error) {
+    workspaceError.value = readError(error);
+    if (error instanceof HttpError && error.status === 409) {
+      try {
+        await load(true);
+      } catch (reloadError) {
+        workspaceError.value = readError(reloadError);
+      }
+    }
+  } finally {
+    workspaceBusy.value = false;
+  }
+}
+
 async function load(keepDraft = false) {
   const result = await agentControlClient(props.projectId).config(props.agentId);
   config.value = result.config;
+  showWorkspace(result.workspace ?? null);
   if (!keepDraft) {
     draft.value = PermissionPolicySchema.parse(result.config.permission.saved_policy?.policy ?? {});
   }
@@ -132,7 +176,7 @@ async function persist(reset = false, confirmed = false) {
   message.value = "";
   try {
     const result = await agentControlClient(props.projectId).updateConfig(props.agentId, change);
-    if (config.value && result.permission) {
+    if (config.value && result.kind !== "workspace" && result.permission) {
       config.value.permission.saved_policy = result.permission;
     }
     message.value = t(
@@ -186,6 +230,33 @@ async function explain() {
     >
       {{ t("assembly.permission.reload") }}
     </UiButton>
+    <section v-if="workspace" class="space-y-2">
+      <h3>{{ t("assembly.workspace.title") }}</h3>
+      <p>{{ t("assembly.workspace.current") }} {{ workspace.current ?? "—" }}</p>
+      <p>{{ t("assembly.workspace.nextStart") }} {{ workspace.next_start ?? "—" }}</p>
+      <fieldset v-if="writable" :disabled="workspaceBusy" class="space-y-2">
+        <label>
+          {{ t("assembly.workspace.mount") }}
+          <select v-model="mount">
+            <option value="">{{ t("assembly.workspace.inherit") }}</option>
+            <option
+              v-for="item in workspace.mounts"
+              :key="item.workspace_id"
+              :value="item.workspace_id"
+            >
+              {{ item.label }}
+            </option>
+          </select>
+        </label>
+        <label v-if="mount">
+          {{ t("assembly.workspace.subpath") }}
+          <input v-model="subpath" type="text" placeholder="." />
+        </label>
+        <UiButton variant="secondary" @click="saveWorkspace">{{ t("common.save") }}</UiButton>
+      </fieldset>
+      <p v-if="workspaceError" role="alert">{{ workspaceError }}</p>
+      <p v-if="workspaceMessage" role="status">{{ workspaceMessage }}</p>
+    </section>
     <template v-if="config">
       <div class="space-y-2">
         <p>

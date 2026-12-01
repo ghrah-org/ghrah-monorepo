@@ -255,6 +255,9 @@ class CoreUnitConfig:
     # 领域命令名与包身份由装配方（Subject）写入，Core 不解读。
     host_command_grants: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
+    # 受信宿主按 Agent 身份为每次新运行提供工作目录。
+    working_directory_provider: Callable[[str], Awaitable[Any]] | None = None
+
     async def command_working_dir(self) -> str | None:
         """返回部署为命令提供的默认目录，供执行和试算共用。"""
         return await resolve_shell_cwd(self.shell_cwd_provider)
@@ -758,6 +761,7 @@ class CoreUnit:
                 scope_id=self._config.project_id,
                 policy=self._config.ability_grant_policy,
                 workspace_root=self._config.workspace_root,
+                working_directory_provider=self._config.working_directory_provider,
                 auto_approve_abilities=self._config.auto_approve_abilities,
                 filesystem_roots=self._config.ability_filesystem_roots,
                 require_approval_by_default=self._config.require_approval_by_default,
@@ -961,14 +965,19 @@ class CoreUnit:
         Returns:
             环境快照 dict（deployment/workspace_root/allowed_roots/hitl 参数等）。
         """
-        roots: list[str] = []
-        if self._config.workspace_root:
-            roots.append(self._config.workspace_root)
+        directory = getattr(abilities, "directory", None)
+        base = self._config.workspace_root
+        if directory is not None:
+            base = str(directory.path) if directory.path is not None else None
+        roots: list[str] = [base] if directory is None and base else []
+        root_facts = (
+            ("allowed_paths",) if directory is not None else ("allowed_paths", "workspace_root")
+        )
         for ability in abilities or []:
             checker = getattr(ability, "_checker", None)
             if checker is None:
                 continue
-            for prop in ("allowed_paths", "workspace_root"):
+            for prop in root_facts:
                 try:
                     value = getattr(checker, prop, None)
                 except Exception:
@@ -984,8 +993,8 @@ class CoreUnit:
         return {
             "deployment": deployment,
             "project_id": self._config.project_id,
-            "workspace_root": self._config.workspace_root,
-            "default_working_dir": self._config.workspace_root,
+            "workspace_root": base,
+            "default_working_dir": base,
             "allowed_roots": roots,
             "hitl_timeout": self._config.hitl_timeout,
             "hitl_consecutive_timeout_limit": 0,
@@ -1680,6 +1689,12 @@ class CoreUnit:
         supervisor = self._require_supervisor()
         result = await supervisor.health_check()
         return self._ok(result)
+
+    def working_directory_for(self, agent_id: str, run: str) -> Any:
+        """返回当前运行的受信目录，供只读试算使用。"""
+        if self._startup_materializer is None:
+            return None
+        return self._startup_materializer.working_directory_for(agent_id, run)
 
     def get_entity_runtime(self, project_id: str, agent_id: str) -> dict[str, Any]:
         """按实体身份读取当前执行实例，不返回可写 Actor 引用。"""

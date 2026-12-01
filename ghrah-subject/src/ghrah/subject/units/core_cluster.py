@@ -18,13 +18,16 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
 from ghrah.protocol.types import CommandType, ProjectStatus
 
 from ghrah.subject.config import SubjectConfig
 from ghrah.subject.core_cluster.registry import default_core_unit_factory
 from ghrah.subject.errors import StableError
+from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.room.content_blocks import (
     CONTENT_TEXT_REQUIRED,
     resolve_content_attachments,
@@ -229,23 +232,22 @@ class CoreClusterRegistryUnit(SubjectUnit):
                         continue
                     raise RuntimeError(error or str(result))
 
-            async def shell_cwd_lookup(project_id: str) -> str | None:
-                # Project unit 在本 unit 之后才 provide store；读取发生在命令执行时。
-                try:
-                    project_store = ctx.get(PROJECT_STORE.name)
-                except Exception:
-                    return None
-                if project_store is None:
-                    return None
-                try:
-                    record = await project_store.get(project_id)
-                except Exception:
-                    logger.warning("shell cwd lookup failed for project %s", project_id)
-                    return None
-                if record is None:
-                    return None
-                path = str(getattr(record, "shell_cwd", "") or "").strip()
-                return path or None
+            workspace = ctx.get(WORKSPACE_SERVICE.name)
+
+            async def working_directory_lookup(project_id: str, agent_id: str) -> WorkingDirectory:
+                store = ctx.get(PROJECT_STORE.name)
+                project = await store.get(project_id)
+                if project is None:
+                    raise WorkingDirectoryError("Agent working directory is unavailable")
+
+                async def protected_roots() -> tuple[Path, ...]:
+                    return tuple(
+                        ProjectPaths.from_locator(entry.project_root_locator).root
+                        for entry in await store.list(archived=None)
+                        if entry.project_root_locator
+                    )
+
+                return workspace.agent_working_directory(project, agent_id, protected_roots)
 
             async def shell_allow_lookup(project_id: str) -> list[dict[str, str]]:
                 """每次现读当前项目记忆，不经 HTTP，也不复制到启动配置。"""
@@ -261,19 +263,17 @@ class CoreClusterRegistryUnit(SubjectUnit):
                     return []
                 return [entry.model_dump(mode="json") for entry in record.shell_allow]
 
-            workspace = ctx.get(WORKSPACE_SERVICE.name)
             self._unit_factory = default_core_unit_factory(
                 self._config,
                 llm_factory=self._llm_factory,
                 room_projector=project_room,
-                shell_cwd_lookup=shell_cwd_lookup,
+                working_directory_lookup=working_directory_lookup,
                 shell_allow_lookup=shell_allow_lookup,
                 workspace_root=workspace.root_path,
             )
         from ghrah.core.wiring import build_core_catalog, build_core_port
         from ghrah.protocol.ports.keys import CORE_CATALOG, CORE_PORT
 
-        from ghrah.subject.project.paths import ProjectPaths
         from ghrah.subject.runtime.core_ports import CorePorts
 
         def _locator_for(project_id: str) -> str | None:

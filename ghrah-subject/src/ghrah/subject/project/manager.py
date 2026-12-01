@@ -531,6 +531,8 @@ class ProjectManager:
         p = ProjectCreatePayload.model_validate(_strip_envelope(payload))
         if not p.name.strip():
             return _err("name required")
+        if p.shell_cwd.strip():
+            return _err_code("project_shell_cwd_retired", "请在 Agent 配置中选择工作目录")
         workspace_mgr = self._workspace_mgr
         workspace_requests = workspace_mgr.prepare_project_mounts(p.writable_workspaces)
 
@@ -546,12 +548,6 @@ class ProjectManager:
         await self._check_create_paths(
             root_locator, [mount.locator for mount in workspace_requests]
         )
-        shell_cwd = (
-            ""
-            if provision_workspace
-            else workspace_mgr.initial_legacy_shell_cwd(p.shell_cwd, workspace_requests)
-        )
-
         receipt = None
         workspace_config_created = False
         registered_ids: list[str] = []
@@ -585,7 +581,6 @@ class ProjectManager:
             record = record.model_copy(
                 update={
                     "recovery": RecoverySpec(on_restart=RecoveryAction(p.recovery)),
-                    "shell_cwd": shell_cwd,
                 }
             )
             await self._store.upsert(record)
@@ -679,6 +674,8 @@ class ProjectManager:
 
     async def _handle_update(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectUpdatePayload.model_validate(_strip_envelope(payload))
+        if p.shell_cwd is not None:
+            return _err_code("project_shell_cwd_retired", "请在 Agent 配置中选择工作目录")
         existing, error = await self._get_active_project(p.project_id)
         if error is not None:
             return error
@@ -693,10 +690,6 @@ class ProjectManager:
                 updates["description"] = p.description
             if p.manifest_ref is not None:
                 updates["manifest_ref"] = p.manifest_ref
-            if p.shell_cwd is not None:
-                updates["shell_cwd"] = self._workspace_mgr.normalize_legacy_shell_cwd(
-                    p.shell_cwd, self._workspace_mgr.project_workspace_locators([r])
-                )
             return r.model_copy(update=updates)
 
         updated = await self._store.update(p.project_id, expected, mutator)
@@ -1175,6 +1168,12 @@ class ProjectManager:
                 "remove_agent: Room cleanup failed for %s", pending.agent_id, exc_info=True
             )
             return _err_code("agent_room_cleanup_failed", detail)
+        try:
+            self._workspace_mgr.remove_agent_workspace(current, pending.agent_id)
+        except (OSError, ValueError) as error:
+            detail = str(error) or type(error).__name__
+            await self._save_deletion_state(current.project_id, pending, error=detail)
+            return _err_code("agent_workspace_cleanup_failed", detail)
         if pending.origin_template_id and not pending.template_decremented:
             # 先记意图再递减：崩溃后重试只会少计，不会重复递减。
             current, pending = await self._mark_template_decremented(current, pending)

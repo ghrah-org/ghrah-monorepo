@@ -89,6 +89,8 @@ from ghrah.protocol.ability_tree import (
 from ghrah.protocol.agent_control import (
     AgentAbilitySummary,
     AgentAdminView,
+    AgentConfigResourcePatch,
+    AgentConfigResourceUpdateView,
     AgentConfigResourceView,
     AgentCreateRequest,
     AgentDeletedView,
@@ -480,6 +482,8 @@ PERMISSION_MODELS = (
     PermissionPresetsView,
     AgentConfigView,
     AgentConfigResourceView,
+    AgentConfigResourcePatch,
+    AgentConfigResourceUpdateView,
     AgentConfigPatch,
     AgentConfigUpdateView,
 )

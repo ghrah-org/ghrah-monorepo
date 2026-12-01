@@ -268,6 +268,7 @@ class ScriptGrant:
     relative_path: str
     digest: str
     size: int
+    roots: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1158,7 +1159,12 @@ class AbilityAccessStore:
         return await self._view(agent)
 
     async def write_grant(
-        self, actor: AccessIdentity, agent: str, change: GrantAbilityRequest
+        self,
+        actor: AccessIdentity,
+        agent: str,
+        change: GrantAbilityRequest,
+        *,
+        default_roots: tuple[str, ...] = (),
     ) -> int:
         """写入一次获授变更并返回关系修订；相同事实不产生新历史。
 
@@ -1170,6 +1176,7 @@ class AbilityAccessStore:
             actor: 操作员身份；写入来源取 ``actor.source``。
             agent: Agent 标识。
             change: 获授变更请求。
+            default_roots: 受信部署为管理员路径授权提供的默认根。
 
         Returns:
             写入后的关系修订；无实际变化时返回当前修订。
@@ -1195,6 +1202,21 @@ class AbilityAccessStore:
                 raise AccessError("invalid_change")
             roots = sorted({str(Path(root).resolve()) for root in change.allowed_roots})
             members = sorted(facts.members)
+            path_members = any(file_member_paths(definition, member) for member in members)
+            previous = await self._row("ability_grants", "agent=? AND alias=?", agent, change.alias)
+            if not roots and path_members and instance["root"] and default_roots:
+                if previous is not None and previous["instance"] == change.instance_id:
+                    roots = json.loads(previous["roots"])
+                if not roots:
+                    anchor = Path(instance["root"])
+                    roots = sorted(
+                        {
+                            str(path if path.is_relative_to(anchor) else anchor)
+                            for value in default_roots
+                            if (path := Path(value).resolve()).is_relative_to(anchor)
+                            or anchor.is_relative_to(path)
+                        }
+                    )
             content = sorted(facts.content)
             axes = facts.normalized_axes()
             manifest = json.loads(version["manifest"])
@@ -1203,14 +1225,10 @@ class AbilityAccessStore:
                 not set(members) <= operations
                 or not set(content) <= set(manifest)
                 or not (members or content)
-                or (
-                    any(file_member_paths(definition, member) for member in members)
-                    and (not roots or not instance["root"])
-                )
+                or (path_members and (not roots or not instance["root"]))
                 or not all(Path(root).is_relative_to(instance["root"]) for root in roots)
             ):
                 raise AccessError("invalid_change")
-            previous = await self._row("ability_grants", "agent=? AND alias=?", agent, change.alias)
             if previous and (
                 previous["instance"] == change.instance_id
                 and json.loads(previous["members"]) == members
@@ -1769,6 +1787,7 @@ class AbilityAccessStore:
                 relative_path=relative,
                 digest=digest,
                 size=size,
+                roots=tuple(json.loads(grant["roots"])),
             )
 
     async def _resolve(

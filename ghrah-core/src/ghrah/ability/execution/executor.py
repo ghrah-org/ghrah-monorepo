@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ghrah.protocol.permission_control import PermissionEffect
 
+from ghrah.ability.execution.directory import WorkingDirectoryError
 from ghrah.ability.execution.execution_services import CONTEXT_MANAGER, ExecutionServices
 from ghrah.ability.execution.hook_runner import HookRunner
 from ghrah.ability.execution.hook_store import HookStore
@@ -332,7 +333,10 @@ class LocalAbilityExecutor(AbilityExecutor):
 
         prepare_arguments = getattr(ability, "prepare_arguments", None)
         if callable(prepare_arguments):
-            call = await prepare_arguments(call)
+            try:
+                call = await prepare_arguments(call)
+            except WorkingDirectoryError as error:
+                return ActionResult(ActionOutcome.FAILURE, {"error": str(error)})
 
         # 内核权限审查阶段：在参数准备之后、PRE_EXECUTE 之前。
         # 该阶段不扩展 HookPoint，旧权限 Hook 在 v2 下不挂载。

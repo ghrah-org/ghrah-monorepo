@@ -51,6 +51,7 @@ _VERSION_GOT = re.compile(r"got (\d+)")
 #: ``project_has_rooms`` / 版本冲突 / 归档等需要 detail 的分支在
 #: :func:`_command_error` 里单独处理。
 _COMMAND_STATUS: dict[str, tuple[str, int]] = {
+    "project_shell_cwd_retired": ("project_shell_cwd_retired", 400),
     "project_shutdown_failed": ("project_shutdown_failed", 503),
     "project_resource_close_failed": ("project_resource_close_failed", 503),
     "project_root_purge_failed": ("project_root_purge_failed", 503),

@@ -25,9 +25,15 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
+from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
+from ghrah.protocol.agent_control import (
+    AgentWorkspaceConfigView,
+    AgentWorkspaceLocation,
+    AgentWorkspaceMountOption,
+)
 from ghrah.protocol.payloads.project import WritableWorkspaceSpec
 
 from ghrah.subject.workspace import (
@@ -42,11 +48,15 @@ from ghrah.subject.workspace import (
     path_to_locator,
 )
 from ghrah.subject.workspace.models import WorkspaceStatus
-from ghrah.subject.workspace.project_config import MountedWorkspace, ProjectWorkspaceStore
+from ghrah.subject.workspace.project_config import (
+    MountedWorkspace,
+    ProjectWorkspaceConfig,
+    ProjectWorkspaceStore,
+)
 from ghrah.subject.workspace.providers.base import WorkspaceProvider
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Awaitable, Callable, Iterable
 
     from ghrah.subject.project.models import ProjectRecord
     from ghrah.subject.sandbox.executor import SandboxExecutor
@@ -98,14 +108,10 @@ class WorkspaceManager:
         db_path: str | None = None,
         subject_id: str = "default",
         bootstrap_locator: str = "",
-        filesystem_roots: tuple[str, ...] = (),
     ) -> None:
         self.project_workspaces = ProjectWorkspaceStore()
         self.bootstrap_locator = bootstrap_locator
         self._root_path = os.path.abspath(root_path)
-        self._legacy_shell_roots = tuple(
-            Path(root).expanduser().resolve() for root in (*filesystem_roots, root_path) if root
-        )
         self.sandbox = sandbox
         self._owns_sandbox = owns_sandbox
         self._subject_id = subject_id
@@ -362,38 +368,6 @@ class WorkspaceManager:
             )
         return mounts
 
-    def normalize_legacy_shell_cwd(self, value: str, workspace_locators: list[str]) -> str:
-        """校验旧项目接口提供的命令初始目录。"""
-        value = value.strip()
-        if not value:
-            return ""
-        path = Path(value).expanduser()
-        if not path.is_absolute():
-            raise ValueError("shell_cwd must be an absolute directory")
-        if not path.is_dir():
-            raise ValueError(f"shell_cwd is not an existing directory: {path}")
-        roots = list(self._legacy_shell_roots)
-        for locator in workspace_locators:
-            try:
-                local = locator_to_path(locator)
-            except ValueError:
-                continue
-            candidate = Path(local)
-            if candidate.is_absolute():
-                roots.append(candidate.resolve())
-        resolved = path.resolve()
-        if not any(resolved.is_relative_to(root) for root in roots):
-            raise ValueError("shell_cwd is outside the allowed filesystem roots")
-        return str(resolved)
-
-    def initial_legacy_shell_cwd(self, explicit: str, mounts: list[WritableWorkspaceSpec]) -> str:
-        """保持旧项目创建接口的目录优先级。"""
-        value = explicit
-        if not value.strip():
-            default = next((mount.locator for mount in mounts if mount.default_for_agents), None)
-            value = locator_to_path(default) if default else ""
-        return self.normalize_legacy_shell_cwd(value, [mount.locator for mount in mounts])
-
     def _project_mounts(self, project: ProjectRecord) -> list[MountedWorkspace]:
         config = self.project_workspaces.read_project(project)
         if config is not None:
@@ -450,6 +424,134 @@ class WorkspaceManager:
         )
         paths = ProjectPaths.from_locator(project.project_root_locator)
         return self.project_workspaces.initialize(paths, project.project_id, mounts)
+
+    def _directory_config(self, project: ProjectRecord) -> ProjectWorkspaceConfig:
+        return self.project_workspaces.read_project(project) or ProjectWorkspaceConfig(
+            project_id=project.project_id, mounts=self._project_mounts(project)
+        )
+
+    def _agent_location(
+        self, config: ProjectWorkspaceConfig, agent_id: str
+    ) -> AgentWorkspaceLocation | None:
+        override = config.overrides.get(agent_id)
+        if override is not None:
+            return override
+        default = next((m for m in config.mounts if m.default_for_agents), None)
+        return AgentWorkspaceLocation(workspace_id=default.workspace_id) if default else None
+
+    def _resolve_location(
+        self,
+        project: ProjectRecord,
+        config: ProjectWorkspaceConfig,
+        location: AgentWorkspaceLocation,
+    ) -> Path:
+        mount = next((m for m in config.mounts if m.workspace_id == location.workspace_id), None)
+        registered = self.get_record(location.workspace_id)
+        if mount is None or registered is None or registered.deleted_at is not None:
+            raise WorkingDirectoryError("Workspace mount is no longer registered")
+        relative = Path(location.subpath or ".")
+        if relative.is_absolute() or PureWindowsPath(str(relative)).drive or ".." in relative.parts:
+            raise WorkingDirectoryError("Workspace subpath must stay inside the mount")
+        try:
+            root = Path(locator_to_path(mount.locator)).resolve(strict=True)
+            target = (root / relative).resolve(strict=True)
+            own_data = Path(locator_to_path(project.project_root_locator)).resolve()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise WorkingDirectoryError("Agent working directory is unavailable") from error
+        if (
+            not target.is_dir()
+            or not target.is_relative_to(root)
+            or target.is_relative_to(own_data)
+        ):
+            raise WorkingDirectoryError("Workspace subpath is outside the working mount")
+        return target
+
+    def agent_working_directory(
+        self,
+        project: ProjectRecord,
+        agent_id: str,
+        protected_roots: Callable[[], Awaitable[tuple[Path, ...]]],
+    ) -> WorkingDirectory:
+        """解析一代运行目录。覆盖更新不改已绑定路径，撤销挂载立即失效。"""
+        config = self._directory_config(project)
+        location = self._agent_location(config, agent_id)
+        resolved = None
+        if location is not None:
+            try:
+                resolved = self._resolve_location(project, config, location)
+            except WorkingDirectoryError:
+                pass
+
+        async def verify(paths: tuple[Path, ...]) -> None:
+            if location is None or resolved is None:
+                raise WorkingDirectoryError("Agent working directory is unavailable")
+            try:
+                roots = await protected_roots()
+                current = self._directory_config(project)
+                target = self._resolve_location(project, current, location)
+            except (OSError, ValueError) as error:
+                raise WorkingDirectoryError(str(error)) from error
+            if target != resolved:
+                raise WorkingDirectoryError("Agent working directory changed; restart the Agent")
+            if any(path.is_relative_to(root) for path in (*paths, resolved) for root in roots):
+                raise WorkingDirectoryError("Path is inside protected runtime storage")
+
+        return WorkingDirectory(resolved, verify)
+
+    def workspace_config_view(
+        self, project: ProjectRecord, agent_id: str, *, current: str | None = None
+    ) -> AgentWorkspaceConfigView:
+        """读取覆盖意图和下次启动结果。"""
+        config = self._directory_config(project)
+        location = self._agent_location(config, agent_id)
+        next_start = None
+        if location is not None:
+            try:
+                next_start = str(self._resolve_location(project, config, location))
+            except WorkingDirectoryError:
+                pass
+        mounts = [
+            AgentWorkspaceMountOption(
+                workspace_id=entry.workspace_id, label=entry.role or record.name
+            )
+            for entry in config.mounts
+            if (record := self.get_record(entry.workspace_id)) is not None
+            and record.deleted_at is None
+        ]
+        return AgentWorkspaceConfigView(
+            revision=config.revision,
+            mounts=mounts,
+            override=config.overrides.get(agent_id),
+            next_start=next_start,
+            current=current,
+        )
+
+    def update_agent_workspace(
+        self,
+        project: ProjectRecord,
+        agent_id: str,
+        override: AgentWorkspaceLocation | None,
+        expected_revision: int,
+    ) -> None:
+        """在 Project 生命周期锁内修改已核对归属的 Agent 覆盖。"""
+        from ghrah.subject.project.paths import ProjectPaths
+
+        config = self._directory_config(project)
+        if override is not None:
+            self._resolve_location(project, config, override)
+        self.project_workspaces.update_override(
+            ProjectPaths.from_locator(project.project_root_locator),
+            config,
+            agent_id,
+            override,
+            expected_revision,
+        )
+
+    def remove_agent_workspace(self, project: ProjectRecord, agent_id: str) -> None:
+        """清除硬删除 Agent 的覆盖，重复调用保持幂等。"""
+        current = self._directory_config(project)
+        if agent_id in current.overrides:
+            self.update_agent_workspace(project, agent_id, None, current.revision)
 
     async def provision_bootstrap_workspace(self, locator: str) -> AgentWorkspace:
         """创建发行版配置的首启工作区，然后经正常挂载登记。"""

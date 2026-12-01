@@ -1160,3 +1160,78 @@ async def test_shell_memory_reaches_hook_and_execution_recheck(store, tmp_path):
     denied = await executor.execute_ability(tool, call, services)
     assert denied.outcome.value == "failure"
     assert len(executed) == 1
+
+
+async def test_managed_directory_controls_file_and_shell_paths_on_each_run(store, tmp_path):
+    from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
+
+    assembly, resolved = _resolved(AGENT_YAML + "  - ref: ghrah.shell.execute_command\n")
+    agent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    mount = tmp_path / "repo"
+    nested = mount / "nested"
+    nested.mkdir(parents=True)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    (mount / "a.txt").write_text("inherited", encoding="utf-8")
+    (nested / "a.txt").write_text("overridden", encoding="utf-8")
+    (extra / "a.txt").write_text("independent", encoding="utf-8")
+    saved = mount
+    valid = True
+
+    async def verify(_paths):
+        if not valid:
+            raise WorkingDirectoryError("Workspace mount is no longer registered")
+
+    async def directory(_agent):
+        return WorkingDirectory(saved, verify)
+
+    materializer = _materializer(
+        store,
+        assembly,
+        tmp_path,
+        filesystem_roots=(str(mount), str(extra)),
+        working_directory_provider=directory,
+    )
+    result = await materializer.materialize(agent=agent, resolved=resolved)
+    services = make_services()
+    read_file = next(tool for tool in result.abilities if tool.name == "read_file")
+    command = next(tool for tool in result.abilities if tool.name == "execute_command")
+    call = make_call(arguments={"file_path": "a.txt"})
+    saved = nested
+    first = await read_file.execute(call, services)
+    assert first.outcome.value == "success" and "inherited" in first.data["content"]
+    independent = await read_file.execute(
+        make_call(arguments={"file_path": str(extra / "a.txt")}), services
+    )
+    assert independent.outcome.value == "success"
+    executed = await command.execute(make_call(arguments={"command": "pwd -P"}), services)
+    assert executed.outcome.value == "success"
+    assert executed.data["stdout"].strip() == str(mount)
+    overridden = await command.execute(
+        make_call(arguments={"command": "pwd -P", "working_dir": "nested"}), services
+    )
+    assert overridden.data["working_dir"] == str(nested)
+
+    binding = next(item for item in result.tools if item.member == "read_file")
+    grant = next(item for item in await store.grants(DEPLOY, agent) if item.alias == binding.alias)
+    await store.write_grant(
+        DEPLOY,
+        agent,
+        GrantAbilityRequest(
+            alias=grant.alias,
+            instance_id=grant.instance_id,
+            members=list(grant.members),
+            allowed_roots=[str(nested)],
+            expected_revision=await store.agent_revision(DEPLOY, agent),
+        ),
+    )
+
+    restored = await materializer.materialize(agent=agent, resolved=resolved)
+    read_file = next(tool for tool in restored.abilities if tool.name == "read_file")
+    second = await read_file.execute(call, services)
+    assert second.outcome.value == "success" and "overridden" in second.data["content"]
+    grant = next(item for item in await store.grants(DEPLOY, agent) if item.alias == binding.alias)
+    assert grant.roots == (str(nested),)
+    valid = False
+    rejected = await read_file.execute(call, services)
+    assert rejected.outcome.value == "failure" and "no longer registered" in rejected.data["error"]
