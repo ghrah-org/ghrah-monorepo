@@ -348,7 +348,9 @@ export default {
     refreshOne: "刷新状态",
     create: "新建任务",
     start: "启动",
+    starting: "启动中…",
     retry: "重试",
+    retrying: "重试中…",
     cancel: "结束任务",
     noSelection: "选择左侧任务查看详情。",
     empty: "当前过滤条件下没有任务。",
@@ -384,6 +386,8 @@ export default {
       created: "已创建任务 {id}（{state}）",
       started: "已启动任务 {id}，等待状态轮询",
       retried: "已提交重试任务 {id}，从头开始执行",
+      starting: "正在启动任务 {id}…",
+      retrying: "正在从头重试任务 {id}…",
       cancelled: "已结束任务 {id}",
     },
     report: {

@@ -368,7 +368,9 @@ export default {
     refreshOne: "Refresh status",
     create: "New task",
     start: "Start",
+    starting: "Starting…",
     retry: "Retry",
+    retrying: "Retrying…",
     cancel: "Stop task",
     noSelection: "Select a task to inspect it.",
     empty: "No tasks match the current filter.",
@@ -410,6 +412,8 @@ export default {
       created: "Task {id} created ({state})",
       started: "Task {id} started; polling for status",
       retried: "Task {id} is retrying from scratch",
+      starting: "Starting task {id}…",
+      retrying: "Retrying task {id} from scratch…",
       cancelled: "Task {id} stopped",
     },
     report: {

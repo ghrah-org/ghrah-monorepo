@@ -36,6 +36,7 @@ const submitting = ref(false);
 const endpoints = ref<QualityEndpointOption[]>([]);
 const skills = ref<QualitySkillOption[]>([]);
 const flash = ref("");
+const busyAction = ref<"" | "start" | "retry">("");
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -62,9 +63,7 @@ const selectedReport = computed(() =>
 const canStart = computed(
   () => selectedTask.value?.state === "pending" || selectedTask.value?.state === "interrupted",
 );
-const canRetry = computed(
-  () => selectedTask.value?.state === "failed" || selectedTask.value?.state === "cancelled",
-);
+const canRetry = computed(() => selectedTask.value?.state === "failed");
 const canCancel = computed(() => {
   const state = selectedTask.value?.state;
   return state === "pending" || state === "queued" || state === "running";
@@ -135,22 +134,48 @@ function showFlash(message: string): void {
   }, 4000);
 }
 
-async function startSelected(): Promise<void> {
-  if (!selectedId.value) return;
-  const ok = await quality.start(selectedId.value);
-  if (ok) {
-    quality.startPolling();
-    showFlash(t("quality.flash.started", { id: selectedId.value }));
+function optimisticQueued(checkId: string): void {
+  // 启动/重试的后端请求要先重新读包取证，可能不快；先把界面切到"排队中"，
+  // 让点击立刻有反馈，失败时再用 refresh() 回滚到真实状态。
+  quality.tasks.value = quality.tasks.value.map((task) =>
+    task.check_id === checkId ? { ...task, state: "queued" } : task,
+  );
+  const current = quality.statuses.value[checkId];
+  if (current) {
+    quality.statuses.value = {
+      ...quality.statuses.value,
+      [checkId]: { ...current, state: "queued" },
+    };
   }
 }
 
-async function retrySelected(): Promise<void> {
-  if (!selectedId.value) return;
-  const ok = await quality.start(selectedId.value);
+async function runAction(kind: "start" | "retry"): Promise<void> {
+  if (!selectedId.value || busyAction.value) return;
+  const checkId = selectedId.value;
+  busyAction.value = kind;
+  optimisticQueued(checkId);
+  showFlash(
+    t(kind === "start" ? "quality.flash.starting" : "quality.flash.retrying", { id: checkId }),
+  );
+
+  const ok = await quality.start(checkId);
+  busyAction.value = "";
   if (ok) {
     quality.startPolling();
-    showFlash(t("quality.flash.retried", { id: selectedId.value }));
+    showFlash(
+      t(kind === "start" ? "quality.flash.started" : "quality.flash.retried", { id: checkId }),
+    );
+  } else {
+    await quality.refresh();
   }
+}
+
+function startSelected(): Promise<void> {
+  return runAction("start");
+}
+
+function retrySelected(): Promise<void> {
+  return runAction("retry");
 }
 
 async function cancelSelected(): Promise<void> {
@@ -294,13 +319,30 @@ async function submitCreate(input: CreateQualityTaskInput): Promise<void> {
             <UiButton variant="secondary" size="sm" @click="selectTask(selectedTask.check_id)">
               {{ t("quality.refreshOne") }}
             </UiButton>
-            <UiButton variant="primary" size="sm" :disabled="!canStart" @click="startSelected">
-              {{ t("quality.start") }}
+            <UiButton
+              variant="primary"
+              size="sm"
+              :disabled="!canStart || busyAction !== ''"
+              @click="startSelected"
+            >
+              {{ busyAction === "start" ? t("quality.starting") : t("quality.start") }}
             </UiButton>
-            <UiButton v-if="canRetry" variant="secondary" size="sm" @click="retrySelected">
-              {{ t("quality.retry") }}
+            <UiButton
+              v-if="canRetry || busyAction === 'retry'"
+              variant="secondary"
+              size="sm"
+              :disabled="busyAction !== ''"
+              @click="retrySelected"
+            >
+              {{ busyAction === "retry" ? t("quality.retrying") : t("quality.retry") }}
             </UiButton>
-            <UiButton v-if="canCancel" variant="secondary" size="sm" @click="cancelSelected">
+            <UiButton
+              v-if="canCancel"
+              variant="secondary"
+              size="sm"
+              :disabled="busyAction !== ''"
+              @click="cancelSelected"
+            >
               {{ t("quality.cancel") }}
             </UiButton>
           </div>

@@ -169,6 +169,63 @@ describe("QualityPanel", () => {
     expect(wrapper.text()).toContain("stopped");
   });
 
+  it("responds immediately while the start request is still in flight", async () => {
+    activateProject();
+    const base = stubApi(false, true);
+    const baseFetch = base as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    let resolveStart!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveStart = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        String(url).includes("/start") ? pending : baseFetch(url, init),
+      ),
+    );
+
+    const wrapper = mount(QualityPanel, { props: { projectId: "p1" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const retry = wrapper.findAll("button").find((button) => button.text().includes("Retry"));
+    await retry?.trigger("click");
+
+    // 后端还没返回：按钮文案、flash、列表状态都已经先动了。
+    expect(wrapper.text()).toContain("Retrying…");
+    expect(wrapper.text()).toContain("Retrying task");
+    expect(wrapper.text()).toContain("Queued");
+
+    resolveStart(json({ check_id: "abc12345", state: "queued", progress: {}, engine: {} }, 202));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  it("does not offer retry for a cancelled task", async () => {
+    activateProject();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const target = String(url);
+        if (target.endsWith("/api/v1/quality/config"))
+          return Promise.resolve(json({ root: "/root" }));
+        if (target.includes("/api/v1/quality/tasks")) {
+          return Promise.resolve(
+            json({
+              items: [{ ...SUMMARY, state: "cancelled" }],
+              next_cursor: null,
+              has_more: false,
+            }),
+          );
+        }
+        return Promise.resolve(json({}));
+      }),
+    );
+
+    const wrapper = mount(QualityPanel, { props: { projectId: "p1" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(wrapper.findAll("button").some((button) => button.text().includes("Retry"))).toBe(false);
+  });
+
   it("creates a task from the dialog and refreshes the list", async () => {
     activateProject();
     const fetchMock = stubApi(true);
