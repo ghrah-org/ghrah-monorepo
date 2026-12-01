@@ -47,6 +47,8 @@ actions = ["read"]
     await page.goto(runtime.url);
     const manager = page.getByRole("region", { name: "Project 管理" });
     const navigation = manager.getByRole("navigation", { name: "项目列表" });
+    const views = manager.getByRole("navigation", { name: "项目管理视图" });
+    const create = page.getByRole("dialog", { name: "创建项目" });
     const detail = manager.getByRole("region", { name: "项目详情" });
     const rooms = manager.getByRole("region", { name: "Room 管理" });
     const workspaces = manager.getByRole("region", { name: "Workspace 管理" });
@@ -55,9 +57,16 @@ actions = ["read"]
       id: "project.management", owner: expect.any(String), slot: "main",
       module: "/components/subject-project/project.js",
     }]);
-    await navigation.getByRole("textbox", { name: "新项目名称" }).fill("甲项目");
-    await navigation.getByRole("button", { name: "创建项目" }).click();
+    await navigation.getByRole("button", { name: "新建项目" }).click();
+    await expect(create.getByRole("textbox", { name: "新项目名称" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(create).toBeHidden();
+    await navigation.getByRole("button", { name: "新建项目" }).click();
+    await create.getByRole("textbox", { name: "新项目名称" }).fill("甲项目");
+    await create.getByRole("button", { name: "创建项目", exact: true }).click();
     await expect(detail.getByRole("heading", { name: "甲项目" })).toBeVisible();
+    await expect(create).toBeHidden();
+    await expect(navigation.getByRole("button", { name: "甲项目" })).toHaveAttribute("aria-pressed", "true");
     await runtime.control("enable", "probe");
     await expect(manager.getByText("选中项目：甲项目")).toBeVisible();
     const mounted = await (await request.get(`${runtime.url}/observer/directory`)).json();
@@ -69,6 +78,8 @@ actions = ["read"]
     await detail.getByRole("textbox", { name: "项目描述" }).fill("保留项目描述");
     await detail.getByRole("button", { name: "保存项目" }).click();
 
+    await views.getByRole("button", { name: "Room 管理" }).click();
+    await expect(detail).toBeHidden();
     await rooms.getByRole("textbox", { name: "新 Room 名称" }).fill("讨论");
     await rooms.getByRole("button", { name: "创建 Room" }).click();
     await expect(rooms.getByRole("heading", { name: "讨论" })).toBeVisible();
@@ -76,6 +87,7 @@ actions = ["read"]
     await rooms.getByRole("button", { name: "保存 Room" }).click();
     await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
 
+    await views.getByRole("button", { name: "Workspace 管理" }).click();
     for (const [name, path] of [["原目录", original], ["共享目录", shared]]) {
       await workspaces.getByRole("textbox", { name: "新 Workspace 名称" }).fill(name);
       await workspaces.getByRole("textbox", { name: "本地目录的绝对路径" }).fill(path);
@@ -90,18 +102,28 @@ actions = ["read"]
     await sharedRow.getByRole("button", { name: "设为默认" }).click();
     await expect(sharedRow.getByText("默认 Workspace", { exact: true })).toBeVisible();
 
-    await navigation.getByRole("textbox", { name: "新项目名称" }).fill("乙项目");
-    await navigation.getByRole("button", { name: "创建项目" }).click();
+    await navigation.getByRole("button", { name: "新建项目" }).click();
+    await create.getByRole("textbox", { name: "新项目名称" }).fill("乙项目");
+    await create.getByRole("button", { name: "创建项目", exact: true }).click();
     await expect(detail.getByRole("heading", { name: "乙项目" })).toBeVisible();
     await expect(manager.getByText("选中项目：乙项目")).toBeVisible();
+    await views.getByRole("button", { name: "Room 管理" }).click();
     await expect(rooms.getByText("暂无 Room")).toBeVisible();
+    await views.getByRole("button", { name: "Workspace 管理" }).click();
     await expect(workspaces.getByText("暂无 Workspace")).toBeVisible();
     await navigation.getByRole("button", { name: "甲项目", exact: true }).click();
+    await views.getByRole("button", { name: "Room 管理" }).click();
     await rooms.getByRole("button", { name: "归档 Room" }).click();
     await expect(rooms.getByText("已归档", { exact: true })).toBeVisible();
+    await views.getByRole("button", { name: "项目设置" }).click();
     await detail.getByRole("button", { name: "归档项目" }).click();
+    await expect(detail.getByRole("button", { name: "恢复项目" })).toBeVisible();
+    await views.getByRole("button", { name: "Room 管理" }).click();
     await expect(rooms.getByRole("button", { name: "恢复 Room" })).toHaveCount(0);
+    await views.getByRole("button", { name: "项目设置" }).click();
     await detail.getByRole("button", { name: "恢复项目" }).click();
+    await expect(detail.getByRole("button", { name: "归档项目" })).toBeVisible();
+    await views.getByRole("button", { name: "Room 管理" }).click();
     await rooms.getByRole("button", { name: "恢复 Room" }).click();
     await expect(rooms.getByText("已归档", { exact: true })).toHaveCount(0);
 
@@ -117,9 +139,16 @@ actions = ["read"]
     runtime = undefined;
     runtime = await start(manifest, socket);
     await page.goto(runtime.url);
+    await page.setViewportSize({ width: 390, height: 570 });
     await navigation.getByRole("button", { name: "甲项目", exact: true }).click();
+    await expect(navigation).toBeInViewport({ ratio: 1 });
+    await expect(views).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("status").filter({ hasText: "已连接" })).toBeInViewport({ ratio: 1 });
+    expect(await manager.evaluate((element) => element.scrollWidth)).toBe(390);
     await expect(detail.getByRole("textbox", { name: "项目描述" })).toHaveValue("保留项目描述");
+    await views.getByRole("button", { name: "Room 管理" }).click();
     await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
+    await views.getByRole("button", { name: "Workspace 管理" }).click();
     await expect(sharedRow.getByText("默认 Workspace", { exact: true })).toBeVisible();
     await sharedRow.getByRole("combobox", { name: "解除后的默认 Workspace" }).selectOption({ label: "开发目录" });
     await sharedRow.getByRole("button", { name: "解除关联" }).click();
