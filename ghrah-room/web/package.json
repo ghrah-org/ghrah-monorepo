@@ -1,0 +1,19 @@
+{
+  "name": "@ghrah/room-web",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./composer-slot": { "types": "./src/composer-slot.ts" }
+  },
+  "scripts": {
+    "build": "pnpm typecheck && esbuild src/room.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outfile=dist/room.js",
+    "typecheck": "tsc",
+    "test:unit": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@ghrah/observer-web": "workspace:*",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3",
+    "vue": "3.5.42"
+  }
+}

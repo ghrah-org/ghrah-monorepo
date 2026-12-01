@@ -70,7 +70,9 @@ actions = ["read"]
     await expect.poll(() => ready, { message: "初始服务图应就绪" }).toBeDefined();
     const url = ready.services.observer.details.observer_url;
     await page.goto(url);
-    await expect(page.getByText("暂无可用构件")).toBeVisible();
+    await expect(page.locator("main > *")).toHaveCount(0);
+    await expect(page.locator("footer").getByText("已连接")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Observer" })).toHaveCount(0);
     const opened = await control("enable");
     expect(opened).toMatchObject({ phase: "ready" });
     const command = (await readFile(`/proc/${opened.pid}/cmdline`, "utf8")).split("\0").slice(0, 2);

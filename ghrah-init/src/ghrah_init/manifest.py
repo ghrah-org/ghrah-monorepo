@@ -110,10 +110,24 @@ def _providers(path: Path, components: list) -> dict[str, dict]:
             _fields(
                 provider,
                 {"provider", "kind", "schemes"},
-                {"module", "exec", "requires_ready", "bindings"},
+                {"module", "exec", "requires_ready", "bindings", "config"},
             )
-            providers[key] = {**provider, "launch": _launch_entry(provider, component_path.parent)}
+            directory = component_path.parent
+            providers[key] = {**provider, "launch": _launch_entry(provider, directory)}
+            if "config" in provider:
+                providers[key]["component_config"] = str(
+                    _component_file(directory, provider["config"], "config")
+                )
     return providers
+
+
+def _component_file(directory: Path, entry: str, label: str) -> Path:
+    if not isinstance(entry, str) or not entry or "\x00" in entry or Path(entry).is_absolute():
+        raise ValueError(f"{label} 必须是组件目录内的相对路径")
+    resolved = (directory / entry).resolve()
+    if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
+        raise ValueError(f"{label} 必须指向组件目录内的文件")
+    return resolved
 
 
 def _launch_entry(provider: dict, directory: Path) -> dict:
@@ -136,12 +150,7 @@ def _launch_entry(provider: dict, directory: Path) -> dict:
     if not isinstance(arguments, list) or any(not isinstance(arg, str) for arg in arguments):
         raise ValueError("exec.args 必须是字符串列表")
     if "entry" in spec:
-        entry = spec["entry"]
-        if not isinstance(entry, str) or not entry or "\x00" in entry or Path(entry).is_absolute():
-            raise ValueError("exec.entry 必须是组件目录内的相对路径")
-        resolved = (directory / entry).resolve()
-        if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
-            raise ValueError("exec.entry 必须指向组件目录内的文件")
+        resolved = _component_file(directory, spec["entry"], "exec.entry")
         arguments = [str(resolved), *arguments]
     return {
         "module": None,
@@ -246,7 +255,8 @@ def _service(
 ) -> Service:
     if not isinstance(settings, dict):
         raise ValueError("服务设置须为表")
-    if {"service_id", "provider", "administrator", "identities", "entry_grants"} & settings.keys():
+    reserved = {"service_id", "provider", "administrator", "identities", "entry_grants"}
+    if (reserved | {"component_config"}) & settings.keys():
         raise ValueError("服务设置不能覆盖装配器持有的身份与入口字段")
     schemes = []
     if not isinstance(raw["schemes"], dict) or not isinstance(raw.get("bindings", {}), dict):
@@ -278,6 +288,8 @@ def _service(
         "service_id": key,
         "administrator": administrator,
     }
+    if "component_config" in raw:
+        configuration["component_config"] = raw["component_config"]
     direct = raw["launch"]["module"] is None
     if direct:
         principals = {

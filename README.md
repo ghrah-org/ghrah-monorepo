@@ -20,6 +20,8 @@ uv build --all-packages
 
 Observer 后端接收运行期登记，Web 壳按目录渲染构件。仓内浏览器测试用最小 Node Provider 验证装载、路由调用与撤回。
 
+Observer 壳、Room 和输入框的 TypeScript 源码位于各自的 `src/`。运行 `pnpm -r typecheck` 可单独检查类型，`pnpm -r build` 也会检查类型，然后生成可由 Observer 直接发布的浏览器模块。构件通过 `@ghrah/observer-web/host` 引用宿主接口的类型。壳按 NodeTree 挂载构件，并在底部显示连接状态。
+
 ```sh
 uv sync --locked
 pnpm install --frozen-lockfile
@@ -29,3 +31,26 @@ pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
 ```
 
 双后端 Counter 是独立实验。共享工作区中的实验仓位于 `experiments/2026-12-01-external-counter-component/`，运行与验收命令见该仓的 `README.md`。
+
+## 启动固定 Agent 聊天
+
+示例发行版在启动时装配单 Agent、Observer 和 Room。模型从当前用户的 Agentconf 读取。默认端点由 `ghrah-agent-runtime/agent.toml` 指定。如需使用其他端点，在 `ghrah-agent-runtime/agent.local.toml` 写入已有的端点名。
+
+```toml
+[model]
+endpoint_name = "my-chat"
+# agentconf_db_path = "/path/to/config.db"
+```
+
+配置只引用 Agentconf 端点，连接地址和密钥仍由 Agentconf 管理。从仓库根运行下面的命令。
+
+```sh
+uv sync --locked
+pnpm install --frozen-lockfile
+pnpm -r build
+uv run --locked ghrah-init --manifest examples/agent-room.toml
+```
+
+在启动回执的 `services.observer.details.observer_url` 打开 Room，输入文本即可聊天。默认数据位于 `.ghrah-data/agent-room/chat.sqlite3`，重启后继续读取同一会话。按 Ctrl+C 关闭系统。
+
+示例清单把独立的 `room-composer` 挂在 Room 的 `composer` 插槽。带 `--control-socket` 启动后可用 `ghrah-initctl` 装卸 `room-composer`，同一页面的 Room 仍可读取已有对话。

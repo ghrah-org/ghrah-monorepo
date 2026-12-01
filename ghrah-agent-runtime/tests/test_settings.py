@@ -1,0 +1,79 @@
+from pathlib import Path
+
+import pytest
+from agentconf import AgentsConfig
+from aiohttp import web
+from ghrah_agent_runtime.models import open_model
+from ghrah_agent_runtime.settings import ConfigurationError, load_settings, resolve_endpoint
+from ghrah_core.actor import Message
+
+AGENT = """[agent]
+name = "测试 Agent"
+system_prompt = "中文回答"
+
+[model]
+endpoint_name = "chat-main"
+"""
+
+
+def seed(database: Path, port: int, fmt: str = "openai.chat_completions"):
+    with AgentsConfig(database) as config:
+        config.create_provider("test-provider", "openai", f"http://127.0.0.1:{port}/v1")
+        config.create_model_endpoint("test-provider", "chat-main", "test-model", fmt)
+
+
+def test_resolves_default_agentconf_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    database = tmp_path / ".agentconf/config.db"
+    database.parent.mkdir()
+    seed(database, 9)
+    source = tmp_path / "agent.toml"
+    source.write_text(AGENT, encoding="utf-8")
+    before = database.read_bytes()
+    assert resolve_endpoint(load_settings(source)).model.model_name == "test-model"
+    assert database.read_bytes() == before
+    source.with_name("agent.local.toml").write_text('[model]\nendpoint_name = "missing"\n')
+    with pytest.raises(ConfigurationError, match="端点无法解析"):
+        resolve_endpoint(load_settings(source))
+
+
+@pytest.mark.parametrize(
+    ("fmt", "path", "response"),
+    [
+        (
+            "openai.chat_completions",
+            "chat/completions",
+            {"choices": [{"message": {"content": "答"}}]},
+        ),
+        (
+            "openai.responses",
+            "responses",
+            {"output": [{"type": "message", "content": [{"type": "output_text", "text": "答"}]}]},
+        ),
+        ("anthropic.messages", "messages", {"content": [{"type": "text", "text": "答"}]}),
+    ],
+)
+async def test_local_endpoint_selected_by_component_uses_http(tmp_path, fmt, path, response):
+    async def infer(request):
+        data = await request.json()
+        assert data["model"] == "test-model"
+        dialogue = data.get("messages", data.get("input"))
+        assert dialogue[-1] == {"role": "user", "content": "问"}
+        return web.json_response(response)
+
+    app = web.Application()
+    app.router.add_post(f"/v1/{path}", infer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        seed(tmp_path / "user.db", runner.addresses[0][1], fmt)
+        source = tmp_path / "agent.toml"
+        source.write_text(AGENT, encoding="utf-8")
+        source.with_name("agent.local.toml").write_text('[model]\nagentconf_db_path = "user.db"\n')
+        async with open_model(load_settings(source), {}) as model:
+            assert (
+                await model.generate((Message("system", "中文回答"), Message("user", "问"))) == "答"
+            )
+    finally:
+        await runner.cleanup()

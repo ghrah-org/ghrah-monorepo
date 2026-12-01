@@ -1,0 +1,55 @@
+schema = 1
+version = "0.3.0-agent-room"
+services = ["names", "agent-runtime", "observer", "room", "room-composer"]
+components = [
+    "../ghrah-kernel/component.toml",
+    "../ghrah-agent-runtime/component.toml",
+    "../ghrah-observer-backend/component.toml",
+    "../ghrah-observer-web/component.toml",
+    "../ghrah-room/component.toml",
+    "../ghrah-room-composer/component.toml",
+]
+
+[settings.agent-runtime]
+data_dir = ".ghrah-data/agent-room"
+
+[settings.observer]
+web_root = "ghrah-observer-web/dist"
+
+[settings.observer.asset_roots]
+room = "ghrah-room/web/dist"
+room-composer = "ghrah-room-composer/web/dist"
+
+[settings.observer.placements.room-composer]
+parent = "room"
+slot = "composer"
+
+[[access]]
+subject = "observer"
+resource = "room"
+actions = ["list"]
+
+[[access]]
+subject = "room"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "room"
+resource = "agent-runtime"
+actions = ["list"]
+
+[[access]]
+subject = "observer"
+resource = "room-composer"
+actions = ["append"]
+
+[[access]]
+subject = "room-composer"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "room-composer"
+resource = "agent-runtime"
+actions = ["append"]

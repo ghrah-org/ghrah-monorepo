@@ -40,7 +40,7 @@ async def run() -> None:
         }
         if any(not path.is_dir() for path in assets.values()):
             raise ValueError("构件产物目录无效")
-        registry = Registry(worker.caller, assets)
+        registry = Registry(worker.caller, assets, config.get("placements"))
         runner = web.AppRunner(application(registry, shell), shutdown_timeout=0.25)
         await runner.setup()
         try:

@@ -1,0 +1,10 @@
+[project]
+name = "ghrah-core"
+version = "0.3.0a0"
+requires-python = "==3.15.*"
+license = "Apache-2.0"
+license-files = ["LICENSES/*"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

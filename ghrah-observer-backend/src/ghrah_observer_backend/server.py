@@ -13,6 +13,12 @@ from ghrah_kernel.client import RemoteError
 
 from .registry import Registry
 
+INPUT_ERRORS = {"INVALID_ARGUMENT": 400, "IDEMPOTENCY_CONFLICT": 409}
+
+
+def _error(code: str, status: int, effect: str = "PROVIDER_REPORTED_NO_EFFECT") -> web.Response:
+    return web.json_response({"error": code, "effect": effect}, status=status)
+
 
 def application(registry: Registry, shell: Path) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
@@ -28,7 +34,7 @@ def application(registry: Registry, shell: Path) -> web.Application:
         return web.FileResponse(shell / asset)
 
     async def module(request: web.Request) -> web.FileResponse:
-        item = registry.publications.get(request.match_info["component"])
+        item = registry.visible(request.match_info["component"])
         if item is None or item.module.name != request.match_info["asset"]:
             raise web.HTTPNotFound()
         return web.FileResponse(item.module)
@@ -56,14 +62,31 @@ def application(registry: Registry, shell: Path) -> web.Application:
         match = registry.route(request.method, request.path)
         if match is None:
             return web.json_response({"error": "ROUTE_UNAVAILABLE"}, status=404)
+        arguments = {}
         if request.method == "POST":
             origin = request.headers.get("Origin")
             if origin and origin != f"{request.scheme}://{request.host}":
-                return web.json_response({"error": "INVALID_ORIGIN"}, status=403)
+                return _error("INVALID_ORIGIN", 403)
+            try:
+                body = await request.read()
+            except web.HTTPRequestEntityTooLarge:
+                return _error("INVALID_ARGUMENT", 413)
+            if body:
+                if request.content_type != "application/json":
+                    return _error("INVALID_ARGUMENT", 415)
+                try:
+                    arguments = json.loads(body.decode("utf-8"))
+                    if not isinstance(arguments, dict):
+                        return _error("INVALID_ARGUMENT", 400)
+                    json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                except ValueError, RecursionError:
+                    return _error("INVALID_ARGUMENT", 400)
+        if registry.route(request.method, request.path) != match:
+            return _error("ROUTE_UNAVAILABLE", 404)
         publication, route = match
         publication.acquire()
         try:
-            return await _invoke(registry, publication.handle, route.action)
+            return await _invoke(registry, publication.handle, route.action, arguments)
         finally:
             publication.release()
 
@@ -76,25 +99,17 @@ def application(registry: Registry, shell: Path) -> web.Application:
     return app
 
 
-async def _invoke(registry: Registry, handle: str, action: str) -> web.Response:
+async def _invoke(registry: Registry, handle: str, action: str, args: dict) -> web.Response:
     caller = registry.caller
     try:
-        invocation = await caller.invoke(handle, action, {}, timeout_ms=1500)
+        invocation = await caller.invoke(handle, action, args, timeout_ms=1500)
         try:
             result = await caller.wait(invocation)
         finally:
             await caller.close(invocation)
     except (RemoteError, OSError) as exc:
-        return web.json_response(
-            {"error": getattr(exc, "code", "PROVIDER_UNAVAILABLE"), "effect": "UNKNOWN"},
-            status=503,
-        )
+        return _error(getattr(exc, "code", "PROVIDER_UNAVAILABLE"), 503, "UNKNOWN")
     if result.error is not None or result.delivery_status != "DELIVERED":
-        return web.json_response(
-            {
-                "error": result.error.code if result.error else result.delivery_status,
-                "effect": result.effect_evidence,
-            },
-            status=503,
-        )
+        code = result.error.code if result.error else result.delivery_status
+        return _error(code, INPUT_ERRORS.get(code, 503), result.effect_evidence)
     return web.json_response(result.value)

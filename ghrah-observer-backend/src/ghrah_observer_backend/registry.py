@@ -25,6 +25,14 @@ class Route:
     action: str
 
 
+@dataclass(frozen=True, slots=True)
+class Placement:
+    """发行版为一个构件指定的父构件与插槽。"""
+
+    parent: str
+    slot: str
+
+
 @dataclass(slots=True)
 class Publication:
     """同一个实例的一份完整发布和正在使用的调用引用。"""
@@ -35,6 +43,7 @@ class Publication:
     node_id: str
     module: Path
     routes: tuple[Route, ...]
+    slots: frozenset[str] = frozenset()
     inflight: int = 0
     idle: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -50,35 +59,86 @@ class Publication:
             self.idle.set()
 
 
-def _check(value: dict, required: set[str]) -> None:
-    if not isinstance(value, dict) or value.keys() != required:
+def _check(value: dict, required: set[str], optional: frozenset[str] = frozenset()) -> None:
+    if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
         raise ProviderFault("INVALID_ARGUMENT", "注册字段不完整", effect="NO_EFFECT")
+
+
+def _slot(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9-]*", value) is not None
+
+
+def _placements(raw: dict, assets: dict[str, Path]) -> dict[str, Placement]:
+    if not isinstance(raw, dict) or not raw.keys() <= assets.keys():
+        raise ValueError("NodeTree 位置须引用已配置构件")
+    placements = {}
+    for component, item in raw.items():
+        if (
+            not isinstance(item, dict)
+            or item.keys() != {"parent", "slot"}
+            or not isinstance(item["parent"], str)
+            or item["parent"] not in assets
+            or not _slot(item["slot"])
+        ):
+            raise ValueError("NodeTree 父构件或插槽无效")
+        placements[component] = Placement(**item)
+    if len(set(placements.values())) != len(placements):
+        raise ValueError("同一父构件插槽只能挂载一个子构件")
+    for component in placements:
+        visited = set()
+        while component in placements:
+            if component in visited:
+                raise ValueError("NodeTree 父子关系成环")
+            visited.add(component)
+            component = placements[component].parent
+    return placements
 
 
 class Registry:
     """让 HTTP 路由、目录和产物共享原子发布点。"""
 
-    def __init__(self, caller: KernelClient, assets: dict[str, Path]) -> None:
+    def __init__(
+        self, caller: KernelClient, assets: dict[str, Path], placements: dict | None = None
+    ) -> None:
         self.caller = caller
         self.assets = assets
+        self.placements = _placements({} if placements is None else placements, assets)
         self.admitted: dict[str, str] = {}
         self.publications: dict[str, Publication] = {}
         self.listeners: set[asyncio.Event] = set()
 
     def snapshot(self) -> dict:
-        """生成当前可渲染的目录和单主区域 NodeTree。"""
-        return {
-            "schema": 1,
-            "nodes": [
-                {
-                    "id": item.node_id,
-                    "owner": item.domain_id,
-                    "slot": "main",
-                    "module": f"/components/{item.component}/{item.module.name}",
-                }
-                for item in self.publications.values()
-            ],
-        }
+        """生成当前可渲染节点，并返回父节点的精确实例身份。"""
+        nodes = []
+        for component in self.publications:
+            item = self.visible(component)
+            if item is None:
+                continue
+            node = {
+                "id": item.node_id,
+                "owner": item.domain_id,
+                "slot": "main",
+                "module": f"/components/{item.component}/{item.module.name}",
+            }
+            if (placement := self.placements.get(component)) is not None:
+                parent = self.publications[placement.parent]
+                node.update(
+                    slot=placement.slot, parent={"id": parent.node_id, "owner": parent.domain_id}
+                )
+            nodes.append(node)
+        return {"schema": 1, "nodes": nodes}
+
+    def visible(self, component: str) -> Publication | None:
+        """返回发布仍能挂到完整父链上的构件。"""
+        item = self.publications.get(component)
+        if item is None:
+            return None
+        while (placement := self.placements.get(component)) is not None:
+            parent = self.publications.get(placement.parent)
+            if parent is None or placement.slot not in parent.slots:
+                return None
+            component = placement.parent
+        return item
 
     def _notify(self) -> None:
         for listener in self.listeners:
@@ -106,6 +166,7 @@ class Registry:
             (
                 (item, route)
                 for item in self.publications.values()
+                if self.visible(item.component)
                 for route in item.routes
                 if (route.method, route.path) == (method, path)
             ),
@@ -124,7 +185,7 @@ class Registry:
 
     async def publish(self, context: ProviderContext, data: dict) -> None:
         """核对来源、产物和目标实例后提交整份注册。"""
-        _check(data, {"component", "target", "node", "module", "routes"})
+        _check(data, {"component", "target", "node", "module", "routes"}, frozenset({"slots"}))
         component = data["component"]
         if (
             not isinstance(component, str)
@@ -149,6 +210,13 @@ class Registry:
         if module.parent != root or not module.is_file():
             raise ProviderFault("NOT_FOUND", "构件产物不存在", effect="NO_EFFECT")
         routes = tuple(_route(item) for item in data["routes"])
+        slots = data.get("slots", [])
+        if (
+            not isinstance(slots, list)
+            or not all(map(_slot, slots))
+            or len(slots) != len(set(slots))
+        ):
+            raise ProviderFault("INVALID_ARGUMENT", "构件插槽无效或重复", effect="NO_EFFECT")
         keys = {(item.method, item.path) for item in routes}
         if len(keys) != len(routes):
             raise ProviderFault("CONFLICT", "注册包内路由重复", effect="NO_EFFECT")
@@ -165,11 +233,25 @@ class Registry:
             if (
                 component in self.publications
                 or any(item.node_id == data["node"] for item in self.publications.values())
-                or any(self.route(*key) for key in keys)
+                or any(
+                    (route.method, route.path) in keys
+                    for item in self.publications.values()
+                    for route in item.routes
+                )
             ):
                 raise ProviderFault("CONFLICT", "构件或路由已登记", effect="NO_EFFECT")
+            if (placement := self.placements.get(component)) is not None:
+                parent = self.visible(placement.parent)
+                if parent is None or placement.slot not in parent.slots:
+                    raise ProviderFault("NOT_FOUND", "父构件或插槽未发布", effect="NO_EFFECT")
             self.publications[component] = Publication(
-                component, context.caller_domain_id, handle, data["node"], module, routes
+                component,
+                context.caller_domain_id,
+                handle,
+                data["node"],
+                module,
+                routes,
+                frozenset(slots),
             )
         except BaseException:
             await self.caller.close(handle)

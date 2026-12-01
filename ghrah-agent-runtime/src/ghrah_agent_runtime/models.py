@@ -1,0 +1,160 @@
+"""现有 Agentconf 端点的最小文本适配。"""
+
+import asyncio
+import math
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
+
+from agentconf.models.resolved import ResolvedModelEndpoint
+from aiohttp import ClientError, ClientSession, ClientTimeout
+from ghrah_core.actor import Message, ModelError, TextModel
+
+from .settings import AgentSettings, ConfigurationError, resolve_endpoint
+
+CHAT = "openai.chat_completions"
+RESPONSES = "openai.responses"
+MESSAGES = "anthropic.messages"
+ENDPOINTS = {
+    CHAT: ("https://api.openai.com/v1", "/chat/completions"),
+    RESPONSES: ("https://api.openai.com/v1", "/responses"),
+    MESSAGES: ("https://api.anthropic.com/v1", "/messages"),
+}
+
+
+def _texts(items: list[dict], kind: str) -> str:
+    return "\n".join(item["text"] for item in items if item.get("type") == kind)
+
+
+class EndpointModel:
+    """使用已解析的受信配置发送有限的文本请求。"""
+
+    def __init__(self, session: ClientSession, endpoint: ResolvedModelEndpoint) -> None:
+        self.session = session
+        self.model = endpoint.model.model_name
+        connection = endpoint.connection
+        self.format = connection.api_format
+        if self.format not in ENDPOINTS:
+            raise ConfigurationError("Agentconf 端点接口格式尚不支持文本聊天")
+        default, suffix = ENDPOINTS[self.format]
+        base = (connection.base_url.get_secret_value() or default).rstrip("/")
+        try:
+            parsed = urlsplit(base)
+        except ValueError as exc:
+            raise ConfigurationError("Agentconf 端点地址无效") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.query
+            or parsed.fragment
+            or parsed.username is not None
+        ):
+            raise ConfigurationError("Agentconf 端点地址无效")
+        self.url = base if base.endswith(suffix) else base + suffix
+        options = connection.connection_options.get_secret_value() or {}
+        if not isinstance(options, dict) or any(
+            options.get(key) is not None and not isinstance(options[key], dict)
+            for key in ("default_headers", "default_query")
+        ):
+            raise ConfigurationError("Agentconf 端点连接选项无效")
+        seconds = options.get("timeout") if options.get("timeout") is not None else 60
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+            raise ConfigurationError("Agentconf 端点超时配置无效")
+        self.timeout = ClientTimeout(total=seconds)
+        self.headers = {"anthropic-version": "2023-06-01"} if self.format == MESSAGES else {}
+        if connection.api_key:
+            key = connection.api_key.get_secret_value()
+            if self.format == MESSAGES:
+                self.headers["x-api-key"] = key
+            else:
+                self.headers["Authorization"] = f"Bearer {key}"
+        self.headers.update(options.get("default_headers") or {})
+        self.query = options.get("default_query")
+
+    def _request(self, messages: tuple[Message, ...]) -> dict:
+        def wire(message: Message) -> dict:
+            return {"role": message.role, "content": message.text}
+
+        if self.format == CHAT:
+            return {"model": self.model, "messages": [wire(message) for message in messages]}
+        system = "\n".join(message.text for message in messages if message.role == "system")
+        dialogue = [wire(message) for message in messages if message.role != "system"]
+        if self.format == RESPONSES:
+            body = {"model": self.model, "input": dialogue, "store": False}
+            if system:
+                body["instructions"] = system
+            return body
+        body = {"model": self.model, "messages": dialogue, "max_tokens": 2048}
+        if system:
+            body["system"] = system
+        return body
+
+    def _response(self, result: dict) -> str:
+        if self.format == CHAT:
+            message = result["choices"][0]["message"]
+            return message.get("content") or message.get("refusal") or ""
+        if self.format == MESSAGES:
+            return _texts(result["content"], "text")
+        if result.get("status", "completed") != "completed":
+            raise ModelError("MODEL_INCOMPLETE")
+        return "\n".join(
+            _texts(item["content"], "output_text")
+            for item in result["output"]
+            if item.get("type") == "message"
+        )
+
+    async def generate(self, messages: tuple[Message, ...]) -> str:
+        """提交一轮文本推理，保留对端错误类别。"""
+        try:
+            async with self.session.post(
+                self.url,
+                json=self._request(messages),
+                headers=self.headers,
+                params=self.query,
+                timeout=self.timeout,
+                allow_redirects=False,
+            ) as response:
+                if response.status == 429:
+                    raise ModelError("MODEL_RATE_LIMITED")
+                if response.status in {401, 403}:
+                    raise ModelError("MODEL_ACCESS_DENIED")
+                if response.status != 200:
+                    raise ModelError("MODEL_REQUEST_FAILED")
+                return self._response(await response.json())
+        except TimeoutError as exc:
+            raise ModelError("MODEL_TIMEOUT") from exc
+        except (ClientError, KeyError, IndexError, ValueError, TypeError) as exc:
+            if isinstance(exc, ModelError):
+                raise
+            raise ModelError("MODEL_UNAVAILABLE") from exc
+
+
+class OfflineModel:
+    """显式的离线测试模型，验证第二轮读取已提交的上下文。"""
+
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+
+    async def generate(self, messages: tuple[Message, ...]) -> str:
+        """以确定性文本回显当前输入与上一条输入。"""
+        await asyncio.sleep(self.delay)
+        inputs = [message.text for message in messages if message.role == "user"]
+        previous = f"。上一条是：{inputs[-2]}" if len(inputs) > 1 else ""
+        return f"收到：{inputs[-1]}{previous}"
+
+
+@asynccontextmanager
+async def open_model(settings: AgentSettings, config: dict) -> AsyncIterator[TextModel]:
+    """由发行版选择真实端点或显式离线测试模型。"""
+    mode = config.get("model_mode", "agentconf")
+    if mode == "offline":
+        delay = config.get("offline_delay", 0)
+        if type(delay) not in (float, int) or not 0 <= delay <= 30:
+            raise ConfigurationError("离线模型延迟必须在 0 到 30 秒之间")
+        yield OfflineModel(delay)
+        return
+    if mode != "agentconf":
+        raise ConfigurationError("未知 Agent 模型装配模式")
+    endpoint = resolve_endpoint(settings)
+    async with ClientSession() as session:
+        yield EndpointModel(session, endpoint)

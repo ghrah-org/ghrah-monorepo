@@ -1,0 +1,11 @@
+[project]
+name = "ghrah-agent-runtime"
+version = "0.3.0a0"
+requires-python = "==3.15.*"
+dependencies = ["ghrah-core==0.3.0a0", "ghrah-kernel==0.1.0a0", "agentconf>=0.4.0,<0.5", "aiohttp>=3.14"]
+license = "Apache-2.0"
+license-files = ["LICENSES/*"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

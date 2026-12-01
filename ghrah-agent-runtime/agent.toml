@@ -1,0 +1,6 @@
+[agent]
+name = "默认 Agent"
+system_prompt = "你是 ghrah 的对话助手。使用用户所用的语言，直接回答问题。"
+
+[model]
+endpoint_name = "deepseek-v4.1-flash"

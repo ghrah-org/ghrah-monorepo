@@ -2,10 +2,19 @@
   "name": "@ghrah/observer-web",
   "private": true,
   "type": "module",
+  "exports": {
+    "./host": { "types": "./src/host-contract.ts" }
+  },
   "scripts": {
-    "build": "node build.mjs",
+    "build": "pnpm typecheck && esbuild src/app.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outfile=dist/app.js && node build.mts",
+    "typecheck": "tsc",
+    "test:unit": "node --test tests/*.test.ts",
     "test": "playwright test"
   },
   "dependencies": { "vue": "3.5.42" },
-  "devDependencies": { "@playwright/test": "1.64.1" }
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
 }
