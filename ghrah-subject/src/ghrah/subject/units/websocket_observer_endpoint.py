@@ -343,9 +343,7 @@ def _create_observer_app(
 
     app.router.lifespan_context = observer_lifespan
     # 质量检查按 Ability 身份创建任务时复用实例能力根；未装配时退回 workbench 默认安装根。
-    quality_ability_roots = instance_roots or (
-        Path("~/.ghrah/workbench/ability").expanduser(),
-    )
+    quality_ability_roots = instance_roots or (Path("~/.ghrah/workbench/ability").expanduser(),)
     app.include_router(
         create_quality_router(
             quality_service,
