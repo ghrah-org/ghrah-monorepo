@@ -4,14 +4,11 @@ import re
 from dataclasses import dataclass
 
 from .actor import MAX_TEXT_BYTES, encoded_size
+from .errors import CoreError
 
 
-class InputError(ValueError):
+class InputError(CoreError):
     """受理前已核定的输入错误。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 @dataclass(frozen=True, slots=True)

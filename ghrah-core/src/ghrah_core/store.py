@@ -1,6 +1,5 @@
 """SQLite 内的单会话受理、轮次与回复权威。"""
 
-import fcntl
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -9,9 +8,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from .actor import Message
+from .database import APPLICATION_ID, lock_database, transaction
 from .messages import Acceptance, InputError, Submission
 
-APPLICATION_ID = 0x47485243
 PAGE_BYTES = 40000
 
 SCHEMA = """
@@ -46,17 +45,6 @@ class ChatStore:
         """关闭当前 SQLite 连接。"""
         self._connection.close()
 
-    @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
-        connection = self._connection
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            yield connection
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
-
     def _initialize(self) -> None:
         connection = self._connection
         version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -64,7 +52,7 @@ class ChatStore:
         if (owner, version) == (0, 0) and connection.execute(
             "SELECT 1 FROM sqlite_schema LIMIT 1"
         ).fetchone() is None:
-            with self._transaction():
+            with transaction(connection):
                 connection.execute(SCHEMA)
                 connection.execute("CREATE INDEX turn_state_sequence ON turns (state, sequence)")
                 connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
@@ -77,7 +65,7 @@ class ChatStore:
 
     def accept(self, submission: Submission) -> Acceptance:
         """原子记录文本和待执行轮次，并按请求编号去重。"""
-        with self._transaction() as db:
+        with transaction(self._connection) as db:
             previous = db.execute(
                 "SELECT * FROM turns WHERE client_request_id = ?", (submission.client_request_id,)
             ).fetchone()
@@ -101,7 +89,7 @@ class ChatStore:
 
     def claim(self) -> sqlite3.Row | None:
         """按持久受理顺序领取一个轮次。"""
-        with self._transaction() as db:
+        with transaction(self._connection) as db:
             row = db.execute(
                 "SELECT * FROM turns WHERE state = 'queued' ORDER BY sequence LIMIT 1"
             ).fetchone()
@@ -168,13 +156,8 @@ class ChatStore:
 @contextmanager
 def open_store(database: Path) -> Iterator[ChatStore]:
     """在专用数据根持有进程锁，退出后释放锁和 SQLite。"""
-    database.parent.mkdir(parents=True, exist_ok=True)
-    with database.with_suffix(database.suffix + ".lock").open("ab") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("聊天数据根已有运行实例") from exc
-        store = ChatStore(database)
+    with lock_database(database) as path:
+        store = ChatStore(path)
         try:
             yield store
         finally:

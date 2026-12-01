@@ -1,0 +1,245 @@
+"""Agent 的持久身份、配置、会话与受信运行回执。"""
+
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from uuid import uuid4
+
+from .database import transaction
+from .errors import CoreError
+from .validation import identifier, text_value
+
+AGENT_VIEW = """
+SELECT a.*, r.instance_id
+FROM agents a LEFT JOIN agent_runs r ON a.agent_id = r.agent_id AND r.active = 1
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class AgentTemplate:
+    """宿主允许用来创建 Agent 的配置模板。"""
+
+    template_id: str
+    model_endpoint: str | None = None
+    system_prompt: str = ""
+
+    def __post_init__(self) -> None:
+        identifier(self.template_id, "模板标识")
+        _validate_config(self.model_endpoint, self.system_prompt)
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRecord:
+    """稳定身份及最近配置，运行状态取自当前实例回执。"""
+
+    agent_id: str
+    name: str
+    template_id: str
+    model_endpoint: str | None
+    system_prompt: str
+    config_revision: int
+    instance_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSession:
+    """归属单个 Agent 的持久会话。"""
+
+    agent_id: str
+    session_id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRun:
+    """由受信宿主提交的运行实例归属。"""
+
+    agent_id: str
+    instance_id: str
+
+
+def _validate_config(model_endpoint: str | None, system_prompt: str) -> None:
+    if model_endpoint is not None:
+        text_value(model_endpoint, "模型端点", max_length=256)
+    text_value(system_prompt, "系统提示词", max_length=65536, allow_blank=True)
+
+
+def require_agent(db: sqlite3.Connection, agent_id: str) -> None:
+    """确认 Agent 存在，供各域共用同一个身份目录。"""
+    if db.execute("SELECT 1 FROM agents WHERE agent_id = ?", (agent_id,)).fetchone() is None:
+        raise CoreError("AGENT_NOT_FOUND", "Agent 不存在")
+
+
+def require_session(db: sqlite3.Connection, agent_id: str, session_id: str) -> None:
+    """确认会话在指定 Agent 下存在。"""
+    if (
+        db.execute(
+            "SELECT 1 FROM sessions WHERE agent_id = ? AND session_id = ?", (agent_id, session_id)
+        ).fetchone()
+        is None
+    ):
+        raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
+
+
+def require_run(db: sqlite3.Connection, run: AgentRun) -> None:
+    """确认一次运行仍有权代表它的 Agent。"""
+    if (
+        db.execute(
+            "SELECT 1 FROM agent_runs WHERE agent_id = ? AND instance_id = ? AND active = 1",
+            (run.agent_id, run.instance_id),
+        ).fetchone()
+        is None
+    ):
+        raise CoreError("STALE_AGENT_RUN", "Agent 运行实例已失效")
+
+
+def _interrupted(db: sqlite3.Connection, instance_id: str | None = None) -> None:
+    # 处理中投递都携带领取实例，退出后保留领取事实用于诊断。
+    db.execute(
+        """
+        UPDATE deliveries SET state = 'interrupted', error = 'TURN_INTERRUPTED'
+        WHERE state = 'processing' AND (? IS NULL OR instance_id = ?)
+    """,
+        (instance_id, instance_id),
+    )
+
+
+def retire_runs(db: sqlite3.Connection) -> None:
+    """当 Core 收回数据根时结清上一个持有者的运行事实。"""
+    with transaction(db):
+        _interrupted(db)
+        db.execute("UPDATE agent_runs SET active = 0 WHERE active = 1")
+
+
+class AgentDirectory:
+    """管理领域身份和实例回执，由宿主实际启动与停止进程。"""
+
+    def __init__(self, db: sqlite3.Connection, templates: Iterable[AgentTemplate]) -> None:
+        self._db = db
+        self._templates: dict[str, AgentTemplate] = {}
+        for template in templates:
+            if template.template_id in self._templates:
+                raise CoreError("TEMPLATE_CONFLICT", "Agent 模板标识重复")
+            self._templates[template.template_id] = template
+
+    def create(self, name: str, template_id: str) -> AgentRecord:
+        """从受信模板创建稳定身份及默认会话。"""
+        text_value(name, "Agent 名称", max_length=128)
+        identifier(template_id, "模板标识")
+        template = self._templates.get(template_id)
+        if template is None:
+            raise CoreError("TEMPLATE_NOT_FOUND", "Agent 模板不存在")
+        agent_id = uuid4().hex
+        with transaction(self._db) as db:
+            cursor = db.execute(
+                """
+                INSERT INTO agents (agent_id, name, template_id, model_endpoint, system_prompt)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING
+            """,
+                (agent_id, name, template_id, template.model_endpoint, template.system_prompt),
+            )
+            if cursor.rowcount != 1:
+                raise CoreError("AGENT_NAME_CONFLICT", "Agent 名称已存在")
+            db.execute(
+                "INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, 'default')",
+                (agent_id, uuid4().hex),
+            )
+        return self.get(agent_id)
+
+    def get(self, agent_id: str) -> AgentRecord:
+        """读取指定 Agent 的配置和运行回执。"""
+        row = self._db.execute(AGENT_VIEW + " WHERE a.agent_id = ?", (agent_id,)).fetchone()
+        if row is None:
+            raise CoreError("AGENT_NOT_FOUND", "Agent 不存在")
+        return AgentRecord(**dict(row))
+
+    def list(self) -> tuple[AgentRecord, ...]:
+        """按名称读取集群 Agent 目录。"""
+        return tuple(
+            AgentRecord(**dict(row)) for row in self._db.execute(AGENT_VIEW + " ORDER BY a.name")
+        )
+
+    def update_config(
+        self,
+        agent_id: str,
+        *,
+        expected_revision: int,
+        model_endpoint: str | None,
+        system_prompt: str,
+    ) -> AgentRecord:
+        """按已读取的修订更新模型引用和系统提示词。"""
+        _validate_config(model_endpoint, system_prompt)
+        if type(expected_revision) is not int or not 0 <= expected_revision <= 2**63 - 1:
+            raise CoreError("INVALID_ARGUMENT", "Agent 配置修订无效")
+        require_agent(self._db, agent_id)
+        cursor = self._db.execute(
+            """
+            UPDATE agents SET model_endpoint = ?, system_prompt = ?,
+                              config_revision = config_revision + 1
+            WHERE agent_id = ? AND config_revision = ?
+        """,
+            (model_endpoint, system_prompt, agent_id, expected_revision),
+        )
+        if cursor.rowcount != 1:
+            raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 配置修订已经变化")
+        return self.get(agent_id)
+
+    def create_session(self, agent_id: str, name: str) -> AgentSession:
+        """为已有 Agent 创建独立的会话。"""
+        text_value(name, "会话名称", max_length=128)
+        require_agent(self._db, agent_id)
+        session = AgentSession(agent_id, uuid4().hex, name)
+        cursor = self._db.execute(
+            """
+            INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, ?)
+            ON CONFLICT(agent_id, name) DO NOTHING
+        """,
+            (session.agent_id, session.session_id, session.name),
+        )
+        if cursor.rowcount != 1:
+            raise CoreError("SESSION_NAME_CONFLICT", "Agent 下已有同名会话")
+        return session
+
+    def sessions(self, agent_id: str) -> tuple[AgentSession, ...]:
+        """列出指定 Agent 的会话。"""
+        require_agent(self._db, agent_id)
+        return tuple(
+            AgentSession(*row)
+            for row in self._db.execute(
+                "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? ORDER BY name",
+                (agent_id,),
+            )
+        )
+
+    def attach_run(self, agent_id: str, instance_id: str) -> AgentRun:
+        """记录宿主已确认就绪的实例，并接受同一回执的重试。"""
+        identifier(instance_id, "运行实例标识")
+        with transaction(self._db) as db:
+            agent = self.get(agent_id)
+            if agent.instance_id == instance_id:
+                return AgentRun(agent_id, instance_id)
+            if agent.instance_id is not None:
+                raise CoreError("AGENT_ALREADY_RUNNING", "Agent 已有运行实例")
+            cursor = db.execute(
+                """
+                INSERT INTO agent_runs (instance_id, agent_id, active) VALUES (?, ?, 1)
+                ON CONFLICT(instance_id) DO NOTHING
+            """,
+                (instance_id, agent_id),
+            )
+            if cursor.rowcount != 1:
+                raise CoreError("STALE_AGENT_RUN", "运行实例标识已使用")
+        return AgentRun(agent_id, instance_id)
+
+    def detach_run(self, run: AgentRun) -> None:
+        """记录宿主确认的退出，中断该次运行尚未结算的投递。"""
+        with transaction(self._db) as db:
+            cursor = db.execute(
+                """
+                UPDATE agent_runs SET active = 0
+                WHERE agent_id = ? AND instance_id = ? AND active = 1
+            """,
+                (run.agent_id, run.instance_id),
+            )
+            if cursor.rowcount == 1:
+                _interrupted(db, run.instance_id)
