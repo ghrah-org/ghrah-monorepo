@@ -29,7 +29,7 @@ __all__ = [
     "submit_tool_schema",
 ]
 
-PROMPT_VERSION = "qc-rubric-v2"
+PROMPT_VERSION = "qc-rubric-v3"
 
 SYSTEM_PROMPT = """你是 ability 包（能力包）的静态质检员。你的任务是对一个 skill 成员做六项检查，
 并把结论通过 submit_findings 提交。
@@ -80,7 +80,8 @@ SYSTEM_PROMPT = """你是 ability 包（能力包）的静态质检员。你的�
 
 1. 只提交 S1 / S2 / S3 / S4 / S6 / S7 六项，每项恰好一条，`items` 必须恰好 6 条；
    S5（重复度）本版不检查，不要提交。`detail` 与 `location` 必填。
-2. 严重级只能是 high / warn / info，且必须在上面标明的范围内。
+2. 严重级只能是 high / warn / info，且必须在上面标明的范围内；它只是**建议优先级**，
+   不再决定是否准入（模型判定统一按建议处理，不阻断）。
 3. status 只能是 pass / fail / skip。**不确定就判 skip**，并在 detail 写清为什么无法裁决；不要靠猜。
 4. location 必填：包内相对路径 + 行号，例如 `skills/research/SKILL.md:42`。
    判 pass 时也要指向检查对象。
@@ -90,6 +91,8 @@ SYSTEM_PROMPT = """你是 ability 包（能力包）的静态质检员。你的�
    但不要重复计算哈希或猜文件内容。
 8. 正文原文已随首条消息给出。**除标注「已截断」的情况外，不要用 read_file 重复读取正文**；
    工具只用于核对事实与正文都没展开的引用文件。
+9. 任何 `status` 为 `fail` 的项都必须给出 `suggestion`：具体、可执行的修复动作（改哪个字段、
+   补什么内容）。pass 项的 `suggestion` 留空字符串。`detail` 写清问题原因与判断依据。
 
 ## 工作方式
 
@@ -134,8 +137,19 @@ def submit_tool_schema() -> dict[str, Any]:
                                     "items": {"type": "string"},
                                     "maxItems": 5,
                                 },
+                                "suggestion": {
+                                    "type": "string",
+                                    "description": "非 pass 项的修复建议；pass 项留空字符串",
+                                },
                             },
-                            "required": ["id", "severity", "status", "detail", "location"],
+                            "required": [
+                                "id",
+                                "severity",
+                                "status",
+                                "detail",
+                                "location",
+                                "suggestion",
+                            ],
                         },
                     }
                 },

@@ -71,6 +71,7 @@ class _SubmissionItem(BaseModel):
     detail: str = ""
     location: str = ""
     evidence: list[str] = []
+    suggestion: str = ""
 
 
 class _Submission(BaseModel):
@@ -262,6 +263,7 @@ class AgentCheckEngine:
                                     detail=item.detail,
                                     location=item.location,
                                     evidence=list(item.evidence),
+                                    suggestion=item.suggestion,
                                 )
                                 for item in submitted.items
                             ],
@@ -325,7 +327,9 @@ class AgentCheckEngine:
             return
 
 
-_ITEM_FIELDS = frozenset({"id", "severity", "status", "detail", "location", "evidence"})
+_ITEM_FIELDS = frozenset(
+    {"id", "severity", "status", "detail", "location", "evidence", "suggestion"}
+)
 
 _EXPECTED_IDS = tuple(spec.check_id for spec in SKILL_CHECKS)
 """rubric 的六项编号（S5 预留不在内）。"""

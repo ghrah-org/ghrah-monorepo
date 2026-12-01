@@ -76,6 +76,8 @@ def _item_view(item: StaticItem) -> QualityStaticItemView:
         detail=item.detail,
         location=item.location,
         evidence=list(item.evidence),
+        criterion=item.criterion,
+        suggestion=item.suggestion,
     )
 
 

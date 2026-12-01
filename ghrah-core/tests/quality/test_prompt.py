@@ -31,7 +31,7 @@ def _message(tmp_path, *, body_limit: int = 32_000) -> tuple[str, dict]:
 
 
 def test_prompt_version_is_bumped() -> None:
-    assert PROMPT_VERSION == "qc-rubric-v2"
+    assert PROMPT_VERSION == "qc-rubric-v3"
 
 
 def test_body_is_injected_exactly_once(tmp_path) -> None:

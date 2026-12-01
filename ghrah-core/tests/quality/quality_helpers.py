@@ -176,8 +176,9 @@ def failing_item(
     status: ItemStatus = ItemStatus.FAIL,
     detail: str = "发现不一致",
     location: str = "skills/demo-guide/SKILL.md:3",
+    suggestion: str = "补齐缺失字段并同步 ability.yaml",
 ) -> StaticItem:
-    """造一条失败项。"""
+    """造一条失败项（带修复建议）。"""
 
     return StaticItem(
         id=check_id,
@@ -186,6 +187,7 @@ def failing_item(
         status=status,
         detail=detail,
         location=location,
+        suggestion=suggestion,
     )
 
 
@@ -201,6 +203,7 @@ def submit_call(items: list[StaticItem], *, call_id: str = "call-submit") -> LLM
                 "detail": item.detail,
                 "location": item.location,
                 "evidence": item.evidence,
+                "suggestion": item.suggestion,
             }
             for item in items
         ]

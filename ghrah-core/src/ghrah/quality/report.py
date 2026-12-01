@@ -93,6 +93,7 @@ def normalize_skill_items(task: CheckTask, items: Sequence[StaticItem]) -> list[
                     status=ItemStatus.SKIP,
                     detail="未产出该检查项的结论",
                     location=fallback_location,
+                    criterion=spec.criterion,
                 )
             )
             continue
@@ -112,7 +113,14 @@ def normalize_skill_items(task: CheckTask, items: Sequence[StaticItem]) -> list[
                 }
             )
         normalized.append(
-            item.model_copy(update={"name": spec.name, "severity": severity, "location": location})
+            item.model_copy(
+                update={
+                    "name": spec.name,
+                    "severity": severity,
+                    "location": location,
+                    "criterion": spec.criterion,
+                }
+            )
         )
     return normalized
 

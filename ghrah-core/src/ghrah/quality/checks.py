@@ -38,20 +38,52 @@ class CheckSpec:
         check_id: 编号（``S1``…）
         name: 名称
         severities: 允许被判定出的严重级；顺序即提示词里的优先级
+        criterion: 检查点说明（这条检查到底看什么），报告里直接展示给用户
     """
 
     check_id: str
     name: str
     severities: tuple[Severity, ...]
+    criterion: str = ""
 
 
 SKILL_CHECKS: tuple[CheckSpec, ...] = (
-    CheckSpec("S1", "声明与正文一致", (Severity.HIGH,)),
-    CheckSpec("S2", "description 三要素", (Severity.HIGH, Severity.WARN)),
-    CheckSpec("S3", "资源引用完整（双向）", (Severity.HIGH, Severity.WARN)),
-    CheckSpec("S4", "脚本可加载", (Severity.HIGH, Severity.WARN)),
-    CheckSpec("S6", "安全", (Severity.HIGH,)),
-    CheckSpec("S7", "自一致性", (Severity.WARN,)),
+    CheckSpec(
+        "S1",
+        "声明与正文一致",
+        (Severity.HIGH,),
+        "frontmatter 与 ability.yaml 的成员声明是否一致，frontmatter 字段是否合法",
+    ),
+    CheckSpec(
+        "S2",
+        "description 三要素",
+        (Severity.HIGH, Severity.WARN),
+        "description 是否同时说明 what / when-to-use / when-not-to-use",
+    ),
+    CheckSpec(
+        "S3",
+        "资源引用完整（双向）",
+        (Severity.HIGH, Severity.WARN),
+        "正文引用与成员声明的 references/assets/scripts 是否双向完整",
+    ),
+    CheckSpec(
+        "S4",
+        "脚本可加载",
+        (Severity.HIGH, Severity.WARN),
+        "声明的脚本能否静态加载（语法、第三方依赖、入口约定）",
+    ),
+    CheckSpec(
+        "S6",
+        "安全",
+        (Severity.HIGH,),
+        "是否存在明文凭证、破坏性命令、远程管道执行、提示词注入或过宽权限",
+    ),
+    CheckSpec(
+        "S7",
+        "自一致性",
+        (Severity.WARN,),
+        "正文描述的行为 / 产物路径 / 依赖是否与脚本实际一致",
+    ),
 )
 """本版真正执行的 skill 组检查（六项，纯顺序即报告里的顺序）。"""
 

@@ -116,11 +116,13 @@ class StaticItem(BaseModel):
     Attributes:
         id: 检查项编号（``S1``–``S7`` / ``O1``–``O4``）
         name: 检查项名称
-        severity: 严重级
+        severity: 建议优先级（模型判定只作建议，不阻断准入）
         status: 结论
-        detail: 一句话结论
+        detail: 一句话结论（非 pass 时写具体问题原因）
         location: 包内相对路径 + 行号；无结论时也要指向检查对象
         evidence: 命中的具体内容（凭证片段已脱敏）
+        criterion: 检查点说明（这条检查到底看什么，来自 rubric）
+        suggestion: 修复建议（非 pass 项才有；给出可执行动作）
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -132,6 +134,8 @@ class StaticItem(BaseModel):
     detail: str = ""
     location: str = ""
     evidence: list[str] = Field(default_factory=list)
+    criterion: str = ""
+    suggestion: str = ""
 
 
 class GroupCounts(BaseModel):

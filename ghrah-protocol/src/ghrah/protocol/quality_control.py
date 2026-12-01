@@ -109,6 +109,10 @@ class QualityStaticItemView(BaseModel):
     detail: str = ""
     location: str = ""
     evidence: list[str] = Field(default_factory=list)
+    criterion: str = ""
+    """检查点说明（这条检查看什么）。"""
+    suggestion: str = ""
+    """修复建议（非 pass 项才有）。"""
 
 
 class QualityGroupCountsView(BaseModel):

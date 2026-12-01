@@ -49,14 +49,25 @@ def test_all_pass_yields_pass(tmp_path):
     assert report.static.skill.reserved[0].id == "S5"
 
 
-def test_high_failure_rejects(tmp_path):
+def test_model_failure_is_advisory_not_blocking(tmp_path):
+    """模型判定统一按建议级：high fail 也只会得到 pass_with_warn，不阻断准入。"""
+
     items = all_pass_items()
-    items[0] = failing_item("S1", severity=Severity.HIGH)
+    items[0] = failing_item("S1", severity=Severity.HIGH, suggestion="补齐 frontmatter 的 name")
     report = build_report(task=_task(tmp_path), items=items, engine=ENGINE)
 
-    assert report.verdict is Verdict.REJECT
-    assert report.admissible_for_evolution is False
+    assert report.verdict is Verdict.PASS_WITH_WARN
+    assert report.admissible_for_evolution is True
     assert report.static.skill.counts.fail == 1
+    failing = report.static.skill.items[0]
+    assert failing.suggestion == "补齐 frontmatter 的 name"
+    assert failing.criterion  # 检查点说明由 rubric 填入
+
+
+def test_every_skill_item_carries_its_criterion(tmp_path):
+    report = build_report(task=_task(tmp_path), items=all_pass_items(), engine=ENGINE)
+
+    assert all(item.criterion for item in report.static.skill.items)
 
 
 def test_warn_failure_passes_with_warning(tmp_path):

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ghrah.quality.models import ItemStatus, Severity, StaticItem, Verdict
+from ghrah.quality.models import ItemStatus, StaticItem, Verdict
 
 __all__ = ["decide_verdict", "unresolved_ids"]
 
@@ -23,15 +23,13 @@ def decide_verdict(items: Sequence[StaticItem]) -> Verdict:
         items: skill 组检查项
 
     Returns:
-        任一 high 失败 → ``reject``；无 high 失败但有 warn 失败 → ``pass_with_warn``；
-        其余（含全 pass 与 skip）→ ``pass``
+        任一非 pass 结论 → ``pass_with_warn``（模型判定只作建议，不阻断准入）；
+        其余（含全 pass 与 skip）→ ``pass``。``reject`` 保留给未来的规则型硬检查，
+        模型判定路径不再产出它。
     """
 
     for item in items:
-        if item.status is ItemStatus.FAIL and item.severity is Severity.HIGH:
-            return Verdict.REJECT
-    for item in items:
-        if item.status is ItemStatus.FAIL and item.severity is Severity.WARN:
+        if item.status is ItemStatus.FAIL:
             return Verdict.PASS_WITH_WARN
     return Verdict.PASS
 

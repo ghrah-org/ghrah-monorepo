@@ -77,7 +77,7 @@ async def test_create_status_result_list_happy_path(tmp_path):
         await service.aclose()
 
 
-async def test_high_failure_lands_in_report(tmp_path):
+async def test_model_failure_lands_in_report_as_advisory(tmp_path):
     package = make_package(tmp_path / "pkg")
     items = all_pass_items()
     items[0] = failing_item("S1", severity=Severity.HIGH, detail="frontmatter 与声明不一致")
@@ -86,8 +86,9 @@ async def test_high_failure_lands_in_report(tmp_path):
         handle = await service.create(root=tmp_path / "checks", package=package)
         await _wait(service, tmp_path / "checks", handle.check_id)
         report = await service.result(root=tmp_path / "checks", check_id=handle.check_id)
-        assert report.verdict is Verdict.REJECT
-        assert report.admissible_for_evolution is False
+        assert report.verdict is Verdict.PASS_WITH_WARN
+        assert report.admissible_for_evolution is True
+        assert report.static.skill.items[0].suggestion
     finally:
         await service.aclose()
 

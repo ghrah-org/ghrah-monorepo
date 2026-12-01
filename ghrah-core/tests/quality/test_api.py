@@ -83,7 +83,7 @@ async def test_catalog_roundtrip(tmp_path):
         await catalog.aclose()
 
 
-async def test_reject_flows_through_api(tmp_path):
+async def test_advisory_failure_flows_through_api(tmp_path):
     package = make_package(tmp_path / "pkg")
     root = str(tmp_path / "checks")
     items = all_pass_items()
@@ -93,8 +93,9 @@ async def test_reject_flows_through_api(tmp_path):
         handle = await catalog.quality_create(root=root, package=str(package))
         await _wait(catalog, root, handle.check_id)
         report = await catalog.quality_result(root=root, check_id=handle.check_id)
-        assert str(report.verdict) == "reject"
-        assert report.admissible_for_evolution is False
+        assert str(report.verdict) == "pass_with_warn"
+        assert report.admissible_for_evolution is True
+        assert report.static.skill.items[0].suggestion
     finally:
         await catalog.aclose()
 
