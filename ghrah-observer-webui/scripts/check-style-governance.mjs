@@ -130,6 +130,10 @@ function scanFile(path) {
   return { rel, counts };
 }
 
+// 运行时注入的页面皮肤：不走 Vite 的 CSS 管线与 @layer token 体系，自带页面级 palette，
+// 因此不参与全局 token 治理。豁免必须在这里显式登记，不允许用「扔进 public/」绕开 ratchet。
+const EXEMPT_FILES = new Set(["packages/observer-web/public/evolution-workbench.css"]);
+
 const files = [join(WEBUI_ROOT, "packages"), join(WEBUI_ROOT, "vscode-extension")]
   .filter((dir) => {
     try {
@@ -138,7 +142,8 @@ const files = [join(WEBUI_ROOT, "packages"), join(WEBUI_ROOT, "vscode-extension"
       return false;
     }
   })
-  .flatMap((dir) => walkFiles(dir));
+  .flatMap((dir) => walkFiles(dir))
+  .filter((path) => !EXEMPT_FILES.has(relative(WEBUI_ROOT, path).split(sep).join("/")));
 
 const scan = files.map(scanFile);
 const totals = {};
