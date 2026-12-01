@@ -40,7 +40,7 @@ ghrah-kernel/
 
 宿主在 `LaunchCatalog` 中预先声明模块、解释器、固定参数、环境和连接绑定。空清单拒绝所有服务启动；请求只能选择清单条目及启动实例键，不能提交模块路径或环境覆盖。`entry_key` 选择条目，省略时使用 `kind`；兼容字段 `fixture` 只选择清单中显式声明的 `variant`，Kernel 不再解释故障模式。
 
-`_kernel` 是供宿主注入连接 FD 的低层入口，必须显式传入 `--config <宿主配置文件>`。宿主可以用 `--distribution-version` 提供发行版版本，`hello` 和系统回执用 `version` 返回该值。配置必须包含 `identities`、`launches` 和 `callers`；`identities` 是唯一静态身份来源，`callers` 分别声明 `control`、`observer`、`peer` 三个预建连接的主体、解析 Scope 与诊断许可。所有连接和启动条目的绑定均从该目录核定，服务身份快照由装配层派生。若条目保留了内嵌身份快照，则必须与宿主完全一致；未知主体、非法 Scope 或快照漂移在创建服务子进程前失败。普通客户端的 `hello` 或业务 payload 不能覆盖这些绑定。
+`_kernel` 是供宿主注入连接 FD 的低层入口，必须显式传入 `--config <宿主配置文件>` 和控制连接的描述符及凭证。宿主可以用 `--distribution-version` 提供发行版版本，`hello` 和系统回执用 `version` 返回该值。配置必须包含 `identities`、`launches` 和 `callers`；`identities` 是唯一静态身份来源，`callers` 声明 `control` 连接的主体、解析 Scope 和诊断许可。还可声明 `observer` 与 `peer` 连接，每个连接都须配套传入描述符与凭证。所有连接和启动条目的绑定均从该目录核定，服务身份快照由装配层派生。若条目保留了内嵌身份快照，则必须与宿主完全一致；未知主体、非法 Scope 或快照漂移在创建服务子进程前失败。普通客户端的 `hello` 或业务 payload 不能覆盖这些绑定。
 
 控制信封使用 `mechanism-e1`。命名挂载核对 `scheme_id` 与 `domain_id`，对整个实例撤权时使用 `{"type":"domain","domain_id":"…"}`。重新启动服务后，新实例取得新的标识。旧引用按原实例状态失效。
 

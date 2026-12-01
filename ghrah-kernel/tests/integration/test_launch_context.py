@@ -158,5 +158,5 @@ def test_launch_records_and_host_configuration_reject_ambiguous_or_injected_entr
         replace(record, arguments=("--provider-fd=999",))
     with pytest.raises(ValueError, match="模块"):
         replace(record, module="os;echo")
-    with pytest.raises(ValueError, match="三个"):
-        host_configuration({"launches": [], "callers": {}})
+    with pytest.raises(ValueError, match="控制连接"):
+        host_configuration({"identities": identities().to_dict(), "launches": [], "callers": {}})

@@ -6,7 +6,7 @@ on:
     branches: [main, feat/v0.3.0]
 
 jobs:
-  kernel:
+  python:
     strategy:
       fail-fast: false
       matrix:
@@ -18,12 +18,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run python ghrah-kernel/tools/check_file_lengths.py
-      - run: uv run ruff check ghrah-kernel
-      - run: uv run ruff format --check ghrah-kernel
-      - name: 内核测试
+      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init
+      - run: uv run ruff check ghrah-kernel ghrah-init
+      - run: uv run ruff format --check ghrah-kernel ghrah-init
+      - name: 内核与启动测试
         timeout-minutes: 10
-        run: uv run pytest ghrah-kernel -q -W error -o faulthandler_timeout=30
+        run: uv run pytest ghrah-kernel ghrah-init -q -W error -o faulthandler_timeout=30
       - name: 隔离安装与命名服务启动
         run: |
           uv build --package ghrah-kernel --out-dir dist/kernel-check

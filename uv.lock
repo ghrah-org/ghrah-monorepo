@@ -4,6 +4,7 @@ requires-python = "==3.15.*"
 
 [manifest]
 members = [
+    "ghrah-init",
     "ghrah-kernel",
     "ghrah-monorepo",
 ]
@@ -42,6 +43,17 @@ wheels = [
 ]
 
 [[package]]
+name = "ghrah-init"
+version = "0.1.0a0"
+source = { editable = "ghrah-init" }
+dependencies = [
+    { name = "ghrah-kernel" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ghrah-kernel", editable = "ghrah-kernel" }]
+
+[[package]]
 name = "ghrah-kernel"
 version = "0.1.0a0"
 source = { editable = "ghrah-kernel" }
@@ -57,6 +69,7 @@ name = "ghrah-monorepo"
 version = "0.3.0.dev0"
 source = { virtual = "." }
 dependencies = [
+    { name = "ghrah-init" },
     { name = "ghrah-kernel" },
 ]
 
@@ -68,7 +81,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ghrah-kernel", editable = "ghrah-kernel" }]
+requires-dist = [
+    { name = "ghrah-init", editable = "ghrah-init" },
+    { name = "ghrah-kernel", editable = "ghrah-kernel" },
+]
 
 [package.metadata.requires-dev]
 dev = [

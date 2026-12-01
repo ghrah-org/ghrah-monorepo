@@ -16,10 +16,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="ghrah 应用微内核宿主")
     subcommands = parser.add_subparsers(dest="command", required=True)
     kernel = subcommands.add_parser("_kernel", help=argparse.SUPPRESS)
-    for name in ("control-fd", "observer-fd", "peer-fd"):
-        kernel.add_argument(f"--{name}", type=int, required=True)
-    for name in ("control-token", "observer-token", "peer-token", "report"):
-        kernel.add_argument(f"--{name}", required=True)
+    for name in ("control", "observer", "peer"):
+        kernel.add_argument(f"--{name}-fd", type=int, required=name == "control")
+        kernel.add_argument(f"--{name}-token", required=name == "control")
+    kernel.add_argument("--report", required=True)
     kernel.add_argument("--config", required=True, help="受信宿主配置文件")
     kernel.add_argument("--distribution-version", help="当前发行版版本")
     args = parser.parse_args()

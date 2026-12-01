@@ -14,27 +14,37 @@ from .kernel.runtime import Kernel
 
 
 async def run_kernel(
-    control_fd,
-    control_token,
-    observer_fd,
-    observer_token,
-    report_path,
-    peer_fd,
-    peer_token,
-    configuration,
+    control_fd: int,
+    control_token: str,
+    observer_fd: int | None,
+    observer_token: str | None,
+    report_path: str,
+    peer_fd: int | None,
+    peer_token: str | None,
+    configuration: dict,
     *,
     version: str | None = None,
-):
+) -> None:
+    """校验受信连接并运行内核，退出时写入资源报告。"""
     catalog, bindings = host_configuration(configuration)
+    endpoints: dict[str, tuple[int, str]] = {}
+    for name, fd, token in (
+        ("control", control_fd, control_token),
+        ("observer", observer_fd, observer_token),
+        ("peer", peer_fd, peer_token),
+    ):
+        if fd is None and token is None and name not in bindings:
+            continue
+        if fd is None or fd < 0 or not token or name not in bindings:
+            raise ValueError(f"预建连接 {name} 必须同时声明绑定、文件描述符和凭证")
+        endpoints[name] = (fd, token)
+    if len({fd for fd, _ in endpoints.values()}) != len(endpoints):
+        raise ValueError("预建连接的文件描述符必须互不相同")
     kernel = Kernel(launch_catalog=catalog, version=version)
-    kernel.attach_caller(
-        Connection(control_fd), control_token, "bootstrap", **asdict(bindings["control"])
-    )
-    kernel.attach_caller(
-        Connection(observer_fd), observer_token, "observer", **asdict(bindings["observer"])
-    )
-    kernel.attach_caller(Connection(peer_fd), peer_token, "observer", **asdict(bindings["peer"]))
     try:
+        for name, (fd, token) in endpoints.items():
+            role = "bootstrap" if name == "control" else "observer"
+            kernel.attach_caller(Connection(fd), token, role, **asdict(bindings[name]))
         await kernel.stop.wait()
     finally:
         await kernel.aclose()

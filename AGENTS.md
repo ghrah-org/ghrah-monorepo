@@ -1,6 +1,7 @@
 # ghrah v0.3.0 工作区
 
-[ghrah-kernel](ghrah-kernel/README.md) 是当前唯一的工作区成员，包含微内核、服务监督者和结构化消息 SDK。源码在 `ghrah-kernel/src/ghrah_kernel/`，测试在 `ghrah-kernel/tests/`。
+- [ghrah-kernel](ghrah-kernel/README.md) 提供微内核、服务监督者和结构化消息 SDK。
+- [ghrah-init](ghrah-init/README.md) 提供系统启动和关闭入口。
 
 ## 开发与验收
 
@@ -13,9 +14,9 @@
 
 ```sh
 uv sync --locked
-uv run python ghrah-kernel/tools/check_file_lengths.py
-uv run ruff check ghrah-kernel
-uv run ruff format --check ghrah-kernel
-uv run pytest ghrah-kernel -q -W error -o faulthandler_timeout=30
-uv build --package ghrah-kernel
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init
+uv run ruff check ghrah-kernel ghrah-init
+uv run ruff format --check ghrah-kernel ghrah-init
+uv run pytest ghrah-kernel ghrah-init -q -W error -o faulthandler_timeout=30
+uv build --all-packages
 ```

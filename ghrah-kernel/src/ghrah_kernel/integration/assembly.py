@@ -13,12 +13,10 @@ from .identity import StaticIdentityConfig
 
 def host_configuration(data: dict) -> tuple[LaunchCatalog, dict[str, CallerBinding]]:
     """核定固定控制连接和启动记录，不接收请求级环境或模块覆盖。"""
-    if set(data) != {"identities", "launches", "callers"} or set(data["callers"]) != {
-        "control",
-        "observer",
-        "peer",
-    }:
-        raise ValueError("宿主配置必须显式声明身份目录、启动清单和三个预建连接绑定")
+    if set(data) != {"identities", "launches", "callers"} or not isinstance(data["callers"], dict):
+        raise ValueError("宿主配置必须显式声明身份目录、启动清单和预建连接绑定")
+    if not {"control"} <= data["callers"].keys() <= {"control", "observer", "peer"}:
+        raise ValueError("宿主配置必须声明控制连接，观察端与对等连接可选")
     identities = StaticIdentityConfig.from_dict(data["identities"])
 
     def binding(value: dict) -> CallerBinding:

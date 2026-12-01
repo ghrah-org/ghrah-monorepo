@@ -11,6 +11,7 @@ import pytest
 from _runtime_host import A1, SVC, U1, U2, identities
 
 from ghrah_kernel.integration.assembly import host_configuration
+from ghrah_kernel.kernel_main import run_kernel
 from ghrah_kernel.launch import LaunchRecord
 
 
@@ -87,3 +88,22 @@ def test_service_administrator_cannot_drift_from_control_binding():
     )
     with pytest.raises(ValueError, match="管理主体"):
         host_configuration(data)
+
+
+@pytest.mark.parametrize(
+    "observer_fd,observer_token,error",
+    [
+        (None, None, "必须同时声明"),
+        (4, None, "必须同时声明"),
+        (3, "observer", "必须互不相同"),
+    ],
+)
+async def test_kernel_rejects_incomplete_or_duplicate_connection_arguments(
+    observer_fd, observer_token, error, tmp_path
+):
+    data = configuration()
+    del data["callers"]["peer"]
+    report = tmp_path / "kernel.json"
+    with pytest.raises(ValueError, match=error):
+        await run_kernel(3, "control", observer_fd, observer_token, str(report), None, None, data)
+    assert not report.exists()
