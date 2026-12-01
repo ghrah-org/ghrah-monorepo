@@ -349,6 +349,7 @@ export default {
     create: "新建任务",
     start: "启动",
     retry: "重试",
+    cancel: "结束任务",
     noSelection: "选择左侧任务查看详情。",
     empty: "当前过滤条件下没有任务。",
     notConnected: "未连接 Observer HTTP API，无法加载质量检查任务。",
@@ -364,6 +365,7 @@ export default {
       running: "执行中",
       done: "已完成",
       failed: "失败",
+      cancelled: "已停止",
       interrupted: "已中断",
       stale: "过期",
       invalid: "无效",
@@ -382,6 +384,7 @@ export default {
       created: "已创建任务 {id}（{state}）",
       started: "已启动任务 {id}，等待状态轮询",
       retried: "已提交重试任务 {id}，从头开始执行",
+      cancelled: "已结束任务 {id}",
     },
     report: {
       title: "报告",

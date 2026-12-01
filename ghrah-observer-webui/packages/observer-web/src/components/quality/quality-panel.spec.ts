@@ -59,14 +59,23 @@ function json(payload: unknown, status = 200): Response {
   });
 }
 
-function stubApi(created = false, failed = false): ReturnType<typeof vi.fn> {
+function stubApi(created = false, failed = false, running = false): ReturnType<typeof vi.fn> {
   const createdTask = { ...SUMMARY, check_id: "newid999" };
-  const listed = failed ? [{ ...SUMMARY, state: "failed" }] : [SUMMARY];
+  const listed = running
+    ? [{ ...SUMMARY, state: "running" }]
+    : failed
+      ? [{ ...SUMMARY, state: "failed" }]
+      : [SUMMARY];
   const mock = vi.fn((url: string, init?: RequestInit) => {
     const target = String(url);
     if (target.endsWith("/api/v1/quality/config")) return Promise.resolve(json({ root: "/root" }));
     if (target.includes("/api/v1/agentconf/endpoints")) return Promise.resolve(json(ENDPOINTS));
     if (target.includes("/api/v1/ability-package-groups")) return Promise.resolve(json(GROUPS));
+    if (target.includes("/cancel") && init?.method === "POST") {
+      return Promise.resolve(
+        json({ check_id: "abc12345", state: "cancelled", progress: {}, engine: {} }, 202),
+      );
+    }
     if (target.includes("/start") && init?.method === "POST") {
       return Promise.resolve(
         json({ check_id: "abc12345", state: "queued", progress: {}, engine: {} }, 202),
@@ -139,6 +148,25 @@ describe("QualityPanel", () => {
       ),
     ).toBe(true);
     expect(wrapper.text()).toContain("retrying from scratch");
+  });
+
+  it("stops a running task and shows the stopped hint", async () => {
+    activateProject();
+    const fetchMock = stubApi(false, false, true);
+    const wrapper = mount(QualityPanel, { props: { projectId: "p1" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const stop = wrapper.findAll("button").find((button) => button.text().includes("Stop task"));
+    expect(stop).toBeTruthy();
+    await stop?.trigger("click");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) => String(url).includes("/cancel") && init?.method === "POST",
+      ),
+    ).toBe(true);
+    expect(wrapper.text()).toContain("stopped");
   });
 
   it("creates a task from the dialog and refreshes the list", async () => {

@@ -369,6 +369,7 @@ export default {
     create: "New task",
     start: "Start",
     retry: "Retry",
+    cancel: "Stop task",
     noSelection: "Select a task to inspect it.",
     empty: "No tasks match the current filter.",
     notConnected: "Observer HTTP API is not connected, so quality tasks cannot be loaded.",
@@ -390,6 +391,7 @@ export default {
       running: "Running",
       done: "Done",
       failed: "Failed",
+      cancelled: "Stopped",
       interrupted: "Interrupted",
       stale: "Stale",
       invalid: "Invalid",
@@ -408,6 +410,7 @@ export default {
       created: "Task {id} created ({state})",
       started: "Task {id} started; polling for status",
       retried: "Task {id} is retrying from scratch",
+      cancelled: "Task {id} stopped",
     },
     report: {
       title: "Report",

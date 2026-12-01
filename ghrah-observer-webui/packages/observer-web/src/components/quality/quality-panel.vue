@@ -39,7 +39,7 @@ const flash = ref("");
 let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
 const ACTIVE = new Set(["queued", "running"]);
-const ABNORMAL = new Set(["failed", "interrupted", "stale"]);
+const ABNORMAL = new Set(["failed", "cancelled", "interrupted", "stale"]);
 
 const projectName = computed(() => projects.projects.get(props.projectId)?.name ?? props.projectId);
 const filteredTasks = computed(() => {
@@ -62,7 +62,13 @@ const selectedReport = computed(() =>
 const canStart = computed(
   () => selectedTask.value?.state === "pending" || selectedTask.value?.state === "interrupted",
 );
-const canRetry = computed(() => selectedTask.value?.state === "failed");
+const canRetry = computed(
+  () => selectedTask.value?.state === "failed" || selectedTask.value?.state === "cancelled",
+);
+const canCancel = computed(() => {
+  const state = selectedTask.value?.state;
+  return state === "pending" || state === "queued" || state === "running";
+});
 const engineInfo = computed(() => {
   const fromStatus = selectedStatus.value?.engine;
   if (fromStatus?.model) return fromStatus;
@@ -144,6 +150,15 @@ async function retrySelected(): Promise<void> {
   if (ok) {
     quality.startPolling();
     showFlash(t("quality.flash.retried", { id: selectedId.value }));
+  }
+}
+
+async function cancelSelected(): Promise<void> {
+  if (!selectedId.value) return;
+  const ok = await quality.cancel(selectedId.value);
+  if (ok) {
+    quality.stopPolling();
+    showFlash(t("quality.flash.cancelled", { id: selectedId.value }));
   }
 }
 
@@ -284,6 +299,9 @@ async function submitCreate(input: CreateQualityTaskInput): Promise<void> {
             </UiButton>
             <UiButton v-if="canRetry" variant="secondary" size="sm" @click="retrySelected">
               {{ t("quality.retry") }}
+            </UiButton>
+            <UiButton v-if="canCancel" variant="secondary" size="sm" @click="cancelSelected">
+              {{ t("quality.cancel") }}
             </UiButton>
           </div>
 
@@ -547,6 +565,10 @@ async function submitCreate(input: CreateQualityTaskInput): Promise<void> {
 .quality-dot.is-running,
 .quality-dot.is-queued {
   background: var(--color-warn);
+}
+
+.quality-dot.is-cancelled {
+  background: var(--color-text-muted);
 }
 
 .quality-row-skill {

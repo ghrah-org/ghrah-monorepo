@@ -293,6 +293,24 @@ export function useQualityCheck() {
     }
   }
 
+  async function cancel(checkId: string): Promise<boolean> {
+    try {
+      const payload = await qualityRequest(
+        `${API_PREFIX}/tasks/${encodeURIComponent(checkId)}/cancel`,
+        { method: "POST" },
+      );
+      statuses.value = {
+        ...statuses.value,
+        [checkId]: QualityCheckStatusViewSchema.parse(payload),
+      };
+      await refresh();
+      return true;
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : String(cause);
+      return false;
+    }
+  }
+
   function stopPolling(): void {
     if (timer) clearInterval(timer);
     timer = undefined;
@@ -352,6 +370,7 @@ export function useQualityCheck() {
     fetchReport,
     create,
     start,
+    cancel,
     startPolling,
     stopPolling,
   };
