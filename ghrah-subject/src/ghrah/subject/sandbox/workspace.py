@@ -25,7 +25,10 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from ghrah.protocol.payloads.project import WritableWorkspaceSpec
 
 from ghrah.subject.workspace import (
     PlainWorkspaceProvider,
@@ -39,9 +42,13 @@ from ghrah.subject.workspace import (
     path_to_locator,
 )
 from ghrah.subject.workspace.models import WorkspaceStatus
+from ghrah.subject.workspace.project_config import MountedWorkspace, ProjectWorkspaceStore
 from ghrah.subject.workspace.providers.base import WorkspaceProvider
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from ghrah.subject.project.models import ProjectRecord
     from ghrah.subject.sandbox.executor import SandboxExecutor
 
 __all__ = [
@@ -90,8 +97,15 @@ class WorkspaceManager:
         owns_sandbox: bool = True,
         db_path: str | None = None,
         subject_id: str = "default",
+        bootstrap_locator: str = "",
+        filesystem_roots: tuple[str, ...] = (),
     ) -> None:
+        self.project_workspaces = ProjectWorkspaceStore()
+        self.bootstrap_locator = bootstrap_locator
         self._root_path = os.path.abspath(root_path)
+        self._legacy_shell_roots = tuple(
+            Path(root).expanduser().resolve() for root in (*filesystem_roots, root_path) if root
+        )
         self.sandbox = sandbox
         self._owns_sandbox = owns_sandbox
         self._subject_id = subject_id
@@ -325,6 +339,122 @@ class WorkspaceManager:
         if provider_type is None:
             return records
         return [r for r in records if r.provider_type == provider_type]
+
+    @staticmethod
+    def prepare_project_mounts(
+        requests: list[WritableWorkspaceSpec],
+    ) -> list[WritableWorkspaceSpec]:
+        """归一化工作区位置并确定项目级默认挂载。"""
+        mounts = []
+        for item in requests:
+            locator = item.locator.strip()
+            if not locator:
+                raise ValueError("writable_workspaces locator required")
+            if "://" not in locator:
+                locator = path_to_locator(locator)
+            mounts.append(item.model_copy(update={"locator": locator}))
+        defaults = sum(mount.default_for_agents for mount in mounts)
+        if len(mounts) == 1 and not defaults:
+            mounts[0] = mounts[0].model_copy(update={"default_for_agents": True})
+        elif defaults > 1 or (len(mounts) > 1 and not defaults):
+            raise ValueError(
+                "writable_workspaces must have exactly one default_for_agents workspace"
+            )
+        return mounts
+
+    def normalize_legacy_shell_cwd(self, value: str, workspace_locators: list[str]) -> str:
+        """校验旧项目接口提供的命令初始目录。"""
+        value = value.strip()
+        if not value:
+            return ""
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError("shell_cwd must be an absolute directory")
+        if not path.is_dir():
+            raise ValueError(f"shell_cwd is not an existing directory: {path}")
+        roots = list(self._legacy_shell_roots)
+        for locator in workspace_locators:
+            try:
+                local = locator_to_path(locator)
+            except ValueError:
+                continue
+            candidate = Path(local)
+            if candidate.is_absolute():
+                roots.append(candidate.resolve())
+        resolved = path.resolve()
+        if not any(resolved.is_relative_to(root) for root in roots):
+            raise ValueError("shell_cwd is outside the allowed filesystem roots")
+        return str(resolved)
+
+    def initial_legacy_shell_cwd(self, explicit: str, mounts: list[WritableWorkspaceSpec]) -> str:
+        """保持旧项目创建接口的目录优先级。"""
+        value = explicit
+        if not value.strip():
+            default = next((mount.locator for mount in mounts if mount.default_for_agents), None)
+            value = locator_to_path(default) if default else ""
+        return self.normalize_legacy_shell_cwd(value, [mount.locator for mount in mounts])
+
+    def _project_mounts(self, project: ProjectRecord) -> list[MountedWorkspace]:
+        config = self.project_workspaces.read_project(project)
+        if config is not None:
+            return config.mounts
+        mounts = []
+        for mount in project.workspaces:
+            workspace = self.get_record(mount.workspace_id)
+            if workspace is not None and workspace.deleted_at is None:
+                mounts.append(MountedWorkspace(**mount.model_dump(), locator=workspace.locator))
+        return mounts
+
+    def project_workspace_locators(self, projects: Iterable[ProjectRecord]) -> list[str]:
+        """为项目数据根边界检查返回已声明的 Workspace 位置。"""
+        return [mount.locator for project in projects for mount in self._project_mounts(project)]
+
+    def project_workspace_locator(self, project: ProjectRecord, workspace_id: str) -> str | None:
+        """解析项目内仍登记的工作区位置。"""
+        record = self.get_record(workspace_id)
+        if record is None or record.deleted_at is not None:
+            return None
+        return next(
+            (
+                mount.locator
+                for mount in self._project_mounts(project)
+                if mount.workspace_id == workspace_id
+            ),
+            None,
+        )
+
+    def project_workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
+        """为模板引用提供角色到现有工作区根的映射。"""
+        roots: dict[str, str] = {}
+        for mount in self._project_mounts(project):
+            record = self.get_record(mount.workspace_id)
+            if record is None or record.deleted_at is not None:
+                continue
+            role = mount.role or ("default" if mount.default_for_agents else mount.workspace_id)
+            roots[role] = locator_to_path(mount.locator)
+        return roots
+
+    def migrate_project_mounts(self, project: ProjectRecord) -> bool:
+        """按旧登记补写挂载配置，保留 Workspace ID 和 locator。"""
+        from ghrah.subject.project.paths import ProjectPaths, validate_project_path_boundaries
+
+        if self.project_workspaces.read_project(project) is not None:
+            return False
+        mounts = self._project_mounts(project)
+        if len(mounts) != len(project.workspaces):
+            raise ValueError("Workspace registration missing from legacy Project mounts")
+        validate_project_path_boundaries(
+            root_locator=project.project_root_locator,
+            existing_root_locators=[],
+            workspace_locators=[mount.locator for mount in mounts],
+        )
+        paths = ProjectPaths.from_locator(project.project_root_locator)
+        return self.project_workspaces.initialize(paths, project.project_id, mounts)
+
+    async def provision_bootstrap_workspace(self, locator: str) -> AgentWorkspace:
+        """创建发行版配置的首启工作区，然后经正常挂载登记。"""
+        os.makedirs(locator_to_path(locator), exist_ok=True)
+        return await self.register_workspace(locator, name="default")
 
     async def register_workspace(
         self, locator: str, *, name: str = "", provider_type: str | None = None

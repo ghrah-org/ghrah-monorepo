@@ -9,8 +9,7 @@
 ``recovery`` 经其 ensure/get handle 消费 spawn/list/terminate/shutdown
 语义（对齐旧 CLUSTER_TRANSPORT_MANAGER 消费面，零改动平移）。
 
-``init`` 经 ctx 取 ``MANIFEST_STORE`` + ``WORKSPACE_SERVICE`` 构造 spawn
-物化器（manifest_ref 展开 + 权限物化），随 registry 注入 handle。
+运行时持久化按 Project 数据根装配，工作区基座由 Workspace 服务提供。
 无命令路由（cluster 命令 = registry 操作，经 project/recovery 消费）。
 """
 
@@ -36,7 +35,6 @@ from ghrah.subject.runtime.service_keys import (
     CORE_CLUSTER_REGISTRY,
     CORE_PORT_SERVICE,
     PROJECT_STORE,
-    SANDBOX_EXECUTOR,
     WORKSPACE_SERVICE,
 )
 from ghrah.subject.unit.base import CommandContext, RouteSpec, SubjectUnit, UnitMeta
@@ -177,7 +175,7 @@ class CoreClusterRegistryUnit(SubjectUnit):
         self._ctx: Any | None = None
         self._meta = UnitMeta(
             name="core_cluster_registry",
-            requires=frozenset({WORKSPACE_SERVICE, SANDBOX_EXECUTOR}),
+            requires=frozenset({WORKSPACE_SERVICE}),
             provides=frozenset({CORE_CATALOG_SERVICE, CORE_CLUSTER_REGISTRY, CORE_PORT_SERVICE}),
             routes=RouteSpec(commands=_PROJECT_AGENT_COMMANDS | {_HITL_RESPONSE_COMMAND}),
         )
@@ -263,12 +261,14 @@ class CoreClusterRegistryUnit(SubjectUnit):
                     return []
                 return [entry.model_dump(mode="json") for entry in record.shell_allow]
 
+            workspace = ctx.get(WORKSPACE_SERVICE.name)
             self._unit_factory = default_core_unit_factory(
                 self._config,
                 llm_factory=self._llm_factory,
                 room_projector=project_room,
                 shell_cwd_lookup=shell_cwd_lookup,
                 shell_allow_lookup=shell_allow_lookup,
+                workspace_root=workspace.root_path,
             )
         from ghrah.core.wiring import build_core_catalog, build_core_port
         from ghrah.protocol.ports.keys import CORE_CATALOG, CORE_PORT

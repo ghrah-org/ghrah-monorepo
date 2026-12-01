@@ -20,7 +20,7 @@ from typing import Any
 from ouroboros import Context, Fiber  # type: ignore[import-untyped]
 from ouroboros_testutil import wait_active
 
-from ghrah.subject.config import RecoveryConfig, SubjectConfig
+from ghrah.subject.config import ProjectConfig, RecoveryConfig, SubjectConfig, TaskStoreConfig
 from ghrah.subject.core_cluster.registry import CoreClusterRegistry
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command, mount_unit
 from ghrah.subject.runtime.service_keys import (
@@ -74,6 +74,10 @@ def _config(tmp_path: Path, *, recovery_enabled: bool = True) -> SubjectConfig:
         workspace_root=str(tmp_path / "ws"),
         db_path=str(tmp_path / "subject.db"),
         manifest_root=str(tmp_path / "manifests"),
+        project_slice=ProjectConfig(
+            default_root_locator_template=str(tmp_path / "projects/{project_id}")
+        ),
+        taskstore_slice=TaskStoreConfig(db_path=str(tmp_path / "taskstore.sqlite3")),
         recovery_slice=RecoveryConfig(
             enabled=recovery_enabled,
             reconcile_on_start=recovery_enabled,
@@ -147,7 +151,14 @@ class TestUnitsAssembly:
                 },
             )
             assert result["success"], result.get("error")
-            assert result["data"]["project"]["name"] == "P2"
+            project = result["data"]["project"]
+            assert project["name"] == "P2"
+            workspace_id = project["workspaces"][0]["workspace_id"]
+            store = ctx.get("project_store")
+            stored = await store.get(project["project_id"])
+            assert stored is not None
+            assert stored.workspaces == []
+            assert await store.exists_workspace_mounted(workspace_id)
 
     async def test_agent_entity_list_carries_project_revision(self, tmp_path: Path) -> None:
         """``agent_entity_list`` 回执携带项目版本（前端用它做 REST 创建的乐观锁）。"""

@@ -19,11 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -65,7 +63,6 @@ from ghrah.subject.project.models import (
     ProjectRecord,
     ProjectStatus,
     RecoverySpec,
-    WorkspaceMount,
     can_transition,
     make_project_record,
 )
@@ -81,7 +78,9 @@ from ghrah.subject.project.store import (
 )
 from ghrah.subject.room.models import RoomRecord, now_iso
 from ghrah.subject.template_store.store import TemplateStore
-from ghrah.subject.workspace.locator import locator_to_path, path_to_locator
+from ghrah.subject.workspace.project_config import (
+    MountedWorkspace,
+)
 
 if TYPE_CHECKING:
     from ghrah.subject.runtime.service_keys import (
@@ -225,27 +224,6 @@ def _err(msg: str) -> dict[str, Any]:
     return {"success": False, "data": None, "error": msg}
 
 
-def _normalize_locator(locator: str) -> str:
-    """归一化 locator：无 scheme（裸路径）则转为 file:// URI。"""
-    if "://" in locator:
-        return locator
-    return path_to_locator(locator)
-
-
-def _locator_dirname(locator: str) -> str:
-    """bootstrap workspace locator → 本地目录路径（makedirs 用）。"""
-    return locator_to_path(locator)
-
-
-def _path_within(path: Path, root: Path) -> bool:
-    """path 是否等于 root 或落在 root 之内。"""
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
-
-
 class ProjectManager:
     """Project 命令编排层 + per-project lifecycle lock + bootstrap 方法。
 
@@ -256,8 +234,6 @@ class ProjectManager:
         cluster_registry: CoreClusterRegistryService（ensure_cluster + get_handle）。
         cluster_registry: ClusterRegistryProtocol（ensure_cluster / handle 取用）。
         on_event: 事件回调（unit 注入）。
-        bootstrap_workspace_locator: 首启 bootstrap 用的 workspace locator
-            （派生自 config.project.bootstrap_workspace_locator）。
         default_root_locator_template: 未显式传 Root 时使用的模板，支持
             ``{project_id}`` 占位。
     """
@@ -271,9 +247,7 @@ class ProjectManager:
         template_store: Callable[[], Any] | None = None,
         *,
         on_event: OnEvent | None = None,
-        bootstrap_workspace_locator: str = "",
         default_root_locator_template: str = "~/.ghrah/projects/{project_id}",
-        shell_allowed_roots: tuple[str, ...] = (),
         agentconf_db_path: str | None = None,
     ) -> None:
         self._store = store
@@ -284,11 +258,7 @@ class ProjectManager:
         # PROJECT_STORE 的惰性读取范式），不在构造期固化实例。
         self._template_store = template_store
         self._on_event = on_event
-        self._bootstrap_workspace_locator = bootstrap_workspace_locator
         self._default_root_locator_template = default_root_locator_template
-        self._shell_allowed_roots = tuple(
-            str(Path(root).expanduser().resolve()) for root in shell_allowed_roots if root
-        )
         # AgentConf 库路径（None = AgentsConfig 缺省库）；实体模型目录/校验与
         # SubjectConfig / 能力管理 REST 同源，避免同一部署读两份库。
         self.agentconf_db_path = agentconf_db_path
@@ -298,56 +268,32 @@ class ProjectManager:
         self._room_store: Any | None = None
         self.agents = AgentEntityManager(self)
 
-    def _mounted_workspace_paths(self, record: ProjectRecord) -> list[str]:
-        """该 Project 已登记 workspace 的本地路径。"""
-        paths: list[str] = []
-        for mount in record.workspaces:
-            workspace = self._workspace_mgr.get_record(mount.workspace_id)
-            if workspace is None:
-                continue
-            paths.append(workspace.locator)
-        return paths
+    def _project_wire(self, record: ProjectRecord) -> dict[str, Any]:
+        wire = record.to_wire()
+        try:
+            config = self._workspace_mgr.project_workspaces.read_project(record)
+        except OSError, ValueError:
+            logger.warning("Cannot read Workspace config for %s", record.project_id, exc_info=True)
+            wire["workspaces"] = []
+        else:
+            if config is not None:
+                wire["workspaces"] = [
+                    mount.model_dump(exclude={"locator"}) for mount in config.mounts
+                ]
+        return wire
 
-    def _shell_roots(self, extra_paths: list[str]) -> list[Path]:
-        """shell_cwd 允许落点：部署根，加上本次或已登记的 workspace。"""
-        roots = [Path(root) for root in self._shell_allowed_roots]
-        for raw in extra_paths:
-            text = raw.strip()
-            if not text:
-                continue
-            try:
-                local = locator_to_path(text) if "://" in text else text
-            except ValueError:
-                continue
-            candidate = Path(local).expanduser()
-            if candidate.is_absolute():
-                roots.append(candidate.resolve())
-        return roots
-
-    def _normalize_shell_cwd(self, raw: str, extra_paths: list[str]) -> str:
-        """校验 shell 初始目录。空字符串表示不覆盖。"""
-        text = raw.strip()
-        if not text:
-            return ""
-        path = Path(text).expanduser()
-        if not path.is_absolute():
-            raise ValueError("shell_cwd must be an absolute directory")
-        if not path.is_dir():
-            raise ValueError(f"shell_cwd is not an existing directory: {path}")
-        resolved = path.resolve()
-        if not any(_path_within(resolved, root) for root in self._shell_roots(extra_paths)):
-            raise ValueError("shell_cwd is outside the allowed filesystem roots")
-        return str(resolved)
-
-    def _resolve_create_shell_cwd(self, explicit: str, workspaces: list[dict[str, Any]]) -> str:
-        """显式路径优先；未写时用 default_for_agents workspace 的绝对路径。"""
-        extra = [str(item["locator"]) for item in workspaces]
-        if explicit.strip():
-            return self._normalize_shell_cwd(explicit, extra)
-        default = next((item for item in workspaces if item.get("default_for_agents")), None)
-        if default is None:
-            return ""
-        return self._normalize_shell_cwd(locator_to_path(str(default["locator"])), extra)
+    async def migrate_legacy_project_workspaces(self) -> int:
+        workspace_mgr = self._workspace_mgr
+        async with self._create_lock:
+            migrated = 0
+            for record in await self._store.list(archived=None):
+                try:
+                    migrated += workspace_mgr.migrate_project_mounts(record)
+                except OSError, ValueError:
+                    logger.warning(
+                        "Workspace migration deferred for %s", record.project_id, exc_info=True
+                    )
+            return migrated
 
     async def handle_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         handler = _HANDLERS.get(command)
@@ -412,7 +358,7 @@ class ProjectManager:
     async def _emit(self, event_type: str, record: ProjectRecord) -> None:
         if self._on_event is None:
             return
-        await self._on_event(event_type, {"project": record.to_wire()})
+        await self._on_event(event_type, {"project": self._project_wire(record)})
 
     async def _emit_agent(self, event_type: str, record: ProjectRecord, agent: AgentRecord) -> None:
         if self._on_event is None:
@@ -420,7 +366,7 @@ class ProjectManager:
         await self._on_event(
             event_type,
             {
-                "project": record.to_wire(),
+                "project": self._project_wire(record),
                 "project_id": record.project_id,
                 "agent_name": agent.name,
                 "agent_id": agent.agent_id,
@@ -579,25 +525,14 @@ class ProjectManager:
         async with self._create_lock:
             return await self._handle_create_locked(payload)
 
-    async def _handle_create_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _handle_create_locked(
+        self, payload: dict[str, Any], *, provision_workspace: bool = False
+    ) -> dict[str, Any]:
         p = ProjectCreatePayload.model_validate(_strip_envelope(payload))
         if not p.name.strip():
             return _err("name required")
-        workspace_inputs = list(p.writable_workspaces)
-
-        normalized_workspaces: list[dict[str, Any]] = []
-        for item in workspace_inputs:
-            raw = item if isinstance(item, dict) else item.model_dump()
-            raw_locator = str(raw["locator"]).strip()
-            if not raw_locator:
-                return _err("writable_workspaces locator required")
-            locator = _normalize_locator(raw_locator)
-            normalized_workspaces.append({**raw, "locator": locator})
-        defaults = [w for w in normalized_workspaces if w["default_for_agents"]]
-        if len(normalized_workspaces) == 1 and not defaults:
-            normalized_workspaces[0]["default_for_agents"] = True
-        elif len(defaults) > 1 or (len(normalized_workspaces) > 1 and not defaults):
-            return _err("writable_workspaces must have exactly one default_for_agents workspace")
+        workspace_mgr = self._workspace_mgr
+        workspace_requests = workspace_mgr.prepare_project_mounts(p.writable_workspaces)
 
         record = make_project_record(
             name=p.name.strip(),
@@ -609,37 +544,46 @@ class ProjectManager:
         record = record.model_copy(update={"project_root_locator": root_locator})
         cluster_id = record.project_id
         await self._check_create_paths(
-            root_locator, [str(w["locator"]) for w in normalized_workspaces]
+            root_locator, [mount.locator for mount in workspace_requests]
         )
-        shell_cwd = self._resolve_create_shell_cwd(p.shell_cwd, normalized_workspaces)
+        shell_cwd = (
+            ""
+            if provision_workspace
+            else workspace_mgr.initial_legacy_shell_cwd(p.shell_cwd, workspace_requests)
+        )
 
         receipt = None
+        workspace_config_created = False
         registered_ids: list[str] = []
         stored = False
         cluster_attempted = False
         try:
             receipt = project_paths.initialize(record.project_id)
-            mounts: list[WorkspaceMount] = []
-            known_ids = {r.workspace_id for r in self._workspace_mgr.list_records()}
-            for normalized_item in normalized_workspaces:
-                ws = await self._workspace_mgr.register_workspace(
-                    str(normalized_item["locator"]),
-                    name=str(normalized_item.get("name") or "default"),
-                )
+            mounts: list[MountedWorkspace] = []
+            known_ids = {r.workspace_id for r in workspace_mgr.list_records()}
+            for item in workspace_requests:
+                if provision_workspace:
+                    ws = await workspace_mgr.provision_bootstrap_workspace(item.locator)
+                else:
+                    ws = await workspace_mgr.register_workspace(
+                        item.locator, name=item.name or "default"
+                    )
                 if ws.record.workspace_id not in known_ids:
                     registered_ids.append(ws.record.workspace_id)
                     known_ids.add(ws.record.workspace_id)
                 mounts.append(
-                    WorkspaceMount(
+                    MountedWorkspace(
                         workspace_id=ws.record.workspace_id,
-                        role=normalized_item.get("role"),
-                        default_for_agents=bool(normalized_item["default_for_agents"]),
+                        locator=ws.record.locator,
+                        role=item.role,
+                        default_for_agents=item.default_for_agents,
                     )
                 )
-            WorkspaceMount.validate_single_default(mounts)
+            workspace_config_created = workspace_mgr.project_workspaces.initialize(
+                project_paths, record.project_id, mounts
+            )
             record = record.model_copy(
                 update={
-                    "workspaces": mounts,
                     "recovery": RecoverySpec(on_restart=RecoveryAction(p.recovery)),
                     "shell_cwd": shell_cwd,
                 }
@@ -666,9 +610,18 @@ class ProjectManager:
                     logger.warning("create rollback: project delete failed", exc_info=True)
             for workspace_id in reversed(registered_ids):
                 try:
-                    await self._workspace_mgr.unregister_workspace(workspace_id)
+                    await workspace_mgr.unregister_workspace(workspace_id)
                 except Exception:  # noqa: BLE001
                     logger.warning("create rollback: workspace unregister failed", exc_info=True)
+            if workspace_config_created:
+                try:
+                    workspace_mgr.project_workspaces.rollback_initialize(
+                        project_paths, record.project_id
+                    )
+                except OSError, ValueError:
+                    logger.warning(
+                        "create rollback: Workspace config cleanup failed", exc_info=True
+                    )
             if receipt is not None:
                 project_paths.rollback_initialize(receipt)
             return _err(f"project creation failed: {exc}")
@@ -677,17 +630,12 @@ class ProjectManager:
             await self._emit("project_created", record)
         except Exception:  # noqa: BLE001 — 资源已提交，事件失败不反向销毁
             logger.exception("project_created event delivery failed for %s", record.project_id)
-        return _ok({"project": record.to_wire()})
+        return _ok({"project": self._project_wire(record)})
 
     async def _check_create_paths(self, root_locator: str, workspace_locators: list[str]) -> None:
         records = await self._store.list(archived=None)
         existing_roots = [r.project_root_locator for r in records if r.project_root_locator]
-        existing_workspaces: list[str] = []
-        for project in records:
-            for mount in project.workspaces:
-                rec = self._workspace_mgr.get_record(mount.workspace_id)
-                if rec is not None:
-                    existing_workspaces.append(rec.locator)
+        existing_workspaces = self._workspace_mgr.project_workspace_locators(records)
         validate_workspace_locators_non_nested(existing_workspaces + workspace_locators)
         validate_project_path_boundaries(
             root_locator=root_locator,
@@ -701,15 +649,11 @@ class ProjectManager:
             records = await self._store.list(archived=None, include_deleted=True)
             migrated = 0
             existing_roots = [r.project_root_locator for r in records if r.project_root_locator]
-            workspace_locators: list[str] = []
-            for project in records:
-                for mount in project.workspaces:
-                    workspace = self._workspace_mgr.get_record(mount.workspace_id)
-                    if workspace is not None:
-                        workspace_locators.append(workspace.locator)
-            for record in records:
-                if record.project_root_locator:
-                    continue
+            pending = [record for record in records if not record.project_root_locator]
+            if not pending:
+                return 0
+            workspace_locators = self._workspace_mgr.project_workspace_locators(records)
+            for record in pending:
                 root_locator = self._root_locator_for(record.project_id)
                 validate_project_path_boundaries(
                     root_locator=root_locator,
@@ -750,14 +694,14 @@ class ProjectManager:
             if p.manifest_ref is not None:
                 updates["manifest_ref"] = p.manifest_ref
             if p.shell_cwd is not None:
-                updates["shell_cwd"] = self._normalize_shell_cwd(
-                    p.shell_cwd, self._mounted_workspace_paths(r)
+                updates["shell_cwd"] = self._workspace_mgr.normalize_legacy_shell_cwd(
+                    p.shell_cwd, self._workspace_mgr.project_workspace_locators([r])
                 )
             return r.model_copy(update=updates)
 
         updated = await self._store.update(p.project_id, expected, mutator)
         await self._emit("project_updated", updated)
-        return _ok({"project": updated.to_wire()})
+        return _ok({"project": self._project_wire(updated)})
 
     async def _handle_get(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectIdPayload.model_validate(payload)
@@ -766,7 +710,7 @@ class ProjectManager:
         record = await self._store.get(p.project_id, include_archived=True)
         if record is None:
             return _err(f"project not found: {p.project_id}")
-        return _ok({"project": record.to_wire()})
+        return _ok({"project": self._project_wire(record)})
 
     async def _handle_list(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectListPayload.model_validate(payload)
@@ -777,7 +721,7 @@ class ProjectManager:
         )
         return _ok(
             {
-                "projects": [r.to_wire() for r in records],
+                "projects": [self._project_wire(r) for r in records],
                 "count": len(records),
             }
         )
@@ -789,7 +733,7 @@ class ProjectManager:
             if existing is None:
                 return _err(f"project not found: {p.project_id}")
             if existing.archived_at is not None:
-                return _ok({"project": existing.to_wire()})
+                return _ok({"project": self._project_wire(existing)})
             conflict = self._check_expected_version(existing, p.expected_version)
             if conflict is not None:
                 return conflict
@@ -811,7 +755,7 @@ class ProjectManager:
                 logger.exception(
                     "project_archived event delivery failed for %s", updated.project_id
                 )
-            return _ok({"project": updated.to_wire()})
+            return _ok({"project": self._project_wire(updated)})
 
     async def _handle_restore(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectLifecyclePayload.model_validate(payload)
@@ -820,7 +764,7 @@ class ProjectManager:
             if existing is None:
                 return _err(f"project not found: {p.project_id}")
             if existing.archived_at is None:
-                return _ok({"project": existing.to_wire()})
+                return _ok({"project": self._project_wire(existing)})
             conflict = self._check_expected_version(existing, p.expected_version)
             if conflict is not None:
                 return conflict
@@ -845,7 +789,7 @@ class ProjectManager:
                 logger.exception(
                     "project_restored event delivery failed for %s", updated.project_id
                 )
-            return _ok({"project": updated.to_wire()})
+            return _ok({"project": self._project_wire(updated)})
 
     async def _handle_delete(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectDeletePayload.model_validate(payload)
@@ -954,7 +898,7 @@ class ProjectManager:
                     revision=spec.revision,
                     agent_name=spec.name,
                     templates=templates,
-                    workspaces=self._workspace_roots(project),
+                    workspaces=self._workspace_mgr.project_workspace_roots(project),
                     initial_bindings=(
                         None if spec.initial_bindings is None else tuple(spec.initial_bindings)
                     ),
@@ -1014,24 +958,13 @@ class ProjectManager:
             await self._emit_agent("project_agent_added", updated, record)
             return _ok(
                 {
-                    "project": updated.to_wire(),
+                    "project": self._project_wire(updated),
                     "agent_name": record.name,
                     "agent_id": record.agent_id,
                     "runtime_pending": False,
                     "runtime_error": "",
                 }
             )
-
-    def _workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
-        """``workspace_role`` → 绝对根；角色缺省时按 default / workspace_id 归一。"""
-        roots: dict[str, str] = {}
-        for mount in project.workspaces:
-            workspace = self._workspace_mgr.get_record(mount.workspace_id)
-            if workspace is None:
-                continue
-            role = mount.role or ("default" if mount.default_for_agents else mount.workspace_id)
-            roots[role] = locator_to_path(workspace.locator)
-        return roots
 
     async def mark_agent_runtime(
         self,
@@ -1227,7 +1160,7 @@ class ProjectManager:
             # 重复删除：Core 已清理、记录已移除，按成功返回，不重复发事件。
             return _ok(
                 {
-                    "project": current.to_wire(),
+                    "project": self._project_wire(current),
                     "agent_name": pending.name,
                     "agent_id": pending.agent_id,
                 }
@@ -1250,7 +1183,7 @@ class ProjectManager:
         await self._emit_agent("project_agent_removed", current, removed)
         return _ok(
             {
-                "project": current.to_wire(),
+                "project": self._project_wire(current),
                 "agent_name": pending.name,
                 "agent_id": pending.agent_id,
             }
@@ -1477,7 +1410,7 @@ class ProjectManager:
             return r.model_copy(update={"task_ids": task_ids})
 
         updated = await self._store.update(project_id, exp, mutator)
-        return _ok({"project": updated.to_wire(), "task_id": task_id})
+        return _ok({"project": self._project_wire(updated), "task_id": task_id})
 
     async def _handle_set_recovery(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectSetRecoveryPayload.model_validate(payload)
@@ -1492,7 +1425,7 @@ class ProjectManager:
 
         updated = await self._store.update(p.project_id, expected, mutator)
         await self._emit("project_recovery_set", updated)
-        return _ok({"project": updated.to_wire()})
+        return _ok({"project": self._project_wire(updated)})
 
     async def _handle_pause(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._transition_status(
@@ -1553,7 +1486,7 @@ class ProjectManager:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("status: reinit cluster %s failed: %s", cluster_id, exc)
         await self._emit(event_type, updated)
-        return _ok({"project": updated.to_wire()})
+        return _ok({"project": self._project_wire(updated)})
 
     # ─── bootstrap 高层方法（供 reconcile 首启） ───
 
@@ -1562,69 +1495,24 @@ class ProjectManager:
             return await self._bootstrap_default_project_locked()
 
     async def _bootstrap_default_project_locked(self) -> ProjectRecord:
-        """建 default project（1 default cluster + 1 default workspace + init_cluster）。"""
-        locator = self._bootstrap_workspace_locator
-        if not locator:
-            raise ValueError("bootstrap_workspace_locator not configured")
-        locator = _normalize_locator(locator)
-        record = make_project_record(name="default")
-        root_locator = self._root_locator_for(record.project_id)
-        project_paths = ProjectPaths.from_locator(root_locator)
-        record = record.model_copy(update={"project_root_locator": root_locator})
-        cluster_id = record.project_id
-        await self._check_create_paths(root_locator, [locator])
-        receipt = None
-        registered_id: str | None = None
-        stored = False
-        cluster_attempted = False
-        try:
-            receipt = project_paths.initialize(record.project_id)
-            # bootstrap workspace 指向 ghrah 自有的 workspace_root/projects/default，
-            # 显式创建合法（register_workspace 挂载语义仅登记已有目录，不 mkdir）。
-            os.makedirs(_locator_dirname(locator), exist_ok=True)
-            known_ids = {r.workspace_id for r in self._workspace_mgr.list_records()}
-            ws = await self._workspace_mgr.register_workspace(locator, name="default")
-            if ws.record.workspace_id not in known_ids:
-                registered_id = ws.record.workspace_id
-            mount = WorkspaceMount(
-                workspace_id=ws.record.workspace_id,
-                role="default",
-                default_for_agents=True,
+        """首启时建立项目，并在装配 Workspace 时登记配置的默认挂载。"""
+        mounts = []
+        workspace_mgr = self._workspace_mgr
+        if workspace_mgr.bootstrap_locator:
+            mounts.append(
+                {
+                    "locator": workspace_mgr.bootstrap_locator,
+                    "name": "default",
+                    "role": "default",
+                    "default_for_agents": True,
+                }
             )
-            record = record.model_copy(update={"workspaces": [mount]})
-            await self._store.upsert(record)
-            stored = True
-            cluster_attempted = True
-            await self._cluster_transport.ensure_cluster(
-                cluster_id,
-                project_id=record.project_id,
-                project_root_locator=record.project_root_locator,
-            )
-        except Exception:
-            if cluster_attempted:
-                try:
-                    if self._cluster_transport.has_cluster(cluster_id):
-                        await self._cluster_transport.shutdown_cluster(cluster_id)
-                except Exception:  # noqa: BLE001
-                    logger.warning("bootstrap rollback: cluster shutdown failed", exc_info=True)
-            if stored:
-                try:
-                    await self._store.delete_uncommitted(record.project_id)
-                except Exception:  # noqa: BLE001
-                    logger.warning("bootstrap rollback: project delete failed", exc_info=True)
-            if registered_id is not None:
-                try:
-                    await self._workspace_mgr.unregister_workspace(registered_id)
-                except Exception:  # noqa: BLE001
-                    logger.warning("bootstrap rollback: workspace unregister failed", exc_info=True)
-            if receipt is not None:
-                project_paths.rollback_initialize(receipt)
-            raise
-        try:
-            await self._emit("project_created", record)
-        except Exception:  # noqa: BLE001
-            logger.exception("bootstrap project_created event delivery failed")
-        return record
+        result = await self._handle_create_locked(
+            {"name": "default", "writable_workspaces": mounts}, provision_workspace=True
+        )
+        if not result["success"]:
+            raise ValueError(result["error"])
+        return ProjectRecord.model_validate(result["data"]["project"])
 
     async def adopt_existing_agents(self, project_id: str) -> list[AgentRecord]:
         """经运行时句柄从 Core 取现有 agent，补登记为 ``AgentRecord``。

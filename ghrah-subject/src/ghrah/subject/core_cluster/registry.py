@@ -509,6 +509,8 @@ def default_core_unit_factory(
     ability_store_resolver: Callable[[str, str], Awaitable[Any]] | None = None,
     shell_cwd_lookup: Callable[[str], Awaitable[str | None]] | None = None,
     shell_allow_lookup: Callable[[str], Awaitable[list[dict[str, str]]]] | None = None,
+    *,
+    workspace_root: str | None = None,
 ) -> Callable[[str, str, str], Any]:
     """生产工厂：(cluster_id, project_id, root_locator) → CoreUnit。
 
@@ -630,7 +632,7 @@ def default_core_unit_factory(
         core_config = CoreUnitConfig(
             project_id=project_id,
             hitl_timeout=config.hitl.wait_timeout,
-            workspace_root=config.workspace_root,
+            workspace_root=workspace_root if workspace_root is not None else config.workspace_root,
             # AgentConf 库路径与 REST 控制面同源：spawn 校验/默认 LLM 工厂读同一份库。
             # 仅在非空时传入：旧版 ghrah-core 没有该字段，未配置路径的部署不应因此起不来。
             **({"agentconf_db_path": config.agentconf_db_path} if config.agentconf_db_path else {}),

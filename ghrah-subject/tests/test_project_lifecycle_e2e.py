@@ -12,9 +12,12 @@ from typing import Any
 import httpx2
 from ouroboros import Context  # type: ignore[import-untyped]
 
-from ghrah.subject.config import ProjectConfig, SubjectConfig
+from ghrah.subject.config import ProjectConfig, SubjectConfig, TaskStoreConfig
+from ghrah.subject.project.models import ProjectRecord, WorkspaceMount, make_project_record
+from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command
 from ghrah.subject.units import mount_builtin_units
+from ghrah.subject.workspace.locator import path_to_locator
 
 
 def _config(tmp_path: Path) -> SubjectConfig:
@@ -22,6 +25,7 @@ def _config(tmp_path: Path) -> SubjectConfig:
         workspace_root=str(tmp_path / "workspace"),
         db_path=str(tmp_path / "subject.db"),
         manifest_root=str(tmp_path / "manifests"),
+        taskstore_slice=TaskStoreConfig(db_path=str(tmp_path / "taskstore.sqlite3")),
         project_slice=ProjectConfig(
             default_root_locator_template=str(tmp_path / "projects/{project_id}")
         ),
@@ -273,3 +277,74 @@ async def test_project_rest_lifecycle_e2e(tmp_path: Path) -> None:
             "project_deleted",
         ]
         assert not Path(locator_to_path(project["project_root_locator"])).exists()
+
+
+async def test_project_data_root_is_not_a_workspace_mount(tmp_path: Path) -> None:
+    async with Context() as ctx:
+        fibers = await mount_builtin_units(ctx, _config(tmp_path), profile="full")
+        assert "workspace" in fibers
+        project = ProjectRecord.model_validate(
+            _data(await bridge_command(ctx, "project_create", {"name": "plain project"}))["project"]
+        )
+        paths = ProjectPaths.from_locator(project.project_root_locator)
+        paths.validate_owner(project.project_id)
+        workspaces = ctx.get("workspace_manager")
+        assert workspaces.project_workspace_roots(project) == {}
+        assert not project.workspaces
+
+
+async def test_project_mounts_migrate_with_former_ids_and_survive_restart(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    work = tmp_path / "checkout"
+    work.mkdir()
+    file = work / "readme.txt"
+    file.write_text("workspace data", encoding="utf-8")
+    async with Context() as ctx:
+        await mount_builtin_units(ctx, config, profile="full")
+        workspaces = ctx.get("workspace_manager")
+        workspace = await workspaces.register_workspace(path_to_locator(str(work)))
+        workspace_id = workspace.record.workspace_id
+        old = make_project_record(
+            name="legacy", project_root_locator=path_to_locator(str(tmp_path / "internal"))
+        )
+        paths = ProjectPaths.from_locator(old.project_root_locator)
+        paths.initialize(old.project_id)
+        mount = WorkspaceMount(workspace_id=workspace_id, role="source", default_for_agents=True)
+        store = ctx.get("project_store")
+        await store.upsert(old.model_copy(update={"workspaces": [mount], "shell_cwd": str(work)}))
+        assert workspaces.project_workspaces.read(paths, old.project_id) is None
+
+    async with Context() as ctx:
+        await mount_builtin_units(ctx, config, profile="full")
+        overlap = await bridge_command(
+            ctx,
+            "project_create",
+            {"name": "overlap", "project_root_locator": str(work)},
+        )
+        assert not overlap["success"]
+        assert "overlaps a writable Workspace" in overlap["error"]
+
+        workspaces = ctx.get("workspace_manager")
+        project = _data(await bridge_command(ctx, "project_get", {"project_id": old.project_id}))[
+            "project"
+        ]
+        scoped = workspaces.project_workspaces.read(paths, old.project_id)
+        assert scoped is not None
+        assert len(scoped.mounts) == 1
+        assert scoped.mounts[0].workspace_id == workspace_id
+        assert scoped.mounts[0].locator == path_to_locator(str(work))
+        assert project["workspaces"] == [mount.model_dump()]
+        assert project["shell_cwd"] == str(work)
+        manager = ctx.get("project_manager")
+        assert await manager.migrate_legacy_project_workspaces() == 0
+
+        removed = _data(
+            await bridge_command(
+                ctx,
+                "project_delete",
+                {"project_id": old.project_id, "expected_version": project["version"]},
+            )
+        )
+        assert removed["storage_purged"]
+        assert not paths.root.exists()
+        assert file.read_text(encoding="utf-8") == "workspace data"

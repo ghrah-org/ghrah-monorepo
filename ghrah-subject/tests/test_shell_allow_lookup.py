@@ -14,7 +14,7 @@ import pytest
 from ghrah.subject.config import SubjectConfig
 from ghrah.subject.project.models import ShellAllowEntry, make_project_record
 from ghrah.subject.project.store import ProjectStore
-from ghrah.subject.runtime.service_keys import PROJECT_STORE
+from ghrah.subject.runtime.service_keys import PROJECT_STORE, WORKSPACE_SERVICE
 from ghrah.subject.units.core_cluster import CoreClusterRegistryUnit
 
 
@@ -22,7 +22,10 @@ from ghrah.subject.units.core_cluster import CoreClusterRegistryUnit
 async def wired(tmp_path):
     store = ProjectStore(tmp_path / "subject.db")
     await store.start()
-    services = {PROJECT_STORE.name: store}
+    services = {
+        PROJECT_STORE.name: store,
+        WORKSPACE_SERVICE.name: SimpleNamespace(root_path=str(tmp_path / "workspace")),
+    }
     ctx = SimpleNamespace(get=services.__getitem__, provide=services.__setitem__)
     unit = CoreClusterRegistryUnit(SubjectConfig(observer_http_api_enabled=False))
     await unit.init(ctx)
@@ -41,6 +44,7 @@ async def test_project_bound_lookup_reads_changes_without_restart(wired, tmp_pat
     await store.upsert(second)
     a = factory(first.project_id, (tmp_path / "a").as_uri())
     b = factory(second.project_id, (tmp_path / "b").as_uri())
+    assert a.workspace_root == str(tmp_path / "workspace")
     lookup_a = a.shell_allow_lookup
     lookup_b = b.shell_allow_lookup
     assert await lookup_a() == []

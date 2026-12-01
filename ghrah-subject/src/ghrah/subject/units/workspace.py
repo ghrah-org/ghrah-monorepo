@@ -129,6 +129,8 @@ class WorkspaceUnit(SubjectUnit):
             owns_sandbox=False,
             db_path=self._config.persistence.db_path,
             subject_id="default",
+            bootstrap_locator=self._config.project.bootstrap_workspace_locator,
+            filesystem_roots=self._config.ability.filesystem_roots,
         )
         self._service = _WorkspaceServiceAdapter(self._manager)
         ctx.provide(WORKSPACE_SERVICE.name, self._service)

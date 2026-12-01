@@ -26,6 +26,7 @@ import aiosqlite
 from ghrah.protocol.types import ProjectStatus
 
 from ghrah.subject.project.models import ProjectRecord
+from ghrah.subject.workspace.project_config import ProjectWorkspaceStore
 
 logger = logging.getLogger(__name__)
 
@@ -451,20 +452,10 @@ class ProjectStore:
         return str(row["project_id"]) if row is not None else None
 
     async def exists_workspace_mounted(self, workspace_id: str) -> bool:
-        """workspace_id 是否被任一未软删 project 挂载。
-
-        扫所有未软删 record 的 workspaces JSON 列，判断 workspace_id 是否出现
-        在任一 project 的挂载列表中。供 manager 跨 project workspace 复用检测。
-        """
-        async with self._lock:
-            db = self._require_db()
-            cursor = await db.execute(
-                "SELECT workspaces FROM subject_projects WHERE deleted_at IS NULL"
-            )
-            rows = await cursor.fetchall()
-            for r in rows:
-                mounts = json.loads(r["workspaces"])
-                for m in mounts:
-                    if m.get("workspace_id") == workspace_id:
-                        return True
-            return False
+        """查询任一未软删 Project 的挂载事实，兼容尚未导入的旧记录。"""
+        for record in await self.list(archived=None):
+            config = ProjectWorkspaceStore.read_project(record)
+            mounts = record.workspaces if config is None else config.mounts
+            if any(mount.workspace_id == workspace_id for mount in mounts):
+                return True
+        return False
