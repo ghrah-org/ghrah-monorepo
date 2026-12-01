@@ -314,19 +314,35 @@ class QualityCheckService:
         )
 
     async def start(self, *, root: str | Path, check_id: str) -> CheckStatus:
-        """启动一条待启动（或被中断）的任务，返回当前状态。
+        """启动一条待启动（或被中断）的任务；``failed`` 任务按「从头开始」重试。
 
-        这是页面「启动」按钮的实现：用户显式点一次，任务才进入执行。已经完成的
-        任务不能启动；被其它活进程持有的任务也不抢。
+        这是页面「启动 / 重试」按钮的实现：用户显式点一次，任务才进入执行。已经完成
+        的任务不能启动；被其它活进程持有的任务也不抢。重试不复用旧快照——重新读包、
+        重新取证后再入队，避免用已经变过的包内容跑第二次。
 
         Raises:
             QualityNotFoundError: 任务不存在
-            QualityNotReadyError: 状态不可启动、已被其它执行者认领，或重试次数用尽
+            QualityNotReadyError: 状态不可启动/不可重试、已被其它执行者认领，或重试次数用尽
+            QualityInputError: 重试时能力包已不可读或成员选择不再合法
             QualityUnavailableError: 模型端点不可用，或执行器已关闭
         """
 
         store = await self._ensure_ready(root)
-        recovered = store.claim_for_start(check_id)
+        current = store.read_status(check_id)
+        if current.state is CheckState.FAILED:
+            snapshot = store.read_task(check_id)
+            task, facts = build_task(
+                package=Path(snapshot.ability.path),
+                skill=snapshot.target_skill,
+                project_id=snapshot.project_id,
+                model_endpoint=snapshot.model_endpoint,
+                budget=snapshot.budget,
+                check_id=snapshot.check_id,
+                created_at=snapshot.created_at,
+            )
+            recovered = store.claim_for_retry(check_id, task=task, facts=facts)
+        else:
+            recovered = store.claim_for_start(check_id)
         try:
             engine = self._make_engine(recovered.task, store)
         except QualityCheckError as exc:

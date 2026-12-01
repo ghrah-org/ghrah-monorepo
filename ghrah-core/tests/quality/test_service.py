@@ -558,3 +558,92 @@ async def test_start_engine_failure_marks_task_failed(tmp_path):
         assert status.error.code == "unavailable"
     finally:
         await service.aclose()
+
+
+async def test_retry_failed_task_rebuilds_snapshot_from_scratch(tmp_path):
+    """failed 任务重试：重新读包取证，再从头跑一遍。"""
+
+    package = make_package(tmp_path / "pkg")
+    root = tmp_path / "checks"
+    runs: list[str] = []
+
+    class FlakyEngine:
+        async def run(self, *, task, facts, budget, on_event=None):
+            runs.append(facts.body_text)
+            if len(runs) == 1:
+                raise RuntimeError("第一次失败")
+            return await FakeEngine(all_pass_items()).run(
+                task=task, facts=facts, budget=budget, on_event=on_event
+            )
+
+    service = QualityCheckService(engine_factory=lambda task, store: FlakyEngine())
+    try:
+        handle = await service.create(root=root, package=package)
+        failed = await _wait(service, root, handle.check_id)
+        assert failed.state is CheckState.FAILED
+        assert failed.attempts == 0
+
+        # 重试必须重新取证：改正文后，第二次运行看到的是新内容。
+        skill_body = package / "skills" / "demo-guide" / "SKILL.md"
+        skill_body.write_text(
+            skill_body.read_text(encoding="utf-8") + "\n<!-- retry marker -->\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        started = await service.start(root=root, check_id=handle.check_id)
+        assert started.state in {CheckState.QUEUED, CheckState.RUNNING}
+        assert started.attempts == 1
+
+        done = await _wait(service, root, handle.check_id)
+        assert done.state is CheckState.DONE
+        assert "retry marker" in runs[-1]
+        assert "retry marker" not in runs[0]
+    finally:
+        await service.aclose()
+
+
+async def test_retry_refuses_task_that_is_not_failed(tmp_path):
+    """只有 failed 任务能重试；已完成的任务点重试是 409 语义。"""
+
+    package = make_package(tmp_path / "pkg")
+    root = tmp_path / "checks"
+    service = _service(all_pass_items())
+    try:
+        handle = await service.create(root=root, package=package)
+        await _wait(service, root, handle.check_id)
+
+        with pytest.raises(QualityNotReadyError, match="不可启动"):
+            await service.start(root=root, check_id=handle.check_id)
+    finally:
+        await service.aclose()
+
+
+async def test_retry_gives_up_after_max_attempts(tmp_path):
+    """重试次数用尽后拒绝再启动，并保持 failed。"""
+
+    package = make_package(tmp_path / "pkg")
+    root = tmp_path / "checks"
+
+    class AlwaysBroken:
+        async def run(self, *, task, facts, budget, on_event=None):
+            raise RuntimeError("一直失败")
+
+    service = QualityCheckService(
+        settings=QualityCheckSettings(max_attempts=1),
+        engine_factory=lambda task, store: AlwaysBroken(),
+    )
+    try:
+        handle = await service.create(root=root, package=package)
+        first = await _wait(service, root, handle.check_id)
+        assert first.state is CheckState.FAILED
+
+        await service.start(root=root, check_id=handle.check_id)
+        second = await _wait(service, root, handle.check_id)
+        assert second.state is CheckState.FAILED
+        assert second.attempts == 1
+
+        with pytest.raises(QualityNotReadyError, match="重试次数已用尽"):
+            await service.start(root=root, check_id=handle.check_id)
+    finally:
+        await service.aclose()

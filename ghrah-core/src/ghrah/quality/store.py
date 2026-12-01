@@ -809,6 +809,75 @@ class CheckStore:
             attempts=attempts,
         )
 
+    def claim_for_retry(
+        self, check_id: str, *, task: CheckTask, facts: PackageFacts
+    ) -> RecoveredTask:
+        """把一条 ``failed`` 任务按新快照重新推进队列（从头重跑）。
+
+        与 :meth:`claim_for_start` 的区别：重试必须重新装配任务与取证，因此调用方
+        先按包当前内容 ``build_task``，这里只负责 CAS 写入新快照并重置运行态。
+
+        Args:
+            check_id: 任务 id
+            task: 重新装配后的任务快照
+            facts: 重新采集的取证快照
+
+        Raises:
+            QualityNotFoundError: 任务不存在
+            QualityNotReadyError: 状态不是 failed、已被持有，或重试次数用尽
+            QualityUnavailableError: 任务库不可用
+        """
+
+        row = self._require_row(check_id)
+        try:
+            state = CheckState(row["state"])
+        except ValueError as exc:
+            raise QualityNotFoundError(f"任务状态损坏: {check_id}") from exc
+        if state is not CheckState.FAILED:
+            raise QualityNotReadyError(f"任务当前状态不可重试: {state}", state=state.value)
+        if self._held_by_live_owner(row):
+            raise QualityNotReadyError("任务已被其它执行者认领", state=state.value)
+
+        attempts_before = int(row["attempts"] or 0)
+        attempts = attempts_before + 1
+        if attempts > self._max_attempts:
+            self._mark_exhausted(check_id, str(row["state"]), attempts_before)
+            raise QualityNotReadyError(
+                "任务重试次数已用尽，请新建检查任务",
+                state=CheckState.FAILED.value,
+            )
+
+        try:
+            with self._db() as connection:
+                cursor = connection.execute(
+                    "UPDATE quality_checks SET state=?, attempts=?, package=?, ability=?,"
+                    " target_skill=?, project_id=?, owner_pid=?, owner_host=?, heartbeat_at=?,"
+                    " started_at=NULL, finished_at=NULL, progress_json='{}',"
+                    " engine_json='{}', error_json=NULL, report_json=NULL,"
+                    " task_json=?, facts_json=? WHERE check_id=? AND state=? AND attempts=?",
+                    (
+                        CheckState.QUEUED.value,
+                        attempts,
+                        task.ability.path,
+                        f"{task.ability.full_name}@{task.ability.version}",
+                        task.target_skill,
+                        task.project_id,
+                        os.getpid(),
+                        host_name(),
+                        utc_now(),
+                        _json(task.model_dump(mode="json")),
+                        _json(facts.model_dump(mode="json")),
+                        check_id,
+                        row["state"],
+                        row["attempts"],
+                    ),
+                )
+        except sqlite3.Error as exc:
+            raise QualityUnavailableError(f"启动任务失败: {exc}") from exc
+        if cursor.rowcount != 1:
+            raise QualityNotReadyError("任务状态已变化，请刷新后重试", state=state.value)
+        return RecoveredTask(task=task, facts=facts, attempts=attempts)
+
     @staticmethod
     def _held_by_live_owner(row: sqlite3.Row) -> bool:
         """该行是否仍被一个活着的执行者持有（心跳 60 秒内且持有者还能响应）。"""

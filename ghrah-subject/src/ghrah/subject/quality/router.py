@@ -274,7 +274,7 @@ def create_router(
 
     @router.post("/tasks/{check_id}/start", status_code=status.HTTP_202_ACCEPTED)
     async def start_task(check_id: str) -> dict[str, Any]:
-        """启动一条待启动（或被中断）的任务；已完成的任务返回 409。"""
+        """启动一条待启动（或被中断）的任务；failed 任务从头重试；已完成的任务返回 409。"""
 
         current = await _call(resolved.start, root=resolved_config.root, check_id=check_id)
         return _status_payload(current)
