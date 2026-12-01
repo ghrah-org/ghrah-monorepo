@@ -45,7 +45,10 @@ class PackageToolbox:
                 "type": "function",
                 "function": {
                     "name": "read_file",
-                    "description": "读取包内一个文本文件的内容（UTF-8，可分片）。",
+                    "description": (
+                        "读取包内一个文本文件（UTF-8，可分片）；"
+                        "正文已随首条消息给出时不要重复读取。"
+                    ),
                     "parameters": {
                         "type": "object",
                         "additionalProperties": False,

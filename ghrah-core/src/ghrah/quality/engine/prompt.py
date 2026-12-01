@@ -29,7 +29,7 @@ __all__ = [
     "submit_tool_schema",
 ]
 
-PROMPT_VERSION = "qc-rubric-v1"
+PROMPT_VERSION = "qc-rubric-v2"
 
 SYSTEM_PROMPT = """你是 ability 包（能力包）的静态质检员。你的任务是对一个 skill 成员做六项检查，
 并把结论通过 submit_findings 提交。
@@ -88,10 +88,13 @@ SYSTEM_PROMPT = """你是 ability 包（能力包）的静态质检员。你的�
 6. **禁止出现任何分数、评分、评级、百分制、百分比**。本模块不产分数。
 7. 事实里已经给出机械证据（字段值、引用清单、脚本 import、可疑行）。你可以用工具核对，
    但不要重复计算哈希或猜文件内容。
+8. 正文原文已随首条消息给出。**除标注「已截断」的情况外，不要用 read_file 重复读取正文**；
+   工具只用于核对事实与正文都没展开的引用文件。
 
 ## 工作方式
 
-- 先用给定事实定位问题，再用 read_file / grep / list_dir 核对可疑点；不要漫无目的地遍历。
+- 先用给定事实与正文定位问题；只有引用文件、脚本等未被事实和正文展开的内容，才用
+  read_file / grep / list_dir 核对，不要漫无目的地遍历。
 - 判 fail 必须有可指出的字面依据；判 pass 也必须确认检查过。
 - 结论只能通过 submit_findings 提交，不要在正文里输出 JSON。
 """
@@ -154,18 +157,46 @@ def build_user_message(task: CheckTask, facts: PackageFacts, *, body_limit: int 
         消息文本
     """
 
-    payload = facts.prompt_view(body_limit=body_limit)
+    payload = facts.prompt_view()
     facts_json = json.dumps(payload, ensure_ascii=False, indent=2)
-    body_note = "（已截断，可用 read_file 读全文）" if payload["body_truncated"] else ""
-    return (
-        "# 待检查对象\n\n"
-        f"- 能力包: `{task.ability.full_name}@{task.ability.version}`\n"
-        f"- 目标 skill 成员: `{task.target_skill}`\n"
-        f"- 正文: `{task.skill.body}`\n"
-        f"- 包级 sha256: `{task.ability.sha256}`\n\n"
-        "## 已取证事实（由代码计算，可直接采信）\n\n"
-        f"```json\n{facts_json}\n```\n\n"
-        f"## 正文全文{body_note}\n\n"
-        f"```markdown\n{payload['body']}\n```\n\n"
-        "请完成六项检查，并用 submit_findings 一次性提交。\n"
+    body = facts.body_text or ""
+    if not body:
+        body_note = "（取证阶段没读到正文；请用 read_file 读取正文路径）"
+        body_block = ""
+    elif len(body) > body_limit:
+        body_note = (
+            f"（已截断：正文共 {len(body)} 字符，这里只给前 {body_limit}；"
+            "剩余部分才需要用 read_file 分片读取）"
+        )
+        body_block = body[:body_limit]
+    else:
+        body_note = "（完整原文；不要再用 read_file 重复读取本文件）"
+        body_block = body
+
+    parts = [
+        "# 待检查对象\n",
+        f"- 能力包: `{task.ability.full_name}@{task.ability.version}`",
+        f"- 目标 skill 成员: `{task.target_skill}`",
+        f"- 正文路径（报告 location 用）: `{task.skill.body}`",
+        f"- 包级 sha256: `{task.ability.sha256}`",
+        "",
+        "## 已取证事实（由代码计算，可直接采信；正文不重复放在这里）",
+        "",
+        f"```json\n{facts_json}\n```",
+        "",
+        f"## 正文原文{body_note}",
+        "",
+    ]
+    if body_block:
+        parts.extend([f"```markdown\n{body_block}\n```", ""])
+    parts.extend(
+        [
+            "正文与事实都已在上面给出。除正文被标注为已截断的情况外，不要用 read_file "
+            "重复读取正文；",
+            "工具只用于核对事实与正文都没展开的引用文件。",
+            "",
+            "请完成六项检查，并用 submit_findings 一次性提交。",
+            "",
+        ]
     )
+    return "\n".join(parts)

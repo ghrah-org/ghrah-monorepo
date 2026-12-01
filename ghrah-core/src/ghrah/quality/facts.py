@@ -170,18 +170,16 @@ class PackageFacts(BaseModel):
     suspicious: list[SuspiciousLine] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
-    def prompt_view(self, *, body_limit: int = 32_000) -> dict[str, Any]:
-        """给出喂给引擎的事实视图（正文单独截断，避免撑爆首条消息）。
+    def prompt_view(self) -> dict[str, Any]:
+        """给出喂给引擎的事实视图（**不含正文**）。
 
-        Args:
-            body_limit: 正文注入上限（字符）
+        正文已经在首条用户消息里单独给了一次；再塞进 facts JSON 只会让同一份文本
+        出现两遍、白烧上下文。这里只留正文的定位与完整性信息。
 
         Returns:
             可直接 JSON 序列化的事实映射
         """
 
-        body = self.body_text
-        truncated = len(body) > body_limit
         return {
             "frontmatter": self.frontmatter,
             "frontmatter_error": self.frontmatter_error,
@@ -195,8 +193,7 @@ class PackageFacts(BaseModel):
             "notes": self.notes,
             "body_path": self.body_path,
             "body_chars": self.body_chars,
-            "body_truncated": truncated,
-            "body": body[:body_limit],
+            "body_sha256": self.body_sha256,
         }
 
 
