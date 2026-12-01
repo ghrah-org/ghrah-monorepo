@@ -112,7 +112,7 @@ class TestBlockToDict:
     def test_tool_call_block_empty_arguments(self) -> None:
         d = block_to_dict(ToolCallBlock(id="c1", name="read", arguments={}))
         assert d["type"] == "tool_call"
-        assert "arguments" not in d
+        assert d["arguments"] == {}
 
     def test_tool_result_block(self) -> None:
         d = block_to_dict(ToolResultBlock(tool_call_id="tc1", content="ok"))

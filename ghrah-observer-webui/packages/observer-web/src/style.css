@@ -1636,7 +1636,9 @@
     padding: 1.5rem;
     place-items: center;
     background: rgba(24, 28, 38, 0.48);
-    backdrop-filter: blur(0.125rem);
+    /* 不用 backdrop-filter 做毛玻璃：它让合成器在模态框滚动的每一帧都重新
+     * 模糊整屏背景，高内容模态框（如 Agent 模板表单）会持续掉帧。
+     * 半透明遮罩本身已能区分层级，这里只用它。 */
   }
   .base-modal {
     display: flex;

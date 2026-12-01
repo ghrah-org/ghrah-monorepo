@@ -14,6 +14,7 @@ import {
   AgentTerminatedPayloadSchema,
   BroadcastMessagePayloadSchema,
   CommandResultPayloadSchema,
+  ContentBlockSchema,
   CreateWorkspacePayloadSchema,
   DelegatePayloadSchema,
   DestroyWorkspacePayloadSchema,
@@ -954,6 +955,17 @@ describe("SendMessagePayload content_blocks", () => {
         content_blocks: [{ type: "hologram", data: "x" }],
       }),
     ).toThrow();
+  });
+});
+
+describe("ContentBlockSchema tool_call arguments", () => {
+  it("defaults a missing arguments key to an empty object", () => {
+    const parsed = ContentBlockSchema.parse({
+      type: "tool_call",
+      id: "call-1",
+      name: "session_info",
+    });
+    expect(parsed).toMatchObject({ arguments: {} });
   });
 });
 
