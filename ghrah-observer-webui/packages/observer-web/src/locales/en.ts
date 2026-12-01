@@ -368,6 +368,7 @@ export default {
     refreshOne: "Refresh status",
     create: "New task",
     start: "Start",
+    retry: "Retry",
     noSelection: "Select a task to inspect it.",
     empty: "No tasks match the current filter.",
     notConnected: "Observer HTTP API is not connected, so quality tasks cannot be loaded.",
@@ -406,6 +407,7 @@ export default {
     flash: {
       created: "Task {id} created ({state})",
       started: "Task {id} started; polling for status",
+      retried: "Task {id} is retrying from scratch",
     },
     report: {
       title: "Report",
@@ -413,7 +415,8 @@ export default {
       counts: { pass: "pass", warn: "warn", fail: "fail", unresolved: "unresolved" },
       pending: "The report appears after the task completes.",
       loading: "Loading report...",
-      failedHint: "Task failed. This version does not retry in place; create a new task to re-run.",
+      failedHint:
+        "Task failed. Retry restarts from scratch: the package is re-read and checked again.",
       skillGroup: "Skill group (six checks)",
       operationGroup: "Operation group (reserved)",
       item: "Check",

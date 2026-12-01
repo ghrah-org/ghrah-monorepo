@@ -62,6 +62,7 @@ const selectedReport = computed(() =>
 const canStart = computed(
   () => selectedTask.value?.state === "pending" || selectedTask.value?.state === "interrupted",
 );
+const canRetry = computed(() => selectedTask.value?.state === "failed");
 const engineInfo = computed(() => {
   const fromStatus = selectedStatus.value?.engine;
   if (fromStatus?.model) return fromStatus;
@@ -134,6 +135,15 @@ async function startSelected(): Promise<void> {
   if (ok) {
     quality.startPolling();
     showFlash(t("quality.flash.started", { id: selectedId.value }));
+  }
+}
+
+async function retrySelected(): Promise<void> {
+  if (!selectedId.value) return;
+  const ok = await quality.start(selectedId.value);
+  if (ok) {
+    quality.startPolling();
+    showFlash(t("quality.flash.retried", { id: selectedId.value }));
   }
 }
 
@@ -271,6 +281,9 @@ async function submitCreate(input: CreateQualityTaskInput): Promise<void> {
             </UiButton>
             <UiButton variant="primary" size="sm" :disabled="!canStart" @click="startSelected">
               {{ t("quality.start") }}
+            </UiButton>
+            <UiButton v-if="canRetry" variant="secondary" size="sm" @click="retrySelected">
+              {{ t("quality.retry") }}
             </UiButton>
           </div>
 

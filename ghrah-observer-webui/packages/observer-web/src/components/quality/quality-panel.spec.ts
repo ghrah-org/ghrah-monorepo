@@ -59,20 +59,26 @@ function json(payload: unknown, status = 200): Response {
   });
 }
 
-function stubApi(created = false): ReturnType<typeof vi.fn> {
+function stubApi(created = false, failed = false): ReturnType<typeof vi.fn> {
   const createdTask = { ...SUMMARY, check_id: "newid999" };
+  const listed = failed ? [{ ...SUMMARY, state: "failed" }] : [SUMMARY];
   const mock = vi.fn((url: string, init?: RequestInit) => {
     const target = String(url);
     if (target.endsWith("/api/v1/quality/config")) return Promise.resolve(json({ root: "/root" }));
     if (target.includes("/api/v1/agentconf/endpoints")) return Promise.resolve(json(ENDPOINTS));
     if (target.includes("/api/v1/ability-package-groups")) return Promise.resolve(json(GROUPS));
+    if (target.includes("/start") && init?.method === "POST") {
+      return Promise.resolve(
+        json({ check_id: "abc12345", state: "queued", progress: {}, engine: {} }, 202),
+      );
+    }
     if (target.includes("/api/v1/quality/tasks") && init?.method === "POST") {
       return Promise.resolve(json({ check_id: "newid999", state: "pending" }, 201));
     }
     if (target.includes("/api/v1/quality/tasks")) {
       return Promise.resolve(
         json({
-          items: created ? [createdTask, SUMMARY] : [SUMMARY],
+          items: created ? [createdTask, ...listed] : listed,
           next_cursor: null,
           has_more: false,
         }),
@@ -114,6 +120,25 @@ describe("QualityPanel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(wrapper.findAll(".quality-row")).toHaveLength(1);
     expect(wrapper.text()).toContain("research");
+  });
+
+  it("offers retry for a failed task and posts to start", async () => {
+    activateProject();
+    const fetchMock = stubApi(false, true);
+    const wrapper = mount(QualityPanel, { props: { projectId: "p1" } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const retry = wrapper.findAll("button").find((button) => button.text().includes("Retry"));
+    expect(retry).toBeTruthy();
+    await retry?.trigger("click");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) => String(url).includes("/start") && init?.method === "POST",
+      ),
+    ).toBe(true);
+    expect(wrapper.text()).toContain("retrying from scratch");
   });
 
   it("creates a task from the dialog and refreshes the list", async () => {

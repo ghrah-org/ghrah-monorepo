@@ -348,6 +348,7 @@ export default {
     refreshOne: "刷新状态",
     create: "新建任务",
     start: "启动",
+    retry: "重试",
     noSelection: "选择左侧任务查看详情。",
     empty: "当前过滤条件下没有任务。",
     notConnected: "未连接 Observer HTTP API，无法加载质量检查任务。",
@@ -380,6 +381,7 @@ export default {
     flash: {
       created: "已创建任务 {id}（{state}）",
       started: "已启动任务 {id}，等待状态轮询",
+      retried: "已提交重试任务 {id}，从头开始执行",
     },
     report: {
       title: "报告",
@@ -387,7 +389,7 @@ export default {
       counts: { pass: "pass", warn: "warn", fail: "fail", unresolved: "无法裁决" },
       pending: "任务完成后这里显示报告。",
       loading: "正在读取报告…",
-      failedHint: "任务失败；当前版本不支持原地重试，请新建任务后重跑。",
+      failedHint: "任务失败；点「重试」会从头重新读取能力包并重跑。",
       skillGroup: "Skill 组（六项实跑）",
       operationGroup: "Operation 组（预留）",
       item: "检查项",
