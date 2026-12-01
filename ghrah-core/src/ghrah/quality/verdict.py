@@ -13,7 +13,10 @@ from collections.abc import Sequence
 
 from ghrah.quality.models import ItemStatus, StaticItem, Verdict
 
-__all__ = ["decide_verdict", "unresolved_ids"]
+RULES_VERSION = "advisory-v1"
+"""当前判定规则版本；报告里记下它，历史报告读取时不按新规则重算。"""
+
+__all__ = ["RULES_VERSION", "decide_verdict", "unresolved_ids"]
 
 
 def decide_verdict(items: Sequence[StaticItem]) -> Verdict:

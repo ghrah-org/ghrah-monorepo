@@ -367,6 +367,8 @@ class CheckReport(BaseModel):
     unresolved: list[str] = Field(default_factory=list)
     verdict: Verdict
     admissible_for_evolution: bool
+    rules_version: str = ""
+    """产出该报告时的判定规则版本；历史报告为空，读取时不做语义重算。"""
 
 
 class CheckSummary(BaseModel):

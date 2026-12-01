@@ -36,7 +36,7 @@ from ghrah.quality.models import (
     StaticReport,
     Verdict,
 )
-from ghrah.quality.verdict import decide_verdict, unresolved_ids
+from ghrah.quality.verdict import RULES_VERSION, decide_verdict, unresolved_ids
 
 __all__ = [
     "FORBIDDEN_SCORE_WORDS",
@@ -177,6 +177,7 @@ def build_report(
         unresolved=unresolved_ids(skill_items),
         verdict=verdict,
         admissible_for_evolution=verdict is not Verdict.REJECT,
+        rules_version=RULES_VERSION,
     )
     validate_report(report)
     return report
@@ -215,13 +216,20 @@ def validate_report(report: CheckReport) -> None:
     if report.sha256 == report.skill_sha256:
         raise QualityReportError("V4: 包级与成员级摘要相同，说明只算了成员内容")
 
-    # V5 verdict 只能由 Q3 三条规则产生。
-    expected = decide_verdict(skill_items)
-    if report.verdict is not expected:
-        raise QualityReportError(
-            f"V5: verdict 与规则不一致（报告 {report.verdict} / 规则 {expected}）",
-        )
-    if report.admissible_for_evolution is not (expected is not Verdict.REJECT):
+    # V5 verdict 只能由规则产生。
+    #
+    # 规则版本化：报告里记着产出它的规则版本（``rules_version``）。历史报告是当时口径的
+    # 历史记录，不能拿今天的规则重算——否则改一次判定语义，所有旧报告都会在校验时炸掉。
+    # 所以只对当前版本严格重算；老报告只校验 verdict 与 admissible 自洽。
+    if report.rules_version == RULES_VERSION:
+        expected = decide_verdict(skill_items)
+        if report.verdict is not expected:
+            raise QualityReportError(
+                f"V5: verdict 与规则不一致（报告 {report.verdict} / 规则 {expected}）",
+            )
+        if report.admissible_for_evolution is not (expected is not Verdict.REJECT):
+            raise QualityReportError("V5: admissible_for_evolution 与 verdict 不一致")
+    elif report.admissible_for_evolution is not (report.verdict is not Verdict.REJECT):
         raise QualityReportError("V5: admissible_for_evolution 与 verdict 不一致")
 
     # V6 不得出现分数、评级、百分制。

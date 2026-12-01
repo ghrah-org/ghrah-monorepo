@@ -156,6 +156,7 @@ def _report_view(report: CheckReport) -> QualityCheckReportView:
         unresolved=list(report.unresolved),
         verdict=QualityVerdict(str(report.verdict)),
         admissible_for_evolution=report.admissible_for_evolution,
+        rules_version=report.rules_version,
     )
 
 

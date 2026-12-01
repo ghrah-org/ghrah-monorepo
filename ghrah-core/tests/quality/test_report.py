@@ -26,6 +26,7 @@ from ghrah.quality.report import (
     validate_report,
 )
 from ghrah.quality.task import build_task
+from ghrah.quality.verdict import RULES_VERSION
 
 ENGINE = EngineInfo(kind="fake", model="fake", prompt_version="fake")
 
@@ -143,6 +144,25 @@ def test_clearly_ok_wording_with_percent_is_rejected(tmp_path):
     items[0] = items[0].model_copy(update={"detail": "覆盖率 100%，这个说法也不该出现"})
     with pytest.raises(QualityReportError, match="V6"):
         build_report(task=_task(tmp_path), items=items, engine=ENGINE)
+
+
+def test_report_records_current_rules_version(tmp_path):
+    report = build_report(task=_task(tmp_path), items=all_pass_items(), engine=ENGINE)
+    assert report.rules_version == RULES_VERSION
+
+
+def test_legacy_report_is_readable_under_new_rules(tmp_path):
+    """历史报告（旧口径 reject、无 rules_version）不应被今天的规则重算炸掉。"""
+
+    report = build_report(task=_task(tmp_path), items=all_pass_items(), engine=ENGINE)
+    legacy = report.model_copy(
+        update={
+            "verdict": Verdict.REJECT,
+            "admissible_for_evolution": False,
+            "rules_version": "",
+        }
+    )
+    validate_report(legacy)
 
 
 def test_verdict_cannot_be_overridden(tmp_path):

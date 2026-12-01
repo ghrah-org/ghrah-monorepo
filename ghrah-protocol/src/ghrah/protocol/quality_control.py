@@ -263,6 +263,8 @@ class QualityCheckReportView(BaseModel):
     unresolved: list[str] = Field(default_factory=list)
     verdict: QualityVerdict
     admissible_for_evolution: bool
+    rules_version: str = ""
+    """产出该报告时的判定规则版本；历史报告为空。"""
 
 
 class QualityCheckSummaryView(BaseModel):
