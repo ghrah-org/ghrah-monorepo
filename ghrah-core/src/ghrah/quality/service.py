@@ -314,7 +314,7 @@ class QualityCheckService:
         )
 
     async def start(self, *, root: str | Path, check_id: str) -> CheckStatus:
-        """启动一条待启动（或被中断）的任务；``failed`` 任务按「从头开始」重试。
+        """启动一条待启动（或被中断）的任务；``failed`` / ``cancelled`` 任务按「从头开始」重试。
 
         这是页面「启动 / 重试」按钮的实现：用户显式点一次，任务才进入执行。已经完成
         的任务不能启动；被其它活进程持有的任务也不抢。重试不复用旧快照——重新读包、
@@ -329,7 +329,7 @@ class QualityCheckService:
 
         store = await self._ensure_ready(root)
         current = store.read_status(check_id)
-        if current.state is CheckState.FAILED:
+        if current.state in (CheckState.FAILED, CheckState.CANCELLED):
             snapshot = store.read_task(check_id)
             task, facts = build_task(
                 package=Path(snapshot.ability.path),
@@ -360,6 +360,26 @@ class QualityCheckService:
             store.mark_failed(check_id, "runner_closed", str(exc))
             raise QualityUnavailableError("执行器已关闭，无法启动任务") from exc
         return await self.status(root=root, check_id=check_id)
+
+    async def cancel(self, *, root: str | Path, check_id: str) -> CheckStatus:
+        """结束一条还没结束的任务（页面「结束任务」按钮）。
+
+        先取消本进程内的执行协程，再把任务行 CAS 成 ``cancelled``。任务不在本进程内
+        （例如进程已死、或由另一个实例执行）时只能改库：杀不掉另一个进程，但它的结果
+        会因状态已变而写不回去，任务不会"又活过来"。
+
+        Raises:
+            QualityNotFoundError: 任务不存在
+            QualityNotReadyError: 任务已经结束（done / failed / cancelled）
+            QualityUnavailableError: 任务库不可用
+        """
+
+        store = await self._ensure_ready(root)
+        # 先落 cancelled 再取消协程：执行器的终态写入带 state CAS，迟到的
+        # interrupted/failed 不会把用户主动结束的任务改回去。
+        cancelled = store.mark_cancelled(check_id)
+        self._runner.cancel(check_id)
+        return cancelled
 
     def _budget(self) -> Budget:
         """按配置生成默认预算。"""

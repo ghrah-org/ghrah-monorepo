@@ -647,3 +647,94 @@ async def test_retry_gives_up_after_max_attempts(tmp_path):
             await service.start(root=root, check_id=handle.check_id)
     finally:
         await service.aclose()
+
+
+async def _wait_state(
+    service: QualityCheckService, root, check_id: str, state: CheckState, timeout: float = 5.0
+) -> CheckStatus:
+    """等到任务进入指定状态（并发闸门后面的 running 不是立刻可见）。"""
+
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        status = await service.status(root=root, check_id=check_id)
+        if status.state is state:
+            return status
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"任务未进入 {state}: {status.state}")
+        await asyncio.sleep(0.01)
+
+
+async def test_cancel_running_task_lands_cancelled(tmp_path):
+    """结束任务：取消执行协程并落 cancelled 终态，不等预算超时。"""
+
+    package = make_package(tmp_path / "pkg")
+    root = tmp_path / "checks"
+
+    class BlockingEngine:
+        async def run(self, *, task, facts, budget, on_event=None):
+            await asyncio.Event().wait()
+
+    service = QualityCheckService(engine_factory=lambda task, store: BlockingEngine())
+    try:
+        handle = await service.create(root=root, package=package)
+        await _wait_state(service, root, handle.check_id, CheckState.RUNNING)
+
+        cancelled = await service.cancel(root=root, check_id=handle.check_id)
+        assert cancelled.state is CheckState.CANCELLED
+        assert cancelled.finished_at is not None
+        assert cancelled.owner_pid is None
+        assert cancelled.heartbeat_at is None
+
+        # 协程被取消后不会再把它改回 interrupted / done。
+        await asyncio.sleep(0.05)
+        after = await service.status(root=root, check_id=handle.check_id)
+        assert after.state is CheckState.CANCELLED
+    finally:
+        await service.aclose()
+
+
+async def test_cancel_finished_task_is_rejected(tmp_path):
+    """已结束的任务不能再结束。"""
+
+    package = make_package(tmp_path / "pkg")
+    root = tmp_path / "checks"
+    service = _service(all_pass_items())
+    try:
+        handle = await service.create(root=root, package=package)
+        await _wait(service, root, handle.check_id)
+        with pytest.raises(QualityNotReadyError, match="不可结束"):
+            await service.cancel(root=root, check_id=handle.check_id)
+    finally:
+        await service.aclose()
+
+
+async def test_cancelled_task_can_be_retried(tmp_path):
+    """结束掉的任务也能从头重试（同一个 check_id）。"""
+
+    package = make_package(tmp_path / "pkg")
+    root = tmp_path / "checks"
+    calls = {"count": 0}
+
+    class OnceBlocking:
+        async def run(self, *, task, facts, budget, on_event=None):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                await asyncio.Event().wait()
+            return await FakeEngine(all_pass_items()).run(
+                task=task, facts=facts, budget=budget, on_event=on_event
+            )
+
+    service = QualityCheckService(engine_factory=lambda task, store: OnceBlocking())
+    try:
+        handle = await service.create(root=root, package=package)
+        await _wait_state(service, root, handle.check_id, CheckState.RUNNING)
+        cancelled = await service.cancel(root=root, check_id=handle.check_id)
+        assert cancelled.state is CheckState.CANCELLED
+
+        started = await service.start(root=root, check_id=handle.check_id)
+        assert started.state in {CheckState.QUEUED, CheckState.RUNNING}
+        done = await _wait(service, root, handle.check_id)
+        assert done.state is CheckState.DONE
+        assert calls["count"] == 2
+    finally:
+        await service.aclose()

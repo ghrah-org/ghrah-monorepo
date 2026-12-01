@@ -321,42 +321,59 @@ class CheckStore:
             logger.warning("导出目录创建失败: %s", export_dir)
         return export_dir
 
-    def write_status(self, status: CheckStatus) -> None:
+    def write_status(
+        self,
+        status: CheckStatus,
+        *,
+        expected_states: tuple[CheckState, ...] | None = None,
+        expected_attempts: int | None = None,
+    ) -> None:
         """整行覆盖运行态（调用方保证对象完整）。
 
+        Args:
+            status: 完整运行态
+            expected_states: 可选的 CAS 前置状态；给了就只在这些状态下写入。执行器用它
+                避免"任务已被用户结束成 cancelled 之后，迟到的终态又把行改回 running/failed"。
+            expected_attempts: 可选的 CAS 前置尝试次数；重试后旧一轮的迟到写入靠它被丢弃。
+
         Raises:
-            QualityNotFoundError: 任务行不存在
+            QualityNotFoundError: 任务行不存在，或状态已不在 ``expected_states`` 内
         """
+
+        sql = (
+            "UPDATE quality_checks SET state=?, started_at=?, finished_at=?,"
+            " heartbeat_at=?, owner_pid=?, owner_host=?, attempts=?, progress_json=?,"
+            " engine_json=?, error_json=? WHERE check_id=?"
+        )
+        params: list[object] = [
+            status.state.value,
+            status.started_at,
+            status.finished_at,
+            status.heartbeat_at,
+            status.owner_pid,
+            status.owner_host,
+            status.attempts,
+            _json(status.progress.model_dump(mode="json")),
+            _json(status.engine.model_dump(mode="json")),
+            (_json(status.error.model_dump(mode="json")) if status.error is not None else None),
+            status.check_id,
+        ]
+        if expected_states is not None:
+            placeholders = ", ".join("?" for _ in expected_states)
+            sql += f" AND state IN ({placeholders})"
+            params.extend(state.value for state in expected_states)
+        if expected_attempts is not None:
+            sql += " AND attempts=?"
+            params.append(expected_attempts)
 
         connection = self._db()
         try:
             with connection:
-                cursor = connection.execute(
-                    "UPDATE quality_checks SET state=?, started_at=?, finished_at=?,"
-                    " heartbeat_at=?, owner_pid=?, owner_host=?, attempts=?, progress_json=?,"
-                    " engine_json=?, error_json=? WHERE check_id=?",
-                    (
-                        status.state.value,
-                        status.started_at,
-                        status.finished_at,
-                        status.heartbeat_at,
-                        status.owner_pid,
-                        status.owner_host,
-                        status.attempts,
-                        _json(status.progress.model_dump(mode="json")),
-                        _json(status.engine.model_dump(mode="json")),
-                        (
-                            _json(status.error.model_dump(mode="json"))
-                            if status.error is not None
-                            else None
-                        ),
-                        status.check_id,
-                    ),
-                )
+                cursor = connection.execute(sql, tuple(params))
         except sqlite3.Error as exc:
             raise QualityUnavailableError(f"写入状态失败: {exc}") from exc
         if cursor.rowcount == 0:
-            raise QualityNotFoundError(f"任务不存在: {status.check_id}")
+            raise QualityNotFoundError(f"任务不存在或状态已变化: {status.check_id}")
 
     def touch_heartbeat(self, check_id: str) -> None:
         """刷新心跳（认领租约）；失败不抛，心跳缺失只会让恢复更激进。"""
@@ -657,6 +674,41 @@ class CheckStore:
         except sqlite3.Error, QualityUnavailableError:
             return
 
+    def mark_cancelled(self, check_id: str) -> CheckStatus:
+        """把 pending / queued / running 的任务显式结束为 ``cancelled``。
+
+        这是页面「结束任务」的落库动作：终态、清租约、不留心跳，恢复扫描与 worker
+        都不会再认领它（它们只扫 queued / running / interrupted）。
+
+        Raises:
+            QualityNotFoundError: 任务不存在
+            QualityNotReadyError: 任务已经结束（done / failed / cancelled）
+            QualityUnavailableError: 任务库不可用
+        """
+
+        try:
+            with self._db() as connection:
+                cursor = connection.execute(
+                    "UPDATE quality_checks SET state=?, finished_at=?, heartbeat_at=NULL,"
+                    " owner_pid=NULL, owner_host=NULL, progress_json='{}'"
+                    " WHERE check_id=? AND state IN (?, ?, ?)",
+                    (
+                        CheckState.CANCELLED.value,
+                        utc_now(),
+                        check_id,
+                        CheckState.PENDING.value,
+                        CheckState.QUEUED.value,
+                        CheckState.RUNNING.value,
+                    ),
+                )
+        except sqlite3.Error as exc:
+            raise QualityUnavailableError(f"结束任务失败: {exc}") from exc
+        if cursor.rowcount != 1:
+            row = self._require_row(check_id)
+            state = str(row["state"])
+            raise QualityNotReadyError(f"任务当前状态不可结束: {state}", state=state)
+        return self.read_status(check_id)
+
     # ── 内部 ──
 
     def _export_dir(self, check_id: str) -> Path:
@@ -833,7 +885,7 @@ class CheckStore:
             state = CheckState(row["state"])
         except ValueError as exc:
             raise QualityNotFoundError(f"任务状态损坏: {check_id}") from exc
-        if state is not CheckState.FAILED:
+        if state not in (CheckState.FAILED, CheckState.CANCELLED):
             raise QualityNotReadyError(f"任务当前状态不可重试: {state}", state=state.value)
         if self._held_by_live_owner(row):
             raise QualityNotReadyError("任务已被其它执行者认领", state=state.value)

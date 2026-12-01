@@ -100,7 +100,14 @@ class CheckRunner:
             name=f"quality-check:{task.check_id}",
         )
         self._tasks[task.check_id] = worker
-        worker.add_done_callback(lambda _: self._tasks.pop(task.check_id, None))
+
+        def _forget(done: asyncio.Task[None]) -> None:
+            # 只清理自己：结束/取消后立刻重试时，旧 worker 的 done 回调不能把新 worker
+            # 从表里删掉，否则 project_state 会把正在跑的任务误投影成 interrupted。
+            if self._tasks.get(task.check_id) is done:
+                self._tasks.pop(task.check_id, None)
+
+        worker.add_done_callback(_forget)
 
     async def aclose(self) -> None:
         """取消全部在跑任务并等待退出（幂等）。"""
@@ -118,6 +125,20 @@ class CheckRunner:
 
         worker = self._tasks.get(check_id)
         return worker is not None and not worker.done()
+
+    def cancel(self, check_id: str) -> bool:
+        """取消本进程内的任务；返回是否真的取消了（不在本进程则为 False）。
+
+        取消是协程级的：引擎里的模型请求会收到 CancelledError，随即退出。调用方还需要
+        把任务行写成 ``cancelled``——这里的 ``_run`` 兜底只会写 ``interrupted``，而它是
+        可被 worker 自动接管的，用户主动结束必须落在终态。
+        """
+
+        worker = self._tasks.get(check_id)
+        if worker is None or worker.done():
+            return False
+        worker.cancel()
+        return True
 
     # ── 状态投影 ──
 
@@ -294,7 +315,11 @@ class CheckRunner:
             owner_host=host_name(),
             attempts=attempts,
         )
-        store.write_status(status)
+        store.write_status(
+            status,
+            expected_states=(CheckState.QUEUED,),
+            expected_attempts=status.attempts,
+        )
         return status
 
     def _on_event(self, store: CheckStore, status: CheckStatus, event: EngineEvent) -> None:
@@ -307,7 +332,11 @@ class CheckRunner:
         if event.kind == "submit":
             status.progress.items_done = status.progress.items_total
         try:
-            store.write_status(status)
+            store.write_status(
+                status,
+                expected_states=(CheckState.QUEUED, CheckState.RUNNING),
+                expected_attempts=status.attempts,
+            )
         except QualityCheckError:
             return
 
@@ -335,7 +364,11 @@ class CheckRunner:
         if state is CheckState.DONE:
             status.progress.items_done = status.progress.items_total
         try:
-            store.write_status(status)
+            store.write_status(
+                status,
+                expected_states=(CheckState.QUEUED, CheckState.RUNNING),
+                expected_attempts=status.attempts,
+            )
         except QualityCheckError:
             return
 

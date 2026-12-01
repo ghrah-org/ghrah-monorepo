@@ -73,6 +73,7 @@ class CheckState(StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     INTERRUPTED = "interrupted"
     STALE = "stale"
     INVALID = "invalid"

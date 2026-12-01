@@ -279,6 +279,13 @@ def create_router(
         current = await _call(resolved.start, root=resolved_config.root, check_id=check_id)
         return _status_payload(current)
 
+    @router.post("/tasks/{check_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
+    async def cancel_task(check_id: str) -> dict[str, Any]:
+        """结束一条待启动/排队/执行中的任务；已结束的任务返回 409。"""
+
+        current = await _call(resolved.cancel, root=resolved_config.root, check_id=check_id)
+        return _status_payload(current)
+
     @router.get("/tasks/{check_id}/report")
     async def get_report(check_id: str) -> dict[str, Any]:
         """读取准入报告；任务未完成时返回 409。"""
