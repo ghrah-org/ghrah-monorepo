@@ -1,0 +1,8 @@
+{
+  "name": "@ghrah/counter-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src', 'dist', { recursive: true });\""
+  }
+}

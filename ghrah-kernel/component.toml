@@ -8,3 +8,12 @@ backend = "uv"
 member = "ghrah-kernel"
 depends_on = []
 outputs = ["dist/*.whl"]
+
+[providers.names]
+module = "ghrah_kernel.integration.entry"
+provider = "namespace"
+kind = "namespace"
+
+[providers.names.schemes.ns]
+contract = "ghrah.namespace/v1"
+actions = ["bind", "unbind", "inspect"]

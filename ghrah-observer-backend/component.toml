@@ -1,0 +1,29 @@
+schema = 1
+id = "ghrah-observer-backend"
+version = "0.1.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-observer-backend"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl"]
+
+[providers.observer]
+module = "ghrah_observer_backend"
+provider = "observer"
+kind = "observer"
+requires_ready = ["names"]
+
+[providers.observer.schemes.observer]
+contract = "ghrah.observer.registry/v1"
+actions = ["register"]
+
+[providers.observer.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready", "admit", "withdraw"]
+
+[providers.observer.bindings.registration]
+path = "/observer"
+scheme = "observer"
+scope = "system"
+namespace = "system"

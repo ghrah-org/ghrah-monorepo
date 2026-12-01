@@ -8,7 +8,7 @@ import asyncio
 import json
 import secrets
 import sys
-from contextlib import ExitStack
+from contextlib import AsyncExitStack, ExitStack
 from dataclasses import asdict
 from multiprocessing import Pipe
 from pathlib import Path
@@ -21,35 +21,33 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 
+from .control import serve_control
+from .manifest import Distribution
+from .services import ServiceManager
+
 
 def emit(event: str, **details: object) -> None:
     """向调用者写入一条生命周期事件。"""
     print(json.dumps({"event": event, **details}, ensure_ascii=False), flush=True)
 
 
-def _write_kernel_configuration(path: Path) -> None:
-    subject = Subject("ghrah", "init", "service")
-    identities = StaticIdentityConfig((subject,), (), (), (), GrantLifetime("instance"))
-    path.write_text(
-        json.dumps(
-            {
-                "identities": identities.to_dict(),
-                "launches": [],
-                "callers": {"control": asdict(identities.bind(subject.ref, None))},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 async def _wait_for_stop(
-    stop: asyncio.Event, disconnected: asyncio.Event, process: asyncio.subprocess.Process
+    stop: asyncio.Event,
+    disconnected: asyncio.Event,
+    process: asyncio.subprocess.Process,
+    monitor: asyncio.Task | None,
 ) -> None:
     tasks = [
         asyncio.create_task(wait) for wait in (stop.wait(), disconnected.wait(), process.wait())
     ]
     try:
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(
+            [*tasks, monitor] if monitor is not None else tasks,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if monitor is not None and monitor.done():
+            await monitor
+            raise RuntimeError("服务监督提前退出")
         if process.returncode is not None or disconnected.is_set():
             raise RuntimeError("内核或控制连接提前退出")
     finally:
@@ -71,13 +69,28 @@ async def _reap_kernel(process: asyncio.subprocess.Process) -> None:
 
 async def run_empty_system(version: str, stop: asyncio.Event) -> int:
     """运行空服务图，确认内核退出后返回状态。"""
+    subject = Subject("ghrah", "init", "service")
+    identities = StaticIdentityConfig((subject,), (), (), (), GrantLifetime("instance"))
+    host = {
+        "identities": identities.to_dict(),
+        "launches": [],
+        "callers": {"control": asdict(identities.bind(subject.ref, None))},
+    }
+    return await run_system(Distribution(version, (), {}, host), stop)
+
+
+async def run_system(
+    distribution: Distribution, stop: asyncio.Event, *, control_socket: Path | None = None
+) -> int:
+    """运行发行版服务图并核对全局关闭回执。"""
+    version = distribution.version
     phase = "startup"
     process = None
     with ExitStack() as resources:
         try:
             root = Path(resources.enter_context(TemporaryDirectory(prefix="ghrah-init-")))
             configuration = root / "host.json"
-            _write_kernel_configuration(configuration)
+            configuration.write_text(json.dumps(distribution.host), encoding="utf-8")
             credential = secrets.token_hex(16)
             control, kernel_control = Pipe()
             with control, kernel_control:
@@ -117,19 +130,52 @@ async def run_empty_system(version: str, stop: asyncio.Event) -> int:
                         or disconnected.is_set()
                     ):
                         raise RuntimeError("内核未确认空服务图就绪")
-                    if not stop.is_set():
-                        phase = "running"
-                        emit("ready", version=version, kernel_pid=process.pid, service_count=0)
-                    await _wait_for_stop(stop, disconnected, process)
-                    phase = "shutdown"
-                    async with asyncio.timeout(5):
-                        report = await client.shutdown(domain_order=[])
-                        exit_code = await process.wait()
-                    if exit_code != 0 or report["clean"] is not True or report["domain_count"] != 0:
-                        raise RuntimeError("内核退出结果未确认空服务图已关闭")
+                    manager = ServiceManager(client, distribution.services)
+                    async with AsyncExitStack() as stack:
+                        for key in distribution.initial:
+                            if stop.is_set():
+                                break
+                            await manager.enable(key)
+                        if control_socket is not None:
+                            await stack.enter_async_context(serve_control(control_socket, manager))
+                        monitor = (
+                            asyncio.create_task(manager.watch()) if distribution.services else None
+                        )
+                        try:
+                            if not stop.is_set():
+                                phase = "running"
+                                details = (
+                                    {"services": manager.status()} if distribution.services else {}
+                                )
+                                emit(
+                                    "ready",
+                                    version=version,
+                                    kernel_pid=process.pid,
+                                    service_count=len(manager.running),
+                                    **details,
+                                )
+                            await _wait_for_stop(stop, disconnected, process, monitor)
+                        finally:
+                            if monitor is not None:
+                                monitor.cancel()
+                                await asyncio.gather(monitor, return_exceptions=True)
+                        phase = "shutdown"
+                        stopped = await manager.shutdown()
+                        async with asyncio.timeout(5):
+                            report = await client.shutdown(domain_order=[])
+                            exit_code = await process.wait()
+                        if exit_code != 0 or report["clean"] is not True:
+                            raise RuntimeError("内核退出结果未确认服务图已关闭")
                 finally:
                     await client.aclose()
-            emit("stopped", kernel_pid=process.pid, kernel_exit_code=exit_code, service_count=0)
+            details = {"services_stopped": stopped} if distribution.services else {}
+            emit(
+                "stopped",
+                kernel_pid=process.pid,
+                kernel_exit_code=exit_code,
+                service_count=0,
+                **details,
+            )
             return 0
         except (OSError, RuntimeError, KeyError) as exc:
             error = str(exc) or type(exc).__name__

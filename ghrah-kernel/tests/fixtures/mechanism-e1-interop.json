@@ -1,0 +1,75 @@
+{
+  "caller hello": {
+    "frame": "00000099a6646b696e646772657175657374667265715f696401646d657461a5626f706568656c6c6f6a63726564656e7469616c67666978747572657072657175697265735f6e735f726f6f74f5706163636570745f7472616e7366657273f46f6163636570745f6368616e6e656c73f46e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 1,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture",
+        "requires_ns_root": true,
+        "accept_transfers": false,
+        "accept_channels": false
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "provider invoke": {
+    "frame": "0000016aa6646b696e646772657175657374667265715f696402646d657461a6626f7066696e766f6b6569736368656d655f696468736368656d652d3166616374696f6e69696e6372656d656e747270726f76696465725f6f626a6563745f696467636f756e7465726d696e766f636174696f6e5f696468696e766f6b652d3167636f6e74657874a8697072696e636970616c76736572766963653a67687261682f6f627365727665726a73657373696f6e5f69646973657373696f6e2d317063616c6c65725f646f6d61696e5f696468646f6d61696e2d31707265736f6c7574696f6e5f73636f70656673797374656d69736368656d655f696468736368656d652d317270726f76696465725f6f626a6563745f696467636f756e7465726d696e766f636174696f6e5f696468696e766f6b652d3168646561646c696e65f66e6f70617175655f7061796c6f6164427b7d656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 2,
+      "meta": {
+        "op": "invoke",
+        "scheme_id": "scheme-1",
+        "action": "increment",
+        "provider_object_id": "counter",
+        "invocation_id": "invoke-1",
+        "context": {
+          "principal": "service:ghrah/observer",
+          "session_id": "session-1",
+          "caller_domain_id": "domain-1",
+          "resolution_scope": "system",
+          "scheme_id": "scheme-1",
+          "provider_object_id": "counter",
+          "invocation_id": "invoke-1",
+          "deadline": null
+        }
+      },
+      "opaque_payload": "7b7d",
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "provider effect and opaque bytes": {
+    "frame": "0000006ca6646b696e6468726573706f6e7365667265715f696402646d657461a16f7265706f727465645f6566666563746f4546464543545f4f434355525245446e6f70617175655f7061796c6f61644300ff7f656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 2,
+      "meta": {
+        "reported_effect": "EFFECT_OCCURRED"
+      },
+      "opaque_payload": "00ff7f",
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "provider error": {
+    "frame": "00000088a6646b696e6468726573706f6e7365667265715f696403646d657461a16f7265706f727465645f65666665637467554e4b4e4f574e6e6f70617175655f7061796c6f6164f6656572726f72a264636f64656943414e43454c4c4544676d6573736167656fe8b083e794a8e5b7b2e58f96e6b6886770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 3,
+      "meta": {
+        "reported_effect": "UNKNOWN"
+      },
+      "opaque_payload": null,
+      "error": {
+        "code": "CANCELLED",
+        "message": "调用已取消"
+      },
+      "profile": "mechanism-e1"
+    }
+  }
+}

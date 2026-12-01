@@ -1,0 +1,13 @@
+{
+  "name": "@ghrah/kernel-node",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.mjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cborg": "6.2.1"
+  }
+}

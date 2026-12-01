@@ -19,7 +19,7 @@ class LaunchRecord:
 
     key: str
     kind: str
-    module: str
+    module: str | None
     binding: CallerBinding
     arguments: tuple[str, ...] = ()
     variant: str = "normal"
@@ -30,12 +30,17 @@ class LaunchRecord:
     def __post_init__(self) -> None:
         if not all(isinstance(x, str) and x for x in (self.key, self.kind, self.variant)):
             raise ValueError("启动记录的键、种类与变体必须非空")
-        if not isinstance(self.module, str) or not re.fullmatch(
-            r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", self.module
+        if self.module is not None and (
+            not isinstance(self.module, str)
+            or not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", self.module)
         ):
             raise ValueError("启动入口必须是固定 Python 模块名")
-        if not isinstance(self.executable, str) or not self.executable.startswith("/"):
-            raise ValueError("启动解释器必须为绝对路径")
+        if (
+            not isinstance(self.executable, str)
+            or not self.executable.startswith("/")
+            or "\x00" in self.executable
+        ):
+            raise ValueError("启动程序必须为绝对路径")
         if not isinstance(self.binding, CallerBinding):
             raise ValueError("启动记录缺少受信连接绑定")
         if not isinstance(self.arguments, tuple) or not all(
@@ -60,6 +65,13 @@ class LaunchRecord:
             raise ValueError("受信服务配置超过大小限制")
         if not isinstance(json.loads(self.configuration), dict):
             raise ValueError("受信服务配置必须为 JSON 对象")
+
+    @property
+    def command(self) -> tuple[str, ...]:
+        """返回已经核定的可执行文件和固定参数。"""
+        if self.module is None:
+            return (self.executable, *self.arguments)
+        return (self.executable, "-m", self.module, *self.arguments)
 
 
 @dataclass(frozen=True, slots=True)

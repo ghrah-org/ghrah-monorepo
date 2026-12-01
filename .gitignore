@@ -37,3 +37,10 @@ session-ses_*.md
 .pytest-tmp/
 pytest-of-*/
 .tmp-*.log
+
+# 本地发行版数据
+.ghrah-data/
+
+# 浏览器验收输出
+test-results/
+playwright-report/

@@ -1,0 +1,5 @@
+packages:
+  - ghrah-observer-web
+  - ghrah-counter/web
+  - ghrah-kernel-node
+  - ghrah-counter-node

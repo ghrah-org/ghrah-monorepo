@@ -59,10 +59,7 @@ class Processes:
         credential, enrollment = secrets.token_hex(16), secrets.token_hex(16)
         try:
             process = await asyncio.create_subprocess_exec(
-                record.executable,
-                "-m",
-                record.module,
-                *record.arguments,
+                *record.command,
                 "--provider-fd",
                 str(provider_child.fileno()),
                 "--caller-fd",

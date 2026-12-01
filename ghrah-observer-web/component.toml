@@ -1,0 +1,9 @@
+schema = 1
+id = "ghrah-observer-web"
+version = "0.1.0a0"
+
+[build]
+backend = "pnpm"
+member = "@ghrah/observer-web"
+depends_on = []
+outputs = ["dist/*"]

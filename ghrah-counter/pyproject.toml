@@ -1,0 +1,14 @@
+[project]
+name = "ghrah-counter"
+version = "0.1.0a0"
+requires-python = "==3.15.*"
+dependencies = ["ghrah-kernel==0.1.0a0"]
+license = "Apache-2.0"
+license-files = ["LICENSES/*"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ghrah_counter"]

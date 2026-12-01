@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""运行 Observer Provider 与同源 HTTP 入口。"""
+
+import asyncio
+from pathlib import Path
+
+from aiohttp import web
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import StaticIdentityConfig
+from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.worker import connect_worker
+
+from .registry import Registry
+from .server import application
+
+SCHEMES = [
+    {"name": "observer", "contract": "ghrah.observer.registry/v1", "actions": ["register"]},
+    {
+        "name": "lifecycle",
+        "contract": "ghrah.service-lifecycle/v1",
+        "actions": ["ready", "admit", "withdraw"],
+    },
+]
+
+
+async def run() -> None:
+    """运行 Observer，内核连接结束时关闭 HTTP 和目录流。"""
+    async with connect_worker() as worker:
+        config = worker.configuration
+        identities = StaticIdentityConfig.from_dict(config["identities"])
+        shell = Path(config["web_root"]).resolve(strict=True)
+        for asset in ("index.html", "app.js", "style.css", "vue.js"):
+            if not (shell / asset).is_file():
+                raise ValueError(f"缺少 Observer 构建产物：{asset}")
+        assets = {
+            key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
+        }
+        if any(not path.is_dir() for path in assets.values()):
+            raise ValueError("构件产物目录无效")
+        registry = Registry(worker.caller, assets)
+        runner = web.AppRunner(application(registry, shell), shutdown_timeout=0.25)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", config.get("port", 0)).start()
+            host, port = runner.addresses[0]
+            url = f"http://{host}:{port}"
+
+            def open_registry(context: ProviderContext, path: str) -> dict:
+                if path != "/":
+                    raise ProviderFault("NOT_FOUND", "未知 Observer 资源", effect="NO_EFFECT")
+                grant = identities.grant(context.principal, "system", config["service_id"])
+                return {
+                    "result": "opened",
+                    "provider_object_id": "registry",
+                    "actions": ["register"],
+                    "grant": grant,
+                }
+
+            async def invoke(context: ProviderContext, action: str, args: dict) -> ProviderResult:
+                if action == "register":
+                    await registry.publish(context, args)
+                    return ProviderResult({"registered": True}, "EFFECT_OCCURRED")
+                if context.principal != config["administrator"]:
+                    raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                if action == "ready":
+                    return ProviderResult({"observer_url": url}, "NO_EFFECT")
+                if action == "admit":
+                    admitted = registry.admit(args["service"], args["domain_id"])
+                    return ProviderResult(
+                        {"admitted": admitted}, "EFFECT_OCCURRED" if admitted else "NO_EFFECT"
+                    )
+                if action == "withdraw":
+                    withdrawn = await registry.withdraw(args["domain_id"])
+                    return ProviderResult(
+                        {"withdrawn": withdrawn}, "EFFECT_OCCURRED" if withdrawn else "NO_EFFECT"
+                    )
+                raise ProviderFault("NOT_SUPPORTED", "未知 Observer 动作", effect="NO_EFFECT")
+
+            await Provider(
+                worker.endpoint,
+                worker.enrollment,
+                SCHEMES,
+                open_handler=open_registry,
+                invoke_handler=invoke,
+            ).serve()
+        finally:
+            await runner.cleanup()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

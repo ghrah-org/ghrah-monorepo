@@ -1,0 +1,234 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""服务期望状态、启动发布与退出收束。"""
+
+import asyncio
+import secrets
+from dataclasses import dataclass, field
+
+from ghrah_kernel.client import RemoteError
+from ghrah_kernel.kernel_client import KernelClient
+
+from .manifest import NAMESPACE_CONTRACT, Service
+
+
+@dataclass(slots=True)
+class Instance:
+    """一次受管启动的精确内核实例和已完成的装配步骤。"""
+
+    status: dict
+    handles: dict[str, str] = field(default_factory=dict)
+    bound: list[tuple[str, str]] = field(default_factory=list)
+    ready: dict = field(default_factory=dict)
+    phase: str = "starting"
+
+    @property
+    def domain_id(self) -> str:
+        """返回本实例的内核标识。"""
+        return self.status["domain_id"]
+
+
+class ServiceManager:
+    """串行变更本地服务图，并使用 Kernel 事实确认执行结果。"""
+
+    def __init__(self, client: KernelClient, services: dict[str, Service]) -> None:
+        self.client = client
+        self.services = services
+        self.running: dict[str, Instance] = {}
+        self.failed: dict[str, str] = {}
+        self.lock = asyncio.Lock()
+        self.namespace: str | None = None
+        self.closing = False
+
+    def status(self) -> dict:
+        """返回可供控制端读取的服务状态。"""
+        return {
+            key: {
+                "phase": "failed"
+                if key in self.failed
+                else self.running[key].phase
+                if key in self.running
+                else "disabled",
+                "instance_id": self.running[key].domain_id if key in self.running else None,
+                "pid": self.running[key].status["pid"] if key in self.running else None,
+                "details": self.running[key].ready if key in self.running else {},
+                "error": self.failed.get(key),
+            }
+            for key in self.services
+        }
+
+    async def _hook(self, key: str, action: str, arguments: dict) -> dict:
+        scheme = self.services[key].lifecycle_scheme(action)
+        if scheme is None:
+            return {}
+        result = await self.client.call(self.running[key].handles[scheme], action, arguments)
+        if not isinstance(result, dict):
+            raise ValueError(f"服务生命周期回执不是对象：{key}/{action}")
+        return result
+
+    async def enable(self, key: str) -> dict:
+        """启动许可中的服务，完成就绪检查和发布。"""
+        async with self.lock:
+            if self.closing:
+                raise ValueError("系统正在关闭")
+            if key not in self.services:
+                raise ValueError(f"未知服务：{key}")
+            if key in self.running:
+                if self.running[key].phase != "ready":
+                    raise RuntimeError(f"{key} 尚有未确认退出的服务实例")
+                return self.status()[key]
+            service = self.services[key]
+            missing = {
+                dependency
+                for dependency in service.dependencies
+                if dependency not in self.running or self.running[dependency].phase != "ready"
+            }
+            if missing:
+                raise ValueError(f"{key} 缺少就绪依赖：{', '.join(sorted(missing))}")
+            spawn_key = secrets.token_hex(16)
+            instance = None
+            try:
+                instance = Instance(
+                    await self.client.spawn(
+                        key, service.launch.kind, spawn_key=spawn_key, entry_key=service.launch.key
+                    )
+                )
+                self.running[key] = instance
+                record = await self.client.register(instance.domain_id, service.schemes, "initial")
+                instance.handles = record["scheme_handles"]
+                for scheme in service.schemes:
+                    if scheme["contract"] == NAMESPACE_CONTRACT:
+                        self.namespace = instance.handles[scheme["name"]]
+                for item in service.bindings:
+                    target = {**record["scheme_refs"][item.scheme], "namespace_id": item.namespace}
+                    instance.bound.append((item.path, item.scope))
+                    await self.client.call(
+                        self.namespace,
+                        "bind",
+                        {"path": item.path, "target": target, "scope": item.scope},
+                    )
+                instance.ready = await self._hook(key, "ready", {})
+                for dependency in service.dependencies:
+                    await self._hook(
+                        dependency, "admit", {"service": key, "domain_id": instance.domain_id}
+                    )
+                await self._hook(key, "publish", {})
+                instance.phase = "ready"
+            except (ValueError, RuntimeError, OSError) as exc:
+                self.failed[key] = str(exc)
+                if instance is None:
+                    snapshot = await self.client.process_snapshot()
+                    status = next(
+                        (x for x in snapshot["domains"] if x["spawn_key"] == spawn_key), None
+                    )
+                    if status is not None:
+                        self.running[key] = Instance(status)
+                if key in self.running:
+                    await self._remove(key)
+                raise
+            self.failed.pop(key, None)
+            return self.status()[key]
+
+    async def disable(self, key: str) -> dict:
+        """撤回发布并回收实例，拒绝仍有运行中依赖者的操作。"""
+        async with self.lock:
+            if self.closing:
+                raise ValueError("系统正在关闭")
+            if key not in self.services:
+                raise ValueError(f"未知服务：{key}")
+            dependents = [name for name in self.running if key in self.services[name].dependencies]
+            if dependents:
+                raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
+            if key in self.running:
+                try:
+                    await self._remove(key)
+                except (RuntimeError, OSError) as exc:
+                    self.failed[key] = str(exc)
+                    raise
+            self.failed.pop(key, None)
+            return self.status()[key]
+
+    async def _remove(self, key: str) -> None:
+        instance = self.running[key]
+        instance.phase = "stopping"
+        errors = []
+        for dependency in reversed(self.services[key].dependencies):
+            if dependency in self.running and not self.running[dependency].status["reaped"]:
+                try:
+                    await self._hook(dependency, "withdraw", {"domain_id": instance.domain_id})
+                except (ValueError, RuntimeError, OSError) as exc:
+                    errors.append(str(exc))
+        if self.namespace is not None:
+            for path, scope in reversed(instance.bound):
+                try:
+                    await self.client.call(self.namespace, "unbind", {"path": path, "scope": scope})
+                except (RuntimeError, OSError) as exc:
+                    errors.append(str(exc))
+        if not instance.status["reaped"]:
+            try:
+                await self.client.drain(instance.domain_id, timeout_ms=150)
+            except RemoteError as exc:
+                if exc.code != "STALE_REFERENCE":
+                    errors.append(str(exc))
+            instance.status = await self.client.kill(instance.domain_id)
+        if not instance.status["reaped"]:
+            raise RuntimeError(f"未确认服务退出：{key}")
+        for handle in instance.handles.values():
+            if handle == self.namespace:
+                self.namespace = None
+            try:
+                await self.client.close(handle)
+            except RemoteError as exc:
+                if exc.code != "INVALID_HANDLE":
+                    errors.append(str(exc))
+        del self.running[key]
+        if errors:
+            raise RuntimeError("；".join(errors))
+
+    async def watch(self) -> None:
+        """在内核通知后核对退出事实，并撤回已退出实例的发布。"""
+        while not self.closing:
+            try:
+                await self.client.wait_supervision(timeout_ms=200)
+            except RemoteError as exc:
+                if exc.code != "WAIT_TIMEOUT":
+                    raise
+            async with self.lock:
+                if self.closing or not self.running:
+                    continue
+                snapshot = await self.client.process_snapshot()
+                by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
+                retired = set()
+                for key, instance in self.running.items():
+                    domain = by_id[instance.domain_id]
+                    if not domain["reaped"] and retired.isdisjoint(self.services[key].dependencies):
+                        continue
+                    instance.status = domain
+                    retired.add(key)
+                    self.failed[key] = (
+                        f"服务意外退出，退出码 {domain['exit_code']}"
+                        if domain["reaped"]
+                        else "服务就绪依赖已退出"
+                    )
+                for key in reversed(self.running.copy()):
+                    if key not in retired:
+                        continue
+                    await self._remove(key)
+
+    async def shutdown(self) -> list[str]:
+        """按成功启动的反序收束所有服务。"""
+        self.closing = True
+        async with self.lock:
+            errors = []
+            stopped = []
+            for key in reversed(self.running.copy()):
+                try:
+                    await self._remove(key)
+                    stopped.append(key)
+                except (RuntimeError, OSError) as exc:
+                    errors.append(str(exc))
+            if errors:
+                raise RuntimeError("；".join(errors))
+            return stopped

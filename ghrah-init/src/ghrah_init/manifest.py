@@ -1,0 +1,298 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""将受信组件声明和发行版配置装配成固定启动许可。"""
+
+import json
+import re
+import shutil
+import tomllib
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from ghrah_kernel.integration.grants import GrantLifetime
+from ghrah_kernel.integration.identity import (
+    ResolutionScope,
+    ResourceNamespace,
+    ServiceAccessRule,
+    StaticIdentityConfig,
+    Subject,
+)
+from ghrah_kernel.launch import LaunchRecord
+from ghrah_kernel.supervisor import ServiceBinding
+
+NAMESPACE_CONTRACT = "ghrah.namespace/v1"
+LIFECYCLE_CONTRACT = "ghrah.service-lifecycle/v1"
+SCOPE = "system"
+
+
+@dataclass(frozen=True, slots=True)
+class Service:
+    """受信启动记录及服务装配契约。"""
+
+    launch: LaunchRecord
+    dependencies: tuple[str, ...]
+    schemes: list[dict]
+    bindings: tuple[ServiceBinding, ...]
+
+    def lifecycle_scheme(self, action: str) -> str | None:
+        """返回声明了某生命周期动作的方案名。"""
+        return next(
+            (
+                spec["name"]
+                for spec in self.schemes
+                if spec["contract"] == LIFECYCLE_CONTRACT and action in spec["actions"]
+            ),
+            None,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Distribution:
+    """固定启动许可、初始期望状态与静态调用者绑定。"""
+
+    version: str
+    initial: tuple[str, ...]
+    services: dict[str, Service]
+    host: dict
+
+
+def _identity(key: str) -> Subject:
+    return Subject("ghrah", key, "service")
+
+
+def _fields(
+    value: dict, required: set[str], optional: set[str] | frozenset[str] = frozenset()
+) -> None:
+    if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
+        raise ValueError(f"配置字段须包含 {sorted(required)}，可选字段为 {sorted(optional)}")
+
+
+def _name(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", value):
+        raise ValueError(f"无效标识：{value!r}")
+    return value
+
+
+def _strings(value: list) -> tuple[str, ...]:
+    if not isinstance(value, list) or any(not isinstance(x, str) or not x for x in value):
+        raise ValueError("预期非空字符串构成的列表")
+    if len(value) != len(set(value)):
+        raise ValueError("列表中有重复值")
+    return tuple(value)
+
+
+def _providers(path: Path, components: list) -> dict[str, dict]:
+    providers = {}
+    component_ids = set()
+    for name in _strings(components):
+        component_path = path.parent / name
+        with component_path.open("rb") as stream:
+            component = tomllib.load(stream)
+        _fields(component, {"schema", "id", "version", "build"}, {"providers"})
+        component_id = _name(component["id"])
+        version = component["version"]
+        if (
+            component_id in component_ids
+            or type(component["schema"]) is not int
+            or component["schema"] != 1
+            or not isinstance(version, str)
+            or not version.strip()
+            or not isinstance(component["build"], dict)
+            or not isinstance(component.get("providers", {}), dict)
+        ):
+            raise ValueError(f"组件声明无效或重复：{name}")
+        component_ids.add(component_id)
+        for key, provider in component.get("providers", {}).items():
+            if _name(key) in providers or key == "init":
+                raise ValueError(f"服务标识重复或保留：{key}")
+            _fields(
+                provider,
+                {"provider", "kind", "schemes"},
+                {"module", "exec", "requires_ready", "bindings"},
+            )
+            providers[key] = {**provider, "launch": _launch_entry(provider, component_path.parent)}
+    return providers
+
+
+def _launch_entry(provider: dict, directory: Path) -> dict:
+    if ("module" in provider) == ("exec" in provider):
+        raise ValueError("服务必须声明 module 或 exec，且只能选择一种")
+    if "module" in provider:
+        if not isinstance(provider["module"], str):
+            raise ValueError("服务 module 必须为字符串")
+        return {"module": provider["module"]}
+
+    spec = provider["exec"]
+    _fields(spec, {"program"}, {"entry", "args"})
+    program = spec["program"]
+    if not isinstance(program, str) or not program or "\x00" in program:
+        raise ValueError("exec.program 必须为非空程序路径或名称")
+    executable = shutil.which(str(directory / program) if "/" in program else program)
+    if executable is None:
+        raise ValueError(f"找不到可执行程序：{program}")
+    arguments = spec.get("args", [])
+    if not isinstance(arguments, list) or any(not isinstance(arg, str) for arg in arguments):
+        raise ValueError("exec.args 必须是字符串列表")
+    if "entry" in spec:
+        entry = spec["entry"]
+        if not isinstance(entry, str) or not entry or "\x00" in entry or Path(entry).is_absolute():
+            raise ValueError("exec.entry 必须是组件目录内的相对路径")
+        resolved = (directory / entry).resolve()
+        if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
+            raise ValueError("exec.entry 必须指向组件目录内的文件")
+        arguments = [str(resolved), *arguments]
+    return {
+        "module": None,
+        "executable": str(Path(executable).absolute()),
+        "arguments": tuple(arguments),
+    }
+
+
+def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str, ...]:
+    dependencies = {
+        key: _strings(value.get("requires_ready", [])) for key, value in providers.items()
+    }
+    order: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(key: str) -> None:
+        if key in visiting:
+            raise ValueError(f"服务依赖成环：{key}")
+        if key not in providers:
+            raise ValueError(f"未知服务依赖：{key}")
+        if key in order:
+            return
+        visiting.add(key)
+        for requirement in dependencies[key]:
+            visit(requirement)
+        visiting.remove(key)
+        order.append(key)
+
+    for key in providers:
+        visit(key)
+    if not set(initial) <= providers.keys():
+        raise ValueError("初始服务必须已获启动许可")
+    for key in initial:
+        if not set(dependencies[key]) <= set(initial):
+            raise ValueError(f"初始服务缺少就绪依赖：{key}")
+    return tuple(key for key in order if key in initial)
+
+
+def load_manifest(path: Path) -> Distribution:
+    """读取组件及发行版清单，校验依赖并生成内核配置。"""
+    with path.open("rb") as stream:
+        raw = tomllib.load(stream)
+    _fields(raw, {"schema", "version", "services"}, {"components", "settings", "access"})
+    version = raw["version"]
+    if type(raw["schema"]) is not int or raw["schema"] != 1:
+        raise ValueError("清单 schema 必须是整数 1")
+    if not isinstance(version, str) or not version.strip() or "\0" in version:
+        raise ValueError("发行版版本必须是非空字符串")
+    providers = _providers(path, raw.get("components", []))
+    initial = _ordered(_strings(raw["services"]), providers)
+    settings = raw.get("settings", {})
+    if not isinstance(settings, dict) or not settings.keys() <= providers.keys():
+        raise ValueError("设置必须对应已声明服务")
+    principal = _identity("init").ref
+    identity = StaticIdentityConfig(
+        (_identity("init"), *(_identity(key) for key in providers)),
+        (),
+        (ResourceNamespace(SCOPE, principal),) if providers else (),
+        (ResolutionScope(SCOPE, (SCOPE,), (principal, *(_identity(k).ref for k in providers))),)
+        if providers
+        else (),
+        GrantLifetime("instance"),
+        tuple(_access(raw.get("access", []), providers)),
+    )
+    services = {
+        key: _service(key, value, settings.get(key, {}), identity, principal)
+        for key, value in providers.items()
+    }
+    names = [
+        key
+        for key, service in services.items()
+        if any(spec["contract"] == NAMESPACE_CONTRACT for spec in service.schemes)
+    ]
+    if providers and (len(names) != 1 or not initial or initial[0] != names[0]):
+        raise ValueError("初始服务须以唯一的命名服务开头")
+    paths = [(item.scope, item.path) for service in services.values() for item in service.bindings]
+    if len(paths) != len(set(paths)):
+        raise ValueError("发行版有重复的命名挂载路径")
+    host = {
+        "identities": identity.to_dict(),
+        "launches": [asdict(service.launch) for service in services.values()],
+        "callers": {"control": asdict(identity.bind(principal, SCOPE if providers else None))},
+    }
+    return Distribution(version, initial, services, host)
+
+
+def _access(rules: list, providers: dict[str, dict]):
+    if not isinstance(rules, list):
+        raise ValueError("授权须使用 access 表数组")
+    for index, rule in enumerate(rules):
+        _fields(rule, {"subject", "resource", "actions"})
+        subject, resource = rule["subject"], rule["resource"]
+        if _name(subject) not in providers or _name(resource) not in providers:
+            raise ValueError("授权的主体和资源须为已声明服务")
+        yield ServiceAccessRule(
+            str(index), SCOPE, resource, _strings(rule["actions"]), subject=_identity(subject).ref
+        )
+
+
+def _service(
+    key: str, raw: dict, settings: dict, identity: StaticIdentityConfig, administrator: str
+) -> Service:
+    if not isinstance(settings, dict):
+        raise ValueError("服务设置须为表")
+    if {"service_id", "provider", "administrator", "identities", "entry_grants"} & settings.keys():
+        raise ValueError("服务设置不能覆盖装配器持有的身份与入口字段")
+    schemes = []
+    if not isinstance(raw["schemes"], dict) or not isinstance(raw.get("bindings", {}), dict):
+        raise ValueError(f"方案与绑定须使用表：{key}")
+    for name, spec in raw["schemes"].items():
+        _fields(spec, {"contract", "actions"})
+        contract = spec["contract"]
+        actions = _strings(spec["actions"])
+        if not isinstance(contract, str) or not contract or not actions:
+            raise ValueError(f"方案契约或动作为空：{key}/{name}")
+        schemes.append({"name": _name(name), "contract": contract, "actions": list(actions)})
+    if not schemes:
+        raise ValueError(f"服务必须声明至少一个方案：{key}")
+    bindings = []
+    for item in raw.get("bindings", {}).values():
+        _fields(item, {"path", "scheme", "scope", "namespace"})
+        if (
+            not isinstance(item["path"], str)
+            or not item["path"].startswith("/")
+            or item["scheme"] not in {spec["name"] for spec in schemes}
+            or item["scope"] != SCOPE
+            or item["namespace"] != SCOPE
+        ):
+            raise ValueError(f"无效的命名绑定：{key}")
+        bindings.append(ServiceBinding(**item))
+    configuration = {
+        **settings,
+        "provider": _name(raw["provider"]),
+        "service_id": key,
+        "administrator": administrator,
+    }
+    direct = raw["launch"]["module"] is None
+    if direct:
+        principals = {
+            rule.subject for rule in identity.access if rule.resource == key and rule.subject
+        }
+        # Init 仅签发实例有效期。JSON 用 null 表示无独立时间上限。
+        configuration["entry_grants"] = {
+            principal: {**identity.grant(principal, SCOPE, key), "expiry": None}
+            for principal in sorted(principals)
+        }
+    launch = LaunchRecord(
+        key=key,
+        kind=_name(raw["kind"]),
+        binding=identity.bind(_identity(key).ref, SCOPE),
+        configuration=json.dumps(configuration, allow_nan=not direct),
+        **raw["launch"],
+    )
+    return Service(launch, _strings(raw.get("requires_ready", [])), schemes, tuple(bindings))

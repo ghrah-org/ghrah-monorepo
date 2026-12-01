@@ -68,13 +68,15 @@ class KernelClient:
         ).meta
 
     async def open(self, path: str, *, base: str | None = None, actions=None) -> str:
-        reply = await self._request(
-            "open",
-            base=base or self.session.get("ns_root_handle"),
-            path=path,
-            actions=actions,
-        )
-        return reply.meta["handle_id"]
+        return (await self.open_receipt(path, base=base, actions=actions))["handle_id"]
+
+    async def open_receipt(self, path: str, *, base: str | None = None, actions=None) -> dict:
+        """打开资源，返回句柄及其精确实例标识。"""
+        return (
+            await self._request(
+                "open", base=base or self.session.get("ns_root_handle"), path=path, actions=actions
+            )
+        ).meta
 
     async def dup(self, handle: str, **constraints) -> dict:
         return (await self._request("dup", handle=handle, **constraints)).meta

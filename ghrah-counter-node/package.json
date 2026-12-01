@@ -1,0 +1,14 @@
+{
+  "name": "@ghrah/counter-node",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@ghrah/kernel-node": "workspace:*",
+    "@ghrah/counter-web": "workspace:*"
+  }
+}

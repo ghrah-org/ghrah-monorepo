@@ -1,0 +1,210 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""按调用实例发布路由和前端构件，维护同一份登记事实。"""
+
+import asyncio
+import re
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import Subject
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.provider import ProviderFault
+
+
+@dataclass(frozen=True, slots=True)
+class Route:
+    """一条精确路径绑定到组件公开动作。"""
+
+    method: str
+    path: str
+    action: str
+
+
+@dataclass(slots=True)
+class Publication:
+    """同一个实例的一份完整发布和正在使用的调用引用。"""
+
+    component: str
+    domain_id: str
+    handle: str
+    node_id: str
+    module: Path
+    routes: tuple[Route, ...]
+    inflight: int = 0
+    idle: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def acquire(self) -> None:
+        """标记请求已接纳。"""
+        self.inflight += 1
+        self.idle.clear()
+
+    def release(self) -> None:
+        """通知撤回方，最后一条在途请求已经结束。"""
+        self.inflight -= 1
+        if self.inflight == 0:
+            self.idle.set()
+
+
+def _check(value: dict, required: set[str]) -> None:
+    if not isinstance(value, dict) or value.keys() != required:
+        raise ProviderFault("INVALID_ARGUMENT", "注册字段不完整", effect="NO_EFFECT")
+
+
+class Registry:
+    """让 HTTP 路由、目录和产物共享原子发布点。"""
+
+    def __init__(self, caller: KernelClient, assets: dict[str, Path]) -> None:
+        self.caller = caller
+        self.assets = assets
+        self.admitted: dict[str, str] = {}
+        self.publications: dict[str, Publication] = {}
+        self.listeners: set[asyncio.Event] = set()
+
+    def snapshot(self) -> dict:
+        """生成当前可渲染的目录和单主区域 NodeTree。"""
+        return {
+            "schema": 1,
+            "nodes": [
+                {
+                    "id": item.node_id,
+                    "owner": item.domain_id,
+                    "slot": "main",
+                    "module": f"/components/{item.component}/{item.module.name}",
+                }
+                for item in self.publications.values()
+            ],
+        }
+
+    def _notify(self) -> None:
+        for listener in self.listeners:
+            listener.set()
+
+    async def snapshots(self) -> AsyncIterator[dict | None]:
+        """先交付当前目录，后续交付变更与保活。"""
+        event = asyncio.Event()
+        self.listeners.add(event)
+        try:
+            while True:
+                event.clear()
+                yield self.snapshot()
+                while not event.is_set():
+                    try:
+                        await asyncio.wait_for(event.wait(), timeout=5)
+                    except TimeoutError:
+                        yield None
+        finally:
+            self.listeners.discard(event)
+
+    def route(self, method: str, path: str) -> tuple[Publication, Route] | None:
+        """定位当前可用的精确路由。"""
+        return next(
+            (
+                (item, route)
+                for item in self.publications.values()
+                for route in item.routes
+                if (route.method, route.path) == (method, path)
+            ),
+            None,
+        )
+
+    def admit(self, component: str, domain_id: str) -> bool:
+        """接纳可提供构件的精确活动实例。"""
+        if component not in self.assets:
+            return False
+        existing = self.admitted.get(component)
+        if existing is not None and existing != domain_id:
+            raise ProviderFault("CONFLICT", "组件已有活动实例", effect="NO_EFFECT")
+        self.admitted[component] = domain_id
+        return existing is None
+
+    async def publish(self, context: ProviderContext, data: dict) -> None:
+        """核对来源、产物和目标实例后提交整份注册。"""
+        _check(data, {"component", "target", "node", "module", "routes"})
+        component = data["component"]
+        if (
+            not isinstance(component, str)
+            or component not in self.assets
+            or context.principal != Subject("ghrah", component, "service").ref
+            or context.caller_domain_id is None
+            or self.admitted.get(component) != context.caller_domain_id
+        ):
+            raise ProviderFault("ACCESS_DENIED", "注册来源与组件不匹配", effect="NO_EFFECT")
+        if (
+            not isinstance(data["module"], str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+\.js", data["module"])
+            or not isinstance(data["node"], str)
+            or not re.fullmatch(r"[a-zA-Z0-9_.-]+", data["node"])
+            or not isinstance(data["target"], str)
+            or not isinstance(data["routes"], list)
+            or not data["routes"]
+        ):
+            raise ProviderFault("INVALID_ARGUMENT", "构件或路由描述无效", effect="NO_EFFECT")
+        root = self.assets[component]
+        module = (root / data["module"]).resolve()
+        if module.parent != root or not module.is_file():
+            raise ProviderFault("NOT_FOUND", "构件产物不存在", effect="NO_EFFECT")
+        routes = tuple(_route(item) for item in data["routes"])
+        keys = {(item.method, item.path) for item in routes}
+        if len(keys) != len(routes):
+            raise ProviderFault("CONFLICT", "注册包内路由重复", effect="NO_EFFECT")
+        receipt = await self.caller.open_receipt(
+            data["target"], actions=sorted({item.action for item in routes})
+        )
+        handle = receipt["handle_id"]
+        try:
+            if (
+                receipt["domain_id"] != context.caller_domain_id
+                or self.admitted.get(component) != context.caller_domain_id
+            ):
+                raise ProviderFault("ACCESS_DENIED", "只可发布本实例路由", effect="NO_EFFECT")
+            if (
+                component in self.publications
+                or any(item.node_id == data["node"] for item in self.publications.values())
+                or any(self.route(*key) for key in keys)
+            ):
+                raise ProviderFault("CONFLICT", "构件或路由已登记", effect="NO_EFFECT")
+            self.publications[component] = Publication(
+                component, context.caller_domain_id, handle, data["node"], module, routes
+            )
+        except BaseException:
+            await self.caller.close(handle)
+            raise
+        self._notify()
+
+    async def withdraw(self, domain_id: str) -> bool:
+        """撤回精确实例，停止新请求并等待已接纳请求。"""
+        admitted = next((key for key, value in self.admitted.items() if value == domain_id), None)
+        if admitted is not None:
+            del self.admitted[admitted]
+        item = next((pub for pub in self.publications.values() if pub.domain_id == domain_id), None)
+        if item is None:
+            return admitted is not None
+        del self.publications[item.component]
+        self._notify()
+        try:
+            if item.inflight:
+                try:
+                    await asyncio.wait_for(item.idle.wait(), timeout=1)
+                except TimeoutError:
+                    pass
+        finally:
+            await self.caller.close(item.handle)
+        return True
+
+
+def _route(item: dict) -> Route:
+    _check(item, {"method", "path", "action"})
+    if (
+        item["method"] not in ("GET", "POST")
+        or not isinstance(item["path"], str)
+        or not re.fullmatch(r"/api(?:/[a-zA-Z0-9_-]+)+", item["path"])
+        or not isinstance(item["action"], str)
+        or not item["action"]
+    ):
+        raise ProviderFault("INVALID_ARGUMENT", "路由格式无效", effect="NO_EFFECT")
+    return Route(**item)

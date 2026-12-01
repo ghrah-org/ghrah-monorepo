@@ -1,0 +1,29 @@
+schema = 1
+id = "ghrah-counter"
+version = "0.1.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-counter"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/counter.js"]
+
+[providers.counter]
+module = "ghrah_counter"
+provider = "counter"
+kind = "counter"
+requires_ready = ["names", "observer"]
+
+[providers.counter.schemes.counter]
+contract = "ghrah.counter/v1"
+actions = ["read", "increment"]
+
+[providers.counter.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready", "publish"]
+
+[providers.counter.bindings.counter]
+path = "/counter"
+scheme = "counter"
+scope = "system"
+namespace = "system"

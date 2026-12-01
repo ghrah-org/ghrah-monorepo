@@ -18,15 +18,31 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init
-      - run: uv run ruff check ghrah-kernel ghrah-init
-      - run: uv run ruff format --check ghrah-kernel ghrah-init
-      - name: 内核与启动测试
+      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
+      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
+      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
+      - name: 内核、启动与组件测试
         timeout-minutes: 10
-        run: uv run pytest ghrah-kernel ghrah-init -q -W error -o faulthandler_timeout=30
+        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter -q -W error -o faulthandler_timeout=30
       - name: 隔离安装与命名服务启动
         run: |
           uv build --package ghrah-kernel --out-dir dist/kernel-check
           for wheel in dist/kernel-check/*.whl; do
             uv run --isolated --no-project --with "$wheel" python -I ghrah-kernel/tests/verify_install.py
           done
+
+  observer-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - uses: pnpm/action-setup@v4
+      - run: uv sync --locked
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - run: pnpm --filter @ghrah/kernel-node --filter @ghrah/counter-node test
+      - run: pnpm --filter @ghrah/observer-web exec playwright install --with-deps chromium
+      - run: pnpm --filter @ghrah/observer-web exec playwright test e2e/counter.spec.ts

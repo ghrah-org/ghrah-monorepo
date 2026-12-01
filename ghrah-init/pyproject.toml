@@ -10,6 +10,7 @@ license-files = ["LICENSES/*"]
 
 [project.scripts]
 ghrah-init = "ghrah_init.__main__:main"
+ghrah-initctl = "ghrah_init.control:main"
 
 [build-system]
 requires = ["hatchling"]
