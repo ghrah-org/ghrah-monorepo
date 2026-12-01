@@ -1,0 +1,35 @@
+schema = 1
+id = "ghrah-subject-project"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-subject-project"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/project.js"]
+
+[providers.subject-project]
+module = "ghrah_subject_project"
+provider = "project"
+kind = "project"
+requires_ready = ["observer"]
+
+[providers.subject-project.schemes.project]
+contract = "ghrah.projects/v1"
+actions = [
+    "project_list", "project_create", "project_get", "project_update",
+    "project_archive", "project_restore",
+    "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
+    "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
+    "workspace_update", "workspace_detach",
+]
+
+[providers.subject-project.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[providers.subject-project.bindings.project]
+path = "/scheme/project/default"
+scheme = "project"
+scope = "system"
+namespace = "system"

@@ -1,0 +1,106 @@
+"""Project Scheme 的资源定位、动作与项目归属校验。"""
+
+import re
+import sqlite3
+from collections.abc import Callable
+from inspect import Signature, signature
+
+from .projects import Projects
+from .rooms import Rooms
+from .storage import SubjectError, Write
+from .workspaces import Workspaces
+
+MOUNT = "/scheme/project/default"
+BROWSER = "/browser"
+PATH_ID = r"[0-9a-f]{32}"
+PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
+SCOPES = (
+    (r"/", ("project_list", "project_create")),
+    (PROJECT, ("project_get", "project_update", "project_archive", "project_restore")),
+    (PROJECT + r"/rooms", ("room_list", "room_create")),
+    (
+        PROJECT + rf"/rooms/(?P<room_id>{PATH_ID})",
+        ("room_get", "room_update", "room_archive", "room_restore"),
+    ),
+    (PROJECT + r"/workspaces", ("workspace_list", "workspace_attach", "workspace_set_default")),
+    (
+        PROJECT + rf"/workspaces/(?P<workspace_id>{PATH_ID})",
+        ("workspace_get", "workspace_update", "workspace_detach"),
+    ),
+)
+ACTIONS = tuple(action for _, group in SCOPES for action in group)
+REQUEST_ACTIONS = frozenset({"project_create", "room_create", "workspace_attach"})
+
+
+def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
+    if path == BROWSER:
+        return {}, ACTIONS
+    for pattern, actions in SCOPES:
+        match = re.fullmatch(pattern, path)
+        if match:
+            return match.groupdict(), actions
+    raise SubjectError("NOT_FOUND", "Project 管理资源不存在")
+
+
+class ProjectProtocol:
+    """将句柄上的资源标识投影到同一套 Subject 应用服务。"""
+
+    def __init__(self, db: sqlite3.Connection, roots: list[str]) -> None:
+        self._projects = Projects(db)
+        self._rooms = Rooms(db)
+        self._workspaces = Workspaces(db, roots)
+        candidates = {
+            "project_list": self._projects.list,
+            "project_create": self._projects.create,
+            "project_get": self._projects.get,
+            "project_update": self._projects.update,
+            "project_archive": self._projects.archive,
+            "project_restore": self._projects.restore,
+            "room_list": self._rooms.list,
+            "room_create": self._rooms.create,
+            "room_get": self._rooms.get,
+            "room_update": self._rooms.update,
+            "room_archive": self._rooms.archive,
+            "room_restore": self._rooms.restore,
+            "workspace_list": self._workspaces.list,
+            "workspace_get": self._workspaces.get,
+            "workspace_attach": self._workspaces.attach,
+            "workspace_update": self._workspaces.update,
+            "workspace_set_default": self._workspaces.set_default,
+            "workspace_detach": self._workspaces.detach,
+        }
+        self._handlers: dict[str, tuple[Callable[..., dict | Write], Signature]] = {
+            action: (handler, signature(handler)) for action, handler in candidates.items()
+        }
+
+    def open(self, path: str, granted: list[str]) -> list[str]:
+        """打开已存在的业务资源，返回入口许可和资源动作的交集。"""
+        scope, actions = _resource(path)
+        allowed = [action for action in actions if action in granted]
+        if not allowed:
+            raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
+        if "room_id" in scope:
+            self._rooms.get(**scope)
+        elif "workspace_id" in scope:
+            self._workspaces.get(**scope)
+        elif "project_id" in scope:
+            self._projects.get(**scope)
+        return allowed
+
+    def invoke(self, path: str, principal: str, action: str, arguments: dict) -> dict | Write:
+        """按资源句柄限定输入并交给对应领域服务。"""
+        scope, actions = _resource(path)
+        if action not in actions:
+            raise SubjectError("ACCESS_DENIED", "动作不属于此管理资源")
+        if not isinstance(arguments, dict) or any(
+            key in arguments and arguments[key] != value for key, value in scope.items()
+        ):
+            raise SubjectError("INVALID_ARGUMENT", "请求与资源句柄的归属不一致")
+        parameters = {**arguments, **scope}
+        positional = (principal,) if action in REQUEST_ACTIONS else ()
+        handler, handler_signature = self._handlers[action]
+        try:
+            handler_signature.bind(*positional, **parameters)
+        except TypeError as exc:
+            raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
+        return handler(*positional, **parameters)

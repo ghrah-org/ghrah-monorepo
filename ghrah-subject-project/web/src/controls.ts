@@ -1,0 +1,119 @@
+import { h, onUnmounted, ref, shallowRef } from "vue";
+import type { Arguments, ManagementApi, Page } from "./api.ts";
+
+const ERRORS: Record<string, string> = {
+  REVISION_CONFLICT: "记录已变化，已尝试刷新，请确认后再提交。",
+  PROJECT_ARCHIVED: "请先恢复项目。",
+  ROOM_ARCHIVED: "请先恢复 Room。",
+  WORKSPACE_UNAVAILABLE: "Workspace 目录不可用，请检查路径。",
+  ACCESS_DENIED: "当前操作或目录超出管理范围。",
+  NOT_FOUND: "管理记录已不可用。",
+  INVALID_ARGUMENT: "请检查填写的内容。",
+  CONFLICT: "该目录已关联到此项目。",
+  IDEMPOTENCY_CONFLICT: "请求编号与已有记录冲突。",
+};
+
+function errorText(error: unknown, fallback: string): string {
+  const code = error instanceof Error && "code" in error ? error.code : null;
+  return typeof code === "string" && Object.hasOwn(ERRORS, code) ? ERRORS[code] ?? fallback : fallback;
+}
+
+export function usePage<T>(load: (cursor: string | null, signal: AbortSignal) => Promise<Page<T>>) {
+  const data = shallowRef<Page<T>>({ items: [], next: null, revision: null });
+  const loading = ref(false);
+  const error = ref("");
+  let request: AbortController | undefined;
+
+  async function read(append = false): Promise<void> {
+    const cursor = append ? data.value.next : null;
+    if (append && cursor === null) return;
+    request?.abort();
+    const current = new AbortController();
+    request = current;
+    loading.value = true;
+    error.value = "";
+    try {
+      const response = await load(cursor, current.signal);
+      if (current.signal.aborted) return;
+      if (append && response.revision !== data.value.revision) {
+        await read();
+      } else {
+        data.value = { ...response, items: append ? [...data.value.items, ...response.items] : response.items };
+      }
+    } catch (failure) {
+      if (!current.signal.aborted) error.value = errorText(failure, "无法读取管理记录。");
+    } finally {
+      if (request === current) loading.value = false;
+    }
+  }
+
+  onUnmounted(() => { request?.abort(); });
+  return { data, loading, error, read };
+}
+
+export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
+  const error = ref("");
+  const busy = ref(false);
+  const lifetime = new AbortController();
+  const requests = new Map<string, string>();
+  onUnmounted(() => { lifetime.abort(); });
+
+  async function run(
+    action: string, args: Arguments, success?: (result: unknown) => void, once = false,
+  ): Promise<void> {
+    if (busy.value) return;
+    busy.value = true;
+    error.value = "";
+    const key = JSON.stringify([action, args]);
+    try {
+      let body = args;
+      if (once) {
+        const request_id = requests.get(key) ?? crypto.randomUUID();
+        requests.set(key, request_id);
+        body = { ...args, request_id };
+      }
+      const result = await api.call(action, body, lifetime.signal);
+      requests.delete(key);
+      if (lifetime.signal.aborted) return;
+      success?.(result);
+      await refresh();
+    } catch (failure) {
+      if (lifetime.signal.aborted) return;
+      error.value = errorText(failure, "操作未确认，请刷新后核对结果。");
+      if (failure instanceof Error && "code" in failure && failure.code === "REVISION_CONFLICT") {
+        requests.delete(key);
+        await refresh();
+      }
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  return { busy, error, run };
+}
+
+export function submit(
+  event: Event, operation: (data: FormData, form: HTMLFormElement) => Promise<void>,
+): void {
+  event.preventDefault();
+  if (event.currentTarget instanceof HTMLFormElement) {
+    void operation(new FormData(event.currentTarget), event.currentTarget);
+  }
+}
+
+export function field(label: string, name: string, value = "", optional = false) {
+  return h("label", [label, h("input", { name, value, required: !optional })]);
+}
+
+export function fieldValue(data: FormData, key: string): string {
+  const value = data.get(key);
+  return typeof value === "string" ? value : "";
+}
+
+export function notice(message: string) {
+  return message ? h("p", { role: "alert", class: "project-error" }, message) : null;
+}
+
+export function more(available: boolean, busy: boolean, load: () => Promise<void>) {
+  return available ? h("button", { type: "button", disabled: busy, onClick: load }, "加载更多") : null;
+}

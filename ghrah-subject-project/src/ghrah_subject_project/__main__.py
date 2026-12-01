@@ -1,0 +1,114 @@
+"""启动 Subject Project Provider 并登记 Project 管理根构件。"""
+
+import asyncio
+import sqlite3
+from pathlib import Path
+
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
+from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.worker import connect_worker
+
+from .protocol import ACTIONS, BROWSER, MOUNT, ProjectProtocol
+from .storage import SubjectError, Write, open_database
+
+SCHEMES = [
+    {"name": "project", "contract": "ghrah.projects/v1", "actions": list(ACTIONS)},
+    {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
+]
+NODE = "project.management"
+HTTP_ROOT = "/api/subject/project"
+OBSERVER = Subject("ghrah", "observer", "service").ref
+
+
+async def run() -> None:
+    """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
+    async with connect_worker() as worker:
+        config = worker.configuration
+        service = config["service_id"]
+        identities = StaticIdentityConfig.from_dict(config["identities"])
+        with open_database(Path(config["data_dir"]) / "project.sqlite3") as db:
+            protocol = ProjectProtocol(db, config.get("workspace_roots", []))
+
+            def open_resource(context: ProviderContext, path: str) -> dict:
+                if provider.bound[context.scheme_id]["name"] != "project":
+                    raise ProviderFault("NOT_FOUND", "项目管理资源不存在", effect="NO_EFFECT")
+                if path == BROWSER and context.principal != OBSERVER:
+                    raise ProviderFault(
+                        "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
+                    )
+                try:
+                    grant = identities.grant(context.principal, "system", service)
+                except ValueError as exc:
+                    raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
+                try:
+                    actions = protocol.open(path, grant["allowed_actions"])
+                except SubjectError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                return {
+                    "result": "opened",
+                    "provider_object_id": path,
+                    "actions": actions,
+                    "grant": {**grant, "allowed_actions": actions},
+                }
+
+            async def invoke(
+                context: ProviderContext, action: str, arguments: dict
+            ) -> ProviderResult:
+                if action == "publish":
+                    if context.principal != config["administrator"]:
+                        raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    handle = await worker.caller.open("/observer", actions=["register"])
+                    try:
+                        await worker.caller.call(
+                            handle,
+                            "register",
+                            {
+                                "component": service,
+                                "target": MOUNT + BROWSER,
+                                "node": NODE,
+                                "module": "project.js",
+                                "slots": ["project"],
+                                "routes": [
+                                    {
+                                        "method": "POST",
+                                        "path": f"{HTTP_ROOT}/{name.replace('_', '-')}",
+                                        "action": name,
+                                    }
+                                    for name in ACTIONS
+                                ],
+                            },
+                        )
+                    finally:
+                        await worker.caller.close(handle)
+                    return ProviderResult({"published": True}, "EFFECT_OCCURRED")
+                if context.provider_object_id == BROWSER and context.principal != OBSERVER:
+                    raise ProviderFault(
+                        "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
+                    )
+                try:
+                    result = protocol.invoke(
+                        context.provider_object_id, context.principal, action, arguments
+                    )
+                except SubjectError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                except sqlite3.Error as exc:
+                    raise ProviderFault("STORAGE_UNAVAILABLE", "项目数据操作失败") from exc
+                if isinstance(result, Write):
+                    return ProviderResult(
+                        result.value, "EFFECT_OCCURRED" if result.changed else "NO_EFFECT"
+                    )
+                return ProviderResult(result, "NO_EFFECT")
+
+            provider = Provider(
+                worker.endpoint,
+                worker.enrollment,
+                SCHEMES,
+                open_handler=open_resource,
+                invoke_handler=invoke,
+            )
+            await provider.serve()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

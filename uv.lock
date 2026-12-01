@@ -11,6 +11,7 @@ members = [
     "ghrah-monorepo",
     "ghrah-observer-backend",
     "ghrah-room",
+    "ghrah-subject-project",
 ]
 
 [[package]]
@@ -223,6 +224,7 @@ dependencies = [
     { name = "ghrah-kernel" },
     { name = "ghrah-observer-backend" },
     { name = "ghrah-room" },
+    { name = "ghrah-subject-project" },
 ]
 
 [package.dev-dependencies]
@@ -240,6 +242,7 @@ requires-dist = [
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "ghrah-observer-backend", editable = "ghrah-observer-backend" },
     { name = "ghrah-room", editable = "ghrah-room" },
+    { name = "ghrah-subject-project", editable = "ghrah-subject-project" },
 ]
 
 [package.metadata.requires-dev]
@@ -268,6 +271,17 @@ requires-dist = [
 name = "ghrah-room"
 version = "0.3.0a0"
 source = { editable = "ghrah-room" }
+dependencies = [
+    { name = "ghrah-kernel" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ghrah-kernel", editable = "ghrah-kernel" }]
+
+[[package]]
+name = "ghrah-subject-project"
+version = "0.3.0a0"
+source = { editable = "ghrah-subject-project" }
 dependencies = [
     { name = "ghrah-kernel" },
 ]

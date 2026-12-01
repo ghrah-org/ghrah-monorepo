@@ -1,0 +1,134 @@
+import { expect, test } from "@playwright/test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { root, start } from "./observer-runtime.ts";
+
+const probe = fileURLToPath(new URL("fixtures/probe/", import.meta.url));
+
+test("Project 根节点管理直属 Room 与 Workspace，切换项目和重启后仍按归属读取", async ({
+  page, request,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-subject-"));
+  const socket = join(directory, "control.sock");
+  let runtime;
+  try {
+    const original = join(directory, "original");
+    const shared = join(directory, "shared");
+    await Promise.all([mkdir(original), mkdir(shared)]);
+    const note = join(shared, "keep.txt");
+    await writeFile(note, "保留目录内容");
+    const sample = await readFile(join(root, "examples/subject-project.toml"), "utf8");
+    const manifest = join(directory, "test.toml");
+    const configured = sample.replaceAll("../ghrah-", `${root}ghrah-`)
+      .replace('".ghrah-data/subject-project"', JSON.stringify(directory))
+      .replace('workspace_roots = ["."]', `workspace_roots = ${JSON.stringify([directory])}`)
+      .replace(`"${root}ghrah-subject-project/component.toml",`,
+        `"${root}ghrah-subject-project/component.toml", ${JSON.stringify(join(probe, "component.toml"))},`)
+      .replace('subject-project = "ghrah-subject-project/web/dist"',
+        `subject-project = "ghrah-subject-project/web/dist"\nprobe = ${JSON.stringify(probe)}
+
+[settings.observer.placements.probe]
+parent = "subject-project"
+slot = "project"`);
+    await writeFile(manifest, configured + `
+[[access]]
+subject = "probe"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "observer"
+resource = "probe"
+actions = ["read"]
+`);
+    runtime = await start(manifest, socket);
+    await page.goto(runtime.url);
+    const manager = page.getByRole("region", { name: "Project 管理" });
+    const navigation = manager.getByRole("navigation", { name: "项目列表" });
+    const detail = manager.getByRole("region", { name: "项目详情" });
+    const rooms = manager.getByRole("region", { name: "Room 管理" });
+    const workspaces = manager.getByRole("region", { name: "Workspace 管理" });
+    const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
+    expect(catalog.nodes).toEqual([{
+      id: "project.management", owner: expect.any(String), slot: "main",
+      module: "/components/subject-project/project.js",
+    }]);
+    await navigation.getByRole("textbox", { name: "新项目名称" }).fill("甲项目");
+    await navigation.getByRole("button", { name: "创建项目" }).click();
+    await expect(detail.getByRole("heading", { name: "甲项目" })).toBeVisible();
+    await runtime.control("enable", "probe");
+    await expect(manager.getByText("选中项目：甲项目")).toBeVisible();
+    const mounted = await (await request.get(`${runtime.url}/observer/directory`)).json();
+    expect(mounted.nodes).toContainEqual(expect.objectContaining({
+      id: "probe.main", slot: "project", parent: {
+        id: "project.management", owner: catalog.nodes[0].owner,
+      },
+    }));
+    await detail.getByRole("textbox", { name: "项目描述" }).fill("保留项目描述");
+    await detail.getByRole("button", { name: "保存项目" }).click();
+
+    await rooms.getByRole("textbox", { name: "新 Room 名称" }).fill("讨论");
+    await rooms.getByRole("button", { name: "创建 Room" }).click();
+    await expect(rooms.getByRole("heading", { name: "讨论" })).toBeVisible();
+    await rooms.getByRole("textbox", { name: "Room 名称", exact: true }).fill("讨论室");
+    await rooms.getByRole("button", { name: "保存 Room" }).click();
+    await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
+
+    for (const [name, path] of [["原目录", original], ["共享目录", shared]]) {
+      await workspaces.getByRole("textbox", { name: "新 Workspace 名称" }).fill(name);
+      await workspaces.getByRole("textbox", { name: "本地目录的绝对路径" }).fill(path);
+      await workspaces.getByRole("button", { name: "关联目录" }).click();
+      await expect(workspaces.getByRole("heading", { name })).toBeVisible();
+    }
+    const originalRow = workspaces.getByRole("listitem").filter({ hasText: "原目录" });
+    await originalRow.getByRole("textbox", { name: "Workspace 名称", exact: true }).fill("开发目录");
+    await originalRow.getByRole("button", { name: "保存 Workspace" }).click();
+    await expect(workspaces.getByRole("heading", { name: "开发目录" })).toBeVisible();
+    const sharedRow = workspaces.getByRole("listitem").filter({ hasText: "共享目录" });
+    await sharedRow.getByRole("button", { name: "设为默认" }).click();
+    await expect(sharedRow.getByText("默认 Workspace", { exact: true })).toBeVisible();
+
+    await navigation.getByRole("textbox", { name: "新项目名称" }).fill("乙项目");
+    await navigation.getByRole("button", { name: "创建项目" }).click();
+    await expect(detail.getByRole("heading", { name: "乙项目" })).toBeVisible();
+    await expect(manager.getByText("选中项目：乙项目")).toBeVisible();
+    await expect(rooms.getByText("暂无 Room")).toBeVisible();
+    await expect(workspaces.getByText("暂无 Workspace")).toBeVisible();
+    await navigation.getByRole("button", { name: "甲项目", exact: true }).click();
+    await rooms.getByRole("button", { name: "归档 Room" }).click();
+    await expect(rooms.getByText("已归档", { exact: true })).toBeVisible();
+    await detail.getByRole("button", { name: "归档项目" }).click();
+    await expect(rooms.getByRole("button", { name: "恢复 Room" })).toHaveCount(0);
+    await detail.getByRole("button", { name: "恢复项目" }).click();
+    await rooms.getByRole("button", { name: "恢复 Room" }).click();
+    await expect(rooms.getByText("已归档", { exact: true })).toHaveCount(0);
+
+    await runtime.control("disable", "subject-project");
+    await expect(manager).toHaveCount(0);
+    expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).status())
+      .toBe(404);
+    await runtime.control("enable", "subject-project");
+    await expect(navigation.getByRole("button", { name: "甲项目", exact: true })).toBeVisible();
+    await expect(manager.getByText("未选中项目")).toBeVisible();
+
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    await page.goto(runtime.url);
+    await navigation.getByRole("button", { name: "甲项目", exact: true }).click();
+    await expect(detail.getByRole("textbox", { name: "项目描述" })).toHaveValue("保留项目描述");
+    await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
+    await expect(sharedRow.getByText("默认 Workspace", { exact: true })).toBeVisible();
+    await sharedRow.getByRole("combobox", { name: "解除后的默认 Workspace" }).selectOption({ label: "开发目录" });
+    await sharedRow.getByRole("button", { name: "解除关联" }).click();
+    await expect(sharedRow).toHaveCount(0);
+    await expect(workspaces.getByRole("listitem").filter({ hasText: "开发目录" })
+      .getByText("默认 Workspace", { exact: true })).toBeVisible();
+    expect(await readFile(note, "utf8")).toBe("保留目录内容");
+  } finally {
+    await runtime?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -5,6 +5,7 @@
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
 - `ghrah-core/` 持有 Agent 与消息事实，`ghrah-agent-runtime/` 装配固定 Agent，`ghrah-room/` 提供聊天构件和路由。
+- `ghrah-subject-project/` 提供 Project、Room 和 Workspace 管理，以及对应的 Observer 根构件。
 
 ## 开发与验收
 
@@ -18,10 +19,10 @@
 
 ```sh
 uv sync --locked
-uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room
-uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room
-uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room
-uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room -q -W error -o faulthandler_timeout=30
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project
+uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project
+uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project
+uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project -q -W error -o faulthandler_timeout=30
 uv build --all-packages
 pnpm install --frozen-lockfile
 pnpm -r build

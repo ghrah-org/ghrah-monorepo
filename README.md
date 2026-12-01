@@ -54,3 +54,18 @@ uv run --locked ghrah-init --manifest examples/agent-room.toml
 在启动回执的 `services.observer.details.observer_url` 打开 Room，输入文本即可聊天。默认数据位于 `.ghrah-data/agent-room/chat.sqlite3`，重启后继续读取同一会话。按 Ctrl+C 关闭系统。
 
 示例清单把独立的 `room-composer` 挂在 Room 的 `composer` 插槽。带 `--control-socket` 启动后可用 `ghrah-initctl` 装卸 `room-composer`，同一页面的 Room 仍可读取已有对话。
+
+## 启动 Project 管理
+
+Subject 示例发行版以 Project 管理作为 Observer 根构件，可创建和归档项目，管理项目下的 Room，或关联已有本地目录作为 Workspace。
+
+```sh
+uv sync --locked
+pnpm install --frozen-lockfile
+pnpm -r build
+uv run --locked ghrah-init --manifest examples/subject-project.toml
+```
+
+打开启动回执里的 `services.observer.details.observer_url`。Workspace 表单接受已有本地目录的绝对路径。示例允许工作区内的目录，可通过清单里的 `workspace_roots` 配置其他目录根。解除关联保留原目录。管理记录保存在 `.ghrah-data/subject-project/project.sqlite3`。
+
+Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通过发行版配置挂入 Project 根节点的 `project` 插槽，通过 `@ghrah/subject-project-web/project-slot` 引用选中项目的参数类型。

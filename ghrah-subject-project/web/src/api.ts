@@ -1,0 +1,112 @@
+import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
+
+export type Arguments = Record<string, ObserverJson>;
+
+export interface Project {
+  project_id: string;
+  name: string;
+  description: string;
+  archived: boolean;
+  revision: number;
+}
+
+/** Project 根构件交给直属 Observer NodeTree 子构件的选中项。 */
+export interface ProjectSlotScope {
+  readonly project: Readonly<Project> | null;
+}
+
+export interface Room {
+  room_id: string;
+  project_id: string;
+  name: string;
+  archived: boolean;
+  revision: number;
+}
+
+export interface Workspace {
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  path: string;
+  is_default: boolean;
+  available: boolean;
+}
+
+export interface Page<T> {
+  items: T[];
+  next: string | null;
+  revision: number | null;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("管理数据格式无效");
+  }
+  return value as Record<string, unknown>;
+}
+
+function string(value: unknown): string {
+  if (typeof value !== "string") throw new TypeError("管理数据的文本字段无效");
+  return value;
+}
+
+function boolean(value: unknown): boolean {
+  if (typeof value !== "boolean") throw new TypeError("管理数据的状态字段无效");
+  return value;
+}
+
+function revision(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError("管理数据的修订无效");
+  }
+  return value;
+}
+
+export function project(value: unknown): Project {
+  const row = record(value);
+  return {
+    project_id: string(row.project_id), name: string(row.name), description: string(row.description),
+    archived: boolean(row.archived), revision: revision(row.revision),
+  };
+}
+
+function room(value: unknown): Room {
+  const row = record(value);
+  return {
+    room_id: string(row.room_id), project_id: string(row.project_id), name: string(row.name),
+    archived: boolean(row.archived), revision: revision(row.revision),
+  };
+}
+
+function workspace(value: unknown): Workspace {
+  const row = record(value);
+  return {
+    workspace_id: string(row.workspace_id), project_id: string(row.project_id), name: string(row.name),
+    path: string(row.path), is_default: boolean(row.is_default), available: boolean(row.available),
+  };
+}
+
+function page<T>(value: unknown, decode: (value: unknown) => T, revisioned = false): Page<T> {
+  const data = record(value);
+  if (!Array.isArray(data.items)) throw new TypeError("管理列表格式无效");
+  return {
+    items: data.items.map(decode), next: data.next_cursor === null ? null : string(data.next_cursor),
+    revision: revisioned ? revision(data.revision) : null,
+  };
+}
+
+export function managementApi(host: ObserverHost) {
+  const call = (action: string, body: Arguments, signal?: AbortSignal) =>
+    host.request(`/api/subject/project/${action}`, "POST", { body, signal });
+  return {
+    call,
+    projects: async (cursor: string | null, signal: AbortSignal) =>
+      page(await call("project-list", { cursor, include_archived: true }, signal), project),
+    rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
+      page(await call("room-list", { project_id, cursor, include_archived: true }, signal), room),
+    workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
+      page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
+  };
+}
+
+export type ManagementApi = ReturnType<typeof managementApi>;

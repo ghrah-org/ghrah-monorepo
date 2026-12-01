@@ -1,52 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-
-const root = fileURLToPath(new URL("../../", import.meta.url));
-const init = join(root, ".venv/bin/ghrah-init");
-const execute = promisify(execFile);
-
-async function start(manifest: string, socket: string) {
-  const process = spawn(init, ["--manifest", manifest, "--control-socket", socket], {
-    cwd: root, stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stderr = "";
-  let ready;
-  process.stderr.setEncoding("utf8").on("data", (data) => { stderr += data; });
-  createInterface({ input: process.stdout }).on("line", (line) => {
-    const event = JSON.parse(line);
-    if (event.event === "ready") ready = event;
-  });
-  const closed = new Promise((resolve) => {
-    process.once("error", resolve);
-    process.once("close", resolve);
-  });
-  async function stop() {
-    if (process.exitCode === null && process.signalCode === null) process.kill("SIGTERM");
-    expect(await closed, stderr).toBe(0);
-  }
-  async function control(action: "enable" | "disable", service: string) {
-    await execute(join(root, ".venv/bin/ghrah-initctl"), ["--socket", socket, action, service]);
-  }
-  try {
-    await expect.poll(() => ready?.event ?? (stderr || process.exitCode)).toBe("ready");
-    return {
-      url: ready.services.observer.details.observer_url,
-      roomPid: ready.services.room.pid as number,
-      stop,
-      control,
-    };
-  } catch (error) {
-    if (process.exitCode === null && process.signalCode === null) process.kill("SIGTERM");
-    await closed;
-    throw error;
-  }
-}
+import { root, start } from "./observer-runtime.ts";
 
 async function writeOfflineManifest(directory: string, delay: number) {
   const manifest = join(directory, "chat.toml");
@@ -109,7 +65,9 @@ test("Room 子节点可装卸，父节点恢复后继续同一对话", async ({ 
     await page.reload();
     await expect(log.getByText("收到：记住苹果", { exact: true })).toBeVisible();
 
-    process.kill(runtime.roomPid, "SIGKILL");
+    const roomPid = runtime.services.room?.pid;
+    if (!roomPid) throw new Error("启动回执缺少 Room 进程");
+    process.kill(roomPid, "SIGKILL");
     await expect(room).toHaveCount(0);
     expect((await request.get(`${runtime.url}/api/room/chat`)).status()).toBe(404);
     expect((await request.post(`${runtime.url}/api/room/chat`, { data })).status()).toBe(404);

@@ -13,7 +13,14 @@ from ghrah_kernel.client import RemoteError
 
 from .registry import Registry
 
-INPUT_ERRORS = {"INVALID_ARGUMENT": 400, "IDEMPOTENCY_CONFLICT": 409}
+INPUT_ERRORS = {
+    "INVALID_ARGUMENT": 400,
+    "ACCESS_DENIED": 403,
+    "NOT_FOUND": 404,
+    "CONFLICT": 409,
+    "IDEMPOTENCY_CONFLICT": 409,
+    "REVISION_CONFLICT": 409,
+}
 
 
 def _error(code: str, status: int, effect: str = "PROVIDER_REPORTED_NO_EFFECT") -> web.Response:

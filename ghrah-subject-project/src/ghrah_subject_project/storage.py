@@ -1,0 +1,135 @@
+"""Project 管理的版本化 SQLite 存储与写入回执。"""
+
+import fcntl
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+APPLICATION_ID = 0x4748504A
+SCHEMA = """
+CREATE TABLE projects (
+    project_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 0,
+    workspace_revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE rooms (
+    room_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(project_id),
+    name TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX rooms_by_project ON rooms (project_id, room_id);
+CREATE TABLE workspaces (
+    workspace_id TEXT PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE
+);
+CREATE TABLE project_workspaces (
+    project_id TEXT NOT NULL REFERENCES projects(project_id),
+    workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+    name TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    PRIMARY KEY (project_id, workspace_id)
+);
+CREATE UNIQUE INDEX default_workspace ON project_workspaces (project_id) WHERE is_default = 1;
+CREATE TABLE requests (
+    principal TEXT NOT NULL,
+    action TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    result TEXT NOT NULL,
+    PRIMARY KEY (principal, action, request_id)
+);
+"""
+
+
+class SubjectError(ValueError):
+    """可投影到 Scheme 和 Web 接口的领域错误。"""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class Write:
+    """应用服务的写入结果与提交事实。"""
+
+    value: dict
+    changed: bool
+
+
+@contextmanager
+def open_database(path: Path) -> Iterator[sqlite3.Connection]:
+    """独占打开 Subject v1 数据库。"""
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Project 数据根已有运行实例") from exc
+        with closing(sqlite3.connect(path, isolation_level=None, timeout=0.25)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            owner = db.execute("PRAGMA application_id").fetchone()[0]
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if (owner, version) == (0, 0) and db.execute(
+                "SELECT 1 FROM sqlite_schema LIMIT 1"
+            ).fetchone() is None:
+                db.executescript(
+                    f"BEGIN IMMEDIATE; {SCHEMA} PRAGMA application_id = {APPLICATION_ID}; "
+                    "PRAGMA user_version = 1; COMMIT;"
+                )
+            elif (owner, version) != (APPLICATION_ID, 1):
+                raise ValueError("Project 数据库版本不兼容")
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("PRAGMA synchronous = FULL")
+            yield db
+
+
+@contextmanager
+def transaction(db: sqlite3.Connection) -> Iterator[None]:
+    """提交一个完整的管理操作，失败时回滚。"""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def once(
+    db: sqlite3.Connection,
+    principal: str,
+    action: str,
+    request_id: str,
+    arguments: dict,
+    create: Callable[[], dict],
+) -> Write:
+    """在同一事务内保存一次创建结果及其幂等回执。"""
+    key = principal, action, request_id
+    payload = json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+    with transaction(db):
+        previous = db.execute(
+            "SELECT arguments, result FROM requests WHERE "
+            "(principal, action, request_id) = (?, ?, ?)",
+            key,
+        ).fetchone()
+        if previous is not None:
+            if previous["arguments"] != payload:
+                raise SubjectError("IDEMPOTENCY_CONFLICT", "请求编号已用于不同输入")
+            return Write(json.loads(previous["result"]), False)
+        value = create()
+        db.execute(
+            "INSERT INTO requests VALUES (?, ?, ?, ?, ?)",
+            (*key, payload, json.dumps(value, ensure_ascii=False)),
+        )
+        return Write(value, True)

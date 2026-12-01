@@ -1,0 +1,35 @@
+schema = 1
+version = "0.3.0-subject-project"
+services = ["names", "observer", "subject-project"]
+components = [
+    "../ghrah-kernel/component.toml",
+    "../ghrah-observer-backend/component.toml",
+    "../ghrah-observer-web/component.toml",
+    "../ghrah-subject-project/component.toml",
+]
+
+[settings.subject-project]
+data_dir = ".ghrah-data/subject-project"
+workspace_roots = ["."]
+
+[settings.observer]
+web_root = "ghrah-observer-web/dist"
+
+[settings.observer.asset_roots]
+subject-project = "ghrah-subject-project/web/dist"
+
+[[access]]
+subject = "subject-project"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "observer"
+resource = "subject-project"
+actions = [
+    "project_list", "project_create", "project_get", "project_update",
+    "project_archive", "project_restore",
+    "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
+    "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
+    "workspace_update", "workspace_detach",
+]
