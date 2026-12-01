@@ -3,16 +3,13 @@ name = "ghrah-kernel"
 version = "0.1.0a0"
 description = "应用微内核、监督者与结构化消息 SDK"
 readme = "README.md"
-requires-python = ">=3.15.1"
+requires-python = "==3.15.*"
 dependencies = ["cbor2>=5.6"]
 authors = [
   {name = "chenxya", email = "chenxya@ghrah.org"}
 ]
 license = "Apache-2.0"
 license-files = ["LICENSES/*"]
-
-[project.optional-dependencies]
-agent = ["ghrah-core>=0.2.0a0"]
 
 [build-system]
 requires = ["hatchling"]

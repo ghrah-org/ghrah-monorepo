@@ -1,7 +1,0 @@
-packages:
-  - 'ghrah-observer-webui/packages/*'
-  - 'ghrah-observer-webui/vscode-extension'
-allowBuilds:
-  '@vscode/vsce-sign': true
-  esbuild: true
-  keytar: true

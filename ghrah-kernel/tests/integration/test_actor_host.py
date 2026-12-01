@@ -21,6 +21,8 @@ from ghrah_kernel.integration.identity import ServiceAccessRule
 from ghrah_kernel.provider import ProviderFault
 from ghrah_kernel.supervisor import ServiceBinding, ServiceSpec, Supervisor
 
+pytest.importorskip("ghrah.agents.base", reason="真实 Agent 宿主需要旧版 ghrah-core")
+
 
 def agent_configuration(database, *, delay=0):
     directory = identities()

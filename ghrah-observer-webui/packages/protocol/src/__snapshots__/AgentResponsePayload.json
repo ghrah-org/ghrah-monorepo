@@ -1,9 +1,0 @@
-{
-  "project_id": "proj-001",
-  "agent_id": "agent-001",
-  "sender": "agent-1",
-  "recipient": "user",
-  "content": "result",
-  "message_type": "result",
-  "metadata": {}
-}

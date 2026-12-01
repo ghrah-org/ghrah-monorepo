@@ -46,7 +46,7 @@ ghrah-kernel/
 
 ## 受限文本 Agent 宿主
 
-默认安装仅依赖消息编码库。真实 Agent 通过 `agent` 可选依赖引入 Core；本地构建验收须一并提供 Core、Protocol、Plugin 的 wheel，后者尚无发布通道。命名服务和内核本体仍可在未安装 Core 时独立运行。
+默认安装仅依赖消息编码库。当前工作区独立验证内核和命名服务。旧版受限文本 Agent 宿主的实现作为移植参考保留，运行它需要另外安装兼容的 Core 及其依赖。未安装 Core 时跳过该宿主的集成测试。
 
 受信启动条目选择 `module="ghrah_kernel.integration.entry"`，配置使用 `provider="agent"`，并显式给出 `principal`、`administrator`、`namespace`、绝对路径 `database` 与 `model`。`principal` 必须与该启动条目的连接绑定一致，管理主体必须与宿主控制连接一致。模型配置当前形如 `{"kind":"scripted","responses":["回答"],"delay_seconds":0}`；序列耗尽会报错，不会转入真实模型或重复播放。
 
@@ -96,7 +96,7 @@ uv run ruff format --check ghrah-kernel
 uv build --package ghrah-kernel --out-dir /tmp/ghrah-kernel-check
 uv run --isolated --no-project \
   --with /tmp/ghrah-kernel-check/ghrah_kernel-0.1.0a0-py3-none-any.whl \
-  python -I scripts/verify_kernel_install.py
+  python -I ghrah-kernel/tests/verify_install.py
 ```
 
 机制回归需要真实子进程与 Unix 本地 Pipe；在限制子进程或本地 IPC 的沙箱里会失败，这不是回归。
@@ -105,6 +105,6 @@ uv run --isolated --no-project \
 
 - 已迁入：内核、监督者、消息基座与 97 项机制回归。
 - 已接入：受信启动清单、静态主体/Scope、真实命名服务、可信调用上下文与显式效果端口；CI 包含 wheel 独立启动验收。
-- 已接入：受限文本 ActorAgent、Context 落库/恢复、真实 Supervisor 挂载与正常资源关闭；CI 配置包含可选 Agent wheel 隔离验收，本地执行入口为 `scripts/verify_agent_install.py`。
+- 保留实现：受限文本 ActorAgent、Context 落库与恢复、Supervisor 挂载与正常资源关闭。独立的内核 CI 验证命名服务。
 - 未接入：真实模型、生产工具/内容/MCP 消费、独立 Ability Provider 与发行版默认启动入口。引用祖先记录及实例表的长期有界回收仍须完成。
 - 未迁入：机制实验仓的 demo／verify 场景装配与 mock 受管入口；它们保留为可复现证据，不进入产品线。

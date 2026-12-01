@@ -1,48 +1,22 @@
 [project]
 name = "ghrah-monorepo"
-version = "0.2.0a0"
-description = "ghrah monorepo workspace root"
+version = "0.3.0.dev0"
+description = "ghrah v0.3.0 工作区"
 readme = "README.md"
-requires-python = ">=3.15.1"
-dependencies = [
-    "ghrah-core[mcp]",
-    "ghrah-kernel",
-    "ghrah-plugin",
-    "ghrah-protocol",
-    "ghrah-scheme",
-    "ghrah-subject",
-    "ghrah-taskstore",
-    "aiohttp>=3.13.5",
-    "agentconf>=0.4.0,<0.5",
-    "openai>=3.6.0",
-]
+requires-python = "==3.15.*"
+dependencies = ["ghrah-kernel"]
 
 [tool.uv.workspace]
-members = [
-    "ghrah-core",
-    "ghrah-kernel",
-    "ghrah-plugin",
-    "ghrah-protocol",
-    "ghrah-scheme",
-    "ghrah-subject",
-    "ghrah-taskstore",
-]
+members = ["ghrah-kernel"]
 
 [tool.uv.sources]
-ghrah-core = { workspace = true }
 ghrah-kernel = { workspace = true }
-ghrah-plugin = { workspace = true }
-ghrah-protocol = { workspace = true }
-ghrah-scheme = { workspace = true }
-ghrah-subject = { workspace = true }
-ghrah-taskstore = { workspace = true }
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "ruff>=0.17.3",
-    "mypy>=2.4.1",
 ]
 
 [tool.ruff]
@@ -55,7 +29,3 @@ select = ["E", "F", "I", "N", "W", "UP"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-
-[tool.mypy]
-python_version = "3.15"
-strict = true

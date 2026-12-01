@@ -1,6 +1,0 @@
-{
-  "ability_type": "bash",
-  "params": {
-    "command": "ls"
-  }
-}

@@ -1,7 +1,0 @@
-{
-  "name": "test-agent",
-  "endpoint_name": null,
-  "description": "",
-  "system_prompt": "",
-  "max_iterations": 10
-}
