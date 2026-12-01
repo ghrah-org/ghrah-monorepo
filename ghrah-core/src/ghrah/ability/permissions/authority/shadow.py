@@ -8,12 +8,15 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghrah.protocol.permission_control import PermissionEffect
 
 from ghrah.ability.execution.hooks import HookResult
 from ghrah.ability.permissions.command_safety import CommandSafetyCategory
+
+if TYPE_CHECKING:
+    from ghrah.ability.execution.invocation import OperationCall
 
 __all__ = [
     "ShadowComparison",
@@ -124,19 +127,38 @@ def compare(
     )
 
 
-def record(comparison: ShadowComparison) -> None:
-    """记录一次影子对照；仅分歧写告警，其余保持调试可见。
-
-    Args:
-        comparison: 新旧判定对照。
-    """
-    payload = asdict(comparison)
-    payload["old_effect"] = (
-        comparison.old_effect.value if comparison.old_effect is not None else None
+def record_sample(call: OperationCall, stage: str, **fields: Any) -> None:
+    """记录可按受信身份汇总的样本，不写入调用参数。"""
+    logger.info(
+        "permission_authority.shadow.sample %s",
+        json.dumps(
+            {
+                "identity": asdict(call.identity),
+                "member": call.member.member,
+                "tool_call_id": call.tool_call_id,
+                "stage": stage,
+                **fields,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
     )
-    payload["new_effect"] = comparison.new_effect.value
-    message = f"{_DIVERGENCE_PREFIX} {json.dumps(payload, ensure_ascii=False, sort_keys=True)}"
-    if comparison.diverged:
-        logger.warning(message)
-    else:
-        logger.debug(message)
+
+
+def record(call: OperationCall, comparison: ShadowComparison) -> None:
+    """记录影子样本，另为判定有分歧的调用附上原因。"""
+    record_sample(
+        call,
+        "routed" if comparison.routed else "compared",
+        old_effect=comparison.old_effect,
+        new_effect=comparison.new_effect,
+        policy_revision=comparison.policy_revision,
+        diverged=comparison.diverged,
+    )
+    if not comparison.diverged:
+        return
+    payload = asdict(comparison)
+    payload["identity"] = asdict(call.identity)
+    logger.warning(
+        "%s %s", _DIVERGENCE_PREFIX, json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    )

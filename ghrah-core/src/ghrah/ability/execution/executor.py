@@ -39,6 +39,7 @@ from ghrah.ability.permissions.authority.model import (
 )
 from ghrah.ability.permissions.authority.shadow import compare as compare_permission_shadow
 from ghrah.ability.permissions.authority.shadow import record as record_permission_shadow
+from ghrah.ability.permissions.authority.shadow import record_sample
 from ghrah.chat.content import ToolCallBlock
 from ghrah.context.turn import TurnRevokedError
 from ghrah.core.ability_protocol import AbilityProtocol
@@ -325,10 +326,14 @@ class LocalAbilityExecutor(AbilityExecutor):
             call = prepare(call)
         else:
             call = call.with_member(MemberReference(member=ability.name))
+        reviewer = getattr(ability, "permission_reviewer", None)
+        shadow = reviewer is not None and not reviewer.enforce
         check = getattr(ability, "check_call", None)
         if callable(check):
             denied = check(call, services)
             if denied is not None:
+                if shadow:
+                    record_sample(call, "precheck_rejected")
                 return denied
 
         prepare_arguments = getattr(ability, "prepare_arguments", None)
@@ -336,11 +341,12 @@ class LocalAbilityExecutor(AbilityExecutor):
             try:
                 call = await prepare_arguments(call)
             except WorkingDirectoryError as error:
+                if shadow:
+                    record_sample(call, "arguments_rejected")
                 return ActionResult(ActionOutcome.FAILURE, {"error": str(error)})
 
         # 内核权限审查阶段：在参数准备之后、PRE_EXECUTE 之前。
         # 该阶段不扩展 HookPoint，旧权限 Hook 在 v2 下不挂载。
-        reviewer = getattr(ability, "permission_reviewer", None)
         decision: PermissionDecision | None = None
         if reviewer is not None:
             try:
@@ -354,13 +360,19 @@ class LocalAbilityExecutor(AbilityExecutor):
                         outcome=ActionOutcome.FAILURE,
                         data={"error": "Permission review unavailable"},
                     )
+                record_sample(call, "review_failed")
         if decision is not None and decision.enforce:
             denial = await self._enforce_permission_review(decision, reviewer, call, services)
             if denial is not None:
                 return denial
 
         # PRE_EXECUTE hook（ability 级）
-        hook_result = await self._hook_runner.run(HookPoint.PRE_EXECUTE, call, services)
+        try:
+            hook_result = await self._hook_runner.run(HookPoint.PRE_EXECUTE, call, services)
+        except Exception:
+            if shadow:
+                record_sample(call, "hook_failed")
+            raise
 
         # 审查之后、执行之前，参数不得被改写；批准只覆盖被审查的那一份参数。
         if decision is not None and decision.enforce:
@@ -376,16 +388,18 @@ class LocalAbilityExecutor(AbilityExecutor):
                 if arguments_digest(call.arguments) != decision.verdict.arguments_digest:
                     decision = reviewer.re_review(decision, arguments=call.arguments)
                 record_permission_shadow(
+                    call,
                     compare_permission_shadow(
                         agent=self._agent_name,
                         call=call,
                         decision=decision,
                         hook_result=hook_result,
-                    )
+                    ),
                 )
             except TurnRevokedError:
                 raise
             except Exception:
+                record_sample(call, "comparison_failed")
                 logger.exception("Shadow permission comparison failed for %s", call.member.member)
 
         # 处理 Hook 结果
@@ -394,6 +408,8 @@ class LocalAbilityExecutor(AbilityExecutor):
                 if hook_result.requires_hitl:
                     # 需要 HITL 审批：创建 Future 等待人工审批
                     hitl_wait = await self.handle_hitl_hook_result(hook_result, call, services)
+                    if shadow:
+                        record_sample(call, "approval_resolved", outcome=hitl_wait.outcome)
                     if hitl_wait.outcome != "approved":
                         return self._hitl_wait_failure(hitl_wait, call, hook_result.message)
                     # HITL 批准，继续执行

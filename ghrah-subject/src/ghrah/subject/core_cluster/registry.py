@@ -661,6 +661,7 @@ def default_core_unit_factory(
             # 能力来源装配模式：同一模式决定声明目录、工具实例与 Skill 读取服务。
             ability_install_root=config.ability.install_root,
             ability_filesystem_roots=config.ability.filesystem_roots,
+            permission_authority=config.ability.permission_authority,
             mcp=config.mcp,
             llm_factory=llm_factory,
             host_command_grants=_PROJECT_AGENT_MANAGE_HOST_COMMAND_GRANTS,

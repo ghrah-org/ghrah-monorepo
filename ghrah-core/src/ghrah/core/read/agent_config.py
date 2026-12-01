@@ -12,7 +12,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from ghrah.protocol.ability_control import AbilityGrantView
-from ghrah.protocol.permission_control import PermissionPolicy, PermissionPolicyView
+from ghrah.protocol.permission_control import (
+    PermissionEffectiveView,
+    PermissionGrantScopeView,
+    PermissionMode,
+    PermissionPolicy,
+    PermissionPolicyView,
+)
 from ghrah.protocol.views.core import (
     AgentConfigAbilityView,
     AgentConfigContextView,
@@ -34,6 +40,7 @@ from ghrah.protocol.views.core import (
 
 from ghrah.ability.access.errors import AccessError
 from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
+from ghrah.ability.permissions.authority.model import deployment_roots, intersect_roots
 from ghrah.core.agents import AgentInstanceRecord, AgentInstanceStore, config_from_snapshot
 from ghrah.core.read.ability import AbilityReadStore, AbilityUnavailableError
 from ghrah.core.units.registry import RuntimeRegistry
@@ -259,9 +266,7 @@ class AgentConfigReadStore:
                 availability="available" if assembled else "unassembled"
             )
         try:
-            view.permission.saved_policy = await self._abilities.permission_policy(
-                agent_id=agent_id
-            )
+            saved_policy = await self._abilities.permission_policy(agent_id=agent_id)
         except AccessError as error:
             view.sections["permission"] = AgentConfigSectionView(
                 availability="unassembled" if error.code == "not_found" else "unavailable",
@@ -272,7 +277,27 @@ class AgentConfigReadStore:
                 availability="unavailable", reason="policy_store_unavailable"
             )
         else:
+            view.permission.saved_policy = saved_policy
             view.sections["permission"] = AgentConfigSectionView(availability="available")
+            if admin is not None and assembled:
+                ceiling = deployment_roots(
+                    deployment.workspace_root, deployment.ability_filesystem_roots
+                )
+                view.permission.effective = PermissionEffectiveView(
+                    ceiling=list(ceiling),
+                    scopes=[
+                        PermissionGrantScopeView(
+                            alias=grant.alias,
+                            grant=grant.roots,
+                            effective=list(intersect_roots(tuple(grant.roots), ceiling)),
+                        )
+                        for grant in admin.grants
+                    ],
+                    mode=saved_policy.policy.mode if saved_policy.policy else PermissionMode.NORMAL,
+                    policy_revision=saved_policy.revision,
+                    ability_revision=admin.revision,
+                )
+                view.permission.effective_unavailable = None
         catalog = await self._storage.chain.meta(agent_id=agent_id)
         tools = runtime.get("loaded_abilities")
         if online and isinstance(tools, (list, tuple)):

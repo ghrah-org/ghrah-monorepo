@@ -64,6 +64,7 @@ from ghrah.ability.permissions.authority.model import (
 )
 from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
 from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
+from ghrah.ability.permissions.authority.shadow import record_sample
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
 from ghrah.ability.permissions.scope import resolve_effective_permission
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
@@ -331,16 +332,24 @@ class ProjectedAbility:
         副作用。
         """
         call = self.prepare_call(call)
+        reviewer = self._permission_reviewer
+        shadow = reviewer is not None and not reviewer.enforce
         denied = self.check_call(call, services)
         if denied is not None:
+            if shadow:
+                record_sample(call, "admission_rejected", check="call")
             return denied
         try:
             call = await self.prepare_arguments(call)
         except WorkingDirectoryError as error:
+            if shadow:
+                record_sample(call, "admission_rejected", check="directory")
             return ActionResult(ActionOutcome.FAILURE, {"error": str(error)})
         if self._admission is not None:
             error = await self._admission(call)
             if error is not None:
+                if shadow:
+                    record_sample(call, "admission_rejected", check="grant")
                 return ActionResult(
                     outcome=ActionOutcome.FAILURE,
                     data={"error": error},

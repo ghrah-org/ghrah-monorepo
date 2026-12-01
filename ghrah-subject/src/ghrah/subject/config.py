@@ -18,7 +18,7 @@ import logging
 import os
 from dataclasses import InitVar, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ghrah.protocol.types import RecoveryAction
 
@@ -168,12 +168,15 @@ class ManifestConfig:
 
 @dataclass
 class AbilityConfig:
-    """本地能力包来源配置；未来由独立 AbilityProvider 持有。"""
+    """本地能力来源、部署文件根和权限判定档位。"""
 
     install_root: str | None = None
     filesystem_roots: tuple[str, ...] = ()
+    permission_authority: Literal["legacy", "shadow", "v2"] = "legacy"
 
     def __post_init__(self) -> None:
+        if self.permission_authority not in ("legacy", "shadow", "v2"):
+            raise ValueError("ability.permission_authority 必须是 legacy、shadow 或 v2")
         if self.install_root is not None and not Path(self.install_root).is_absolute():
             raise ValueError("ability.install_root 必须是绝对路径")
         if not isinstance(self.filesystem_roots, (tuple, list)) or any(
@@ -555,6 +558,7 @@ class SubjectConfig:
 
         - GHRAH_SUBJECT_SANDBOX_DEFAULT_TIMEOUT（回退 GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT）
         - GHRAH_SUBJECT_HITL_WAIT_TIMEOUT（默认 -1。兼容旧审批变量及显式的旧命令超时）
+        - GHRAH_SUBJECT_PERMISSION_AUTHORITY（默认 legacy，可选 shadow 或 v2）
         - GHRAH_SUBJECT_TRANSPORT_CORE_KIND / GHRAH_SUBJECT_TRANSPORT_OBSERVER_KIND
         - GHRAH_SUBJECT_ENABLED_UNITS（逗号分隔，第三方 Unit allowlist）
         - GHRAH_SUBJECT_PROJECT_BOOTSTRAP_WORKSPACE_LOCATOR
@@ -822,6 +826,10 @@ class SubjectConfig:
                 install_root=os.environ.get("GHRAH_SUBJECT_ABILITY_INSTALL_ROOT"),
                 filesystem_roots=json.loads(
                     os.environ.get("GHRAH_SUBJECT_ABILITY_FILESYSTEM_ROOTS", "[]")
+                ),
+                permission_authority=cast(
+                    Literal["legacy", "shadow", "v2"],
+                    os.environ.get("GHRAH_SUBJECT_PERMISSION_AUTHORITY", "legacy"),
                 ),
             ),
             mcp=os.environ.get("GHRAH_SUBJECT_MCP_ENABLED", "true").lower() in ("true", "1", "yes"),

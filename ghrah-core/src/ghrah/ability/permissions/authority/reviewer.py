@@ -34,6 +34,7 @@ from ghrah.ability.permissions.bash_classify_frontend import (
 from ghrah.ability.permissions.command_safety import (
     CommandSafetyCategory,
     CommandSafetyChecker,
+    CommandSafetyVerdict,
 )
 from ghrah.ability.permissions.command_scope import (
     command_entry_covers,
@@ -61,8 +62,8 @@ def _deny(reason: str, intent: CallIntent, facts: PermissionFacts) -> Permission
     )
 
 
-def _command_category(facts: PermissionFacts, intent: CallIntent) -> CommandSafetyCategory:
-    """按有效范围分类命令；危险分类是硬拒绝，需审批分类可被规则或模式豁免。"""
+def _classify_command(facts: PermissionFacts, intent: CallIntent) -> CommandSafetyVerdict:
+    """按有效范围分类命令，保留检查器给出的具体原因。"""
     checker = CommandSafetyChecker(
         require_approval=True,
         allowed_commands=facts.scope.allowed_commands,
@@ -94,7 +95,7 @@ def _command_category(facts: PermissionFacts, intent: CallIntent) -> CommandSafe
         intent.command or "",
         working_dir=intent.working_dir,
         shell_allow=[{"kind": kind, "key": key} for kind, key in facts.shell_allow],
-    ).category
+    )
 
 
 def _path_auto_approved(facts: PermissionFacts, path: str) -> bool:
@@ -161,9 +162,10 @@ def _hard_denial(
             facts.scope.denied_commands, intent.command
         ):
             return f"command is explicitly denied: {intent.command}", None
-        category = _command_category(facts, intent)
+        command_verdict = _classify_command(facts, intent)
+        category = command_verdict.category
         if category is CommandSafetyCategory.DANGEROUS:
-            return f"command is classified as dangerous: {intent.command}", category
+            return f"command is classified as dangerous: {command_verdict.reason}", category
         if not intent.command_base and category is not CommandSafetyCategory.SAFE:
             return "complex command has no safe classification", category
     return None, category
