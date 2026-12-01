@@ -42,7 +42,7 @@ from ghrah.ability.access.reconcile import (
     apply_grants,
     desired_grants,
 )
-from ghrah.ability.access.store import AbilityAccessStore, AccessError, AccessIdentity
+from ghrah.ability.access.store import AbilityAccessStore, AccessError, AccessIdentity, GrantRecord
 from ghrah.ability.execution.ability_build import instantiate_resolved_abilities
 from ghrah.ability.execution.directory import (
     WorkingDirectory,
@@ -57,6 +57,7 @@ from ghrah.ability.execution.invocation import (
     OperationCall,
 )
 from ghrah.ability.loading.ability_roots import builtin_root
+from ghrah.ability.loading.ability_schema import AbilityDefinition
 from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
 from ghrah.ability.permissions.authority.model import (
     PermissionFacts,
@@ -603,25 +604,10 @@ class StartupGrantMaterializer:
         validate_agent_id(agent)
         directory = await self._directory_provider(agent) if self._directory_provider else None
         control, requested = self._split(self._source.definitions(), resolved.abilities)
-        versions = {
-            version.digest: version for version in await self._store.list_versions(self._actor)
-        }
         instances = []
         desired = {}
         for record in await self._store.grants(self._actor, agent):
-            instance = await self._store.instance(record.instance_id)
-            version = versions[instance["digest"]]
-            definition = version.definition()
-            instances.append(
-                GrantInstance(
-                    alias=record.alias,
-                    package=definition.identity.full_name,
-                    instance_id=record.instance_id,
-                    version_digest=version.digest,
-                    definition=definition.model_dump(mode="json"),
-                    allowed_roots=record.roots,
-                )
-            )
+            instances.append(await self._stored_instance(record))
             desired[record.alias] = stored_facts(
                 list(record.members), list(record.content), record.axes
             )
@@ -692,82 +678,134 @@ class StartupGrantMaterializer:
         directory = await self._directory_provider(agent) if self._directory_provider else None
         catalog = self._source.definitions()
         control, containers = self._split(catalog, resolved.abilities)
+        deployment_packages = set(containers) | {"ghrah.core"}
+        rules = self._policy.for_agent(agent) if self._policy is not None else ()
         if self._policy is not None:
             # 内容包可以没有 Operation，因而不会出现在模板的工具 ref 中。
             # 只准备部署策略显式引用的包；登记版本本身不产生授予。
-            for rule in self._policy.for_agent(agent):
+            for rule in rules:
                 if rule.package not in {
                     definition.identity.full_name for definition in catalog.values()
                 }:
                     raise StartupGrantError(f"策略引用了未解析的包：{rule.package}")
                 containers.setdefault(rule.package, {})
         else:
-            # 无启动策略时保留管理员已授予的内置内容包；不从磁盘发现新授予。
+            # 无启动策略时也保留迁移等来源的内容包，管理员新增包单独按已选版本恢复。
             await self._store.ensure_agent(self._actor, agent)
             records = await self._store.grants(self._actor, agent)
-            content_instances = {record.instance_id for record in records if record.content}
+            content_instances = {
+                record.instance_id
+                for record in records
+                if record.content and record.source != "admin"
+            }
             for definition in catalog.values():
                 package = definition.identity.full_name
                 if _instance_id(package) in content_instances:
                     containers.setdefault(package, {})
-        if not containers:
-            raise StartupGrantError(
-                f"spawn '{agent}' 的模板没有任何能力包成员——builtin 模式不能只靠"
-                "循环控制成员启动；请在 manifest 中声明能力包 ref"
-            )
-        registered: dict[str, tuple[GrantInstance, AbilityVersion, dict[str, ResolvedAbility]]] = {}
+        registered: dict[str, GrantInstance] = {}
+        sources: dict[str, dict[str, ResolvedAbility]] = {}
         # 无策略存量模式没有模板可重算，既有关系行就是唯一重建源：实例版本/
         # 根变化时不能撤销其它 Agent 的授予，否则它们既无法继续使用，也无法
         # 在下次启动时重建（登记发生在读存量事实之前）。
         invalidate_grants = self._policy is not None
         for package, members in sorted(containers.items()):
-            instance, version = await self._register(
+            instance, _ = await self._register(
                 catalog, package, set(members), invalidate_grants=invalidate_grants
             )
             if instance.alias in registered:
                 raise StartupGrantError(f"能力包局部别名冲突：{instance.alias}")
-            registered[instance.alias] = (instance, version, members)
-        instances = [item[0] for item in registered.values()]
-        template = {item[0].alias: set(item[2]) for item in registered.values()}
+            registered[instance.alias] = instance
+            sources[instance.alias] = members
+        core = next((item for item in registered.values() if item.package == "ghrah.core"), None)
+        if core is None:
+            core, _ = await self._register(
+                catalog, "ghrah.core", set(), invalidate_grants=invalidate_grants
+            )
+            if core.alias in registered:
+                raise StartupGrantError("内置 core 系统包与已有能力包局部别名冲突")
+        revision = await self._store.ensure_agent(self._actor, agent)
+        records = await self._store.grants(self._actor, agent)
+        admin_facts: dict[str, GrantFacts] = {}
+        # 已有启动授权的包继续按原方式核定。模板提到但已被策略裁空的包仍可新增授权。
+        if self._policy is None or self._policy.mode == "merge":
+            admin_records = [record for record in records if record.source == "admin"]
+            if admin_records and self._policy is not None:
+                baseline = self._desired(
+                    list(registered.values()),
+                    {alias: set(members) for alias, members in sources.items()},
+                    agent,
+                    {},
+                )
+                deployment_packages = {"ghrah.core"} | {
+                    registered[alias].package for alias in baseline
+                }
+            for record in admin_records:
+                instance = await self._stored_instance(record)
+                if instance.package in deployment_packages:
+                    continue
+                existing = registered.get(instance.alias)
+                if (existing is not None and existing.instance_id != instance.instance_id) or (
+                    instance.alias == core.alias
+                ):
+                    raise StartupGrantError(f"能力包局部别名冲突：{instance.alias}")
+                # 核定规则按包身份命中管理员保存的别名。
+                policy_alias = next(
+                    (
+                        item.alias
+                        for item in registered.values()
+                        if item.package == instance.package
+                    ),
+                    None,
+                )
+                if policy_alias is not None and policy_alias != instance.alias:
+                    if policy_alias in admin_facts:
+                        raise StartupGrantError(f"同一包出现多个授权别名：{instance.package}")
+                    del registered[policy_alias]
+                    sources[instance.alias] = sources.pop(policy_alias)
+                registered[instance.alias] = instance
+                admin_facts[instance.alias] = stored_facts(
+                    list(record.members), list(record.content), record.axes
+                )
+        instances = list(registered.values())
+        if not instances:
+            raise StartupGrantError(
+                f"spawn '{agent}' 没有任何能力包成员——builtin 模式不能只靠"
+                "循环控制成员启动；请在 manifest 中声明能力包 ref"
+            )
+        template = {alias: set(members) for alias, members in sources.items()}
         if self._policy is None:
             # 未配置策略的存量模式：只认已写入关系库的既有事实（一次性迁移或
             # 管理员写入），启动不自动扩权也不撤销；没有事实即不授予、启动失败。
-            desired = await self._existing_desired(agent, instances)
+            desired = self._existing_desired(records, instances)
             if not desired:
                 raise StartupGrantError(
                     f"spawn '{agent}' 未配置启动授权策略且没有存量授权事实——"
                     "不授予任何能力；请配置启动策略，或对已部署 Agent 执行一次性迁移"
                 )
         else:
-            desired = self._desired(instances, template, agent)
+            desired = self._desired(instances, template, agent, admin_facts)
             if not desired:
                 raise StartupGrantError(
                     f"spawn '{agent}' 的启动授权为空——策略与模板没有授予任何成员；"
                     "请检查授权策略或 manifest 模板"
                 )
+        for alias in admin_facts.keys() & desired.keys():
+            instance = registered[alias]
+            if self._source.capture_package(instance.package).digest != instance.version_digest:
+                raise StartupGrantError(f"管理员授权的包版本不可用：{instance.package}")
         # 系统元工具只在普通授权已成立之后加入；不能让空策略靠元工具启动。
-        core = next((item for item in registered.values() if item[0].package == "ghrah.core"), None)
-        if core is None:
-            instance, version = await self._register(
-                catalog, "ghrah.core", set(), invalidate_grants=invalidate_grants
-            )
-            if instance.alias in registered:
-                raise StartupGrantError("内置 core 系统包与已有能力包局部别名冲突")
-            registered[instance.alias] = (instance, version, {})
-            instances.append(instance)
-        else:
-            instance = core[0]
-        facts = desired.get(instance.alias, GrantFacts())
+        if core.alias not in registered:
+            instances.append(core)
+        facts = desired.get(core.alias, GrantFacts())
         revoked = set()
-        if self._policy is not None:
-            for rule in self._policy.for_agent(agent):
-                if rule.package == "ghrah.core" and rule.effect == "revoke":
-                    revoked.update(META_TOOL_NAMES if rule.member is None else {rule.operation})
+        for rule in rules:
+            if rule.package == "ghrah.core" and rule.effect == "revoke":
+                revoked.update(META_TOOL_NAMES if rule.member is None else {rule.operation})
         for member in sorted(META_TOOL_NAMES - revoked):
             if member not in facts.members:
                 facts = facts.with_member(member)
         if not facts.empty:
-            desired[instance.alias] = facts
+            desired[core.alias] = facts
         try:
             result = await apply_grants(
                 self._store,
@@ -777,6 +815,8 @@ class StartupGrantMaterializer:
                 instances=instances,
                 policy_digest=self._policy.digest if self._policy is not None else None,
                 retain_existing_roots=directory is not None,
+                expected_revision=revision,
+                admin_facts=admin_facts,
             )
         except AccessError as error:
             raise StartupGrantError(f"启动授权写入失败：{error.code}") from error
@@ -795,7 +835,6 @@ class StartupGrantMaterializer:
             result.revision,
             member_types=self._member_types(instances),
         )
-        sources = {alias: item[2] for alias, item in registered.items()}
         run = ""
         abilities = self._instantiate(
             agent,
@@ -1017,11 +1056,25 @@ class StartupGrantMaterializer:
         )
         return registered.instance, registered.version
 
+    async def _stored_instance(self, record: GrantRecord) -> GrantInstance:
+        """读取授权所指向的已选版本与允许根。"""
+        instance = await self._store.instance(record.instance_id)
+        definition = AbilityDefinition.model_validate(instance["definition"])
+        return GrantInstance(
+            alias=record.alias,
+            package=definition.identity.full_name,
+            instance_id=record.instance_id,
+            version_digest=instance["digest"],
+            definition=definition.model_dump(mode="json"),
+            allowed_roots=record.roots,
+        )
+
     def _desired(
         self,
         instances: list[GrantInstance],
         template: dict[str, set[str]],
         agent: str,
+        admin_facts: dict[str, GrantFacts],
     ) -> dict[str, GrantFacts]:
         """执行模板 + 策略折算；失败即失败，不回退模板自动授予。"""
         try:
@@ -1030,21 +1083,23 @@ class StartupGrantMaterializer:
                 template=template,
                 policy=self._policy,
                 agent=agent,
+                admin_facts=admin_facts,
             )
         except GrantReconcileError as error:
             raise StartupGrantError(str(error)) from error
 
-    async def _existing_desired(
-        self, agent: str, instances: list[GrantInstance]
+    @staticmethod
+    def _existing_desired(
+        records: list[GrantRecord], instances: list[GrantInstance]
     ) -> dict[str, GrantFacts]:
         """未配置策略时的存量事实：只取关系库已有事实，不读模板、不自动扩权。
 
         迁移 bootstrap 与管理员写入写进关系库的获授，是这些 Agent 继续启动的
         依据；本次启动只把它作为目标事实原样保留（撤销后不会复活：事实已不在
-        库里）。不在本次模板包集合里的 alias 不进入目标，由核定按陈旧关系撤销。
+        库里）。目标包集合包含模板和管理员新增的包。
 
         Args:
-            agent: Agent 标识。
+            records: 当前关系库授予记录。
             instances: 本次登记的实例事实（含新版本定义）。
 
         Returns:
@@ -1055,20 +1110,17 @@ class StartupGrantMaterializer:
             过滤，避免把已不存在的成员写回关系库（``write_grant`` 判
             ``invalid_change``）或在物化时取不到成员定义。
         """
-        await self._store.ensure_agent(self._actor, agent)
-        records = {record.alias: record for record in await self._store.grants(self._actor, agent)}
-        catalog = {instance.alias for instance in instances}
         available = {
             instance.alias: set(instance.definition["operations"]) for instance in instances
         }
         desired: dict[str, GrantFacts] = {}
-        for alias, record in records.items():
-            if alias not in catalog:
+        for record in records:
+            if record.alias not in available:
                 continue
-            members = [member for member in record.members if member in available[alias]]
+            members = [member for member in record.members if member in available[record.alias]]
             facts = stored_facts(members, list(record.content), record.axes)
             if not facts.empty:
-                desired[alias] = facts
+                desired[record.alias] = facts
         return dict(sorted(desired.items()))
 
     @staticmethod

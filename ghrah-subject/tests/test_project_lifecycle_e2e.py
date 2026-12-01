@@ -437,3 +437,110 @@ async def test_workspace_override_is_bound_to_the_current_run(tmp_path: Path) ->
             assert cleared.status_code == 200, cleared.text
             assert cleared.json()["workspace"]["current"] == str(work / "nested")
             assert cleared.json()["workspace"]["next_start"] == str(work)
+
+
+async def test_admin_added_ability_grants_survive_agent_restart(tmp_path: Path) -> None:
+    from ghrah.ability.access import GrantPolicy
+    from ghrah.protocol.views.core import AgentAssemblySpec
+
+    config = _config(tmp_path)
+    config.ability_grant_policy = GrantPolicy()
+    work = tmp_path / "checkout"
+    work.mkdir()
+    config.ability = AbilityConfig(
+        install_root=str(tmp_path / "ability-packages"), filesystem_roots=(str(work),)
+    )
+
+    def spec(name: str, *members: str) -> AgentAssemblySpec:
+        return AgentAssemblySpec.model_validate(
+            {
+                "name": name,
+                "config": {
+                    "model": {"endpoint_name": "test"},
+                    "prompt": {"system_prompt": "Ability grants test"},
+                    "limits": {"max_iterations": 1, "communication_timeout": 10},
+                },
+                "members": [{"member": member} for member in members],
+            }
+        )
+
+    async with Context() as ctx:
+        await mount_builtin_units(ctx, config, profile="full")
+        project = _data(
+            await bridge_command(
+                ctx,
+                "project_create",
+                {"name": "grant-restart", "writable_workspaces": [{"locator": str(work)}]},
+            )
+        )["project"]
+        project_id = project["project_id"]
+        handle = ctx.get("core_cluster_registry").get_handle(project_id)
+        await handle.create_assembly(
+            spec("seed", "ghrah.fs.read_file", "ghrah.cluster.query_agents")
+        )
+        target = await handle.create_assembly(spec("target", "ghrah.core.session_info"))
+        await ctx.get("project_manager").adopt_existing_agents(project_id)
+        transport = httpx2.ASGITransport(app=ctx.get("observer_endpoint").app)
+        url = f"/api/v1/projects/{project_id}/agents/{target.agent_id}"
+        async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(f"{url}/ability-package-groups")
+            assert response.status_code == 200, response.text
+            groups = {group["name"]: group for group in response.json()["groups"]}
+            admin_url = f"{url}/ability-admin"
+            initial = await client.get(admin_url)
+            assert initial.status_code == 200, initial.text
+            revision = initial.json()["revision"]
+            added = {"fs": "read_file", "cluster": "query_agents"}
+            for alias, member in added.items():
+                instance_id = next(
+                    version["project"]["instance_id"]
+                    for version in groups[alias]["versions"]
+                    if version["project"] and version["project"]["selected"]
+                )
+                result = await client.put(
+                    f"{url}/ability-tree/grants/{alias}",
+                    json={
+                        "alias": alias,
+                        "instance_id": instance_id,
+                        "members": [member],
+                        "allowed_roots": [],
+                        "expected_revision": revision,
+                    },
+                )
+                assert result.status_code == 200, result.text
+                revision = result.json()["revision"]
+
+            saved = (await client.get(admin_url)).json()
+            saved_grants = {
+                grant["alias"]: grant for grant in saved["grants"] if grant["alias"] in added
+            }
+            assert set(saved_grants) == set(added)
+            assert saved_grants["fs"]["roots"] == [str(work)]
+            assert all(grant["source"] == "admin" for grant in saved_grants.values())
+            assert not any(tool["alias"] in added for tool in saved["bound_tools"])
+
+            await handle.stop_assembly(target.agent_id)
+            restarted = await handle.start_assembly(target.agent_id)
+            assert restarted.incarnation_id != target.incarnation_id
+
+            current = (await client.get(admin_url)).json()
+            assert {
+                grant["alias"]: grant for grant in current["grants"] if grant["alias"] in added
+            } == saved_grants
+            assert {
+                tool["alias"]: tool["member"]
+                for tool in current["bound_tools"]
+                if tool["alias"] in added
+            } == added
+            assert set(added.values()) <= set(current["surface"]["current_runtime"])
+
+            revoked = await client.delete(
+                f"{url}/ability-tree/grants/cluster",
+                params={"expected_revision": current["revision"]},
+            )
+            assert revoked.status_code == 200, revoked.text
+            await handle.stop_assembly(target.agent_id)
+            await handle.start_assembly(target.agent_id)
+            final = (await client.get(admin_url)).json()
+            assert {grant["alias"] for grant in final["grants"]} == {"core", "fs"}
+            assert "cluster" not in {tool["alias"] for tool in final["bound_tools"]}

@@ -327,6 +327,74 @@ async def test_merge_policy_revokes_a_requested_member(store, tmp_path):
     assert _without_system(await projector()) == ("read_file",)
 
 
+@pytest.mark.parametrize(
+    ("policy", "requested", "expected"),
+    [
+        (None, "", ("list_directory", "read_file")),
+        (
+            GrantPolicy(
+                rules=(GrantRule(package="ghrah.fs", operation="list_directory", effect="revoke"),)
+            ),
+            "  - ref: ghrah.fs.list_directory\n",
+            ("read_file",),
+        ),
+        (
+            GrantPolicy(rules=(GrantRule(package="ghrah.fs", effect="revoke"),)),
+            "",
+            (),
+        ),
+        (
+            GrantPolicy(
+                mode="replace",
+                rules=(GrantRule(package="ghrah.core", operation="session_info"),),
+            ),
+            "",
+            (),
+        ),
+    ],
+)
+async def test_admin_only_package_respects_startup_policy(
+    store, tmp_path, policy, requested, expected
+):
+    _, seed = _resolved(AGENT_YAML)
+    assembly, initial_resolved = _resolved(AGENT_CORE_YAML)
+    _, resolved = _resolved(AGENT_CORE_YAML + requested)
+    initial = _materializer(store, assembly, tmp_path)
+    agent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    await initial.materialize(agent="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resolved=seed)
+    started = await initial.materialize(agent=agent, resolved=initial_resolved)
+    root = tmp_path / "narrow"
+    root.mkdir()
+    admin = AccessIdentity("project", "deployment", "control", True, "admin")
+    await store.write_grant(
+        admin,
+        agent,
+        GrantAbilityRequest(
+            alias="fs",
+            instance_id="ghrah-fs",
+            expected_revision=started.revision,
+            members=["list_directory", "read_file"],
+            allowed_roots=[str(root)],
+        ),
+    )
+
+    materializer = _materializer(store, assembly, tmp_path, policy)
+    first = await materializer.materialize(agent=agent, resolved=resolved)
+    second = await materializer.materialize(agent=agent, resolved=resolved)
+    assert first.revision == second.revision
+    assert tuple(item.member for item in _business_tools(second) if item.alias == "fs") == expected
+    assert {item.name for item in second.abilities}.intersection(
+        {"list_directory", "read_file"}
+    ) == set(expected)
+    grants = {record.alias: record for record in await store.grants(DEPLOY, agent)}
+    if expected:
+        assert grants["fs"].members == expected
+        assert grants["fs"].roots == (str(root),)
+        assert grants["fs"].source == "admin"
+    else:
+        assert "fs" not in grants
+
+
 async def test_materialize_is_idempotent(store, tmp_path):
     """重复启动物化不产生新历史，工具映射保持稳定。"""
     assembly, resolved = _resolved(AGENT_YAML)
@@ -1097,7 +1165,6 @@ async def test_no_policy_rebuild_filters_members_removed_in_new_version(store, t
     agent = "d" * 32
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    assembly, resolved = _shell_manifest()
     await migrate_agent(
         store,
         agent,
@@ -1105,7 +1172,6 @@ async def test_no_policy_rebuild_filters_members_removed_in_new_version(store, t
         workspace_root=str(workspace),
         filesystem_roots=(str(workspace),),
     )
-    materializer = _materializer(store, assembly, workspace, policy=None)
     # 构造「新版本已删除该成员」的实例事实：operations 为空。
     new_version = GrantInstance(
         alias="shell",
@@ -1115,7 +1181,8 @@ async def test_no_policy_rebuild_filters_members_removed_in_new_version(store, t
         definition={"operations": {}},
         allowed_roots=(str(workspace),),
     )
-    desired = await materializer._existing_desired(agent, [new_version])
+    records = await store.grants(DEPLOY, agent)
+    desired = StartupGrantMaterializer._existing_desired(records, [new_version])
     assert desired == {}
 
 
