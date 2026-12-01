@@ -869,6 +869,9 @@ class CheckStore:
         与 :meth:`claim_for_start` 的区别：重试必须重新装配任务与取证，因此调用方
         先按包当前内容 ``build_task``，这里只负责 CAS 写入新快照并重置运行态。
 
+        重试次数不设上限：这是用户显式动作，失败往往来自模型/环境，靠次数上限挡住
+        只会逼用户新建任务；``attempts`` 仍然自增，只用于展示"重跑了几次"。
+
         Args:
             check_id: 任务 id
             task: 重新装配后的任务快照
@@ -876,7 +879,7 @@ class CheckStore:
 
         Raises:
             QualityNotFoundError: 任务不存在
-            QualityNotReadyError: 状态不是 failed、已被持有，或重试次数用尽
+            QualityNotReadyError: 状态不是 failed，或任务被其它活进程持有
             QualityUnavailableError: 任务库不可用
         """
 
@@ -885,19 +888,13 @@ class CheckStore:
             state = CheckState(row["state"])
         except ValueError as exc:
             raise QualityNotFoundError(f"任务状态损坏: {check_id}") from exc
-        if state not in (CheckState.FAILED, CheckState.CANCELLED):
+        if state is not CheckState.FAILED:
             raise QualityNotReadyError(f"任务当前状态不可重试: {state}", state=state.value)
         if self._held_by_live_owner(row):
             raise QualityNotReadyError("任务已被其它执行者认领", state=state.value)
 
         attempts_before = int(row["attempts"] or 0)
         attempts = attempts_before + 1
-        if attempts > self._max_attempts:
-            self._mark_exhausted(check_id, str(row["state"]), attempts_before)
-            raise QualityNotReadyError(
-                "任务重试次数已用尽，请新建检查任务",
-                state=CheckState.FAILED.value,
-            )
 
         try:
             with self._db() as connection:

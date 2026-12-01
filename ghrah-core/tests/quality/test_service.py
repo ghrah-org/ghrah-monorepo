@@ -619,8 +619,8 @@ async def test_retry_refuses_task_that_is_not_failed(tmp_path):
         await service.aclose()
 
 
-async def test_retry_gives_up_after_max_attempts(tmp_path):
-    """重试次数用尽后拒绝再启动，并保持 failed。"""
+async def test_retry_is_not_limited_by_max_attempts(tmp_path):
+    """用户重试不设上限：max_attempts=1 也允许连续重试多次。"""
 
     package = make_package(tmp_path / "pkg")
     root = tmp_path / "checks"
@@ -638,13 +638,12 @@ async def test_retry_gives_up_after_max_attempts(tmp_path):
         first = await _wait(service, root, handle.check_id)
         assert first.state is CheckState.FAILED
 
-        await service.start(root=root, check_id=handle.check_id)
-        second = await _wait(service, root, handle.check_id)
-        assert second.state is CheckState.FAILED
-        assert second.attempts == 1
-
-        with pytest.raises(QualityNotReadyError, match="重试次数已用尽"):
-            await service.start(root=root, check_id=handle.check_id)
+        for expected_attempts in (1, 2, 3):
+            started = await service.start(root=root, check_id=handle.check_id)
+            assert started.state in {CheckState.QUEUED, CheckState.RUNNING}
+            assert started.attempts == expected_attempts
+            failed = await _wait(service, root, handle.check_id)
+            assert failed.state is CheckState.FAILED
     finally:
         await service.aclose()
 
@@ -708,33 +707,24 @@ async def test_cancel_finished_task_is_rejected(tmp_path):
         await service.aclose()
 
 
-async def test_cancelled_task_can_be_retried(tmp_path):
-    """结束掉的任务也能从头重试（同一个 check_id）。"""
+async def test_cancelled_task_is_not_retryable(tmp_path):
+    """只有 failed 能重试：用户主动结束的任务不在这里复活。"""
 
     package = make_package(tmp_path / "pkg")
     root = tmp_path / "checks"
-    calls = {"count": 0}
 
-    class OnceBlocking:
+    class BlockingEngine:
         async def run(self, *, task, facts, budget, on_event=None):
-            calls["count"] += 1
-            if calls["count"] == 1:
-                await asyncio.Event().wait()
-            return await FakeEngine(all_pass_items()).run(
-                task=task, facts=facts, budget=budget, on_event=on_event
-            )
+            await asyncio.Event().wait()
 
-    service = QualityCheckService(engine_factory=lambda task, store: OnceBlocking())
+    service = QualityCheckService(engine_factory=lambda task, store: BlockingEngine())
     try:
         handle = await service.create(root=root, package=package)
         await _wait_state(service, root, handle.check_id, CheckState.RUNNING)
         cancelled = await service.cancel(root=root, check_id=handle.check_id)
         assert cancelled.state is CheckState.CANCELLED
 
-        started = await service.start(root=root, check_id=handle.check_id)
-        assert started.state in {CheckState.QUEUED, CheckState.RUNNING}
-        done = await _wait(service, root, handle.check_id)
-        assert done.state is CheckState.DONE
-        assert calls["count"] == 2
+        with pytest.raises(QualityNotReadyError, match="不可启动"):
+            await service.start(root=root, check_id=handle.check_id)
     finally:
         await service.aclose()
