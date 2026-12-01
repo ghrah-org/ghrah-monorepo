@@ -76,7 +76,7 @@ class ServiceState:
     restart_count: int = 0
     next_retry: float | None = None
     error: str | None = None
-    epoch: int = 0
+    pending_spawn: str | None = None
     handled_exit: str | None = None
     endpoint_failure: str | None = None
     attempts: deque = field(default_factory=deque)
@@ -136,7 +136,6 @@ class Supervisor:
                 "service_key": state.spec.service_key,
                 "event": event,
                 "domain_id": actual.get("domain_id"),
-                "generation": actual.get("domain_generation"),
                 **details,
             }
         )
@@ -217,6 +216,9 @@ class Supervisor:
         finally:
             await self.client.close(invocation)
 
+    def _launch_requested(self, state: ServiceState, key: str) -> bool:
+        return not self._closing and state.desired == "running" and state.pending_spawn == key
+
     async def _launch(self, state, *, retry=False):
         async with state.lock:
             if self._closing or state.desired != "running":
@@ -233,9 +235,9 @@ class Supervisor:
                 self._prune(state)
                 state.attempts.append(asyncio.get_running_loop().time())
                 state.restart_count += 1
-            epoch = state.epoch
             self._serial += 1
             key = f"{self._run_key}:{self._serial}"
+            state.pending_spawn = key
             try:
                 await self._kill_current(state)
                 state.phase, state.next_retry, state.error = "Starting", None, None
@@ -248,7 +250,7 @@ class Supervisor:
                     fixture=state.spec.fixture,
                     entry_key=state.spec.entry_key,
                 )
-                if state.desired != "running" or state.epoch != epoch or self._closing:
+                if not self._launch_requested(state, key):
                     await self._kill_current(state)
                     state.phase = "Stopped"
                     return
@@ -258,7 +260,7 @@ class Supervisor:
                 state.kernel = dict(state.registration)
                 self.registrations[state.spec.service_key] = state.registration
                 for binding in state.spec.bindings:
-                    if state.desired != "running" or state.epoch != epoch or self._closing:
+                    if not self._launch_requested(state, key):
                         break
                     namespace = self.registrations[self.namespace]["scheme_handles"]["ns"]
                     path, scheme = (
@@ -276,7 +278,7 @@ class Supervisor:
                         "bind",
                         parameters,
                     )
-                if state.desired != "running" or state.epoch != epoch or self._closing:
+                if not self._launch_requested(state, key):
                     await self._kill_current(state)
                     state.phase = "Stopped"
                     return
@@ -301,11 +303,12 @@ class Supervisor:
                 if state.kernel:
                     state.handled_exit = state.kernel["domain_id"]
                 self.record(state, "start_failed", error=state.error)
-                if state.desired == "running" and state.epoch == epoch and not self._closing:
+                if self._launch_requested(state, key):
                     self._schedule(state, failed=True)
                 else:
                     state.phase = "Stopped"
             finally:
+                state.pending_spawn = None
                 self.changed.set()
 
     def _prune(self, state):
@@ -333,9 +336,7 @@ class Supervisor:
             (
                 x
                 for x in self.states.values()
-                if x.kernel
-                and (x.kernel["domain_id"], x.kernel["domain_generation"])
-                == (request["domain_id"], request["generation"])
+                if x.kernel and x.kernel["domain_id"] == request["domain_id"]
             ),
             None,
         )
@@ -345,7 +346,6 @@ class Supervisor:
                 if (
                     state.desired == "running"
                     and state.kernel["domain_id"] == request["domain_id"]
-                    and state.kernel["domain_generation"] == request["generation"]
                     and not self._closing
                 ):
                     decision = state.spec.timeout_action
@@ -358,13 +358,12 @@ class Supervisor:
                     invocation_id=request["invocation_id"],
                     decision=decision,
                     request_domain=request["domain_id"],
-                    request_generation=request["generation"],
                 )
         else:
             await self.client.ack_policy(request, decision)
 
     async def _recover_endpoint(self, state):
-        reference, epoch = state.kernel["domain_id"], state.epoch
+        reference = state.kernel["domain_id"]
         state.phase = "Unavailable"
         self.record(state, "endpoint_unavailable")
         try:
@@ -373,7 +372,7 @@ class Supervisor:
             if (
                 state.kernel["reaped"]
                 or state.desired != "running"
-                or state.epoch != epoch
+                or state.phase != "Unavailable"
                 or self._closing
             ):
                 return
@@ -452,7 +451,7 @@ class Supervisor:
     async def stop_service(self, name):
         state = self.states[name]
         state.desired, state.next_retry, state.phase = "stopped", None, "Stopping"
-        state.epoch += 1
+        state.pending_spawn = None
         self.changed.set()
         async with state.lock:
             try:
@@ -469,12 +468,15 @@ class Supervisor:
         if self._closing:
             raise RuntimeError("监督者已关闭")
         state = self.states[name]
-        if state.desired == "running" and state.phase == "Running":
-            return self.view(name)
+        if state.desired == "running":
+            if state.phase == "Running":
+                return self.view(name)
+            if state.pending_spawn is not None:
+                async with state.lock:
+                    return self.view(name)
         if name == self.namespace and state.kernel is not None:
             raise ValueError("本轮不提供既有会话的命名根迁移")
         state.desired, state.next_retry = "running", None
-        state.epoch += 1
         state.attempts.clear()
         await self._launch(state)
         return self.view(name)
@@ -489,7 +491,7 @@ class Supervisor:
         self._closing = True
         for state in self.states.values():
             state.desired, state.next_retry = "stopped", None
-            state.epoch += 1
+            state.pending_spawn = None
         if self._task:
             await self._task
 

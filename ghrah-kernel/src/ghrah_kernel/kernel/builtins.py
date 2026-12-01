@@ -18,7 +18,7 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
         result = (
             kernel.stats()
             if action == "stats"
-            else {"kernel_pid": os.getpid(), "boot_id": kernel.boot_id}
+            else {"kernel_pid": os.getpid(), "version": kernel.version}
         )
         result["implemented_abi"] = list(ABI_ENTRIES)
     elif scheme == "kernel.time":
@@ -60,7 +60,7 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
                 arguments["domain"], arguments.get("timeout_ms", 50)
             )
         elif action == "ack_policy":
-            result = kernel.acknowledge_policy(arguments)
+            result = kernel.calls.acknowledge_policy(arguments)
         elif action == "retire":
             domain = kernel.processes.get(arguments["domain"])
             domain.state = "stopped"

@@ -48,7 +48,7 @@ async def verify() -> dict:
             {"provider": "namespace", "identities": directory.to_dict(), "administrator": user.ref}
         ),
     )
-    kernel = Kernel(launch_catalog=LaunchCatalog((record,)))
+    kernel = Kernel(launch_catalog=LaunchCatalog((record,)), version="0.3.0")
     clients = []
 
     def connect(role):
@@ -62,6 +62,8 @@ async def verify() -> dict:
     try:
         admin, token = connect("bootstrap")
         await admin.hello(token, requires_ns_root=False)
+        assert admin.session["version"] == "0.3.0"
+        assert (await admin.call(admin.session["sys_handle"], "info", {}))["version"] == "0.3.0"
         domain = await admin.spawn("names", "namespace", spawn_key="once", entry_key="names")
         await admin.register(domain["domain_id"], NAMESPACE_SCHEMES, "initial")
         user_client, token = connect("observer")
@@ -74,7 +76,7 @@ async def verify() -> dict:
         view = await user_client.call(opened, "inspect", {})
         assert view == {"scope": "local", "principal": user.ref, "paths": []}
         await user_client.close(opened)
-        await admin.shutdown()
+        assert (await admin.shutdown())["version"] == "0.3.0"
     finally:
         await kernel.aclose()
         await asyncio.gather(*(client.aclose() for client in clients))

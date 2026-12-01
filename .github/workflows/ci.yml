@@ -18,6 +18,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
+      - run: uv run python ghrah-kernel/tools/check_file_lengths.py
       - run: uv run ruff check ghrah-kernel
       - run: uv run ruff format --check ghrah-kernel
       - name: 内核测试

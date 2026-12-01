@@ -43,7 +43,7 @@ def assert_clean(host):
 def test_real_agent_ability_chain_and_explicit_replacement():
     report = asyncio.run(run_service_chain())
     assert report["passed"]
-    assert report["generations"] == [1, 2]
+    assert len(set(report["instance_ids"])) == 2
     assert report["old_handle_result"] == "STALE_REFERENCE"
     assert report["agent_run"]["agent_parent_pid"] == report["kernel_pid"]
     assert report["ability_identity"]["parent_pid"] == report["kernel_pid"]
@@ -150,7 +150,7 @@ def test_wait_timeout_and_handle_close_preserve_inflight_call():
     asyncio.run(scenario())
 
 
-def test_namespace_cannot_install_unregistered_or_wrong_generation_target():
+def test_namespace_rejects_unknown_scheme_or_mismatched_instance():
     async def scenario():
         async with open_service_chain() as host:
             ns = host.services["names"]["scheme_handles"]["ns"]
@@ -161,7 +161,7 @@ def test_namespace_cannot_install_unregistered_or_wrong_generation_target():
                     "path": "/missing",
                     "target": {
                         "scheme_id": "never-registered",
-                        "domain_generation": 1,
+                        "domain_id": host.services["tools"]["domain_id"],
                     },
                 },
             )
@@ -169,7 +169,7 @@ def test_namespace_cannot_install_unregistered_or_wrong_generation_target():
                 await host.observer.open("/missing")
             assert missing.value.code == "NOT_FOUND"
             wrong = dict(host.services["tools"]["scheme_refs"]["ability"])
-            wrong["domain_generation"] += 1
+            wrong["domain_id"] = host.services["worker"]["domain_id"]
             await host.control.call(ns, "bind", {"path": "/wrong", "target": wrong})
             with pytest.raises(RemoteError) as mismatch:
                 await host.observer.open("/wrong")
@@ -179,7 +179,7 @@ def test_namespace_cannot_install_unregistered_or_wrong_generation_target():
     asyncio.run(scenario())
 
 
-def test_two_live_generations_require_explicit_namespace_rebind():
+def test_two_live_instances_require_explicit_namespace_rebind():
     async def scenario():
         async with open_service_chain() as host:
             guest = host.observer

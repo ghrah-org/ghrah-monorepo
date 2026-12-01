@@ -119,7 +119,10 @@ def test_real_broken_endpoint_with_live_process_is_reaped_then_policy_runs(polic
                 await asyncio.sleep(max(0, state["next_retry"] - asyncio.get_running_loop().time()))
                 await supervisor.reconcile()
                 fresh = supervisor.view("tools")
-                assert fresh["phase"] == "Running" and fresh["kernel"]["domain_generation"] == 2
+                assert (
+                    fresh["phase"] == "Running"
+                    and fresh["kernel"]["domain_id"] != before["domain_id"]
+                )
                 new = await client.open("/scheme/ability/main")
                 assert await client.call(new, "echo", "recovered") == "recovered"
             await denied(client.invoke(handle, "echo", {}), "STALE_REFERENCE")
@@ -180,16 +183,14 @@ def test_repeated_endpoint_loss_uses_existing_restart_budget():
     async def scenario():
         async with open_supervised_chain() as host:
             supervisor, client = host.supervisor, host.observer
-            for generation in range(1, 5):
+            for attempt in range(4):
+                previous = supervisor.view("tools")["kernel"]["domain_id"]
                 handle = await client.open("/scheme/ability/main")
                 await drop_endpoint(host, handle)
-                if generation < 4:
+                if attempt < 3:
                     await supervisor.wait_for(
                         "tools",
-                        lambda x: (
-                            x["phase"] == "Running"
-                            and x["kernel"]["domain_generation"] == generation + 1
-                        ),
+                        lambda x: x["phase"] == "Running" and x["kernel"]["domain_id"] != previous,
                     )
                 else:
                     result = await supervisor.wait_for("tools", lambda x: x["phase"] == "Failed")

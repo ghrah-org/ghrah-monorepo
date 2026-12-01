@@ -13,8 +13,10 @@ class NamespaceMock:
         path, target = arguments["path"], arguments["target"]
         if not isinstance(path, str) or not path.startswith("/"):
             raise ValueError("挂载路径必须为绝对路径")
-        if not isinstance(target["scheme_id"], str) or type(target["domain_generation"]) is not int:
-            raise ValueError("挂载必须钉住方案实例与代次")
+        if not all(
+            isinstance(target[key], str) and target[key] for key in ("scheme_id", "domain_id")
+        ):
+            raise ValueError("挂载必须指定方案和实例标识")
         self.mounts[path.rstrip("/")] = dict(target)
         return {"bound": True}
 

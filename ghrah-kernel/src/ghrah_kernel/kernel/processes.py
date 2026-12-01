@@ -19,7 +19,6 @@ class Processes:
     def __init__(self, kernel):
         self.kernel = kernel
         self.domains: dict[str, Domain] = {}
-        self.generations: dict[str, int] = {}
         self.spawn_keys: dict[tuple[str, str], Domain] = {}
         self._spawn_lock = asyncio.Lock()
 
@@ -85,12 +84,9 @@ class Processes:
         finally:
             provider_child.close()
             caller_child.close()
-        generation = self.generations.get(service_key, 0) + 1
-        self.generations[service_key] = generation
         domain = Domain(
             self.kernel.new_id("domain"),
             service_key,
-            generation,
             kind,
             process,
             RpcClient(AsyncEndpoint(MessageConnection(provider_parent))),

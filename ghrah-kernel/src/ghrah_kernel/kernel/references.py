@@ -211,10 +211,8 @@ class References:
                     for x in self.nodes.values()
                     if x.basis and x.basis[:2] == tombstone and x.basis[2] <= revision
                 ]
-            elif kind == "domain_generation":
-                domain = self.kernel.processes.get(selector["domain"])
-                if selector["generation"] != domain.generation:
-                    raise KernelFault("STALE_REFERENCE", "实例代次不匹配")
+            elif kind == "domain":
+                domain = self.kernel.processes.get(selector["domain_id"])
                 tombstone = domain.domain_id
                 changed = tombstone not in self.domains
                 selected = [
@@ -223,7 +221,7 @@ class References:
                     if x.basis and self.kernel.schemes[x.basis[0]].domain_id == domain.domain_id
                 ]
             else:
-                raise KernelFault("NOT_SUPPORTED", "本轮只支持 handle/basis/domain_generation")
+                raise KernelFault("NOT_SUPPORTED", "本轮只支持 handle/basis/domain")
             new_entry = (
                 tombstone not in self.bases if kind == "basis" else tombstone not in self.domains
             )

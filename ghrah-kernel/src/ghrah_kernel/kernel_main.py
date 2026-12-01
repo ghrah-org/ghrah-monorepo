@@ -22,9 +22,11 @@ async def run_kernel(
     peer_fd,
     peer_token,
     configuration,
+    *,
+    version: str | None = None,
 ):
     catalog, bindings = host_configuration(configuration)
-    kernel = Kernel(launch_catalog=catalog)
+    kernel = Kernel(launch_catalog=catalog, version=version)
     kernel.attach_caller(
         Connection(control_fd), control_token, "bootstrap", **asdict(bindings["control"])
     )

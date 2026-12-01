@@ -68,7 +68,7 @@ class NamespaceProvider:
                 return {
                     "result": "redirect",
                     "scheme_id": target["scheme_id"],
-                    "domain_generation": target["domain_generation"],
+                    "domain_id": target["domain_id"],
                     "path": suffix or "/",
                 }
         raise ProviderFault("NOT_FOUND", "当前 Scope 没有该名字", effect="NO_EFFECT")
@@ -108,12 +108,13 @@ class NamespaceProvider:
         if (
             not isinstance(target["scheme_id"], str)
             or not target["scheme_id"]
-            or (type(target["domain_generation"]) is not int or target["domain_generation"] < 1)
+            or not isinstance(target["domain_id"], str)
+            or not target["domain_id"]
         ):
-            raise ValueError("挂载必须钉住方案实例与代次")
+            raise ValueError("挂载必须指定方案和实例标识")
         self.mounts[scope.scope_id][path] = {
             "namespace_id": namespace,
             "scheme_id": target["scheme_id"],
-            "domain_generation": target["domain_generation"],
+            "domain_id": target["domain_id"],
         }
         return ProviderResult({"bound": True}, "EFFECT_OCCURRED")

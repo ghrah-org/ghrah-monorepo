@@ -21,7 +21,6 @@ class KernelFault(Exception):  # noqa: N818
 class Domain:
     domain_id: str
     service_key: str
-    generation: int
     kind: str
     process: asyncio.subprocess.Process
     peer: RpcClient
@@ -41,7 +40,6 @@ class Domain:
         return {
             "domain_id": self.domain_id,
             "service_key": self.service_key,
-            "domain_generation": self.generation,
             "kind": self.kind,
             "pid": self.process.pid,
             "state": self.state,

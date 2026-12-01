@@ -143,9 +143,7 @@ def test_restart_preserves_subject_but_invalidates_old_instance_handles():
             after = await host.observer.call(new, "context", {})
             assert before["service_principal"] == after["service_principal"] == SVC.ref
             assert before["service_domain"] != after["service_domain"]
-            assert (
-                new_registration["domain_generation"] == old_registration["domain_generation"] + 1
-            )
+            assert new_registration["domain_id"] != old_registration["domain_id"]
 
     asyncio.run(scenario())
 

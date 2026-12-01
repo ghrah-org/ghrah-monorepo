@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import cbor2
 
-PROFILE = "mechanism-e0"
+PROFILE = "mechanism-e1"
 
 
 class ProtocolError(ValueError):

@@ -237,7 +237,6 @@ class KernelClient:
             {
                 "invocation_id": record["invocation_id"],
                 "domain_id": record["domain_id"],
-                "generation": record["generation"],
                 "decision": decision,
             },
         )

@@ -44,6 +44,7 @@ def test_envelope_preserves_uninterpretable_business_bytes_and_can_strip_them():
         {"kind": "unknown", "req_id": 1},
         {"kind": "request", "req_id": 1, "opaque_payload": {"a": 1}},
         {"kind": "request", "req_id": 1, "profile": "wrong"},
+        {"kind": "request", "req_id": 1, "profile": "mechanism-e0"},
     ],
 )
 def test_invalid_control_envelopes_are_rejected(fields):

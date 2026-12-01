@@ -48,7 +48,6 @@ class Calls:
             self.kernel.policy_requests[invocation.invocation_id] = {
                 "invocation_id": invocation.invocation_id,
                 "domain_id": domain.domain_id,
-                "generation": domain.generation,
                 "status": "reserved",
             }
         obj.pins += 1
@@ -71,6 +70,27 @@ class Calls:
             invocation.policy_action_required = reason == "TIMED_OUT" and invocation.dispatched
             invocation.interrupted.set()
         return True
+
+    def acknowledge_policy(self, arguments):
+        reference = arguments["invocation_id"]
+        record = self.kernel.policy_requests.get(reference) or next(
+            (x for x in self.kernel.policy_decisions if x["invocation_id"] == reference), None
+        )
+        if record is None or record["status"] == "reserved":
+            raise KernelFault("NOT_FOUND", "没有该待处理超时事实")
+        if arguments["domain_id"] != record["domain_id"]:
+            raise KernelFault("STALE_REFERENCE", "策略回执的精确实例不匹配")
+        decision = arguments["decision"]
+        if decision not in ("keep", "kill", "stale"):
+            raise KernelFault("INVALID_ARGUMENT", "未知策略回执")
+        if record["status"] == "acked":
+            if record["decision"] != decision:
+                raise KernelFault("REGISTRATION_CONFLICT", "同一策略事实的回执不同")
+            return record
+        result = {**record, "status": "acked", "decision": decision}
+        self.kernel.policy_requests.pop(reference)
+        self.kernel.policy_decisions.append(result)
+        return result
 
     def commit(self, invocation, request):
         if self.kernel.shutdown.active:

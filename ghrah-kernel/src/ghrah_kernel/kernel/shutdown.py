@@ -145,7 +145,7 @@ class Shutdown:
         )
         logical = all(stats[key] == 0 for key in resource_keys)
         self.report = {
-            "boot_id": kernel.boot_id,
+            "version": kernel.version,
             "mode": mode,
             "drain_timeout_ms": budget,
             "drained": drained,

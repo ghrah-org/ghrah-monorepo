@@ -410,7 +410,7 @@ def test_effect_before_provider_death_is_not_misreported_as_no_effect():
     asyncio.run(scenario())
 
 
-def test_exact_domain_revocation_does_not_target_new_generation():
+def test_domain_revocation_targets_only_the_selected_instance():
     async def scenario():
         async with open_service_chain() as host:
             old = host.services["tools"]
@@ -418,12 +418,11 @@ def test_exact_domain_revocation_does_not_target_new_generation():
             replacement = await host.start_service("tools", "ability")
             await host.mount("/scheme/ability/main", replacement, "ability")
             fresh = await host.observer.open("/scheme/ability/main")
-            selector = {
-                "type": "domain_generation",
-                "domain": old["domain_id"],
-                "generation": old["domain_generation"],
-            }
-            await denied(host.control.revoke({**selector, "generation": 99}), "STALE_REFERENCE")
+            selector = {"type": "domain", "domain_id": old["domain_id"]}
+            await denied(
+                host.control.revoke({"type": "domain", "domain_id": "domain:unknown"}),
+                "NOT_FOUND",
+            )
             await host.control.revoke(selector)
             await denied(host.observer.invoke(first, "echo", {}), "REVOKED")
             assert await host.observer.call(fresh, "add", {"a": 8, "b": 9}) == {"sum": 17}

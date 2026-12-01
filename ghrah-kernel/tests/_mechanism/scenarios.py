@@ -143,7 +143,7 @@ async def run_service_chain() -> dict:
             and probe["error_code"] == "ACCESS_DENIED"
             and ended["reaped"]
             and stale == "STALE_REFERENCE"
-            and replacement["domain_generation"] == previous["domain_generation"] + 1
+            and replacement["domain_id"] != previous["domain_id"]
             and fresh == {"sum": 7}
         )
     final = host.final_report
@@ -157,7 +157,7 @@ async def run_service_chain() -> dict:
         "ability_identity": identity,
         "guest_registration": probe,
         "old_handle_result": stale,
-        "generations": [previous["domain_generation"], replacement["domain_generation"]],
+        "instance_ids": [previous["domain_id"], replacement["domain_id"]],
         "fresh_result": fresh,
         "kernel_exit_code": host.process.returncode,
         "final": final,
@@ -384,7 +384,8 @@ async def run_supervision_chain() -> dict:
         first = supervisor.view("tools")["kernel"]
         await exit_provider(old)
         second = await supervisor.wait_for(
-            "tools", lambda x: x["phase"] == "Running" and x["kernel"]["domain_generation"] == 2
+            "tools",
+            lambda x: x["phase"] == "Running" and x["kernel"]["domain_id"] != first["domain_id"],
         )
         stale = None
         try:
@@ -396,7 +397,11 @@ async def run_supervision_chain() -> dict:
         invocation = await client.invoke(spin, "fault", {"mode": "spin"}, timeout_ms=50)
         timeout = await client.wait(invocation)
         third = await supervisor.wait_for(
-            "tools", lambda x: x["phase"] == "Running" and x["kernel"]["domain_generation"] == 3
+            "tools",
+            lambda x: (
+                x["phase"] == "Running"
+                and x["kernel"]["domain_id"] != second["kernel"]["domain_id"]
+            ),
         )
         forced = await host.control.status(second["kernel"]["domain_id"])
         await client.close(invocation)
@@ -409,15 +414,21 @@ async def run_supervision_chain() -> dict:
         worker = supervisor.view("worker")["kernel"]
         await host.control.kill(worker["domain_id"])
         await supervisor.wait_for(
-            "worker", lambda x: x["phase"] == "Running" and x["kernel"]["domain_generation"] == 2
+            "worker",
+            lambda x: x["phase"] == "Running" and x["kernel"]["domain_id"] != worker["domain_id"],
         )
         explicitly_stopped = await supervisor.stop_service("worker")
         await supervisor.reconcile()
+        instance_ids = [
+            first["domain_id"],
+            second["kernel"]["domain_id"],
+            third["kernel"]["domain_id"],
+        ]
         passed = (
             never["restart_count"] == 0
             and never["kernel"]["exit_code"] == 17
             and stale == "STALE_REFERENCE"
-            and first["domain_generation"] == 1
+            and len(set(instance_ids)) == 3
             and third["restart_count"] == 2
             and forced["reaped"]
             and forced["forced"]
@@ -462,7 +473,7 @@ async def run_supervision_chain() -> dict:
         "scope": "策略型 Supervisor 与唯一父进程 Kernel 的真实重启/回收链",
         "passed": passed,
         "never": never,
-        "generations": [1, 2, 3],
+        "instance_ids": instance_ids,
         "old_handle": stale,
         "timeout": asdict(timeout),
         "forced_instance": forced,

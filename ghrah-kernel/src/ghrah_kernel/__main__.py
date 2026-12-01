@@ -21,6 +21,7 @@ def main() -> int:
     for name in ("control-token", "observer-token", "peer-token", "report"):
         kernel.add_argument(f"--{name}", required=True)
     kernel.add_argument("--config", required=True, help="受信宿主配置文件")
+    kernel.add_argument("--distribution-version", help="当前发行版版本")
     args = parser.parse_args()
     if args.command == "_kernel":
         asyncio.run(
@@ -33,6 +34,7 @@ def main() -> int:
                 args.peer_fd,
                 args.peer_token,
                 json.loads(Path(args.config).read_text()),
+                version=args.distribution_version,
             )
         )
         return 0

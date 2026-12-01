@@ -40,7 +40,9 @@ ghrah-kernel/
 
 宿主在 `LaunchCatalog` 中预先声明模块、解释器、固定参数、环境和连接绑定。空清单拒绝所有服务启动；请求只能选择清单条目及启动实例键，不能提交模块路径或环境覆盖。`entry_key` 选择条目，省略时使用 `kind`；兼容字段 `fixture` 只选择清单中显式声明的 `variant`，Kernel 不再解释故障模式。
 
-`_kernel` 是供宿主注入连接 FD 的低层入口，必须显式传入 `--config <宿主配置文件>`。配置必须包含 `identities`、`launches` 和 `callers`；`identities` 是唯一静态身份来源，`callers` 分别声明 `control`、`observer`、`peer` 三个预建连接的主体、解析 Scope 与诊断许可。所有连接和启动条目的绑定均从该目录核定，服务身份快照由装配层派生。若条目保留了内嵌身份快照，则必须与宿主完全一致；未知主体、非法 Scope 或快照漂移在创建服务子进程前失败。普通客户端的 `hello` 或业务 payload 不能覆盖这些绑定。
+`_kernel` 是供宿主注入连接 FD 的低层入口，必须显式传入 `--config <宿主配置文件>`。宿主可以用 `--distribution-version` 提供发行版版本，`hello` 和系统回执用 `version` 返回该值。配置必须包含 `identities`、`launches` 和 `callers`；`identities` 是唯一静态身份来源，`callers` 分别声明 `control`、`observer`、`peer` 三个预建连接的主体、解析 Scope 与诊断许可。所有连接和启动条目的绑定均从该目录核定，服务身份快照由装配层派生。若条目保留了内嵌身份快照，则必须与宿主完全一致；未知主体、非法 Scope 或快照漂移在创建服务子进程前失败。普通客户端的 `hello` 或业务 payload 不能覆盖这些绑定。
+
+控制信封使用 `mechanism-e1`。命名挂载核对 `scheme_id` 与 `domain_id`，对整个实例撤权时使用 `{"type":"domain","domain_id":"…"}`。重新启动服务后，新实例取得新的标识。旧引用按原实例状态失效。
 
 用户态的 `StaticIdentityConfig` 记录稳定 Subject、直接 Group 成员、资源 Namespace、解析 Scope 和服务入口许可。配置在一次部署中冻结；组成员、资源 owner 或名字可见均不自动授予调用权。命名服务只改挂载，目标服务独立核验入口许可。Provider 的 handler 接收 `ProviderContext`，业务参数单独传入，并显式返回带效果证据的 `ProviderResult`；取消和异常缺少证据时保持 `UNKNOWN`。
 
@@ -53,11 +55,11 @@ ghrah-kernel/
 服务只提供以下消息端口，入口资源名为 `agent`，许可由静态服务规则核定：
 
 - `receive`：只接收 `{"type":"chat","text":"你好"}`，文本为 1–8192 UTF-8 字节。不接收 COMMAND、sender、recipient、metadata、run_id 或工具选择。发送者从可信调用上下文产生，接收者固定为此 Agent；回复含输入编号、回复编号、关联编号、双方主体及真实回复文本。
-- `status`：参数为 `{}`，通过 Actor 的公开接口读取会话目录，并返回进程、运行代次、忙闲与脚本模型调用次数。
+- `status`：参数为 `{}`，通过 Actor 的公开接口读取会话目录，并返回进程、运行实例标识、忙闲与脚本模型调用次数。
 - `history`：参数为 `{"limit":16}`，limit 范围 1–16；通过 Actor 的公开接口读取当前活动会话和分支的已提交节点。大结果仍受消息端点上限约束。
 - `close_resources`：只允许控制主体持管理根调用。普通打开的资源句柄不授予此动作。
 
-宿主显式构造 ActorAgent、ContextManager 和 SqliteBackend，只注册内置 ConversationAbility 及其正常结束 hook，不装入业务工具。ContextManager 是唯一写侧；每次真实回复返回前等待显式 `persist()`，落库失败不会返回成功。初始化时先恢复已有检查点，重启保留主体和历史，运行代次与旧句柄资格仍按 Kernel 规则变化。这里不暴露 reset/rebase，也没有第二份事件写库。
+宿主显式构造 ActorAgent、ContextManager 和 SqliteBackend，只注册内置 ConversationAbility 及其正常结束 hook，不装入业务工具。ContextManager 是唯一写侧；每次真实回复返回前等待显式 `persist()`，落库失败不会返回成功。初始化时先恢复已有检查点，重启保留主体和历史，运行实例标识与旧句柄资格仍按 Kernel 规则变化。这里不暴露 reset/rebase，也没有第二份事件写库。
 
 Supervisor 使用 `ServiceBinding(path, scheme, scope, namespace)` 完成真实命名挂载，使用显式 `entry_key` 选择启动记录。旧二元组绑定仅保留替身协议兼容。为 Agent 声明 `close_action=("agent", "close_resources")` 后，正常 stop/restart、aclose 和 drain shutdown 先请求应用关闭，再让 Kernel 回收进程。关闭会停止并等待 Runner、持久化检查点、关闭 SQLite；失败会保留错误并继续回收。`now` shutdown、崩溃和强杀不保证运行应用关闭逻辑。
 

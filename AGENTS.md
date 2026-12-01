@@ -6,12 +6,14 @@
 
 - 使用 uv 和 Python 3.15.x。依赖锁在仓库根维护。
 - 公开 Python 函数带类型标注与中文 docstring。测试使用 pytest，测试目录按被测模块组织。
+- 生产 Python 文件的设计预算为 400 行，CI 上限为 600 行。测试文件的设计预算为 600 行，CI 上限为 800 行。按文件全部物理行计数。
 - 领域数据、业务策略和 UI 归内核之外的组件。共享事实只有一个权威写者，其他副本由权威派生且可重建。
 - 设计、任务和诊断文档维护在工作区的 `dev-docs/`。产品代码、代码注释和提交信息不引用计划文档的节点或阶段。
 - 提交使用 Conventional Commits 和中文描述，例如 `fix(kernel): 修正服务收尾`。
 
 ```sh
 uv sync --locked
+uv run python ghrah-kernel/tools/check_file_lengths.py
 uv run ruff check ghrah-kernel
 uv run ruff format --check ghrah-kernel
 uv run pytest ghrah-kernel -q -W error -o faulthandler_timeout=30

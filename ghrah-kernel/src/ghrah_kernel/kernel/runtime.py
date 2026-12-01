@@ -7,10 +7,9 @@
 import asyncio
 import itertools
 import os
-import uuid
 from collections import deque
 
-from ..context import CallerBinding, ProviderContext
+from ..context import CallerBinding
 from ..endpoint import AsyncEndpoint
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
@@ -19,14 +18,15 @@ from .calls import Calls
 from .events import Events
 from .processes import Processes
 from .references import References
+from .schemes import ProviderSchemes
 from .shutdown import Shutdown
 from .streams import Streams
 from .tables import Invocation, KernelFault, ObjectRecord, Scheme, Session
 
 
 class Kernel:
-    def __init__(self, *, launch_catalog: LaunchCatalog | None = None):
-        self.boot_id = uuid.uuid4().hex
+    def __init__(self, *, launch_catalog: LaunchCatalog | None = None, version: str | None = None):
+        self.version = version
         self._ids = itertools.count(1)
         self.sessions: dict[str, Session] = {}
         self.schemes: dict[str, Scheme] = {}
@@ -48,7 +48,7 @@ class Kernel:
         self.stop = asyncio.Event()
         self._closing = False
         self._connections: list[tuple[AsyncEndpoint, asyncio.Task]] = []
-        self._register_lock = asyncio.Lock()
+        self.provider_schemes = ProviderSchemes(self)
         self.errors: list[str] = []
         self.fact_revision = 0
         self.policy_requests: dict[str, dict] = {}
@@ -62,13 +62,13 @@ class Kernel:
             self.proc_id,
             None,
             "kernel.proc",
-            "kernel.proc/e0",
+            "kernel.proc/e1",
             frozenset(
                 {"spawn", "kill", "status", "wait", "drain", "retire", "snapshot", "ack_policy"}
             ),
         )
         self.schemes[self.sys_id] = Scheme(
-            self.sys_id, None, "kernel.sys", "kernel.sys/e0", frozenset({"info", "stats"})
+            self.sys_id, None, "kernel.sys", "kernel.sys/e1", frozenset({"info", "stats"})
         )
         self.schemes[self.time_id] = Scheme(
             self.time_id,
@@ -79,7 +79,7 @@ class Kernel:
         )
 
     def new_id(self, kind: str) -> str:
-        return f"{self.boot_id}:{kind}:{next(self._ids)}"
+        return f"{kind}:{next(self._ids)}"
 
     def notify_supervision(self, event):
         self.fact_revision += 1
@@ -90,30 +90,6 @@ class Kernel:
                 else:
                     session.supervision.put_nowait({**event, "revision": self.fact_revision})
         self.changed.set()
-
-    def acknowledge_policy(self, arguments):
-        reference = arguments["invocation_id"]
-        record = self.policy_requests.get(reference) or next(
-            (x for x in self.policy_decisions if x["invocation_id"] == reference), None
-        )
-        if record is None or record["status"] == "reserved":
-            raise KernelFault("NOT_FOUND", "没有该待处理超时事实")
-        if (arguments["domain_id"], arguments["generation"]) != (
-            record["domain_id"],
-            record["generation"],
-        ):
-            raise KernelFault("STALE_REFERENCE", "策略回执的精确实例不匹配")
-        decision = arguments["decision"]
-        if decision not in ("keep", "kill", "stale"):
-            raise KernelFault("INVALID_ARGUMENT", "未知策略回执")
-        if record["status"] == "acked":
-            if record["decision"] != decision:
-                raise KernelFault("REGISTRATION_CONFLICT", "同一策略事实的回执不同")
-            return record
-        result = {**record, "status": "acked", "decision": decision}
-        self.policy_requests.pop(reference)
-        self.policy_decisions.append(result)
-        return result
 
     def maintain(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -278,7 +254,7 @@ class Kernel:
         try:
             session.hello = {
                 "session_id": session.session_id,
-                "boot_id": self.boot_id,
+                "version": self.version,
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
@@ -450,10 +426,10 @@ class Kernel:
         if op == "register":
             if session.role != "bootstrap":
                 raise KernelFault("ACCESS_DENIED", "会话无注册资格")
-            async with self._register_lock:
-                return await self._register(session, meta), None
+            async with self.provider_schemes.lock:
+                return await self.provider_schemes.register(session, meta), None
         if op == "open":
-            opening = asyncio.create_task(self._open(session, meta))
+            opening = asyncio.create_task(self.provider_schemes.open(session, meta))
             try:
                 return await asyncio.shield(opening), None
             except asyncio.CancelledError:
@@ -510,176 +486,6 @@ class Kernel:
             raise KernelFault(reply.error.code, reply.error.message)
         return reply.meta
 
-    async def _register(self, session, meta):
-        domain = self.processes.get(meta["domain"])
-        specs, key = meta["schemes"], meta["registration_key"]
-        if not isinstance(key, str) or not key or not isinstance(specs, list) or not specs:
-            raise KernelFault("INVALID_ARGUMENT", "必须提供方案包和注册键")
-        if domain.reaped or domain.state in ("failed", "stopped"):
-            raise KernelFault("DOMAIN_RETIRED", "域已终结")
-        if domain.registration is not None:
-            old_key, old_specs, result = domain.registration
-            if key == old_key and specs == old_specs:
-                return result
-            raise KernelFault("REGISTRATION_CONFLICT", "该代次已提交不可变方案包")
-        described = self._require_ok(
-            await self._rpc(
-                domain,
-                {
-                    "op": "describe",
-                    "enrollment": self.enrollments[domain.domain_id],
-                },
-            )
-        )
-        if self.shutdown.active or self._closing:
-            raise KernelFault("SHUTTING_DOWN", "方案包提交前已关闭接纳")
-        if len({spec["name"] for spec in specs}) != len(specs):
-            raise KernelFault("CONTRACT_MISMATCH", "同域方案名重复")
-        if sorted(specs, key=lambda x: x["name"]) != sorted(
-            described["schemes"], key=lambda x: x["name"]
-        ):
-            raise KernelFault("CONTRACT_MISMATCH", "方案包与提供者声明不一致")
-        records = [
-            Scheme(
-                self.new_id("scheme"),
-                domain.domain_id,
-                spec["name"],
-                spec["contract"],
-                frozenset(spec["actions"]),
-            )
-            for spec in specs
-        ]
-        if (
-            len(session.handles) + len(records) > self.references.max_handles
-            or len(self.references.nodes) + len(records) > self.references.max_nodes
-        ):
-            raise KernelFault("QUOTA_EXCEEDED", "整包发布缺少根引用额度")
-        if domain.domain_id in self.references.domains:
-            raise KernelFault("REVOKED", "实例已撤权，不能发布根引用")
-        mapping = {record.name: record.scheme_id for record in records}
-        self._require_ok(await self._rpc(domain, {"op": "bind_schemes", "schemes": mapping}))
-        if domain.reaped or domain.state != "starting":
-            raise KernelFault("DOMAIN_RETIRED", "核定期间域已终结")
-        for record in records:
-            self.schemes[record.scheme_id] = record
-        domain.schemes, domain.state = mapping, "ready"
-        roots = {
-            record.name: self._root_handle(session, record.scheme_id, record.actions)
-            for record in records
-        }
-        if domain.kind == "namespace":
-            self.root_ns = mapping["ns"]
-        result = {
-            **domain.snapshot(),
-            "scheme_handles": roots,
-            "scheme_refs": {
-                record.name: {
-                    "scheme_id": record.scheme_id,
-                    "domain_generation": domain.generation,
-                }
-                for record in records
-            },
-        }
-        domain.registration = (key, specs, result)
-        return result
-
-    async def _open(self, session, meta):
-        parent, base, scheme = self._target(session, meta["base"])
-        if not parent.can_open:
-            raise KernelFault("ACCESS_DENIED", "此引用没有打开子资源的权限")
-        path = meta["path"]
-        if not isinstance(path, str):
-            raise KernelFault("INVALID_ARGUMENT", "路径必须为字符串")
-        provider_object = base.provider_object_id
-        for _ in range(8):
-            if scheme.domain_id is None:
-                raise KernelFault("NOT_SUPPORTED", "内置根不支持子路径")
-            domain = self.processes.get(scheme.domain_id)
-            if domain.state != "ready" or domain.reaped:
-                raise KernelFault("STALE_REFERENCE", "解析目标实例已终结")
-
-            def prepare(request):
-                self.references.check(parent)
-                if not session.active or domain.state != "ready" or domain.reaped:
-                    raise KernelFault("STALE_REFERENCE", "打开提交前会话或目标失效")
-                if domain.domain_id in self.references.domains:
-                    raise KernelFault("REVOKED", "目标实例已撤权")
-                return request
-
-            reply = self._require_ok(
-                await self._rpc(
-                    domain,
-                    {
-                        "op": "open",
-                        "scheme_id": scheme.scheme_id,
-                        "provider_object_id": provider_object,
-                        "path": path,
-                        "principal": session.principal,
-                        "context": ProviderContext(
-                            session.principal,
-                            session.session_id,
-                            session.domain_id,
-                            session.resolution_scope,
-                            scheme.scheme_id,
-                            provider_object,
-                        ).to_dict(),
-                    },
-                    prepare=prepare,
-                )
-            )
-            if reply["result"] == "redirect":
-                target = self.schemes.get(reply["scheme_id"])
-                if target is None or target.domain_id is None:
-                    raise KernelFault("NOT_FOUND", "命名服务返回未注册方案")
-                target_domain = self.processes.get(target.domain_id)
-                if reply["domain_generation"] != target_domain.generation:
-                    raise KernelFault("STALE_REFERENCE", "绑定代次不匹配")
-                scheme, provider_object, path = target, "root", reply["path"]
-                continue
-            if reply["result"] != "opened":
-                raise KernelFault("PROTOCOL_ERROR", "无效打开答复")
-            try:
-                grant = self.references.grant(session, scheme, reply)
-                actions = (
-                    self.references.strings(reply["actions"]) & grant["actions"] & scheme.actions
-                )
-                requested = meta.get("actions")
-                if requested is not None:
-                    requested = self.references.strings(requested)
-                    if not requested <= actions:
-                        raise KernelFault("ACCESS_DENIED", "请求动作超出许可")
-                    actions = requested
-                if not session.active or domain.state != "ready" or domain.reaped:
-                    raise KernelFault("STALE_REFERENCE", "安装前目标或会话失效")
-                handle = self._install(
-                    session,
-                    scheme.scheme_id,
-                    reply["provider_object_id"],
-                    actions,
-                    parent=parent,
-                    grant=grant,
-                )
-            except KernelFault, KeyError, TypeError, ValueError:
-                if domain.state == "ready" and not domain.reaped:
-                    await self._rpc(
-                        domain,
-                        {
-                            "op": "close",
-                            "scheme_id": scheme.scheme_id,
-                            "provider_object_id": reply["provider_object_id"],
-                        },
-                    )
-                raise
-            return {
-                "handle_id": handle,
-                "scheme_id": scheme.scheme_id,
-                "domain_generation": domain.generation,
-                "contract": scheme.contract,
-                "basis": list(grant["basis"]),
-                "expiry": session.handles[handle].expiry,
-            }
-        raise KernelFault("PROTOCOL_ERROR", "命名转交次数超限")
-
     async def _release(self, obj):
         if obj.refs or obj.pins or self.objects.pop(obj.object_id, None) is None:
             return
@@ -722,7 +528,7 @@ class Kernel:
     def stats(self):
         return {
             "kernel_pid": os.getpid(),
-            "boot_id": self.boot_id,
+            "version": self.version,
             "domains_live": sum(not x.reaped for x in self.processes.domains.values()),
             "domains_reaped": sum(x.reaped for x in self.processes.domains.values()),
             "sessions_active": sum(x.active for x in self.sessions.values()),

@@ -91,8 +91,7 @@ def test_restart_policy_uses_kernel_exit_fact_and_explicit_binding(policy, code,
             state = await supervisor.wait_for(
                 "tools",
                 lambda x: (
-                    x["phase"] == "Running"
-                    and x["kernel"]["domain_generation"] == old["domain_generation"] + 1
+                    x["phase"] == "Running" and x["kernel"]["domain_id"] != old["domain_id"]
                     if restarts
                     else x["phase"] == "Exited"
                 ),
@@ -173,6 +172,39 @@ def test_stop_during_registration_fences_new_instance_and_does_not_publish_bindi
     asyncio.run(scenario())
 
 
+def test_repeated_start_waits_for_the_same_inflight_launch():
+    async def scenario():
+        async with open_supervised_chain(services(), monitor=False) as host:
+            supervisor = host.supervisor
+            stopped = await supervisor.stop_service("tools")
+            original = host.control.register
+            entered, released = asyncio.Event(), asyncio.Event()
+
+            async def gated(*args, **kwargs):
+                entered.set()
+                await released.wait()
+                return await original(*args, **kwargs)
+
+            host.control.register = gated
+            first = asyncio.create_task(supervisor.start_service("tools"))
+            async with asyncio.timeout(5):
+                await entered.wait()
+                repeated = asyncio.create_task(supervisor.start_service("tools"))
+                await asyncio.sleep(0)
+                released.set()
+                initial, repeated = await asyncio.gather(first, repeated)
+            assert initial == repeated
+            assert initial["phase"] == "Running"
+            domains = await host.control.process_snapshot()
+            instance_ids = {
+                x["domain_id"] for x in domains["domains"] if x["service_key"] == "tools"
+            }
+            assert instance_ids == {stopped["kernel"]["domain_id"], initial["kernel"]["domain_id"]}
+        assert_supervised_clean(host)
+
+    asyncio.run(scenario())
+
+
 def test_crash_loop_uses_100_200_400_backoff_then_enters_failed():
     async def scenario():
         async with open_supervised_chain(services(fixture="exit")) as host:
@@ -248,10 +280,7 @@ def test_spin_ignoring_term_is_killed_by_kernel_and_restarted_by_policy():
             assert result.policy_action_required and result.effect_evidence == "UNKNOWN"
             fresh = await supervisor.wait_for(
                 "tools",
-                lambda x: (
-                    x["phase"] == "Running"
-                    and x["kernel"]["domain_generation"] == old["domain_generation"] + 1
-                ),
+                lambda x: x["phase"] == "Running" and x["kernel"]["domain_id"] != old["domain_id"],
             )
             ended = await host.control.status(old["domain_id"])
             assert ended["reaped"] and ended["forced"] and ended["exit_code"] == -9
@@ -264,7 +293,7 @@ def test_spin_ignoring_term_is_killed_by_kernel_and_restarted_by_policy():
     asyncio.run(scenario())
 
 
-def test_pending_old_timeout_is_acknowledged_stale_without_killing_new_generation():
+def test_pending_old_timeout_is_acknowledged_stale_without_killing_replacement():
     async def scenario():
         async with open_supervised_chain(services(timeout_action="kill"), monitor=False) as host:
             supervisor, client = host.supervisor, host.observer
@@ -276,7 +305,14 @@ def test_pending_old_timeout_is_acknowledged_stale_without_killing_new_generatio
             assert (await client.wait(invocation)).policy_action_required
             await client.close(invocation)
             replacement = await supervisor.restart_service("tools")
-            assert replacement["kernel"]["domain_generation"] == old["domain_generation"] + 1
+            assert replacement["kernel"]["domain_id"] != old["domain_id"]
+            await denied(
+                host.control.ack_policy(
+                    {"invocation_id": invocation, "domain_id": replacement["kernel"]["domain_id"]},
+                    "kill",
+                ),
+                "STALE_REFERENCE",
+            )
             await supervisor.reconcile()
             assert not (await host.control.status(replacement["kernel"]["domain_id"]))["reaped"]
             fresh = await client.open("/scheme/ability/main")
@@ -383,17 +419,16 @@ def test_restart_budget_window_expires_and_backoff_returns_to_first_step():
     async def scenario():
         async with open_supervised_chain(services(window_seconds=1)) as host:
             client, supervisor = host.observer, host.supervisor
-            for generation in (2, 3):
+            for restart in (1, 2):
+                previous = supervisor.view("tools")["kernel"]["domain_id"]
                 handle = await client.open("/scheme/ability/main")
                 await crash(client, handle)
                 await supervisor.wait_for(
                     "tools",
-                    lambda x: (
-                        x["phase"] == "Running" and x["kernel"]["domain_generation"] == generation
-                    ),
+                    lambda x: x["phase"] == "Running" and x["kernel"]["domain_id"] != previous,
                 )
                 await client.close(handle)
-                if generation == 2:
+                if restart == 1:
                     last = supervisor.states["tools"].attempts[-1]
                     await asyncio.sleep(max(0, last + 1.03 - asyncio.get_running_loop().time()))
             delays = [
