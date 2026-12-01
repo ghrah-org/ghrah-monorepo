@@ -8,17 +8,6 @@ importers:
 
   .: {}
 
-  ghrah-counter-node:
-    dependencies:
-      '@ghrah/counter-web':
-        specifier: workspace:*
-        version: link:../ghrah-counter/web
-      '@ghrah/kernel-node':
-        specifier: workspace:*
-        version: link:../ghrah-kernel-node
-
-  ghrah-counter/web: {}
-
   ghrah-kernel-node:
     dependencies:
       cborg:

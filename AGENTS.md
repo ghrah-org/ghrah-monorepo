@@ -3,8 +3,7 @@
 - [ghrah-kernel](ghrah-kernel/README.md) 提供微内核、服务监督者和结构化消息 SDK。
 - [ghrah-init](ghrah-init/README.md) 提供系统启动和关闭入口。
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
-- `ghrah-counter/` 提供独立的计数 Provider 和前端构件。
-- `ghrah-kernel-node/` 与 `ghrah-counter-node/` 提供 Node.js 接入层与计数后端。
+- `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
 
 ## 开发与验收
 
@@ -17,13 +16,13 @@
 
 ```sh
 uv sync --locked
-uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
-uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
-uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
-uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter -q -W error -o faulthandler_timeout=30
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend
+uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend
+uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend
+uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend -q -W error -o faulthandler_timeout=30
 uv build --all-packages
 pnpm install --frozen-lockfile
 pnpm -r build
-pnpm --filter @ghrah/kernel-node --filter @ghrah/counter-node test
-pnpm --filter @ghrah/observer-web exec playwright test e2e/counter.spec.ts
+pnpm --filter @ghrah/kernel-node test
+pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
 ```

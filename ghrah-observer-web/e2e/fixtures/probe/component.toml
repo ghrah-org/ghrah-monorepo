@@ -1,0 +1,25 @@
+schema = 1
+id = "test-probe"
+version = "1"
+
+[build]
+
+[providers.probe]
+exec = { program = "node", entry = "main.mjs" }
+provider = "probe"
+kind = "probe"
+requires_ready = ["names", "observer"]
+
+[providers.probe.schemes.probe]
+contract = "test.probe/v1"
+actions = ["read"]
+
+[providers.probe.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready", "publish"]
+
+[providers.probe.bindings.probe]
+path = "/probe"
+scheme = "probe"
+scope = "system"
+namespace = "system"

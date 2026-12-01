@@ -18,12 +18,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
-      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
-      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter
+      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend
+      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend
+      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend
       - name: 内核、启动与组件测试
         timeout-minutes: 10
-        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-counter -q -W error -o faulthandler_timeout=30
+        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend -q -W error -o faulthandler_timeout=30
       - name: 隔离安装与命名服务启动
         run: |
           uv build --package ghrah-kernel --out-dir dist/kernel-check
@@ -43,6 +43,6 @@ jobs:
       - run: uv sync --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
-      - run: pnpm --filter @ghrah/kernel-node --filter @ghrah/counter-node test
+      - run: pnpm --filter @ghrah/kernel-node test
       - run: pnpm --filter @ghrah/observer-web exec playwright install --with-deps chromium
-      - run: pnpm --filter @ghrah/observer-web exec playwright test e2e/counter.spec.ts
+      - run: pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
