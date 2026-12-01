@@ -11,6 +11,7 @@ import os
 from typing import Any
 
 from ghrah.subject.config import SubjectConfig
+from ghrah.subject.project.models import ProjectRecord
 from ghrah.subject.runtime.service_keys import (
     SANDBOX_EXECUTOR,
     WORKSPACE_MANAGER,
@@ -83,6 +84,10 @@ class _WorkspaceServiceAdapter:
     def agent_working_directory(self, project: Any, agent_id: str, protected_roots: Any) -> Any:
         """提供 Workspace 解析出的受信运行目录。"""
         return self._manager.agent_working_directory(project, agent_id, protected_roots)
+
+    def project_workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
+        """提供项目当前登记的工作区根。"""
+        return self._manager.project_workspace_roots(project)
 
     def get_workspace_record(self, workspace_id: str) -> Any | None:
         return self._manager.get_record(workspace_id)

@@ -892,6 +892,67 @@ async def test_project_shell_cwd_is_checked_against_the_tool_grant(store, tmp_pa
     assert allowed.data["working_dir"] == str(workspace)
 
 
+async def test_confined_shell_denies_stale_read_roots_after_rebinding(store, tmp_path):
+    from ghrah.ability.execution.shell import ConfinedShellRunner, ShellExecution
+
+    agent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    seen = []
+
+    async def cwd() -> str:
+        return str(nested)
+
+    async def shell(command, directory, roots, excluded):
+        seen.append(roots)
+        return ShellExecution(0, "ok", "")
+
+    assembly, resolved = _resolved(
+        AGENT_YAML[: AGENT_YAML.index("abilities:")]
+        + "abilities:\n  - type: conversation\n  - ref: ghrah.shell.execute_command\n"
+    )
+    materializer = _materializer(
+        store,
+        assembly,
+        tmp_path,
+        shell_cwd_provider=cwd,
+        command_runner=ConfinedShellRunner(shell),
+    )
+    table = await materializer.materialize(agent=agent, resolved=resolved)
+    tool = next(item for item in table.abilities if item.name == "execute_command")
+    binding = next(item for item in table.tools if item.member == "execute_command")
+    call = make_call(member="execute_command", arguments={"command": "pwd"})
+    services = make_services()
+    assert (await tool.execute(call, services)).outcome.value == "success"
+
+    grant = next(item for item in await store.grants(DEPLOY, agent) if item.alias == binding.alias)
+    revision = await store.write_grant(
+        DEPLOY,
+        agent,
+        GrantAbilityRequest(
+            alias=grant.alias,
+            instance_id=grant.instance_id,
+            members=list(grant.members),
+            allowed_roots=[str(nested)],
+            expected_revision=await store.agent_revision(DEPLOY, agent),
+        ),
+    )
+    await store.write_bind_tool(
+        DEPLOY,
+        agent,
+        BindToolRequest(
+            alias=binding.alias,
+            member=binding.member,
+            tool_name=binding.tool_name,
+            expected_revision=revision,
+        ),
+    )
+    denied = await tool.execute(call, services)
+    assert denied.outcome.value == "failure"
+    assert "Shell grant changed" in denied.data["error"]
+    assert seen == [(str(tmp_path),)]
+
+
 async def test_project_shell_cwd_inside_filesystem_roots_is_admitted(store, tmp_path):
     """项目 shell 目录落在部署文件根内时，shell 授予根必须覆盖它（事故回归）。
 

@@ -42,6 +42,7 @@ from ghrah.subject.runtime.ouroboros_bridge import mount_unit, wait_active
 from ghrah.subject.unit.base import CommandContext
 
 if TYPE_CHECKING:
+    from ghrah.ability.execution.shell import ConfinedShellRunner
     from ouroboros import Context, Fiber  # type: ignore[import-untyped]
 
     from ghrah.subject.config import SubjectConfig
@@ -511,6 +512,7 @@ def default_core_unit_factory(
     shell_allow_lookup: Callable[[str], Awaitable[list[dict[str, str]]]] | None = None,
     *,
     workspace_root: str | None = None,
+    shell_runner_for: Callable[[str], ConfinedShellRunner] | None = None,
     working_directory_lookup: Callable[[str, str], Awaitable[Any]] | None = None,
 ) -> Callable[[str, str, str], Any]:
     """生产工厂：(cluster_id, project_id, root_locator) → CoreUnit。
@@ -647,6 +649,7 @@ def default_core_unit_factory(
             hitl_consecutive_timeout_limit=config.hitl_policy.hitl_consecutive_timeout_limit,
             hitl_degraded_timeout=config.hitl_policy.hitl_degraded_timeout,
             environment_injection=config.hitl_policy.environment_injection,
+            **({"command_runner": shell_runner_for(project_id)} if shell_runner_for else {}),
             # 实例配置快照：运行期配置权威落在项目 Root 内，与链库同目录。
             agent_instances_path=str(
                 ProjectPaths.from_locator(project_root_locator).db_dir / "agents.sqlite3"

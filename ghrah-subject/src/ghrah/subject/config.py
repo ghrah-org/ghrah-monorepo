@@ -144,15 +144,30 @@ class SandboxUnitConfig:
     """sandbox Unit 配置切片。
 
     注意：区别于 ``SandboxExecutorConfig``（executor 内部：max_output_bytes/blocked_commands
-    /env_overrides）。本切片是 sandbox Unit 的装配层配置（workspace_root + default_timeout）。
+    /env_overrides）。本切片用于 Subject 的执行服务装配。
 
     Attributes:
         workspace_root: 工作区根路径（Subject 持有的文件系统根目录）
         default_timeout: 默认命令超时（秒），现从 core.command_timeout 拆出独立字段
+        shell_backend: 完整 Subject 的 Shell 执行后端
+        shell_runtime_roots: 部署方显式配置的只读 Linux 工具链目录
     """
 
     workspace_root: str = os.path.expanduser("~/ghrah-workspace")
     default_timeout: float = 300.0
+
+    shell_backend: Literal["native", "bubblewrap"] = "native"
+    shell_runtime_roots: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.shell_backend not in ("native", "bubblewrap"):
+            raise ValueError("sandbox.shell_backend 必须为 native 或 bubblewrap")
+        if not isinstance(self.shell_runtime_roots, (tuple, list)) or any(
+            not isinstance(root, str) or not Path(root).is_absolute()
+            for root in self.shell_runtime_roots
+        ):
+            raise ValueError("sandbox.shell_runtime_roots 必须是绝对路径列表")
+        self.shell_runtime_roots = tuple(self.shell_runtime_roots)
 
 
 @dataclass
@@ -818,6 +833,13 @@ class SubjectConfig:
             sandbox_slice=SandboxUnitConfig(
                 workspace_root=workspace_root,
                 default_timeout=sandbox_default_timeout,
+                shell_backend=cast(
+                    Literal["native", "bubblewrap"],
+                    os.environ.get("GHRAH_SUBJECT_SHELL_BACKEND", "native"),
+                ),
+                shell_runtime_roots=json.loads(
+                    os.environ.get("GHRAH_SUBJECT_SHELL_RUNTIME_ROOTS", "[]")
+                ),
             ),
             transport=transport,
             enabled_third_party_units=enabled_third_party_units,

@@ -41,6 +41,7 @@ class SandboxUnit(SubjectUnit):
     async def init(self, ctx: Any) -> None:
         sandbox_config = SandboxExecutorConfig(
             default_timeout=self._config.sandbox.default_timeout,
+            shell_runtime_roots=self._config.sandbox.shell_runtime_roots,
         )
         self._service = SandboxExecutor(
             workspace_root=self._config.sandbox.workspace_root,

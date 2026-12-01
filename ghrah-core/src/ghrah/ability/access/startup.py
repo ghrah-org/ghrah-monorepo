@@ -56,6 +56,7 @@ from ghrah.ability.execution.invocation import (
     MemberReference,
     OperationCall,
 )
+from ghrah.ability.execution.shell import ConfinedShellRunner
 from ghrah.ability.loading.ability_roots import builtin_root
 from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
 from ghrah.ability.permissions.authority.model import (
@@ -1192,11 +1193,15 @@ class StartupGrantMaterializer:
                 workspace_root=self._workspace_root,
             )
             fields = file_member_paths(instance.definition, binding.member)
-            if fields:
-                if directory is not None:
-                    scope = with_working_roots(scope, instance.allowed_roots, ceiling)
-                else:
-                    scope = replace(scope, sandbox_roots=instance.allowed_roots)
+            confined_shell = (
+                binding.member == "execute_command"
+                and resolved.implementation.type == "builtin"
+                and isinstance(self._command_runner, ConfinedShellRunner)
+            )
+            if confined_shell or (fields and directory is not None):
+                scope = with_working_roots(scope, instance.allowed_roots, ceiling)
+            elif fields:
+                scope = replace(scope, sandbox_roots=instance.allowed_roots)
             preparer = None
             if fields and directory is not None:
                 preparer = partial(
@@ -1295,7 +1300,14 @@ class StartupGrantMaterializer:
                             "parameters": operation["input_schema"],
                         },
                     },
-                    admission=self._admission(agent, binding, instance.version_digest),
+                    admission=self._admission(
+                        agent,
+                        binding,
+                        instance.version_digest,
+                        expected_shell_grant=(instance.instance_id, instance.allowed_roots)
+                        if confined_shell
+                        else None,
+                    ),
                     current_run=lambda agent=agent: self._store.current_run(agent),
                     input_model=(
                         getattr(
@@ -1340,7 +1352,14 @@ class StartupGrantMaterializer:
             safe_extra_sub_commands=self._safe_extra_sub_commands,
         )
 
-    def _admission(self, agent: str, binding: StartupToolBinding, version_digest: str) -> Any:
+    def _admission(
+        self,
+        agent: str,
+        binding: StartupToolBinding,
+        version_digest: str,
+        *,
+        expected_shell_grant: tuple[str, tuple[str, ...]] | None = None,
+    ) -> Any:
         """按启动时固定的成员、版本与受信 run 在当前关系中复核。
 
         执行实现绑定在启动时的 ``_inner``，因此接纳不能只看同名工具当前指向
@@ -1374,6 +1393,7 @@ class StartupGrantMaterializer:
                     dict(call.arguments),
                     expected_alias=binding.alias,
                     expected_member=binding.member,
+                    expected_shell_grant=expected_shell_grant,
                 )
             except AccessError as error:
                 return _denial(binding, error.code, getattr(error, "reason", None))
@@ -1418,6 +1438,8 @@ def _denial(binding: StartupToolBinding, code: str, reason: str | None = None) -
             + "it belongs to an earlier version of its ability package; restart this Agent so "
             "its tools are rebuilt from the current version"
         )
+    if reason == "shell_grant_changed":
+        return prefix + "the Shell grant changed; restart this Agent to apply the current roots"
     if reason in {"tool_revoked", "grant_revoked"}:
         return (
             prefix

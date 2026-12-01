@@ -7,11 +7,12 @@
 功能：
 - 执行 shell 命令并返回输出
 - 支持 SAFE/DANGEROUS/REQUIRE_HITL 三级命令安全分类
-- 双模式执行：单体模式（subprocess）和 Subject 模式（SandboxExecutor）
+- 支持本地 Shell、旧 argv 执行器及宿主隔离 Shell
 
 执行模式：
 1. 单体模式（command_runner=None）：asyncio.create_subprocess_shell
-2. Subject 模式（command_runner=SandboxExecutor）：委托给 command_runner
+2. argv 执行器：将命令拆分后委托给 command_runner
+3. 隔离 Shell：将完整脚本文本及文件边界委托给 ConfinedShellRunner
 
 安全检查：
 - inline 硬拒绝：CommandSafetyChecker.category == DANGEROUS → FAILURE
@@ -31,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghrah.ability.execution.base import Ability
+from ghrah.ability.execution.shell import ConfinedShellRunner
 from ghrah.ability.permissions.command_safety import (
     CommandSafetyCategory,
     CommandSafetyChecker,
@@ -162,11 +164,13 @@ class ExecuteCommandAbility(Ability):
         self,
         hooks: list[Hook] | None = None,
         command_checker: CommandSafetyChecker | None = None,
-        command_runner: CommandRunner | None = None,
+        command_runner: CommandRunner | ConfinedShellRunner | None = None,
         timeout: float = 300.0,
         fold_stdout_lines: int = 100,
         shell_cwd_provider: Callable[[], Awaitable[str | None]] | None = None,
         shell_allow_lookup: ShellAllowLookup | None = None,
+        shell_read_roots: tuple[str, ...] = (),
+        shell_denied_paths: tuple[str, ...] = (),
     ) -> None:
         self._hooks = hooks or []
         self._checker = command_checker or CommandSafetyChecker()
@@ -174,6 +178,8 @@ class ExecuteCommandAbility(Ability):
         self._timeout = timeout
         self._shell_cwd_provider = shell_cwd_provider
         self._shell_allow_lookup = shell_allow_lookup
+        self._shell_read_roots = shell_read_roots
+        self._shell_denied_paths = shell_denied_paths
         # 0 = 关闭折叠（保留旧行为：仅字节截断）；stderr 永不折叠
         self._fold_stdout_lines = fold_stdout_lines
 
@@ -242,21 +248,27 @@ class ExecuteCommandAbility(Ability):
 
     async def _execute_via_runner(self, command: str, working_dir: str | None) -> ActionResult:
         try:
-            args = shlex.split(command)
-        except ValueError as e:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": f"Failed to parse command: {e}", "command": command},
-            )
-
-        try:
             runner = self._command_runner
             assert runner is not None
-            result = await runner.execute_command(
-                command=args,
-                cwd=working_dir,
-                timeout=self._timeout,
-            )
+            if isinstance(runner, ConfinedShellRunner):
+                if working_dir is None:
+                    raise ValueError("Confined Shell requires an authorized working directory")
+                result = await runner.execute(
+                    command,
+                    working_dir,
+                    self._shell_read_roots,
+                    self._shell_denied_paths,
+                )
+            else:
+                try:
+                    args = shlex.split(command)
+                except ValueError as e:
+                    raise ValueError(f"Failed to parse command: {e}") from e
+                result = await runner.execute_command(
+                    command=args,
+                    cwd=working_dir,
+                    timeout=self._timeout,
+                )
         except Exception as e:
             return ActionResult(
                 outcome=ActionOutcome.FAILURE,

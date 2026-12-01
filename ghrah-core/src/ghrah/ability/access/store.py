@@ -1946,6 +1946,7 @@ class AbilityAccessStore:
         *,
         expected_alias: str | None = None,
         expected_member: str | None = None,
+        expected_shell_grant: tuple[str, tuple[str, ...]] | None = None,
     ) -> str:
         """按 Agent 当前工具选择解析成员并在同一事务内完成接纳。
 
@@ -1960,6 +1961,7 @@ class AbilityAccessStore:
             arguments: 本次调用的参数。
             expected_alias: 启动时固定的能力别名；给出时当前选择必须一致。
             expected_member: 启动时固定的成员键；给出时当前选择必须一致。
+            expected_shell_grant: 隔离 Shell 固定的实例 ID 和文件根；变更后须重新物化。
 
         Returns:
             接纳依据（版本摘要 + 关系修订 + 工具修订）。
@@ -1976,6 +1978,14 @@ class AbilityAccessStore:
             if expected_member is not None and tool["member"] != expected_member:
                 raise AccessError("access_denied")
             fence = await self._resolve(actor, tool["alias"], tool["member"], tool=tool_name)
+            if expected_shell_grant is not None:
+                grant = await self._row("ability_grants", "agent=? AND alias=?", agent, fence.alias)
+                if (
+                    grant is None
+                    or (fence.instance_id, tuple(json.loads(grant["roots"])))
+                    != expected_shell_grant
+                ):
+                    raise AccessError("access_denied", "shell_grant_changed")
             return await self._admit(actor, fence, arguments)
 
     async def _admit(

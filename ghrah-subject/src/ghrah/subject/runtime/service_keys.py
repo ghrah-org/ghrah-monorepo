@@ -108,6 +108,9 @@ class WorkspaceService(Protocol):
     def resolve_agent_default_path(self, agent_name: str) -> str | None:
         """Resolve an agent name to its default workspace path."""
 
+    def project_workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
+        """提供项目当前登记的工作区根。"""
+
     def get_workspace_record(self, workspace_id: str) -> WorkspaceRecord | None:
         """Return the WorkspaceRecord for a workspace_id, if registered."""
 

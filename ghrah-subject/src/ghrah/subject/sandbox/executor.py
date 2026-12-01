@@ -8,7 +8,10 @@ import asyncio
 import os
 from dataclasses import dataclass, field
 
+from ghrah.ability.execution.shell import ShellExecution
 from ghrah.ability.paths import is_subpath
+
+from ghrah.subject.sandbox.linux import execute_linux_shell
 
 __all__ = ["SandboxExecutor", "SandboxExecutorConfig", "CommandResult"]
 
@@ -49,7 +52,8 @@ class SandboxExecutorConfig:
         default_timeout: 默认命令超时（秒）
         max_output_bytes: 单个输出流最大字节数
         blocked_commands: 被阻止的基础命令名集合
-        env_overrides: 额外环境变量覆盖
+        env_overrides: 旧 argv 执行器的额外环境变量覆盖
+        shell_runtime_roots: Linux Shell 的部署只读工具链根
     """
 
     default_timeout: float = 300.0
@@ -74,6 +78,7 @@ class SandboxExecutorConfig:
         }
     )
     env_overrides: dict[str, str] = field(default_factory=dict)
+    shell_runtime_roots: tuple[str, ...] = ()
 
 
 class SandboxExecutor:
@@ -218,6 +223,26 @@ class SandboxExecutor:
                 command=command,
                 cwd=cwd or "",
             )
+
+    async def execute_shell(
+        self,
+        command: str,
+        cwd: str,
+        read_roots: tuple[str, ...],
+        excluded: tuple[str, ...],
+    ) -> ShellExecution:
+        """使用 Linux 强制隔离执行 Shell，采用本服务的命令超时。"""
+        if not self._started:
+            raise RuntimeError("SandboxExecutor not started")
+        return await execute_linux_shell(
+            command,
+            cwd,
+            read_roots,
+            excluded,
+            runtime_roots=self._config.shell_runtime_roots,
+            timeout=self._config.default_timeout,
+            max_output_bytes=self._config.max_output_bytes,
+        )
 
     def check_command(self, command: list[str]) -> tuple[bool, str]:
         """检查命令是否允许执行。

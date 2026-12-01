@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shlex
 from itertools import count
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,13 @@ import httpx2
 import pytest
 from ouroboros import Context  # type: ignore[import-untyped]
 
-from ghrah.subject.config import AbilityConfig, ProjectConfig, SubjectConfig, TaskStoreConfig
+from ghrah.subject.config import (
+    AbilityConfig,
+    ProjectConfig,
+    SandboxUnitConfig,
+    SubjectConfig,
+    TaskStoreConfig,
+)
 from ghrah.subject.project.models import ProjectRecord, WorkspaceMount, make_project_record
 from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command
@@ -25,11 +32,12 @@ from ghrah.subject.units import mount_builtin_units
 from ghrah.subject.workspace.locator import path_to_locator
 
 
-def _config(tmp_path: Path) -> SubjectConfig:
+def _config(tmp_path: Path, *, sandbox: SandboxUnitConfig | None = None) -> SubjectConfig:
     return SubjectConfig(
         workspace_root=str(tmp_path / "workspace"),
         db_path=str(tmp_path / "subject.db"),
         manifest_root=str(tmp_path / "manifests"),
+        sandbox_slice=sandbox,
         taskstore_slice=TaskStoreConfig(db_path=str(tmp_path / "taskstore.sqlite3")),
         project_slice=ProjectConfig(
             default_root_locator_template=str(tmp_path / "projects/{project_id}")
@@ -48,6 +56,129 @@ def test_permission_authority_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GHRAH_SUBJECT_PERMISSION_AUTHORITY", "invalid")
     with pytest.raises(ValueError, match="ability.permission_authority"):
         SubjectConfig.from_env()
+
+
+def test_shell_backend_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GHRAH_SUBJECT_SHELL_BACKEND", raising=False)
+    assert SubjectConfig.from_env().sandbox.shell_backend == "native"
+    monkeypatch.setenv("GHRAH_SUBJECT_SHELL_BACKEND", "bubblewrap")
+    assert SubjectConfig.from_env().sandbox.shell_backend == "bubblewrap"
+    monkeypatch.setenv("GHRAH_SUBJECT_SHELL_RUNTIME_ROOTS", '["/opt/toolchain"]')
+    assert SubjectConfig.from_env().sandbox.shell_runtime_roots == ("/opt/toolchain",)
+    monkeypatch.setenv("GHRAH_SUBJECT_SHELL_BACKEND", "invalid")
+    with pytest.raises(ValueError, match="sandbox.shell_backend"):
+        SubjectConfig.from_env()
+
+
+async def test_linux_shell_uses_project_mounts_and_never_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ghrah.ability.access import GrantPolicy
+    from ghrah.protocol.views.core import AgentAssemblySpec
+
+    from ghrah.subject.sandbox import linux
+    from ghrah.subject.sandbox.executor import SandboxExecutor
+
+    workspace = tmp_path / "workspace"
+    work = workspace / "checkout"
+    other = workspace / "other"
+    for directory in (work, other):
+        directory.mkdir(parents=True)
+        (directory / "marker").write_text(directory.name)
+    config = _config(
+        tmp_path,
+        sandbox=SandboxUnitConfig(workspace_root=str(workspace), shell_backend="bubblewrap"),
+    )
+    config.ability = AbilityConfig(
+        install_root=str(tmp_path / "abilities"),
+        filesystem_roots=(str(workspace),),
+    )
+    config.ability_grant_policy = GrantPolicy()
+
+    async with Context() as ctx:
+        await mount_builtin_units(ctx, config, profile="full")
+        project = _data(
+            await bridge_command(
+                ctx,
+                "project_create",
+                {"name": "pilot", "writable_workspaces": [{"locator": str(work)}]},
+            )
+        )["project"]
+        registry = ctx.get("core_cluster_registry")
+        handle = registry.get_handle(project["project_id"])
+        await handle.create_assembly(
+            AgentAssemblySpec.model_validate(
+                {
+                    "name": "pilot",
+                    "config": {
+                        "model": {"endpoint_name": "test"},
+                        "prompt": {"system_prompt": "Shell pilot"},
+                        "limits": {"max_iterations": 1, "communication_timeout": 10},
+                    },
+                    "members": [{"member": "ghrah.shell.execute_command"}],
+                }
+            )
+        )
+        port = registry.port_for(project["project_id"])
+        calls = count()
+
+        async def invoke(command: str, **args: str) -> dict[str, Any]:
+            async with asyncio.timeout(5):
+                result = await port.dispatch_command(
+                    "execute_ability",
+                    {
+                        "agent_name": "pilot",
+                        "ability_name": "execute_command",
+                        "request_id": f"linux-shell-{next(calls)}",
+                        "tool_args": {"command": command, **args},
+                    },
+                )
+            assert result is not None
+            return _data(result)
+
+        execute_shell = SandboxExecutor.execute_shell
+        received = []
+
+        async def capture(self, command, cwd, read_roots, excluded):
+            received.append((command, cwd, read_roots))
+            return await execute_shell(self, command, cwd, read_roots, excluded)
+
+        monkeypatch.setattr(SandboxExecutor, "execute_shell", capture)
+        result = await invoke("cat marker | cat")
+        assert received == [("cat marker | cat", str(work), (str(work),))], json.dumps(result)
+        if result["success"]:
+            assert result["result"]["stdout"] == "checkout"
+            other_result = await invoke(f"cat {shlex.quote(str(other / 'marker'))}")
+            assert not other_result["success"]
+            assert "No such file" in other_result["result"]["stderr"]
+        else:
+            assert any(
+                reason in result["result"]["error"]
+                for reason in (
+                    "requires Bubblewrap",
+                    "requires libseccomp",
+                    "loopback: Failed to create NETLINK_ROUTE socket",
+                    "No permissions to create a new namespace",
+                    "Creating new namespace failed: Operation not permitted",
+                )
+            ), result
+
+        outside = await invoke("pwd", working_dir=str(other))
+        assert not outside["success"]
+        if linux.sys.platform == "linux" and linux.shutil.which("bwrap", path=linux.os.defpath):
+            assert "outside its read roots" in outside["result"]["error"]
+
+        real_which = linux.shutil.which
+        monkeypatch.setattr(
+            linux.shutil,
+            "which",
+            lambda name, *args, **kwargs: (
+                None if name == "bwrap" else real_which(name, *args, **kwargs)
+            ),
+        )
+        result = await invoke("pwd")
+        assert not result["success"]
+        assert "requires Bubblewrap" in result["result"]["error"]
 
 
 async def test_permission_authority_cutover_and_rollback(

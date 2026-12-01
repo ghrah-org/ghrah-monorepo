@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
+from ghrah.ability.execution.shell import ConfinedShellRunner, ShellExecution
+from ghrah.ability.permissions.authority.model import intersect_roots
 from ghrah.protocol.types import CommandType, ProjectStatus
 
 from ghrah.subject.config import SubjectConfig
@@ -38,8 +40,10 @@ from ghrah.subject.runtime.service_keys import (
     CORE_CLUSTER_REGISTRY,
     CORE_PORT_SERVICE,
     PROJECT_STORE,
+    SANDBOX_EXECUTOR,
     WORKSPACE_SERVICE,
 )
+from ghrah.subject.sandbox.executor import SandboxExecutor
 from ghrah.subject.unit.base import CommandContext, RouteSpec, SubjectUnit, UnitMeta
 
 __all__ = ["CoreClusterRegistryUnit"]
@@ -176,9 +180,12 @@ class CoreClusterRegistryUnit(SubjectUnit):
         self._ports: Any | None = None
         self._catalog: Any | None = None
         self._ctx: Any | None = None
+        requires = {WORKSPACE_SERVICE}
+        if unit_factory is None and config.sandbox.shell_backend == "bubblewrap":
+            requires.add(SANDBOX_EXECUTOR)
         self._meta = UnitMeta(
             name="core_cluster_registry",
-            requires=frozenset({WORKSPACE_SERVICE}),
+            requires=frozenset(requires),
             provides=frozenset({CORE_CATALOG_SERVICE, CORE_CLUSTER_REGISTRY, CORE_PORT_SERVICE}),
             routes=RouteSpec(commands=_PROJECT_AGENT_COMMANDS | {_HITL_RESPONSE_COMMAND}),
         )
@@ -234,20 +241,56 @@ class CoreClusterRegistryUnit(SubjectUnit):
 
             workspace = ctx.get(WORKSPACE_SERVICE.name)
 
+            async def protected_project_roots() -> tuple[Path, ...]:
+                store = ctx.get(PROJECT_STORE.name)
+                return tuple(
+                    ProjectPaths.from_locator(entry.project_root_locator).root
+                    for entry in await store.list(archived=None)
+                    if entry.project_root_locator
+                )
+
             async def working_directory_lookup(project_id: str, agent_id: str) -> WorkingDirectory:
                 store = ctx.get(PROJECT_STORE.name)
                 project = await store.get(project_id)
                 if project is None:
                     raise WorkingDirectoryError("Agent working directory is unavailable")
+                return workspace.agent_working_directory(project, agent_id, protected_project_roots)
 
-                async def protected_roots() -> tuple[Path, ...]:
-                    return tuple(
-                        ProjectPaths.from_locator(entry.project_root_locator).root
-                        for entry in await store.list(archived=None)
-                        if entry.project_root_locator
-                    )
+            shell_runner_for = None
+            if self._config.sandbox.shell_backend == "bubblewrap":
+                sandbox = ctx.get(SANDBOX_EXECUTOR.name)
+                if not isinstance(sandbox, SandboxExecutor):
+                    raise TypeError("SANDBOX_EXECUTOR service must be SandboxExecutor")
+                static_protected = (
+                    self._config.persistence.db_path,
+                    self._config.manifest.manifest_root,
+                    self._config.taskstore.db_path,
+                    self._config.agentconf_db_path or str(Path.home() / ".agentconf/config.db"),
+                )
+                if self._config.ability.install_root:
+                    static_protected += (self._config.ability.install_root,)
 
-                return workspace.agent_working_directory(project, agent_id, protected_roots)
+                def bind_shell(project_id: str) -> ConfinedShellRunner:
+                    async def execute_shell(
+                        command: str, cwd: str, roots: tuple[str, ...], excluded: tuple[str, ...]
+                    ) -> ShellExecution:
+                        store = ctx.get(PROJECT_STORE.name)
+                        project = await store.get(project_id)
+                        if project is None:
+                            raise WorkingDirectoryError("Shell project is unavailable")
+                        protected = await protected_project_roots()
+                        mounts = tuple(workspace.project_workspace_roots(project).values())
+                        read_roots = intersect_roots(roots, mounts) if mounts else ()
+                        return await sandbox.execute_shell(
+                            command,
+                            cwd,
+                            read_roots,
+                            (*excluded, *static_protected, *(str(path) for path in protected)),
+                        )
+
+                    return ConfinedShellRunner(execute_shell)
+
+                shell_runner_for = bind_shell
 
             async def shell_allow_lookup(project_id: str) -> list[dict[str, str]]:
                 """每次现读当前项目记忆，不经 HTTP，也不复制到启动配置。"""
@@ -270,6 +313,7 @@ class CoreClusterRegistryUnit(SubjectUnit):
                 working_directory_lookup=working_directory_lookup,
                 shell_allow_lookup=shell_allow_lookup,
                 workspace_root=workspace.root_path,
+                shell_runner_for=shell_runner_for,
             )
         from ghrah.core.wiring import build_core_catalog, build_core_port
         from ghrah.protocol.ports.keys import CORE_CATALOG, CORE_PORT

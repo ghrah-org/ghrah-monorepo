@@ -31,8 +31,10 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from ghrah.ability.execution.shell import ConfinedShellRunner
 from ghrah.ability.kinds import FS_ABILITY_TYPES
 from ghrah.ability.loading.ability_catalog import create_ability
+from ghrah.ability.permissions.authority.model import intersect_roots
 from ghrah.ability.permissions.command_safety import (
     CommandApprovalHook,
     CommandSafetyChecker,
@@ -212,6 +214,14 @@ def _instantiate_ability(
             params["hooks"] = hooks
         if command_runner is not None:
             params["command_runner"] = command_runner
+        if isinstance(command_runner, ConfinedShellRunner) and scope is not None:
+            read_roots = scope.sandbox_roots or ()
+            if scope.allowed_paths is not None:
+                read_roots = (
+                    intersect_roots(read_roots, scope.allowed_paths) if scope.allowed_paths else ()
+                )
+            params["shell_read_roots"] = read_roots
+            params["shell_denied_paths"] = scope.denied_paths
         if shell_cwd_provider is not None:
             params["shell_cwd_provider"] = shell_cwd_provider
         return create_ability("execute_command", **params)
