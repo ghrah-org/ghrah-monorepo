@@ -375,7 +375,7 @@ describe("AssemblyPanel", () => {
       .find((item) => item.text() === "Versions")!
       .trigger("click");
     await flushPromises();
-    expect(agentPackageGroups).toHaveBeenCalledWith("a1");
+    expect(agentPackageGroups).toHaveBeenCalledExactlyOnceWith("a1");
     expect(wrapper.text()).toContain("Reader");
     expect(wrapper.text()).toContain("Not committed");
     expect(wrapper.text()).toContain("Not granted");
@@ -386,6 +386,18 @@ describe("AssemblyPanel", () => {
       "Version selection and the package catalog are not available.",
     );
     expect(wrapper.find("form").exists()).toBe(false);
+    const selectTab = (name: string) =>
+      wrapper
+        .findAll('[role="tab"]')
+        .find((item) => item.text() === name)!
+        .trigger("click");
+    await selectTab("Overview");
+    await selectTab("Versions");
+    await flushPromises();
+    expect(agentPackageGroups).toHaveBeenCalledTimes(1);
+
+    await useAbilityAdminStore().markStale("p1", "a1");
+    await vi.waitFor(() => expect(agentPackageGroups).toHaveBeenCalledTimes(2));
     wrapper.unmount();
   });
 

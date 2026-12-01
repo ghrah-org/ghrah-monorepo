@@ -6,7 +6,6 @@ SPDX-License-Identifier: Apache-2.0
 
 <script setup lang="ts">
 import {
-  abilityControlClient,
   agentControlClient,
   type AgentDesiredState,
   type AgentTarget,
@@ -45,16 +44,12 @@ const { turnAbort, error: observerError } = useObserver();
 const { t } = useI18n();
 const tabs = ["overview", "grants", "tools", "permissions", "versions", "changes"] as const;
 const tab = ref<(typeof tabs)[number]>("overview");
-const agentGroups = ref<AbilityPackageGroupsView | null>(null);
-const groupsLoading = ref(false);
-const groupsFailed = ref(false);
 const control = ref<AgentAdminView | null>(null);
 const controlError = ref("");
 const pendingAction = ref<"abort" | "start" | "stop" | "delete" | null>(null);
 const pendingConfirm = ref<"stop" | "delete" | null>(null);
 const notice = ref<{ kind: "ok" | "error"; text: string } | null>(null);
-let shown = false;
-let groupRequest = 0;
+const shown = ref(false);
 let controlRequest = 0;
 
 const record = computed(() => {
@@ -69,6 +64,10 @@ const record = computed(() => {
     admin: current.admin,
     tree: current.tree,
     changes: current.changes.slice(),
+    groups: current.groups,
+    groupsLoading: current.groupsLoading,
+    groupsFailed: current.groupsFailed,
+    groupsLoadedAt: current.groupsLoadedAt,
     hasMore: current.hasMore,
   };
 });
@@ -78,6 +77,10 @@ const surface = computed<SurfaceStatus | null>(() =>
   view.value ? surfaceStatus(view.value) : null,
 );
 const packagesReadable = computed(() => packages.status?.features.packages_read === true);
+const groupsActive = computed(
+  () => shown.value && tab.value === "versions" && packagesReadable.value,
+);
+const agentGroups = computed(() => record.value?.groups);
 
 function originText(origin: "builtin" | "installed" | null): string {
   if (origin === "builtin") return t("assembly.catalog.origin.builtin");
@@ -98,29 +101,6 @@ function groupKey(group: AbilityPackageGroupsView["groups"][number]): string {
   return group.versions
     .map((version) => version.project?.digest ?? `${version.origin ?? ""}:${version.version ?? ""}`)
     .join("|");
-}
-
-async function loadGroups(): Promise<void> {
-  const current = ++groupRequest;
-  if (!packagesReadable.value) {
-    agentGroups.value = null;
-    groupsFailed.value = false;
-    groupsLoading.value = false;
-    return;
-  }
-  groupsLoading.value = true;
-  groupsFailed.value = false;
-  try {
-    const next = await abilityControlClient(props.projectId).agentPackageGroups(props.agentId);
-    if (current !== groupRequest) return;
-    agentGroups.value = next;
-  } catch {
-    if (current !== groupRequest) return;
-    agentGroups.value = null;
-    groupsFailed.value = true;
-  } finally {
-    if (current === groupRequest) groupsLoading.value = false;
-  }
 }
 
 const canWrite = computed(() => {
@@ -324,6 +304,7 @@ async function remove(): Promise<void> {
 function refresh(): void {
   if (pendingAction.value !== null) return;
   void admin.load(props.projectId, props.agentId);
+  if (groupsActive.value) void admin.loadGroups(props.projectId, props.agentId, true);
   void refreshControl();
 }
 
@@ -343,7 +324,7 @@ function nudgeControl(delaysMs: readonly number[] = [0, 400, 1200]) {
   for (const delay of delaysMs) {
     settleTimers.push(
       setTimeout(() => {
-        if (shown) void refreshControl();
+        if (shown.value) void refreshControl();
       }, delay),
     );
   }
@@ -372,15 +353,15 @@ function stopPolling() {
 }
 
 function show() {
-  if (shown) return;
-  shown = true;
+  if (shown.value) return;
+  shown.value = true;
   startPolling();
   if (treeEnabled.value) void admin.setVisible(props.projectId, props.agentId, true);
 }
 
 function hide() {
-  if (!shown) return;
-  shown = false;
+  if (!shown.value) return;
+  shown.value = false;
   stopPolling();
   void admin.setVisible(props.projectId, props.agentId, false);
 }
@@ -388,7 +369,7 @@ function hide() {
 watch(
   () => [props.projectId, props.agentId] as const,
   (next, previous) => {
-    if (!shown || !previous) return;
+    if (!shown.value || !previous) return;
     if (previous[0] !== next[0] || previous[1] !== next[1]) {
       void admin.setVisible(previous[0], previous[1], false);
       if (treeEnabled.value) void admin.setVisible(next[0], next[1], true);
@@ -397,15 +378,23 @@ watch(
 );
 
 watch(treeEnabled, (enabled) => {
-  if (!shown) return;
+  if (!shown.value) return;
   void admin.setVisible(props.projectId, props.agentId, enabled);
 });
 
 watch(
-  () =>
-    [tab.value, props.projectId, props.agentId, packages.status?.features.packages_read] as const,
-  () => {
-    if (tab.value === "versions") void loadGroups();
+  [groupsActive, () => props.projectId, () => props.agentId],
+  ([active, projectId, agentId]) => {
+    if (active) void admin.loadGroups(projectId, agentId);
+  },
+);
+
+watch(
+  [() => record.value?.groupsLoadedAt, () => record.value?.groupsLoading],
+  ([loadedAt, loading]) => {
+    if (groupsActive.value && loadedAt == null && !loading && !record.value?.groupsFailed) {
+      void admin.loadGroups(props.projectId, props.agentId);
+    }
   },
 );
 
@@ -666,13 +655,20 @@ onUnmounted(hide);
         :writable="canWrite"
       />
       <div v-else-if="tab === 'versions'" class="assembly-detail-body">
-        <p v-if="groupsLoading || (packages.loading && !packages.status)" class="assembly-state">
+        <p
+          v-if="record?.groupsLoading || (packages.loading && !packages.status)"
+          class="assembly-state"
+        >
           {{ t("assembly.loading") }}
         </p>
         <p v-else-if="!packagesReadable" class="assembly-state">
           {{ t("assembly.catalog.packagesHidden") }}
         </p>
-        <p v-else-if="groupsFailed" class="assembly-state assembly-state-alert" role="alert">
+        <p
+          v-else-if="record?.groupsFailed"
+          class="assembly-state assembly-state-alert"
+          role="alert"
+        >
           {{ t("assembly.versions.groupsFailed") }}
         </p>
         <p v-else-if="!agentGroups?.groups.length" class="assembly-state assembly-state-empty">

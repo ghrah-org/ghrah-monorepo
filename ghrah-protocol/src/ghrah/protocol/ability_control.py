@@ -289,6 +289,8 @@ class AbilityPackageVersionRow(TreeModel):
     shadowed_builtin: bool = False
     operations: list[str] = Field(default_factory=list)
     """该版本可申请的 operation 键（按名字排序）。"""
+    grantable_operations: list[str] = Field(default_factory=list)
+    """可授予的 Operation 或 MCP 成员键，排除循环控制与内部成员。"""
     skills: list[str] = Field(default_factory=list)
     """该版本可申请的 skill 键（按名字排序）。"""
 
@@ -796,6 +798,8 @@ class AbilityPackageGroupVersionView(TreeModel):
     """是否该包的最新版本；由服务端按版本号数值排序判定。"""
     operations: list[str] = Field(default_factory=list)
     """该版本可申请的 operation 键。"""
+    grantable_operations: list[str] = Field(default_factory=list)
+    """可授予的 Operation 或 MCP 成员键，排除循环控制与内部成员。"""
     skills: list[str] = Field(default_factory=list)
     """该版本可申请的 skill 键。"""
     member_count: int | None = Field(default=None, ge=0)

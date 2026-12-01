@@ -4,7 +4,9 @@
 
 import {
   AbilityAdminViewSchema,
+  AbilityApiStatusSchema,
   AbilityChangesPageSchema,
+  AbilityPackageGroupsViewSchema,
   AbilityTreeChangeResultSchema,
   AbilityTreeViewSchema,
 } from "@ghrah/protocol";
@@ -15,6 +17,7 @@ import { setAbilityControlClientFactory } from "../ability-client.js";
 import { AbilityConflictError, type AbilityControlClient } from "../ability-control.js";
 import { HttpError } from "../http.js";
 import { replacementGrant, useAbilityAdminStore } from "./ability-admin.js";
+import { useAbilityPackagesStore } from "./ability-packages.js";
 
 const tree = AbilityTreeViewSchema.parse({
   project_id: "p1",
@@ -92,6 +95,21 @@ const changes = AbilityChangesPageSchema.parse({
   has_more: false,
 });
 
+const packageGroups = AbilityPackageGroupsViewSchema.parse({
+  scope: "agent",
+  project_id: "p1",
+  agent_id: "a1",
+  installed_available: false,
+  groups: [],
+});
+
+function enablePackageGroups(): void {
+  useAbilityPackagesStore().status = AbilityApiStatusSchema.parse({
+    ability_source: "builtin",
+    features: { packages_read: true },
+  });
+}
+
 function client(overrides: Partial<AbilityControlClient> = {}): AbilityControlClient {
   return {
     status: vi.fn(),
@@ -126,6 +144,73 @@ describe("useAbilityAdminStore", () => {
     expect(record?.changes.map((change) => change.seq)).toEqual([1]);
     expect(record?.stale).toBe(false);
     expect(record?.failed).toBe(false);
+  });
+
+  it("fetches groups only when supported and shares the result until invalidated", async () => {
+    const readGroups = vi.fn(async () => packageGroups);
+    setAbilityControlClientFactory(() => client({ agentPackageGroups: readGroups }));
+    const store = useAbilityAdminStore();
+    await store.loadGroups("p1", "a1");
+    expect(readGroups).not.toHaveBeenCalled();
+
+    enablePackageGroups();
+    await Promise.all([store.loadGroups("p1", "a1"), store.loadGroups("p1", "a1")]);
+    await store.loadGroups("p1", "a1");
+    expect(readGroups).toHaveBeenCalledTimes(1);
+    expect(store.record("p1", "a1")?.groups).toEqual(packageGroups);
+
+    await store.markStale("p1", "a1");
+    expect(store.record("p1", "a1")?.groupsLoadedAt).toBeNull();
+    expect(readGroups).toHaveBeenCalledTimes(1);
+    await store.loadGroups("p1", "a1");
+    expect(readGroups).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards an invalidated response and serializes the next group read", async () => {
+    enablePackageGroups();
+    const pending: Array<(value: typeof packageGroups) => void> = [];
+    const readGroups = vi.fn(
+      () =>
+        new Promise<typeof packageGroups>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    setAbilityControlClientFactory(() => client({ agentPackageGroups: readGroups }));
+    const store = useAbilityAdminStore();
+    const first = store.loadGroups("p1", "a1");
+    await vi.waitFor(() => expect(readGroups).toHaveBeenCalledTimes(1));
+
+    await store.markStale("p1", "a1");
+    const second = store.loadGroups("p1", "a1");
+    expect(readGroups).toHaveBeenCalledTimes(1);
+    pending[0]?.(packageGroups);
+    await first;
+    expect(store.record("p1", "a1")?.groups).toBeNull();
+    await vi.waitFor(() => expect(readGroups).toHaveBeenCalledTimes(2));
+    pending[1]?.(packageGroups);
+    await second;
+    expect(store.record("p1", "a1")?.groups).toEqual(packageGroups);
+  });
+
+  it("invalidates groups after a successful grant write", async () => {
+    enablePackageGroups();
+    const readGroups = vi.fn(async () => packageGroups);
+    const putGrant = vi.fn(async () =>
+      AbilityTreeChangeResultSchema.parse({ revision: 5, view: tree }),
+    );
+    setAbilityControlClientFactory(() => client({ agentPackageGroups: readGroups, putGrant }));
+    const store = useAbilityAdminStore();
+    await store.load("p1", "a1");
+    await store.loadGroups("p1", "a1");
+
+    const request = replacementGrant(admin.grants[0]!, 4, { members: ["read_file"], axes: [] });
+    await store.replaceGrant("p1", "a1", request);
+
+    expect(putGrant).toHaveBeenCalledWith("a1", request);
+    expect(store.record("p1", "a1")?.groups).toBeNull();
+    expect(store.record("p1", "a1")?.groupsLoadedAt).toBeNull();
+    await store.loadGroups("p1", "a1");
+    expect(readGroups).toHaveBeenCalledTimes(2);
   });
 
   it("keeps admin when the runtime tree is unavailable", async () => {

@@ -6,6 +6,7 @@ import type {
   AbilityAdminView,
   AbilityChangeView,
   AbilityGrantView,
+  AbilityPackageGroupsView,
   AbilityTreeView,
   BindToolRequest,
   GrantAbilityRequest,
@@ -17,6 +18,7 @@ import { ref, triggerRef } from "vue";
 
 import { abilityControlClient } from "../ability-client.js";
 import { AbilityConflictError } from "../ability-control.js";
+import { useAbilityPackagesStore } from "./ability-packages.js";
 
 export function abilityAdminKey(projectId: string, agentId: string): string {
   return `${projectId}:${agentId}`;
@@ -27,6 +29,11 @@ export interface AbilityAdminRecord {
   agentId: string;
   tree: AbilityTreeView | null;
   admin: AbilityAdminView | null;
+  groups: AbilityPackageGroupsView | null;
+  groupsLoading: boolean;
+  groupsFailed: boolean;
+  groupsError: string | null;
+  groupsLoadedAt: number | null;
   changes: AbilityChangeView[];
   nextAfterSeq: number;
   hasMore: boolean;
@@ -58,6 +65,11 @@ function blank(projectId: string, agentId: string): AbilityAdminRecord {
     agentId,
     tree: null,
     admin: null,
+    groups: null,
+    groupsLoading: false,
+    groupsFailed: false,
+    groupsError: null,
+    groupsLoadedAt: null,
     changes: [],
     nextAfterSeq: 0,
     hasMore: false,
@@ -150,6 +162,7 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
   const visible = ref(new Set<string>());
   const focus = ref<AbilityFocus | null>(null);
   const inflight = new Map<string, Promise<void>>();
+  const groupRequests = new Map<string, { task: Promise<void>; invalidated: boolean }>();
   const queued = new Set<string>();
   const generation = new Map<string, number>();
   /** 预取批次串行队列，保证跨批次的全局并发上限。 */
@@ -210,6 +223,58 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
     } finally {
       if (inflight.get(key) === task) inflight.delete(key);
     }
+  }
+
+  function invalidateGroups(entry: AbilityAdminRecord): void {
+    const request = groupRequests.get(abilityAdminKey(entry.projectId, entry.agentId));
+    if (request) request.invalidated = true;
+    entry.groups = null;
+    entry.groupsLoadedAt = null;
+    entry.groupsFailed = false;
+    entry.groupsError = null;
+  }
+
+  function loadGroups(projectId: string, agentId: string, refresh = false): Promise<void> {
+    if (useAbilityPackagesStore().status?.features.packages_read !== true) {
+      return Promise.resolve();
+    }
+    const key = abilityAdminKey(projectId, agentId);
+    const entry = ensure(projectId, agentId);
+    if (refresh) invalidateGroups(entry);
+
+    const pending = groupRequests.get(key);
+    if (pending) {
+      return pending.invalidated
+        ? pending.task.then(() => loadGroups(projectId, agentId))
+        : pending.task;
+    }
+    if (entry.groupsLoadedAt !== null) return Promise.resolve();
+
+    entry.groupsLoading = true;
+    entry.groupsFailed = false;
+    entry.groupsError = null;
+    const request = {
+      invalidated: false,
+      task: Promise.resolve().then(async () => {
+        try {
+          const groups = await abilityControlClient(projectId).agentPackageGroups(agentId);
+          if (request.invalidated) return;
+          entry.groups = groups;
+          entry.groupsLoadedAt = Date.now();
+        } catch (error) {
+          if (request.invalidated) return;
+          entry.groupsFailed = true;
+          entry.groupsError = errorText(error);
+        } finally {
+          groupRequests.delete(key);
+          entry.groupsLoading = false;
+          publish();
+        }
+      }),
+    };
+    groupRequests.set(key, request);
+    publish();
+    return request.task;
   }
 
   /**
@@ -390,6 +455,7 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
       entry.conflict = false;
       entry.revision = result.revision;
       if (result.view) entry.tree = result.view;
+      invalidateGroups(entry);
       publish();
     } catch (error) {
       if (error instanceof AbilityConflictError) {
@@ -454,12 +520,21 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
     if (!projectId || !agentId) return;
     const entry = ensure(projectId, agentId);
     entry.stale = true;
+    invalidateGroups(entry);
     publish();
     if (visible.value.has(abilityAdminKey(projectId, agentId))) await load(projectId, agentId);
   }
 
+  function markGroupsStale(): void {
+    for (const entry of records.value.values()) invalidateGroups(entry);
+    publish();
+  }
+
   async function reloadVisible(): Promise<void> {
-    for (const entry of records.value.values()) entry.stale = true;
+    for (const entry of records.value.values()) {
+      entry.stale = true;
+      invalidateGroups(entry);
+    }
     publish();
     await Promise.all(
       [...visible.value].map((key) => {
@@ -473,6 +548,8 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
   function clearAgent(projectId: string, agentId: string) {
     const key = abilityAdminKey(projectId, agentId);
     generation.set(key, (generation.get(key) ?? 0) + 1);
+    const entry = records.value.get(key);
+    if (entry) invalidateGroups(entry);
     records.value.delete(key);
     if (visible.value.has(key)) {
       visible.value = new Set([...visible.value].filter((item) => item !== key));
@@ -486,6 +563,7 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
   function clearProject(projectId: string) {
     for (const [key, entry] of records.value) {
       if (entry.projectId !== projectId) continue;
+      invalidateGroups(entry);
       records.value.delete(key);
       visible.value = new Set([...visible.value].filter((item) => item !== key));
     }
@@ -501,6 +579,7 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
     focusAgent,
     setVisible,
     load,
+    loadGroups,
     prefetch,
     loadMore,
     replaceGrant,
@@ -508,6 +587,7 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
     bindTool,
     unbindTool,
     markStale,
+    markGroupsStale,
     reloadVisible,
     clearAgent,
     clearProject,

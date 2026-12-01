@@ -760,6 +760,50 @@ def _known_definition() -> Any:
     return next(iter(load_ability_definitions().values()))
 
 
+async def test_package_groups_report_grantable_members_in_all_scopes() -> None:
+    core = next(
+        definition
+        for definition in load_ability_definitions().values()
+        if definition.identity.full_name == "ghrah.core"
+    )
+    operations = dict(core.operations)
+    operations["session_info"] = operations["session_info"].model_copy(update={"expose": False})
+    stored = core.model_copy(update={"operations": operations})
+    version = AbilityVersion("sha256:selected", stored.model_dump_json(), "implementation")
+    instances = {
+        "ghrah-core": {
+            "id": "ghrah-core",
+            "revision": 1,
+            "digest": version.digest,
+            "definition": stored.model_dump(mode="json"),
+        }
+    }
+    store = _RelationStore([version], instances, [])
+    distribution = await build_package_groups(None)
+    for view in (
+        distribution,
+        await build_package_groups(None, store=store, operator=object(), project_id="proj"),
+        await build_package_groups(
+            None, store=store, operator=object(), project_id="proj", agent_id="agent-1"
+        ),
+    ):
+        core_group = next(group for group in view.groups if group.full_name == "ghrah.core")
+        row = next(version for version in core_group.versions if version.origin == "builtin")
+        assert {"conversation", "end_task"} <= set(row.operations)
+        assert {"conversation", "end_task"}.isdisjoint(row.grantable_operations)
+        if view is distribution:
+            assert len(row.grantable_operations) == 8
+            assert "session_info" in row.grantable_operations
+        else:
+            assert row.project is not None and row.project.selected
+            assert len(row.grantable_operations) == 7
+            assert "session_info" not in row.grantable_operations
+        cluster = next(group for group in view.groups if group.full_name == "ghrah.cluster")
+        cluster_row = next(version for version in cluster.versions if version.origin == "builtin")
+        assert len(cluster_row.grantable_operations) == 6
+        assert "send" not in cluster_row.grantable_operations
+
+
 async def test_package_groups_align_definition_and_relation() -> None:
     known = _known_definition()
     identity = known.identity

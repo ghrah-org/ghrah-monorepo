@@ -28,6 +28,7 @@ function version(extra: Partial<CountedVersion> = {}): CountedVersion {
     ability_type: "external",
     is_latest: false,
     operations: [],
+    grantable_operations: [],
     skills: [],
     member_count: 9,
     project: null,

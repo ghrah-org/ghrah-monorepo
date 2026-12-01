@@ -74,6 +74,25 @@ describe("agent control contracts", () => {
       }),
     ).toThrow();
   });
+
+  it("reads per-version grantable operations and defaults legacy rows to empty", () => {
+    const groups = AbilityPackageGroupsViewSchema.parse({
+      scope: "distribution",
+      installed_available: false,
+      groups: [
+        {
+          versions: [
+            { operations: ["end_task", "session_info"], grantable_operations: ["session_info"] },
+            { operations: ["end_task"] },
+          ],
+        },
+      ],
+    });
+    expect(groups.groups[0]?.versions.map((row) => row.grantable_operations)).toEqual([
+      ["session_info"],
+      [],
+    ]);
+  });
 });
 
 describe("agent template contracts", () => {
