@@ -15,8 +15,8 @@ const timeLabel = computed(() => formatClock(props.time, locale.value));
 </script>
 
 <template>
-  <article class="entry" :class="{ 'entry--right': right }" data-room-item>
-    <span class="entry-avatar" aria-hidden="true">{{ initial }}</span>
+  <article class="entry room-message-row" :class="{ 'entry--right': right }" data-room-item>
+    <span class="entry-avatar room-message-avatar" aria-hidden="true">{{ initial }}</span>
     <div class="entry-body">
       <div class="entry-meta">
         <span class="entry-author">{{ name }}</span>
@@ -29,26 +29,21 @@ const timeLabel = computed(() => formatClock(props.time, locale.value));
 </template>
 
 <style scoped>
-.entry {
-  display: flex;
-  gap: var(--spacing-3);
-  padding: var(--spacing-2) var(--spacing-3);
-  min-width: 0;
-}
 .entry--right {
-  flex-direction: row-reverse;
+  grid-template-columns: minmax(0, 1fr) var(--room-avatar-size);
 }
-.entry-avatar {
-  display: grid;
-  flex: 0 0 2.5rem;
-  block-size: 2.5rem;
-  place-items: center;
-  border: 1px solid var(--entry-color, var(--color-border-strong));
-  border-radius: 50%;
-  color: var(--entry-color, var(--color-text-muted));
+.entry--right .entry-avatar {
+  grid-column: 2;
+  grid-row: 1;
+}
+.entry--right .entry-body {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
 }
 .entry-body {
-  min-width: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 .entry-meta {
   display: flex;
@@ -60,7 +55,7 @@ const timeLabel = computed(() => formatClock(props.time, locale.value));
   overflow-wrap: anywhere;
 }
 .entry-author {
-  color: var(--entry-color, var(--color-text));
+  color: var(--room-avatar-ring, var(--color-text));
   font-weight: 600;
 }
 .entry--right .entry-meta {
@@ -70,11 +65,5 @@ const timeLabel = computed(() => formatClock(props.time, locale.value));
   background: var(--color-surface-2);
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-md);
   padding: var(--spacing-2);
-}
-@media (max-width: 760px) {
-  .entry-avatar {
-    flex-basis: 2rem;
-    block-size: 2rem;
-  }
 }
 </style>

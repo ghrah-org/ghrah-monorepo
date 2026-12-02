@@ -412,12 +412,10 @@ const selectBranchValue = computed(() => {
 <template>
   <div class="p-3 h-full flex flex-col">
     <div class="flex items-center justify-between mb-2">
-      <h3 class="text-sm font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+      <h3 class="text-sm font-semibold uppercase tracking-wider ac-panel-muted">
         {{ t("actionChain.title") }}
       </h3>
-      <span v-if="selectedAgentName" class="text-xs text-gray-500 dark:text-gray-400"
-        >@{{ selectedAgentName }}</span
-      >
+      <span v-if="selectedAgentName" class="text-xs ac-panel-muted">@{{ selectedAgentName }}</span>
     </div>
 
     <div v-if="agentTarget" class="flex items-center gap-2 flex-wrap mb-2">
@@ -446,7 +444,7 @@ const selectBranchValue = computed(() => {
       />
       <button
         type="button"
-        class="chain-reset-agent text-xs underline text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed"
+        class="chain-reset-agent text-xs underline ac-panel-danger disabled:opacity-50 disabled:cursor-not-allowed"
         :disabled="switching !== null"
         @click="confirmResetAgent"
       >
@@ -454,36 +452,29 @@ const selectBranchValue = computed(() => {
       </button>
     </div>
 
-    <div v-if="actionError" class="mb-2 text-xs text-red-600 dark:text-red-400" role="alert">
+    <div v-if="actionError" class="mb-2 text-xs ac-panel-danger" role="alert">
       {{ actionError }}
     </div>
-    <div v-else-if="actionNotice" class="mb-2 text-xs text-emerald-600 dark:text-emerald-400">
+    <div v-else-if="actionNotice" class="mb-2 text-xs ac-panel-success">
       {{ actionNotice }}
     </div>
 
     <div
       v-if="!selectedAgentName"
-      class="flex-1 flex items-center justify-center text-gray-400 dark:text-gray-600 text-sm italic"
+      class="flex-1 flex items-center justify-center ac-panel-muted text-sm italic"
     >
       {{ t("actionChain.selectAgent") }}
     </div>
 
     <div
       v-else-if="graph.nodes.length === 0"
-      class="flex-1 flex items-center justify-center text-gray-400 dark:text-gray-600 text-sm italic"
+      class="flex-1 flex items-center justify-center ac-panel-muted text-sm italic"
     >
       {{ t("actionChain.empty") }}
     </div>
 
-    <div
-      v-else
-      class="flex-1 flex flex-col border border-gray-200 dark:border-gray-700 rounded min-h-0"
-    >
-      <div
-        class="px-2 py-1 bg-gray-50 dark:bg-gray-800 text-xs font-semibold text-gray-600 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700"
-      >
-        @{{ selectedAgentName }}
-      </div>
+    <div v-else class="flex-1 flex flex-col ac-panel-content rounded min-h-0">
+      <div class="px-2 py-1 ac-panel-agent text-xs font-semibold">@{{ selectedAgentName }}</div>
       <ActionChainCanvas
         ref="canvasRef"
         :class="{ 'ac-canvas--detail-open': selectedNode }"
@@ -498,7 +489,7 @@ const selectBranchValue = computed(() => {
         <div v-if="selectedNode" class="ac-detail-actions">
           <button
             type="button"
-            class="chain-retry-from-node text-xs underline text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+            class="chain-retry-from-node text-xs underline ac-panel-action"
             :disabled="switching !== null"
             @click="retryFromSelectedNode"
           >

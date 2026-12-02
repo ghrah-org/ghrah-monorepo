@@ -11,7 +11,7 @@ import {
   type RoomActivity,
 } from "@ghrah/observer-core";
 import type { TranscriptEntryView, TurnCardView, TurnDetailView } from "@ghrah/protocol";
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import ActivityHeader from "./activity-header.vue";
@@ -55,6 +55,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ expand: [turn: TurnCardView] }>();
 const { t, locale } = useI18n();
+const titleId = useId();
 
 const detail = computed(() => {
   const view = props.detail;
@@ -237,21 +238,21 @@ function toggle() {
 
 <template>
   <article
-    class="turn-card"
+    class="turn-card room-message-row"
     data-room-item
     :class="{ 'turn-card--compact': compactNode, 'room-skeleton': !turn }"
     :data-turn-id="turn?.turn_id"
     :data-status="turn?.status ?? placeholder?.phase"
     :data-expanded="expanded"
-    :style="{ '--agent-color': agentColor }"
+    :style="{ '--room-avatar-ring': agentColor }"
+    :aria-labelledby="titleId"
   >
     <div class="tc-rail" aria-hidden="true">
-      <span class="tc-avatar"
-        ><span class="avatar-letter">{{ initial }}</span></span
-      >
+      <span class="tc-avatar room-message-avatar">{{ initial }}</span>
     </div>
     <div class="tc-main">
       <ActivityHeader
+        :title-id="titleId"
         :opened-at="turn?.opened_at ?? placeholder?.startedAt"
         :can-expand="!!turn"
         :phase="phase"
@@ -381,11 +382,6 @@ function toggle() {
 
 <style scoped>
 .turn-card {
-  display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr);
-  gap: var(--spacing-3);
-  min-width: 0;
-  padding: var(--spacing-2) var(--spacing-3);
   border-radius: var(--radius-lg);
 }
 
@@ -393,88 +389,10 @@ function toggle() {
   background: var(--row-tint-expanded, transparent);
 }
 
-.turn-card:hover {
-  background: var(--row-tint-hover, transparent);
-}
-
-.tc-avatar {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  border: 1px solid var(--agent-color);
-  border-radius: 50%;
-  color: var(--agent-color);
-  font-weight: 600;
-}
-
-.tc-last,
-.tc-injected,
-.tc-foot {
-  color: var(--color-text-muted);
-  font-size: var(--font-ui-note);
-}
-
-.tc-time,
-.tc-elapsed,
-.tc-foot {
-  font-variant-numeric: tabular-nums;
-}
-
-.tc-activity {
-  color: var(--color-text-muted);
-  font-size: var(--font-ui-note);
-}
-
-.tc-phase-dot {
-  align-self: center;
-  inline-size: 0.375rem;
-  block-size: 0.375rem;
-  border-radius: 50%;
-  background: var(--color-text-subtle);
-}
-
-.tc-phase--done {
-  background: var(--color-success);
-}
-
-.tc-phase--waiting_hitl,
-.tc-phase--interrupted {
-  background: var(--color-warn);
-}
-
-.tc-phase--failed,
-.tc-phase--aborted,
-.tc-phase--rolled_back {
-  background: var(--color-danger);
-}
-
-.tc-toggle {
-  display: grid;
-  place-items: center;
-  inline-size: 1.75rem;
-  block-size: 1.75rem;
-  margin-inline-start: auto;
-  padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-muted);
-}
-
-.tc-toggle:hover {
-  background: var(--color-surface-2);
-}
-
-.tc-chevron {
-  inline-size: 0.4375rem;
-  block-size: 0.4375rem;
-  border-inline-end: 1px solid currentColor;
-  border-block-end: 1px solid currentColor;
-  transform: rotate(45deg);
-}
-
-.tc-toggle[aria-expanded="true"] .tc-chevron {
-  transform: rotate(225deg);
+@media (hover: hover) {
+  .turn-card:hover {
+    background: var(--row-tint-hover, transparent);
+  }
 }
 
 .tc-last,
@@ -500,7 +418,6 @@ function toggle() {
 .tc-skeleton,
 .tc-empty,
 .tc-recovery,
-.insert-note--inline,
 .insert-waiting {
   color: var(--color-text-muted);
   font-size: var(--font-ui-note);
@@ -518,12 +435,5 @@ function toggle() {
   padding-inline-start: var(--spacing-2);
   border-inline-start: 2px solid var(--color-selected-line);
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 760px) {
-  .turn-card {
-    grid-template-columns: 2rem minmax(0, 1fr);
-    gap: var(--spacing-2);
-  }
 }
 </style>

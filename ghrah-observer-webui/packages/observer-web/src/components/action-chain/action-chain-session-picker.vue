@@ -35,10 +35,10 @@ const { t } = useI18n();
 </script>
 
 <template>
-  <label class="text-xs text-gray-500 dark:text-gray-400">
+  <label class="text-xs ac-panel-muted">
     {{ t("actionChain.session") }}
     <select
-      class="chain-session-select text-xs rounded-sm border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200"
+      class="chain-session-select text-xs rounded-sm ac-panel-select"
       :value="viewedSessionId ?? ''"
       :disabled="disabled"
       @change="emit('view', ($event.target as HTMLSelectElement).value)"
@@ -59,7 +59,7 @@ const { t } = useI18n();
   <button
     v-if="viewedSessionId && viewedSessionId !== runtimeSessionId"
     type="button"
-    class="chain-activate-session text-xs underline text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+    class="chain-activate-session text-xs underline ac-panel-action"
     :disabled="disabled"
     @click="emit('activate')"
   >
@@ -68,7 +68,7 @@ const { t } = useI18n();
   <button
     v-if="viewedSessionId"
     type="button"
-    class="chain-archive-session text-xs underline text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+    class="chain-archive-session text-xs underline ac-panel-action"
     :disabled="disabled"
     @click="emit('archive')"
   >
@@ -77,7 +77,7 @@ const { t } = useI18n();
   <button
     v-if="viewedSessionId"
     type="button"
-    class="chain-delete-session text-xs underline text-gray-500 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
+    class="chain-delete-session text-xs underline ac-panel-action ac-panel-action--danger disabled:opacity-50 disabled:cursor-not-allowed"
     :disabled="disabled || viewedSessionId === runtimeSessionId"
     :title="
       viewedSessionId === runtimeSessionId ? t('actionChain.deleteRunningDisabled') : undefined
@@ -88,7 +88,7 @@ const { t } = useI18n();
   </button>
   <button
     type="button"
-    class="chain-new-session text-xs underline text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+    class="chain-new-session text-xs underline ac-panel-action"
     :disabled="disabled"
     @click="emit('create')"
   >

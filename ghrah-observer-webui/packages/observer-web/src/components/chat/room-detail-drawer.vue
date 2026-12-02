@@ -231,7 +231,7 @@ watch(
 
 .room-detail-error {
   margin-top: 0.25rem;
-  color: var(--ac-write);
+  color: var(--color-danger);
   font-size: var(--font-ui-note);
 }
 
@@ -259,7 +259,7 @@ watch(
 }
 
 .room-detail-diagnostic-error {
-  color: var(--ac-write);
+  color: var(--color-danger);
 }
 
 .room-detail-members {

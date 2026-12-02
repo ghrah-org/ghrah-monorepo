@@ -10,6 +10,7 @@ import type { compactMetrics } from "../action-chain/compact-node.js";
 import { formatDuration, formatClock, phaseText, type Phase } from "./turn-card-model.js";
 
 const props = defineProps<{
+  titleId: string;
   openedAt?: string | number;
   canExpand: boolean;
   phase: Phase;
@@ -38,7 +39,7 @@ const announcement = computed(() =>
   <p v-if="trigger" class="tc-trigger">{{ trigger }}</p>
   <header class="tc-head">
     <span class="tc-ident">
-      <span class="tc-name">{{ agentName }}</span>
+      <span :id="titleId" class="tc-name">{{ agentName }}</span>
       <span v-if="compact" class="tc-badge--compact">
         {{
           compact.triggerSource
@@ -69,7 +70,7 @@ const announcement = computed(() =>
       v-if="canExpand"
       class="tc-toggle"
       type="button"
-      :aria-label="t(expanded ? 'room.card.collapse' : 'room.card.expand')"
+      :aria-label="t(expanded ? 'room.card.collapse' : 'room.card.expand', { name: agentName })"
       :aria-expanded="expanded"
       :aria-controls="bodyId"
       @click="emit('toggle')"
@@ -97,7 +98,7 @@ const announcement = computed(() =>
 }
 
 .tc-name {
-  color: var(--agent-color);
+  color: color-mix(in srgb, var(--room-avatar-ring, var(--color-text)) 95%, var(--color-text));
   font-weight: 600;
 }
 
@@ -139,6 +140,7 @@ const announcement = computed(() =>
 }
 .tc-toggle {
   display: grid;
+  flex: none;
   place-items: center;
   inline-size: 1.75rem;
   block-size: 1.75rem;
@@ -164,9 +166,7 @@ const announcement = computed(() =>
 }
 .tc-trigger {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
   .tc-time {

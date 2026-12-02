@@ -111,7 +111,7 @@ async function approveFirst() {
 }
 
 .hitl-bar-icon {
-  color: var(--ac-write);
+  color: var(--color-warn);
   font-size: var(--font-ui-note);
 }
 

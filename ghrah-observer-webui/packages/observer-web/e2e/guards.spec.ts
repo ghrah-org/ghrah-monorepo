@@ -178,6 +178,17 @@ for (const width of [1600, 1024]) {
       await page.locator(".room-list-row", { hasText: "architecture" }).click();
       const input = page.locator("textarea.field-multiline-chat");
       await expect(input).toBeVisible();
+      const editorHeight = () => input.evaluate((el) => el.getBoundingClientRect().height);
+      expect(await editorHeight()).toBeCloseTo(48 * scale, 0);
+      await input.focus();
+      const focusedHeight = await editorHeight();
+      expect(focusedHeight).toBeGreaterThan(48 * scale);
+      await page.locator(".chat-target-trigger").focus();
+      expect(await editorHeight()).toBe(focusedHeight);
+      await page.locator(".chat-delivery-policy select").focus();
+      expect(await editorHeight()).toBe(focusedHeight);
+      await page.locator(".room-header button").focus();
+      expect(await editorHeight()).toBeCloseTo(48 * scale, 0);
       for (const lines of [1, 2, 6, 12, 1]) {
         await input.fill(Array(lines).fill("聊天输入测试 mixed text 😀").join("\n"));
         await expect
@@ -256,10 +267,22 @@ for (const width of [1600, 1024]) {
           probe.style.color = "var(--color-text)";
           document.body.append(probe);
           const expected = getComputedStyle(probe).color;
+          probe.style.color = "var(--color-text-muted)";
+          const placeholderExpected = getComputedStyle(probe).color;
           probe.remove();
-          return { actual: getComputedStyle(element).color, expected };
+          return {
+            actual: getComputedStyle(element).color,
+            expected,
+            placeholder: getComputedStyle(element, "::placeholder").color,
+            placeholderExpected,
+          };
         });
         expect(colors.actual).toBe(colors.expected);
+        expect(colors.placeholder).toBe(colors.placeholderExpected);
+        await expect(page.locator(".chat-delivery-policy select")).toHaveCSS(
+          "color",
+          colors.expected,
+        );
       }
     });
   }
@@ -359,6 +382,8 @@ test("拖宽时锁定纵向阅读位置", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await openProject(page);
   await page.locator(".room-list-row", { hasText: "architecture" }).click();
+  // 先等演示审批条出现，避免它在拖拽期间改变会话视口高度。
+  await expect(page.locator(".hitl-bar")).toBeVisible();
   const input = page.locator("textarea.field-multiline-chat");
   await expect(input).toBeVisible();
 
@@ -441,11 +466,105 @@ test("拖宽时锁定纵向阅读位置", async ({ page }) => {
   expect(bottomAfter.max - bottomAfter.scrollTop).toBeLessThan(2);
 });
 
+test("ActionChain 与 Room 在亮暗主题共用节点色", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "light"));
+  await openProject(page);
+  await page.locator(".agent-list li", { hasText: "architect" }).click();
+  const graph = page.locator(".ac-canvas");
+  const node = graph.getByRole("button").first();
+  await node.press("Enter");
+  await expect(node).toHaveAttribute("aria-pressed", "true");
+  await expect(node).toHaveCSS("outline-style", "solid");
+
+  const setDark = (dark: boolean) =>
+    page.evaluate((enabled) => document.documentElement.classList.toggle("dark", enabled), dark);
+  const compactColors = new Map<boolean, string>();
+  for (const dark of [false, true]) {
+    await setDark(dark);
+    const compactColor = await graph
+      .locator(".ac-legend-swatch--compact")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect(graph.locator(".ac-legend-swatch--unknown")).not.toHaveCSS(
+      "background-color",
+      compactColor,
+    );
+    compactColors.set(dark, compactColor);
+
+    const nodeColor = await node
+      .locator(".ac-node-dot")
+      .evaluate((el) => getComputedStyle(el).fill);
+    await expect(node.locator(".ac-node-colorbar")).toHaveCSS("fill", nodeColor);
+    await expect(page.locator(".ac-detail-colorbar")).toHaveCSS("background-color", nodeColor);
+
+    for (const width of [1600, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const scale of ["1", "1.1"]) {
+        await page.evaluate(
+          (value) => document.documentElement.style.setProperty("--font-scale", value),
+          scale,
+        );
+        const legendFits = await graph
+          .locator(".ac-legend")
+          .evaluate((legend) => legend.scrollWidth <= legend.clientWidth);
+        expect(legendFits, `${width}px at scale ${scale}, dark=${dark}`).toBe(true);
+      }
+    }
+  }
+  expect(compactColors.get(false)).not.toBe(compactColors.get(true));
+
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(page.locator(".hitl-bar")).toBeVisible();
+  await page.locator(".room-list-row", { hasText: "backend" }).click();
+  const compactCard = page.locator('.turn-card[data-turn-id$=":compact"]');
+  await compactCard.locator(".tc-toggle").click();
+  const compactDot = compactCard.locator(".node--compact .node-dot");
+  for (const [dark, color] of compactColors) {
+    await setDark(dark);
+    await expect(compactDot).toHaveCSS("background-color", color);
+  }
+});
+
+test("Room 紧凑布局共用头像列，键盘可以选择输入补全", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+  await page.setViewportSize({ width: 900, height: 900 });
+  await openProject(page);
+  await page.locator(".room-list-row", { hasText: "architecture" }).click();
+  const contextToggle = page.locator('[aria-controls="context-sidebar-panel"]');
+  await expect(contextToggle).toHaveAttribute("aria-expanded", "true");
+  await contextToggle.click();
+  await expect(contextToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#context-sidebar-panel")).toBeHidden();
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("@arch");
+  const candidate = page.getByRole("button", { name: "@architect", exact: true });
+  await input.press("Tab");
+  await expect(candidate).toBeFocused();
+  await candidate.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+
+  const messageAvatar = page.locator(".entry-avatar").first();
+  const turnAvatar = page.locator(".tc-avatar").first();
+  for (const [width, avatarSize] of [
+    [900, 40],
+    [740, 32],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(messageAvatar).toHaveCSS("width", `${avatarSize}px`);
+    await expect(turnAvatar).toHaveCSS("width", `${avatarSize}px`);
+    const fits = await page
+      .locator(".chat-toolbar")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fits, `Room 工具栏宽度 ${width}`).toBe(true);
+  }
+});
+
 test("Room 轮次卡默认密度与展开位置", async ({ page }) => {
   await openProject(page);
   await page.locator(".room-list-row", { hasText: "backend" }).click();
   const card = page.locator('.turn-card[data-turn-id$=":closed"]');
   await expect(card).toBeVisible();
+  await expect(card).toHaveAccessibleName("backend");
   await expect(card.locator(".tc-foot")).toHaveCount(0);
   const toggle = card.locator(".tc-toggle");
   await toggle.scrollIntoViewIfNeeded();

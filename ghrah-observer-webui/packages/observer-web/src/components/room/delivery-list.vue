@@ -131,7 +131,7 @@ function retry() {
 <style scoped>
 .delivery-list {
   list-style: none;
-  margin: var(--spacing-1) 0 0;
+  margin: 0.25rem 0 0;
   padding: 0;
   color: var(--color-text-muted);
   font-size: var(--font-ui-note);
@@ -148,5 +148,6 @@ function retry() {
 }
 .delivery-error {
   color: var(--color-danger);
+  flex-basis: 100%;
 }
 </style>
