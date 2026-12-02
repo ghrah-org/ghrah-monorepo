@@ -399,9 +399,8 @@ export function useObserver() {
     if (room) await observer?.reader.loadInitial({ projectId: room.project_id, roomId });
   }
 
-  async function loadOlder(roomId: string) {
-    const room = rooms.activeRooms.get(roomId);
-    if (room) await observer?.reader.loadOlder({ projectId: room.project_id, roomId });
+  async function loadOlder(target: RoomTarget) {
+    if (isActiveRoom(target)) await observer?.reader.loadOlder(target);
   }
 
   async function refreshRoom(target: RoomTarget, turnId?: string) {

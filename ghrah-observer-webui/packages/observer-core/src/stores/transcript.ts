@@ -213,6 +213,7 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
         : new Map(state.entries.map((entry) => [entry.entry_id, entry]));
     for (const entry of page.entries) {
       if (mode === "incremental" && advancingFrom !== null && entry.seq <= advancingFrom) continue;
+      if (mode === "older" && entries.has(entry.entry_id)) continue;
       entries.set(entry.entry_id, entry);
     }
     state.entries = [...entries.values()].sort((left, right) => left.seq - right.seq);

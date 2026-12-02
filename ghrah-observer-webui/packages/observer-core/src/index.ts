@@ -180,6 +180,7 @@ export {
   hasCompleteAgentKey,
   hasCompleteChainTarget,
   type RoomTarget,
+  roomKey,
   type SessionTarget,
   sameAgent,
   sessionKey,

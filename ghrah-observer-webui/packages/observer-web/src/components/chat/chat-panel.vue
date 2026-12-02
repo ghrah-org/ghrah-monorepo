@@ -8,6 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 import type { ChainTarget, ChatBlock, OptimisticChatEntry } from "@ghrah/observer-core";
 import { generateRequestId, type RoomSendPayload } from "@ghrah/protocol";
 import {
+  roomKey,
   useAgentsStore,
   useChatStore,
   useConnectionStore,
@@ -51,7 +52,7 @@ const agents = useAgentsStore();
 const rooms = useRoomsStore();
 const transcript = useTranscriptStore();
 const connection = useConnectionStore();
-const { roomSend, refreshRoom } = useObserver();
+const { roomSend, refreshRoom, loadOlder } = useObserver();
 const refreshing = ref(false);
 const deliveryError = ref("");
 async function refreshDeliveries() {
@@ -125,11 +126,42 @@ onScopeDispose(() => {
 
 /** 视口距底部在该阈值内视为"贴底"，新消息到达时才自动跟随滚底。 */
 const NEAR_BOTTOM_PX = 40;
+const HISTORY_TRIGGER_PX = 96;
 const sticky = ref(true);
 
-const room = computed(() => rooms.rooms.get(props.roomId) ?? null);
+const room = computed(() => {
+  const current = rooms.rooms.get(props.roomId);
+  return current?.project_id === props.projectId ? current : null;
+});
 
 const roomEntries = computed(() => transcript.entriesOf(props));
+const historyScope = computed(() => roomKey(props));
+const historyCursor = computed(() => transcript.room(props)?.nextBeforeSeq ?? null);
+const historyLoaded = computed(() => transcript.has(props) && roomEntries.value.length > 0);
+const historyRequest = ref<string | null>(null);
+const historyError = ref(false);
+const loadingHistory = computed(() => historyRequest.value === historyScope.value);
+const canLoadHistory = computed(
+  () => !!room.value && historyCursor.value !== null && connection.state === "connected",
+);
+watch([historyScope, historyCursor], () => {
+  historyError.value = false;
+});
+
+async function loadEarlier() {
+  if (!canLoadHistory.value || loadingHistory.value) return;
+  const scope = historyScope.value;
+  historyRequest.value = scope;
+  historyError.value = false;
+  try {
+    await loadOlder({ projectId: props.projectId, roomId: props.roomId });
+  } catch {
+    if (historyScope.value === scope) historyError.value = true;
+  } finally {
+    if (historyRequest.value === scope) historyRequest.value = null;
+  }
+}
+
 const outgoingCount = computed(
   () =>
     chat.entries.filter(
@@ -239,10 +271,12 @@ function retrySend(clientSeq: number) {
 /** 旧核会静默忽略 content_blocks：服务端回读没带回媒体块时给出可见提示。 */
 const blockLossNotice = computed(() => chat.blockLossRooms.has(props.roomId));
 
+let previousScrollTop = 0;
 function scrollToBottom() {
-  if (messageContainer.value) {
-    messageContainer.value.scrollTop = messageContainer.value.scrollHeight;
-  }
+  const el = messageContainer.value;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+  previousScrollTop = el.scrollTop;
 }
 
 function isNearBottom(): boolean {
@@ -260,24 +294,67 @@ const { onScroll } = useTabScrollRestore(messageContainer, {
 let applyingWidth = false;
 
 function handleScroll(): void {
+  const el = messageContainer.value;
+  if (!el) return;
+  const enteredHistory =
+    previousScrollTop > HISTORY_TRIGGER_PX && el.scrollTop <= HISTORY_TRIGGER_PX;
+  previousScrollTop = el.scrollTop;
   // 调宽引起的滚动是程序式位置校正，不代表用户改变贴底/上翻意图。
   if (!applyingWidth) sticky.value = isNearBottom();
   onScroll();
+  if (enteredHistory && !applyingWidth && !sticky.value && !historyError.value && el.isConnected)
+    void loadEarlier();
 }
 
-function firstVisibleEntry(el: HTMLElement): { node: HTMLElement; offset: number } | null {
-  const containerTop = el.getBoundingClientRect().top;
-  for (const node of el.querySelectorAll<HTMLElement>("[data-room-item]")) {
+interface HistoryAnchor {
+  scope: string;
+  entryId?: string;
+  turnId?: string;
+  offset: number;
+}
+
+function firstVisibleEntry(el: HTMLElement): HistoryAnchor | null {
+  const container = el.getBoundingClientRect();
+  for (const node of el.querySelectorAll<HTMLElement>(
+    "[data-room-item][data-entry-id], [data-room-item][data-turn-id]",
+  )) {
     const rect = node.getBoundingClientRect();
-    if (rect.bottom > containerTop) return { node, offset: rect.top - containerTop };
+    if (rect.top >= container.bottom) break;
+    if (rect.bottom <= container.top) continue;
+    const { entryId, turnId } = node.dataset;
+    const replyTurn =
+      entryId && roomEntries.value.find((entry) => entry.entry_id === entryId)?.turn_id;
+    return {
+      scope: historyScope.value,
+      entryId,
+      turnId: turnId ?? replyTurn ?? undefined,
+      offset: rect.top - container.top,
+    };
   }
   return null;
 }
 
-function restoreEntryAnchor(el: HTMLElement, anchor: { node: HTMLElement; offset: number }) {
+function restoreEntryAnchor(el: HTMLElement, anchor: HistoryAnchor) {
+  if (anchor.scope !== historyScope.value) return;
+  const entry = anchor.entryId
+    ? el.querySelector<HTMLElement>(
+        `[data-room-item][data-entry-id="${CSS.escape(anchor.entryId)}"]`,
+      )
+    : null;
+  const node =
+    entry ??
+    (anchor.turnId
+      ? el.querySelector<HTMLElement>(
+          `[data-room-item][data-turn-id="${CSS.escape(anchor.turnId)}"]`,
+        )
+      : null);
+  if (!node) return;
   const containerTop = el.getBoundingClientRect().top;
-  const delta = anchor.node.getBoundingClientRect().top - containerTop - anchor.offset;
+  const delta = node.getBoundingClientRect().top - containerTop - anchor.offset;
   if (Math.abs(delta) > 0.5) el.scrollTop += delta;
+  previousScrollTop = el.scrollTop;
+  // 内容变化后的滚动恢复会在下一 tick 执行，先记录锚点校正后的位置。
+  onScroll();
 }
 
 let roomLayout: {
@@ -298,8 +375,7 @@ function restoreRoomLayout() {
   roomLayout = null;
   if (!saved || saved.container !== messageContainer.value || applyingWidth) return;
   if (saved.atBottom) scrollToBottom();
-  else if (saved.anchor && saved.container.contains(saved.anchor.node))
-    restoreEntryAnchor(saved.container, saved.anchor);
+  else if (saved.anchor) restoreEntryAnchor(saved.container, saved.anchor);
 }
 
 /**
@@ -318,7 +394,7 @@ function applyConversationWidth(value: number, commit: boolean) {
     // 读一次 scrollHeight 强制回流，再按锚点校正位置。
     void el.scrollHeight;
     if (keepBottom) {
-      el.scrollTop = el.scrollHeight;
+      scrollToBottom();
       return;
     }
     if (anchor) restoreEntryAnchor(el, anchor);
@@ -390,7 +466,7 @@ function displayName(id: string): string {
         @scroll.passive="handleScroll"
       >
         <RoomConversation
-          :key="room.room_id"
+          :key="historyScope"
           :room-id="roomId"
           :project-id="projectId"
           :can-send="canChat"
@@ -398,7 +474,31 @@ function displayName(id: string): string {
           @open-agent="emit('openAgent', $event)"
           @vue:before-update="captureRoomLayout"
           @vue:updated="restoreRoomLayout"
-        />
+        >
+          <template #history>
+            <div v-if="historyLoaded" class="room-history-pager">
+              <UiButton
+                v-if="historyCursor !== null"
+                type="button"
+                variant="ghost"
+                size="xs"
+                :aria-busy="loadingHistory"
+                :aria-disabled="loadingHistory || !canLoadHistory"
+                @click="loadEarlier"
+              >
+                {{
+                  loadingHistory
+                    ? t("room.history.loading")
+                    : historyError
+                      ? t("room.history.retry")
+                      : t("room.history.loadEarlier")
+                }}
+              </UiButton>
+              <span v-else role="status">{{ t("room.history.start") }}</span>
+              <span v-if="historyError" role="alert">{{ t("room.history.loadFailed") }}</span>
+            </div>
+          </template>
+        </RoomConversation>
       </div>
 
       <!-- 左右各一只手柄；窄屏列宽本就该占满，不放手柄以免诱导用户把自己拖窄。 -->
@@ -482,6 +582,20 @@ function displayName(id: string): string {
   overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.room-history-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-ui-note);
+}
+
+.room-history-pager [role="alert"] {
+  color: var(--color-danger);
 }
 
 .room-header {

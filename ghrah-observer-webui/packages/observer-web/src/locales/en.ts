@@ -559,6 +559,15 @@ export default {
     reject: "Reject",
   },
   room: {
+    history: {
+      loadEarlier: "Load earlier messages",
+      loading: "Loading earlier messages…",
+      retry: "Retry loading earlier messages",
+      loadFailed: "Could not load earlier messages.",
+      start: "Start of Room history",
+      turnIndex: "Jump to turn",
+      turnOption: "{agent} · Turn {n}",
+    },
     card: {
       turnIndex: "Turn {n}",
       steps: "{n} steps",

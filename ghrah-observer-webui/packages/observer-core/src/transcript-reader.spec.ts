@@ -145,6 +145,53 @@ it("drains incremental pages without replacing the earlier cursor and loads more
   ).toEqual([1, 2, 3, 4, 5]);
 });
 
+it("shares concurrent older reads and preserves newer facts when an older page overlaps", async () => {
+  const { reader, roomTranscript } = setup();
+  const older = deferred<RoomTranscriptView>();
+  const boundary = entry(4, { content: "Current history entry" });
+  roomTranscript
+    .mockResolvedValueOnce(page([boundary], { next_before_seq: 4, has_more: true }))
+    .mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(page([entry(5)], { next_since_seq: 5 }));
+  await reader.loadInitial(target);
+  const before = reader.loadOlder(target);
+  expect(reader.loadOlder(target)).toBe(before);
+  await vi.advanceTimersByTimeAsync(0);
+  const after = reader.refreshRoom(target);
+  expect(roomTranscript).toHaveBeenCalledTimes(2);
+  older.resolve(
+    page([entry(2), entry(3), { ...boundary, content: "Older snapshot" }], {
+      next_before_seq: null,
+    }),
+  );
+  await Promise.all([before, after]);
+  const store = useTranscriptStore();
+  expect(store.entriesOf(target)).toEqual([entry(2), entry(3), boundary, entry(5)]);
+  expect(store.room(target)).toMatchObject({ nextBeforeSeq: null, nextSinceSeq: 5 });
+  await reader.loadOlder(target);
+  expect(roomTranscript).toHaveBeenCalledTimes(3);
+});
+
+it("retains the previous cursor and page when an older page cannot advance", async () => {
+  const { reader, roomTranscript } = setup();
+  roomTranscript
+    .mockResolvedValueOnce(page([entry(3)], { next_before_seq: 3, has_more: true }))
+    .mockResolvedValueOnce(page([entry(3)], { next_before_seq: 3, has_more: true }))
+    .mockResolvedValueOnce(page([], { next_before_seq: null, has_more: false }));
+  await reader.loadInitial(target);
+  await expect(reader.loadOlder(target)).rejects.toMatchObject({ code: "cursor_stalled" });
+  const store = useTranscriptStore();
+  expect(store.entriesOf(target)).toEqual([entry(3)]);
+  expect(store.room(target)?.nextBeforeSeq).toBe(3);
+  await reader.loadOlder(target);
+  expect(roomTranscript).toHaveBeenLastCalledWith(
+    "p",
+    "r",
+    expect.objectContaining({ beforeSeq: 3 }),
+  );
+  expect(store.room(target)?.nextBeforeSeq).toBeNull();
+});
+
 it("continues from the committed cursor after reaching the catch-up batch limit", async () => {
   const { reader, roomTranscript } = setup();
   roomTranscript

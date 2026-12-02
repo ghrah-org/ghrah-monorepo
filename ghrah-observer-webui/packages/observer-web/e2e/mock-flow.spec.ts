@@ -1,6 +1,10 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { ObserverClient } from "@ghrah/observer-core";
-import { AgentSnapshotSchema, RoomInfoPayloadSchema } from "@ghrah/protocol";
+import {
+  AgentSnapshotSchema,
+  RoomInfoPayloadSchema,
+  type RoomTranscriptView,
+} from "@ghrah/protocol";
 
 // Agent 由模板创建：模板身份来自 Subject 模板库，mock 内置一份同 id 的模板。
 const MOCK_TEMPLATE_ID = "mock.template";
@@ -376,6 +380,148 @@ test("mock: create entity, start, create Session, send message and read offline 
     await expect(assembly).toContainText("Filesystem");
     expect(pageErrors).toEqual([]);
   } finally {
+    const current = await client.getProject(projectId);
+    const project = (current.data as { project: { version: number } }).project;
+    await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });
+    await client.disconnect();
+  }
+});
+
+function firstVisible(page: Page) {
+  return page.locator(".chat-conversation").evaluate((el) => {
+    const { top, bottom } = el.getBoundingClientRect();
+    const rows = el.querySelectorAll<HTMLElement>(
+      "[data-room-item][data-entry-id], [data-room-item][data-turn-id]",
+    );
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top && rect.top < bottom) {
+        return { id: row.dataset.entryId ?? row.dataset.turnId, offset: rect.top - top };
+      }
+    }
+    return null;
+  });
+}
+
+test("pages a long Room history without shifting the reader or losing new messages", async ({
+  page,
+}) => {
+  const client = new ObserverClient("ws://127.0.0.1:4113/ws");
+  await client.connect();
+  const name = `long-history-${crypto.randomUUID()}`;
+  const created = await client.createProject(name, { projectRootLocator: "/mock/long-history" });
+  const projectId = (created.data as { project: { project_id: string } }).project.project_id;
+
+  let releasePage!: () => void;
+  const heldPage = new Promise<void>((resolve) => {
+    releasePage = resolve;
+  });
+
+  try {
+    const response = await client.createRoom(projectId, "Long history");
+    const room = RoomInfoPayloadSchema.parse((response.data as { room: unknown }).room);
+    const endpoint = `/api/v1/projects/${projectId}/rooms/${room.room_id}/transcript`;
+    const send = async (start: number, last: number) => {
+      for (let first = start; first <= last; first += 50) {
+        const responses = await Promise.all(
+          Array.from({ length: Math.min(50, last - first + 1) }, (_, offset) =>
+            client.roomSend(room.room_id, { message: `History message ${first + offset}` }),
+          ),
+        );
+        expect(responses.every(({ success }) => success)).toBe(true);
+      }
+    };
+    await send(1, 925);
+    const agent = AgentSnapshotSchema.parse(
+      (
+        await client.createAgentEntity({
+          project_id: projectId,
+          name: "history-worker",
+          template_id: MOCK_TEMPLATE_ID,
+          revision: 1,
+          start: true,
+        })
+      ).data,
+    );
+    const { agent_id: agentId } = agent.identity;
+    expect((await client.joinRoom(room.room_id, agentId, "agent", "history-worker")).success).toBe(
+      true,
+    );
+    await send(926, 975);
+    expect((await client.leaveRoom(room.room_id, agentId)).success).toBe(true);
+    await send(976, 1000);
+    await expect
+      .poll(async () => {
+        const response = await page.request.get(
+          `http://127.0.0.1:4114${endpoint}?before_seq=976&limit=50`,
+        );
+        const history: RoomTranscriptView = await response.json();
+        return history.turns.filter(({ status }) => status === "closed").length;
+      })
+      .toBe(50);
+
+    const cursors: string[] = [];
+    await page.route(
+      (url) => url.pathname === endpoint,
+      async (route) => {
+        const before = new URL(route.request().url()).searchParams.get("before_seq");
+        if (before === null) return route.continue();
+        cursors.push(before);
+        if (cursors.length === 1) return route.fulfill({ status: 503, body: "{}" });
+        if (cursors.length === 2) await heldPage;
+        return route.continue();
+      },
+    );
+    await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+    await page.goto("/");
+    await page.locator(".project-item", { hasText: name }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    const container = page.locator(".chat-conversation");
+    const messages = container.locator("[data-room-item][data-entry-id]");
+    await expect(messages).toHaveCount(50);
+    await expect
+      .poll(() => container.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(2);
+    await container.evaluate((el) => {
+      el.scrollTop = 24;
+    });
+    await expect(container.getByRole("alert")).toHaveText("Could not load earlier messages.");
+    await expect(messages).toHaveCount(50);
+    expect(cursors).toEqual(["951"]);
+
+    await container.getByRole("button", { name: "Retry loading earlier messages" }).press("Enter");
+    await expect(
+      container.getByRole("button", { name: "Loading earlier messages…" }),
+    ).toBeVisible();
+    const anchor = await firstVisible(page);
+    expect(anchor?.id).toBeTruthy();
+    expect(
+      (await client.roomSend(room.room_id, { message: "New message during history fetch" }))
+        .success,
+    ).toBe(true);
+    releasePage();
+    await expect(messages).toHaveCount(101);
+    await expect(
+      container.getByText("New message during history fetch", { exact: true }),
+    ).toBeAttached();
+    expect(cursors).toEqual(["951", "951"]);
+    const restoredOffset = await container.evaluate((el, id) => {
+      const row = [...el.querySelectorAll<HTMLElement>("[data-room-item]")].find(
+        (item) => (item.dataset.entryId ?? item.dataset.turnId) === id,
+      );
+      return row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+    }, anchor!.id);
+    expect(restoredOffset).not.toBeNull();
+    expect(Math.abs(restoredOffset! - anchor!.offset)).toBeLessThanOrEqual(2);
+
+    const index = container.getByRole("combobox", { name: "Jump to turn" });
+    await expect(index.locator("option")).toHaveCount(51);
+    const firstTurn = await index.locator("option").nth(1).getAttribute("value");
+    await index.press("ArrowDown");
+    await expect(container.locator(`[data-turn-id="${firstTurn}"] .tc-toggle`)).toBeFocused();
+    await expect(index).toHaveValue("");
+  } finally {
+    releasePage();
     const current = await client.getProject(projectId);
     const project = (current.data as { project: { version: number } }).project;
     await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });

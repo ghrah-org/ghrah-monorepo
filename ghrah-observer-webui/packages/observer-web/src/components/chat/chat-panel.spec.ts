@@ -17,8 +17,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const roomSendMock = vi.fn();
 const refreshRoomMock = vi.fn();
+const loadOlderMock = vi.fn();
 vi.mock("@/composables/useObserver", () => ({
-  useObserver: () => ({ roomSend: roomSendMock, refreshRoom: refreshRoomMock }),
+  useObserver: () => ({
+    roomSend: roomSendMock,
+    refreshRoom: refreshRoomMock,
+    loadOlder: loadOlderMock,
+  }),
 }));
 
 import ChatPanel from "./chat-panel.vue";
@@ -100,7 +105,12 @@ function setup() {
   return { rooms, chat, connection };
 }
 
-function applyTranscript(roomId: string, entries: TranscriptEntryView[], incremental = false) {
+function applyTranscript(
+  roomId: string,
+  entries: TranscriptEntryView[],
+  incremental = false,
+  beforeSeq: number | null = null,
+) {
   const target = { projectId: "p1", roomId };
   const transcript = useTranscriptStore();
   const state = transcript.enterRoom(target);
@@ -112,10 +122,10 @@ function applyTranscript(roomId: string, entries: TranscriptEntryView[], increme
       room_id: roomId,
       entries,
       turns: [],
-      next_before_seq: null,
+      next_before_seq: beforeSeq,
       next_since_seq: seq,
       latest_seq: seq,
-      has_more: false,
+      has_more: beforeSeq !== null,
       read_at: "",
     },
     incremental ? "incremental" : "initial",
@@ -153,6 +163,29 @@ describe("ChatPanel", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     roomSendMock.mockReset();
+    loadOlderMock.mockReset();
+  });
+
+  it("offers a retry for the same history cursor and marks the beginning", async () => {
+    setup();
+    const tail = logEntry("r1", 2, "user", "human", "Tail");
+    applyTranscript("r1", [tail], false, 2);
+    loadOlderMock.mockRejectedValueOnce(new Error("unavailable"));
+    const wrapper = mountPanel();
+    const pager = () => wrapper.get(".room-history-pager");
+    await pager().get("button").trigger("click");
+    expect(pager().get('[role="alert"]').text()).toBe("Could not load earlier messages.");
+    expect(wrapper.text()).toContain("Tail");
+    loadOlderMock.mockImplementationOnce(async () => {
+      applyTranscript("r1", [logEntry("r1", 1, "user", "human", "Older"), tail]);
+    });
+    await pager().get("button").trigger("click");
+    expect(loadOlderMock.mock.calls).toEqual([
+      [{ projectId: "p1", roomId: "r1" }],
+      [{ projectId: "p1", roomId: "r1" }],
+    ]);
+    expect(pager().text()).toContain("Start of Room history");
+    expect(wrapper.text()).toContain("Older");
   });
 
   it("shows empty state when room does not exist", () => {

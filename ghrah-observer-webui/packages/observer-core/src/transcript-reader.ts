@@ -26,6 +26,7 @@ interface RoomWork {
   state: TranscriptRoom;
   request: ReturnType<typeof createHttpAbortController>;
   tail: Promise<void>;
+  older?: Promise<void>;
   turnIds: Set<string>;
   timer?: unknown;
   scheduledAt: number;
@@ -352,12 +353,29 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
 
   function loadOlder(target: RoomTarget) {
     const work = workFor(target);
-    return enqueue(work, async () => {
+    if (work.older) return work.older;
+    work.older = enqueue(work, async () => {
       const cursor = work.state.nextBeforeSeq;
       if (cursor === null) return;
       const page = await readPage(work, { beforeSeq: cursor, limit: 50 });
-      if (current(work)) applyPage(work, page, "older");
-    }).finally(() => scheduleNext(work));
+      if (!current(work)) return;
+      const next = page.next_before_seq;
+      if (
+        (next !== null && (next >= cursor || !page.entries.some((entry) => entry.seq < cursor))) ||
+        (next === null && page.has_more)
+      ) {
+        throw new HttpError({
+          code: "cursor_stalled",
+          status: 0,
+          message: "transcript 历史游标未前进",
+        });
+      }
+      applyPage(work, page, "older");
+    }).finally(() => {
+      work.older = undefined;
+      scheduleNext(work);
+    });
+    return work.older;
   }
 
   function refreshRoom(target: RoomTarget, turnId?: string) {

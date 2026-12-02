@@ -86,6 +86,54 @@ function hydrate(entries: TranscriptEntryView[], turns: TurnCardView[]) {
   return { store, state };
 }
 
+it("keeps the turn card when its opener is loaded from an older page and supports keyboard navigation", async () => {
+  const current = turn({ status: "closed", opener_entry_id: null });
+  const reply = entry({
+    entry_id: "reply",
+    message_id: "reply-message",
+    seq: 2,
+    author_type: "agent",
+    author: current.agent_name,
+    turn_id: current.turn_id,
+    ability: "end_task",
+    content: "Persisted reply",
+  });
+  const { store, state } = hydrate(
+    [reply, entry({ entry_id: "later", message_id: "later", seq: 3 })],
+    [current],
+  );
+  const wrapper = mount(RoomConversation, { props: target, attachTo: document.body });
+  const card = wrapper.get(".turn-card");
+  expect(card.get(".tc-last").text()).toBe("Persisted reply");
+  const older = entry({ content: "The earlier opener" });
+  store.applyPage(
+    state,
+    {
+      project_id: target.projectId,
+      room_id: target.roomId,
+      entries: [older],
+      turns: [{ ...current, opener_entry_id: older.entry_id }],
+      next_before_seq: null,
+      next_since_seq: null,
+      latest_seq: 3,
+      has_more: false,
+      read_at: "",
+    },
+    "older",
+  );
+  await wrapper.vm.$nextTick();
+  expect(wrapper.get(".turn-card").element).toBe(card.element);
+  expect(
+    wrapper.findAll("[data-room-item]").map((item) => item.attributes("data-entry-id")),
+  ).toEqual([older.entry_id, undefined, "later"]);
+  expect(wrapper.findAll(".tc-last").map((item) => item.text())).toEqual(["Persisted reply"]);
+  const index = wrapper.get('select[aria-label="Jump to turn"]');
+  expect(index.text()).toContain("The earlier opener");
+  await index.setValue(current.turn_id);
+  await wrapper.vm.$nextTick();
+  expect(document.activeElement).toBe(card.get(".tc-toggle").element);
+});
+
 it("confirms and aborts only the card's turn, then opens the persisted recovery branch", async () => {
   const active = turn({ status: "open" });
   hydrate([entry()], [active]);

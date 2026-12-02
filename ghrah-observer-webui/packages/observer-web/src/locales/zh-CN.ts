@@ -534,6 +534,15 @@ export default {
     reject: "拒绝",
   },
   room: {
+    history: {
+      loadEarlier: "加载更早消息",
+      loading: "正在加载更早消息…",
+      retry: "重试加载更早消息",
+      loadFailed: "无法加载更早的消息。",
+      start: "已到 Room 历史起点",
+      turnIndex: "跳转到轮次",
+      turnOption: "{agent} · 第 {n} 轮",
+    },
     card: {
       turnIndex: "第 {n} 轮",
       steps: "{n} 步",
