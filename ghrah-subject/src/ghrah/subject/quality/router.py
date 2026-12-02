@@ -5,7 +5,7 @@
 """质量检查 REST 路由。
 
 挂在 Observer FastAPI app 的 ``/api/v1/quality`` 下。领域层
-:class:`ghrah.quality.service.QualityCheckService` 是判定与任务状态的权威；
+:class:`ghrah.subject.quality.service.QualityCheckService` 是判定与任务状态的权威；
 这里只做三件事：参数收窄、领域模型 → wire 视图的转换、领域错误 → HTTP 语义。
 
 任务执行在服务进程内异步进行，创建与查询都是短请求；``POST /tasks`` 默认
@@ -25,19 +25,19 @@ from ghrah.protocol.quality_control import (
     QualityCheckStatusView,
     QualityCheckSummaryView,
 )
-from ghrah.quality.errors import QualityCheckError
-from ghrah.quality.models import (
+from pydantic import BaseModel, ConfigDict, Field
+
+from ghrah.subject.quality.config import QualityHttpConfig
+from ghrah.subject.quality.errors import QualityCheckError
+from ghrah.subject.quality.locate import locate_ability_package
+from ghrah.subject.quality.models import (
     Budget,
     CheckReport,
     CheckStatus,
     CheckSummary,
     QualityCheckHandle,
 )
-from ghrah.quality.service import QualityCheckService, QualityCheckSettings
-from pydantic import BaseModel, ConfigDict, Field
-
-from ghrah.subject.quality.config import QualityHttpConfig
-from ghrah.subject.quality.locate import locate_ability_package
+from ghrah.subject.quality.service import QualityCheckService, QualityCheckSettings
 
 __all__ = ["create_router"]
 

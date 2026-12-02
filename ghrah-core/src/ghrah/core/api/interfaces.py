@@ -39,12 +39,6 @@ from ghrah.protocol.ability_tree import (
 )
 from ghrah.protocol.interface import Interface, InterfaceRegistry
 from ghrah.protocol.payloads.content import InputContentBlock
-from ghrah.protocol.quality_control import (
-    QualityCheckHandleView,
-    QualityCheckReportView,
-    QualityCheckStatusView,
-    QualityCheckSummaryView,
-)
 from ghrah.protocol.shell_allow import (
     ShellAllowValidationRequest,
     ShellBuiltinRulesRequest,
@@ -101,10 +95,6 @@ __all__ = [
     "AbilitiesPackageGroupsGlobalRequest",
     "AbilitiesChangesRequest",
     "AbilitiesContentRequest",
-    "AbilitiesQualityCreateRequest",
-    "AbilitiesQualityListRequest",
-    "AbilitiesQualityResultRequest",
-    "AbilitiesQualityStatusRequest",
     "AbilitiesTreeRequest",
     "AgentCreateFromTemplateRequest",
     "AgentCreateRequest",
@@ -713,64 +703,6 @@ class AbilitiesDisableToolRequest(BaseModel):
     change: UnbindToolRequest
 
 
-class AbilitiesQualityCreateRequest(BaseModel):
-    """``abilities.quality_create`` 的请求信封。
-
-    ``root`` 由调用方显式给出（检查不猜存储位置）；``package`` 是被检查包根。
-    ``auto_start`` 为 ``False`` 时只入库、进入 ``pending``，等 ``quality_start`` 启动。
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    root: str
-    package: str
-    skill: str | None = None
-    project_id: str | None = None
-    model_endpoint: str | None = None
-    max_turns: int | None = Field(default=None, ge=1)
-    max_tool_calls: int | None = Field(default=None, ge=0)
-    timeout_s: int | None = Field(default=None, ge=1)
-    auto_start: bool = True
-
-
-class AbilitiesQualityStartRequest(BaseModel):
-    """``abilities.quality_start`` 的请求信封。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    root: str
-    check_id: str
-
-
-class AbilitiesQualityStatusRequest(BaseModel):
-    """``abilities.quality_status`` 的请求信封。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    root: str
-    check_id: str
-
-
-class AbilitiesQualityResultRequest(BaseModel):
-    """``abilities.quality_result`` 的请求信封。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    root: str
-    check_id: str
-
-
-class AbilitiesQualityListRequest(BaseModel):
-    """``abilities.quality_list`` 的请求信封。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    root: str
-    limit: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-    project_id: str | None = None
-
-
 class TurnGetRequest(BaseModel):
     """读取单个所属轮次。"""
 
@@ -974,31 +906,6 @@ CORE_CATALOG_INTERFACES = InterfaceRegistry(
             "abilities.mcp_install",
             AbilitiesMcpInstallRequest,
             AbilityMcpInstallView,
-        ),
-        Interface(
-            "abilities.quality_create",
-            AbilitiesQualityCreateRequest,
-            QualityCheckHandleView,
-        ),
-        Interface(
-            "abilities.quality_status",
-            AbilitiesQualityStatusRequest,
-            QualityCheckStatusView,
-        ),
-        Interface(
-            "abilities.quality_result",
-            AbilitiesQualityResultRequest,
-            QualityCheckReportView,
-        ),
-        Interface(
-            "abilities.quality_list",
-            AbilitiesQualityListRequest,
-            Page[QualityCheckSummaryView],
-        ),
-        Interface(
-            "abilities.quality_start",
-            AbilitiesQualityStartRequest,
-            QualityCheckStatusView,
         ),
     )
 )

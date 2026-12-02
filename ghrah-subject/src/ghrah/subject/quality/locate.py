@@ -27,7 +27,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from ghrah.quality.errors import QualityRequestError, QualityUnavailableError
+
+from ghrah.subject.quality.errors import QualityRequestError, QualityUnavailableError
 
 __all__ = ["locate_ability_package"]
 

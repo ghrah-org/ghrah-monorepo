@@ -15,8 +15,8 @@ from importlib import resources
 from pathlib import Path
 
 import pytest
-from ghrah.quality.errors import QualityRequestError
 
+from ghrah.subject.quality.errors import QualityRequestError
 from ghrah.subject.quality.locate import locate_ability_package
 
 from .quality_helpers import make_package

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generated_by": "scripts/check_core_semantics.py --update",
-  "note": "Core 运行时面的 Subject 语义存量基线。只降不升：新增泄漏请先迁移，不要直接 --update；下降后可用 --update 收紧。2026-12-01 登记：质量检查任务归属 Project（efc7dc37）为产品需求，新增 ghrah/quality/** 与 core/api 质量接口的 project_id 存量，待后续按 Core 适配计划迁移。",
+  "note": "Core 运行时面的 Subject 语义存量基线。只降不升：新增泄漏请先迁移，不要直接 --update。下降后可用 --update 收紧。2026-12-02 质量检查实现迁至 ghrah-subject，原 ghrah/quality/** 的 project_id 存量已清零，基线同步收紧。",
   "symbols": {
     "project_id": "\\bproject_id\\b",
     "project": "\\bproject\\b",
@@ -61,19 +61,13 @@
       "ghrah/communication/mailbox_reader.py": 2,
       "ghrah/communication/message_manager.py": 4,
       "ghrah/communication/sqlite_message_store.py": 2,
-      "ghrah/core/api/handlers/quality.py": 6,
-      "ghrah/core/api/interfaces.py": 2,
       "ghrah/core/read/ability.py": 2,
       "ghrah/core/read/ability_admin.py": 1,
       "ghrah/core/read/ability_catalog.py": 8,
       "ghrah/core/read/mailbox.py": 1,
       "ghrah/core/unit.py": 16,
       "ghrah/core/units/registry.py": 1,
-      "ghrah/core/wiring.py": 1,
-      "ghrah/quality/models.py": 2,
-      "ghrah/quality/service.py": 10,
-      "ghrah/quality/store.py": 16,
-      "ghrah/quality/task.py": 4
+      "ghrah/core/wiring.py": 1
     },
     "room_id(s)": {
       "ghrah/ability/builtin/cluster/operations/send.py": 7,

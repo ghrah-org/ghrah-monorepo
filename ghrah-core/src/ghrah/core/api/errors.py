@@ -28,33 +28,10 @@ from ghrah.core.read.mailbox import (
     MailboxUnavailableError,
     MessageNotFoundError,
 )
-from ghrah.quality.errors import QualityCheckError, QualityNotReadyError
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["CoreApiError", "translate"]
-
-_QUALITY_CODES: dict[str, ProblemCode] = {
-    "invalid_request": ProblemCode.INVALID_ARGUMENT,
-    "invalid_input": ProblemCode.INVALID_PACKAGE,
-    "not_found": ProblemCode.NOT_FOUND,
-    "not_ready": ProblemCode.FAILED_PRECONDITION,
-    "unavailable": ProblemCode.UNAVAILABLE,
-    "budget_exceeded": ProblemCode.FAILED_PRECONDITION,
-    "engine_failure": ProblemCode.INTERNAL,
-    "invalid_report": ProblemCode.INTERNAL,
-}
-"""质量检查错误码 → 统一错误码；未登记的一律 ``INTERNAL``。"""
-
-
-def _quality_problem(exc: QualityCheckError) -> tuple[ProblemCode, dict[str, object]]:
-    """把质量检查错误翻译成 (错误码, 结构化细节)。"""
-
-    code = _QUALITY_CODES.get(exc.code, ProblemCode.INTERNAL)
-    details: dict[str, object] = {"reason": exc.code}
-    if isinstance(exc, QualityNotReadyError) and exc.state:
-        details["state"] = exc.state
-    return code, details
 
 
 class CoreApiError(ApiError):
@@ -167,11 +144,6 @@ def translate(capability: str) -> Iterator[None]:
                 capability=capability,
                 detail=str(exc),
             ),
-        ) from exc
-    except QualityCheckError as exc:
-        code, details = _quality_problem(exc)
-        raise CoreApiError(
-            Problem.make(code, capability=capability, detail=str(exc), details=details),
         ) from exc
     except Exception as exc:  # 兜底：任何陌生异常都不许穿出边界
         logger.exception("capability %s raised unexpected error", capability)

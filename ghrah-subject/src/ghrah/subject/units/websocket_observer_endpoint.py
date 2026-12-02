@@ -15,10 +15,10 @@ from typing import Any
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from ghrah.protocol.types import CommandType, EventType, Message
-from ghrah.quality import QualityCheckService, QualityCheckSettings
 
 from ghrah.subject.config import SubjectConfig
 from ghrah.subject.evolution.router import create_router
+from ghrah.subject.quality import QualityCheckService, QualityCheckSettings
 from ghrah.subject.quality.config import QualityHttpConfig
 from ghrah.subject.quality.router import create_router as create_quality_router
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command

@@ -15,12 +15,12 @@ from typing import Any
 
 import httpx2 as httpx
 from fastapi import FastAPI
-from ghrah.quality.engine.fake import FakeEngine
-from ghrah.quality.models import ItemStatus, Severity, StaticItem
-from ghrah.quality.service import QualityCheckService
 
 from ghrah.subject.quality.config import QualityHttpConfig
+from ghrah.subject.quality.engine.fake import FakeEngine
+from ghrah.subject.quality.models import ItemStatus, Severity, StaticItem
 from ghrah.subject.quality.router import create_router
+from ghrah.subject.quality.service import QualityCheckService
 
 _TERMINAL = {"done", "failed", "interrupted"}
 _SKILL = "demo-guide"

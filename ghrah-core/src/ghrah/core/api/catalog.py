@@ -28,14 +28,7 @@ from ghrah.protocol.ability_control import (
     AbilityPackageImportView,
     AbilityPackageVersionProfileView,
 )
-from ghrah.protocol.quality_control import (
-    QualityCheckHandleView,
-    QualityCheckReportView,
-    QualityCheckStatusView,
-    QualityCheckSummaryView,
-)
 from ghrah.protocol.shell_allow import ShellAllowValidationRequest, ShellBuiltinRulesView
-from ghrah.protocol.views.common import Page
 
 from ghrah.core.api.runtime import CoreCatalogRuntime
 
@@ -132,57 +125,6 @@ class CoreCatalog:
             request=request.model_dump(mode="json"),
         )
         return AbilityMcpInstallView.model_validate(raw)
-
-    async def quality_create(
-        self,
-        *,
-        root: str,
-        package: str,
-        skill: str | None = None,
-        model_endpoint: str | None = None,
-        max_turns: int | None = None,
-        max_tool_calls: int | None = None,
-        timeout_s: int | None = None,
-        auto_start: bool = True,
-    ) -> QualityCheckHandleView:
-        """创建一次质量检查任务，立即返回 ``check_id``。
-
-        ``auto_start=False`` 时只入库（状态 ``pending``），由 ``quality_start`` 启动。
-        """
-        raw = await self._call(
-            "abilities.quality_create",
-            root=root,
-            package=package,
-            skill=skill,
-            model_endpoint=model_endpoint,
-            max_turns=max_turns,
-            max_tool_calls=max_tool_calls,
-            timeout_s=timeout_s,
-            auto_start=auto_start,
-        )
-        return QualityCheckHandleView.model_validate(raw)
-
-    async def quality_status(self, *, root: str, check_id: str) -> QualityCheckStatusView:
-        """查询检查任务状态。"""
-        raw = await self._call("abilities.quality_status", root=root, check_id=check_id)
-        return QualityCheckStatusView.model_validate(raw)
-
-    async def quality_result(self, *, root: str, check_id: str) -> QualityCheckReportView:
-        """读取检查报告；任务未完成时抛 ``FAILED_PRECONDITION``。"""
-        raw = await self._call("abilities.quality_result", root=root, check_id=check_id)
-        return QualityCheckReportView.model_validate(raw)
-
-    async def quality_list(
-        self, *, root: str, limit: int = 50, cursor: str | None = None
-    ) -> Page[QualityCheckSummaryView]:
-        """列出根下的检查任务。"""
-        raw = await self._call("abilities.quality_list", root=root, limit=limit, cursor=cursor)
-        return Page[QualityCheckSummaryView].model_validate(raw)
-
-    async def quality_start(self, *, root: str, check_id: str) -> QualityCheckStatusView:
-        """启动一条待启动（或被中断）的任务。"""
-        raw = await self._call("abilities.quality_start", root=root, check_id=check_id)
-        return QualityCheckStatusView.model_validate(raw)
 
     async def aclose(self) -> None:
         """释放内部资源（幂等）。"""

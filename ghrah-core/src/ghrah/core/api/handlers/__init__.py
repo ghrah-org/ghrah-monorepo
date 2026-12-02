@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from ghrah.protocol.interface import Handler
 
 from ghrah.core.api.handlers.abilities import make_ability_handlers, make_catalog_handlers
@@ -21,7 +19,6 @@ from ghrah.core.api.handlers.mailbox import make_mailbox_handlers
 from ghrah.core.api.handlers.manifests import make_manifest_handlers
 from ghrah.core.api.handlers.messages import make_message_handlers
 from ghrah.core.api.handlers.nodes import make_node_handlers
-from ghrah.core.api.handlers.quality import make_quality_handlers
 from ghrah.core.api.handlers.session_write import make_session_write_handlers
 from ghrah.core.api.handlers.sessions import make_session_handlers
 from ghrah.core.api.handlers.shell import make_shell_handlers
@@ -71,12 +68,11 @@ def build_handlers(
     }
 
 
-def build_catalog_handlers(abilities: AbilityReadStore, quality: Any) -> dict[str, Handler]:
+def build_catalog_handlers(abilities: AbilityReadStore) -> dict[str, Handler]:
     """汇总全局目录端口的处理器（无作用域，不打开数据库）。
 
     Args:
         abilities: 能力关系库只读适配层（``scope_id=None``）
-        quality: 质量检查服务（持有后台任务生命周期）
 
     Returns:
         能力名到处理器的映射
@@ -84,5 +80,4 @@ def build_catalog_handlers(abilities: AbilityReadStore, quality: Any) -> dict[st
     return {
         **make_catalog_handlers(abilities),
         **make_shell_handlers(),
-        **make_quality_handlers(quality),
     }
