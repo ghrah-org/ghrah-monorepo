@@ -172,51 +172,23 @@ schema=1（A）只有"初始化"一种语义：`initialize_skills` 只补缺失�
 
 ## 8. 会话注入（技能目录如何进入模型上下文）
 
-### 8.1 接线
+### 8.1 接线与注入时序
 
-| 步 | 位置 | 说明 |
-| --- | --- | --- |
-| 1 | `core/unit.py:654-660` | **仅当** `config.skill_root` 为真才 `SkillAbilityProvider.from_root(...)`；注释明确"未注入即不接线…零隐式" |
-| 2 | `core/unit.py:674` | 传入 `SupervisorActor(skill_provider=...)` |
-| 3 | `communication/supervisor.py:102`、`:143-144` | 持有 |
-| 4 | `agents/base.py:1668`、`:1701`、`agents/builder.py:278`、`context/rebase.py:112` | 逐层下传 |
-| 5 | `scheme/execution/context.py:92-93` | 放进服务表 `ServiceKey.SKILL_PROVIDER`（`scheme/execution/execution_services.py:83`） |
+1. [`agents/base.py`](../ghrah-core/src/ghrah/agents/base.py) 的 `ActorAgent.__init__()` 为装有工具面的 Agent 注册 `SKILL_CATALOG`。`_action()` 先取经过窗口管理的会话消息，再调用 `AssemblyRuntime.assemble()`。
+2. [`context/assembly/skill.py`](../ghrah-core/src/ghrah/context/assembly/skill.py) 的 `provide_skill_catalog()` 调用当前 Agent 的 `_read_skill_reminder()`。[工具面 `read_skill_groups()`](../ghrah-core/src/ghrah/ability/surface/runtime.py) 从当前授权视图读取技能，按该 Agent 当前绑定的成员分成两组。
+3. `SkillReminder.render()` 结合两组技能与上次绑定目录的摘要，生成本次提醒。[`context/assembly/runtime.py`](../ghrah-core/src/ghrah/context/assembly/runtime.py) 把有内容且预算允许的快照项合成一条请求尾部消息，角色为 `user`，来源为 `assembly:snapshot`。
+4. 模型请求信封记录本次快照的内容与装入结果，随迭代节点保存。自动目录只在发送视图中出现，会话消息增量不含这条快照。显式读取的技能正文由内容接口按需处理。
 
-`load_skill_catalog()`（`scheme/loading/skill_context.py:311`）本身在 `ghrah-core/src` **没有生产调用点**（只有 `scheme/__init__.py:99` 导出与文档示例）。真实注入直接吃 `provider.scan()` 的结果——别被函数名误导。
+### 8.2 目录内容
 
-### 8.2 注入时序
+| 当前目录 | 本次提醒 |
+| --- | --- |
+| 有已绑定技能 | 发当前完整目录，列名称和摘要。与上次不同则提示替换旧目录。 |
+| 有可见但未绑定的技能 | 另外列名称并提示使用 `bind_member`。只有未绑定技能时只发这段提示。 |
+| 两组都空 | 从有绑定技能变为空时给一次清空提醒，目录持续为空则省略。 |
+| 读取失败或预算不足 | 本次省略目录，信封标记为 `failed` 或 `evicted`。 |
 
-`core/context/manager.py:46` 导入 `digest_skill_catalog`、`render_skill_catalog`；`get_llm_messages` 在**窗口管理之后**追加一条目录消息（`:1114-1119`）。`_skill_catalog_message`（`:1121-1161`）的分支：
-
-| 条件 | 行为 | 行号 |
-| --- | --- | --- |
-| `provider` 为 `None` | 不注入 | `:1121-…` |
-| 有 provider 但缺 `message_factory` | warning `skill_provider is wired but message_factory is missing — skill catalog injection skipped` | `:1121-1161` |
-| 扫描抛错 | warning `skill catalog scan failed — injection skipped` | 同上 |
-| **从未发布过且清单为空** | 不注入 | `:1142-1144` |
-| 正常 | `digest_skill_catalog(scan.skills)` 判 first/changed；有扫描 issue 时告警 `skill catalog: %d skill(s) failed to scan and are omitted`；变化时日志 `skill catalog changed — injecting the replacement catalog`；最后 `create_message(role="user", text=render_skill_catalog(..., changed=changed), source="skill:catalog")` | `:1157-1161` |
-
-要点：注入是一条**`role="user"` 的独立消息**，`source="skill:catalog"`，不是 system prompt 拼接；它出现在窗口管理之后，所以**不参与压缩历史**，每轮按需重算。
-
-### 8.3 渲染模板
-
-`render_skill_catalog`（`scheme/loading/skill_context.py:135-160`，与 A 的 `skills/catalog.py:75-98` 逐字相同）：
-
-```
-<system-reminder>
-A skill is a reusable set of task-specific instructions. The following skills are available in this session:
-
-<available_skills>
-- `<name>`: <description>
-</available_skills>
-
-If a task clearly matches a skill's description, apply the approach it describes. This catalog contains summaries only — skill bodies are not included in this message.
-</system-reminder>
-```
-
-变化版首行替换为 `The available skill catalog changed. This complete catalog replaces every earlier available-skills list in this session:`；空清单另有 `No skills are currently available. Do not use names from earlier skill catalogs.`。
-
-细节：描述先做空白折叠，超过 `CATALOG_DESCRIPTION_MAX_CHARS = 500`（`:60`）截为 497 + `...`（`:100-113`）；文本转义 `&`/`<`/`>`（`:329-331`）；清单里用的是 `catalog_name`（= 成员键，`scheme/loading/ability_scan.py:175-182`），全名只用于去重与定位。
+[`ability/loading/skill_context.py`](../ghrah-core/src/ghrah/ability/loading/skill_context.py) 中的 `next_skill_reminder()` 与 `render_skill_catalog()` 负责绑定目录的版本比较和文本渲染。目录摘要按会话或定时任务分支分别维护，同一次请求重试沿用该请求的比较基准。
 
 ## 9. `load_skill` 工具
 
@@ -275,7 +247,7 @@ If a task clearly matches a skill's description, apply the approach it describes
 | S-05 | 内置根优先于用户根，用户不能覆盖内置技能 | `ability_scan.py:554`、`:569-578` |
 | S-06 | `ensure_locks` 永不覆盖既有 lock，`relock` 是唯一覆盖路径 | `ability_scan.py:795-863`、`:866-886` |
 | S-07 | 漂移结果三态：`True` / `False` / `None`（无法裁决）；`None` 不等于安全 | `skill_models.py:115-160` |
-| S-08 | 注入消息恒为 `role="user"` + `source="skill:catalog"`，且不进入压缩历史 | `manager.py:1114-1161` |
+| S-08 | 目录随 `role="user"`、`source="assembly:snapshot"` 的快照发给模型，会话历史不保存该快照 | `context/assembly/runtime.py` |
 | S-09 | 目录描述上限 500 字符，超出截断而非报错 | `skill_context.py:60`、`:100-113` |
 | S-10 | `load_skill` 按"全名 → 成员键 → 容器"三级匹配，匹配不唯一即报错 | `skill_provider.py:101-129` |
 
@@ -335,6 +307,6 @@ print([s.catalog_name for s in scan.skills])
 print(p.get_skill("my_skill"))  # 三级匹配
 ```
 
-6. 模型侧验证：目录清单会以 `role="user"`、`source="skill:catalog"` 的消息出现；命中后模型应调 `load_skill(full_name=...)`。
+6. 模型侧验证：目录清单随 `role="user"`、`source="assembly:snapshot"` 的快照发给模型。需要技能正文时，模型应调用 `load_skill`。
 
 **注意**：由于 D-SKL-1，第 4 步在当前代码里可能产出 schema=1 的 lock，而 `verify` 会报 `lock schema='1' 与当前 2 不符`。这是已知缺陷，不是你的包写错了。

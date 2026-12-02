@@ -21,6 +21,8 @@ from ghrah.core.agents import (
     AgentInstanceStore,
     AgentInstanceStoreError,
     AssemblyError,
+    config_from_snapshot,
+    config_to_snapshot,
     resolve_assembly,
 )
 from ghrah.manifest.types import PermissionFlags
@@ -136,6 +138,26 @@ def test_resolve_assembly_maps_config() -> None:
     assert resolved.surface is not None
     assert resolved.surface.mode == "static"
     assert [item.ability_name for item in resolved.abilities] == [FS_MEMBER]
+
+
+def test_user_turn_time_survives_instance_snapshot() -> None:
+    spec = AgentAssemblySpec.model_validate(
+        {
+            "name": "weekly",
+            "config": _config(
+                context={"current_time_at": "user_turn_start", "include_turn_number": True}
+            ),
+            "members": [{"member": FS_MEMBER}],
+        }
+    )
+    config = resolve_assembly(spec, _source()).config
+    snapshot = config_to_snapshot(config)
+    assert config_from_snapshot(snapshot).current_time_at == "user_turn_start"
+    assert config_from_snapshot(snapshot).include_turn_number is True
+    snapshot.pop("include_turn_number")
+    assert config_from_snapshot(snapshot).include_turn_number is False
+    snapshot.pop("current_time_at")
+    assert config_from_snapshot(snapshot).current_time_at is None
 
 
 def test_member_without_request_keeps_package_declaration() -> None:

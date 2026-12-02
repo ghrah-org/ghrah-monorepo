@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from ghrah.ability.execution.execution_services import ExecutionServices
+from ghrah.ability.execution.execution_services import USER_TURN_SCOPE, ExecutionServices
 from ghrah.ability.execution.hook_runner import HookRunner
 from ghrah.ability.execution.hook_store import HookStore
 from ghrah.ability.execution.hooks import HookPoint, HookResult
@@ -680,10 +680,8 @@ class LocalAbilityExecutor(AbilityExecutor):
     ) -> HITLWaitResult:
         """处理 HITL Hook 结果。
 
-        在单体模式下，创建 asyncio.Future 等待 HITL 审批：
-        1. 生成 promise_id，发布 HITLRequestEvent（携带 promise_id）到 EventPublisher
-        2. 创建 HITL Future（promise 登记到注册表）并等待
-        3. 收到审批结果后继续或终止
+        在单体模式下，先登记 promise 和等待 Future，再发布 HITL 请求事件，
+        确保事件发布期间收到的审批也能唤醒当前执行。
 
         Args:
             hook_result: Hook 返回的结果
@@ -697,25 +695,12 @@ class LocalAbilityExecutor(AbilityExecutor):
         tool_call_id = call.tool_call_id or uuid.uuid4().hex
         promise_id = uuid.uuid4().hex
 
-        # 发布 HITL 请求事件（promise_id 随载荷下发，Observer 凭此回发审批；
-        # reason 为触发审批的 Hook 拦截原因，审批人可见"为何要审"）
-        await self._event_publisher.publish(
-            HITLRequestEvent(
-                agent_name=self._agent_name,
-                ability_name=call.member.member,
-                tool_call=dict(call.arguments),
-                context={"tool_call_id": tool_call_id},
-                promise_id=promise_id,
-                reason=hook_result.message or "",
-                shell_remember=hook_result.shell_remember,
-            )
-        )
-
-        # 创建 Future 并等待
+        # 先登记等待，再让前端看到请求，避免快速回复找不到 promise。
         future = self._hitl_store.create_future(
             agent_name=self._agent_name,
             ability_name=call.member.member,
             tool_call_id=tool_call_id,
+            turn_scope=services.get(USER_TURN_SCOPE),
         )
         if self._hitl_promise_registry is not None:
             self._hitl_promise_registry.register(
@@ -732,62 +717,77 @@ class LocalAbilityExecutor(AbilityExecutor):
         )
         wait_timeout = self._hitl_degraded_timeout if degraded else self._hitl_timeout
 
-        # 等待 HITL 结果（带超时）
         try:
-            hitl_result: HITLResult = await asyncio.wait_for(future, timeout=wait_timeout)
-            outcome: HitlOutcome = "approved" if hitl_result.approved else "rejected"
-            # 任何人工响应都证明审批通道在线——熔断计数全量复位
-            self._consecutive_hitl_timeouts = 0
-            if self._hitl_promise_registry is not None:
-                self._hitl_promise_registry.remove(promise_id)
-            logger.info(
-                f"LocalAbilityExecutor[{self._agent_name}] HITL {outcome}: "
-                f"ability={call.member.member}, tool_call_id={tool_call_id}"
-            )
+            # 发布 HITL 请求事件（promise_id 随载荷下发，Observer 凭此回发审批；
+            # reason 为触发审批的 Hook 拦截原因，审批人可见"为何要审"）
             await self._event_publisher.publish(
-                HITLResolvedEvent(
+                HITLRequestEvent(
                     agent_name=self._agent_name,
+                    ability_name=call.member.member,
+                    tool_call=dict(call.arguments),
+                    context={"tool_call_id": tool_call_id},
                     promise_id=promise_id,
-                    ability_name=call.member.member,
-                    tool_call_id=tool_call_id,
-                    status=outcome,
+                    reason=hook_result.message or "",
+                    shell_remember=hook_result.shell_remember,
                 )
             )
-            return HITLWaitResult(
-                outcome=outcome,
-                promise_id=promise_id,
-                tool_call_id=tool_call_id,
-                reason=hitl_result.result,
-            )
-        except TimeoutError:
-            self._consecutive_hitl_timeouts += 1
-            logger.warning(
-                f"LocalAbilityExecutor[{self._agent_name}] HITL request timed out: "
-                f"ability={call.member.member}, tool_call_id={tool_call_id}, "
-                f"consecutive={self._consecutive_hitl_timeouts}"
-            )
-            if self._hitl_promise_registry is not None:
-                self._hitl_promise_registry.remove_triplet(
-                    agent_name=self._agent_name,
-                    ability_name=call.member.member,
-                    tool_call_id=tool_call_id,
+
+            # 等待 HITL 结果（带超时）
+            try:
+                hitl_result: HITLResult = await asyncio.wait_for(future, timeout=wait_timeout)
+                outcome: HitlOutcome = "approved" if hitl_result.approved else "rejected"
+                # 任何人工响应都证明审批通道在线——熔断计数全量复位
+                self._consecutive_hitl_timeouts = 0
+                if self._hitl_promise_registry is not None:
+                    self._hitl_promise_registry.remove(promise_id)
+                logger.info(
+                    f"LocalAbilityExecutor[{self._agent_name}] HITL {outcome}: "
+                    f"ability={call.member.member}, tool_call_id={tool_call_id}"
                 )
-            await self._event_publisher.publish(
-                HITLResolvedEvent(
-                    agent_name=self._agent_name,
+                await self._event_publisher.publish(
+                    HITLResolvedEvent(
+                        agent_name=self._agent_name,
+                        promise_id=promise_id,
+                        ability_name=call.member.member,
+                        tool_call_id=tool_call_id,
+                        status=outcome,
+                    )
+                )
+                return HITLWaitResult(
+                    outcome=outcome,
                     promise_id=promise_id,
-                    ability_name=call.member.member,
                     tool_call_id=tool_call_id,
-                    status="timeout",
+                    reason=hitl_result.result,
                 )
-            )
-            return HITLWaitResult(
-                outcome="timeout",
-                promise_id=promise_id,
-                tool_call_id=tool_call_id,
-                degraded=degraded,
-                degraded_timeout=self._hitl_degraded_timeout,
-            )
+            except TimeoutError:
+                self._consecutive_hitl_timeouts += 1
+                logger.warning(
+                    f"LocalAbilityExecutor[{self._agent_name}] HITL request timed out: "
+                    f"ability={call.member.member}, tool_call_id={tool_call_id}, "
+                    f"consecutive={self._consecutive_hitl_timeouts}"
+                )
+                if self._hitl_promise_registry is not None:
+                    self._hitl_promise_registry.remove_triplet(
+                        agent_name=self._agent_name,
+                        ability_name=call.member.member,
+                        tool_call_id=tool_call_id,
+                    )
+                await self._event_publisher.publish(
+                    HITLResolvedEvent(
+                        agent_name=self._agent_name,
+                        promise_id=promise_id,
+                        ability_name=call.member.member,
+                        tool_call_id=tool_call_id,
+                        status="timeout",
+                    )
+                )
+                return HITLWaitResult(
+                    outcome="timeout",
+                    promise_id=promise_id,
+                    tool_call_id=tool_call_id,
+                    degraded=degraded,
+                    degraded_timeout=self._hitl_degraded_timeout,
+                )
 
         finally:
             if self._hitl_promise_registry is not None:

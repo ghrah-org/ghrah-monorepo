@@ -406,6 +406,7 @@ class SubjectConfig:
     # 策略只在 Agent spawn 时被核定并物化进关系库，运行期读取只认关系库事实，
     # 不重新读取本配置，也不把 manifest 模板当授权来源。
     ability_grant_policy: GrantPolicy | None = None
+    prompt_behavior: str = ""
     # 仅进程内受信部署代码设置；不从 Skill 正文、annotations 或模型输入解析。
     mcp: McpDeploymentConfig | None = None
 
@@ -590,6 +591,7 @@ class SubjectConfig:
         - GHRAH_SUBJECT_HITL_CONSECUTIVE_TIMEOUT_LIMIT（连续超时熔断阈值，0=禁用）
         - GHRAH_SUBJECT_HITL_DEGRADED_TIMEOUT（熔断降级后的等待秒数，默认 30）
         - GHRAH_SUBJECT_ENVIRONMENT_INJECTION（环境信息注入开关，true/false）
+        - GHRAH_SUBJECT_PROMPT_BEHAVIOR（会话固定系统提示词的公共行为规范）
         """
         hitl_policy = HITLPolicyConfig(
             auto_approve_abilities=os.environ.get(
@@ -797,6 +799,7 @@ class SubjectConfig:
                 "GHRAH_SUBJECT_MANIFEST_ROOT", os.path.expanduser("~/.ghrah/manifests")
             ),
             hitl_policy=hitl_policy,
+            prompt_behavior=os.environ.get("GHRAH_SUBJECT_PROMPT_BEHAVIOR", ""),
             core=core,
             log_level=os.environ.get("GHRAH_SUBJECT_LOG_LEVEL", "INFO"),
             log_levels=os.environ.get("GHRAH_SUBJECT_LOG_LEVELS", ""),

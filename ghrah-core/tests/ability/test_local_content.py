@@ -75,11 +75,10 @@ async def content(tmp_path):
 
 async def test_catalog_document_attachment_and_context_use_one_grant(content):
     store, provider, cm, _, _ = content
-    # 目录不再由 ContextManager 注入（改由工具面按绑定轴注入）；内容端口仍须
-    # 用同一份授予给出"只有摘要、没有正文"的目录。
-    catalog = await provider.catalog_text()
-    assert "reports/guide" in catalog
-    assert "# 报告编写" not in catalog
+    skills = await provider.skills()
+    assert [item["full_name"] for item in skills] == ["reports/guide"]
+    assert skills[0]["description"] == "使用获准模板和写作指南整理报告。"
+    assert "content" not in skills[0]
     before = await store.view(ADMIN, ALICE)
     loaded = await provider.load_skill("reports/guide")
     assert "# 报告编写" in loaded["content"]
@@ -349,7 +348,7 @@ async def test_revocation_during_multichunk_read_never_inserts_partial_text(cont
     with pytest.raises(AccessError):
         await provider.load_into_context(cm, "reports", "skill/guide")
     assert cm.message_store.current_messages == before
-    assert "reports/guide" not in await provider.catalog_text()
+    assert all(item["full_name"] != "reports/guide" for item in await provider.skills())
 
 
 async def test_run_change_permanently_invalidates_old_service_and_context(content):

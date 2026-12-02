@@ -137,7 +137,7 @@ scheme/
 | 审批为什么超时 | `scheme/execution/executor.py` | `handle_hitl_hook_result`（唯一 `wait_for`） |
 | 循环为什么回滚 | `agents/base.py` | `_drive_loop` 的 `except` `:906-971` |
 | 压缩为什么触发 | `core/context/manager.py` | `check_compact_trigger` `:1255-1273` |
-| 技能为什么没注入 | `core/context/manager.py` | `_skill_catalog_message` `:1121-1161` |
+| 技能为什么没注入 | `context/assembly/skill.py`、`context/assembly/runtime.py` | `provide_skill_catalog()` 读取目录，`assemble()` 记录读取与预算结果 |
 | 技能名为什么调不到 | `scheme/loading/skill_provider.py` | `get_skill`（三级匹配） |
 | 事件为什么没到前端 | `subject/server/event_bus.py` | `emit_core_event`（未归属事件丢弃 `:184-192`） |
 

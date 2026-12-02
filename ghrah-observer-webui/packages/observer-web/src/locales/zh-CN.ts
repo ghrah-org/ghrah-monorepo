@@ -788,6 +788,8 @@ export default {
       systemPrompt: "系统提示词",
       systemPromptExample: "你负责把零散进展整理成结构化周报：先列事实，再给结论。",
       maxIterations: "最大迭代数（-1 表示不限）",
+      includeTurnTime: "在每轮用户对话的首次模型请求中附上开轮时间",
+      includeTurnNumber: "在模型请求中附上当前用户轮次的编号和状态",
       maxIterationsHint:
         "一次任务最多允许几轮工具调用。-1 表示不限；像 6 这样的小值能让运行更可控。",
       communicationTimeout: "通信超时（秒）",

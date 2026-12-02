@@ -2182,10 +2182,9 @@ Hook 裁决有四条分支（`ghrah-core/src/ghrah/ability/execution/executor.py
 ### 8.7 未核实项
 
 1. **`tool_list` 这个名字**：全仓 `*.py` 检索无 `tool_list` / `list_tools` / `tools_list` 符号。本文件把"给模型的工具清单"解释为 `ToolSurfaceRuntime.refresh()`（`ghrah-core/src/ghrah/ability/surface/runtime.py:137`）。若原意另有所指，需补一次定点确认。
-2. **`_skill_catalog_digest`**：全仓只在 `ghrah-core/src/ghrah/context/manager.py:719` 出现一次（仅赋值 `None`），`__init__` 中没有初始化、也没有任何读取方；该属性当前的实际作用未核实。
-3. **`persistence/prune.py`**：`ghrah-core/src/ghrah/context/persistence/` 下存在该模块，本章未纳入分析范围，其与 `delete_checkpoint` 的关系未核实。
-4. **`snapshot_payloads="boundaries"` 对 `memory`/`json_file` 的实测行为**：代码路径明确（`ghrah-core/src/ghrah/context/persistence/checkpoint.py:72`），但本章未运行验证。
-5. **协议侧 `ability_control.py` 的字段级约束**：本章只用到该模块的视图类型名与 `format` 取值，未逐字段核对每个视图的必填与取值范围。
+2. **`persistence/prune.py`**：`ghrah-core/src/ghrah/context/persistence/` 下存在该模块，本章未纳入分析范围，其与 `delete_checkpoint` 的关系未核实。
+3. **`snapshot_payloads="boundaries"` 对 `memory`/`json_file` 的实测行为**：代码路径明确（`ghrah-core/src/ghrah/context/persistence/checkpoint.py:72`），但本章未运行验证。
+4. **协议侧 `ability_control.py` 的字段级约束**：本章只用到该模块的视图类型名与 `format` 取值，未逐字段核对每个视图的必填与取值范围。
 
 ## 9. 业务域：Project / Room / Task / Workspace
 

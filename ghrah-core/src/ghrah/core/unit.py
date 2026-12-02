@@ -32,6 +32,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from ghrah.protocol.types import (
@@ -79,6 +80,7 @@ from ghrah.ability.surface.config import (
     DEFAULT_SEARCH_LIMIT,
 )
 from ghrah.communication.errors import RegistryError
+from ghrah.communication.message_manager import ScheduledTask
 from ghrah.communication.supervisor import SupervisorActor
 from ghrah.core.ability_protocol import AbilityProtocol
 from ghrah.core.event_publisher import EventPublisher
@@ -199,6 +201,7 @@ class CoreUnitConfig:
     hitl_consecutive_timeout_limit: int = 0
     hitl_degraded_timeout: float = 30.0
     environment_injection: bool = False
+    prompt_behavior: str = ""
     command_runner: Any = None
     shell_cwd_provider: Callable[[], Awaitable[str | None]] | None = None
     shell_allow_lookup: ShellAllowLookup | None = None
@@ -732,6 +735,29 @@ class CoreUnit:
         """启动 Unit（幂等空实现 — 路由注册由 bridge 完成）。"""
         logger.debug("CoreUnit started")
 
+    async def schedule_task(
+        self,
+        *,
+        agent_id: str,
+        run_at: datetime,
+        content: str,
+        session_id: str | None = None,
+        branch_id: str | None = None,
+        interval_seconds: int | None = None,
+    ) -> ScheduledTask:
+        """登记以当前已提交历史为起点的定时任务，供受信宿主调用。"""
+        manager = self._require_supervisor().message_manager
+        if manager is None:
+            raise RuntimeError("Scheduled tasks require a persistent MessageManager")
+        return await manager.schedule_task(
+            agent_id=agent_id,
+            run_at=run_at,
+            content=content,
+            session_id=session_id,
+            branch_id=branch_id,
+            interval_seconds=interval_seconds,
+        )
+
     async def stop(self) -> None:
         """停止 Unit：清理 pending HITL（futures + promises）并终止所有 Agent（幂等）。"""
         if self._stopped:
@@ -1025,12 +1051,13 @@ class CoreUnit:
             resolved.config.effective_agent_id, materialization
         )
         try:
-            resolved_config = resolved.config
+            resolved_config = replace(resolved.config, prompt_behavior=self._config.prompt_behavior)
             if self._config.environment_injection:
                 resolved_config = replace(
                     resolved_config,
                     environment_context_injection=True,
                     environment_info=self._environment_snapshot(ability_instances),
+                    read_environment=lambda: self._environment_snapshot(ability_instances),
                 )
                 self._inject_session_info_snapshot(ability_instances, resolved_config)
             agent_name = await supervisor.spawn_agent(

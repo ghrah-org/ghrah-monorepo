@@ -18,7 +18,7 @@ from ghrah.ability.execution.base import Ability
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.scripts.runner import execute_run_script
 from ghrah.ability.surface.assembly import SurfaceThresholds, assemble_surface
-from ghrah.ability.surface.catalog import SurfaceTool, read_agent_catalog
+from ghrah.ability.surface.catalog import SkillSurfaceEntry, SurfaceTool, read_agent_catalog
 from ghrah.ability.surface.config import DEFAULT_LOADED_LIMIT, DEFAULT_SEARCH_LIMIT, SurfaceConfig
 from ghrah.ability.surface.naming import META_TOOL_NAMES, RESERVED_TOOL_NAMES
 from ghrah.ability.surface.search import AgentToolSearch
@@ -30,14 +30,6 @@ DISCLOSURE_GUIDANCE = (
     "When the visible tools are insufficient, use search_tools to discover granted tools, "
     "then describe_tool to inspect their schemas. Described tools may be called directly on "
     "the next turn; execute_tool is also available. Discovery never grants new permissions."
-)
-
-_UNBOUND_SKILLS_TEMPLATE = (
-    "<system-reminder>\n"
-    "These skills are available but not bound to this session: {names}. "
-    "Call bind_member with a catalog name (for example `{example}`) to bind one; "
-    "unbound skills are not part of the catalog above.\n"
-    "</system-reminder>"
 )
 
 
@@ -53,13 +45,6 @@ def _member_forms(name: str) -> set[str]:
     if len(parts) == 2 and parts[0] == parts[1]:
         return {name, f"{parts[0]}.{parts[1]}.{parts[1]}"}
     return {name}
-
-
-def _unbound_skills_note(names: list[str]) -> str:
-    """可见但未绑定技能的提示：只给名字和绑定入口，不展开摘要。"""
-    return _UNBOUND_SKILLS_TEMPLATE.format(
-        names=", ".join(f"`{name}`" for name in names), example=names[0]
-    )
 
 
 def _failure(message: str) -> ActionResult:
@@ -99,13 +84,13 @@ class ToolSurfaceRuntime:
         self.run = ""
         self.closed = False
         self.progressive = False
+        self.discovery_members: tuple[tuple[str, tuple], ...] = ()
         self.executor: Any = None
         self._loaded: dict[str, tuple] = {}
         self._static_names: set[str] = set()
         self._lru: OrderedDict[str, None] = OrderedDict()
         self._audit: list[dict[str, Any]] = []
         self._search: AgentToolSearch | None = None
-        self._skill_digest: str | None = None
         # 绑定集合（成员全名）：权威在实例快照，这里只做镜像；None 表示调用方
         # 没有提供成员轴（旧路径），按"全部可见成员都常驻"处理。
         self._bound: set[str] | None = set(bound) if bound is not None else None
@@ -171,16 +156,8 @@ class ToolSurfaceRuntime:
             await self.table.ability_content.view()  # 先更新受信 MCP 后端可用性。
         return await read_agent_catalog(self.agent, self.run, store=self.store)
 
-    async def skill_reminder(self) -> str | None:
-        """技能成员的注入文本：目录**每轮注入**，变化时改用"完整替换"口径。
-
-        成员来自同一次关系快照（授权表）→ 统一成员记录 → 技能摘要。按绑定轴
-        分流：绑定的技能进正式目录；可见但未绑定的技能只在一行提示里列出，
-        告诉模型可以用 ``bind_member`` 按目录名绑定。目录为空且从未注入过、
-        也没有可见技能时不占上下文。
-        """
-        from ghrah.ability.loading.skill_context import next_skill_reminder
-
+    async def read_skill_groups(self) -> tuple[list[SkillSurfaceEntry], list[SkillSurfaceEntry]]:
+        """读取授权目录并按绑定关系分组，供上下文投影使用。"""
         catalog = await self._catalog()
         skills = list(catalog.skills)
         bound_set = getattr(self, "_bound", None)
@@ -190,15 +167,7 @@ class ToolSurfaceRuntime:
             forms = {form for name in bound_set for form in _member_forms(name)}
             bound = [item for item in skills if item.member.member in forms]
             unbound = [item for item in skills if item.member.member not in forms]
-        text, digest = next_skill_reminder(bound, self._skill_digest)
-        self._skill_digest = digest
-        if not bound and unbound:
-            # 有技能但不绑定：不发"没有技能"的空目录文案，只给可发现提示。
-            text = None
-        if not unbound:
-            return text
-        note = _unbound_skills_note([item.catalog_name for item in unbound])
-        return f"{text}\n\n{note}" if text else note
+        return bound, unbound
 
     async def refresh(self, max_context_length: int | None = None) -> list[dict[str, Any]]:
         """每轮从当前授权与执行对象装配；撤销、版本改变和停止会清理加载集。"""
@@ -295,6 +264,9 @@ class ToolSurfaceRuntime:
             if cost <= remaining:
                 loaded.append(definition)
                 remaining -= cost
+        self.discovery_members = tuple(
+            (name, self._generation(tool)) for name, tool in sorted(ready.items())
+        )
         return static + loaded + extras
 
     async def bound_members(self) -> list[str]:

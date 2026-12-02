@@ -102,6 +102,8 @@ const form = reactive({
   deprecated: props.template?.metadata.deprecated ?? false,
   endpointName: props.template?.model.endpoint_name ?? "",
   systemPrompt: props.template?.prompt.system_prompt ?? "",
+  includeTurnTime: props.template?.context_policy.overrides?.current_time_at === "user_turn_start",
+  includeTurnNumber: props.template?.context_policy.overrides?.include_turn_number ?? false,
   maxIterations: props.template?.context_policy.max_iterations ?? -1,
   communicationTimeout: props.template?.context_policy.communication_timeout ?? 300,
   rows: rowsFromMembers(props.template?.available_members ?? []) as PackageRow[],
@@ -390,6 +392,24 @@ function rowsFromMembers(members: readonly TemplateMember[]): PackageRow[] {
   return [...grouped.values()];
 }
 
+function buildContextPolicy(): NonNullable<AgentTemplateCreateRequest["context_policy"]> {
+  const previous = props.template?.context_policy;
+  const persistence = previous?.overrides?.persistence ?? null;
+  return {
+    max_iterations: form.maxIterations,
+    communication_timeout: form.communicationTimeout,
+    window: previous?.window ?? null,
+    overrides:
+      form.includeTurnTime || form.includeTurnNumber || persistence
+        ? {
+            current_time_at: form.includeTurnTime ? "user_turn_start" : null,
+            include_turn_number: form.includeTurnNumber,
+            persistence,
+          }
+        : null,
+  };
+}
+
 function buildCreatePayload(): AgentTemplateCreateRequest {
   return {
     metadata: {
@@ -403,12 +423,7 @@ function buildCreatePayload(): AgentTemplateCreateRequest {
     },
     model: { endpoint_name: form.endpointName.trim(), model_overrides: null },
     prompt: { system_prompt: form.systemPrompt },
-    context_policy: {
-      max_iterations: form.maxIterations,
-      communication_timeout: form.communicationTimeout,
-      window: null,
-      overrides: null,
-    },
+    context_policy: buildContextPolicy(),
     available_members: buildMembers(),
     permission_request: null,
     path_request: [],
@@ -425,12 +440,7 @@ function buildUpdatePayload(): AgentTemplateUpdateRequest {
     deprecated: form.deprecated,
     model: { endpoint_name: form.endpointName.trim(), model_overrides: null },
     prompt: { system_prompt: form.systemPrompt },
-    context_policy: {
-      max_iterations: form.maxIterations,
-      communication_timeout: form.communicationTimeout,
-      window: null,
-      overrides: null,
-    },
+    context_policy: buildContextPolicy(),
     available_members: buildMembers(),
     permission_request: null,
     path_request: null,
@@ -548,6 +558,14 @@ onMounted(loadOptions);
             rows="13"
             :placeholder="t('config.template.systemPromptExample')"
           />
+        </label>
+        <label class="template-form-check">
+          <input v-model="form.includeTurnTime" type="checkbox" />
+          {{ t("config.template.includeTurnTime") }}
+        </label>
+        <label class="template-form-check">
+          <input v-model="form.includeTurnNumber" type="checkbox" />
+          {{ t("config.template.includeTurnNumber") }}
         </label>
         <label class="template-form-field">
           <span>{{ t("config.template.maxIterations") }}</span>

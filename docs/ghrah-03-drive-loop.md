@@ -229,7 +229,7 @@
 | 接缝 | 位置 | 说明 |
 | --- | --- | --- |
 | 工具面 | `register_ability` `:212-259` → `_refresh_bound_tools` `:416-426` → `_ensure_llm` `:454` 的 `configure_tools` | 工具 schema 来自各能力实现的 `bind_tool()`；新增/移除能力会刷新工具面 |
-| 技能目录注入 | `core/context/manager.py:1114-1161` | 在窗口管理**之后**追加一条 `source="skill:catalog"` 的 user 消息，详见 `ghrah-04-skill-system.md` |
+| 技能目录注入 | `context/assembly/skill.py` → `context/assembly/runtime.py` | 窗口管理完成后，将目录并入请求尾部的 `assembly:snapshot`，详见 [技能系统 §8](ghrah-04-skill-system.md#8-会话注入技能目录如何进入模型上下文) |
 | 能力执行 | `_ability_executor.execute_tool_calls` `:1399-1405` | 详见 `ghrah-01-ability-design-and-implementation.md` §9 |
 | 事件 | `ActionChainUpdatedEvent` `:870-882`、`AgentResponseEvent` `:740-750`、`AgentErrorEvent` `:908-913` | wire 载荷见 `ghrah-protocol/src/ghrah/protocol/payloads/agent.py:194` |
 | 落盘 | `cm.commit_iteration_async` `:861` | Core sqlite 为写侧权威，见 `ghrah-05-build-startup-and-troubleshooting.md` §6 |

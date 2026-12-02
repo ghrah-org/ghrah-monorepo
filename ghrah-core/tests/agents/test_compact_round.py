@@ -29,6 +29,7 @@ from ghrah.chat.content import TextBlock
 from ghrah.chat.format import LLMResponse
 from ghrah.chat.message import ChatMessage
 from ghrah.context.compact import SUMMARY_MESSAGE_PREFIX
+from ghrah.context.manager import REQUEST_START
 from ghrah.core.config import AgentConfig
 from ghrah.core.events import CoreEventType
 from ghrah.core.exceptions import AgentError
@@ -81,6 +82,33 @@ def _summary_llm(summary_text: str = "Compacted summary of earlier rounds.") -> 
 
 def _compact_nodes(history: list[Any]) -> list[Any]:
     return [n for n in history if n.metadata.get("node_kind") == "compact"]
+
+
+async def test_compact_preserves_original_input_during_tool_continuations() -> None:
+    agent = _create_agent(_compact_config())
+    agent._llm = _summary_llm()
+    cm = agent._context_manager
+    question = ChatMessage.user("Current question", metadata={REQUEST_START: True})
+    for message in (
+        ChatMessage.user("Old question"),
+        ChatMessage.ai(text="Old answer"),
+        question,
+        ChatMessage.ai(text="First step"),
+        ChatMessage.ai(text="Second step"),
+    ):
+        cm.begin_iteration()
+        cm.add_messages([message])
+        cm.commit_iteration(ability_names=["conversation"])
+
+    result = await agent._run_compact_round("threshold", protect_current_request=True)
+    assert result["executed"]
+    view = await cm.get_llm_messages(protect_current_request=True)
+    assert "Old question" not in [message.text for message in view]
+    assert [message.text for message in view if message.role != "system"] == [
+        "Current question",
+        "First step",
+        "Second step",
+    ]
 
 
 class TestThresholdTriggerGate:

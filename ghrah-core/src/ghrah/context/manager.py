@@ -25,7 +25,7 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ghrah.context.action_session import ActionSession
 from ghrah.context.branch import ActionBranch
@@ -50,6 +50,27 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["ContextManager"]
+
+USER_TURN_START = "user_turn_start"
+REQUEST_START = "agent_request_start"
+type UserTurnPhase = Literal["new_user_turn", "tool_result_available", "waiting_for_approval"]
+
+
+def is_request_start(message: Any) -> bool:
+    """识别本次 Agent 执行的起始输入，兼容已有会话的用户消息。"""
+    if message.role != "user" or message.metadata.get("execute_ability"):
+        return False
+    metadata = message.metadata
+    return (
+        metadata.get(
+            REQUEST_START,
+            metadata.get(
+                USER_TURN_START,
+                message.source == "human:user" or metadata.get("external_sender") is True,
+            ),
+        )
+        is True
+    )
 
 
 class DeliverySessionUnavailableError(ValueError):
@@ -181,6 +202,7 @@ class ContextManager:
             root_runtime.session.session_id: root_runtime
         }
         self._active_session_id = root_runtime.session.session_id
+        self._scoped_branch_origin: str | None = None
 
         if (
             self._auto_persist
@@ -515,6 +537,7 @@ class ContextManager:
         name: str,
         from_node_id: str | None = None,
         parent_branch_id: str | None = None,
+        branch_id: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> ActionBranch:
         """在同一 Session 内从指定节点创建 Branch，不隐式激活。"""
@@ -526,6 +549,7 @@ class ContextManager:
             name=name,
             parent_branch_id=parent_branch_id,
             fork_point_node_id=from_node_id,
+            branch_id=branch_id,
             metadata=metadata,
         )
         if self._auto_persist and self._persistence is not None:
@@ -575,6 +599,33 @@ class ContextManager:
         if node is None:  # pragma: no cover - SessionRuntime 已校验
             raise RuntimeError("branch head is missing")
         return node
+
+    @contextmanager
+    def use_branch(self, branch_id: str) -> Iterator[None]:
+        """在当前会话的指定分支临时执行，持久选择仍指向原分支。"""
+        self._ensure_not_in_iteration("select a delivery branch")
+        runtime = self._active_runtime
+        if runtime.get_branch(branch_id).lifecycle != "open":
+            raise DeliverySessionUnavailableError("Delivery branch is not open")
+        previous = runtime.active_branch.branch_id
+        original = self._scoped_branch_origin
+        self._scoped_branch_origin = original or previous
+        if previous != branch_id:
+            runtime.activate_branch(branch_id)
+            self._restore_active_context()
+        try:
+            yield
+        finally:
+            self.ensure_iteration_closed()
+            self._scoped_branch_origin = original
+            if self._active_runtime.active_branch.branch_id != previous:
+                self._active_runtime.activate_branch(previous)
+                self._restore_active_context()
+
+    def _session_for_persistence(self, runtime: SessionRuntime) -> ActionSession:
+        if self._scoped_branch_origin is not None and runtime is self._active_runtime:
+            return dataclasses.replace(runtime.session, active_branch_id=self._scoped_branch_origin)
+        return runtime.session
 
     def archive_session(self, session_id: str) -> ActionSession:
         """归档指定 session（lifecycle → archived）。
@@ -715,8 +766,6 @@ class ContextManager:
         self._system_prompt = runtime.session.system_prompt
         self._pending_messages = []
         self._window_occupied = None
-        # Head 变更后历史视图已重建：目录摘要按"首次"文案重新注入
-        self._skill_catalog_digest = None
 
     # ----------------------------------------------------------------
     # 迭代生命周期
@@ -895,7 +944,7 @@ class ContextManager:
         """等待同事务持久化完成，再安装候选内存视图。"""
         changes = ContextChanges(
             agent_name=self._agent_name,
-            sessions=(candidate.get_active_session(),),
+            sessions=(candidate._session_for_persistence(candidate._active_runtime),),
             nodes=(node,),
             branches=(candidate.get_active_session_branch(),),
         )
@@ -1013,18 +1062,57 @@ class ContextManager:
             self._schedule_changes(
                 ContextChanges(
                     agent_name=self._agent_name,
-                    sessions=(runtime.session,),
+                    sessions=(self._session_for_persistence(runtime),),
                     branches=(branch,),
-                    active_session_id=self._active_session_id,
+                    active_session_id=(
+                        self._active_session_id if self._scoped_branch_origin is None else None
+                    ),
                 ),
                 label=f"rollback to branch {branch.branch_id}",
             )
         return branch
 
+    def current_user_turn_number(self) -> int:
+        """返回当前分支已开始的用户轮次数。"""
+        return self.current_user_turn_progress()[0]
+
+    def current_user_turn_progress(self) -> tuple[int, UserTurnPhase | None]:
+        """按原始消息派生轮次和处理阶段，跳过压缩快照及根节点继承历史。"""
+        number = 0
+        state: UserTurnPhase | None = None
+
+        def consume(messages: list[Any], *, pending: bool = False) -> None:
+            nonlocal number, state
+            for message in messages:
+                if getattr(message, "role", None) == "user":
+                    metadata = message.metadata
+                    starts_turn = metadata.get(USER_TURN_START)
+                    if USER_TURN_START not in metadata:
+                        starts_turn = not metadata.get("execute_ability") and (
+                            message.source == "human:user"
+                            or metadata.get("external_sender") is True
+                        )
+                    if starts_turn is True:
+                        number += 1
+                        state = "new_user_turn" if pending else None
+                elif number and getattr(message, "role", None) == "tool":
+                    state = "tool_result_available"
+
+        for node in self.get_history():
+            consume(node.messages_delta)
+        consume(self._pending_messages, pending=True)
+        return number, state
+
+    def request_history(self) -> list[Any]:
+        """返回当前提交链及本轮待提交消息，用于记录发送视图的来源。"""
+        return self._message_store.current_messages + list(self._pending_messages)
+
     async def get_llm_messages(
         self,
         max_tokens: int | None = None,
         filter_fn: Callable | None = None,
+        *,
+        protect_current_request: bool = False,
     ) -> list[Any]:
         """获取 LLM 消息列表。
 
@@ -1034,6 +1122,7 @@ class ContextManager:
         Args:
             max_tokens: 最大 token 数（可选，覆盖 WindowManager 的默认值）
             filter_fn: 消息过滤函数（可选）
+            protect_current_request: 保留本次输入和之后的消息，并校验最终窗口
 
         Returns:
             ChatMessage 列表
@@ -1054,8 +1143,15 @@ class ContextManager:
 
         # 应用窗口管理策略
         if self._window_manager is not None:
-            budget = max_tokens or self._window_manager.max_tokens
-            messages = await self._window_manager.apply(messages, max_tokens=budget)
+            protect_from = None
+            if protect_current_request:
+                protect_from = next(
+                    (i for i in reversed(range(len(messages))) if is_request_start(messages[i])),
+                    len(messages),
+                )
+            messages = await self._window_manager.apply(
+                messages, max_tokens=max_tokens, protect_from=protect_from
+            )
             records = self._window_manager.drain_compaction_records()
             if records:
                 self._pending_compaction.extend(records)
@@ -1540,7 +1636,7 @@ class ContextManager:
             changes = ContextChanges(
                 agent_name=self._agent_name,
                 active_session_id=self._active_session_id,
-                sessions=tuple(runtime.session for runtime in runtimes),
+                sessions=tuple(self._session_for_persistence(runtime) for runtime in runtimes),
                 branches=tuple(
                     branch for runtime in runtimes for branch in runtime.branches.values()
                 ),

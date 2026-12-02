@@ -79,6 +79,7 @@ class WindowOverrides(BaseModel):
     compact_threshold: float | None = None
     compact_keep_recent: int | None = None
     compact_method: str | None = None
+    injection_budget_ratio: float | None = Field(default=None, gt=0, le=1)
 
 
 class PersistenceOverrides(BaseModel):

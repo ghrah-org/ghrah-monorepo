@@ -38,12 +38,17 @@ from ghrah.types.config_types import DEFAULT_WINDOW_MAX_TOKENS
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "RequestBudgetError",
     "WindowStrategy",
     "WindowManager",
     "estimate_tokens",
     "estimate_message_tokens",
     "parse_vendor_window_tokens",
 ]
+
+
+class RequestBudgetError(ValueError):
+    """窗口处理后，模型请求仍超过已知的消息预算。"""
 
 
 def estimate_message_tokens(message: Any) -> int:
@@ -93,6 +98,8 @@ class WindowStrategy(ABC):
     """
 
     skip_when_under_budget: bool = False
+    # 这类策略可以整理受保护的消息，同时保持其位置和协议关联。
+    preserves_messages: bool = False
 
     @abstractmethod
     async def apply(
@@ -114,6 +121,12 @@ class WindowStrategy(ABC):
     def name(self) -> str:
         """策略名称，用于日志和调试。"""
         ...
+
+    async def apply_to_history(
+        self, messages: list[WindowableMessage], token_budget: int, *, protected_count: int
+    ) -> list[WindowableMessage]:
+        """处理旧消息，消息数窗口可扣除尾部已保留的条数。"""
+        return await self.apply(messages, token_budget)
 
 
 def _split_system_messages(
@@ -288,7 +301,11 @@ class WindowManager:
         self._strategies.append(strategy)
 
     async def apply(
-        self, messages: list[WindowableMessage], max_tokens: int | None = None
+        self,
+        messages: list[WindowableMessage],
+        max_tokens: int | None = None,
+        *,
+        protect_from: int | None = None,
     ) -> list[WindowableMessage]:
         """按顺序应用所有策略。
 
@@ -300,11 +317,12 @@ class WindowManager:
         Args:
             messages: 输入消息列表
             max_tokens: 覆盖默认 max_tokens
+            protect_from: 保护该位置起的本轮消息，并检查最终请求预算
 
         Returns:
             压缩后的消息列表
         """
-        if not self._strategies:
+        if not self._strategies and protect_from is None:
             # 仅承载预算落定与观测的管理器：不改写消息，也不付估算开销。
             return list(messages)
 
@@ -315,11 +333,41 @@ class WindowManager:
         else:
             strategies = self._strategies
 
-        result = list(messages)  # 浅拷贝
+        result = messages[:protect_from]
+        protected = messages[protect_from:] if protect_from is not None else []
+        system = []
+        if protect_from is not None:
+            system, _ = _split_system_messages(result)
+            required = system + [msg for msg in protected if msg.role in ("user", "system")]
+            if self._estimator.estimate_messages(required) > budget:
+                raise RequestBudgetError(
+                    f"The system and current input exceed the {budget}-token message budget. "
+                    "Shorten or split your input."
+                )
 
+        protected_count = sum(msg.role != "system" for msg in protected)
         for strategy in strategies:
-            result = await strategy.apply(result, budget)
+            if protected and strategy.preserves_messages:
+                protected = await strategy.apply(protected, budget)
+            remaining = (
+                max(0, budget - self._estimator.estimate_messages(protected))
+                if protected
+                else budget
+            )
+            result = await strategy.apply_to_history(
+                result, remaining, protected_count=protected_count
+            )
 
+        result.extend(protected)
+        if protect_from is not None and self._estimator.estimate_messages(result) > budget:
+            if self._estimator.estimate_messages(system + protected) > budget:
+                raise RequestBudgetError(
+                    f"The system and current turn exceed the {budget}-token message budget. "
+                    "Reduce the amount of information needed in one turn."
+                )
+            raise RequestBudgetError(
+                f"Conversation history exceeds the {budget}-token message budget after windowing."
+            )
         return result
 
     def drain_compaction_records(self) -> list[dict[str, Any]]:

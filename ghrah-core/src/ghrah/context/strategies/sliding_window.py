@@ -54,15 +54,20 @@ class SlidingWindowStrategy(WindowStrategy):
         Returns:
             窗口内的消息列表
         """
+        return await self.apply_to_history(messages, token_budget, protected_count=0)
+
+    async def apply_to_history(
+        self, messages: list[WindowableMessage], token_budget: int, *, protected_count: int
+    ) -> list[WindowableMessage]:
+        """从旧消息中取窗口尾部，给本轮已保护消息留出条数。"""
         system_msgs, other_msgs = _split_system_messages(messages)
+        available = max(0, self._window_size - protected_count)
 
         # 如果消息数在窗口内，直接返回
-        if len(other_msgs) <= self._window_size:
+        if len(other_msgs) <= available:
             return list(messages)
 
-        # 保留最近 window_size 条
-        trimmed = other_msgs[-self._window_size :]
-        return system_msgs + trimmed
+        return system_msgs + other_msgs[len(other_msgs) - available :]
 
     @property
     def name(self) -> str:

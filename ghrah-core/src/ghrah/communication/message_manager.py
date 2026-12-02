@@ -20,7 +20,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapp
 from contextlib import asynccontextmanager
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
+from math import floor
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -65,6 +67,37 @@ class DeliveryState(StrEnum):
 
 
 @dataclass(frozen=True)
+class ScheduledTask:
+    """一条定时规则及其创建时固定的上下文位置。"""
+
+    task_id: str
+    agent_id: str
+    session_id: str
+    anchor_branch_id: str
+    anchor_node_id: str
+    run_at: datetime
+    content: str
+    interval_seconds: int | None = None
+
+
+@dataclass(frozen=True)
+class ScheduledRun:
+    """一次已投递的任务及其独立执行分支。"""
+
+    task_id: str
+    message_id: str
+    session_id: str
+    anchor_branch_id: str
+    anchor_node_id: str
+    scheduled_at: datetime
+
+    @property
+    def branch_id(self) -> str:
+        """以持久消息 ID 作为此次运行的稳定分支 ID。"""
+        return self.message_id
+
+
+@dataclass(frozen=True)
 class MessageRecord:
     """不可变消息及其持久接收者集合。"""
 
@@ -100,6 +133,7 @@ class DeliveryRecord:
     blocked_reason: str | None = None
     last_node_id: str | None = None
     resume_requested: bool = False
+    target_branch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +214,7 @@ CREATE TABLE IF NOT EXISTS mm_deliveries (
     consumed_node_id TEXT,
     consumed_session_id TEXT,
     target_session_id TEXT,
+    target_branch_id TEXT,
     blocked_reason TEXT,
     last_node_id TEXT,
     resume_requested INTEGER NOT NULL DEFAULT 0,
@@ -204,6 +239,24 @@ CREATE TABLE IF NOT EXISTS mm_delivery_results (
     result_node_id TEXT,
     recorded_at REAL NOT NULL,
     content_blocks TEXT
+);
+CREATE TABLE IF NOT EXISTS mm_scheduled_tasks (
+    task_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    anchor_branch_id TEXT NOT NULL,
+    anchor_node_id TEXT NOT NULL,
+    next_run_at REAL,
+    content TEXT NOT NULL,
+    interval_seconds INTEGER CHECK (interval_seconds > 0)
+);
+CREATE INDEX IF NOT EXISTS mm_scheduled_due ON mm_scheduled_tasks(next_run_at)
+    WHERE next_run_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS mm_scheduled_runs (
+    message_id TEXT PRIMARY KEY REFERENCES mm_messages(message_id),
+    task_id TEXT NOT NULL REFERENCES mm_scheduled_tasks(task_id),
+    scheduled_at REAL NOT NULL,
+    UNIQUE (task_id, scheduled_at)
 );
 """
 
@@ -335,11 +388,14 @@ class MessageManager:
                     if column not in {item[1] for item in columns}:
                         await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
                 columns = await (await db.execute("PRAGMA table_info(mm_deliveries)")).fetchall()
-                if "resume_requested" not in {item[1] for item in columns}:
+                delivery_columns = {item[1] for item in columns}
+                if "resume_requested" not in delivery_columns:
                     await db.execute(
                         "ALTER TABLE mm_deliveries ADD COLUMN resume_requested "
                         "INTEGER NOT NULL DEFAULT 0"
                     )
+                if "target_branch_id" not in delivery_columns:
+                    await db.execute("ALTER TABLE mm_deliveries ADD COLUMN target_branch_id TEXT")
                 columns = await (await db.execute("PRAGMA table_info(mm_messages)")).fetchall()
                 names = {item[1] for item in columns}
                 if "metadata" not in names:
@@ -351,6 +407,8 @@ class MessageManager:
                         "ALTER TABLE mm_messages ADD COLUMN external_sender "
                         "INTEGER NOT NULL DEFAULT 0"
                     )
+                if "target_branch_id" not in delivery_columns:
+                    await self._backfill_scheduled_reply_routes(db)
                 columns = await (
                     await db.execute("PRAGMA table_info(mm_delivery_results)")
                 ).fetchall()
@@ -486,6 +544,12 @@ class MessageManager:
                 self, backend, message.metadata["delivery_id"], agent_id, [], cm
             )
             resume_from = message.metadata.get("resume_from_node_id")
+            target_branch_id = message.metadata.get("target_branch_id")
+            scheduled_run = (
+                await self._scheduled_run_for(message.id)
+                if message.sender.startswith("scheduler:")
+                else None
+            )
             if resume_from is not None:
                 scope.consumed = True
                 scope.last_node_id = resume_from
@@ -511,6 +575,7 @@ class MessageManager:
                         session_id=message.metadata["resume_session_id"],
                         branch_id=message.metadata["resume_branch_id"],
                         last_node_id=resume_from,
+                        scoped_branch=scheduled_run is not None or target_branch_id is not None,
                     )
                 else:
                     result = await agent.receive_atomic(
@@ -519,6 +584,8 @@ class MessageManager:
                         rollback,
                         finish,
                         message.metadata.get("target_session_id"),
+                        scheduled_run=scheduled_run,
+                        target_branch_id=target_branch_id,
                     )
                 if result.type != MessageType.ERROR and not scope.consumed:
                     raise RuntimeError("Atomic receive finished without consuming the input")
@@ -742,6 +809,161 @@ class MessageManager:
             _external_sender=True,
         )
 
+    async def schedule_task(
+        self,
+        *,
+        agent_id: str,
+        run_at: datetime,
+        content: str,
+        session_id: str | None = None,
+        branch_id: str | None = None,
+        interval_seconds: int | None = None,
+    ) -> ScheduledTask:
+        """绑定当前已提交的分支 Head，并持久登记一次性或固定间隔任务。"""
+        if not self._session_routing:
+            raise RuntimeError("Scheduled tasks require durable session routing")
+        if _ATOMIC.get() is not None:
+            raise RuntimeError("Schedule the task after the source iteration commits")
+        if run_at.utcoffset() is None:
+            raise ValueError("run_at must include a timezone")
+        if not content.strip():
+            raise ValueError("Scheduled task content is required")
+        if interval_seconds is not None and interval_seconds <= 0:
+            raise ValueError("interval_seconds must be positive")
+        self._check_identity(agent_id)
+
+        async with self._transaction() as db:
+            session_id = session_id or await self._default_session(db, agent_id)
+            await self._validate_session(db, agent_id, session_id)
+            anchor = await (
+                await db.execute(
+                    "SELECT b.branch_id, b.head_node_id FROM sessions s "
+                    "JOIN branches b ON b.session_id=s.session_id "
+                    "AND b.branch_id=COALESCE(?, s.active_branch_id) "
+                    "WHERE s.session_id=? AND b.lifecycle='open'",
+                    (branch_id, session_id),
+                )
+            ).fetchone()
+            if anchor is None:
+                raise ValueError("Scheduled task source branch is missing or not open")
+            task = ScheduledTask(
+                uuid4().hex,
+                agent_id,
+                session_id,
+                anchor["branch_id"],
+                anchor["head_node_id"],
+                run_at.astimezone(UTC),
+                content,
+                interval_seconds,
+            )
+            await db.execute(
+                "INSERT INTO mm_scheduled_tasks "
+                "(task_id, agent_id, session_id, anchor_branch_id, anchor_node_id, "
+                "next_run_at, content, interval_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    task.task_id,
+                    task.agent_id,
+                    task.session_id,
+                    task.anchor_branch_id,
+                    task.anchor_node_id,
+                    task.run_at.timestamp(),
+                    task.content,
+                    task.interval_seconds,
+                ),
+            )
+        self._wake.set()
+        return task
+
+    async def list_scheduled_runs(self, task_id: str) -> tuple[ScheduledRun, ...]:
+        """列出定时任务已投递的执行及可查询的消息和分支 ID。"""
+        async with self._lock:
+            rows = await (
+                await self._require_db().execute(
+                    "SELECT r.*, t.session_id, t.anchor_branch_id, t.anchor_node_id "
+                    "FROM mm_scheduled_runs r JOIN mm_scheduled_tasks t USING (task_id) "
+                    "WHERE r.task_id=? ORDER BY r.scheduled_at",
+                    (task_id,),
+                )
+            ).fetchall()
+        return tuple(self._scheduled_run(row) for row in rows)
+
+    @staticmethod
+    def _scheduled_run(row: aiosqlite.Row) -> ScheduledRun:
+        return ScheduledRun(
+            row["task_id"],
+            row["message_id"],
+            row["session_id"],
+            row["anchor_branch_id"],
+            row["anchor_node_id"],
+            datetime.fromtimestamp(row["scheduled_at"], UTC),
+        )
+
+    async def _scheduled_run_for(self, message_id: str) -> ScheduledRun | None:
+        async with self._lock:
+            row = await (
+                await self._require_db().execute(
+                    "SELECT r.*, t.session_id, t.anchor_branch_id, t.anchor_node_id "
+                    "FROM mm_scheduled_runs r JOIN mm_scheduled_tasks t USING (task_id) "
+                    "WHERE r.message_id=?",
+                    (message_id,),
+                )
+            ).fetchone()
+        return self._scheduled_run(row) if row is not None else None
+
+    async def _enqueue_due_tasks(self) -> None:
+        now = time.time()
+        async with self._lock:
+            db = self._require_db()
+            rows = await (
+                await db.execute(
+                    "SELECT * FROM mm_scheduled_tasks WHERE next_run_at <= ? "
+                    "ORDER BY next_run_at, task_id",
+                    (now,),
+                )
+            ).fetchall()
+            rows = [
+                task
+                for task in rows
+                if await self._session_status(db, task["agent_id"], task["session_id"]) == "open"
+            ]
+        if not rows:
+            return
+        # _scan_lock 串行推进已有规则；同时登记的新规则由下次扫描处理。
+        async with self._transaction() as db:
+            for task in rows:
+                task_id = task["task_id"]
+                agent_id = task["agent_id"]
+                if await self._session_status(db, agent_id, task["session_id"]) != "open":
+                    continue
+                due = task["next_run_at"]
+                occurred_at = datetime.fromtimestamp(due, UTC).isoformat()
+                message_id = await self._insert_message(
+                    db,
+                    f"scheduler:{task_id}",
+                    (agent_id,),
+                    task["content"],
+                    MessageKind.NOTIFICATION,
+                    f"scheduled:{occurred_at}",
+                    None,
+                    target_sessions={agent_id: task["session_id"]},
+                    metadata={"scheduled_task_id": task_id, "scheduled_at": occurred_at},
+                )
+                await db.execute(
+                    "INSERT INTO mm_scheduled_runs (message_id, task_id, scheduled_at) "
+                    "VALUES (?, ?, ?)",
+                    (message_id, task_id, due),
+                )
+                interval = task["interval_seconds"]
+                next_run = (
+                    None
+                    if interval is None
+                    else due + (floor((now - due) / interval) + 1) * interval
+                )
+                await db.execute(
+                    "UPDATE mm_scheduled_tasks SET next_run_at=? WHERE task_id=?",
+                    (next_run, task_id),
+                )
+
     async def wait_replies(
         self, message_id: str, *, timeout: float = -1, tolerate_errors: bool = False
     ) -> tuple[MessageRecord, ...]:
@@ -879,9 +1101,12 @@ class MessageManager:
                     "FROM mm_deliveries current JOIN mm_deliveries prior "
                     "ON prior.recipient_id=current.recipient_id "
                     "AND prior.target_session_id IS current.target_session_id "
+                    "AND prior.target_branch_id IS current.target_branch_id "
                     "AND prior.seq<current.seq "
                     "LEFT JOIN mm_delivery_results r ON r.delivery_id=prior.delivery_id "
                     "WHERE current.delivery_id=? AND current.state='pending' "
+                    "AND NOT EXISTS (SELECT 1 FROM mm_scheduled_runs run "
+                    "WHERE run.message_id IN (current.message_id, prior.message_id)) "
                     "AND (prior.state IN ('failed', 'interrupted') "
                     "OR (prior.state!='completed' AND prior.blocked_reason IS NOT NULL)) "
                     "ORDER BY prior.seq LIMIT 1",
@@ -907,6 +1132,7 @@ class MessageManager:
             row["blocked_reason"],
             row["last_node_id"],
             bool(row["resume_requested"]),
+            row["target_branch_id"],
         )
 
     async def get_replies(self, message_id: str) -> tuple[MessageRecord, ...]:
@@ -1036,11 +1262,19 @@ class MessageManager:
             return node, "checkpoint_missing_or_foreign"
         if node["session_lifecycle"] != "open" or node["branch_lifecycle"] != "open":
             return node, "session_or_branch_closed"
-        if (
-            node["head_node_id"] != node["id"]
-            or node["active_branch_id"] != node["created_on_branch_id"]
-        ):
+        if node["head_node_id"] != node["id"]:
             return node, "session_head_changed"
+        if (
+            delivery["target_branch_id"] is None
+            and node["active_branch_id"] != node["created_on_branch_id"]
+        ):
+            scheduled = await (
+                await db.execute(
+                    "SELECT 1 FROM mm_scheduled_runs WHERE message_id=?", (delivery["message_id"],)
+                )
+            ).fetchone()
+            if scheduled is None:
+                return node, "session_head_changed"
         return node, None
 
     async def resume_delivery(self, delivery_id: str) -> None:
@@ -1052,6 +1286,10 @@ class MessageManager:
             if row is None or not row["blocked_reason"] or row["consumed_node_id"] is not None:
                 raise ValueError("Delivery is not a resumable blocked input")
             await self._validate_session(db, row["recipient_id"], row["target_session_id"])
+            if row["target_branch_id"] is not None and not await self._branch_is_open(
+                db, row["target_session_id"], row["target_branch_id"]
+            ):
+                raise ValueError("Delivery branch is missing or not open")
             await db.execute(
                 "UPDATE mm_deliveries SET state='pending', blocked_reason=NULL, error=NULL "
                 "WHERE delivery_id=?",
@@ -1206,6 +1444,8 @@ class MessageManager:
         target_sessions: Mapping[str, str] | None = None,
         metadata: Mapping[str, object] | None = None,
         external_sender: bool = False,
+        *,
+        target_branch_id: str | None = None,
     ) -> str:
         routes = dict(target_sessions or {})
         parts = [list(recipients), content, kind.value, reply_to]
@@ -1213,6 +1453,8 @@ class MessageManager:
             parts.extend([sender_session_id, sorted(routes.items())])
         if metadata or external_sender:
             parts.extend([dict(metadata or {}), external_sender])
+        if target_branch_id is not None:
+            parts.append({"target_branch_id": target_branch_id})
         payload = json.dumps(parts, ensure_ascii=False)
         row = await (
             await db.execute(
@@ -1252,11 +1494,15 @@ class MessageManager:
             blocked = None
             if session is not None and await self._session_status(db, target, session) != "open":
                 blocked = "target_session_unavailable"
+            elif target_branch_id is not None and not await self._branch_is_open(
+                db, session, target_branch_id
+            ):
+                blocked = "target_branch_unavailable"
             await db.execute(
                 "INSERT INTO mm_deliveries "
-                "(delivery_id, message_id, recipient_id, state, target_session_id, blocked_reason) "
-                "VALUES (?, ?, ?, 'pending', ?, ?)",
-                (uuid4().hex, message_id, target, session, blocked),
+                "(delivery_id, message_id, recipient_id, state, target_session_id, "
+                "target_branch_id, blocked_reason) VALUES (?, ?, ?, 'pending', ?, ?, ?)",
+                (uuid4().hex, message_id, target, session, target_branch_id, blocked),
             )
         if (metadata or {}).get("room_projection"):
             await db.execute(
@@ -1312,6 +1558,59 @@ class MessageManager:
     ) -> None:
         if session_id is None or await self._session_status(db, agent_id, session_id) != "open":
             raise ValueError(f"Session is missing, not open or owned by another agent: {agent_id}")
+
+    @staticmethod
+    async def _branch_is_open(
+        db: aiosqlite.Connection, session_id: str | None, branch_id: str
+    ) -> bool:
+        row = await (
+            await db.execute(
+                "SELECT 1 FROM branches WHERE session_id=? AND branch_id=? AND lifecycle='open'",
+                (session_id, branch_id),
+            )
+        ).fetchone()
+        return row is not None
+
+    @staticmethod
+    async def _scheduled_reply_branch(
+        db: aiosqlite.Connection, request: MessageRecord
+    ) -> str | None:
+        if request.origin_node_id is None or request.sender_session_id is None:
+            return None
+        row = await (
+            await db.execute(
+                "WITH RECURSIVE origin_branch(id) AS ("
+                "SELECT created_on_branch_id FROM nodes WHERE id=? AND agent_name=? "
+                "AND session_id=?), ancestors(id) AS ("
+                "SELECT id FROM origin_branch UNION "
+                "SELECT b.parent_branch_id FROM branches b JOIN ancestors a ON b.branch_id=a.id "
+                "WHERE b.parent_branch_id IS NOT NULL) "
+                "SELECT id FROM origin_branch WHERE EXISTS ("
+                "SELECT 1 FROM ancestors JOIN mm_scheduled_runs r ON r.message_id=ancestors.id)",
+                (request.origin_node_id, request.sender_id, request.sender_session_id),
+            )
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    async def _backfill_scheduled_reply_routes(self, db: aiosqlite.Connection) -> None:
+        """为旧库中尚未消费的回复恢复任务分支路由。"""
+        rows = await (
+            await db.execute(
+                "SELECT d.delivery_id, response.reply_to FROM mm_deliveries d "
+                "JOIN mm_messages response ON response.message_id=d.message_id "
+                "WHERE response.kind='response' AND d.state!='completed' "
+                "AND d.consumed_node_id IS NULL AND d.target_session_id IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM mm_scheduled_runs)"
+            )
+        ).fetchall()
+        for row in rows:
+            request = await self._read_message(db, row["reply_to"])
+            branch_id = await self._scheduled_reply_branch(db, request)
+            if branch_id is not None:
+                await db.execute(
+                    "UPDATE mm_deliveries SET target_branch_id=? WHERE delivery_id=?",
+                    (branch_id, row["delivery_id"]),
+                )
 
     async def _default_session(self, db: aiosqlite.Connection, agent_id: str) -> str:
         exists = await (
@@ -1383,7 +1682,10 @@ class MessageManager:
             "AND w.state='waiting') "
             "AND NOT EXISTS (SELECT 1 FROM mm_deliveries prior "
             "WHERE prior.recipient_id=d.recipient_id AND prior.seq<d.seq "
-            "AND prior.state!='completed' AND prior.target_session_id IS d.target_session_id) "
+            "AND prior.state!='completed' AND prior.target_session_id IS d.target_session_id "
+            "AND prior.target_branch_id IS d.target_branch_id "
+            "AND NOT EXISTS (SELECT 1 FROM mm_scheduled_runs run "
+            "WHERE run.message_id IN (d.message_id, prior.message_id))) "
             "ORDER BY d.seq LIMIT 1"
         )
 
@@ -1511,6 +1813,8 @@ class MessageManager:
 
     async def _scan(self) -> None:
         async with self._scan_lock:
+            if self._session_routing:
+                await self._enqueue_due_tasks()
             await self.recover_completions()
             await self.recover_room_projections()
             for agent_id, receiver in tuple(self._receivers.items()):
@@ -1574,6 +1878,14 @@ class MessageManager:
                         reason = "receiver_cannot_route_session"
                     elif await self._session_status(db, agent_id, target_session) != "open":
                         reason = "target_session_unavailable"
+                    elif row["target_branch_id"] is not None and not await self._branch_is_open(
+                        db,
+                        target_session,
+                        resume_node["created_on_branch_id"]
+                        if resume_node
+                        else row["target_branch_id"],
+                    ):
+                        reason = "target_branch_unavailable"
                     if reason:
                         await db.execute(
                             "UPDATE mm_deliveries SET blocked_reason=? WHERE delivery_id=?",
@@ -1586,6 +1898,10 @@ class MessageManager:
                     "WHERE delivery_id=?",
                     (delivery_id,),
                 )
+            metadata = dict(record.metadata)
+            metadata.pop("target_branch_id", None)
+            if row["target_branch_id"] is not None:
+                metadata["target_branch_id"] = row["target_branch_id"]
             message = AgentMessage(
                 id=record.message_id,
                 sender=record.sender_id.removeprefix("human:")
@@ -1597,7 +1913,7 @@ class MessageManager:
                 type=MessageType(record.metadata.get("message_type", "chat")),
                 content_blocks=record.metadata.get("content_blocks"),
                 metadata={
-                    **record.metadata,
+                    **metadata,
                     "external_sender": record.external_sender,
                     "message_manager": True,
                     "project_id": self._project_id,
@@ -1758,6 +2074,7 @@ class MessageManager:
                         if message.sender_session_id is not None
                         else None
                     ),
+                    target_branch_id=await self._scheduled_reply_branch(db, message),
                     metadata={
                         **(
                             {"content_blocks": json.loads(row["content_blocks"])}

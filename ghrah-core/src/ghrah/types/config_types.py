@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 DEFAULT_WINDOW_MAX_TOKENS = 1_000_000
 
@@ -39,6 +40,7 @@ class WindowConfig:
             None 表示不启用链上压缩，仅走现状窗口管道
         compact_keep_recent: compact 保留窗节点数（按节点边界），最小为 2
         compact_method: compact 综合方法名，当前唯一合法值为 "ghrah.builtin"
+        injection_budget_ratio: 注入内容最多使用的窗口比例；None 只限制窗口剩余空间
     """
 
     max_tokens: int | None = None
@@ -48,8 +50,11 @@ class WindowConfig:
     compact_threshold: float | None = None
     compact_keep_recent: int = DEFAULT_COMPACT_KEEP_RECENT
     compact_method: str = DEFAULT_COMPACT_METHOD
+    injection_budget_ratio: float | None = None
 
     def __post_init__(self) -> None:
+        if self.injection_budget_ratio is not None and not 0 < self.injection_budget_ratio <= 1:
+            raise ValueError("injection_budget_ratio must be in (0, 1] when set")
         if self.compact_threshold is not None and not 0 < self.compact_threshold <= 1:
             raise ValueError(
                 f"compact_threshold must be in (0, 1] when set, got {self.compact_threshold}"
@@ -131,12 +136,8 @@ class AgentConfig:
         context: ContextManager 配置，None 表示使用默认值
         model_overrides: ghrah 持有的请求参数
         workspace_root: 工作区根目录，用于将相对路径解析到沙盒内（None 表示不限制）
-        cluster_context_injection: 集群身份注入开关——True 时 AgentBuilder
-            在 system_prompt 头部拼接 [Cluster Context] 段（成员清单
-            成员清单）。默认 False（零隐式：prompt 内容不因挂进集群而变化）
-        environment_context_injection: 环境信息注入开关——True 且
-            environment_info 提供时，AgentBuilder 在 system_prompt 头部拼接
-            [Environment] 段（授权根/工作区/部署形态/HITL 参数）。默认 False
+        cluster_context_injection: 是否在模型请求快照中提供当前集群成员。
+        environment_context_injection: 是否在模型请求快照中提供环境说明。
         environment_info: 环境快照（CoreUnit spawn 流程组装：deployment/
             workspace_root/allowed_roots/hitl_timeout 等）；仅注入用，
             不参与任何运行时判定
@@ -157,6 +158,12 @@ class AgentConfig:
     cluster_context_injection: bool = False
     environment_context_injection: bool = False
     environment_info: dict[str, Any] | None = None
+    prompt_behavior: str = ""
+    current_time_at: Literal["user_turn_start"] | None = None
+    include_turn_number: bool = False
+    read_environment: Callable[[], dict[str, Any]] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def effective_agent_id(self) -> str:

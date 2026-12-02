@@ -24,7 +24,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HITLResult", "HITLFutureStore", "HITLPromiseRegistry"]
+__all__ = ["HITLResult", "HITLFutureStore", "HITLPromiseRegistry", "PendingTurnApproval"]
 
 
 @dataclass
@@ -38,6 +38,20 @@ class HITLResult:
 
     approved: bool
     result: Any = None
+
+
+@dataclass(frozen=True)
+class PendingTurnApproval:
+    """可用于轮次快照的审批标识。"""
+
+    ability_name: str
+    tool_call_id: str
+
+
+@dataclass(frozen=True)
+class _PendingHITL:
+    future: asyncio.Future[HITLResult]
+    turn_scope: object | None
 
 
 class HITLFutureStore:
@@ -65,13 +79,15 @@ class HITLFutureStore:
 
     def __init__(self) -> None:
         # key: (agent_name, ability_name, tool_call_id)
-        self._futures: dict[tuple[str, str, str], asyncio.Future[HITLResult]] = {}
+        self._futures: dict[tuple[str, str, str], _PendingHITL] = {}
 
     def create_future(
         self,
         agent_name: str,
         ability_name: str,
         tool_call_id: str,
+        *,
+        turn_scope: object | None = None,
     ) -> asyncio.Future[HITLResult]:
         """创建一个 HITL 等待 Future。
 
@@ -88,12 +104,12 @@ class HITLFutureStore:
         key = (agent_name, ability_name, tool_call_id)
         if key in self._futures:
             logger.warning(f"HITL future already exists for {key}, replacing")
-            old_future = self._futures[key]
+            old_future = self._futures[key].future
             if not old_future.done():
                 old_future.cancel()
 
         future: asyncio.Future[HITLResult] = asyncio.get_running_loop().create_future()
-        self._futures[key] = future
+        self._futures[key] = _PendingHITL(future, turn_scope)
         logger.debug(f"Created HITL future for {key}")
         return future
 
@@ -116,7 +132,7 @@ class HITLFutureStore:
             是否成功解析（False 表示 Future 不存在或已完成）
         """
         key = (agent_name, ability_name, tool_call_id)
-        future = self._futures.get(key)
+        future = self.get_future(*key)
         if future is None:
             logger.warning(f"No HITL future found for {key}")
             return False
@@ -147,7 +163,8 @@ class HITLFutureStore:
             对应的 Future，如果不存在则返回 None
         """
         key = (agent_name, ability_name, tool_call_id)
-        return self._futures.get(key)
+        entry = self._futures.get(key)
+        return entry.future if entry is not None else None
 
     def cancel_future(
         self,
@@ -166,7 +183,7 @@ class HITLFutureStore:
             是否成功取消
         """
         key = (agent_name, ability_name, tool_call_id)
-        future = self._futures.get(key)
+        future = self.get_future(*key)
         if future is None:
             return False
 
@@ -183,8 +200,9 @@ class HITLFutureStore:
             agent_name: 如果指定，只取消该 Agent 的 Future
         """
         keys_to_remove = []
-        for key, future in self._futures.items():
+        for key, entry in self._futures.items():
             if agent_name is None or key[0] == agent_name:
+                future = entry.future
                 if not future.done():
                     future.cancel()
                 keys_to_remove.append(key)
@@ -197,6 +215,18 @@ class HITLFutureStore:
                 f"Cancelled {len(keys_to_remove)} HITL futures"
                 f"{' for agent ' + agent_name if agent_name else ''}"
             )
+
+    def has_waiting_turn(self, turn_scope: object) -> bool:
+        """按执行轮次检查是否还有待审批操作。"""
+        return bool(self.list_waiting_turn(turn_scope))
+
+    def list_waiting_turn(self, turn_scope: object) -> tuple[PendingTurnApproval, ...]:
+        """从仍未结束的审批 Future 读取指定执行轮次的操作标识。"""
+        return tuple(
+            PendingTurnApproval(ability_name, tool_call_id)
+            for (_, ability_name, tool_call_id), entry in sorted(self._futures.items())
+            if entry.turn_scope is turn_scope and not entry.future.done()
+        )
 
     def list_pending(self, agent_name: str | None = None) -> list[tuple[str, str, str]]:
         """列出等待中的 HITL Future key。
