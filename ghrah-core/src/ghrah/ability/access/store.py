@@ -14,7 +14,8 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from pathlib import Path
+from itertools import islice
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -35,7 +36,7 @@ from ghrah.protocol.ability_tree import (
 from pydantic import ConfigDict, TypeAdapter
 
 from ghrah.ability.access.backends import admission_for, file_member_paths
-from ghrah.ability.access.errors import AccessError
+from ghrah.ability.access.errors import AccessError, SkillAccessError
 from ghrah.ability.access.facts import request_facts, stored_facts
 from ghrah.ability.content import (
     ContentChunk,
@@ -43,9 +44,11 @@ from ghrah.ability.content import (
     ContentReadRequest,
     ContentReadResult,
     digest_bytes,
+    relative_path,
 )
 from ghrah.ability.contracts import operation_result_schema
 from ghrah.ability.execution.invocation import MemberReference
+from ghrah.ability.loading.ability_schema import V1_SEMVER_PATTERN
 from ghrah.ability.provider_contracts import MCP_CONTRACT, PYTHON_CONTRACT
 from ghrah.ability.versions import AbilityVersion
 
@@ -92,6 +95,7 @@ CREATE INDEX IF NOT EXISTS idx_ability_changes_scope_seq ON ability_changes(scop
 """
 
 _SCHEMA_VERSION = 6
+_SKILL_HINT_LIMIT = 10
 _UPGRADABLE_VERSIONS = (5,)
 _LEGACY_V5_TABLES = (
     "ability_versions",
@@ -1417,56 +1421,160 @@ class AbilityAccessStore:
                 actor, alias, member, tool=tool, global_instance=global_instance
             )
 
-    async def resolve_address(self, actor: AccessIdentity, address: str) -> MemberFence:
-        """按技能正文地址（ability 根相对路径）解析到当前 Agent 的授予成员。
+    async def _skill_grants(self, actor: AccessIdentity) -> list[tuple[str, str, tuple[str, ...]]]:
+        """在当前事务读本运行授予的正文，不依赖可用性投影。"""
+        await self._agent(actor, actor.subject_id)
+        if actor.operator:
+            raise AccessError("access_denied")
+        rows = await self._db.execute_fetchall(
+            "SELECT alias, instance, content FROM ability_grants "
+            "WHERE scope=? AND agent=? ORDER BY alias",
+            (self.scope_id, actor.subject_id),
+        )
+        return [
+            (
+                row["alias"],
+                row["instance"],
+                tuple(
+                    member
+                    for member in json.loads(row["content"])
+                    if member.startswith("skill/") and member.count("/") == 1
+                ),
+            )
+            for row in rows
+        ]
 
-        地址来自目录注入（``read: <path>``）。反查只在本 Agent 已授予的实例里做：
-        定义里声明的路径必须与地址逐字相等，命中后仍走 ``_resolve`` 的授权与
-        版本校验——地址不是绕开授权的新入口。
-
-        Args:
-            actor: Agent 自己的受信身份（当前 run）。
-            address: 技能正文的 ability 根相对路径，例如
-                ``research/research/0.1.0/skills/research/SKILL.md``。
-
-        Returns:
-            该正文成员的 :class:`MemberFence`。
-
-        Raises:
-            AccessError: 地址不属于任何已授予技能（``not_found``），或多个授予
-                指向同一地址（``conflict``）。
-        """
+    async def granted_skill_names(self, actor: AccessIdentity) -> tuple[str, ...]:
+        """为失败提示读取有界的授权正文名字。"""
         async with self._tx():
-            await self._agent(actor, actor.subject_id)
-            view = await self._view(actor.subject_id)
+            names = (
+                f"{alias}/{member.removeprefix('skill/')}"
+                for alias, _, bodies in await self._skill_grants(actor)
+                for member in sorted(bodies)
+            )
+            return tuple(islice(names, _SKILL_HINT_LIMIT))
+
+    async def resolve_skill_key(self, actor: AccessIdentity, key: str) -> MemberFence:
+        """在当前运行的获授正文里按裸键匹配，并在同一事务核权。"""
+        member = f"skill/{key}"
+        async with self._tx():
+            grants = await self._skill_grants(actor)
+            matches = [alias for alias, _, bodies in grants if member in bodies]
+            if len(matches) == 1:
+                return await self._resolve_skill_body(actor, matches[0], member)
+            if matches:
+                names = (f"{alias}/{key}" for alias in matches)
+                raise SkillAccessError(
+                    "conflict",
+                    "ambiguous_skill",
+                    granted_skills=tuple(islice(names, _SKILL_HINT_LIMIT)),
+                )
+            names = (
+                f"{alias}/{body.removeprefix('skill/')}"
+                for alias, _, bodies in grants
+                for body in sorted(bodies)
+            )
+            raise SkillAccessError(
+                "not_found",
+                "not_granted",
+                granted_skills=tuple(islice(names, _SKILL_HINT_LIMIT)),
+            )
+
+    async def _resolve_skill_body(
+        self, actor: AccessIdentity, alias: str, member: str
+    ) -> MemberFence:
+        """保留从授予中解析出的技能名，供失败诊断使用。"""
+        try:
+            return await self._resolve(actor, alias, member, tool=None)
+        except AccessError as error:
+            name = f"{alias}/{member.removeprefix('skill/')}"
+            raise SkillAccessError(error.code, error.reason, full_name=name) from None
+
+    async def resolve_address(self, actor: AccessIdentity, address: str) -> MemberFence:
+        """按能力根相对地址在当前授予的正文中匹配，再用同一事务解析固定版本。"""
+        async with self._tx():
             matches: list[tuple[str, str]] = []
-            for node in view.abilities:
-                version = await self._row("ability_versions", "digest=?", node.version_digest)
+            stale: list[tuple[str, str]] = []
+            for alias, instance_id, bodies in await self._skill_grants(actor):
+                if not bodies:
+                    continue
+                instance = await self._row("ability_instances", "id=?", instance_id)
+                if instance is None:
+                    continue
+                version = await self._row("ability_versions", "digest=?", instance["digest"])
                 if version is None:
                     continue
                 definition = json.loads(version["definition"])
-                identity = definition.get("identity") or {}
-                namespace = str(identity.get("namespace") or "")
-                name = str(identity.get("name") or namespace)
-                package_version = str(identity.get("version") or "")
-                prefixes = (
-                    f"{namespace}/{name}/{package_version}/",
-                    f"{namespace}/{name}/",
-                )
-                for skill_key in definition.get("skills", {}):
-                    declared = _declared_content(definition, f"skill/{skill_key}")
+                identity = definition["identity"]
+                namespace = identity["namespace"]
+                name = identity.get("name") or namespace
+                release = identity["version"]
+                prefix = f"{namespace}/{name}/"
+                if not address.startswith(prefix):
+                    continue
+                tail = address.removeprefix(prefix)
+                for member in bodies:
+                    declared = _declared_content(definition, member)
                     if declared is None:
                         continue
-                    relative = str(declared.get("path") or "")
-                    if any(address == prefix + relative for prefix in prefixes):
-                        matches.append((node.alias, f"skill/{skill_key}"))
-                        break
-            if not matches:
-                raise AccessError("not_found")
+                    path = declared["path"]
+                    if tail in {path, f"{release}/{path}"}:
+                        matches.append((alias, member))
+                    else:
+                        expected, _, requested_path = tail.partition("/")
+                        if requested_path == path and V1_SEMVER_PATTERN.fullmatch(expected):
+                            stale.append((alias, member))
             if len(matches) > 1:
-                raise AccessError("conflict")
-            alias, member = matches[0]
-            return await self._resolve(actor, alias, member, tool=None)
+                names = (f"{alias}/{member.removeprefix('skill/')}" for alias, member in matches)
+                raise SkillAccessError(
+                    "conflict",
+                    "ambiguous_skill",
+                    granted_skills=tuple(islice(names, _SKILL_HINT_LIMIT)),
+                )
+            if matches:
+                alias, member = matches[0]
+                return await self._resolve_skill_body(actor, alias, member)
+            if stale:
+                full_name = None
+                if len(stale) == 1:
+                    alias, member = stale[0]
+                    full_name = f"{alias}/{member.removeprefix('skill/')}"
+                raise SkillAccessError("not_found", "version_changed", full_name=full_name)
+            raise AccessError("not_found", "not_granted")
+
+    async def resolve_skill_attachment(
+        self, actor: AccessIdentity, body: MemberFence, path: str
+    ) -> MemberFence:
+        """相对地址只匹配正文所在固定版本内已获授的内容成员。"""
+        if (
+            body.agent_id == "_"
+            or not body.version_digest
+            or not body.member.startswith("skill/")
+            or body.member.count("/") != 1
+        ):
+            raise AccessError("access_denied", "not_granted")
+        relative_path(path)
+        async with self._tx():
+            await self._check(actor, body)
+            grant = await self._row(
+                "ability_grants", "agent=? AND alias=?", body.agent_id, body.alias
+            )
+            version = await self._row("ability_versions", "digest=?", body.version_digest)
+            definition = json.loads(version["definition"])
+            declared = _declared_content(definition, body.member)
+            if declared is None:
+                raise AccessError("unavailable", "content_missing")
+            target = str(PurePosixPath(declared["path"]).parent / path)
+            prefix = f"{body.member}/"
+            for member in json.loads(grant["content"]):
+                if not member.startswith(prefix):
+                    continue
+                attachment = _declared_content(definition, member)
+                if attachment is not None and attachment["path"] == target:
+                    fence = replace(body, member=member)
+                    await self._check(actor, fence)
+                    return fence
+            raise AccessError("access_denied", "not_granted")
 
     async def resolve_script(
         self, actor: AccessIdentity, agent: str, grant_address: str
@@ -1585,8 +1693,12 @@ class AbilityAccessStore:
                 "ability_grants", "agent=? AND alias=?", actor.subject_id, alias
             )
             if grant is None:
-                raise AccessError("not_found")
+                raise AccessError("not_found", "not_granted")
             instance = await self._row("ability_instances", "id=?", grant["instance"])
+            if instance is None:
+                if member.startswith("skill/") and member not in json.loads(grant["content"]):
+                    raise AccessError("access_denied", "not_granted")
+                raise AccessError("unavailable", "package_missing")
             tool_row = (
                 await self._row("ability_tools", "agent=? AND name=?", actor.subject_id, tool)
                 if tool is not None
@@ -1617,22 +1729,9 @@ class AbilityAccessStore:
         instance = await self._row("ability_instances", "id=?", fence.instance_id)
         if instance is None or instance["revision"] != fence.instance_revision:
             raise AccessError("access_denied", "version_changed")
-        version = await self._row("ability_versions", "digest=?", instance["digest"])
         if fence.version_digest and fence.version_digest != instance["digest"]:
             raise AccessError("access_denied", "version_changed")
-        definition = json.loads(version["definition"])
-        if not self._version_available(version):
-            raise AccessError("unavailable")
         is_content = fence.member.startswith("skill/")
-        if is_content:
-            if fence.member not in json.loads(version["manifest"]):
-                raise AccessError("access_denied")
-            if fence.tool_name != "_":
-                raise AccessError("access_denied")
-        else:
-            operation = definition["operations"].get(fence.member)
-            if operation is None or not operation["expose"]:
-                raise AccessError("access_denied")
         roots: tuple[str, ...] = (instance["root"],)
         if fence.agent_id == "_":
             self._require_operator(actor)
@@ -1673,6 +1772,19 @@ class AbilityAccessStore:
                     or tool["member"] != fence.member
                 ):
                     raise AccessError("access_denied")
+        version = await self._row("ability_versions", "digest=?", instance["digest"])
+        if version is None or not self._version_available(version):
+            raise AccessError("unavailable", "package_missing" if is_content else None)
+        definition = json.loads(version["definition"])
+        if is_content:
+            if fence.tool_name != "_":
+                raise AccessError("access_denied")
+            if fence.member not in json.loads(version["manifest"]):
+                raise AccessError("access_denied", "content_missing")
+        else:
+            operation = definition["operations"].get(fence.member)
+            if operation is None or not operation["expose"]:
+                raise AccessError("access_denied")
         if arguments is not None:
             admission = admission_for(definition, fence.member)
             if admission is None:
@@ -1828,14 +1940,14 @@ class AbilityAccessStore:
             ):
                 # 清单可以改指向另一份已入库的 blob，且那份 blob 自己的摘要仍然
                 # 成立。定义里声明的路径和摘要才是这一成员的内容，对不上就拒绝。
-                raise AccessError("unavailable")
+                raise AccessError("unavailable", "content_missing")
             blob = await self._row("ability_content", "digest=?", entry["digest"])
             if (
                 blob is None
                 or digest_bytes(blob["data"]) != entry["digest"]
                 or len(blob["data"]) != entry["size"]
             ):
-                raise AccessError("unavailable")
+                raise AccessError("unavailable", "content_missing")
             if request.offset > entry["size"]:
                 raise AccessError("invalid_change")
             data = blob["data"][request.offset : request.offset + request.limit]

@@ -5,13 +5,16 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghrah.ability.access import AccessError
+from ghrah.ability.access.errors import SkillAccessError
 from ghrah.ability.execution.base import Ability
 from ghrah.ability.execution.execution_services import ABILITY_CONTENT
+from ghrah.ability.local_content import SkillTextError, safe_skill_name
 from ghrah.mcp.errors import McpError
 from ghrah.types.results import ActionOutcome, ActionResult
 
@@ -32,6 +35,37 @@ EFFECTS = []
 TIMEOUT_MS = 60_000
 
 __all__ = ["LoadSkillAbility", "LoadSkillInput"]
+
+
+logger = logging.getLogger(__name__)
+
+_FAILURE_MESSAGES = {
+    "not_granted": "Skill or attachment not granted to this run",
+    "version_changed": "Granted Skill version changed",
+    "content_missing": "Granted Skill text unavailable",
+    "invalid_text": "Granted content is not bounded UTF-8 text",
+    "package_missing": "Granted Skill package version unavailable",
+    "ambiguous_skill": "Multiple granted Skills match; use an exact alias/skill name",
+    "invalid_request": "Invalid Skill name or relative attachment path",
+    "service_unavailable": "Granted ability content service not wired",
+    "mcp_activation_failed": "MCP activation failed; check trusted deployment configuration",
+}
+
+
+def _failure(
+    full_name: str | None, reason: str, *, granted_skills: tuple[str, ...] = ()
+) -> ActionResult:
+    """工具结果和日志仅使用已过滤的标识与固定文案。"""
+    name = full_name or "(unknown)"
+    logger.warning("load_skill failed full_name=%s reason=%s", name, reason)
+    data: dict[str, Any] = {
+        "error": f"{name} ({reason}). {_FAILURE_MESSAGES[reason]}",
+        "full_name": full_name,
+        "reason": reason,
+    }
+    if granted_skills:
+        data["granted_skills"] = list(granted_skills)
+    return ActionResult(outcome=ActionOutcome.FAILURE, data=data)
 
 
 class LoadSkillInput(BaseModel):
@@ -105,26 +139,35 @@ class LoadSkillAbility(Ability):
         return []
 
     async def execute(self, call: OperationCall, services: ExecutionServices) -> ActionResult:
+        full_name = safe_skill_name(call.arguments.get("full_name"))
         provider = services.get(ABILITY_CONTENT)
         if provider is None:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": "Granted ability content service not wired"},
-            )
+            return _failure(full_name, "service_unavailable")
         try:
             provider.validate_call(call)
+        except AccessError:
+            return _failure(full_name, "not_granted")
+        try:
             request = LoadSkillInput.model_validate(call.arguments)
             result = await provider.load_skill(request.full_name, path=request.path)
         except AccessError as exc:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": f"Granted content unavailable: {exc.code}"},
-            )
-        except ValueError as exc:
-            return ActionResult(outcome=ActionOutcome.FAILURE, data={"error": str(exc)})
+            names: tuple[str, ...] = ()
+            if isinstance(exc, SkillAccessError):
+                # 确定别名来自作用域内授予，格式仍在输出边界校验。
+                full_name = safe_skill_name(exc.full_name) or full_name
+                names = exc.granted_skills
+            reason = exc.reason if exc.reason in _FAILURE_MESSAGES else "not_granted"
+            if reason == "not_granted" and not names:
+                try:
+                    names = await provider.granted_skill_names()
+                except AccessError:
+                    pass
+            names = tuple(name for value in names if (name := safe_skill_name(value)) is not None)
+            return _failure(full_name, reason, granted_skills=names)
+        except SkillTextError:
+            return _failure(full_name, "invalid_text")
+        except ValueError:
+            return _failure(full_name, "invalid_request")
         except McpError:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": "MCP activation failed; check trusted deployment configuration"},
-            )
+            return _failure(full_name, "mcp_activation_failed")
         return ActionResult(outcome=ActionOutcome.SUCCESS, data=result)

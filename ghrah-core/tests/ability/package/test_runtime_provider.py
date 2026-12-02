@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from _helpers import symlink_or_skip
+from _helpers import make_call, make_services, symlink_or_skip
 from ghrah.protocol.views.core import AgentAssemblySpec
 
 from ghrah.ability.access import (
@@ -24,6 +24,7 @@ from ghrah.ability.access import (
     StartupGrantMaterializer,
 )
 from ghrah.ability.assembly import AbilityAssembly, AbilityAssemblyError
+from ghrah.ability.builtin.core.operations.load_skill import LoadSkillAbility
 from ghrah.ability.execution.execution_services import ExecutionServices
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.package.generate import build
@@ -635,6 +636,22 @@ async def test_installed_content_only_package_uses_granted_content_service(store
     with pytest.raises(AccessError) as refused:
         await content.read("builder", member)
     assert refused.value.code == "unavailable"
+    for name in (
+        "builder/ability-package-development-guide",
+        "ability-package-development-guide",
+        "fixtures/builder/0.1.0/skills/ability-package-development-guide/SKILL.md",
+    ):
+        failure = await LoadSkillAbility().execute(
+            make_call(
+                project_id="project", agent=AGENT, run="run-one", arguments={"full_name": name}
+            ),
+            make_services(ability_content=content),
+        )
+        assert failure.outcome == ActionOutcome.FAILURE
+        assert failure.data["full_name"] == "builder/ability-package-development-guide"
+        assert failure.data["reason"] == "package_missing"
+        assert str(tmp_path) not in str(failure.data)
+
     assert (await store.view(ACTOR, AGENT)).abilities[0].availability == "unavailable"
 
 
