@@ -76,6 +76,7 @@ const announcement = computed(() =>
     >
       <span class="tc-chevron" aria-hidden="true" />
     </button>
+    <slot name="actions" />
     <span class="sr-only tc-live" aria-live="polite">{{ announcement }}</span>
   </header>
 </template>

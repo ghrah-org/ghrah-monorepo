@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 -->
 
 <script setup lang="ts">
-import type { ChatBlock, OptimisticChatEntry } from "@ghrah/observer-core";
+import type { ChainTarget, ChatBlock, OptimisticChatEntry } from "@ghrah/observer-core";
 import { generateRequestId, type RoomSendPayload } from "@ghrah/protocol";
 import {
   useAgentsStore,
@@ -43,6 +43,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   roomInvalidated: [target: { projectId: string; roomId: string }];
+  openAgent: [target: ChainTarget];
 }>();
 
 const chat = useChatStore();
@@ -394,6 +395,7 @@ function displayName(id: string): string {
           :project-id="projectId"
           :can-send="canChat"
           @retry-send="retrySend"
+          @open-agent="emit('openAgent', $event)"
           @vue:before-update="captureRoomLayout"
           @vue:updated="restoreRoomLayout"
         />

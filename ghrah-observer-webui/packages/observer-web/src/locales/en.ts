@@ -579,6 +579,23 @@ export default {
       expand: "Show turn steps",
       collapse: "Hide turn steps",
     },
+    abort: {
+      action: "Abort turn",
+      title: "Abort this turn?",
+      confirm: "Abort the current turn for {agent}? Changes already made by this turn will remain.",
+      alreadyEnded: "This turn has already ended.",
+      resultPending: "The turn already produced a result and is saving it.",
+      unavailable: "Turn controls are unavailable in this Room.",
+      unconfirmed:
+        "The server did not confirm the abort. Check the turn status before trying again.",
+      notFound: "The server could not find this turn.",
+      offline: "The agent is offline.",
+      failed: "Could not abort the turn ({reason}).",
+      unknown: "unknown error",
+      refreshFailed: "Could not refresh the turn. Check its status before trying again.",
+      openRecovery: "View recovery branch",
+      recoveryUnavailable: "Could not load the recovery branch.",
+    },
     phase: {
       done: "Done",
       failed: "Failed",

@@ -17,15 +17,27 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setRoomAlign } from "@/composables/useRoomAlign";
 import { delivery, entry, turn } from "@/test/turn-card-fixtures";
+import ConfirmDialog from "@/components/ui/confirm-dialog.vue";
 import RoomConversation from "./room-conversation.vue";
 
-const { loadTurnDetail, checkRoomDeliveryRetry, changeRoomDelivery } = vi.hoisted(() => ({
+const mocks = vi.hoisted(() => ({
   loadTurnDetail: vi.fn(),
   checkRoomDeliveryRetry: vi.fn(),
   changeRoomDelivery: vi.fn(),
+  turnAbort: vi.fn(),
+  refreshRoom: vi.fn(),
+  loadRecoveryBranch: vi.fn(),
 }));
+const {
+  loadTurnDetail,
+  checkRoomDeliveryRetry,
+  changeRoomDelivery,
+  turnAbort,
+  refreshRoom,
+  loadRecoveryBranch,
+} = mocks;
 vi.mock("@/composables/useObserver", () => ({
-  useObserver: () => ({ loadTurnDetail, checkRoomDeliveryRetry, changeRoomDelivery }),
+  useObserver: () => mocks,
 }));
 const target = { projectId: "project", roomId: "room" };
 
@@ -35,6 +47,9 @@ beforeEach(() => {
   loadTurnDetail.mockReset();
   checkRoomDeliveryRetry.mockReset();
   changeRoomDelivery.mockReset();
+  turnAbort.mockReset();
+  refreshRoom.mockReset();
+  loadRecoveryBranch.mockReset();
   sessionStorage.clear();
   setRoomAlign("self-right");
   useChatStore().setCurrentAuthor("Ada");
@@ -70,6 +85,116 @@ function hydrate(entries: TranscriptEntryView[], turns: TurnCardView[]) {
   );
   return { store, state };
 }
+
+it("confirms and aborts only the card's turn, then opens the persisted recovery branch", async () => {
+  const active = turn({ status: "open" });
+  hydrate([entry()], [active]);
+  const wrapper = mount(RoomConversation, { props: { ...target, canSend: true } });
+  const card = wrapper.get(".turn-card").element;
+  const button = () => wrapper.get(".tc-abort-button");
+  const selectConfirm = () => wrapper.getComponent(ConfirmDialog);
+  const aborted = { ...active, status: "aborted", recovery_branch_id: "recovery-branch" };
+  let finishAbort: (result: unknown) => void = () => undefined;
+  turnAbort.mockReturnValue(
+    new Promise((resolve) => {
+      finishAbort = resolve;
+    }),
+  );
+  refreshRoom.mockImplementation(async () => {
+    hydrate([entry()], [aborted]);
+  });
+  loadRecoveryBranch.mockResolvedValue(true);
+
+  await button().trigger("click");
+  expect(selectConfirm().props("message")).toContain("Changes already made");
+  selectConfirm().vm.$emit("cancel");
+  await wrapper.vm.$nextTick();
+  expect(turnAbort).not.toHaveBeenCalled();
+  await button().trigger("click");
+  const modal = selectConfirm();
+  modal.vm.$emit("confirm");
+  modal.vm.$emit("confirm");
+  await wrapper.vm.$nextTick();
+  expect(button().attributes("disabled")).toBeDefined();
+  expect(turnAbort).toHaveBeenCalledExactlyOnceWith(
+    { projectId: target.projectId, agentId: active.agent_name, agentName: "Coder" },
+    { turnId: active.turn_id, sessionId: active.session_id },
+  );
+  expect(wrapper.get(".turn-card").attributes("data-status")).toBe("open");
+
+  finishAbort({
+    success: true,
+    data: {
+      turn_id: active.turn_id,
+      status: "aborted",
+      aborted: true,
+      recovery_branch_id: "receipt-only",
+    },
+  });
+  await flushPromises();
+  expect(refreshRoom).toHaveBeenCalledExactlyOnceWith(target, active.turn_id);
+  expect(wrapper.get(".turn-card").element).toBe(card);
+  expect(wrapper.get(".turn-card").attributes("data-status")).toBe("aborted");
+  expect(wrapper.find(".tc-abort-button").exists()).toBe(false);
+  expect(wrapper.get(".tc-recovery code").text()).toBe("recovery-branch");
+  await wrapper.get(".tc-recovery button").trigger("click");
+  await flushPromises();
+  const branch = {
+    projectId: target.projectId,
+    agentId: active.agent_name,
+    agentName: "Coder",
+    sessionId: active.session_id,
+    branchId: "recovery-branch",
+  };
+  expect(loadRecoveryBranch).toHaveBeenCalledExactlyOnceWith(branch);
+  expect(wrapper.emitted("openAgent")).toEqual([[branch]]);
+});
+
+it("does not send an abort if the turn has ended while confirmation is open", async () => {
+  const active = turn();
+  hydrate([entry()], [active]);
+  const wrapper = mount(RoomConversation, { props: { ...target, canSend: true } });
+  await wrapper.get(".tc-abort-button").trigger("click");
+  hydrate([entry()], [{ ...active, status: "closed" }]);
+  await wrapper.vm.$nextTick();
+  wrapper.getComponent(ConfirmDialog).vm.$emit("confirm");
+  await wrapper.vm.$nextTick();
+  expect(turnAbort).not.toHaveBeenCalled();
+  expect(wrapper.get(".tc-abort-notice").text()).toBe("This turn has already ended.");
+});
+
+it("omits the abort action when a card cannot identify its session", () => {
+  hydrate([entry()], [turn({ session_id: "" })]);
+  const wrapper = mount(RoomConversation, { props: { ...target, canSend: true } });
+  expect(wrapper.find(".tc-abort-button").exists()).toBe(false);
+});
+
+it.each([
+  [{ success: false, error: "agent_offline" }, ".tc-abort-error", "The agent is offline."],
+  [
+    { success: true, data: { turn_id: "turn-1", status: "closed", already_terminal: true } },
+    ".tc-abort-notice",
+    "This turn has already ended.",
+  ],
+  [
+    { success: true, data: { turn_id: "turn-1", status: "open", result_pending: true } },
+    ".tc-abort-notice",
+    "The turn already produced a result and is saving it.",
+  ],
+])(
+  "shows the matching abort outcome and refreshes the current turn",
+  async (result, selector, expected) => {
+    const active = turn({ status: "waiting_hitl" });
+    hydrate([entry()], [active]);
+    turnAbort.mockResolvedValue(result);
+    const wrapper = mount(RoomConversation, { props: { ...target, canSend: true } });
+    await wrapper.get(".tc-abort-button").trigger("click");
+    wrapper.getComponent(ConfirmDialog).vm.$emit("confirm");
+    await flushPromises();
+    expect(wrapper.get(selector).text()).toBe(expected);
+    expect(refreshRoom).toHaveBeenCalledExactlyOnceWith(target, active.turn_id);
+  },
+);
 
 it("groups replies and inserts under the transcript anchor and lazily reads a closed turn once", async () => {
   const closed = turn({ status: "closed", closed_at: "2026-11-26T02:00:06Z" });

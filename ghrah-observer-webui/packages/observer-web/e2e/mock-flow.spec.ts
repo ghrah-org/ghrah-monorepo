@@ -6,6 +6,75 @@ import { AgentSnapshotSchema, RoomInfoPayloadSchema } from "@ghrah/protocol";
 const MOCK_TEMPLATE_ID = "mock.template";
 const MOCK_TEMPLATE_REVISION = "1";
 
+test("Room aborts the selected turn and opens its persisted recovery branch", async ({ page }) => {
+  let turnId: string | null = null;
+  let droppedClosure = false;
+  const commands: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  await page.routeWebSocket(
+    (url) => url.hostname === "127.0.0.1" && url.port === "4113" && url.pathname === "/ws",
+    (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        commands.push(JSON.parse(message.toString()));
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        const wire = JSON.parse(message.toString());
+        if (turnId && wire.payload?.turn_id === turnId) {
+          if (wire.type === "turn_closed") {
+            droppedClosure = true;
+            return;
+          }
+          if (wire.type === "hitl_resolved") return;
+        }
+        if (turnId && ["branch_created", "branch_activated"].includes(wire.type)) return;
+        socket.send(message);
+      });
+    },
+  );
+  await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+  await page.goto("/");
+  await page.locator(".project-item", { hasText: "demo-project" }).click();
+  await page.locator(".room-list-row", { hasText: "backend" }).click();
+  const waiting = page.locator('.turn-card[data-status="waiting_hitl"]');
+  await expect(waiting).toBeVisible();
+  turnId = await waiting.getAttribute("data-turn-id");
+  expect(turnId).toBeTruthy();
+  const card = page.locator(`.turn-card[data-turn-id="${turnId}"]`);
+  const abort = card.getByRole("button", { name: "Abort turn" });
+  await abort.click();
+  const dialog = page.getByRole("dialog", { name: "Abort this turn?" });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(abort).toBeFocused();
+  expect(commands.filter(({ type }) => type === "turn_abort")).toHaveLength(0);
+
+  await abort.press("Enter");
+  await expect(dialog).toContainText("Changes already made by this turn will remain.");
+  await dialog.getByRole("button", { name: "Abort turn" }).click();
+  await expect(card).toHaveAttribute("data-status", "aborted");
+  await expect(card.locator(".tc-wait")).toHaveCount(0);
+  expect(droppedClosure).toBe(true);
+  expect(commands.filter(({ type }) => type === "turn_abort")).toMatchObject([
+    { payload: { turn_id: turnId, session_id: expect.any(String) } },
+  ]);
+
+  const recovery = await card.locator(".tc-recovery code").textContent();
+  const beforeOpeningRecovery = commands.length;
+  await card.getByRole("button", { name: "View recovery branch" }).click();
+  await expect(page.locator(".chain-branch-select")).toHaveValue(recovery!);
+  expect(commands.slice(beforeOpeningRecovery)).toContainEqual(
+    expect.objectContaining({
+      type: "branch_list",
+      payload: expect.objectContaining({ session_id: expect.any(String) }),
+    }),
+  );
+  expect(
+    commands.some(({ type }) => type === "branch_activate" || type === "session_activate"),
+  ).toBe(false);
+});
+
 test("Room keeps live activity and identical sends reconciled through a lost ACK and reconnect", async ({
   page,
 }) => {

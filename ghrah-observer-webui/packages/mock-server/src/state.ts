@@ -164,7 +164,7 @@ export interface PendingHitl {
   sessionId: string | undefined;
   createdAt: string;
   deadlineAt: string | null;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "cancelled";
   reason: string | null;
 }
 
@@ -1519,7 +1519,8 @@ export class MockState {
     const record = payload.turn_id
       ? this._findTurnRecord(payload.project_id, payload.agent_id, payload.turn_id)
       : this._latestActiveTurn(payload.project_id, payload.agent_id, payload.session_id);
-    if (!record) return fail("turn_not_found");
+    if (!record || (payload.session_id && record.turn.session_id !== payload.session_id))
+      return fail("turn_not_found");
     const view: TurnAbortView = {
       turn_id: record.turn.turn_id,
       status: record.turn.status,
@@ -1536,19 +1537,73 @@ export class MockState {
     if (!isActiveTurn(record.turn)) {
       return ok(TurnAbortViewSchema.parse(view));
     }
-    record.turn.status = "aborted";
-    record.turn.closing_kind = "external_abort";
-    record.turn.waiting_since = null;
-    record.turn.closed_at = isoNow();
-    record.turn.abort_reason = payload.reason || null;
-    this._emitTurnClosed(agent, record.turn);
+    const turn = record.turn;
+    const action = this.actionStates.get(agentKey(agent.projectId, agent.agentId));
+    const session = action?.sessions.get(turn.session_id);
+    const branch = turn.branch_id ? action?.branches.get(turn.branch_id) : undefined;
+    if (action && session && branch && (record.nodes.length || turn.status === "waiting_hitl")) {
+      const recovery: BranchInfoPayload = {
+        branch_id: uuid(),
+        session_id: turn.session_id,
+        name: "Recovery",
+        head_node_id: branch.head_node_id,
+        lifecycle: "open",
+        parent_branch_id: branch.branch_id,
+        fork_point_node_id: branch.head_node_id,
+        created_at: isoNow(),
+        metadata: { trigger: "external_abort" },
+      };
+      const scope = {
+        project_id: agent.projectId,
+        agent_id: agent.agentId,
+        agent_name: agent.name,
+        session_id: turn.session_id,
+      };
+      action.branches.set(recovery.branch_id, recovery);
+      session.active_branch_id = recovery.branch_id;
+      turn.recovery_branch_id = recovery.branch_id;
+      this.emit(EventType.BRANCH_CREATED, { ...scope, branch: recovery });
+      this.emit(EventType.BRANCH_ACTIVATED, { ...scope, branch: recovery });
+    }
+    let cancelledHitl = 0;
+    for (const [promiseId, pending] of this.pendingHitl) {
+      if (
+        pending.status !== "pending" ||
+        pending.payload.project_id !== agent.projectId ||
+        pending.payload.agent_id !== agent.agentId ||
+        pending.payload.turn_id !== turn.turn_id
+      )
+        continue;
+      clearTimeout(this._hitlTimers.get(promiseId));
+      this._hitlTimers.delete(promiseId);
+      this._settleHitl(pending, "cancelled", "aborted_by_user");
+      cancelledHitl += 1;
+    }
+    const opener = (this.roomLogs.get(record.roomId) ?? [])
+      .flatMap((entry) => this._deliveries.get(entry.id) ?? [])
+      .find((delivery) => delivery.delivery_id === turn.opener_delivery_id);
+    if (opener && opener.state === "processing") {
+      clearTimeout(this._deliveryTimers.get(opener.delivery_id));
+      this._deliveryTimers.delete(opener.delivery_id);
+      opener.state = "interrupted";
+      opener.error = "aborted_by_user";
+    }
+    turn.status = "aborted";
+    turn.closing_kind = "external_abort";
+    turn.waiting_since = null;
+    turn.closed_at = isoNow();
+    turn.abort_reason = payload.reason || null;
+    turn.stats.duration_ms = Math.max(0, Date.parse(turn.closed_at) - Date.parse(turn.opened_at));
+    this._emitTurnClosed(agent, turn);
     return ok(
       TurnAbortViewSchema.parse({
         ...view,
-        status: record.turn.status,
-        closing_kind: record.turn.closing_kind,
+        status: turn.status,
+        closing_kind: turn.closing_kind,
         aborted: true,
         already_terminal: false,
+        recovery_branch_id: turn.recovery_branch_id,
+        cancelled_hitl: cancelledHitl,
       }),
     );
   }
@@ -3271,7 +3326,7 @@ export class MockState {
 
   private _settleHitl(
     pending: PendingHitl,
-    status: "approved" | "rejected" | "timeout",
+    status: "approved" | "rejected" | "cancelled" | "timeout",
     reason: string | null,
   ) {
     pending.status = status === "timeout" ? "rejected" : status;

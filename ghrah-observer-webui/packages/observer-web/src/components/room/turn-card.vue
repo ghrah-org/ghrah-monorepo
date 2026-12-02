@@ -4,12 +4,18 @@ SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 SPDX-License-Identifier: Apache-2.0
 -->
 <script setup lang="ts">
-import { contentBlocksFromData, withTextContent, type RoomActivity } from "@ghrah/observer-core";
+import {
+  contentBlocksFromData,
+  isActiveTurn,
+  withTextContent,
+  type RoomActivity,
+} from "@ghrah/observer-core";
 import type { TranscriptEntryView, TurnCardView, TurnDetailView } from "@ghrah/protocol";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import ActivityHeader from "./activity-header.vue";
+import TurnAbortControl from "./turn-abort-control.vue";
 import EntryContent from "./entry-content.vue";
 import InsertNote from "./insert-note.vue";
 import NodeRow from "./node-row.vue";
@@ -44,6 +50,8 @@ const props = defineProps<{
   detail?: TurnDetailView;
   loading?: boolean;
   error?: string | null;
+  canOperate?: boolean;
+  openRecovery?: (turn: TurnCardView) => Promise<boolean>;
 }>();
 const emit = defineEmits<{ expand: [turn: TurnCardView] }>();
 const { t, locale } = useI18n();
@@ -85,6 +93,21 @@ const finalReply = computed(
           live.value.responseAt >= entry.timestamp * 1000),
     ),
 );
+const recoveryBusy = ref(false);
+const recoveryFailed = ref(false);
+
+async function viewRecovery() {
+  if (!props.openRecovery || !props.turn?.recovery_branch_id || recoveryBusy.value) return;
+  recoveryBusy.value = true;
+  recoveryFailed.value = false;
+  try {
+    recoveryFailed.value = !(await props.openRecovery(props.turn));
+  } catch {
+    recoveryFailed.value = true;
+  } finally {
+    recoveryBusy.value = false;
+  }
+}
 const last = computed(() => {
   const metrics = compact.value;
   if (metrics && metrics.tokensBefore !== null && metrics.tokensAfter !== null) {
@@ -137,14 +160,15 @@ const duration = computed(() => {
     : null;
 });
 const inserted = computed(() => injectedSummary(props.entries ?? [], props.turn?.turn_id ?? ""));
-const waits = computed(
-  () =>
-    props.waits?.filter(
-      (request) =>
-        request.turnId === props.turn?.turn_id &&
-        request.agentId === agentId.value &&
-        request.status === "pending",
-    ) ?? [],
+const waits = computed(() =>
+  props.turn && isActiveTurn(props.turn)
+    ? (props.waits?.filter(
+        (request) =>
+          request.turnId === props.turn?.turn_id &&
+          request.agentId === agentId.value &&
+          request.status === "pending",
+      ) ?? [])
+    : [],
 );
 const replies = computed(
   () =>
@@ -247,7 +271,19 @@ function toggle() {
           phase.kind === 'recent_step' || phase.kind === 'drafting' ? live?.ability : undefined
         "
         @toggle="toggle"
-      />
+      >
+        <template #actions>
+          <TurnAbortControl
+            v-if="projectId && turn"
+            :key="turn.turn_id"
+            :room="{ projectId, roomId }"
+            :turn="turn"
+            :agent-name="agentName"
+            :can-abort="isActiveTurn(turn) && !finalReply"
+            :can-operate="!!canOperate"
+          />
+        </template>
+      </ActivityHeader>
       <p v-if="inserted.injected || inserted.waiting" class="tc-injected">
         {{ t("room.card.injected", { injected: inserted.injected, waiting: inserted.waiting }) }}
       </p>
@@ -316,11 +352,24 @@ function toggle() {
             <WaitRow v-for="request in waits" :key="request.requestId" :request="request" />
             <slot name="waits" />
           </div>
-          <p v-if="turn.recovery_branch_id" class="tc-recovery">
-            {{ t("room.card.recovery") }} <code>{{ turn.recovery_branch_id }}</code>
-          </p>
         </template>
       </section>
+      <p v-if="turn?.recovery_branch_id" class="tc-recovery">
+        {{ t("room.card.recovery") }} <code>{{ turn.recovery_branch_id }}</code>
+        <UiButton
+          v-if="openRecovery"
+          type="button"
+          variant="ghost"
+          size="xs"
+          :disabled="recoveryBusy"
+          @click="viewRecovery"
+        >
+          {{ t("room.abort.openRecovery") }}
+        </UiButton>
+        <span v-if="recoveryFailed" class="tc-error" role="alert">{{
+          t("room.abort.recoveryUnavailable")
+        }}</span>
+      </p>
       <StatsBar
         v-if="expanded && turn && stats && turn.status !== 'open'"
         :stats="stats"
@@ -468,6 +517,7 @@ function toggle() {
 .tc-recovery {
   padding-inline-start: var(--spacing-2);
   border-inline-start: 2px solid var(--color-selected-line);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 760px) {
