@@ -1,0 +1,31 @@
+schema = 1
+id = "ghrah-core-management"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-agent-runtime"
+depends_on = ["ghrah-core", "ghrah-kernel"]
+outputs = ["dist/*.whl", "../ghrah-core/web/dist/ability.js"]
+
+[providers.core-abilities]
+module = "ghrah_agent_runtime.core_management"
+provider = "core"
+kind = "core"
+
+[providers.core-abilities.schemes.ability]
+contract = "ghrah.abilities/v1"
+actions = [
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
+    "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+]
+
+[providers.core-abilities.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[providers.core-abilities.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
+scope = "system"
+namespace = "system"

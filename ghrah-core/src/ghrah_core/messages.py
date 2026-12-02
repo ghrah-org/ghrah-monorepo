@@ -1,44 +1,7 @@
-"""固定会话的持久受理参数与结果。"""
+"""兼容原有导入路径。"""
 
-import re
-from dataclasses import dataclass
+import sys
 
-from .actor import MAX_TEXT_BYTES, encoded_size
-from .errors import CoreError
+from .communication import submission
 
-
-class InputError(CoreError):
-    """受理前已核定的输入错误。"""
-
-
-@dataclass(frozen=True, slots=True)
-class Submission:
-    """单会话的幂等请求键和原始文本。"""
-
-    client_request_id: str
-    text: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.client_request_id, str) or not re.fullmatch(
-            r"[A-Za-z0-9_-]{1,128}", self.client_request_id
-        ):
-            raise InputError("INVALID_ARGUMENT", "客户端请求编号无效")
-        if not isinstance(self.text, str) or not self.text.strip():
-            raise InputError("INVALID_ARGUMENT", "请输入文本消息")
-        try:
-            size = encoded_size(self.text)
-        except UnicodeError as exc:
-            raise InputError("INVALID_ARGUMENT", "消息编码无效") from exc
-        if size > MAX_TEXT_BYTES:
-            raise InputError("INVALID_ARGUMENT", "消息超过 4096 字节")
-
-
-@dataclass(frozen=True, slots=True)
-class Acceptance:
-    """持久受理回执，重复请求沿用最初的消息与轮次身份。"""
-
-    turn_id: str
-    message_id: str
-    client_request_id: str
-    state: str
-    created: bool
+sys.modules[__name__] = submission

@@ -1,4 +1,5 @@
 import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
+import type { ProjectView } from "./project-navigation.ts";
 
 export type Arguments = Record<string, ObserverJson>;
 
@@ -13,6 +14,11 @@ export interface Project {
 /** Project 根构件交给直属 Observer NodeTree 子构件的选中项。 */
 export interface ProjectSlotScope {
   readonly project: Readonly<Project> | null;
+}
+
+export interface ProjectNavigationScope extends ProjectSlotScope {
+  readonly view: ProjectView;
+  selectView(view: ProjectView): void;
 }
 
 export interface Room {

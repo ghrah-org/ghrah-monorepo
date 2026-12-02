@@ -39,7 +39,7 @@ class Publication:
 
     component: str
     domain_id: str
-    handle: str
+    handle: str | None
     node_id: str
     module: Path
     routes: tuple[Route, ...]
@@ -185,7 +185,7 @@ class Registry:
 
     async def publish(self, context: ProviderContext, data: dict) -> None:
         """核对来源、产物和目标实例后提交整份注册。"""
-        _check(data, {"component", "target", "node", "module", "routes"}, frozenset({"slots"}))
+        _check(data, {"component", "node", "module", "routes"}, frozenset({"slots", "target"}))
         component = data["component"]
         if (
             not isinstance(component, str)
@@ -200,9 +200,9 @@ class Registry:
             or not re.fullmatch(r"[a-zA-Z0-9_-]+\.js", data["module"])
             or not isinstance(data["node"], str)
             or not re.fullmatch(r"[a-zA-Z0-9_.-]+", data["node"])
-            or not isinstance(data["target"], str)
             or not isinstance(data["routes"], list)
-            or not data["routes"]
+            or (bool(data["routes"]) and not isinstance(data.get("target"), str))
+            or (not data["routes"] and "target" in data)
         ):
             raise ProviderFault("INVALID_ARGUMENT", "构件或路由描述无效", effect="NO_EFFECT")
         root = self.assets[component]
@@ -220,15 +220,18 @@ class Registry:
         keys = {(item.method, item.path) for item in routes}
         if len(keys) != len(routes):
             raise ProviderFault("CONFLICT", "注册包内路由重复", effect="NO_EFFECT")
-        receipt = await self.caller.open_receipt(
-            data["target"], actions=sorted({item.action for item in routes})
-        )
-        handle = receipt["handle_id"]
+        handle = None
+        target_domain = None
+        if routes:
+            receipt = await self.caller.open_receipt(
+                data["target"], actions=sorted({item.action for item in routes})
+            )
+            handle = receipt["handle_id"]
+            target_domain = receipt["domain_id"]
         try:
             if (
-                receipt["domain_id"] != context.caller_domain_id
-                or self.admitted.get(component) != context.caller_domain_id
-            ):
+                handle is not None and target_domain != context.caller_domain_id
+            ) or self.admitted.get(component) != context.caller_domain_id:
                 raise ProviderFault("ACCESS_DENIED", "只可发布本实例路由", effect="NO_EFFECT")
             if (
                 component in self.publications
@@ -254,7 +257,8 @@ class Registry:
                 frozenset(slots),
             )
         except BaseException:
-            await self.caller.close(handle)
+            if handle is not None:
+                await self.caller.close(handle)
             raise
         self._notify()
 
@@ -275,7 +279,8 @@ class Registry:
                 except TimeoutError:
                     pass
         finally:
-            await self.caller.close(item.handle)
+            if item.handle is not None:
+                await self.caller.close(item.handle)
         return True
 
 

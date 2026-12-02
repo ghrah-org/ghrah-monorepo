@@ -9,7 +9,7 @@ const views = [
 export type ProjectView = typeof views[number]["id"];
 
 export function projectNavigation(name: string, active: ProjectView, select: (view: ProjectView) => void) {
-  return h("nav", { class: "project-navigation", "aria-label": "项目管理视图" }, [
+  return h("nav", { "aria-label": "项目管理视图" }, [
     h("p", { class: "project-navigation-name", title: name }, name),
     h("ul", views.map((view) => h("li", { key: view.id }, [
       h("button", {

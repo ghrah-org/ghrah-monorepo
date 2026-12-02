@@ -91,6 +91,7 @@ def application(registry: Registry, shell: Path) -> web.Application:
         if registry.route(request.method, request.path) != match:
             return _error("ROUTE_UNAVAILABLE", 404)
         publication, route = match
+        assert publication.handle is not None
         publication.acquire()
         try:
             return await _invoke(registry, publication.handle, route.action, arguments)

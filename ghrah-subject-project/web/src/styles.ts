@@ -27,7 +27,7 @@ export const styles = `
   color-scheme: light dark;
   font: 0.875rem/1.4 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-.subject-project.has-project {
+.subject-project.has-navigation {
   grid-template-columns: var(--project-rail-width) var(--project-nav-width) minmax(0, 1fr);
 }
 .subject-project :where(.project-rail, .project-navigation) {
@@ -117,6 +117,13 @@ export const styles = `
 .subject-project .project-add:hover { border-color: var(--project-text); background: var(--project-hover); }
 .subject-project .project-rail-more { padding: 0.25rem 0.625rem; }
 .subject-project .project-navigation { padding: 0.75rem 0.625rem; }
+.subject-project .subject-navigation-contents {
+  display: flex;
+  min-block-size: 100%;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.subject-project .subject-instance-entry { margin-block-start: auto; }
 .subject-project .project-navigation-name {
   margin: 0 0.5rem 0.625rem;
   overflow: hidden;
@@ -268,9 +275,9 @@ export const styles = `
 .subject-project .project-create-header h2 { font-size: 0.875rem; }
 .subject-project .project-create-header .project-close { padding: 0 0.375rem; border: 0; }
 @media (width <= 48rem) {
-  .subject-project, .subject-project.has-project { grid-template-columns: minmax(0, 1fr); }
+  .subject-project, .subject-project.has-navigation { grid-template-columns: minmax(0, 1fr); }
   .subject-project { grid-template-rows: auto minmax(0, 1fr); }
-  .subject-project.has-project { grid-template-rows: auto auto minmax(0, 1fr); }
+  .subject-project.has-navigation { grid-template-rows: auto auto minmax(0, 1fr); }
   .subject-project .project-rail, .subject-project .project-navigation {
     overflow: auto hidden;
     border-inline-end: 0;
@@ -290,6 +297,9 @@ export const styles = `
   .subject-project .project-navigation { padding: 0.375rem 0.5rem; }
   .subject-project .project-navigation-name { position: absolute; clip-path: inset(50%); }
   .subject-project .project-navigation ul { display: flex; inline-size: max-content; }
+  .subject-project .subject-navigation-contents { flex-direction: row; align-items: center; }
+  .subject-project .subject-instance-entry { margin-block-start: 0; }
+  .subject-project .subject-instance-entry { display: flex; align-items: center; }
   .subject-project .project-navigation-row { white-space: nowrap; }
   .subject-project .project-workspace { margin: 0.375rem; }
   .subject-project .project-create-dialog { inset: 0; margin: auto; max-block-size: calc(100dvh - 2rem); }

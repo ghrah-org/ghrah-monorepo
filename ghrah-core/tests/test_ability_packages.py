@@ -1,0 +1,170 @@
+from dataclasses import replace
+from pathlib import Path
+from runpy import run_path
+
+import pytest
+import yaml
+from ghrah_core import open_core
+from ghrah_core.ability.builtin.core_tools import core_tools
+from ghrah_core.ability.package.digest import collect_files, tree_digest
+from ghrah_core.ability.package.library import AbilityLibrary
+from ghrah_core.ability.package.lock import InstallSource, McpLock, read_lock, write_lock
+from ghrah_core.ability_records import ToolRef
+from ghrah_core.agent_directory import AgentTemplate
+from ghrah_core.errors import CoreError
+
+
+@pytest.fixture
+def install_fixture():
+    return run_path(str(Path(__file__).parent / "fixtures/install_ability.py"))["install_fixture"]
+
+
+async def test_installed_versions_load_verified_python_and_skill(tmp_path, install_fixture):
+    root = tmp_path / "installed"
+    older_path = install_fixture(root, "0.2.0")
+    install_fixture(root, "0.10.0")
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("local"),)) as core:
+        library = AbilityLibrary(core, root, core_tools)
+        try:
+            groups = library.groups()
+            assert groups["format"] == "ghrah.ability-control.package-groups.v1"
+            assert groups["installed_available"]
+            assert [group["full_name"] for group in groups["groups"]] == [
+                "example.report",
+                "ghrah.ability-builder",
+                "ghrah.cluster",
+                "ghrah.core",
+                "ghrah.fs",
+                "ghrah.shell",
+            ]
+            external = groups["groups"][0]
+            assert external["latest_version"] == "0.10.0"
+            assert [row["version"] for row in external["versions"]] == ["0.2.0", "0.10.0"]
+            assert external["skills"] == ["report-guide", "review-guide"]
+            assert external["operations"] == ["render"]
+            assert all(group["latest_version"] is None for group in groups["groups"][1:])
+            operations = groups["groups"][3]["versions"][0]
+            assert "conversation" in operations["operations"]
+            assert "end_task" not in operations["grantable_operations"]
+
+            agent = core.agents.create("甲", "local")
+            run = core.agents.attach_run(agent.agent_id, "run-1")
+            for idx, version in enumerate(("0.2.0", "0.10.0")):
+                ref = ToolRef("example.report", version, "render")
+                core.abilities.grant(agent.agent_id, ref)
+                tool = core.abilities.bind(agent.agent_id, f"render_{idx}", ref)
+                assert await core.abilities.execute(run, tool, {"text": "a"}) == {
+                    "text": version + "a"
+                }
+
+            older = next(tool for tool in core.abilities.tools(run) if tool.name == "render_0")
+            helper = older_path / "operations/_helper.py"
+            helper.write_text("PREFIX = 'changed'\n")
+            with pytest.raises(CoreError, match="摘要已改变"):
+                await core.abilities.execute(run, older, {"text": "a"})
+            library.reload()
+            assert library.groups()["groups"][0]["versions"][0]["problem"] == "lock_digest_mismatch"
+            assert [tool.name for tool in core.abilities.tools(run)] == ["render_1"]
+            lock_path = older_path.parent / "0.2.0.lock.yaml"
+            files = collect_files(older_path)
+            write_lock(
+                lock_path,
+                replace(read_lock(lock_path), files=files, package_digest=tree_digest(files)),
+            )
+            library.reload()
+            assert library.groups()["groups"][0]["versions"][0]["problem"] == "definition_changed"
+
+            skill = ToolRef("example.report", "0.10.0", "report-guide")
+            with pytest.raises(CoreError, match="未获授权"):
+                library.skill(agent.agent_id, skill)
+            core.abilities.grant(agent.agent_id, skill)
+            assert "包内技能正文" in library.skill(agent.agent_id, skill)["content"]
+        finally:
+            library.close()
+
+    with open_core(database) as core:
+        library = AbilityLibrary(core, root, core_tools)
+        try:
+            assert library.groups()["groups"][0]["versions"][0]["problem"] == "definition_changed"
+            assert all(
+                row.name != "render_0"
+                for row in core.abilities.tools(core.agents.attach_run(agent.agent_id, "run-2"))
+            )
+        finally:
+            library.close()
+
+
+def test_missing_install_lock_is_visible_but_cannot_be_used(tmp_path, install_fixture):
+    root = tmp_path / "installed"
+    path = install_fixture(root, "1.0.0")
+    (path.parent / "1.0.0.lock.yaml").unlink()
+    with open_core(tmp_path / "core.sqlite3") as core:
+        library = AbilityLibrary(core, root, core_tools)
+        try:
+            row = library.groups()["groups"][0]["versions"][0]
+            assert (row["problem"], row["lock_state"]) == ("lock_missing", "missing")
+            assert row["operations"] == ["render"]
+            assert library.member_status(ToolRef("example.report", "1.0.0", "render")) is None
+        finally:
+            library.close()
+
+
+def test_v1_installed_definitions_and_mcp_snapshots_keep_their_member_types(
+    tmp_path, install_fixture
+):
+    root = tmp_path / "installed"
+    path = install_fixture(root, "1.0.0")
+    definition = path / "ability.yaml"
+    raw = yaml.safe_load(definition.read_text())
+    schema = raw["members"][0]["data"]["input_schema"]
+    raw["schema_version"] = "1"
+    raw["members"] = {
+        "operations": {
+            "render": {
+                "title": "Render",
+                "description": "渲染测试报告",
+                "input_schema": schema,
+                "output_schema": schema,
+                "entry": "operations/render.py",
+            }
+        },
+    }
+    definition.write_text(yaml.safe_dump(raw))
+    lock_file = path.parent / "1.0.0.lock.yaml"
+    original = read_lock(lock_file)
+    files = collect_files(path)
+    write_lock(lock_file, replace(original, files=files, package_digest=tree_digest(files)))
+
+    mcp = root / "mcp" / "demo" / "1.0.0"
+    mcp.mkdir(parents=True)
+    raw["identity"] = {"namespace": "mcp", "name": "demo", "version": "1.0.0"}
+    raw["origin"] = "mcp"
+    raw["mcp"] = {"server": "demo"}
+    operation = raw["members"]["operations"]["render"]
+    del operation["entry"]
+    operation["mcp"] = {"server": "demo", "tool": "remote_render", "read_only": True}
+    (mcp / "ability.yaml").write_text(yaml.safe_dump(raw))
+    files = collect_files(mcp)
+    write_lock(
+        mcp.parent / "1.0.0.lock.yaml",
+        replace(
+            original,
+            files=files,
+            package_digest=tree_digest(files),
+            source=InstallSource("mcp"),
+            mcp=McpLock(fetched_at=original.installed_at, stale=False),
+        ),
+    )
+    with open_core(tmp_path / "core.sqlite3") as core:
+        library = AbilityLibrary(core, root, core_tools)
+        try:
+            operation_ref = ToolRef("example.report", "1.0.0", "render")
+            mcp_ref = ToolRef("mcp.demo", "1.0.0", "render")
+            assert library.member(operation_ref)["type"] == "operation"
+            assert library.member_status(operation_ref) == "operation"
+            assert library.member(mcp_ref)["data"]["tool"] == "remote_render"
+            assert library.member(mcp_ref)["type"] == "mcp"
+            assert library.member_status(mcp_ref) is None
+        finally:
+            library.close()

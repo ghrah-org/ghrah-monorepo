@@ -193,13 +193,25 @@ def load_manifest(path: Path) -> Distribution:
     """读取组件及发行版清单，校验依赖并生成内核配置。"""
     with path.open("rb") as stream:
         raw = tomllib.load(stream)
-    _fields(raw, {"schema", "version", "services"}, {"components", "settings", "access"})
+    _fields(
+        raw,
+        {"schema", "version", "services"},
+        {"components", "settings", "access", "ready_dependencies"},
+    )
     version = raw["version"]
     if type(raw["schema"]) is not int or raw["schema"] != 1:
         raise ValueError("清单 schema 必须是整数 1")
     if not isinstance(version, str) or not version.strip() or "\0" in version:
         raise ValueError("发行版版本必须是非空字符串")
     providers = _providers(path, raw.get("components", []))
+    additional = raw.get("ready_dependencies", {})
+    if not isinstance(additional, dict) or not additional.keys() <= providers.keys():
+        raise ValueError("发行版的就绪依赖须对应已声明服务")
+    for key, requirements in additional.items():
+        if not isinstance(requirements, list):
+            raise ValueError("发行版的就绪依赖须为服务列表")
+        current = providers[key].get("requires_ready", [])
+        providers[key]["requires_ready"] = list(dict.fromkeys((*current, *_strings(requirements))))
     initial = _ordered(_strings(raw["services"]), providers)
     settings = raw.get("settings", {})
     if not isinstance(settings, dict) or not settings.keys() <= providers.keys():

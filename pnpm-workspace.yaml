@@ -4,6 +4,7 @@ packages:
   - ghrah-room/web
   - ghrah-room-composer/web
   - ghrah-subject-project/web
+  - ghrah-core/web
 
 allowBuilds:
   esbuild: false

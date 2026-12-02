@@ -6,14 +6,14 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .ability_access import AbilityAccess
-from .ability_records import ToolHandler, ToolRef
-from .agent_directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
-from .core_schema import initialize_database
-from .database import lock_database
-from .message_records import TurnRecord
-from .message_service import MessageService
-from .turn_executor import ToolModel, TurnExecutor
+from ghrah_core.ability.access import AbilityAccess
+from ghrah_core.ability.records import ToolHandler, ToolRef
+from ghrah_core.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
+from ghrah_core.agents.turn_executor import ToolModel, TurnExecutor
+from ghrah_core.communication.records import TurnRecord
+from ghrah_core.communication.service import MessageService
+from ghrah_core.persistence.database import lock_database
+from ghrah_core.persistence.schema import initialize_database
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +28,10 @@ class Core:
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """用宿主提供的模型和获授工具推进该 Agent 的下一个轮次。"""
         return await self._executor.run_next(run, model)
+
+    def active_session(self, run: AgentRun) -> str | None:
+        """读取当前工具调用所在的会话。"""
+        return self._executor.active_session(run)
 
 
 @contextmanager

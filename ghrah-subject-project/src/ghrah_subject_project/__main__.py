@@ -9,11 +9,14 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .ability_choices import ACTION as ABILITY_CHOICES
+from .ability_choices import RESOURCE as ABILITY_RESOURCE
+from .ability_choices import read_choices
 from .protocol import ACTIONS, BROWSER, MOUNT, ProjectProtocol
 from .storage import SubjectError, Write, open_database
 
 SCHEMES = [
-    {"name": "project", "contract": "ghrah.projects/v1", "actions": list(ACTIONS)},
+    {"name": "project", "contract": "ghrah.projects/v1", "actions": [*ACTIONS, ABILITY_CHOICES]},
     {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
 ]
 NODE = "project.management"
@@ -26,6 +29,12 @@ async def run() -> None:
     async with connect_worker() as worker:
         config = worker.configuration
         service = config["service_id"]
+        ability_catalog = config.get("ability_catalog")
+        if ability_catalog is not None and (
+            not isinstance(ability_catalog, str) or not ability_catalog.startswith("/")
+        ):
+            raise ValueError("ability_catalog 必须是绝对 Scheme 路径")
+        browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else ACTIONS
         identities = StaticIdentityConfig.from_dict(config["identities"])
         with open_database(Path(config["data_dir"]) / "project.sqlite3") as db:
             protocol = ProjectProtocol(db, config.get("workspace_roots", []))
@@ -42,7 +51,22 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
-                    actions = protocol.open(path, grant["allowed_actions"])
+                    if path == ABILITY_RESOURCE and ability_catalog:
+                        actions = [
+                            action
+                            for action in grant["allowed_actions"]
+                            if action == ABILITY_CHOICES
+                        ]
+                    elif path == BROWSER:
+                        actions = [
+                            action
+                            for action in grant["allowed_actions"]
+                            if action in browser_actions
+                        ]
+                    else:
+                        actions = protocol.open(path, grant["allowed_actions"])
+                    if not actions:
+                        raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
                 except SubjectError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 return {
@@ -68,14 +92,14 @@ async def run() -> None:
                                 "target": MOUNT + BROWSER,
                                 "node": NODE,
                                 "module": "project.js",
-                                "slots": ["project"],
+                                "slots": ["project", "navigation"],
                                 "routes": [
                                     {
                                         "method": "POST",
                                         "path": f"{HTTP_ROOT}/{name.replace('_', '-')}",
                                         "action": name,
                                     }
-                                    for name in ACTIONS
+                                    for name in browser_actions
                                 ],
                             },
                         )
@@ -86,6 +110,8 @@ async def run() -> None:
                     raise ProviderFault(
                         "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
                     )
+                if action == ABILITY_CHOICES and ability_catalog:
+                    return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
                     result = protocol.invoke(
                         context.provider_object_id, context.principal, action, arguments

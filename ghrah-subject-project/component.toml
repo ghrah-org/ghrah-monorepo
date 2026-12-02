@@ -21,7 +21,7 @@ actions = [
     "project_archive", "project_restore",
     "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
     "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
-    "workspace_update", "workspace_detach",
+    "workspace_update", "workspace_detach", "ability_choices",
 ]
 
 [providers.subject-project.schemes.lifecycle]

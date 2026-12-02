@@ -1,7 +1,7 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, vShow, watch, withDirectives } from "vue";
-import type { Project, ProjectSlotScope } from "./api.ts";
+import { defineComponent, h, onMounted, onUnmounted, ref, renderSlot, shallowRef, vShow, watch, withDirectives } from "vue";
+import type { Project, ProjectNavigationScope, ProjectSlotScope } from "./api.ts";
 import { managementApi, project } from "./api.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
 import type { ProjectView } from "./project-navigation.ts";
@@ -68,8 +68,10 @@ export default defineComponent({
     return () => {
       const active = detail.value?.project_id === selected.value ? detail.value : null;
       const scope: ProjectSlotScope = { project: active };
+      const navigation: ProjectNavigationScope = { project: active, view: view.value, selectView };
       const extensions = slots.project?.(scope);
-      return h("section", { class: ["subject-project", { "has-project": active }], "aria-label": "Project 管理" }, [
+      const hasNavigation = Boolean(active || slots.navigation);
+      return h("section", { class: ["subject-project", { "has-navigation": hasNavigation }], "aria-label": "Project 管理" }, [
         h("style", styles),
         h(ProjectSelector, {
           projects: list.data.value.items, selected: selected.value ?? undefined, error: creation.error.value,
@@ -80,7 +82,10 @@ export default defineComponent({
             else selected.value = id;
           },
         }),
-        active && projectNavigation(active.name, view.value, selectView),
+        hasNavigation && h("div", { class: "project-navigation" }, [
+          renderSlot(slots, "navigation", { ...navigation },
+            () => active ? [projectNavigation(active.name, view.value, selectView)] : []),
+        ]),
         h("div", { class: "project-workspace" }, [
           h("header", { class: "project-workspace-bar" }, [h("h1", "Project 管理")]),
           h("div", { ref: workspace, class: "project-workspace-content" }, [

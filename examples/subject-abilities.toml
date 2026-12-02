@@ -1,0 +1,89 @@
+schema = 1
+version = "0.3.0-subject-abilities"
+services = ["names", "observer", "subject-project", "subject-navigation", "subject-instance-settings", "core-abilities"]
+components = [
+    "../ghrah-kernel/component.toml",
+    "../ghrah-observer-backend/component.toml",
+    "../ghrah-observer-web/component.toml",
+    "../ghrah-subject-project/component.toml",
+    "../ghrah-subject-project/instance-management.toml",
+    "../ghrah-agent-runtime/core-management.toml",
+]
+
+[ready_dependencies]
+core-abilities = ["observer"]
+
+[settings.subject-project]
+data_dir = ".ghrah-data/subject-project"
+workspace_roots = ["."]
+ability_catalog = "/scheme/ability/default"
+
+[settings.core-abilities]
+data_dir = ".ghrah-data/core-management"
+ability_install_root = ".ghrah-data/abilities"
+publish_web = true
+
+[settings.observer]
+web_root = "ghrah-observer-web/dist"
+
+[settings.observer.asset_roots]
+subject-project = "ghrah-subject-project/web/dist"
+subject-navigation = "ghrah-subject-project/web/dist"
+subject-instance-settings = "ghrah-subject-project/web/dist"
+core-abilities = "ghrah-core/web/dist"
+
+[settings.observer.placements.subject-navigation]
+parent = "subject-project"
+slot = "navigation"
+
+[settings.observer.placements.subject-instance-settings]
+parent = "subject-navigation"
+slot = "instance"
+
+[settings.observer.placements.core-abilities]
+parent = "subject-instance-settings"
+slot = "ability"
+
+[[access]]
+subject = "subject-project"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "subject-navigation"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "subject-instance-settings"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "core-abilities"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "observer"
+resource = "subject-project"
+actions = [
+    "project_list", "project_create", "project_get", "project_update",
+    "project_archive", "project_restore",
+    "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
+    "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
+    "workspace_update", "workspace_detach", "ability_choices",
+]
+
+[[access]]
+subject = "subject-project"
+resource = "core-abilities"
+actions = ["catalog_list"]
+
+[[access]]
+subject = "observer"
+resource = "core-abilities"
+actions = [
+    "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
+    "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+]

@@ -1,0 +1,57 @@
+"""发布 Subject 的导航栏与实例管理入口。"""
+
+import asyncio
+
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.worker import connect_worker
+
+SCHEMES = [
+    {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
+]
+NODES = {
+    "navigation": ("subject.navigation", "navigation.js", "instance"),
+    "instance": ("subject.instance-management", "instance.js", "ability"),
+}
+
+
+async def run() -> None:
+    """在指定层级发布只负责界面组合的节点。"""
+    async with connect_worker() as worker:
+        config = worker.configuration
+        node, module, slot = NODES[config["provider"]]
+
+        def open_resource(_context: ProviderContext, _path: str) -> dict:
+            raise ProviderFault("NOT_FOUND", "导航节点没有公开调用资源", effect="NO_EFFECT")
+
+        async def invoke(context: ProviderContext, action: str, _arguments: dict) -> ProviderResult:
+            if action != "publish" or context.principal != config["administrator"]:
+                raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+            handle = await worker.caller.open("/observer", actions=["register"])
+            try:
+                await worker.caller.call(
+                    handle,
+                    "register",
+                    {
+                        "component": config["service_id"],
+                        "node": node,
+                        "module": module,
+                        "routes": [],
+                        "slots": [slot],
+                    },
+                )
+            finally:
+                await worker.caller.close(handle)
+            return ProviderResult({"published": True}, "EFFECT_OCCURRED")
+
+        await Provider(
+            worker.endpoint,
+            worker.enrollment,
+            SCHEMES,
+            open_handler=open_resource,
+            invoke_handler=invoke,
+        ).serve()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

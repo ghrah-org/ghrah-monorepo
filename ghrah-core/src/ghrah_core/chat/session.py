@@ -5,9 +5,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .actor import ActorAgent, ModelError
-from .messages import Acceptance, Submission
-from .store import ChatStore, open_store
+from ghrah_core.chat.actor import ActorAgent, ModelError
+from ghrah_core.chat.store import ChatStore, open_store
+from ghrah_core.communication.submission import Acceptance, Submission
 
 
 class Chat:

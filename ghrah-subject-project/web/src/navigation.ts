@@ -1,0 +1,18 @@
+import type { PropType } from "vue";
+import { defineComponent, h } from "vue";
+import type { ProjectNavigationScope } from "./api.ts";
+import { projectNavigation } from "./project-navigation.ts";
+
+export default defineComponent({
+  inheritAttrs: false,
+  props: { scope: { type: Object as PropType<ProjectNavigationScope>, required: true } },
+  setup(props, { slots }) {
+    return () => {
+      const { project, view, selectView } = props.scope;
+      return h("div", { class: "subject-navigation-contents" }, [
+        project && projectNavigation(project.name, view, selectView),
+        slots.instance?.(),
+      ]);
+    };
+  },
+});

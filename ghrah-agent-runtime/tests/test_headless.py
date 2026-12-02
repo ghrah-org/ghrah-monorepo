@@ -1,6 +1,7 @@
 import asyncio
 import json
 import secrets
+import sys
 from multiprocessing import Pipe
 from pathlib import Path
 
@@ -16,6 +17,43 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 
 WORKSPACE = Path(__file__).resolve().parents[2]
+
+
+async def test_core_ability_distribution_starts_without_observer_or_subject(tmp_path):
+    path = tmp_path / "headless-abilities.toml"
+    components = [
+        str(WORKSPACE / "ghrah-kernel/component.toml"),
+        str(WORKSPACE / "ghrah-agent-runtime/core-management.toml"),
+    ]
+    path.write_text(
+        f"""
+schema = 1
+version = "test-headless-abilities"
+services = ["names", "core-abilities"]
+components = {json.dumps(components, ensure_ascii=False)}
+[settings.core-abilities]
+data_dir = {json.dumps(str(tmp_path), ensure_ascii=False)}
+""",
+        encoding="utf-8",
+    )
+    init = str(Path(sys.executable).with_name("ghrah-init"))
+    process = await asyncio.create_subprocess_exec(
+        init,
+        "--manifest",
+        str(path),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 10))
+        assert ready["event"] == "ready", ready
+        assert set(ready["services"]) == {"names", "core-abilities"}
+    finally:
+        if process.returncode is None:
+            process.terminate()
+        stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
+    assert process.returncode == 0, (stdout, stderr)
+    assert (tmp_path / "core.sqlite3").is_file()
 
 
 async def test_agent_runs_and_restores_via_kernel_without_room_or_observer(tmp_path):
