@@ -1,6 +1,6 @@
 # 上下文装配与定时任务对接说明
 
-校准基线为 `11cffcf3` 加 `codex/dev-2026-11-18` 工作区实现，核对日期为 2026-12-01。
+代码校准基线为 `fa0bfb62`，文档复查日期为 2026-12-02。
 
 ## 1. 整体链路
 
@@ -59,7 +59,7 @@ Core【base.py::_action()，普通对话和定时任务共用】
 | `stable` | 模板人格、部署行为规范。`stable.py` 按槽位拼接，同名槽位支持 Agent 级文本覆盖公共文本。 | 创建会话时写入 system 前缀，之后随基础消息读取。信封记录 `stable_digest`。 |
 | `persistent` | 历史中的真实投递消息、显式装载的能力正文，位置由会话历史决定。 | 装配器沿用已有消息。信封 `persistent` 标出符合持久注入条件的消息位置。普通会话和工具消息也随基础消息读取。 |
 | `snapshot` | `environment`、`cluster-members`、`turn-number`、`skill-catalog`。 | 每次装配读取启用的来源，相同文本在本次快照内合并，最终形成一条 `role=user`、`source=assembly:snapshot` 的尾部消息。 |
-| `oneshot` | `tool-surface-guide`、`current-time`。 | 对应事件触发后登记待发，出现在快照后，各自一条 `role=user` 消息。实际发送后确认，空响应重试可带同一次通知。 |
+| `oneshot` | `tool-surface-guide`、`current-time`。 | 触发后登记待发，出现在快照后，各自一条 `role=user` 消息。Tool 指引发出后确认。开轮时间用于该轮首次请求。空响应重试沿用首请求中已发出的通知。 |
 
 `InjectionSpec` 指定 `name`、`order`、`provider`、`placement`、`channel` 和可选的 `trigger_on`。`ActorAgent.__init__()` 根据工具面和各开关挑选注册项。`AssemblyRuntime` 拒绝重名注册，按 `(order, name)` 排序，用本次的 `AssemblyContext` 调用 provider。`stable` 和 `persistent` 由已有的会话消息提供，因此注册表中只放 `snapshot` 和 `oneshot`。参见 [注册契约](../ghrah-core/src/ghrah/context/assembly/spec.py)、[运行时](../ghrah-core/src/ghrah/context/assembly/runtime.py)、[Agent 调用入口](../ghrah-core/src/ghrah/agents/base.py)。
 
@@ -94,7 +94,7 @@ task = await core_unit.schedule_task(
 
 如果创建任务时主分支走到 `N2`，登记后主分支继续到 `N4`，那么到点后任务仍从 `N2` 开自己的分支，读取截至 `N2` 的消息和本次任务正文。每次运行独立开分支，原来的当前会话与主分支选择保留。任务沿 Agent 的 Runner 排队，空闲时可以直接执行。源会话已归档时不产生新投递。任务内发出的跨 Agent 请求，其异步回复按请求来源返回执行分支；旧库中尚未消费的相关回复会补齐分支路由。参见 [Core 宿主入口](../ghrah-core/src/ghrah/core/unit.py)、[调度与投递记录](../ghrah-core/src/ghrah/communication/message_manager.py)、[分支接收](../ghrah-core/src/ghrah/agents/base.py)。
 
-当前定时任务登记和执行查询属于 Core 进程内接口。Subject HTTP、Observer 命令和页面这次未接入定时任务管理。
+当前定时任务登记和执行查询属于 Core 进程内接口。要在 Room 验收「一分钟后提醒我」，还需接通 Agent 登记任务的入口，以及到点执行后投递回原 Room 的路径。
 
 ## 5. 下游从哪里读
 
@@ -117,7 +117,7 @@ Subject 项目部署中，定时规则、执行与投递记录以及链节点都
 
 ## 6. 联调验收
 
-| 场景 | 验收结果 |
+| 场景 | 预期结果 |
 | --- | --- |
 | 同模板创建两个 Agent，向其中一个发消息并让它调用工具。 | 当轮首个请求携带开轮时间。工具回传后阶段更新，轮次号不递增。另一个 Agent 独立计数。 |
 | 修改技能绑定或开启渐进发现，再发请求。 | 已绑定目录和未绑定提示按当前授权刷新，工具面版本不变时不重复发送发现指引。 |
@@ -130,4 +130,8 @@ Subject 项目部署中，定时规则、执行与投递记录以及链节点都
 uv run pytest -q ghrah-core/tests/context/test_request_assembly.py ghrah-core/tests/agents/test_agent_loop.py ghrah-core/tests/communication/test_message_sessions.py ghrah-core/tests/ability/surface/test_skill_injection.py ghrah-subject/tests/test_agent_template_render.py
 ```
 
-上面的定向回归共通过 142 项。上一轮较大范围回归覆盖装配、投递、Agent 与 Subject 配置 734 项，以及技能与工具面 185 项通过、2 项跳过，审批回归与双侧协议检查也已通过。七包全量在 Windows 收集阶段受 `ghrah-kernel` 的 `fcntl` 依赖阻塞。
+### 已验证结果
+
+- **真实模型联调。** 从运行中的 Subject 通过 `get_chain_history` 读回 3 次 DeepSeek 请求，全部通过信封摘要校验。同一用户轮的首次请求包含开轮时间和轮次号，工具返回后的请求沿用轮次号并更新阶段。
+- **Core 定时任务。** 通过 `CoreUnit.schedule_task()` 在隔离环境登记，验证空闲 Agent 到点执行、保留登记时的历史节点、主分支位置不变、任务分支生成请求信封。
+- **自动化回归。** 上面的定向套件 142 项通过。两组扩展 Python 回归分别为 700 项通过与 558 项通过、2 项跳过，范围有重叠。前端测试、类型检查、Lint 和协议生成一致性检查通过。七包全量在 Windows 收集阶段受 `ghrah-kernel` 的 `fcntl` 依赖阻塞。
