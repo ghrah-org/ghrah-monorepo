@@ -145,6 +145,7 @@
   @media (max-width: 63.999rem) {
     .workspace-shell .right-sidebar {
       position: absolute;
+      grid-area: auto;
       inset-block-start: 0;
       inset-inline-end: 0;
       align-self: start;
@@ -156,6 +157,8 @@
 
   .workspace-shell.context-drawer-open .right-sidebar {
     position: absolute;
+    /* 浮层以整个工作区定位，避免沿用宽度为零的侧栏网格列。 */
+    grid-area: auto;
     inset-block: 0;
     inset-inline-end: 0;
     align-self: stretch;
@@ -568,7 +571,7 @@
     flex: 0 0 2.875rem;
     place-items: center;
     border: 1px solid #d9dee8;
-    border-radius: 50%;
+    border-radius: var(--radius-md);
     background: #fff;
     color: #626a7b;
     font-size: 0.75rem;
@@ -2520,6 +2523,33 @@
   }
   :root.dark .agent-menu-item--danger:hover {
     background: #2a1d1d;
+  }
+
+  /* ── Room 消息行与轮次卡 ── */
+  .room-message-row {
+    --room-avatar-size: 2.5rem;
+    display: grid;
+    grid-template-columns: var(--room-avatar-size) minmax(0, 1fr);
+    gap: var(--spacing-3);
+    min-inline-size: 0;
+    padding: var(--spacing-2) var(--spacing-3);
+  }
+
+  .room-message-avatar {
+    display: grid;
+    place-items: center;
+    inline-size: var(--room-avatar-size);
+    block-size: var(--room-avatar-size);
+    border: 1px solid var(--room-avatar-ring, var(--color-text-subtle));
+    border-radius: 50%;
+    color: var(--color-text);
+    font-weight: 600;
+  }
+
+  @media (max-width: 760px) {
+    .room-message-row {
+      --room-avatar-size: 2rem;
+    }
   }
 
   /* ── ActionChain 面板 ── */

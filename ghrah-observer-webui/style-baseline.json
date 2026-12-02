@@ -6,7 +6,7 @@
     "px-font-size": 0,
     "important": 0,
     "dark-variant": 34,
-    "scoped-root-dark": 1,
+    "scoped-root-dark": 0,
     "arbitrary-utility": 0,
     "palette-utility": 65
   }

@@ -439,6 +439,7 @@ function displayName(id: string): string {
     >
       <template #before-send>
         <UiSelect
+          class="chat-delivery-policy"
           :model-value="deliveryPolicy"
           :disabled="!canChat"
           :aria-label="t('chat.input.deliveryPolicy')"
@@ -496,6 +497,10 @@ function displayName(id: string): string {
 
 .room-header-main {
   min-width: 0;
+}
+
+.chat-delivery-policy :deep(select) {
+  color: var(--color-text);
 }
 
 .room-header-title {

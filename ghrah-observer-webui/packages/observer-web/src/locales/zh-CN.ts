@@ -462,6 +462,7 @@ export default {
       uploadTimeout: "附件上传超时。",
     },
     input: {
+      message: "消息正文",
       deliveryPolicy: "投递方式",
       deliveryQueue: "排队",
       deliveryInject: "尝试插入当前轮",
@@ -551,8 +552,8 @@ export default {
       loadFailed: "步骤加载失败",
       loading: "正在加载步骤…",
       retry: "重试",
-      expand: "展开轮次步骤",
-      collapse: "收起轮次步骤",
+      expand: "展开 {name} 的轮次步骤",
+      collapse: "收起 {name} 的轮次步骤",
     },
     abort: {
       action: "中止轮次",

@@ -487,6 +487,7 @@ export default {
       uploadTimeout: "Attachment upload timed out.",
     },
     input: {
+      message: "Message",
       deliveryPolicy: "Delivery policy",
       deliveryQueue: "Queue",
       deliveryInject: "Try inserting",
@@ -576,8 +577,8 @@ export default {
       loadFailed: "Failed to load steps",
       loading: "Loading steps…",
       retry: "Retry",
-      expand: "Show turn steps",
-      collapse: "Hide turn steps",
+      expand: "Show turn steps for {name}",
+      collapse: "Hide turn steps for {name}",
     },
     abort: {
       action: "Abort turn",

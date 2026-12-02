@@ -22,7 +22,7 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const style = computed(() => ({
-  "--entry-color": `var(--agent-a${agentColorIndex(props.agentId)})`,
+  "--room-avatar-ring": `var(--agent-a${agentColorIndex(props.agentId)})`,
 }));
 const blocks = computed(() =>
   withTextContent(contentBlocksFromData(props.entry), props.entry.content),
