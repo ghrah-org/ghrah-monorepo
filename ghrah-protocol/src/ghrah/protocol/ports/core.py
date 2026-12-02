@@ -65,7 +65,6 @@ from ghrah.protocol.views.core import (
     PublishedMessageView,
     SessionCatalogView,
     ToolView,
-    TrajectoryCatalogView,
     TurnAbortView,
     TurnListView,
     TurnRollbackPreviewView,
@@ -118,10 +117,6 @@ class SessionOperations(Protocol):
 
     async def catalog(self, *, agent_id: AgentId) -> SessionCatalogView:
         """读取会话目录与分支表；无链数据时返回空目录。"""
-        ...
-
-    async def trajectories(self) -> TrajectoryCatalogView:
-        """读取当前 Core 分区内全部可见会话轨迹摘要。"""
         ...
 
     async def history(

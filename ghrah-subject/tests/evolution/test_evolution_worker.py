@@ -8,9 +8,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from ghrah.evolution.domain.models import TaskRecord
-from ghrah.evolution.tasks.store import TaskStore
-
+from ghrah.subject.evolution.core.domain.models import TaskRecord
+from ghrah.subject.evolution.core.tasks.store import TaskStore
 from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
 from ghrah.subject.evolution.worker import EvolutionWorker
 

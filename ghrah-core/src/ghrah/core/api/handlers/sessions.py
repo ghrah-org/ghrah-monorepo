@@ -8,12 +8,7 @@ from __future__ import annotations
 from ghrah.protocol.interface import Handler
 from ghrah.protocol.problem import Problem, ProblemCode
 from ghrah.protocol.views.common import NodeIdView
-from ghrah.protocol.views.core import (
-    ChainMetaView,
-    HistoryView,
-    SessionCatalogView,
-    TrajectoryCatalogView,
-)
+from ghrah.protocol.views.core import ChainMetaView, HistoryView, SessionCatalogView
 
 from ghrah.core.api.errors import CoreApiError
 from ghrah.core.api.interfaces import (
@@ -21,7 +16,6 @@ from ghrah.core.api.interfaces import (
     SessionsHeadRequest,
     SessionsHistoryRequest,
     SessionsMetaRequest,
-    SessionsTrajectoriesRequest,
 )
 from ghrah.core.read.queries import ChainQueries
 
@@ -41,11 +35,6 @@ def make_session_handlers(store: ChainQueries) -> dict[str, Handler]:
     async def catalog(request: SessionsCatalogRequest) -> SessionCatalogView:
         """读取会话目录与分支表。无链数据时返回空目录，不报错。"""
         return await store.catalog(agent_id=request.agent_id)
-
-    async def trajectories(request: SessionsTrajectoriesRequest) -> TrajectoryCatalogView:
-        """读取当前 Core 分区内全部可见轨迹摘要。"""
-        del request
-        return await store.trajectories()
 
     async def history(request: SessionsHistoryRequest) -> HistoryView:
         """读取某分支上的链历史。"""
@@ -94,7 +83,6 @@ def make_session_handlers(store: ChainQueries) -> dict[str, Handler]:
 
     return {
         "sessions.catalog": catalog,
-        "sessions.trajectories": trajectories,
         "sessions.history": history,
         "sessions.head": head,
         "sessions.meta": meta,

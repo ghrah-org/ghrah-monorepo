@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+"""端到端编排：任务 → 成员分析 → 补丁 → 聚合 → 评测 → 可选采纳。
+
+只调用已实现阶段函数，不复制阶段内部逻辑。无补丁时任务按 ``no_patch`` 结束；
+有补丁但无重放端口时评测为 ``manual_review``，不会自动安装。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ghrah.subject.evolution.core.domain.errors import TaskStateError
+from ghrah.subject.evolution.core.domain.layout import TaskLayout
+from ghrah.subject.evolution.core.domain.ports import (
+    GoalJudge,
+    MemberJudge,
+    PatchJudge,
+    ReplayJudge,
+)
+from ghrah.subject.evolution.core.members.analysis import run_pending_subtasks
+from ghrah.subject.evolution.core.patches.synthesis import run_member_synthesis
+from ghrah.subject.evolution.core.release.adoption import adopt_task
+from ghrah.subject.evolution.core.release.aggregate import aggregate_task
+from ghrah.subject.evolution.core.release.evaluation import evaluate_task, evaluate_with_replay
+from ghrah.subject.evolution.core.tasks.service import run_task
+from ghrah.subject.evolution.core.tasks.store import TaskStore
+
+__all__ = ["run_task_end_to_end"]
+
+
+def run_task_end_to_end(
+    task_id: str,
+    *,
+    root: str | Path,
+    goal_judge: GoalJudge,
+    member_judge: MemberJudge,
+    patch_judge: PatchJudge,
+    now: str | None = None,
+    replay: ReplayJudge | None = None,
+    install_root: str | Path | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """跑完整知识轨；返回每阶段结果与最终 decision。"""
+    if should_cancel is not None and should_cancel():
+        raise TaskStateError("任务已取消")
+    ingest = run_task(task_id, out_root=root, judge=goal_judge, now=now)
+    if ingest.get("status") == "rejected":
+        return {"task_id": task_id, "status": "rejected", "ingest": ingest}
+    if should_cancel is not None and should_cancel():
+        raise TaskStateError("任务已取消")
+    members = run_pending_subtasks(
+        task_id,
+        root=root,
+        judge=member_judge,
+        now=now,
+        should_cancel=should_cancel,
+    )
+    if should_cancel is not None and should_cancel():
+        raise TaskStateError("任务已取消")
+    synthesis: list[dict[str, Any]] = []
+    with TaskStore(Path(root) / task_id / "evolution.db") as store:
+        subtasks = store.list_subtasks(task_id)
+    for subtask in subtasks:
+        if subtask.status != "succeeded":
+            continue
+        synthesis.append(
+            run_member_synthesis(
+                task_id,
+                root=root,
+                member_key=subtask.member_key,
+                judge=patch_judge,
+            )
+        )
+    if should_cancel is not None and should_cancel():
+        raise TaskStateError("任务已取消")
+    layout = TaskLayout(Path(root) / task_id)
+    with TaskStore(layout.task_db) as store:
+        store.update_task(task_id, status="aggregating")
+    aggregated = aggregate_task(task_id, root=root)
+    if aggregated.get("status") == "no_patch":
+        return {
+            "task_id": task_id,
+            "status": "no_patch",
+            "ingest": ingest,
+            "members": members,
+            "synthesis": synthesis,
+            "aggregate": aggregated,
+        }
+    if should_cancel is not None and should_cancel():
+        raise TaskStateError("任务已取消")
+    if replay is not None:
+        evaluation = evaluate_with_replay(task_id, root=root, replay=replay)
+    else:
+        evaluation = evaluate_task(task_id, root=root)
+    decision = str(evaluation.get("decision", "manual_review"))
+    adopted: dict[str, Any] | None = None
+    if decision == "adopt":
+        if install_root is None:
+            raise TaskStateError("评测为 adopt，但未提供 install_root")
+        adopted = adopt_task(task_id, root=root, install_root=install_root)
+    return {
+        "task_id": task_id,
+        "status": "done" if adopted is not None else aggregated.get("status", "evaluating"),
+        "ingest": ingest,
+        "members": members,
+        "synthesis": synthesis,
+        "aggregate": aggregated,
+        "evaluation": evaluation,
+        "adopted": adopted,
+        "decision": decision,
+    }

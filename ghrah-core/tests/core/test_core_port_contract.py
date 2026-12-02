@@ -99,20 +99,6 @@ async def test_scoped_ports_do_not_share_data(tmp_path: Path) -> None:
         await port_b.aclose()
 
 
-async def test_trajectories_aggregates_all_agents(tmp_path: Path) -> None:
-    path = tmp_path / "scope-all.db"
-    await _seed_chain(path, "agent-a")
-    await _seed_chain(path, "agent-b")
-    port = _port("scope-all", path)
-    try:
-        catalog = await port.sessions.trajectories()
-        assert {item.agent_id for item in catalog.trajectories} == {"agent-a", "agent-b"}
-        assert all(item.node_count >= 1 for item in catalog.trajectories)
-        assert all("tool-a" in item.ability_names for item in catalog.trajectories)
-    finally:
-        await port.aclose()
-
-
 async def test_missing_data_root_returns_empty_semantics(tmp_path: Path) -> None:
     path = tmp_path / "not-created.db"
     port = _port("scope-empty", path)

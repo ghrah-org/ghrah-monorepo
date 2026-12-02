@@ -28,7 +28,6 @@ from ghrah.protocol.views.core import (
     NodeView,
     SessionCatalogView,
     SessionView,
-    TrajectoryCatalogView,
 )
 
 from ghrah.context.persistence import serialize_node
@@ -89,17 +88,6 @@ class ChainReadStore:
                 sessions=[SessionView.model_validate(item) for item in raw["sessions"]],
                 branches=[BranchView.model_validate(item) for item in raw["branches"]],
             )
-
-    async def trajectories(self) -> TrajectoryCatalogView:
-        """读取当前 Core 分区内全部可见轨迹摘要。"""
-        async with self._domain.chain_snapshot() as (backend, _):
-            if backend is None:
-                return TrajectoryCatalogView()
-            loader = getattr(backend, "load_trajectory_catalog", None)
-            if loader is None:
-                return TrajectoryCatalogView()
-            raw = await loader()
-            return TrajectoryCatalogView.model_validate(raw)
 
     async def meta(self, *, agent_id: str) -> ChainMetaView:
         """读取链目录元数据（active 指针 + 会话/分支表，不含节点）。

@@ -5,47 +5,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ghrah.subject.evolution.catalog import CatalogError, EvolutionCatalog
-
-
-class _FakeSessions:
-    def __init__(self, sessions: dict[str, list[object]]) -> None:
-        self._sessions = sessions
-
-    async def trajectories(self) -> object:
-        trajectories = []
-        for sessions in self._sessions.values():
-            for session in sessions:
-                trajectories.append(
-                    SimpleNamespace(
-                        session_id=session.session_id,
-                        branch_id="b1",
-                        title="设计刀具",
-                        node_count=1,
-                        started_at=session.created_at,
-                        updated_at=session.updated_at,
-                        ability_names=["load_skill"],
-                    )
-                )
-        return SimpleNamespace(trajectories=trajectories)
-
-
-class _FakePort:
-    def __init__(self, sessions: dict[str, list[object]]) -> None:
-        self.sessions = _FakeSessions(sessions)
-
-
-class _FakePorts:
-    def __init__(self, ports: dict[str, _FakePort]) -> None:
-        self._ports = ports
-
-    def for_project(self, project_id: str) -> _FakePort:
-        return self._ports[project_id]
 
 
 class _FakeProjectStore:
@@ -56,29 +22,59 @@ class _FakeProjectStore:
         return self._records
 
 
-def _projects(tmp_path: Path) -> tuple[object, object]:
+def _project_db(root: Path, session_id: str) -> None:
+    db_dir = root / "db"
+    db_dir.mkdir(parents=True)
+    connection = sqlite3.connect(db_dir / "action-chains.sqlite3")
+    connection.executescript(
+        """
+        CREATE TABLE sessions (
+            session_id TEXT, name TEXT, active_branch_id TEXT,
+            created_at TEXT, updated_at TEXT
+        );
+        CREATE TABLE branches (
+            branch_id TEXT, session_id TEXT, created_at TEXT
+        );
+        CREATE TABLE nodes (
+            id TEXT, session_id TEXT, created_on_branch_id TEXT,
+            timestamp TEXT, ability_names TEXT, messages_delta TEXT
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+        (session_id, "Session 1", "b1", "2026-11-26T00:00:00Z", "2026-11-26T00:00:01Z"),
+    )
+    connection.execute("INSERT INTO branches VALUES (?, ?, ?)", ("b1", session_id, "2026-11-26"))
+    connection.execute(
+        "INSERT INTO nodes VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "n1",
+            session_id,
+            "b1",
+            "2026-11-26T00:00:01Z",
+            '["load_skill"]',
+            '[{"role": "user", "content_blocks": [{"type": "text", "text": "设计刀具"}]}]',
+        ),
+    )
+    connection.commit()
+    connection.close()
+
+
+def _projects(tmp_path: Path) -> _FakeProjectStore:
     records = []
-    ports = {}
-    for index, (project_id, session_id) in enumerate((("p1", "s1"), ("p2", "s2")), start=1):
+    for project_id, session_id in (("p1", "s1"), ("p2", "s2")):
         root = tmp_path / "projects" / project_id
         root.mkdir(parents=True)
-        session = SimpleNamespace(
-            session_id=session_id,
-            active_branch_id="b1",
-            name="Session 1",
-            created_at="2026-11-26T00:00:00Z",
-            updated_at=f"2026-11-26T00:00:0{index}Z",
-        )
+        _project_db(root, session_id)
         records.append(
             SimpleNamespace(
                 project_id=project_id,
                 name=project_id,
                 project_root_locator=str(root),
-                agents=[SimpleNamespace(agent_id=f"a{index}")],
             )
         )
-        ports[project_id] = _FakePort({f"a{index}": [session]})
-    return _FakeProjectStore(records), _FakePorts(ports)
+    return _FakeProjectStore(records)
 
 
 def _ability(root: Path, version: str) -> None:
@@ -105,8 +101,7 @@ members:
 
 
 async def test_catalog_lists_session_grouped_trajectories(tmp_path: Path) -> None:
-    store, ports = _projects(tmp_path)
-    catalog = EvolutionCatalog(project_store=store, core_ports=ports)
+    catalog = EvolutionCatalog(project_store=_projects(tmp_path))
     items = await catalog.list_trajectories()
     assert {item.session_id for item in items} == {"s1", "s2"}
     assert all(item.node_count == 1 for item in items)
@@ -117,22 +112,18 @@ async def test_catalog_lists_session_grouped_trajectories(tmp_path: Path) -> Non
         await catalog.resolve_trajectories(("s1", "s2"))
 
 
-async def test_catalog_resolves_late_dependencies_through_provider(
+async def test_catalog_resolves_late_project_store_through_provider(
     tmp_path: Path,
 ) -> None:
-    """装配时取不到 Core/Project 时，provider 在查询时补上。"""
+    """装配时取不到 ProjectStore 时，provider 在查询时补上。"""
 
-    store, ports = _projects(tmp_path)
+    store = _projects(tmp_path)
     available: dict[str, object] = {}
-    catalog = EvolutionCatalog(
-        project_store_provider=lambda: available.get("projects"),
-        core_ports_provider=lambda: available.get("ports"),
-    )
+    catalog = EvolutionCatalog(project_store_provider=lambda: available.get("projects"))
     with pytest.raises(CatalogError):
         await catalog.list_trajectories()
 
     available["projects"] = store
-    available["ports"] = ports
     items = await catalog.list_trajectories()
     assert {item.session_id for item in items} == {"s1", "s2"}
 

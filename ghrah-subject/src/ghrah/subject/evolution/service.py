@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Evolution 管理面服务。
 
-把 ``ghrah.evolution`` 的任务能力包装成 Web 可用的创建/启动/查询接口；任务在
+把 ``ghrah.subject.evolution.core`` 的任务能力包装成 Web 可用的创建/启动/查询接口；任务在
 后台线程执行，HTTP 只返回句柄。默认只跑采集链（轨迹 → 目标识别 → 参与分析），
 完整补丁/评测留给后续切片。
 """
@@ -22,7 +22,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from ghrah.evolution import (
+
+from ghrah.subject.evolution.catalog import EvolutionCatalog
+from ghrah.subject.evolution.core import (
     AbilityBase,
     ChatFormatCompletion,
     MemberBase,
@@ -38,9 +40,7 @@ from ghrah.evolution import (
     run_task,
     run_task_end_to_end,
 )
-from ghrah.evolution.domain.errors import EvolutionError
-
-from ghrah.subject.evolution.catalog import EvolutionCatalog
+from ghrah.subject.evolution.core.domain.errors import EvolutionError
 
 __all__ = ["EvolutionConfig", "EvolutionService"]
 
@@ -214,9 +214,7 @@ class EvolutionService:
         config: EvolutionConfig,
         *,
         project_store: Any | None = None,
-        core_ports: Any | None = None,
         project_store_provider: Any | None = None,
-        core_ports_provider: Any | None = None,
     ) -> None:
         self.config = config
         self._jobs: dict[str, asyncio.Task[None]] = {}
@@ -224,9 +222,7 @@ class EvolutionService:
         self._trajectory_cache: tuple[float, list[dict[str, Any]]] | None = None
         self.catalog = EvolutionCatalog(
             project_store=project_store,
-            core_ports=core_ports,
             project_store_provider=project_store_provider,
-            core_ports_provider=core_ports_provider,
             ability_roots=config.ability_roots,
         )
 

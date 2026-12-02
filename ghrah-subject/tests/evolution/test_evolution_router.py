@@ -10,8 +10,8 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from ghrah.evolution import TaskNotFoundError
 
+from ghrah.subject.evolution.core import TaskNotFoundError
 from ghrah.subject.evolution.router import create_router
 from ghrah.subject.evolution.service import EvolutionConfig
 

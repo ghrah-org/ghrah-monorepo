@@ -23,7 +23,6 @@ from ghrah.subject.quality.config import QualityHttpConfig
 from ghrah.subject.quality.router import create_router as create_quality_router
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command
 from ghrah.subject.runtime.service_keys import (
-    CORE_PORT_SERVICE,
     OBSERVER_ENDPOINT,
     OBSERVER_EVENT_BUS,
     PROJECT_STORE,
@@ -297,14 +296,11 @@ def _create_observer_app(
             return None
 
     project_store = _lookup(PROJECT_STORE.name)
-    core_ports = _lookup(CORE_PORT_SERVICE.name)
     service = EvolutionService(
         service_config,
         project_store=project_store,
-        core_ports=core_ports,
-        # 装配时还没有 Core/Project 时留 provider，请求时再回查一次。
+        # 装配时还没有 Project 时留 provider，请求时再回查一次。
         project_store_provider=lambda: _lookup(PROJECT_STORE.name),
-        core_ports_provider=lambda: _lookup(CORE_PORT_SERVICE.name),
     )
     from ghrah.subject.evolution.worker import EvolutionWorker
 

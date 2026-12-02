@@ -772,61 +772,6 @@ class SqliteBackend(PersistenceBackend):
             ).fetchall()
         )
 
-    async def load_trajectory_catalog(self) -> dict[str, Any]:
-        """读取当前 Core 分区内全部可见会话轨迹摘要。
-
-        只由 Core 内部的读路径使用；聚合 agent/session/branch/node 后返回
-        给 ``sessions.trajectories``，避免服务面逐个 agent 查询。
-        """
-        agents = await self.list_agents()
-        trajectories: list[dict[str, Any]] = []
-        for agent_name in agents:
-            catalog = await self.load_session_catalog(agent_name)
-            branches_by_session: dict[str, list[dict[str, Any]]] = {}
-            for branch in catalog["branches"]:
-                branches_by_session.setdefault(str(branch["session_id"]), []).append(branch)
-            for session in catalog["sessions"]:
-                session_id = str(session["session_id"])
-                branch_id = str(session.get("active_branch_id") or "")
-                if not branch_id:
-                    candidates = branches_by_session.get(session_id, [])
-                    branch_id = str(candidates[0]["branch_id"]) if candidates else ""
-                if not branch_id:
-                    continue
-                history = await self.load_branch_history(
-                    agent_name,
-                    session_id,
-                    branch_id,
-                    limit=-1,
-                )
-                if history is None:
-                    continue
-                _, nodes = history
-                if not nodes:
-                    continue
-                serialized = [serialize_node(node) for node in nodes]
-                trajectories.append(
-                    {
-                        "session_id": session_id,
-                        "agent_id": agent_name,
-                        "branch_id": branch_id,
-                        "title": self._trajectory_title(serialized)
-                        or str(session.get("name") or "未命名轨迹"),
-                        "node_count": len(serialized),
-                        "started_at": str(session.get("created_at") or ""),
-                        "updated_at": str(serialized[-1].get("timestamp") or ""),
-                        "ability_names": sorted(
-                            {
-                                str(name)
-                                for node in serialized
-                                for name in (node.get("ability_names") or [])
-                                if name
-                            }
-                        ),
-                    }
-                )
-        return {"trajectories": trajectories}
-
     async def load_session_catalog(self, agent_name: str) -> dict[str, Any]:
         """读取实体的会话目录，不加载所有历史节点。"""
         db = await self._ensure_db()
@@ -1090,21 +1035,6 @@ class SqliteBackend(PersistenceBackend):
     # ----------------------------------------------------------------
     # 内部辅助
     # ----------------------------------------------------------------
-
-    @staticmethod
-    def _trajectory_title(nodes: list[dict[str, Any]]) -> str:
-        """从序列化节点里取第一条用户文本作为目录标题。"""
-        for node in nodes:
-            for message in node.get("messages_delta") or []:
-                if message.get("role") != "user":
-                    continue
-                blocks = message.get("content_blocks") or []
-                text = " ".join(
-                    str(block.get("text") or "") for block in blocks if block.get("type") == "text"
-                ).strip()
-                if text:
-                    return text[:160]
-        return ""
 
     @staticmethod
     def _session_row_to_dict(row: aiosqlite.Row) -> dict[str, Any]:

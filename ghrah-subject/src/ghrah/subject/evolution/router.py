@@ -15,9 +15,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse, StreamingResponse
-from ghrah.evolution import EvolutionError, TaskNotFoundError
 from pydantic import BaseModel
 
+from ghrah.subject.evolution.core import EvolutionError, TaskNotFoundError
 from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
 
 __all__ = ["create_router"]

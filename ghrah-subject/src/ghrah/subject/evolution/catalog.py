@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Evolution 的跨 project 目录：轨迹链与 ability 包。
 
-轨迹只经 **Core 端口** 读取（``sessions.catalog`` + ``sessions.history``），
-服务平面不打开 action-chain sqlite。project 枚举走 ProjectStore，ability 目录
-来自 Subject 安装根。
+轨迹由 Subject 直接只读访问 action-chain SQLite；该读取能力不再放在 Core。
+project 枚举走 ProjectStore，ability 目录来自 Subject 安装根。
 """
 
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,81 +53,91 @@ def _version_key(value: str) -> tuple[Any, ...]:
     return tuple(parts)
 
 
-def _value(item: Any, key: str, default: Any = None) -> Any:
-    if isinstance(item, dict):
-        return item.get(key, default)
-    return getattr(item, key, default)
+def _read_text_blocks(message: Any) -> str:
+    blocks = message.get("content_blocks") if isinstance(message, dict) else None
+    if isinstance(blocks, list):
+        texts = [
+            str(block.get("text") or "")
+            for block in blocks
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        return " ".join(text for text in texts if text).strip()
+    if isinstance(message, dict):
+        return str(message.get("content") or "").strip()
+    return ""
+
+
+def _first_user(nodes: list[sqlite3.Row]) -> str:
+    for node in nodes:
+        raw = node["messages_delta"]
+        try:
+            messages = json.loads(raw) if raw else []
+        except TypeError, json.JSONDecodeError:
+            continue
+        if not isinstance(messages, list):
+            continue
+        for message in messages:
+            if isinstance(message, dict) and message.get("role") == "user":
+                text = _read_text_blocks(message)
+                if text:
+                    return text[:160]
+    return ""
+
+
+def _ability_names(nodes: list[sqlite3.Row]) -> tuple[str, ...]:
+    names: set[str] = set()
+    for node in nodes:
+        raw = node["ability_names"]
+        try:
+            values = json.loads(raw) if raw else []
+        except TypeError, json.JSONDecodeError:
+            continue
+        if isinstance(values, list):
+            names.update(str(value) for value in values if value)
+    return tuple(sorted(names))
 
 
 class EvolutionCatalog:
-    """只读目录查询；所有链数据经 Core 端口读取。"""
+    """只读目录查询；轨迹由 Subject 直接读取 action-chain SQLite。"""
 
     def __init__(
         self,
         *,
         project_store: Any | None = None,
-        core_ports: Any | None = None,
         project_store_provider: Callable[[], Any | None] | None = None,
-        core_ports_provider: Callable[[], Any | None] | None = None,
         ability_roots: tuple[Path, ...] = (),
     ) -> None:
         self._project_store = project_store
-        self._core_ports = core_ports
         self._project_store_provider = project_store_provider
-        self._core_ports_provider = core_ports_provider
         self._ability_roots = ability_roots
 
-    def _dependencies(self) -> tuple[Any | None, Any | None]:
-        """取 ProjectStore 与 Core 端口；显式实例优先，否则每次查询时回查。
-
-        观测端单元先于 Core/Project 单元装配，初始化时上下文里还没有这两个
-        服务；用 provider 延迟取值，避免把「装配顺序」固化成「目录不可用」。
-        """
-
+    def _project_store_value(self) -> Any | None:
         project_store = self._project_store
         if project_store is None and self._project_store_provider is not None:
             project_store = self._project_store_provider()
-        core_ports = self._core_ports
-        if core_ports is None and self._core_ports_provider is not None:
-            core_ports = self._core_ports_provider()
-        return project_store, core_ports
+        return project_store
 
     async def list_trajectories(self) -> list[TrajectoryItem]:
-        project_store, core_ports = self._dependencies()
-        if project_store is None or core_ports is None:
-            raise CatalogError("轨迹目录需要 ProjectStore 与 Core 端口")
+        project_store = self._project_store_value()
+        if project_store is None:
+            raise CatalogError("轨迹目录需要 ProjectStore")
         records = await project_store.list(archived=False)
         items: list[TrajectoryItem] = []
         for record in records:
-            try:
-                port = core_ports.for_project(str(record.project_id))
-                catalog = await port.sessions.trajectories()
-            except Exception:
-                continue
             project_root = self._project_root(record)
-            for trajectory in getattr(catalog, "trajectories", []) or []:
-                session_id = str(_value(trajectory, "session_id", "") or "")
-                branch_id = str(_value(trajectory, "branch_id", "") or "")
-                if not session_id or not branch_id:
-                    continue
-                items.append(
-                    TrajectoryItem(
-                        session_id=session_id,
+            source = project_root / "db" / "action-chains.sqlite3"
+            if not source.is_file():
+                continue
+            try:
+                items.extend(
+                    self._read_project(
+                        source,
                         project_id=str(record.project_id),
                         project_name=str(record.name),
-                        branch_id=branch_id,
-                        title=str(_value(trajectory, "title", "") or "未命名轨迹"),
-                        node_count=int(_value(trajectory, "node_count", 0) or 0),
-                        started_at=str(_value(trajectory, "started_at", "") or ""),
-                        updated_at=str(_value(trajectory, "updated_at", "") or ""),
-                        ability_names=tuple(
-                            str(name)
-                            for name in (_value(trajectory, "ability_names", []) or [])
-                            if name
-                        ),
-                        source_db=project_root / "db" / "action-chains.sqlite3",
                     )
                 )
+            except sqlite3.Error:
+                continue
         items.sort(key=lambda item: item.updated_at, reverse=True)
         return items
 
@@ -168,6 +179,58 @@ class EvolutionCatalog:
             if item["full_name"] == full_name:
                 return item
         raise CatalogError(f"ability 不存在: {full_name}")
+
+    def _read_project(
+        self, source: Path, *, project_id: str, project_name: str
+    ) -> list[TrajectoryItem]:
+        connection = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+        try:
+            sessions = connection.execute(
+                "SELECT * FROM sessions ORDER BY updated_at DESC"
+            ).fetchall()
+            items: list[TrajectoryItem] = []
+            for session in sessions:
+                session_id = str(session["session_id"])
+                branch_id = str(session["active_branch_id"] or "")
+                if not branch_id:
+                    branch = connection.execute(
+                        "SELECT branch_id FROM branches WHERE session_id = ? "
+                        "ORDER BY created_at DESC LIMIT 1",
+                        (session_id,),
+                    ).fetchone()
+                    branch_id = str(branch["branch_id"]) if branch else ""
+                if not branch_id:
+                    continue
+                nodes = connection.execute(
+                    "SELECT * FROM nodes WHERE session_id = ? AND created_on_branch_id = ? "
+                    "ORDER BY timestamp, id",
+                    (session_id, branch_id),
+                ).fetchall()
+                if not nodes:
+                    continue
+                items.append(
+                    TrajectoryItem(
+                        session_id=session_id,
+                        project_id=project_id,
+                        project_name=project_name,
+                        branch_id=branch_id,
+                        title=_first_user(nodes) or str(session["name"] or "未命名轨迹"),
+                        node_count=len(nodes),
+                        started_at=str(session["created_at"] or ""),
+                        updated_at=str(
+                            nodes[-1]["timestamp"]
+                            or session["updated_at"]
+                            or session["created_at"]
+                            or ""
+                        ),
+                        ability_names=_ability_names(nodes),
+                        source_db=source,
+                    )
+                )
+            return items
+        finally:
+            connection.close()
 
     @staticmethod
     def _project_root(record: Any) -> Path:

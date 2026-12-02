@@ -78,7 +78,6 @@ from ghrah.protocol.views.core import (
     PublishedMessageView,
     SessionCatalogView,
     ToolListView,
-    TrajectoryCatalogView,
     TurnAbortView,
     TurnListView,
     TurnRollbackPreviewView,
@@ -134,12 +133,6 @@ class SessionsCatalogRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_id: str
-
-
-class SessionsTrajectoriesRequest(BaseModel):
-    """``sessions.trajectories`` 的请求信封（无参）。"""
-
-    model_config = ConfigDict(extra="forbid")
 
 
 class SessionsHistoryRequest(BaseModel):
@@ -789,7 +782,6 @@ CORE_INTERFACES = InterfaceRegistry(
         Interface("hitl.get", HitlGetRequest, HitlRequestView),
         Interface("hitl.list_pending", HitlListRequest, HitlRequestListView),
         Interface("sessions.catalog", SessionsCatalogRequest, SessionCatalogView),
-        Interface("sessions.trajectories", SessionsTrajectoriesRequest, TrajectoryCatalogView),
         Interface("sessions.history", SessionsHistoryRequest, HistoryView),
         Interface("sessions.head", SessionsHeadRequest, NodeIdView),
         Interface("sessions.meta", SessionsMetaRequest, ChainMetaView),
