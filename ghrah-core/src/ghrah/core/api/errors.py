@@ -18,7 +18,9 @@ from ghrah.protocol.problem import Problem, ProblemCode
 from pydantic import ValidationError
 
 from ghrah.ability.access import AccessError as AbilityAccessError
+from ghrah.ability.access.store import PermissionPolicyConflictError
 from ghrah.context.persistence.sqlite_read import StorageScopeMismatchError
+from ghrah.core.agents.instance_store import AgentConfigConflictError
 from ghrah.core.read.ability import AbilityConflictError, AbilityUnavailableError
 from ghrah.core.read.ability_catalog import CatalogError
 from ghrah.core.read.chain import ChainDatabaseUnavailableError
@@ -79,6 +81,27 @@ def translate(capability: str) -> Iterator[None]:
                 detail=str(exc),
             ),
         ) from exc
+    except PermissionPolicyConflictError as exc:
+        raise CoreApiError(
+            Problem.make(
+                ProblemCode.CONFLICT,
+                capability=capability,
+                detail="permission_policy_conflict",
+                details={
+                    "revision": exc.current.revision,
+                    "policy": exc.current.model_dump(mode="json"),
+                },
+            )
+        ) from exc
+    except AgentConfigConflictError as exc:
+        raise CoreApiError(
+            Problem.make(
+                ProblemCode.CONFLICT,
+                capability=capability,
+                detail="agent_config_conflict",
+                details={"revision": exc.revision},
+            )
+        ) from exc
     except AbilityConflictError as exc:
         details: dict[str, object] = {}
         if exc.revision is not None:
@@ -129,11 +152,11 @@ def translate(capability: str) -> Iterator[None]:
         ) from exc
     except AbilityAccessError as exc:
         reason = str(exc)
-        code = (
-            ProblemCode.NOT_FOUND
-            if reason in {"unavailable", "not_found"}
-            else ProblemCode.FAILED_PRECONDITION
-        )
+        code = {
+            "unavailable": ProblemCode.NOT_FOUND,
+            "not_found": ProblemCode.NOT_FOUND,
+            "access_denied": ProblemCode.PERMISSION_DENIED,
+        }.get(reason, ProblemCode.FAILED_PRECONDITION)
         raise CoreApiError(
             Problem.make(code, capability=capability, detail=reason),
         ) from exc

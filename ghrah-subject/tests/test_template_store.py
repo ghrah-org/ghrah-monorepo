@@ -91,7 +91,7 @@ async def test_ddl_self_creates_version_table_without_project_store(tmp_path: Pa
 
 
 async def test_component_versions_coexist_with_project_store(tmp_path: Path) -> None:
-    """与 ProjectStore 共库：模板 store 不推动 project_store 的版本（保持 v6）。"""
+    """与 ProjectStore 共库：模板 store 不推动 project_store 的版本（保持 v7）。"""
     path = tmp_path / DB_FILE
     projects = ProjectStore(path)
     await projects.start()
@@ -103,7 +103,7 @@ async def test_component_versions_coexist_with_project_store(tmp_path: Path) -> 
                 row[0]: row[1]
                 for row in db.execute("SELECT component, version FROM subject_schema_versions")
             }
-        assert versions["project_store"] == 6
+        assert versions["project_store"] == 7
         assert versions["agent_template_store"] == 2
     finally:
         await templates.stop()

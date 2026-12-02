@@ -113,6 +113,9 @@ class HITLRequestEvent(CoreEvent):
     turn_id: str | None = None
     delivery_id: str | None = None
     deadline_at: str | None = None
+    session_id: str | None = None
+    batch_id: str | None = None
+    wait_timeout: float | None = None
     promise_id: str = ""
     """审批响应定位键：Observer 凭此回发 hitl_response"""
     reason: str = ""

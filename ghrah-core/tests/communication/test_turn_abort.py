@@ -51,13 +51,14 @@ async def new_approval(cm, promise="promise"):
     )
 
 
+@pytest.mark.parametrize("hitl_timeout", [60, -1])
 async def test_abort_live_waiting_hitl_installs_recovery_and_releases_queue(
-    rollback_runtime, monkeypatch
+    rollback_runtime, monkeypatch, hitl_timeout
 ):
     agent, backend, mm, port = rollback_runtime
     cm = agent._context_manager
     entered = asyncio.Event()
-    executor = LocalAbilityExecutor("display", hitl_timeout=60)
+    executor = LocalAbilityExecutor("display", hitl_timeout=hitl_timeout)
     requests = []
 
     async def publish(event):

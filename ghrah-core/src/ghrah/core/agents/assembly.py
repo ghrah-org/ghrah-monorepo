@@ -25,6 +25,7 @@ from typing import Any, cast
 from ghrah.protocol.views.core import AgentAssemblySpec, AgentMemberPermissions
 
 from ghrah.ability.access.startup import CONTROL_HANDLERS
+from ghrah.ability.loading.ability_schema import AbilityIdentity
 from ghrah.ability.member import AbilityType, Member, MemberAxes, MemberError, MemberType
 from ghrah.ability.source import BuiltinAbilitySource
 from ghrah.core.config.builders import build_model_overrides_from_dict, build_window_from_dict
@@ -43,6 +44,7 @@ __all__ = [
     "parse_spec_member",
     "resolve_assembly",
     "resolve_members",
+    "snapshot_member_permissions",
     "surface_from_snapshot",
 ]
 
@@ -117,6 +119,23 @@ def _permissions(request: AgentMemberPermissions | None) -> PermissionFlags | No
     if not provided:
         return None
     return PermissionFlags(**provided)
+
+
+def snapshot_member_permissions(
+    members: list[dict[str, Any]], identity: AbilityIdentity, member: str
+) -> PermissionFlags | None:
+    """按恢复装配的成员匹配顺序读取快照中保存的权限申请。"""
+    packages = {identity.full_name}
+    if identity.name is None:
+        packages.add(f"{identity.namespace}.{identity.namespace}")
+    names = {f"{package}.{member}" for package in packages}
+    for item in reversed(members):
+        candidates = packages if item.get("whole_container") else names
+        if item.get("member") in candidates:
+            raw = item.get("permissions")
+            request = AgentMemberPermissions.model_validate(raw) if raw is not None else None
+            return _permissions(request)
+    return None
 
 
 def _build_context(spec: AgentAssemblySpec) -> ContextConfig | None:

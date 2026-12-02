@@ -15,13 +15,21 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, RootModel, field_validator, model_validator
 
 from ghrah.protocol.ability_tree import TreeModel
+from ghrah.protocol.views.core import AgentConfigPatch, AgentConfigUpdateView, AgentConfigView
 
 __all__ = [
     "AgentAbilitySummary",
     "AgentAdminView",
+    "AgentConfigResourcePatch",
+    "AgentConfigResourceUpdateView",
+    "AgentConfigResourceView",
+    "AgentWorkspaceConfigView",
+    "AgentWorkspaceLocation",
+    "AgentWorkspacePatch",
+    "AgentWorkspaceUpdateView",
     "AgentCreateRequest",
     "AgentDeletedView",
     "AgentDesiredStateRequest",
@@ -150,6 +158,65 @@ class AgentAdminView(TreeModel):
     ability_unavailable: str | None = None
     effective: Literal["next_start", "stored"] | None = None
     spec_overrides_template: bool = False
+
+
+class AgentWorkspaceLocation(TreeModel):
+    """按稳定挂载 ID 定位的 Agent 工作目录覆盖。"""
+
+    workspace_id: str = Field(min_length=1)
+    subpath: str = "."
+
+
+class AgentWorkspaceMountOption(TreeModel):
+    """Agent 可以选择的项目挂载。"""
+
+    workspace_id: str
+    label: str
+
+
+class AgentWorkspaceConfigView(TreeModel):
+    """Workspace 自己的配置、修订及当前运行目录。"""
+
+    revision: int = Field(ge=0)
+    override: AgentWorkspaceLocation | None = None
+    mounts: list[AgentWorkspaceMountOption] = Field(default_factory=list)
+    current: str | None = None
+    next_start: str | None = None
+
+
+class AgentWorkspacePatch(TreeModel):
+    """以条件写设置覆盖，空值恢复继承。"""
+
+    kind: Literal["workspace"]
+    expected_revision: int = Field(ge=0, strict=True)
+    override: AgentWorkspaceLocation | None
+
+
+class AgentWorkspaceUpdateView(TreeModel):
+    """回传 Workspace 域的修订和下次启动时点。"""
+
+    agent_id: str
+    kind: Literal["workspace"] = "workspace"
+    revision: int = Field(ge=0)
+    effective: Literal["next_start"] = "next_start"
+    workspace: AgentWorkspaceConfigView
+
+
+class AgentConfigResourcePatch(RootModel[AgentWorkspacePatch | AgentConfigPatch]):
+    """Subject Agent 配置入口，一个请求只修改一个配置域。"""
+
+
+class AgentConfigResourceUpdateView(RootModel[AgentWorkspaceUpdateView | AgentConfigUpdateView]):
+    """Subject Agent 配置修改回执。"""
+
+
+class AgentConfigResourceView(TreeModel):
+    """项目 Agent 的展示、期望态与 Core 配置详情。"""
+
+    project_id: str
+    specification: AgentSpecificationSummary
+    config: AgentConfigView
+    workspace: AgentWorkspaceConfigView | None = None
 
 
 class AgentCreateRequest(TreeModel):

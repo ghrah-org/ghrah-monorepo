@@ -33,12 +33,14 @@ from ghrah.protocol.ability_control import (
 from ghrah.protocol.ability_tree import (
     AbilityTreeView,
     BindToolRequest,
+    EmptyTreeRequest,
     GrantAbilityRequest,
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
 from ghrah.protocol.interface import Interface, InterfaceRegistry
 from ghrah.protocol.payloads.content import InputContentBlock
+from ghrah.protocol.permission_control import PermissionExplainView, PermissionPresetsView
 from ghrah.protocol.shell_allow import (
     ShellAllowValidationRequest,
     ShellBuiltinRulesRequest,
@@ -54,6 +56,8 @@ from ghrah.protocol.views.common import (
 )
 from ghrah.protocol.views.core import (
     AgentAssemblySpec,
+    AgentConfigPatch,
+    AgentConfigUpdateView,
     AgentConfigView,
     AgentRuntimeView,
     AgentSpawnSpec,
@@ -306,7 +310,13 @@ class AgentConfigRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    agent_id: str
+    agent_id: str = Field(min_length=1)
+
+
+class AgentConfigUpdateRequest(AgentConfigRequest):
+    """在指定 Agent 上应用一条配置变更。"""
+
+    change: AgentConfigPatch
 
 
 class AgentCreateAssemblyRequest(BaseModel):
@@ -766,6 +776,16 @@ class HitlListRequest(BaseModel):
     session_id: str | None = None
 
 
+class PermissionExplainCommand(BaseModel):
+    """只读试算的入参：Agent、模型可见工具名与本次参数。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    tool_name: str = Field(min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class MessageAppendResponse(RootModel[MessageReplyView | MessageAcceptanceView]):
     """同步回复或异步受理回执，按实际载荷校验。"""
 
@@ -829,6 +849,9 @@ CORE_INTERFACES = InterfaceRegistry(
         Interface("agents.create_from_template", AgentCreateFromTemplateRequest, AgentIdView),
         Interface("agents.get", AgentGetRequest, AgentView),
         Interface("agents.config", AgentConfigRequest, AgentConfigView),
+        Interface("agents.update_config", AgentConfigUpdateRequest, AgentConfigUpdateView),
+        Interface("permissions.presets", EmptyTreeRequest, PermissionPresetsView),
+        Interface("permissions.explain", PermissionExplainCommand, PermissionExplainView),
         Interface("agents.create_assembly", AgentCreateAssemblyRequest, AgentStartView),
         Interface("agents.start_assembly", AgentAssemblyTargetRequest, AgentStartView),
         Interface("agents.stop_assembly", AgentAssemblyTargetRequest, AckView),

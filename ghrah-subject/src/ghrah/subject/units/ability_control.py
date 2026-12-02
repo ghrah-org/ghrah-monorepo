@@ -15,6 +15,8 @@ import hmac
 import importlib.util
 import logging
 import tempfile
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +49,7 @@ from ghrah.subject.runtime.service_keys import (
     CORE_PORT_SERVICE,
     OBSERVER_ENDPOINT,
     OBSERVER_EVENT_BUS,
+    PROJECT_MANAGER,
     PROJECT_STORE,
 )
 from ghrah.subject.unit.base import RouteSpec, SubjectUnit, UnitMeta
@@ -164,6 +167,7 @@ def build_ability_control_router(
     core_ports: Any = None,
     catalog: Any = None,
     event_bus: Any = None,
+    project_lock: Callable[[str], AbstractAsyncContextManager[object]] | None = None,
 ) -> APIRouter:
     """构造管理面路由。
 
@@ -192,18 +196,32 @@ def build_ability_control_router(
                 detail={"legacy_deprecated": source == "legacy"},
             )
 
-    async def _port(request: Request, project_id: str) -> Any:
+    def _authorize(request: Request) -> None:
         if not _authorized(request, config):
             raise AbilityApiError("access_denied", "非回环请求需要有效 Bearer token")
+
+    async def _port(request: Request, project_id: str, *, writing_agent: str = "") -> Any:
+        _authorize(request)
         project = await project_store.get(project_id)
         if project is None:
             raise AbilityApiError("not_found", f"项目不存在：{project_id}")
+        if writing_agent and project.find_deletion(agent_id=writing_agent) is not None:
+            raise AbilityApiError("not_found", f"Agent {writing_agent} 正在删除")
         if core_ports is None:
             raise AbilityApiError(
                 "capability_unavailable",
                 "Core 能力端口不可用（未装配 core.port 服务）",
             )
         return core_ports.for_project(project_id)
+
+    @asynccontextmanager
+    async def _agent_write_port(
+        request: Request, project_id: str, agent_id: str
+    ) -> AsyncIterator[Any]:
+        _authorize(request)
+        guard = project_lock(project_id) if project_lock is not None else nullcontext()
+        async with guard:
+            yield await _port(request, project_id, writing_agent=agent_id)
 
     def _catalog() -> Any:
         """无作用域的全局目录端口；未装配时明确拒绝。"""
@@ -376,7 +394,7 @@ def build_ability_control_router(
         request: Request,
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
-        port = await _port(request, project_id)
+        _authorize(request)
         payload = await _body(request)
         try:
             change = GrantAbilityRequest.model_validate(payload)
@@ -388,7 +406,8 @@ def build_ability_control_router(
             ) from error
         if change.alias != alias:
             raise AbilityApiError("invalid_request", "路径 alias 与请求体不一致")
-        result = await _call(port.abilities.grant(agent_id=agent_id, change=change))
+        async with _agent_write_port(request, project_id, agent_id) as port:
+            result = await _call(port.abilities.grant(agent_id=agent_id, change=change))
         return await _after_write(project_id, agent_id, result, "grant")
 
     @router.delete("/projects/{project_id}/agents/{agent_id}/ability-tree/grants/{alias}")
@@ -401,11 +420,11 @@ def build_ability_control_router(
         members: list[str] | None = Query(default=None),
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
-        port = await _port(request, project_id)
         change = RevokeAbilityRequest(
             alias=alias, expected_revision=expected_revision, members=members
         )
-        result = await _call(port.abilities.revoke(agent_id=agent_id, change=change))
+        async with _agent_write_port(request, project_id, agent_id) as port:
+            result = await _call(port.abilities.revoke(agent_id=agent_id, change=change))
         return await _after_write(project_id, agent_id, result, "revoke")
 
     @router.put("/projects/{project_id}/agents/{agent_id}/ability-tree/tools/{tool_name}")
@@ -416,7 +435,7 @@ def build_ability_control_router(
         request: Request,
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
-        port = await _port(request, project_id)
+        _authorize(request)
         payload = await _body(request)
         try:
             change = BindToolRequest.model_validate(payload)
@@ -428,7 +447,8 @@ def build_ability_control_router(
             ) from error
         if change.tool_name != tool_name:
             raise AbilityApiError("invalid_request", "路径工具名与请求体不一致")
-        result = await _call(port.abilities.enable_tool(agent_id=agent_id, change=change))
+        async with _agent_write_port(request, project_id, agent_id) as port:
+            result = await _call(port.abilities.enable_tool(agent_id=agent_id, change=change))
         return await _after_write(project_id, agent_id, result, "bind_tool")
 
     @router.delete("/projects/{project_id}/agents/{agent_id}/ability-tree/tools/{tool_name}")
@@ -440,9 +460,9 @@ def build_ability_control_router(
         expected_revision: int = Query(ge=0),
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
-        port = await _port(request, project_id)
         change = UnbindToolRequest(tool_name=tool_name, expected_revision=expected_revision)
-        result = await _call(port.abilities.disable_tool(agent_id=agent_id, change=change))
+        async with _agent_write_port(request, project_id, agent_id) as port:
+            result = await _call(port.abilities.disable_tool(agent_id=agent_id, change=change))
         return await _after_write(project_id, agent_id, result, "unbind_tool")
 
     @router.get("/ability-packages")
@@ -659,6 +679,7 @@ class AbilityControlUnit(SubjectUnit):
                     CORE_CATALOG_SERVICE,
                     PROJECT_STORE,
                     OBSERVER_EVENT_BUS,
+                    PROJECT_MANAGER,
                 }
             ),
             routes=RouteSpec(),
@@ -682,12 +703,14 @@ class AbilityControlUnit(SubjectUnit):
         core_ports = ctx.get(CORE_PORT_SERVICE.name)
         catalog = ctx.get(CORE_CATALOG_SERVICE.name)
         event_bus = ctx.get(OBSERVER_EVENT_BUS.name)
+        projects = ctx.get(PROJECT_MANAGER.name)
         router = build_ability_control_router(
             config=self._config,
             project_store=project_store,
             core_ports=core_ports,
             catalog=catalog,
             event_bus=event_bus,
+            project_lock=projects.lifecycle_lock,
         )
         app.add_middleware(
             CORSMiddleware,

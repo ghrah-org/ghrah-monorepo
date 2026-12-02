@@ -235,7 +235,7 @@ export const demoScenario: Scenario = {
         }),
     ],
 
-    // ── HITL 单路径：backend 请求部署审批（30s 超时自动拒绝） ──
+    // ── HITL：backend 请求部署审批 ──
     [
       12600,
       ({ state }) => {

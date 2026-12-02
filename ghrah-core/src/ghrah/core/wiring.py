@@ -23,11 +23,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from ghrah.ability.permissions.authority.model import deployment_roots
 from ghrah.core.api.catalog import CoreCatalog
 from ghrah.core.api.facade import CoreFacade
 from ghrah.core.api.handlers import build_catalog_handlers, build_handlers
 from ghrah.core.api.runtime import CoreCatalogRuntime, CoreRuntime
 from ghrah.core.read.ability import AbilityReadStore
+from ghrah.core.read.agent_config import AgentConfigReadStore
 from ghrah.core.runtime_storage import RuntimeStorage, RuntimeStorageFactory, SqliteRuntimeStorage
 from ghrah.core.unit import CoreUnitConfig
 from ghrah.core.units.registry import (
@@ -128,9 +130,10 @@ def build_core_port(
         raise ValueError("Runtime storage scope mismatch")
     if Path(store.db_path).resolve() != storage_path:
         raise ValueError("Runtime storage database path mismatch")
+    unit_config = config_factory or _default_config_factory(store)
     registry = RuntimeRegistry(
         scope_id=scope_id,
-        config_factory=config_factory or _default_config_factory(store),
+        config_factory=unit_config,
         **({"unit_factory": unit_factory} if unit_factory is not None else {}),
         manager_factory=manager_factory or store.start_messages,
         manifest_resolver=manifest_resolver,
@@ -138,6 +141,13 @@ def build_core_port(
         emit=emit,
         serial=serial,
     )
+
+    def default_grant_roots() -> tuple[str, ...]:
+        config = unit_config()
+        if config.working_directory_provider is None:
+            return ()
+        return deployment_roots(config.workspace_root, config.ability_filesystem_roots)
+
     # 能力关系库的运行时态来自活动单元：离线时 run 为 None，视图据此拒绝。
     grant_path = Path(ability_db_path).resolve() if ability_db_path is not None else storage_path
     abilities = AbilityReadStore(
@@ -149,12 +159,20 @@ def build_core_port(
         agentconf_db_path=agentconf_db_path,
         grant_policy=grant_policy,
         reclaim_stale=True,
+        default_grant_roots=default_grant_roots,
         immutable=getattr(store, "immutable_reads", False) and grant_path == storage_path,
     )
     registry.set_ability_store_factory(partial(abilities.store, create=ability_db_path is not None))
     runtime = CoreRuntime(
         build_handlers(
-            store.chain, store.mailbox, abilities, registry, store.turns, store.transcript
+            store.chain,
+            store.mailbox,
+            abilities,
+            registry,
+            store.turns,
+            store.transcript,
+            AgentConfigReadStore(unit_config, abilities, store, registry),
+            writable=not getattr(store, "immutable_reads", False),
         )
     )
     return CoreFacade(

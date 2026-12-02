@@ -18,7 +18,7 @@ import logging
 import os
 from dataclasses import InitVar, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ghrah.protocol.types import RecoveryAction
 
@@ -83,9 +83,8 @@ class HITLPolicyConfig:
     - safe_extra_commands：部署方追加的基础命令 safe 白名单（如 pnpm、make）
     - safe_extra_sub_commands：部署方追加的子命令 safe 白名单
       （{"pnpm": ("test", "type-check")} 形状；只增不减，保持 fail-closed）
-    - hitl_consecutive_timeout_limit：连续超时熔断阈值（连续 N 次审批超时后
-      后续等待降级为 hitl_degraded_timeout；0 = 禁用，默认零隐式）
-    - hitl_degraded_timeout：熔断降级后的等待秒数
+    - wait_timeout：审批等待秒数，默认 -1 表示无限等待
+    - hitl_consecutive_timeout_limit / hitl_degraded_timeout：兼容旧配置，当前运行时已停用
     - environment_injection：环境信息注入开关——True 时 CoreUnit spawn
       流程组装环境快照注入 [Environment] prompt 段。默认 False（零隐式）
 
@@ -102,6 +101,7 @@ class HITLPolicyConfig:
     hitl_consecutive_timeout_limit: int = 0
     hitl_degraded_timeout: float = 30.0
     environment_injection: bool = False
+    wait_timeout: float = -1.0
 
 
 @dataclass
@@ -144,15 +144,30 @@ class SandboxUnitConfig:
     """sandbox Unit 配置切片。
 
     注意：区别于 ``SandboxExecutorConfig``（executor 内部：max_output_bytes/blocked_commands
-    /env_overrides）。本切片是 sandbox Unit 的装配层配置（workspace_root + default_timeout）。
+    /env_overrides）。本切片用于 Subject 的执行服务装配。
 
     Attributes:
         workspace_root: 工作区根路径（Subject 持有的文件系统根目录）
         default_timeout: 默认命令超时（秒），现从 core.command_timeout 拆出独立字段
+        shell_backend: 完整 Subject 的 Shell 执行后端
+        shell_runtime_roots: 部署方显式配置的只读 Linux 工具链目录
     """
 
     workspace_root: str = os.path.expanduser("~/ghrah-workspace")
     default_timeout: float = 300.0
+
+    shell_backend: Literal["native", "bubblewrap"] = "native"
+    shell_runtime_roots: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.shell_backend not in ("native", "bubblewrap"):
+            raise ValueError("sandbox.shell_backend 必须为 native 或 bubblewrap")
+        if not isinstance(self.shell_runtime_roots, (tuple, list)) or any(
+            not isinstance(root, str) or not Path(root).is_absolute()
+            for root in self.shell_runtime_roots
+        ):
+            raise ValueError("sandbox.shell_runtime_roots 必须是绝对路径列表")
+        self.shell_runtime_roots = tuple(self.shell_runtime_roots)
 
 
 @dataclass
@@ -168,12 +183,15 @@ class ManifestConfig:
 
 @dataclass
 class AbilityConfig:
-    """本地能力包来源配置；未来由独立 AbilityProvider 持有。"""
+    """本地能力来源、部署文件根和权限判定档位。"""
 
     install_root: str | None = None
     filesystem_roots: tuple[str, ...] = ()
+    permission_authority: Literal["legacy", "shadow", "v2"] = "legacy"
 
     def __post_init__(self) -> None:
+        if self.permission_authority not in ("legacy", "shadow", "v2"):
+            raise ValueError("ability.permission_authority 必须是 legacy、shadow 或 v2")
         if self.install_root is not None and not Path(self.install_root).is_absolute():
             raise ValueError("ability.install_root 必须是绝对路径")
         if not isinstance(self.filesystem_roots, (tuple, list)) or any(
@@ -554,7 +572,8 @@ class SubjectConfig:
         例如：GHRAH_SUBJECT_CORE_URL, GHRAH_SUBJECT_HITL_POLICY_WORKSPACE_ROOT
 
         - GHRAH_SUBJECT_SANDBOX_DEFAULT_TIMEOUT（回退 GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT）
-        - GHRAH_SUBJECT_ABILITY_HITL_TIMEOUT（回退 GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT）
+        - GHRAH_SUBJECT_HITL_WAIT_TIMEOUT（默认 -1。兼容旧审批变量及显式的旧命令超时）
+        - GHRAH_SUBJECT_PERMISSION_AUTHORITY（默认 legacy，可选 shadow 或 v2）
         - GHRAH_SUBJECT_TRANSPORT_CORE_KIND / GHRAH_SUBJECT_TRANSPORT_OBSERVER_KIND
         - GHRAH_SUBJECT_ENABLED_UNITS（逗号分隔，第三方 Unit allowlist）
         - GHRAH_SUBJECT_PROJECT_BOOTSTRAP_WORKSPACE_LOCATOR
@@ -586,11 +605,21 @@ class SubjectConfig:
         - GHRAH_SUBJECT_SAFE_EXTRA_COMMANDS（逗号/分号/空白分隔，追加基础命令 safe 白名单）
         - GHRAH_SUBJECT_SAFE_EXTRA_SUB_COMMANDS（base:sub1,sub2;base2:sub3 形状，
           追加子命令 safe 白名单；只增不减，保持 fail-closed）
-        - GHRAH_SUBJECT_HITL_CONSECUTIVE_TIMEOUT_LIMIT（连续超时熔断阈值，0=禁用）
-        - GHRAH_SUBJECT_HITL_DEGRADED_TIMEOUT（熔断降级后的等待秒数，默认 30）
+        - GHRAH_SUBJECT_HITL_CONSECUTIVE_TIMEOUT_LIMIT / GHRAH_SUBJECT_HITL_DEGRADED_TIMEOUT
+          （兼容旧环境，当前运行时已停用）
         - GHRAH_SUBJECT_ENVIRONMENT_INJECTION（环境信息注入开关，true/false）
         """
+        wait_timeout = -1.0
+        for name in (
+            "GHRAH_SUBJECT_HITL_WAIT_TIMEOUT",
+            "GHRAH_SUBJECT_ABILITY_HITL_TIMEOUT",
+            "GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT",
+        ):
+            if (value := os.environ.get(name)) is not None:
+                wait_timeout = _safe_float(value, -1.0, name)
+                break
         hitl_policy = HITLPolicyConfig(
+            wait_timeout=wait_timeout,
             auto_approve_abilities=os.environ.get(
                 "GHRAH_SUBJECT_HITL_AUTO_APPROVE_ABILITIES", ""
             ).split(",")
@@ -804,6 +833,13 @@ class SubjectConfig:
             sandbox_slice=SandboxUnitConfig(
                 workspace_root=workspace_root,
                 default_timeout=sandbox_default_timeout,
+                shell_backend=cast(
+                    Literal["native", "bubblewrap"],
+                    os.environ.get("GHRAH_SUBJECT_SHELL_BACKEND", "native"),
+                ),
+                shell_runtime_roots=json.loads(
+                    os.environ.get("GHRAH_SUBJECT_SHELL_RUNTIME_ROOTS", "[]")
+                ),
             ),
             transport=transport,
             enabled_third_party_units=enabled_third_party_units,
@@ -812,6 +848,10 @@ class SubjectConfig:
                 install_root=os.environ.get("GHRAH_SUBJECT_ABILITY_INSTALL_ROOT"),
                 filesystem_roots=json.loads(
                     os.environ.get("GHRAH_SUBJECT_ABILITY_FILESYSTEM_ROOTS", "[]")
+                ),
+                permission_authority=cast(
+                    Literal["legacy", "shadow", "v2"],
+                    os.environ.get("GHRAH_SUBJECT_PERMISSION_AUTHORITY", "legacy"),
                 ),
             ),
             mcp=os.environ.get("GHRAH_SUBJECT_MCP_ENABLED", "true").lower() in ("true", "1", "yes"),

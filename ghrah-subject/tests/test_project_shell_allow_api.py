@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -26,6 +27,7 @@ from ghrah.subject.runtime.service_keys import (
     CORE_PORT_SERVICE,
     OBSERVER_ENDPOINT,
     OBSERVER_EVENT_BUS,
+    PROJECT_MANAGER,
     PROJECT_STORE,
 )
 from ghrah.subject.units.ability_control import AbilityControlUnit
@@ -48,6 +50,7 @@ async def api(tmp_path):
         CORE_PORT_SERVICE.name: object(),
         CORE_CATALOG_SERVICE.name: catalog,
         OBSERVER_EVENT_BUS.name: object(),
+        PROJECT_MANAGER.name: SimpleNamespace(lifecycle_lock=lambda _: nullcontext()),
     }
     # 通过生产 Unit 挂载，避免只测了独立 router，却没有实际注册接口。
     await AbilityControlUnit(config).init(SimpleNamespace(get=services.__getitem__))

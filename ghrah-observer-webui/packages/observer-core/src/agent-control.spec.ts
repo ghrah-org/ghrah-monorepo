@@ -69,6 +69,25 @@ describe("AgentControlClient", () => {
     await expect(client.get(AGENT_ID)).rejects.toThrow("Agent control target mismatch");
   });
 
+  it("sends a single policy reset to the agent configuration resource", async () => {
+    const fetchImpl = vi.fn<HttpFetch>().mockResolvedValue(
+      jsonResponse({
+        agent_id: AGENT_ID,
+        kind: "permission.reset",
+        revision: 4,
+        effective: "inactive",
+      }),
+    );
+    const change = { kind: "permission.reset", expected_revision: 3 } as const;
+    const result = await clientWith(fetchImpl).updateConfig(AGENT_ID, change);
+
+    expect(result.revision).toBe(4);
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toContain(`/api/v1/projects/${PROJECT_ID}/agents/${AGENT_ID}/config`);
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(String(init?.body))).toEqual(change);
+  });
+
   it("declares the desired state with the project version as CAS token", async () => {
     const fetchImpl = vi.fn<HttpFetch>().mockResolvedValue(jsonResponse(view()));
     const client = clientWith(fetchImpl);

@@ -23,6 +23,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from functools import partial
 from hashlib import sha256
 from importlib import import_module
 from os.path import commonpath
@@ -45,6 +46,11 @@ from ghrah.ability.access.reconcile import (
 )
 from ghrah.ability.access.store import AbilityAccessStore, AccessError, AccessIdentity
 from ghrah.ability.execution.ability_build import instantiate_resolved_abilities
+from ghrah.ability.execution.directory import (
+    WorkingDirectory,
+    WorkingDirectoryError,
+    prepare_working_paths,
+)
 from ghrah.ability.execution.execution_services import ExecutionServices
 from ghrah.ability.execution.hooks import Hook, HookResult, HookScope
 from ghrah.ability.execution.invocation import (
@@ -52,7 +58,16 @@ from ghrah.ability.execution.invocation import (
     MemberReference,
     OperationCall,
 )
+from ghrah.ability.execution.shell import ConfinedShellRunner, ShellGrant
 from ghrah.ability.loading.ability_roots import builtin_root
+from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
+from ghrah.ability.permissions.authority.model import (
+    PermissionFacts,
+    deployment_roots,
+)
+from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
+from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
+from ghrah.ability.permissions.authority.shadow import record_sample
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
 from ghrah.ability.permissions.scope import resolve_effective_permission
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
@@ -97,6 +112,7 @@ class AuthorizedToolTable(list):
         self.ability_content = ability_content
         self.tool_surface = None
         self._bound_run = ""
+        self.directory: WorkingDirectory | None = None
 
     @property
     def bound_run(self) -> str:
@@ -206,6 +222,8 @@ class ProjectedAbility:
         admission: Any = None,
         current_run: Any = None,
         input_model: Any = None,
+        permission_reviewer: Any = None,
+        directory_preparer: Any = None,
     ) -> None:
         self._inner = inner
         self._tool_name = tool_name
@@ -217,11 +235,18 @@ class ProjectedAbility:
         self._admission = admission
         self._run_resolver = current_run
         self._input_model = input_model
+        self._permission_reviewer = permission_reviewer
+        self._directory_preparer = directory_preparer
 
     @property
     def name(self) -> str:
         """模型可见的工具名。"""
         return self._tool_name
+
+    @property
+    def permission_reviewer(self) -> Any:
+        """该成员的权限审查器；``legacy`` 模式下为 ``None``。"""
+        return self._permission_reviewer
 
     @property
     def member(self) -> str:
@@ -294,6 +319,13 @@ class ProjectedAbility:
                 )
         return check(call, services) if callable(check) else None
 
+    async def prepare_arguments(self, call: OperationCall) -> OperationCall:
+        """归一化本次调用，并在效果边界重新核对当前目录。"""
+        if self._directory_preparer is not None:
+            return await self._directory_preparer(call)
+        prepare = getattr(self._inner, "prepare_arguments", None)
+        return await prepare(call) if callable(prepare) else call
+
     async def execute(self, call: OperationCall, services: ExecutionServices) -> Any:
         """先做执行接纳，再委托给本地执行实例。
 
@@ -303,15 +335,24 @@ class ProjectedAbility:
         副作用。
         """
         call = self.prepare_call(call)
+        reviewer = self._permission_reviewer
+        shadow = reviewer is not None and not reviewer.enforce
         denied = self.check_call(call, services)
         if denied is not None:
+            if shadow:
+                record_sample(call, "admission_rejected", check="call")
             return denied
-        prepare_arguments = getattr(self._inner, "prepare_arguments", None)
-        if callable(prepare_arguments):
-            call = await prepare_arguments(call)
+        try:
+            call = await self.prepare_arguments(call)
+        except WorkingDirectoryError as error:
+            if shadow:
+                record_sample(call, "admission_rejected", check="directory")
+            return ActionResult(ActionOutcome.FAILURE, {"error": str(error)})
         if self._admission is not None:
             error = await self._admission(call)
             if error is not None:
+                if shadow:
+                    record_sample(call, "admission_rejected", check="grant")
                 return ActionResult(
                     outcome=ActionOutcome.FAILURE,
                     data={"error": error},
@@ -368,6 +409,7 @@ async def register_package_instance(
     qualify_alias: bool = False,
     filesystem_roots: tuple[str, ...] = (),
     invalidate_grants: bool = True,
+    retain_existing_roots: bool = False,
 ) -> RegisteredPackage:
     """捕获包版本并登记实例；启动核定与迁移 bootstrap 共用这一条登记路径。
 
@@ -433,7 +475,14 @@ async def register_package_instance(
     instance_id = _instance_id(package, package_version)
     expected_revision = 0
     try:
-        expected_revision = int((await store.instance(instance_id))["revision"])
+        existing = await store.instance(instance_id)
+        expected_revision = int(existing["revision"])
+        if retain_existing_roots and existing["digest"] == version.digest and existing["root"]:
+            previous = Path(existing["root"])
+            instance_root = (
+                Path(commonpath((previous, instance_root))) if instance_root else previous
+            )
+            invalidate_grants = False
     except AccessError:
         expected_revision = 0
     await store.select_instance(
@@ -484,9 +533,13 @@ class StartupGrantMaterializer:
         surface_search_limit: int = 8,
         surface_loaded_limit: int = 8,
         binding_state: Any = None,
+        permission_authority: str = "legacy",
+        working_directory_provider: Any = None,
     ) -> None:
         if policy is not None and not isinstance(policy, GrantPolicy):
             raise TypeError("policy 必须是 GrantPolicy 或 None")
+        if permission_authority not in {"legacy", "shadow", "v2"}:
+            raise ValueError("permission_authority 必须是 legacy / shadow / v2")
         self._store = store
         self._source = source
         self._store.set_version_availability(source.version_available)
@@ -494,6 +547,9 @@ class StartupGrantMaterializer:
         self._policy = policy
         self._workspace_root = workspace_root
         self._filesystem_roots = filesystem_roots
+        self._permission_authority = permission_authority
+        self._directory_provider = working_directory_provider
+        self._directories: dict[str, tuple[str, WorkingDirectory]] = {}
         self._auto_approve_abilities = auto_approve_abilities
         self._require_approval_by_default = require_approval_by_default
         self._command_runner = command_runner
@@ -527,6 +583,7 @@ class StartupGrantMaterializer:
 
     async def close_agent_resources(self, agent: str) -> None:
         """先停止本次主体资源接纳，再释放其会话；不关闭共享配置源或关系库。"""
+        self._directories.pop(agent, None)
         for surface in self._surface_services.pop(agent, []):
             await surface.close()
         providers = self._content_services.pop(agent, [])
@@ -566,7 +623,8 @@ class StartupGrantMaterializer:
     ) -> StartupMaterialization:
         """仅从管理员维护的权威授权和工具选择恢复，不执行启动策略写回。"""
         validate_agent_id(agent)
-        control, _ = self._split(self._source.definitions(), resolved.abilities)
+        directory = await self._directory_provider(agent) if self._directory_provider else None
+        control, requested = self._split(self._source.definitions(), resolved.abilities)
         versions = {
             version.digest: version for version in await self._store.list_versions(self._actor)
         }
@@ -584,6 +642,8 @@ class StartupGrantMaterializer:
                     version_digest=version.digest,
                     definition=definition.model_dump(mode="json"),
                     allowed_roots=record.roots,
+                    shell_write_roots=record.shell_write_roots,
+                    grant_revision=record.revision,
                 )
             )
             desired[record.alias] = stored_facts(
@@ -599,9 +659,24 @@ class StartupGrantMaterializer:
             )
             for tool in await self._store.tool_bindings(self._actor, agent)
         )
+        sources = {
+            instance.alias: requested.get(
+                (instance.package, instance.definition["identity"]["version"]),
+                requested.get((instance.package, None), {}),
+            )
+            for instance in instances
+        }
         abilities = self._instantiate(
-            agent, control, instances, desired, bindings, {}, agent_name=resolved.config.name
+            agent,
+            control,
+            instances,
+            desired,
+            bindings,
+            sources,
+            agent_name=resolved.config.name,
+            directory=directory,
         )
+        abilities.directory = directory
         abilities.ability_content = self.content_provider(agent)
         from ghrah.ability.surface.runtime import RunScriptTool, ToolSurfaceRuntime
 
@@ -617,9 +692,13 @@ class StartupGrantMaterializer:
             bound=self._bound_names(resolved),
             on_bound_change=self._bound_writer(agent),
             member_snapshot=self._member_snapshot(agent),
+            scripts_enabled=self._permission_authority != "v2",
+            directory=directory,
+            ceiling=deployment_roots(self._workspace_root, self._filesystem_roots),
         )
         abilities.tool_surface = surface
-        abilities.append(RunScriptTool(surface))
+        if surface.scripts_enabled:
+            abilities.append(RunScriptTool(surface))
         self._surface_services.setdefault(agent, []).append(surface)
         return StartupMaterialization(
             abilities, bindings, await self._store.agent_revision(self._actor, agent), (), ()
@@ -640,6 +719,7 @@ class StartupGrantMaterializer:
                 任何可用工具时失败，不回退到模板自动授予。
         """
         validate_agent_id(agent)
+        directory = await self._directory_provider(agent) if self._directory_provider else None
         catalog = self._source.definitions()
         control, containers = self._split(catalog, resolved.abilities)
         if self._policy is not None:
@@ -738,9 +818,22 @@ class StartupGrantMaterializer:
                 desired,
                 instances=instances,
                 policy_digest=self._policy.digest if self._policy is not None else None,
+                retain_existing_roots=directory is not None,
             )
         except AccessError as error:
             raise StartupGrantError(f"启动授权写入失败：{error.code}") from error
+        grants = {record.alias: record for record in await self._store.grants(self._actor, agent)}
+        instances = [
+            replace(
+                instance,
+                allowed_roots=grants[instance.alias].roots,
+                shell_write_roots=grants[instance.alias].shell_write_roots,
+                grant_revision=grants[instance.alias].revision,
+            )
+            if instance.alias in grants
+            else instance
+            for instance in instances
+        ]
         bindings, revision = await self._bind(
             agent,
             desired,
@@ -758,7 +851,9 @@ class StartupGrantMaterializer:
             sources,
             run=run,
             agent_name=resolved.config.name,
+            directory=directory,
         )
+        abilities.directory = directory
         abilities.ability_content = self.content_provider(agent)
         from ghrah.ability.surface.runtime import RunScriptTool, ToolSurfaceRuntime
 
@@ -774,9 +869,13 @@ class StartupGrantMaterializer:
             bound=self._bound_names(resolved),
             on_bound_change=self._bound_writer(agent),
             member_snapshot=self._member_snapshot(agent),
+            scripts_enabled=self._permission_authority != "v2",
+            directory=directory,
+            ceiling=deployment_roots(self._workspace_root, self._filesystem_roots),
         )
         abilities.tool_surface = surface
-        abilities.append(RunScriptTool(surface))
+        if surface.scripts_enabled:
+            abilities.append(RunScriptTool(surface))
         self._surface_services.setdefault(agent, []).append(surface)
         return StartupMaterialization(
             abilities=abilities,
@@ -785,6 +884,11 @@ class StartupGrantMaterializer:
             granted=result.granted,
             revoked=result.revoked,
         )
+
+    def working_directory_for(self, agent: str, run: str) -> WorkingDirectory | None:
+        """读取受信运行代次绑定的目录。"""
+        binding = self._directories.get(agent)
+        return binding[1] if binding is not None and binding[0] == run else None
 
     async def bind_run(
         self, agent: str, materialization: StartupMaterialization | AuthorizedToolTable
@@ -804,6 +908,13 @@ class StartupGrantMaterializer:
         except AccessError as error:
             raise StartupGrantError(f"Agent {agent} has no trusted run to bind") from error
         materialization.bind_run(run)
+        table = (
+            materialization.abilities
+            if isinstance(materialization, StartupMaterialization)
+            else materialization
+        )
+        if table.directory is not None:
+            self._directories[agent] = (run, table.directory)
         logger.info("builtin spawn: agent %s 绑定受信 run=%s", agent, run)
 
     def tool_table_projector(self, agent: str, materialization: StartupMaterialization) -> Any:
@@ -957,6 +1068,7 @@ class StartupGrantMaterializer:
             qualify_alias=qualify_alias,
             filesystem_roots=self._filesystem_roots,
             invalidate_grants=invalidate_grants,
+            retain_existing_roots=self._directory_provider is not None,
         )
         return registered.instance, registered.version
 
@@ -1088,12 +1200,20 @@ class StartupGrantMaterializer:
         *,
         run: str = "",
         agent_name: str = "",
+        directory: WorkingDirectory | None = None,
     ) -> AuthorizedToolTable:
         """把选定成员实例化成工具，并把固定 schema、权限范围与接纳绑到包装层。"""
         definitions = {instance.alias: instance for instance in instances}
+        authority = self._permission_authority
+        base = (
+            self._workspace_root
+            if directory is None
+            else (str(directory.path) if directory.path is not None else None)
+        )
+        ceiling = deployment_roots(self._workspace_root, self._filesystem_roots)
         abilities: list[Any] = instantiate_resolved_abilities(
             control,
-            workspace_root=self._workspace_root,
+            workspace_root=base,
             auto_approve_abilities=self._auto_approve_abilities,
             require_approval_by_default=self._require_approval_by_default,
             command_runner=self._command_runner,
@@ -1101,7 +1221,13 @@ class StartupGrantMaterializer:
             safe_extra_sub_commands=self._safe_extra_sub_commands,
             shell_cwd_provider=self._shell_cwd_provider,
             shell_allow_lookup=self._shell_allow_lookup,
+            permission_hooks=authority != "v2",
         )
+
+        async def load_policy():
+            return await self._store.permission_policy(self._actor, agent)
+
+        policy_provider = PermissionPolicyProvider(load_policy)
         for binding in bindings:
             instance = definitions[binding.alias]
             address = f"operations/{binding.member}"
@@ -1118,37 +1244,60 @@ class StartupGrantMaterializer:
                 template.requested_permissions if template is not None else None,
                 workspace_root=self._workspace_root,
             )
-            if file_member_paths(instance.definition, binding.member):
+            fields = file_member_paths(instance.definition, binding.member)
+            builtin_shell = (
+                binding.member == "execute_command" and resolved.implementation.type == "builtin"
+            )
+            confined_shell = builtin_shell and isinstance(self._command_runner, ConfinedShellRunner)
+            if confined_shell or (fields and directory is not None):
+                scope = with_working_roots(scope, instance.allowed_roots, ceiling)
+            elif fields:
                 scope = replace(scope, sandbox_roots=instance.allowed_roots)
+            preparer = None
+            if fields and directory is not None:
+                preparer = partial(
+                    prepare_working_paths,
+                    directory,
+                    fields=fields,
+                    schema=operation["input_schema"],
+                    ceiling=ceiling,
+                    shell=binding.member == "execute_command",
+                )
             if resolved.implementation.type == "python":
-                provider = self._source.packages
-                if provider is None:
+                package_provider = self._source.packages
+                if package_provider is None:
                     raise StartupGrantError("安装包 Provider 未接线")
-                inner = provider.create_operation(
+                inner = package_provider.create_operation(
                     instance.package,
                     binding.member,
                     instance.version_digest,
                     scope=scope,
-                    workspace_root=self._workspace_root,
+                    workspace_root=base,
                 )
                 required = [
                     name
                     for name in ("fs_write", "shell_access", "net_access")
                     if getattr(resolved.permissions, name)
                 ]
-                if any(not getattr(scope, name) for name in required):
-                    inner = PermissionDeniedAbility(inner, "Permission denied by effective scope")
-                if scope.require_hitl and resolved.ability_name not in self._auto_approve_abilities:
-                    inner = HITLRequiredAbility(
-                        inner,
-                        ability_name=binding.member,
-                        reason="Operation requires HITL approval",
-                    )
+                if authority != "v2":
+                    if any(not getattr(scope, name) for name in required):
+                        inner = PermissionDeniedAbility(
+                            inner, "Permission denied by effective scope"
+                        )
+                    if (
+                        scope.require_hitl
+                        and resolved.ability_name not in self._auto_approve_abilities
+                    ):
+                        inner = HITLRequiredAbility(
+                            inner,
+                            ability_name=binding.member,
+                            reason="Operation requires HITL approval",
+                        )
                 built = [inner]
             else:
                 built = instantiate_resolved_abilities(
                     [resolved],
-                    workspace_root=self._workspace_root,
+                    workspace_root=base,
                     auto_approve_abilities=self._auto_approve_abilities,
                     require_approval_by_default=self._require_approval_by_default,
                     command_runner=self._command_runner,
@@ -1157,10 +1306,34 @@ class StartupGrantMaterializer:
                     permission_scopes={resolved.ability_name: scope},
                     shell_cwd_provider=self._shell_cwd_provider,
                     shell_allow_lookup=self._shell_allow_lookup,
+                    shell_write_roots=instance.shell_write_roots if confined_shell else (),
+                    permission_hooks=authority != "v2",
                 )
             if not built:
                 raise StartupGrantError(
                     f"成员 {binding.alias}/{binding.member} 无法实例化——builtin 来源不支持该后端"
+                )
+            if builtin_shell and instance.shell_write_roots and not confined_shell:
+                built[0] = PermissionDeniedAbility(
+                    built[0], "Shell write grants require a confined Shell backend"
+                )
+            reviewer = None
+            if authority != "legacy":
+                reviewer = PermissionReviewer(
+                    definition=instance.definition,
+                    member=binding.member,
+                    member_type=binding.member_type,
+                    facts=replace(
+                        self._permission_facts(
+                            instance, binding.member, resolved, scope, base, ceiling
+                        ),
+                        confined_shell=bool(
+                            authority == "v2" and confined_shell and instance.shell_write_roots
+                        ),
+                    ),
+                    provider=policy_provider,
+                    enforce=authority == "v2",
+                    shell_allow_lookup=self._shell_allow_lookup,
                 )
             abilities.append(
                 ProjectedAbility(
@@ -1188,7 +1361,20 @@ class StartupGrantMaterializer:
                             "parameters": operation["input_schema"],
                         },
                     },
-                    admission=self._admission(agent, binding, instance.version_digest),
+                    admission=self._admission(
+                        agent,
+                        binding,
+                        instance.version_digest,
+                        expected_shell_grant=ShellGrant(
+                            instance.instance_id,
+                            instance.grant_revision,
+                            instance.allowed_roots,
+                            instance.shell_write_roots,
+                        )
+                        if confined_shell
+                        else None,
+                        unconfined_shell=builtin_shell and not confined_shell,
+                    ),
                     current_run=lambda agent=agent: self._store.current_run(agent),
                     input_model=(
                         getattr(
@@ -1202,11 +1388,46 @@ class StartupGrantMaterializer:
                         if resolved.implementation.type == "builtin"
                         else None
                     ),
+                    permission_reviewer=reviewer,
+                    directory_preparer=preparer,
                 )
             )
         return AuthorizedToolTable(abilities)
 
-    def _admission(self, agent: str, binding: StartupToolBinding, version_digest: str) -> Any:
+    def _permission_facts(
+        self,
+        instance: GrantInstance,
+        member: str,
+        resolved: ResolvedAbility,
+        scope: Any,
+        base: str | None,
+        ceiling: tuple[str, ...],
+    ) -> PermissionFacts:
+        """按当前权威构造成员事实：包络、授予根、交集与声明范围。"""
+        handler = resolved.implementation.handler or member
+        return permission_facts(
+            instance.definition,
+            member,
+            resolved.permissions,
+            scope,
+            grant=tuple(instance.allowed_roots),
+            workspace_root=base,
+            filesystem_roots=ceiling,
+            auto_approved=handler in self._auto_approve_abilities,
+            require_approval_by_default=self._require_approval_by_default,
+            safe_extra_commands=self._safe_extra_commands,
+            safe_extra_sub_commands=self._safe_extra_sub_commands,
+        )
+
+    def _admission(
+        self,
+        agent: str,
+        binding: StartupToolBinding,
+        version_digest: str,
+        *,
+        expected_shell_grant: ShellGrant | None = None,
+        unconfined_shell: bool = False,
+    ) -> Any:
         """按启动时固定的成员、版本与受信 run 在当前关系中复核。
 
         执行实现绑定在启动时的 ``_inner``，因此接纳不能只看同名工具当前指向
@@ -1240,6 +1461,9 @@ class StartupGrantMaterializer:
                     dict(call.arguments),
                     expected_alias=binding.alias,
                     expected_member=binding.member,
+                    expected_shell_grant=expected_shell_grant,
+                    shell_authorization=call.shell_authorization,
+                    unconfined_shell=unconfined_shell,
                 )
             except AccessError as error:
                 return _denial(binding, error.code, getattr(error, "reason", None))
@@ -1284,6 +1508,12 @@ def _denial(binding: StartupToolBinding, code: str, reason: str | None = None) -
             + "it belongs to an earlier version of its ability package; restart this Agent so "
             "its tools are rebuilt from the current version"
         )
+    if reason == "shell_backend_required":
+        return prefix + "Shell write grants require a confined Shell backend"
+    if reason == "shell_policy_changed":
+        return prefix + "the Shell policy changed; submit the command again"
+    if reason == "shell_grant_changed":
+        return prefix + "the Shell grant changed; restart this Agent to apply the current roots"
     if reason in {"tool_revoked", "grant_revoked"}:
         return (
             prefix

@@ -754,6 +754,12 @@ class ContextManager:
         """标记审批到期，返回竞争中先提交的终态。"""
         return await self._finish_hitl_request(promise_id, "expired", None, {})
 
+    async def hitl_client_deadline(self, promise_id: str, proposed: int | None) -> int | None:
+        """委托持久审批权威处理客户端登记的截止时间。"""
+        if self._turn_store is None:
+            return None
+        return await self._turn_store.hitl_client_deadline(self._agent_name, promise_id, proposed)
+
     async def read_hitl_request(self, promise_id: str) -> HitlWriteResult:
         """用独立只读连接读取已提交的审批，避免观察到写事务中的状态。"""
         store = self._turn_store

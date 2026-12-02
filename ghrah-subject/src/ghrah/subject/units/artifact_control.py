@@ -55,6 +55,7 @@ from ghrah.subject.project.artifacts import (
     is_valid_artifact_id,
     project_artifact_store,
 )
+from ghrah.subject.project.models import ProjectRecord
 from ghrah.subject.runtime.service_keys import (
     OBSERVER_ENDPOINT,
     PROJECT_MANAGER,
@@ -484,18 +485,13 @@ class ArtifactControlUnit(SubjectUnit):
             root_locator = str(project.get("project_root_locator") or "")
             if not root_locator:
                 return None
-            mounts = project.get("workspaces") or []
-            mounted = any(
-                isinstance(mount, dict) and str(mount.get("workspace_id") or "") == workspace_id
-                for mount in mounts
+            locator = workspace_manager.project_workspace_locator(
+                ProjectRecord.model_validate(project), workspace_id
             )
-            if not mounted:
-                return None
-            record = workspace_manager.get_record(workspace_id)
-            if record is None or record.deleted_at is not None:
+            if locator is None:
                 return None
             try:
-                root = Path(locator_to_path(record.locator)).resolve()
+                root = Path(locator_to_path(locator)).resolve()
             except ValueError:
                 return None
             if not root.is_dir():

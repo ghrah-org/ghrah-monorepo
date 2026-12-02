@@ -226,7 +226,7 @@ class TestLocalAbilityExecutor:
         assert executor._agent_name == "test-agent"
         assert executor._hook_store.list_all() == []
         assert isinstance(executor._event_publisher, NullEventPublisher)
-        assert executor._hitl_timeout == 300.0
+        assert executor._hitl_timeout == -1.0
 
     def test_init_with_hooks(self):
         """测试带 hooks 初始化。"""
@@ -399,7 +399,15 @@ class TestLocalAbilityExecutor:
             accumulated_data={},
         )
 
-        result = await executor.execute_ability(ability, call, services)
+        async def client_timeout():
+            await asyncio.sleep(0.01)
+            assert executor.receive_hitl_response(
+                "execute_command", "call_t1", False, timed_out=True
+            )
+
+        async with asyncio.TaskGroup() as group:
+            group.create_task(client_timeout())
+            result = await asyncio.wait_for(executor.execute_ability(ability, call, services), 1)
         assert result.outcome == ActionOutcome.FAILURE
         assert result.data.get("hitl_timeout") is True
         assert result.data.get("promise_id")
@@ -795,25 +803,24 @@ class TestLocalAbilityExecutor:
         assert result.tool_call_id == "call_101"
 
     @pytest.mark.asyncio
-    async def test_handle_hitl_hook_result_timeout(self):
-        """测试 HITL 审批超时。"""
-        executor = LocalAbilityExecutor(agent_name="test-agent", hitl_timeout=0.1)
-
-        call, services = _make_context(
-            member="write_file",
-            tool_args={"file_path": "/tmp/test.txt"},
-            accumulated_data={},
+    async def test_finite_approval_waits_for_feedback(self):
+        """经过配置的有限时长后，Core 仍等待客户端裁定。"""
+        published = asyncio.Queue()
+        publisher = AsyncMock(spec=EventPublisher)
+        publisher.publish.side_effect = published.put_nowait
+        executor = LocalAbilityExecutor(
+            agent_name="test-agent", hitl_timeout=0, event_publisher=publisher
         )
-
-        hook_result = HookResult.hitl(
-            message="Human approval required for write operation on: /tmp/test.txt",
-        )
-
-        # 不 resolve Future，等待超时
-        result = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert result.outcome == "timeout"  # 超时与拒绝语义分离
-        assert result.promise_id  # 超时也带归因字段（并行超时可归因）
-        assert result.tool_call_id  # 无 call_id 时兜底生成
+        call, services = _make_context(member="tool", tool_call_id="approval")
+        hook = HookResult.hitl(message="requires approval")
+        async with asyncio.TaskGroup() as group:
+            waiting = group.create_task(executor.handle_hitl_hook_result(hook, call, services))
+            request = await asyncio.wait_for(published.get(), 1)
+            assert isinstance(request, HITLRequestEvent)
+            assert request.deadline_at is None and request.wait_timeout == 0
+            assert not waiting.done()
+            assert executor.receive_hitl_response("tool", "approval", False, timed_out=True)
+            assert (await asyncio.wait_for(waiting, 1)).outcome == "timeout"
 
     def test_receive_hitl_response_no_pending_future(self):
         """测试没有等待中的 Future 时接收 HITL 响应。"""
@@ -847,10 +854,14 @@ class TestLocalAbilityExecutor:
             message="Human approval required for write operation on: /tmp/test.txt",
         )
 
-        # 触发 HITL 流程（会超时）
+        async def reject(event):
+            if isinstance(event, HITLRequestEvent):
+                executor.receive_hitl_response("write_file", event.context["tool_call_id"], False)
+
+        mock_publisher.publish.side_effect = reject
         await executor.handle_hitl_hook_result(hook_result, call, services)
 
-        # 验证两类事件均被发布：请求 + 超时终结
+        # 验证请求和拒绝终结均被发布
         assert mock_publisher.publish.await_count == 2
         request_event = mock_publisher.publish.await_args_list[0][0][0]
         assert isinstance(request_event, HITLRequestEvent)
@@ -861,12 +872,12 @@ class TestLocalAbilityExecutor:
         assert "Human approval required" in request_event.reason
         resolved_event = mock_publisher.publish.await_args_list[1][0][0]
         assert isinstance(resolved_event, HITLResolvedEvent)
-        assert resolved_event.status == "timeout"
+        assert resolved_event.status == "rejected"
         assert resolved_event.promise_id == request_event.promise_id
 
     @pytest.mark.asyncio
     async def test_hitl_promise_registry_lifecycle(self):
-        """promise 注册表：请求时登记 → 审批后移除；超时按三元组惰性清理。"""
+        """promise 注册表：请求时登记 → 审批后移除。"""
         registry = HITLPromiseRegistry()
         mock_publisher = AsyncMock(spec=EventPublisher)
         executor = LocalAbilityExecutor(
@@ -883,12 +894,6 @@ class TestLocalAbilityExecutor:
             accumulated_data={},
         )
         hook_result = HookResult.hitl(message="Human approval required")
-
-        # 超时路径：promise 登记后按三元组惰性清除
-        outcome = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert outcome.outcome == "timeout"
-        request_event = mock_publisher.publish.await_args_list[0][0][0]
-        assert registry.resolve(request_event.promise_id) is None
 
         # 批准路径：promise 登记后随 resolve 移除
         async def approve_after_delay():
@@ -958,121 +963,6 @@ class TestAbilityExecutorInterface:
         assert isinstance(executor, AbilityExecutor)
 
 
-class TestHitlConsecutiveTimeoutCircuit:
-    """连续超时熔断：降级等待 + 人工响应复位（默认禁用零隐式）。"""
-
-    @pytest.mark.asyncio
-    async def test_disabled_by_default_full_wait(self):
-        """limit=0（默认）时永不降级——保持旧行为。"""
-        executor = LocalAbilityExecutor(
-            agent_name="test-agent", hitl_timeout=0.1, hitl_consecutive_timeout_limit=0
-        )
-        call, services = _make_context(
-            member="execute_command",
-            tool_args={"command": "pnpm build"},
-            accumulated_data={},
-        )
-        hook_result = HookResult.hitl(message="requires approval")
-
-        first = await executor.handle_hitl_hook_result(hook_result, call, services)
-        second = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert first.outcome == "timeout" and first.degraded is False
-        assert second.outcome == "timeout" and second.degraded is False
-
-    @pytest.mark.asyncio
-    async def test_degrades_after_consecutive_timeouts(self):
-        """连续 N 次超时后：后续等待降级为 degraded_timeout。"""
-        executor = LocalAbilityExecutor(
-            agent_name="test-agent",
-            hitl_timeout=0.1,
-            hitl_consecutive_timeout_limit=2,
-            hitl_degraded_timeout=0.02,
-        )
-        call, services = _make_context(
-            member="execute_command",
-            tool_args={"command": "pnpm build"},
-            accumulated_data={},
-        )
-        hook_result = HookResult.hitl(message="requires approval")
-
-        first = await executor.handle_hitl_hook_result(hook_result, call, services)
-        second = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert first.degraded is False and second.degraded is False
-
-        # 第三次起降级（等待更短）
-        third = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert third.outcome == "timeout"
-        assert third.degraded is True
-        assert third.degraded_timeout == 0.02
-
-    @pytest.mark.asyncio
-    async def test_human_response_resets_counter(self):
-        """任何 approve/reject 都复位计数——审批人回来批一张卡即解除。"""
-        executor = LocalAbilityExecutor(
-            agent_name="test-agent",
-            hitl_timeout=0.1,
-            hitl_consecutive_timeout_limit=1,
-            hitl_degraded_timeout=0.02,
-        )
-        call, services = _make_context(
-            member="execute_command",
-            tool_args={"command": "pnpm build", "call_id": "call_c1"},
-            tool_call_id="call_c1",
-            accumulated_data={},
-        )
-        hook_result = HookResult.hitl(message="requires approval")
-
-        # 第一次超时 → 计数 1（已达阈值 1）
-        first = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert first.degraded is False
-
-        # 第二次本应降级（等待缩短为 0.02s），approve 立即 resolve 复位计数
-        async def approve_after_delay():
-            await asyncio.sleep(0)
-            executor.receive_hitl_response(
-                ability_name="execute_command",
-                tool_call_id="call_c1",
-                approved=True,
-            )
-
-        asyncio.create_task(approve_after_delay())
-        second = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert second.outcome == "approved"
-
-        # 计数已复位：再超时也不立即降级
-        third = await executor.handle_hitl_hook_result(hook_result, call, services)
-        assert third.degraded is False
-
-    @pytest.mark.asyncio
-    async def test_degraded_error_guides_end_task(self):
-        """降级超时的错误信息声明通道疑似离线并引导 end_task。"""
-        ability = MockAbility("execute_command")
-        hook = HITLBlockingHook(
-            target_ability="execute_command", message="Command requires approval"
-        )
-        executor = LocalAbilityExecutor(
-            agent_name="test-agent",
-            hooks=[hook],
-            hitl_timeout=0.05,
-            hitl_consecutive_timeout_limit=1,
-            hitl_degraded_timeout=0.02,
-        )
-        call, services = _make_context(
-            member="execute_command",
-            tool_args={"command": "pnpm build"},
-            accumulated_data={},
-        )
-
-        await executor.execute_ability(ability, call, services)  # 第一次：未降级
-        result = await executor.execute_ability(ability, call, services)  # 第二次：降级
-
-        assert result.outcome == ActionOutcome.FAILURE
-        assert result.data.get("hitl_degraded") is True
-        error = result.data.get("error", "")
-        assert "likely offline" in error
-        assert "end_task" in error
-
-
 @pytest.mark.parametrize(
     "command,category", [("python demo.py", None), ("pnpm run lint", "pnpm:script:lint")]
 )
@@ -1096,7 +986,10 @@ async def test_shell_remember_reaches_wire_payload(command, category):
     result = await hook.execute(call, services)
     assert result.requires_hitl
     result = HookResult.continue_().merge(result).merge(HookResult.continue_())
-    await executor.handle_hitl_hook_result(result, call, services)
+    pending = asyncio.create_task(executor.handle_hitl_hook_result(result, call, services))
+    await asyncio.sleep(0)
+    pending.cancel()
+    await asyncio.gather(pending, return_exceptions=True)
     name, payload = emitted[0]
     assert name == "core:hitl_request"
     wire = HITLRequestPayload.model_validate_json(

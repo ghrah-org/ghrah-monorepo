@@ -28,6 +28,11 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
+from ghrah.protocol.permission_control import (
+    PermissionExplainRequest,
+    PermissionExplainView,
+    PermissionPresetsView,
+)
 from ghrah.protocol.ports.core import (
     AbilityOperations,
     AgentId,
@@ -43,6 +48,7 @@ from ghrah.protocol.ports.core import (
     MessageOperations,
     NodeId,
     NodeOperations,
+    PermissionOperations,
     RoomOperations,
     SessionId,
     SessionOperations,
@@ -58,6 +64,8 @@ from ghrah.protocol.views.common import (
 )
 from ghrah.protocol.views.core import (
     AgentAssemblySpec,
+    AgentConfigPatch,
+    AgentConfigUpdateView,
     AgentConfigView,
     AgentRuntimeView,
     AgentSpawnSpec,
@@ -133,6 +141,7 @@ class CoreFacade:
         self._manifests = _Manifests(self)
         self._abilities = _Abilities(self)
         self._agents = _Agents(self)
+        self._permissions = _Permissions(self)
         self._messages = _Messages(self)
 
     # ── CorePort ──
@@ -196,6 +205,11 @@ class CoreFacade:
     def agents(self) -> AgentOperations:
         """Agent 生命周期。"""
         return self._agents
+
+    @property
+    def permissions(self) -> PermissionOperations:
+        """权限管理的辅助读面。"""
+        return self._permissions
 
     @property
     def messages(self) -> MessageOperations:
@@ -815,7 +829,7 @@ class _Agents:
         return AgentStartView.model_validate(raw)
 
     async def delete_assembly(self, *, agent_id: AgentId) -> None:
-        """停止（若在线）并删除实例快照；不存在时幂等成功。"""
+        """硬删除实例快照、授权和 Policy，保留会话历史。"""
         await self._facade._call("agents.delete_assembly", agent_id=agent_id)
 
     async def update_model(
@@ -838,6 +852,17 @@ class _Agents:
         """读取 Agent 的配置事实（不含项目身份）。"""
         raw = await self._facade._call("agents.config", agent_id=agent_id)
         return AgentConfigView.model_validate(raw)
+
+    async def update_config(
+        self, *, agent_id: AgentId, change: AgentConfigPatch
+    ) -> AgentConfigUpdateView:
+        """提交一条模型或策略的条件修改。"""
+        raw = await self._facade._call(
+            "agents.update_config",
+            agent_id=agent_id,
+            change=change.model_dump(mode="json", exclude_unset=True),
+        )
+        return AgentConfigUpdateView.model_validate(raw)
 
     async def get(self, *, agent_id: AgentId) -> AgentView:
         """读取在线 Agent 的定义与状态。"""
@@ -870,6 +895,27 @@ class _Agents:
     async def reset(self, *, agent_id: AgentId) -> None:
         """重置 Agent 上下文。"""
         await self._facade._call("agents.reset", agent_id=agent_id)
+
+
+class _Permissions:
+    def __init__(self, facade: CoreFacade) -> None:
+        self._facade = facade
+
+    async def presets(self) -> PermissionPresetsView:
+        """读取 Core 提供的基本档位。"""
+        return PermissionPresetsView.model_validate(await self._facade._call("permissions.presets"))
+
+    async def explain(
+        self, *, agent_id: AgentId, request: PermissionExplainRequest
+    ) -> PermissionExplainView:
+        """对一次假想调用做只读试算。"""
+        raw = await self._facade._call(
+            "permissions.explain",
+            agent_id=agent_id,
+            tool_name=request.tool_name,
+            arguments=request.arguments,
+        )
+        return PermissionExplainView.model_validate(raw)
 
 
 class _Abilities:

@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any, Literal
 
 import aiosqlite
@@ -117,6 +118,7 @@ class RoomManager:
         deliver: Deliver | None = None,
         read_facts: ReadRoomFacts | None = None,
         publish: Callable[[RoomRecord, RoomSendPayload], Awaitable[dict[str, Any]]] | None = None,
+        guard_agent_join: Callable[[str, str], AbstractAsyncContextManager[bool]] | None = None,
     ) -> None:
         self._store = store
         self._on_event = on_event
@@ -125,6 +127,7 @@ class RoomManager:
         self._deliver = deliver
         self._read_facts = read_facts
         self._publish = publish
+        self._guard_agent_join = guard_agent_join
 
     @property
     def store(self) -> RoomStore:
@@ -358,24 +361,36 @@ class RoomManager:
             ]
             if len(matches) != 1:
                 return _err("agent_project_mismatch")
-        if any(m.subject == p.subject for m in existing.members):
-            # 幂等 join：已在 room → 成功返回，不发事件（对齐 mock 契约）
-            return _ok({"room": existing.to_wire()})
-
         member = make_room_member(p.subject, p.subject_type, p.subject_name)
+        added = False
 
         def mutator(r: RoomRecord) -> RoomRecord:
+            nonlocal added
             if r.status == RoomStatus.ARCHIVED:
                 raise RoomArchivedError(r.room_id)
+            if any(m.subject == p.subject for m in r.members):
+                return r
+            added = True
             return r.model_copy(update={"members": [*r.members, member], "updated_at": now_iso()})
 
-        updated = await self._store.update(p.room_id, expected_version=None, mutator=mutator)
+        guard = (
+            self._guard_agent_join(existing.project_id, p.subject)
+            if p.subject_type == RoomSubjectType.AGENT and self._guard_agent_join is not None
+            else nullcontext(True)
+        )
+        async with guard as eligible:
+            if not eligible:
+                return _err("agent_project_mismatch")
+            if any(m.subject == p.subject for m in existing.members):
+                return _ok({"room": existing.to_wire()})
+            updated = await self._store.update(p.room_id, expected_version=None, mutator=mutator)
         if updated is None:
             return _err(f"room not found: {p.room_id}")
-        await self._emit(
-            "room_member_joined",
-            {"room": updated.to_wire(), "member": member.model_dump(mode="json")},
-        )
+        if added:
+            await self._emit(
+                "room_member_joined",
+                {"room": updated.to_wire(), "member": member.model_dump(mode="json")},
+            )
         return _ok({"room": updated.to_wire()})
 
     async def _handle_leave(self, payload: dict[str, Any]) -> dict[str, Any]:

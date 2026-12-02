@@ -19,10 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -47,6 +46,7 @@ from ghrah.protocol.types import (
     ProjectUnlinkTaskPayload,
     ProjectUpdatePayload,
     RecoveryAction,
+    RoomMember,
     RoomSubjectType,
 )
 from pydantic import ValidationError
@@ -56,13 +56,13 @@ from ghrah.subject.errors import StableError
 from ghrah.subject.project.entities import AgentEntityManager
 from ghrah.subject.project.isolation import validate_workspace_locators_non_nested
 from ghrah.subject.project.models import (
+    AgentDeletionState,
     AgentOrigin,
     AgentPresentation,
     AgentRecord,
     ProjectRecord,
     ProjectStatus,
     RecoverySpec,
-    WorkspaceMount,
     can_transition,
     make_project_record,
 )
@@ -78,7 +78,9 @@ from ghrah.subject.project.store import (
 )
 from ghrah.subject.room.models import RoomRecord, now_iso
 from ghrah.subject.template_store.store import TemplateStore
-from ghrah.subject.workspace.locator import locator_to_path, path_to_locator
+from ghrah.subject.workspace.project_config import (
+    MountedWorkspace,
+)
 
 if TYPE_CHECKING:
     from ghrah.subject.runtime.service_keys import (
@@ -173,6 +175,26 @@ def _is_terminate_absent(error_text: str) -> bool:
     return "not online" in lowered or lowered.startswith("not_found")
 
 
+def _agent_matches(candidate: AgentRecord, *, agent_id: str, name: str) -> bool:
+    """稳定 ID 优先、否则按显示名匹配项目记录里的 Agent。"""
+    if agent_id:
+        return candidate.agent_id == agent_id
+    return candidate.name == name
+
+
+def _record_deletion(record: ProjectRecord, state: AgentDeletionState) -> ProjectRecord:
+    """替换（或追加）一条删除进度，并推进项目更新时间。"""
+    kept = [
+        item
+        for item in record.deletions
+        if not (
+            (state.agent_id and item.agent_id == state.agent_id)
+            or (not state.agent_id and state.name and item.name == state.name)
+        )
+    ]
+    return record.model_copy(update={"deletions": [*kept, state], "updated_at": state.updated_at})
+
+
 def _strip_envelope(payload: dict[str, Any]) -> dict[str, Any]:
     if _ENVELOPE_KEYS.isdisjoint(payload):
         return payload
@@ -202,27 +224,6 @@ def _err(msg: str) -> dict[str, Any]:
     return {"success": False, "data": None, "error": msg}
 
 
-def _normalize_locator(locator: str) -> str:
-    """归一化 locator：无 scheme（裸路径）则转为 file:// URI。"""
-    if "://" in locator:
-        return locator
-    return path_to_locator(locator)
-
-
-def _locator_dirname(locator: str) -> str:
-    """bootstrap workspace locator → 本地目录路径（makedirs 用）。"""
-    return locator_to_path(locator)
-
-
-def _path_within(path: Path, root: Path) -> bool:
-    """path 是否等于 root 或落在 root 之内。"""
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
-
-
 class ProjectManager:
     """Project 命令编排层 + per-project lifecycle lock + bootstrap 方法。
 
@@ -233,8 +234,6 @@ class ProjectManager:
         cluster_registry: CoreClusterRegistryService（ensure_cluster + get_handle）。
         cluster_registry: ClusterRegistryProtocol（ensure_cluster / handle 取用）。
         on_event: 事件回调（unit 注入）。
-        bootstrap_workspace_locator: 首启 bootstrap 用的 workspace locator
-            （派生自 config.project.bootstrap_workspace_locator）。
         default_root_locator_template: 未显式传 Root 时使用的模板，支持
             ``{project_id}`` 占位。
     """
@@ -248,9 +247,7 @@ class ProjectManager:
         template_store: Callable[[], Any] | None = None,
         *,
         on_event: OnEvent | None = None,
-        bootstrap_workspace_locator: str = "",
         default_root_locator_template: str = "~/.ghrah/projects/{project_id}",
-        shell_allowed_roots: tuple[str, ...] = (),
         agentconf_db_path: str | None = None,
     ) -> None:
         self._store = store
@@ -261,11 +258,7 @@ class ProjectManager:
         # PROJECT_STORE 的惰性读取范式），不在构造期固化实例。
         self._template_store = template_store
         self._on_event = on_event
-        self._bootstrap_workspace_locator = bootstrap_workspace_locator
         self._default_root_locator_template = default_root_locator_template
-        self._shell_allowed_roots = tuple(
-            str(Path(root).expanduser().resolve()) for root in shell_allowed_roots if root
-        )
         # AgentConf 库路径（None = AgentsConfig 缺省库）；实体模型目录/校验与
         # SubjectConfig / 能力管理 REST 同源，避免同一部署读两份库。
         self.agentconf_db_path = agentconf_db_path
@@ -275,56 +268,32 @@ class ProjectManager:
         self._room_store: Any | None = None
         self.agents = AgentEntityManager(self)
 
-    def _mounted_workspace_paths(self, record: ProjectRecord) -> list[str]:
-        """该 Project 已登记 workspace 的本地路径。"""
-        paths: list[str] = []
-        for mount in record.workspaces:
-            workspace = self._workspace_mgr.get_record(mount.workspace_id)
-            if workspace is None:
-                continue
-            paths.append(workspace.locator)
-        return paths
+    def _project_wire(self, record: ProjectRecord) -> dict[str, Any]:
+        wire = record.to_wire()
+        try:
+            config = self._workspace_mgr.project_workspaces.read_project(record)
+        except OSError, ValueError:
+            logger.warning("Cannot read Workspace config for %s", record.project_id, exc_info=True)
+            wire["workspaces"] = []
+        else:
+            if config is not None:
+                wire["workspaces"] = [
+                    mount.model_dump(exclude={"locator"}) for mount in config.mounts
+                ]
+        return wire
 
-    def _shell_roots(self, extra_paths: list[str]) -> list[Path]:
-        """shell_cwd 允许落点：部署根，加上本次或已登记的 workspace。"""
-        roots = [Path(root) for root in self._shell_allowed_roots]
-        for raw in extra_paths:
-            text = raw.strip()
-            if not text:
-                continue
-            try:
-                local = locator_to_path(text) if "://" in text else text
-            except ValueError:
-                continue
-            candidate = Path(local).expanduser()
-            if candidate.is_absolute():
-                roots.append(candidate.resolve())
-        return roots
-
-    def _normalize_shell_cwd(self, raw: str, extra_paths: list[str]) -> str:
-        """校验 shell 初始目录。空字符串表示不覆盖。"""
-        text = raw.strip()
-        if not text:
-            return ""
-        path = Path(text).expanduser()
-        if not path.is_absolute():
-            raise ValueError("shell_cwd must be an absolute directory")
-        if not path.is_dir():
-            raise ValueError(f"shell_cwd is not an existing directory: {path}")
-        resolved = path.resolve()
-        if not any(_path_within(resolved, root) for root in self._shell_roots(extra_paths)):
-            raise ValueError("shell_cwd is outside the allowed filesystem roots")
-        return str(resolved)
-
-    def _resolve_create_shell_cwd(self, explicit: str, workspaces: list[dict[str, Any]]) -> str:
-        """显式路径优先；未写时用 default_for_agents workspace 的绝对路径。"""
-        extra = [str(item["locator"]) for item in workspaces]
-        if explicit.strip():
-            return self._normalize_shell_cwd(explicit, extra)
-        default = next((item for item in workspaces if item.get("default_for_agents")), None)
-        if default is None:
-            return ""
-        return self._normalize_shell_cwd(locator_to_path(str(default["locator"])), extra)
+    async def migrate_legacy_project_workspaces(self) -> int:
+        workspace_mgr = self._workspace_mgr
+        async with self._create_lock:
+            migrated = 0
+            for record in await self._store.list(archived=None):
+                try:
+                    migrated += workspace_mgr.migrate_project_mounts(record)
+                except OSError, ValueError:
+                    logger.warning(
+                        "Workspace migration deferred for %s", record.project_id, exc_info=True
+                    )
+            return migrated
 
     async def handle_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         handler = _HANDLERS.get(command)
@@ -389,7 +358,7 @@ class ProjectManager:
     async def _emit(self, event_type: str, record: ProjectRecord) -> None:
         if self._on_event is None:
             return
-        await self._on_event(event_type, {"project": record.to_wire()})
+        await self._on_event(event_type, {"project": self._project_wire(record)})
 
     async def _emit_agent(self, event_type: str, record: ProjectRecord, agent: AgentRecord) -> None:
         if self._on_event is None:
@@ -397,7 +366,7 @@ class ProjectManager:
         await self._on_event(
             event_type,
             {
-                "project": record.to_wire(),
+                "project": self._project_wire(record),
                 "project_id": record.project_id,
                 "agent_name": agent.name,
                 "agent_id": agent.agent_id,
@@ -425,6 +394,21 @@ class ProjectManager:
             lock = ProjectLock()
             self._lifecycle_locks[project_id] = lock
         return lock
+
+    @asynccontextmanager
+    async def guard_room_agent(self, project_id: str, subject: str) -> AsyncIterator[bool]:
+        """在项目生命周期锁内核对 Agent 归属及删除状态。"""
+        async with self.lifecycle_lock(project_id):
+            project, error = await self._get_active_project(project_id)
+            if project is None or error is not None:
+                yield False
+                return
+            matches = [agent for agent in project.agents if subject in (agent.agent_id, agent.name)]
+            eligible = False
+            if len(matches) == 1:
+                agent = matches[0]
+                eligible = project.find_deletion(agent_id=agent.agent_id, name=agent.name) is None
+            yield eligible
 
     async def _get_active_project(
         self, project_id: str
@@ -541,25 +525,16 @@ class ProjectManager:
         async with self._create_lock:
             return await self._handle_create_locked(payload)
 
-    async def _handle_create_locked(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def _handle_create_locked(
+        self, payload: dict[str, Any], *, provision_workspace: bool = False
+    ) -> dict[str, Any]:
         p = ProjectCreatePayload.model_validate(_strip_envelope(payload))
         if not p.name.strip():
             return _err("name required")
-        workspace_inputs = list(p.writable_workspaces)
-
-        normalized_workspaces: list[dict[str, Any]] = []
-        for item in workspace_inputs:
-            raw = item if isinstance(item, dict) else item.model_dump()
-            raw_locator = str(raw["locator"]).strip()
-            if not raw_locator:
-                return _err("writable_workspaces locator required")
-            locator = _normalize_locator(raw_locator)
-            normalized_workspaces.append({**raw, "locator": locator})
-        defaults = [w for w in normalized_workspaces if w["default_for_agents"]]
-        if len(normalized_workspaces) == 1 and not defaults:
-            normalized_workspaces[0]["default_for_agents"] = True
-        elif len(defaults) > 1 or (len(normalized_workspaces) > 1 and not defaults):
-            return _err("writable_workspaces must have exactly one default_for_agents workspace")
+        if p.shell_cwd.strip():
+            return _err_code("project_shell_cwd_retired", "请在 Agent 配置中选择工作目录")
+        workspace_mgr = self._workspace_mgr
+        workspace_requests = workspace_mgr.prepare_project_mounts(p.writable_workspaces)
 
         record = make_project_record(
             name=p.name.strip(),
@@ -571,39 +546,41 @@ class ProjectManager:
         record = record.model_copy(update={"project_root_locator": root_locator})
         cluster_id = record.project_id
         await self._check_create_paths(
-            root_locator, [str(w["locator"]) for w in normalized_workspaces]
+            root_locator, [mount.locator for mount in workspace_requests]
         )
-        shell_cwd = self._resolve_create_shell_cwd(p.shell_cwd, normalized_workspaces)
-
         receipt = None
+        workspace_config_created = False
         registered_ids: list[str] = []
         stored = False
         cluster_attempted = False
         try:
             receipt = project_paths.initialize(record.project_id)
-            mounts: list[WorkspaceMount] = []
-            known_ids = {r.workspace_id for r in self._workspace_mgr.list_records()}
-            for normalized_item in normalized_workspaces:
-                ws = await self._workspace_mgr.register_workspace(
-                    str(normalized_item["locator"]),
-                    name=str(normalized_item.get("name") or "default"),
-                )
+            mounts: list[MountedWorkspace] = []
+            known_ids = {r.workspace_id for r in workspace_mgr.list_records()}
+            for item in workspace_requests:
+                if provision_workspace:
+                    ws = await workspace_mgr.provision_bootstrap_workspace(item.locator)
+                else:
+                    ws = await workspace_mgr.register_workspace(
+                        item.locator, name=item.name or "default"
+                    )
                 if ws.record.workspace_id not in known_ids:
                     registered_ids.append(ws.record.workspace_id)
                     known_ids.add(ws.record.workspace_id)
                 mounts.append(
-                    WorkspaceMount(
+                    MountedWorkspace(
                         workspace_id=ws.record.workspace_id,
-                        role=normalized_item.get("role"),
-                        default_for_agents=bool(normalized_item["default_for_agents"]),
+                        locator=ws.record.locator,
+                        role=item.role,
+                        default_for_agents=item.default_for_agents,
                     )
                 )
-            WorkspaceMount.validate_single_default(mounts)
+            workspace_config_created = workspace_mgr.project_workspaces.initialize(
+                project_paths, record.project_id, mounts
+            )
             record = record.model_copy(
                 update={
-                    "workspaces": mounts,
                     "recovery": RecoverySpec(on_restart=RecoveryAction(p.recovery)),
-                    "shell_cwd": shell_cwd,
                 }
             )
             await self._store.upsert(record)
@@ -628,9 +605,18 @@ class ProjectManager:
                     logger.warning("create rollback: project delete failed", exc_info=True)
             for workspace_id in reversed(registered_ids):
                 try:
-                    await self._workspace_mgr.unregister_workspace(workspace_id)
+                    await workspace_mgr.unregister_workspace(workspace_id)
                 except Exception:  # noqa: BLE001
                     logger.warning("create rollback: workspace unregister failed", exc_info=True)
+            if workspace_config_created:
+                try:
+                    workspace_mgr.project_workspaces.rollback_initialize(
+                        project_paths, record.project_id
+                    )
+                except OSError, ValueError:
+                    logger.warning(
+                        "create rollback: Workspace config cleanup failed", exc_info=True
+                    )
             if receipt is not None:
                 project_paths.rollback_initialize(receipt)
             return _err(f"project creation failed: {exc}")
@@ -639,17 +625,12 @@ class ProjectManager:
             await self._emit("project_created", record)
         except Exception:  # noqa: BLE001 — 资源已提交，事件失败不反向销毁
             logger.exception("project_created event delivery failed for %s", record.project_id)
-        return _ok({"project": record.to_wire()})
+        return _ok({"project": self._project_wire(record)})
 
     async def _check_create_paths(self, root_locator: str, workspace_locators: list[str]) -> None:
         records = await self._store.list(archived=None)
         existing_roots = [r.project_root_locator for r in records if r.project_root_locator]
-        existing_workspaces: list[str] = []
-        for project in records:
-            for mount in project.workspaces:
-                rec = self._workspace_mgr.get_record(mount.workspace_id)
-                if rec is not None:
-                    existing_workspaces.append(rec.locator)
+        existing_workspaces = self._workspace_mgr.project_workspace_locators(records)
         validate_workspace_locators_non_nested(existing_workspaces + workspace_locators)
         validate_project_path_boundaries(
             root_locator=root_locator,
@@ -663,15 +644,11 @@ class ProjectManager:
             records = await self._store.list(archived=None, include_deleted=True)
             migrated = 0
             existing_roots = [r.project_root_locator for r in records if r.project_root_locator]
-            workspace_locators: list[str] = []
-            for project in records:
-                for mount in project.workspaces:
-                    workspace = self._workspace_mgr.get_record(mount.workspace_id)
-                    if workspace is not None:
-                        workspace_locators.append(workspace.locator)
-            for record in records:
-                if record.project_root_locator:
-                    continue
+            pending = [record for record in records if not record.project_root_locator]
+            if not pending:
+                return 0
+            workspace_locators = self._workspace_mgr.project_workspace_locators(records)
+            for record in pending:
                 root_locator = self._root_locator_for(record.project_id)
                 validate_project_path_boundaries(
                     root_locator=root_locator,
@@ -697,6 +674,8 @@ class ProjectManager:
 
     async def _handle_update(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectUpdatePayload.model_validate(_strip_envelope(payload))
+        if p.shell_cwd is not None:
+            return _err_code("project_shell_cwd_retired", "请在 Agent 配置中选择工作目录")
         existing, error = await self._get_active_project(p.project_id)
         if error is not None:
             return error
@@ -711,15 +690,11 @@ class ProjectManager:
                 updates["description"] = p.description
             if p.manifest_ref is not None:
                 updates["manifest_ref"] = p.manifest_ref
-            if p.shell_cwd is not None:
-                updates["shell_cwd"] = self._normalize_shell_cwd(
-                    p.shell_cwd, self._mounted_workspace_paths(r)
-                )
             return r.model_copy(update=updates)
 
         updated = await self._store.update(p.project_id, expected, mutator)
         await self._emit("project_updated", updated)
-        return _ok({"project": updated.to_wire()})
+        return _ok({"project": self._project_wire(updated)})
 
     async def _handle_get(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectIdPayload.model_validate(payload)
@@ -728,7 +703,7 @@ class ProjectManager:
         record = await self._store.get(p.project_id, include_archived=True)
         if record is None:
             return _err(f"project not found: {p.project_id}")
-        return _ok({"project": record.to_wire()})
+        return _ok({"project": self._project_wire(record)})
 
     async def _handle_list(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectListPayload.model_validate(payload)
@@ -739,7 +714,7 @@ class ProjectManager:
         )
         return _ok(
             {
-                "projects": [r.to_wire() for r in records],
+                "projects": [self._project_wire(r) for r in records],
                 "count": len(records),
             }
         )
@@ -751,7 +726,7 @@ class ProjectManager:
             if existing is None:
                 return _err(f"project not found: {p.project_id}")
             if existing.archived_at is not None:
-                return _ok({"project": existing.to_wire()})
+                return _ok({"project": self._project_wire(existing)})
             conflict = self._check_expected_version(existing, p.expected_version)
             if conflict is not None:
                 return conflict
@@ -773,7 +748,7 @@ class ProjectManager:
                 logger.exception(
                     "project_archived event delivery failed for %s", updated.project_id
                 )
-            return _ok({"project": updated.to_wire()})
+            return _ok({"project": self._project_wire(updated)})
 
     async def _handle_restore(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectLifecyclePayload.model_validate(payload)
@@ -782,7 +757,7 @@ class ProjectManager:
             if existing is None:
                 return _err(f"project not found: {p.project_id}")
             if existing.archived_at is None:
-                return _ok({"project": existing.to_wire()})
+                return _ok({"project": self._project_wire(existing)})
             conflict = self._check_expected_version(existing, p.expected_version)
             if conflict is not None:
                 return conflict
@@ -807,7 +782,7 @@ class ProjectManager:
                 logger.exception(
                     "project_restored event delivery failed for %s", updated.project_id
                 )
-            return _ok({"project": updated.to_wire()})
+            return _ok({"project": self._project_wire(updated)})
 
     async def _handle_delete(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectDeletePayload.model_validate(payload)
@@ -916,7 +891,7 @@ class ProjectManager:
                     revision=spec.revision,
                     agent_name=spec.name,
                     templates=templates,
-                    workspaces=self._workspace_roots(project),
+                    workspaces=self._workspace_mgr.project_workspace_roots(project),
                     initial_bindings=(
                         None if spec.initial_bindings is None else tuple(spec.initial_bindings)
                     ),
@@ -976,24 +951,13 @@ class ProjectManager:
             await self._emit_agent("project_agent_added", updated, record)
             return _ok(
                 {
-                    "project": updated.to_wire(),
+                    "project": self._project_wire(updated),
                     "agent_name": record.name,
                     "agent_id": record.agent_id,
                     "runtime_pending": False,
                     "runtime_error": "",
                 }
             )
-
-    def _workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
-        """``workspace_role`` → 绝对根；角色缺省时按 default / workspace_id 归一。"""
-        roots: dict[str, str] = {}
-        for mount in project.workspaces:
-            workspace = self._workspace_mgr.get_record(mount.workspace_id)
-            if workspace is None:
-                continue
-            role = mount.role or ("default" if mount.default_for_agents else mount.workspace_id)
-            roots[role] = locator_to_path(workspace.locator)
-        return roots
 
     async def mark_agent_runtime(
         self,
@@ -1066,6 +1030,9 @@ class ProjectManager:
             )
             if agent is None or agent.desired_state != "running":
                 return "skipped", None
+            pending = project.find_deletion(agent_id=agent.agent_id, name=agent.name)
+            if pending is not None and pending.stage != "completed":
+                return "skipped", None
             handle = await self._cluster_transport.ensure_cluster(
                 project_id,
                 project_id=project_id,
@@ -1125,119 +1092,272 @@ class ProjectManager:
         if error is not None:
             return error
         assert existing is not None
-        expected = p.expected_version if p.expected_version is not None else existing.version
         target = next(
             (
                 a
                 for a in existing.agents
-                if (p.agent_id and a.agent_id == p.agent_id)
-                or (not p.agent_id and a.name == p.agent_name)
+                if _agent_matches(a, agent_id=p.agent_id, name=p.agent_name)
             ),
             None,
         )
-        if target is None:
+        progress = (
+            existing.find_deletion(agent_id=target.agent_id, name=target.name)
+            if target is not None
+            else existing.find_deletion(agent_id=p.agent_id, name=p.agent_name)
+        )
+        if target is None and progress is None:
             identity = p.agent_id or p.agent_name
             return _err_code("agent_not_found", str(identity))
-
-        def mutator(r: ProjectRecord) -> ProjectRecord:
-            def is_target(candidate: AgentRecord) -> bool:
-                if target.agent_id:
-                    return candidate.agent_id == target.agent_id
-                return candidate.name == target.name
-
-            return r.model_copy(update={"agents": [a for a in r.agents if not is_target(a)]})
+        # 非重试请求仍接受乐观版本校验；重试（已有删除进度）以当前版本续做，
+        # 因为上一次失败已经推进过项目版本。
+        if (
+            progress is None
+            and p.expected_version is not None
+            and existing.version != p.expected_version
+        ):
+            return _err(
+                f"Project {p.project_id} modified: expected version "
+                f"{p.expected_version}, got {existing.version}"
+            )
 
         # 忙碌守卫：正在处理消息时拒绝删除，避免 terminate 杀掉在途轮次。
         # 运行态读不到（offline / unknown）时 busy 为 None，不阻塞删除。
-        runtime = await self.agents.runtime(existing, target)
-        if runtime.get("busy") is True:
-            return _err_code("agent_busy", f"agent {target.name} is processing messages")
+        if target is not None and (progress is None or progress.stage == "core_cleanup"):
+            runtime = await self.agents.runtime(existing, target)
+            if runtime.get("busy") is True:
+                return _err_code("agent_busy", f"agent {target.name} is processing messages")
 
-        # 先 terminate runtime、成功后再删定义：terminate 失败保留定义并返回
-        # 稳定错误码——宁可不删，不留"定义已删、runtime 仍在运行"的游离
-        # Agent。cluster 未挂载（stopped/archived 后）视为无 runtime。
-        # 运行侧已无该 agent（shutdown 竞态/已被终止）视为已终止，继续删除。
-        handle = None
-        if self._cluster_transport.has_cluster(existing.project_id):
-            try:
-                candidate_handle = self._cluster_transport.get_handle(existing.project_id)
-                if candidate_handle.is_connected:
-                    handle = candidate_handle
-            except KeyError:
-                handle = None
-        if handle is not None:
-            terminate_error: str | None = None
-            try:
-                result = await handle.delete_assembly(target.agent_id)
-                if not result.get("success"):
-                    error_text = str(result.get("error") or "")
-                    if not _is_terminate_absent(error_text):
-                        terminate_error = error_text or "terminate rejected"
-            except Exception as exc:  # noqa: BLE001
-                # 端口实现可能让 ApiError 直接抛出（``NOT_FOUND: ... is not
-                # online``），与回执失败同一语义，同样视作运行侧已无实例。
-                if not _is_terminate_absent(str(exc)):
-                    terminate_error = str(exc)
-            if terminate_error is not None:
-                logger.warning(
-                    "remove_agent: terminate %s failed: %s (definition kept)",
-                    p.agent_name,
-                    terminate_error,
+        current = existing
+        pending = progress
+        if pending is None:
+            assert target is not None
+            current, pending = await self._begin_agent_deletion(existing, target)
+        removed = target or AgentRecord(name=pending.name, agent_id=pending.agent_id)
+        if pending.stage == "core_cleanup":
+            core_error = await self._delete_agent_core(current, removed)
+            if core_error is not None:
+                pending_record = await self._save_deletion_state(
+                    current.project_id, pending, error=core_error
                 )
-                return _err_code("agent_terminate_failed", terminate_error)
+                await self._emit("project_updated", pending_record)
+                logger.warning(
+                    "remove_agent: core cleanup %s failed: %s (definition kept)",
+                    removed.name,
+                    core_error,
+                )
+                return _err_code("agent_terminate_failed", core_error)
+            pending = pending.model_copy(update={"stage": "local_cleanup"})
+            current = await self._save_deletion_state(current.project_id, pending, error="")
 
-        updated = await self._store.update(p.project_id, expected, mutator)
-        await self._purge_room_members(existing.project_id, target)
-        # 引用计数与创建时的 increment_reference 配对；失败不影响删除结果。
+        if pending.stage == "completed":
+            # 重复删除：Core 已清理、记录已移除，按成功返回，不重复发事件。
+            return _ok(
+                {
+                    "project": self._project_wire(current),
+                    "agent_name": pending.name,
+                    "agent_id": pending.agent_id,
+                }
+            )
+
         try:
-            templates = self._template_store() if self._template_store is not None else None
-            if templates is not None and target.origin is not None:
-                origin = target.origin
-                await templates.decrement_reference(origin.template_id, origin.revision)
-        except Exception as exc:  # noqa: BLE001 — 计数漂移不该阻塞删除
-            logger.warning("remove_agent: decrement template reference failed: %s", exc)
-        await self._emit_agent("project_agent_removed", updated, target)
+            await self._purge_room_members(current, pending)
+        except Exception as error:
+            detail = str(error) or type(error).__name__
+            await self._save_deletion_state(current.project_id, pending, error=detail)
+            logger.warning(
+                "remove_agent: Room cleanup failed for %s", pending.agent_id, exc_info=True
+            )
+            return _err_code("agent_room_cleanup_failed", detail)
+        try:
+            self._workspace_mgr.remove_agent_workspace(current, pending.agent_id)
+        except (OSError, ValueError) as error:
+            detail = str(error) or type(error).__name__
+            await self._save_deletion_state(current.project_id, pending, error=detail)
+            return _err_code("agent_workspace_cleanup_failed", detail)
+        if pending.origin_template_id and not pending.template_decremented:
+            # 先记意图再递减：崩溃后重试只会少计，不会重复递减。
+            current, pending = await self._mark_template_decremented(current, pending)
+            await self._decrement_template_reference(pending)
+        current, pending = await self._complete_deletion(current, pending)
+        await self._emit_agent("project_agent_removed", current, removed)
         return _ok(
             {
-                "project": updated.to_wire(),
-                "agent_name": target.name,
-                "agent_id": target.agent_id,
+                "project": self._project_wire(current),
+                "agent_name": pending.name,
+                "agent_id": pending.agent_id,
             }
         )
 
-    async def _purge_room_members(self, project_id: str, agent: AgentRecord) -> None:
-        """删除 Agent 后清掉项目内所有 Room 的成员关系；日志不动。"""
+    async def _delete_agent_core(self, project: ProjectRecord, agent: AgentRecord) -> str | None:
+        """经项目 Core 端口清理授权、实例与快照；Core 未挂载时走离线实现。
+
+        Returns:
+            成功为 ``None``；失败为可回给调用方的错误文本。
+        """
+        if not agent.agent_id:
+            # 旧记录没有稳定 ID，Core 侧本来就没有对应资源，无需清理。
+            return None
+        transport = self._cluster_transport
+        port_for = getattr(transport, "port_for", None)
+        if not callable(port_for):
+            return "core_port_unavailable"
+        remember = getattr(transport, "remember_locator", None)
+        if callable(remember):
+            remember(project.project_id, project.project_root_locator)
+        try:
+            port = port_for(project.project_id)
+            await port.agents.delete_assembly(agent_id=agent.agent_id)
+        except ApiError as exc:
+            # 已删除/不在线是幂等成功；其余失败保留记录等待重试。
+            if _is_terminate_absent(str(exc)):
+                return None
+            return str(exc)
+        except Exception as exc:  # noqa: BLE001 — 失败一律转为可重试的稳定错误
+            return str(exc) or exc.__class__.__name__
+        return None
+
+    async def _update_project_current(
+        self,
+        project_id: str,
+        mutator: Callable[[ProjectRecord], ProjectRecord],
+    ) -> ProjectRecord:
+        """按当前版本重读并写入项目记录；并发冲突重试一次。"""
+        for attempt in range(2):
+            record = await self._store.get(project_id)
+            if record is None:
+                raise ProjectNotFoundError(f"Project {project_id} not found")
+            try:
+                return await self._store.update(project_id, record.version, mutator)
+            except ConcurrentModificationError:
+                if attempt:
+                    raise
+        raise AssertionError("unreachable")
+
+    async def _begin_agent_deletion(
+        self, project: ProjectRecord, target: AgentRecord
+    ) -> tuple[ProjectRecord, AgentDeletionState]:
+        """按首次请求核对的版本落下删除进度，再允许调用 Core。"""
+        now = datetime.now(UTC)
+        origin = target.origin
+        state = AgentDeletionState(
+            agent_id=target.agent_id,
+            name=target.name,
+            origin_template_id=origin.template_id if origin is not None else "",
+            origin_revision=origin.revision if origin is not None else 0,
+            started_at=now,
+            updated_at=now,
+        )
+        agent_id = target.agent_id
+        name = target.name
+
+        def mutator(record: ProjectRecord) -> ProjectRecord:
+            agents = [
+                item.model_copy(
+                    update={
+                        "desired_state": "stopped",
+                        "runtime_status": "failed",
+                        "last_error": "agent_deletion_pending",
+                        "updated_at": now,
+                    }
+                )
+                if _agent_matches(item, agent_id=agent_id, name=name)
+                else item
+                for item in record.agents
+            ]
+            return _record_deletion(record.model_copy(update={"agents": agents}), state)
+
+        updated = await self._store.update(project.project_id, project.version, mutator)
+        return updated, state
+
+    async def _save_deletion_state(
+        self, project_id: str, progress: AgentDeletionState, *, error: str
+    ) -> ProjectRecord:
+        """保存当前阶段和最近一次失败，保留其余项目记录。"""
+        state = progress.model_copy(update={"error": error, "updated_at": datetime.now(UTC)})
+        return await self._update_project_current(
+            project_id, lambda record: _record_deletion(record, state)
+        )
+
+    async def _mark_template_decremented(
+        self, project: ProjectRecord, progress: AgentDeletionState
+    ) -> tuple[ProjectRecord, AgentDeletionState]:
+        """先落递减意图，再真正减计数。"""
+        state = progress.model_copy(
+            update={"template_decremented": True, "updated_at": datetime.now(UTC)}
+        )
+
+        def mutator(record: ProjectRecord) -> ProjectRecord:
+            return _record_deletion(record, state)
+
+        return await self._update_project_current(project.project_id, mutator), state
+
+    async def _decrement_template_reference(self, progress: AgentDeletionState) -> None:
+        """按进度里保存的来源递减模板引用计数；失败不阻塞删除。"""
+        if progress.origin_revision < 1 or not progress.origin_template_id:
+            return
+        templates = self._template_store() if self._template_store is not None else None
+        if templates is None:
+            return
+        try:
+            await templates.decrement_reference(
+                progress.origin_template_id, progress.origin_revision
+            )
+        except Exception as exc:  # noqa: BLE001 — 计数漂移不该阻塞删除
+            logger.warning("remove_agent: decrement template reference failed: %s", exc)
+
+    async def _complete_deletion(
+        self, project: ProjectRecord, progress: AgentDeletionState
+    ) -> tuple[ProjectRecord, AgentDeletionState]:
+        """把进度收束为 completed，保留作重复删除的墓碑。"""
+        state = progress.model_copy(
+            update={"stage": "completed", "error": "", "updated_at": datetime.now(UTC)}
+        )
+
+        def mutator(record: ProjectRecord) -> ProjectRecord:
+            agents = [
+                item
+                for item in record.agents
+                if not _agent_matches(item, agent_id=state.agent_id, name=state.name)
+            ]
+            return _record_deletion(record.model_copy(update={"agents": agents}), state)
+
+        return await self._update_project_current(project.project_id, mutator), state
+
+    async def _purge_room_members(
+        self, project: ProjectRecord, deletion: AgentDeletionState
+    ) -> None:
+        """清理目标身份的 Room 成员，存储故障交由删除流程重试。"""
         if self._room_store is None:
             return
-        keys = {value for value in (agent.agent_id, agent.name) if value}
-        try:
-            rooms = await self._room_store.list(project_id=project_id)
-        except Exception:
-            logger.warning("remove_agent: list rooms failed", exc_info=True)
-            return
+
+        # 旧 Room 成员可能用名称作为 subject。名称已有新主时，无法将旧式成员
+        # 可靠归给被删身份。显示字段 subject_name 始终不能用于匹配稳定 ID。
+        name_reused = any(
+            agent.name == deletion.name and agent.agent_id != deletion.agent_id
+            for agent in project.agents
+        )
+        subjects = {deletion.agent_id} if deletion.agent_id else set()
+        if deletion.name and not name_reused:
+            subjects.add(deletion.name)
+
+        def matches(member: RoomMember) -> bool:
+            return member.subject_type == RoomSubjectType.AGENT and member.subject in subjects
+
+        rooms = await self._room_store.list(project_id=project.project_id)
         for room in rooms:
-            removed = [
-                member
-                for member in room.members
-                if member.subject_type == RoomSubjectType.AGENT
-                and (member.subject in keys or member.subject_name in keys)
-            ]
+            removed = [member for member in room.members if matches(member)]
             if not removed:
                 continue
-            keep = [member for member in room.members if member not in removed]
-            try:
-                updated = await self._room_store.update(
-                    room.room_id,
-                    expected_version=None,
-                    mutator=lambda current: current.model_copy(
-                        update={"members": keep, "updated_at": now_iso()}
-                    ),
-                )
-            except Exception:
-                logger.warning(
-                    "remove_agent: room %s member purge failed", room.room_id, exc_info=True
-                )
-                continue
+            updated = await self._room_store.update(
+                room.room_id,
+                expected_version=room.version,
+                mutator=lambda current: current.model_copy(
+                    update={
+                        "members": [member for member in current.members if not matches(member)],
+                        "updated_at": now_iso(),
+                    }
+                ),
+            )
             if updated is None:
                 continue
             for member in removed:
@@ -1289,7 +1409,7 @@ class ProjectManager:
             return r.model_copy(update={"task_ids": task_ids})
 
         updated = await self._store.update(project_id, exp, mutator)
-        return _ok({"project": updated.to_wire(), "task_id": task_id})
+        return _ok({"project": self._project_wire(updated), "task_id": task_id})
 
     async def _handle_set_recovery(self, payload: dict[str, Any]) -> dict[str, Any]:
         p = ProjectSetRecoveryPayload.model_validate(payload)
@@ -1304,7 +1424,7 @@ class ProjectManager:
 
         updated = await self._store.update(p.project_id, expected, mutator)
         await self._emit("project_recovery_set", updated)
-        return _ok({"project": updated.to_wire()})
+        return _ok({"project": self._project_wire(updated)})
 
     async def _handle_pause(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._transition_status(
@@ -1365,7 +1485,7 @@ class ProjectManager:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("status: reinit cluster %s failed: %s", cluster_id, exc)
         await self._emit(event_type, updated)
-        return _ok({"project": updated.to_wire()})
+        return _ok({"project": self._project_wire(updated)})
 
     # ─── bootstrap 高层方法（供 reconcile 首启） ───
 
@@ -1374,69 +1494,24 @@ class ProjectManager:
             return await self._bootstrap_default_project_locked()
 
     async def _bootstrap_default_project_locked(self) -> ProjectRecord:
-        """建 default project（1 default cluster + 1 default workspace + init_cluster）。"""
-        locator = self._bootstrap_workspace_locator
-        if not locator:
-            raise ValueError("bootstrap_workspace_locator not configured")
-        locator = _normalize_locator(locator)
-        record = make_project_record(name="default")
-        root_locator = self._root_locator_for(record.project_id)
-        project_paths = ProjectPaths.from_locator(root_locator)
-        record = record.model_copy(update={"project_root_locator": root_locator})
-        cluster_id = record.project_id
-        await self._check_create_paths(root_locator, [locator])
-        receipt = None
-        registered_id: str | None = None
-        stored = False
-        cluster_attempted = False
-        try:
-            receipt = project_paths.initialize(record.project_id)
-            # bootstrap workspace 指向 ghrah 自有的 workspace_root/projects/default，
-            # 显式创建合法（register_workspace 挂载语义仅登记已有目录，不 mkdir）。
-            os.makedirs(_locator_dirname(locator), exist_ok=True)
-            known_ids = {r.workspace_id for r in self._workspace_mgr.list_records()}
-            ws = await self._workspace_mgr.register_workspace(locator, name="default")
-            if ws.record.workspace_id not in known_ids:
-                registered_id = ws.record.workspace_id
-            mount = WorkspaceMount(
-                workspace_id=ws.record.workspace_id,
-                role="default",
-                default_for_agents=True,
+        """首启时建立项目，并在装配 Workspace 时登记配置的默认挂载。"""
+        mounts = []
+        workspace_mgr = self._workspace_mgr
+        if workspace_mgr.bootstrap_locator:
+            mounts.append(
+                {
+                    "locator": workspace_mgr.bootstrap_locator,
+                    "name": "default",
+                    "role": "default",
+                    "default_for_agents": True,
+                }
             )
-            record = record.model_copy(update={"workspaces": [mount]})
-            await self._store.upsert(record)
-            stored = True
-            cluster_attempted = True
-            await self._cluster_transport.ensure_cluster(
-                cluster_id,
-                project_id=record.project_id,
-                project_root_locator=record.project_root_locator,
-            )
-        except Exception:
-            if cluster_attempted:
-                try:
-                    if self._cluster_transport.has_cluster(cluster_id):
-                        await self._cluster_transport.shutdown_cluster(cluster_id)
-                except Exception:  # noqa: BLE001
-                    logger.warning("bootstrap rollback: cluster shutdown failed", exc_info=True)
-            if stored:
-                try:
-                    await self._store.delete_uncommitted(record.project_id)
-                except Exception:  # noqa: BLE001
-                    logger.warning("bootstrap rollback: project delete failed", exc_info=True)
-            if registered_id is not None:
-                try:
-                    await self._workspace_mgr.unregister_workspace(registered_id)
-                except Exception:  # noqa: BLE001
-                    logger.warning("bootstrap rollback: workspace unregister failed", exc_info=True)
-            if receipt is not None:
-                project_paths.rollback_initialize(receipt)
-            raise
-        try:
-            await self._emit("project_created", record)
-        except Exception:  # noqa: BLE001
-            logger.exception("bootstrap project_created event delivery failed")
-        return record
+        result = await self._handle_create_locked(
+            {"name": "default", "writable_workspaces": mounts}, provision_workspace=True
+        )
+        if not result["success"]:
+            raise ValueError(result["error"])
+        return ProjectRecord.model_validate(result["data"]["project"])
 
     async def adopt_existing_agents(self, project_id: str) -> list[AgentRecord]:
         """经运行时句柄从 Core 取现有 agent，补登记为 ``AgentRecord``。

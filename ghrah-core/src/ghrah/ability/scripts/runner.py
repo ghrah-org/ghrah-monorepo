@@ -10,10 +10,12 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from ghrah.ability.access.errors import AccessError
 from ghrah.ability.access.store import AbilityAccessStore, AccessIdentity
+from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
 from ghrah.ability.scripts.process import (
     DEFAULT_DEADLINE_MS,
     POSIX_GRACE_SECONDS,
@@ -51,11 +53,14 @@ async def execute_run_script(
     spawner: Spawner | None = None,
     cancel: Any = None,
     grace_s: float = POSIX_GRACE_SECONDS,
+    directory: WorkingDirectory | None = None,
+    working_dir: str | None = None,
+    ceiling: tuple[str, ...] = (),
 ) -> ActionResult:
     """执行一个已登记的 Skill 脚本。
 
     地址越界、未授权、语言不对、参数不是对象，都在创建子进程之前返回。
-    工作目录取该次授予实例的根，不从 ``arguments`` 里解释路径。
+    宿主接线后使用 Agent 运行目录及调用级覆盖。独立装配沿用实例根。
 
     Args:
         store: 项目关系库。
@@ -69,6 +74,9 @@ async def execute_run_script(
         spawner: 测试用进程工厂。生产路径留空。
         cancel: ``asyncio.Event``。置位后终止进程树并返回 ``cancelled``。
         grace_s: POSIX 宽限秒数。生产默认 2 秒；测试可以缩短。
+        directory: 受信宿主为当前运行提供的目录。
+        working_dir: 本次调用的可选目录覆盖。
+        ceiling: 当前部署文件系统上限。
 
     Returns:
         ``data["action"]`` 恒为 ``script.call``。只有脚本成功信封才是
@@ -83,10 +91,15 @@ async def execute_run_script(
         return _result(script, _failure_run("invalid_input", "deadline_ms 必须是正整数"))
     if type(arguments) is not dict or any(type(key) is not str for key in arguments):
         return _result(script, _failure_run("invalid_input", "arguments 必须是 JSON 对象"))
+    if directory is None and working_dir is not None:
+        return _result(
+            script, _failure_run("invalid_input", "Working directory override unavailable")
+        )
     if actor.subject_id != agent or actor.run_id != _current_run(store, agent):
         return _result(script, _failure_run("permission_denied", "当前 run 与调用身份不一致"))
     try:
         skill, key = parse_model_address(script)
+        cwd = directory.resolve(working_dir) if directory is not None else None
         target = await prepare_script(
             store=store,
             actor=actor,
@@ -95,6 +108,7 @@ async def execute_run_script(
             model_address=script,
             skill=skill,
             key=key,
+            working_dir=cwd,
         )
         env = script_environment()
         envelope = build_envelope(
@@ -107,6 +121,18 @@ async def execute_run_script(
             script_path=target.script_path,
             env=env,
         )
+        if directory is not None:
+            assert cwd is not None
+            await directory.validate((cwd,), ceiling)
+            current = await store.resolve_script(actor, agent, target.grant.grant_address)
+            if current != target.grant:
+                raise WorkingDirectoryError("Script grant changed before execution")
+            if not cwd.is_dir() or not any(
+                cwd.is_relative_to(Path(root)) for root in current.roots
+            ):
+                raise WorkingDirectoryError("Script working directory is outside its granted roots")
+    except WorkingDirectoryError as exc:
+        return _result(script, _failure_run("permission_denied", str(exc)))
     except ScriptRejectionError as exc:
         return _result(script, _failure_run(exc.kind, exc.message))
     except AccessError as exc:
@@ -124,7 +150,10 @@ async def execute_run_script(
         spawner=spawner,
         cancel=cancel,
     )
-    return _result(script, outcome)
+    result = _result(script, outcome)
+    if directory is not None:
+        result.data["working_dir"] = str(target.workspace)
+    return result
 
 
 def _current_run(store: AbilityAccessStore, agent: str) -> str:

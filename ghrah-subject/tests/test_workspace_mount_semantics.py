@@ -291,7 +291,9 @@ class TestBootstrapDefaultProject:
         db = str(tmp_path / "subject.db")
 
         async with _Sandbox(root) as sandbox:
-            manager = WorkspaceManager(root_path=root, sandbox=sandbox, db_path=db)
+            manager = WorkspaceManager(
+                root_path=root, sandbox=sandbox, db_path=db, bootstrap_locator=bootstrap_dir
+            )
             await manager.start()
             project_store = ProjectStore(str(tmp_path / "projects.db"))
             await project_store.start()
@@ -312,7 +314,6 @@ class TestBootstrapDefaultProject:
                     workspace_mgr=manager,
                     task_mgr=object(),
                     cluster_registry=_NoopTransport(),
-                    bootstrap_workspace_locator=bootstrap_dir,
                     default_root_locator_template=str(tmp_path / "roots/{project_id}"),
                 )
                 project = await project_mgr.bootstrap_default_project()

@@ -26,7 +26,7 @@ function parseArgs(argv: string[]): CliOptions {
     port: 4113,
     httpPort: null,
     scenario: "demo",
-    hitlTimeoutMs: 30_000,
+    hitlTimeoutMs: -1,
     chains: true,
     deliveries: true,
     replayOnConnect: false,

@@ -243,6 +243,7 @@ class TestFromEnv:
             "GHRAH_SUBJECT_CORE_COMMAND_TIMEOUT",
             "GHRAH_SUBJECT_SANDBOX_DEFAULT_TIMEOUT",
             "GHRAH_SUBJECT_ABILITY_HITL_TIMEOUT",
+            "GHRAH_SUBJECT_HITL_WAIT_TIMEOUT",
             "GHRAH_SUBJECT_TRANSPORT_CORE_KIND",
             "GHRAH_SUBJECT_TRANSPORT_OBSERVER_KIND",
             "GHRAH_SUBJECT_ENABLED_UNITS",
@@ -256,6 +257,8 @@ class TestFromEnv:
         config = SubjectConfig.from_env()
         assert config.log_level == "INFO"
         assert config.core.url == "ws://localhost:4111/ws"
+        assert config.hitl.wait_timeout == -1.0
+        assert config.core.command_timeout == 300.0
         assert config.transport.core == "websocket"
         assert config.transport.observer == "websocket"
         assert config.enabled_third_party_units == []
@@ -334,6 +337,38 @@ class TestFromEnv:
 
         config = SubjectConfig.from_env()
         assert config.sandbox.default_timeout == 456.0
+
+    @pytest.mark.parametrize(
+        ("settings", "expected"),
+        [
+            ({"CORE_COMMAND_TIMEOUT": "123.0"}, 123.0),
+            ({"CORE_COMMAND_TIMEOUT": "123.0", "ABILITY_HITL_TIMEOUT": "42.5"}, 42.5),
+            ({"CORE_COMMAND_TIMEOUT": "123.0", "HITL_WAIT_TIMEOUT": "-1"}, -1.0),
+            ({"HITL_WAIT_TIMEOUT": "90"}, 90.0),
+        ],
+    )
+    def test_from_env_hitl_wait_timeout_migration(self, monkeypatch, settings, expected) -> None:
+        for name in ("HITL_WAIT_TIMEOUT", "ABILITY_HITL_TIMEOUT", "CORE_COMMAND_TIMEOUT"):
+            monkeypatch.delenv(f"GHRAH_SUBJECT_{name}", raising=False)
+        for name, value in settings.items():
+            monkeypatch.setenv(f"GHRAH_SUBJECT_{name}", value)
+
+        config = SubjectConfig.from_env()
+        assert config.hitl.wait_timeout == expected
+        assert config.core.command_timeout == float(settings.get("CORE_COMMAND_TIMEOUT", "300"))
+
+    def test_core_factory_uses_hitl_slice_wait_timeout(self, tmp_path: Path) -> None:
+        from ghrah.subject.core_cluster.registry import default_core_unit_factory
+
+        config = SubjectConfig(
+            hitl_slice=HITLPolicyConfig(wait_timeout=123),
+            core=CoreTransportConfig(command_timeout=45),
+        )
+        core_config = default_core_unit_factory(config).build_config("pid-1", tmp_path.as_uri())
+
+        assert core_config.hitl_timeout == 123
+        assert config.sandbox.default_timeout == 45
+        assert SubjectConfig(core=config.core).hitl.wait_timeout == -1
 
     def test_from_env_transport_kind(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("GHRAH_SUBJECT_TRANSPORT_CORE_KIND", "grpc")

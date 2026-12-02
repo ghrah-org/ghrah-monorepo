@@ -26,6 +26,7 @@ import aiosqlite
 from ghrah.protocol.types import ProjectStatus
 
 from ghrah.subject.project.models import ProjectRecord
+from ghrah.subject.workspace.project_config import ProjectWorkspaceStore
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,8 @@ CREATE TABLE IF NOT EXISTS subject_projects (
     version               INTEGER NOT NULL DEFAULT 1,
     archived_at           TEXT,
     deleted_at            TEXT,
-    config                TEXT
+    config                TEXT,
+    deletions             TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_subject_projects_status  ON subject_projects(status);
 CREATE INDEX IF NOT EXISTS idx_subject_projects_deleted ON subject_projects(deleted_at);
@@ -98,12 +100,21 @@ _COLUMNS = (
     "archived_at",
     "deleted_at",
     "config",
+    "deletions",
 )
 # JSON 列：复数资源与结构化字段经 json.dumps/json.loads 往返。
 # recovery 不在此列（单值字符串列）。
-_JSON_COLUMNS = ("workspaces", "agents", "task_ids", "isolation", "config", "shell_allow")
+_JSON_COLUMNS = (
+    "workspaces",
+    "agents",
+    "task_ids",
+    "isolation",
+    "config",
+    "shell_allow",
+    "deletions",
+)
 _SCHEMA_COMPONENT = "project_store"
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 _MIGRATION_COLUMNS: dict[int, tuple[str, str]] = {
     1: ("description", "TEXT NOT NULL DEFAULT ''"),
     2: ("project_root_locator", "TEXT NOT NULL DEFAULT ''"),
@@ -111,6 +122,7 @@ _MIGRATION_COLUMNS: dict[int, tuple[str, str]] = {
     4: ("config", "TEXT"),
     5: ("shell_cwd", "TEXT NOT NULL DEFAULT ''"),
     6: ("shell_allow", "TEXT NOT NULL DEFAULT '[]'"),
+    7: ("deletions", "TEXT NOT NULL DEFAULT '[]'"),
 }
 
 
@@ -440,20 +452,10 @@ class ProjectStore:
         return str(row["project_id"]) if row is not None else None
 
     async def exists_workspace_mounted(self, workspace_id: str) -> bool:
-        """workspace_id 是否被任一未软删 project 挂载。
-
-        扫所有未软删 record 的 workspaces JSON 列，判断 workspace_id 是否出现
-        在任一 project 的挂载列表中。供 manager 跨 project workspace 复用检测。
-        """
-        async with self._lock:
-            db = self._require_db()
-            cursor = await db.execute(
-                "SELECT workspaces FROM subject_projects WHERE deleted_at IS NULL"
-            )
-            rows = await cursor.fetchall()
-            for r in rows:
-                mounts = json.loads(r["workspaces"])
-                for m in mounts:
-                    if m.get("workspace_id") == workspace_id:
-                        return True
-            return False
+        """查询任一未软删 Project 的挂载事实，兼容尚未导入的旧记录。"""
+        for record in await self.list(archived=None):
+            config = ProjectWorkspaceStore.read_project(record)
+            mounts = record.workspaces if config is None else config.mounts
+            if any(mount.workspace_id == workspace_id for mount in mounts):
+                return True
+        return False

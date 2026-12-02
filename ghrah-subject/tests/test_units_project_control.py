@@ -28,7 +28,7 @@ from fastapi import FastAPI
 from ouroboros import Context  # type: ignore[import-untyped]
 from ouroboros_testutil import wait_active
 
-from ghrah.subject.config import RecoveryConfig, SubjectConfig
+from ghrah.subject.config import RecoveryConfig, SubjectConfig, TaskStoreConfig
 from ghrah.subject.core_cluster.registry import CoreClusterRegistry
 from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.room.models import make_room_record
@@ -83,6 +83,7 @@ def _config(tmp_path: Path, *, enabled: bool = True) -> SubjectConfig:
         workspace_root=str(tmp_path / "ws"),
         db_path=str(tmp_path / "subject.db"),
         manifest_root=str(tmp_path / "manifests"),
+        taskstore_slice=TaskStoreConfig(db_path=str(tmp_path / "taskstore.sqlite3")),
         observer_http_api_enabled=enabled,
         recovery_slice=RecoveryConfig(enabled=False, reconcile_on_start=False),
     )

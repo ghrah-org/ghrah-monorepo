@@ -27,6 +27,7 @@ import AbilityChangesView from "./ability-changes-view.vue";
 import AbilityTreeView from "./ability-tree-view.vue";
 import { availabilityKey, desiredStateKey, isAgentOnline, runtimeStatusKey } from "./agent-status";
 import GrantEditor from "./grant-editor.vue";
+import PermissionPolicyPanel from "./permission-policy-panel.vue";
 import RespawnBanner from "./respawn-banner.vue";
 import { type SurfaceStatus, surfaceStatus } from "./surface-status";
 import ToolSelector from "./tool-selector.vue";
@@ -42,7 +43,7 @@ const projects = useProjectsStore();
 const connection = useConnectionStore();
 const { turnAbort, error: observerError } = useObserver();
 const { t } = useI18n();
-const tabs = ["overview", "grants", "tools", "versions", "changes"] as const;
+const tabs = ["overview", "grants", "tools", "permissions", "versions", "changes"] as const;
 const tab = ref<(typeof tabs)[number]>("overview");
 const agentGroups = ref<AbilityPackageGroupsView | null>(null);
 const groupsLoading = ref(false);
@@ -656,6 +657,14 @@ onUnmounted(hide);
         </template>
         <SchemeAbilitiesPanel readonly :project-id="projectId" :agent-id="agentId" />
       </div>
+      <PermissionPolicyPanel
+        v-else-if="tab === 'permissions'"
+        :key="JSON.stringify([projectId, agentId])"
+        class="assembly-detail-body"
+        :project-id="projectId"
+        :agent-id="agentId"
+        :writable="canWrite"
+      />
       <div v-else-if="tab === 'versions'" class="assembly-detail-body">
         <p v-if="groupsLoading || (packages.loading && !packages.status)" class="assembly-state">
           {{ t("assembly.loading") }}

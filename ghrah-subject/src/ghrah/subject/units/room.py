@@ -279,6 +279,7 @@ class RoomUnit(SubjectUnit):
             self._store,
             on_event=self._emit_event,
             project_get=project_get,
+            guard_agent_join=getattr(project_manager, "guard_room_agent", None),
             read_facts=read_facts,
             deliver=deliver,
             publish=publish

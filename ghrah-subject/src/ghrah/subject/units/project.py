@@ -137,9 +137,7 @@ def build_project_shell_allow_router(
 class ProjectUnit(SubjectUnit):
     """Owns ProjectStore + ProjectManager and project command/event routes.
 
-    requires 中的 ``WORKSPACE_MANAGER``（具体 WorkspaceManager，非 WorkspaceService
-    Protocol）经 WorkspaceUnit 提供，供 ProjectManager 的 register_workspace /
-    list_records / get_record 使用。
+    项目创建的兼容入口将挂载请求交给 WorkspaceManager。
     """
 
     def __init__(self, config: SubjectConfig) -> None:
@@ -191,12 +189,7 @@ class ProjectUnit(SubjectUnit):
             cluster_transport,
             template_store=lambda: ctx.get(TEMPLATE_STORE.name),
             on_event=self._emit_event,
-            bootstrap_workspace_locator=self._config.project.bootstrap_workspace_locator,
             default_root_locator_template=self._config.project.default_root_locator_template,
-            shell_allowed_roots=(
-                *self._config.ability.filesystem_roots,
-                self._config.sandbox.workspace_root,
-            ),
             agentconf_db_path=self._config.agentconf_db_path,
         )
         self._manager.register_scoped_resource(self._task_store)
@@ -208,6 +201,7 @@ class ProjectUnit(SubjectUnit):
             await self._store.start()
         if self._manager is not None:
             await self._manager.migrate_legacy_project_roots()
+            await self._manager.migrate_legacy_project_workspaces()
         if self._task_store is not None and self._store is not None:
             archived_projects = await self._store.list(archived=True)
             for project in archived_projects:
@@ -256,10 +250,13 @@ class ProjectUnit(SubjectUnit):
 
     async def _save_desired(self) -> None:
         """命令成功后用 ProjectStore 权威状态刷新 DesiredStateStore 派生缓存。"""
-        if self._store is None or self._desired_store is None or self._ctx is None:
+        if self._manager is None or self._desired_store is None:
             return
         try:
-            projects = await self._store.list()
+            result = await self._manager.handle_command("project_list", {})
+            projects = [
+                ProjectRecord.model_validate(record) for record in result["data"]["projects"]
+            ]
             await self._desired_store.save(
                 DesiredStateRecord(
                     subject_id=self._config.recovery.subject_id,

@@ -93,6 +93,7 @@ async def prepare_script(
     model_address: str,
     skill: str,
     key: str,
+    working_dir: Path | None = None,
 ) -> ScriptTarget:
     """核对授予、版本目录和脚本文件。任何失败都不启动解释器。
 
@@ -120,7 +121,7 @@ async def prepare_script(
         grant=grant,
         package_root=package_root,
         script_path=script_path,
-        workspace=_workspace(grant),
+        workspace=working_dir if working_dir is not None else _workspace(grant),
     )
 
 

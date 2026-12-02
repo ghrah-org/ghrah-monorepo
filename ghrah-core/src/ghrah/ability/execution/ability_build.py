@@ -29,10 +29,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
+from ghrah.ability.execution.shell import ConfinedShellRunner
 from ghrah.ability.kinds import FS_ABILITY_TYPES
 from ghrah.ability.loading.ability_catalog import create_ability
+from ghrah.ability.permissions.authority.model import intersect_roots
 from ghrah.ability.permissions.command_safety import (
     CommandApprovalHook,
     CommandSafetyChecker,
@@ -82,6 +85,8 @@ def instantiate_resolved_abilities(
     permission_scopes: Mapping[str, EffectivePermission] | None = None,
     shell_cwd_provider: Any = None,
     shell_allow_lookup: ShellAllowLookup | None = None,
+    permission_hooks: bool = True,
+    shell_write_roots: tuple[str, ...] = (),
 ) -> list[AbilityProtocol]:
     """ResolvedAbility → Ability 实例列表（对齐独立库 runner 范式）。
 
@@ -105,6 +110,8 @@ def instantiate_resolved_abilities(
         permission_scopes: 按成员全名给出的有效权限范围；提供时不再从
             ``ResolvedAbility.permissions`` 推导（启动核定把包声明与模板
             声明合并后传给物化层）
+        shell_allow_lookup: 每次命令检查前读取当前项目 Shell 记忆的函数
+        permission_hooks: 是否挂载旧权限 Hook；``permission_authority=v2`` 时不挂
 
     Returns:
         已实例化的 Ability 列表（非 builtin 已跳过 + warning）
@@ -137,9 +144,11 @@ def instantiate_resolved_abilities(
             safe_extra_sub_commands=safe_extra_sub_commands,
             shell_cwd_provider=shell_cwd_provider,
             shell_allow_lookup=shell_allow_lookup,
+            permission_hooks=permission_hooks,
+            shell_write_roots=shell_write_roots,
         )
         required = _REQUIRED_PERMISSION.get(handler)
-        if required is not None and not getattr(effective, required):
+        if permission_hooks and required is not None and not getattr(effective, required):
             reason = (
                 "Permission denied: read-only filesystem"
                 if effective.fs_read_only and required == "fs_write"
@@ -163,6 +172,8 @@ def _instantiate_ability(
     safe_extra_sub_commands: tuple[tuple[str, tuple[str, ...]], ...] = (),
     shell_cwd_provider: Any = None,
     shell_allow_lookup: ShellAllowLookup | None = None,
+    permission_hooks: bool = True,
+    shell_write_roots: tuple[str, ...] = (),
 ) -> AbilityProtocol:
     """单个 ResolvedAbility → Ability（对齐 runner._instantiate_ability）。"""
     permissions = ra.permissions
@@ -178,11 +189,13 @@ def _instantiate_ability(
             permissions,
             workspace_root=workspace_root,
             scope=scope,
-            auto_approved=auto_approved,
+            auto_approved=auto_approved and permission_hooks,
         )
         params: dict[str, Any] = {"permission_checker": checker}
         # Hook 同时负责在审批之前执行硬拒绝；效果处继续复核同一检查器。
-        params["hooks"] = [AccessApprovalHook(checker)]
+        # v2 由内核审查阶段负责判定，效果侧检查器保留。
+        if permission_hooks:
+            params["hooks"] = [AccessApprovalHook(checker)]
         return create_ability(handler, **params)
 
     if handler == "execute_command":
@@ -190,8 +203,8 @@ def _instantiate_ability(
             permissions,
             workspace_root=workspace_root,
             scope=scope,
-            auto_approved=auto_approved,
-            require_approval_by_default=require_approval_by_default,
+            auto_approved=auto_approved and permission_hooks,
+            require_approval_by_default=require_approval_by_default or not permission_hooks,
             command_runner=command_runner,
             safe_extra_commands=safe_extra_commands,
             safe_extra_sub_commands=safe_extra_sub_commands,
@@ -199,11 +212,26 @@ def _instantiate_ability(
         )
         params: dict[str, Any] = {
             "command_checker": command_checker,
-            "hooks": hooks,
             "shell_allow_lookup": shell_allow_lookup,
         }
+        if permission_hooks:
+            params["hooks"] = hooks
         if command_runner is not None:
             params["command_runner"] = command_runner
+        if isinstance(command_runner, ConfinedShellRunner) and scope is not None:
+            read_roots = scope.sandbox_roots or ()
+            if scope.allowed_paths is not None:
+                read_roots = (
+                    intersect_roots(read_roots, scope.allowed_paths) if scope.allowed_paths else ()
+                )
+            params["shell_read_roots"] = read_roots
+            params["shell_denied_paths"] = scope.denied_paths
+            if not scope.fs_read_only:
+                params["shell_write_roots"] = tuple(
+                    root
+                    for root in shell_write_roots
+                    if any(Path(root).is_relative_to(read_root) for read_root in read_roots)
+                )
         if shell_cwd_provider is not None:
             params["shell_cwd_provider"] = shell_cwd_provider
         return create_ability("execute_command", **params)
@@ -211,7 +239,11 @@ def _instantiate_ability(
     ability = create_ability(handler)
     # 通用 HITL 接线：非 FS/非 command ability 的 require_hitl 声明必须
     # 实际生效——裸实例化会静默忽略该声明（纸面门禁）。
-    if not auto_approved and bool(scope.require_hitl if scope else permissions.require_hitl):
+    if (
+        permission_hooks
+        and not auto_approved
+        and bool(scope.require_hitl if scope else permissions.require_hitl)
+    ):
         return _HITLRequiredAbility(
             ability,
             ability_name=handler,

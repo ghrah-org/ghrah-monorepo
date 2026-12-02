@@ -18,6 +18,7 @@ from ghrah.subject.project import manager as project_manager
 from ghrah.subject.project.manager import ProjectManager
 from ghrah.subject.project.models import make_project_record
 from ghrah.subject.project.store import ConcurrentModificationError
+from ghrah.subject.sandbox.workspace import WorkspaceManager
 from ghrah.subject.template_store import AgentTemplateConfig, TemplateStore
 
 AGENT_ID = "a" * 32
@@ -97,15 +98,15 @@ def _config(prompt: str, *, name: str = "weekly") -> AgentTemplateConfig:
 
 @pytest.fixture
 async def wired(tmp_path: Path) -> tuple[ProjectManager, TemplateStore, _ProjectStore, _Handle]:
-    """装配一个内存项目 + 真模板库的 ProjectManager。"""
+    """为 ProjectManager 装配内存项目、真实工作区管理器和模板库。"""
     templates = TemplateStore(tmp_path / "subject.db")
     await templates.start()
-    project = make_project_record(name="demo", project_root_locator="file:///tmp/demo")
+    project = make_project_record(name="demo", project_root_locator=(tmp_path / "project").as_uri())
     store = _ProjectStore(project)
     handle = _Handle()
     manager = ProjectManager(
         store=store,  # type: ignore[arg-type]
-        workspace_mgr=None,  # type: ignore[arg-type]
+        workspace_mgr=WorkspaceManager(root_path=str(tmp_path / "workspace")),
         task_mgr=None,  # type: ignore[arg-type]
         cluster_registry=_Transport(handle),  # type: ignore[arg-type]
         template_store=lambda: templates,

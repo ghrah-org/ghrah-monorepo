@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """从 Python 作者模型单向生成 Ability 消费者的 Zod 校验器。
 
-五组生成物共享同一个受限 schema 子集：
+生成物共享同一个受限 schema 子集：
 - ``ability-tree.generated.ts``：既有 Scheme 能力树契约；
 - ``ability-control.generated.ts``：观察端能力管理面契约；
 - ``agent-control.generated.ts``：观察端 Agent 资源契约；
 - ``agentconf-control.generated.ts``：观察端 Agentconf 连接配置契约；
 - ``hitl.generated.ts``：命令审批记忆候选契约。
+- ``permission-control.generated.ts``：Agent 配置资源与权限审查契约。
 """
 
 from __future__ import annotations
@@ -88,6 +89,9 @@ from ghrah.protocol.ability_tree import (
 from ghrah.protocol.agent_control import (
     AgentAbilitySummary,
     AgentAdminView,
+    AgentConfigResourcePatch,
+    AgentConfigResourceUpdateView,
+    AgentConfigResourceView,
     AgentCreateRequest,
     AgentDeletedView,
     AgentDesiredStateRequest,
@@ -156,6 +160,15 @@ from ghrah.protocol.agentconf_control import (
     McpProviderReferenceView,
 )
 from ghrah.protocol.payloads.agent import ShellRememberOptions
+from ghrah.protocol.permission_control import (
+    PermissionEffectiveView,
+    PermissionExplainRequest,
+    PermissionExplainView,
+    PermissionPolicy,
+    PermissionPolicyView,
+    PermissionPresetsView,
+)
+from ghrah.protocol.views.core import AgentConfigPatch, AgentConfigUpdateView, AgentConfigView
 from pydantic import BaseModel
 
 TREE_MODELS = (
@@ -337,7 +350,9 @@ def _schema_expression(
         for key, item in schema["properties"].items():
             value = _schema_expression(item, emit, external, imported)
             if key not in schema.get("required", []):
-                if "default" in item:
+                if item.get("x-omit-default"):
+                    value += ".optional()"
+                elif "default" in item:
                     value += f".default({json.dumps(item['default'], ensure_ascii=False)})"
                 elif item.get("type") == "array":
                     value += ".default([])"
@@ -379,6 +394,7 @@ def _generate(
     models: tuple[type[BaseModel], ...],
     *,
     external: frozenset[str] = frozenset(),
+    external_source: str = "./ability-tree.generated.js",
     preamble: tuple[str, ...] = (),
 ) -> str:
     """生成一组模型对应的 zod 校验器；同一 schema 子集，未知规则拒绝生成。"""
@@ -431,6 +447,22 @@ def _generate(
             value += ".refine(v=>v.visible||!v.available)"
         if name == "AgentTemplatePathRequestView":
             value += '.refine(v=>(v.scope==="package")===(v.package!==null))'
+        if name == "PermissionMatch":
+            value += (
+                ".refine(v=>v.member!==null||v.path_prefix!==null||v.command_prefix!==null)"
+                ".refine(v=>v.path_prefix===null||"
+                "(v.path_prefix.trim()!==''&&!v.path_prefix.startsWith('/')"
+                "&&!/^[A-Za-z]:/.test(v.path_prefix)"
+                "&&!v.path_prefix.includes('\\\\')&&!v.path_prefix.includes('\\0')"
+                "&&!v.path_prefix.split('/').includes('..')))"
+            )
+        if name == "PermissionPolicy":
+            value += ".refine(v=>new Set(v.rules.map(x=>x.id)).size===v.rules.length)"
+        if name == "AgentModelPatchFields":
+            value += (
+                ".refine(v=>v.endpoint_name!==null&&"
+                "(v.endpoint_name!==undefined||v.model_overrides!==undefined))"
+            )
         lines.append(f"export const {name}Schema = {value};")
         lines.append(f"export type {name} = z.infer<typeof {name}Schema>;")
         emitted.add(name)
@@ -439,12 +471,28 @@ def _generate(
         emit(model.__name__)
     if imported:
         names = ", ".join(f"{name}Schema" for name in sorted(imported))
-        lines.insert(preamble_end, f'import {{ {names} }} from "./ability-tree.generated.js";')
+        lines.insert(preamble_end, f'import {{ {names} }} from "{external_source}";')
     return "\n".join(lines) + "\n"
 
 
+PERMISSION_MODELS = (
+    PermissionPolicy,
+    PermissionPolicyView,
+    PermissionEffectiveView,
+    PermissionExplainRequest,
+    PermissionExplainView,
+    PermissionPresetsView,
+    AgentConfigView,
+    AgentConfigResourceView,
+    AgentConfigResourcePatch,
+    AgentConfigResourceUpdateView,
+    AgentConfigPatch,
+    AgentConfigUpdateView,
+)
+
+
 def _targets() -> list[tuple[Path, str]]:
-    """返回五组生成物的目标路径与预期内容。"""
+    """返回生成物的目标路径与预期内容。"""
     root = Path(__file__).resolve().parents[1]
     tree_text = _generate(
         TREE_MODELS,
@@ -462,6 +510,14 @@ def _targets() -> list[tuple[Path, str]]:
         (root / CONTROL_TARGET, control_text),
         (root / AGENT_TARGET, agent_text),
         (root / AGENTCONF_TARGET, agentconf_text),
+        (
+            root / "ghrah-observer-webui/packages/protocol/src/permission-control.generated.ts",
+            _generate(
+                PERMISSION_MODELS,
+                external=frozenset({"AgentSpecificationSummary"}),
+                external_source="./agent-control.generated.js",
+            ),
+        ),
         (
             root / "ghrah-observer-webui/packages/protocol/src/hitl.generated.ts",
             _generate((ShellRememberOptions,)),

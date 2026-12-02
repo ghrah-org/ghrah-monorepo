@@ -13,7 +13,14 @@ import UiButton from "@/components/ui/button.vue";
 
 const { t } = useI18n();
 
-const props = defineProps<{ request: HitlRequest; selectable?: boolean; selected?: boolean }>();
+const props = defineProps<{
+  request: HitlRequest;
+  selectable?: boolean;
+  selected?: boolean;
+  highlighted?: boolean;
+  arrival?: string | undefined;
+  countdown?: string | undefined;
+}>();
 
 const emit = defineEmits<{ toggleSelect: [promiseId: string] }>();
 
@@ -49,8 +56,11 @@ const approvalReason = computed(() => props.request.reason || "");
 
 async function handleApprove() {
   loading.value = true;
+  saveError.value = "";
   try {
-    await sendHitlResponse(props.request.promiseId, true);
+    if ((await sendHitlResponse(props.request.promiseId, true)) === false) {
+      saveError.value = t("hitl.responseFailed");
+    }
   } finally {
     loading.value = false;
   }
@@ -73,8 +83,15 @@ async function handleRemember(kind: "exact" | "class", key: string, label: strin
 
 async function handleRejectSubmit() {
   loading.value = true;
+  saveError.value = "";
   try {
-    await sendHitlResponse(props.request.promiseId, false, rejectReason.value || undefined);
+    if (
+      (await sendHitlResponse(props.request.promiseId, false, rejectReason.value || undefined)) ===
+      false
+    ) {
+      saveError.value = t("hitl.responseFailed");
+      return;
+    }
     showRejectForm.value = false;
     rejectReason.value = "";
   } finally {
@@ -85,7 +102,8 @@ async function handleRejectSubmit() {
 
 <template>
   <li
-    class="flex flex-col gap-1 p-2 rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900"
+    class="hitl-request flex flex-col gap-1 p-2 rounded border"
+    :class="{ 'hitl-request-highlight': highlighted || selected }"
   >
     <div class="flex items-center gap-2">
       <input
@@ -103,6 +121,11 @@ async function handleRejectSubmit() {
       }}</span>
       <span class="ml-auto text-xs text-gray-500 dark:text-gray-400">{{ request.agentName }}</span>
     </div>
+
+    <p v-if="arrival || countdown" class="hitl-request-time">
+      <span v-if="arrival">{{ arrival }}</span>
+      <span v-if="countdown">{{ countdown }}</span>
+    </p>
 
     <div v-if="approvalReason" class="text-xs text-amber-600 dark:text-amber-400 pl-5">
       {{ t("hitl.approvalReason") }}: {{ approvalReason }}
@@ -171,3 +194,21 @@ async function handleRejectSubmit() {
     <p v-if="saveError" role="alert" class="text-sm pl-5">{{ saveError }}</p>
   </li>
 </template>
+
+<style scoped>
+.hitl-request {
+  border-color: var(--ui-panel-border);
+  background: var(--ui-panel);
+}
+
+.hitl-request-highlight {
+  border-color: var(--ac-write);
+}
+
+.hitl-request-time {
+  display: flex;
+  gap: 0.5rem;
+  color: var(--ui-panel-muted);
+  font-size: var(--font-ui-note);
+}
+</style>

@@ -240,10 +240,13 @@ export function useObserver() {
 
   async function sendHitlResponse(promiseId: string, approved: boolean, reason?: string) {
     const result = await withClient((c) => c.sendHitlResponse(promiseId, approved, reason));
+    const data = result?.data as Record<string, unknown> | undefined;
     // 仅在回执成功时移除卡片；失败（promise 过期/送达失败）保留待重试
-    if (result !== null && result.success) {
+    if (result?.success && (data?.resolved === true || data?.status === "already_resolved")) {
       hitl.removeRequest(promiseId);
+      return true;
     }
+    return false;
   }
 
   async function spawnAgent(config: AgentConfigPayload, manifestRef?: string | null) {

@@ -45,8 +45,10 @@ from ghrah.protocol.ability_tree import (
     RevokeAbilityRequest,
     UnbindToolRequest,
 )
+from ghrah.protocol.permission_control import PermissionPolicy, PermissionPolicyView
 
 from ghrah.ability.access import AbilityAccessStore, AccessError, AccessIdentity
+from ghrah.ability.access.store import PermissionTarget
 from ghrah.ability.package.archive import ArchiveError, detect_format, extract_package
 from ghrah.ability.package.installed_store import parse_full_name
 from ghrah.ability.package.installer import (
@@ -132,6 +134,7 @@ class AbilityReadStore:
         agentconf_db_path: str | None = None,
         reclaim_stale: bool = False,
         immutable: bool = False,
+        default_grant_roots: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self._db_path = Path(db_path)
         self._scope_id = scope_id
@@ -142,6 +145,7 @@ class AbilityReadStore:
         self._agentconf_db_path = agentconf_db_path
         self._reclaim_stale = reclaim_stale
         self._immutable = immutable
+        self._default_grant_roots = default_grant_roots
         self._store: AbilityAccessStore | None = None
         self._lock = asyncio.Lock()
 
@@ -251,6 +255,45 @@ class AbilityReadStore:
                 runtime_tools=runtime_tools,
                 grant_policy=grant_policy if grant_policy is not None else self._grant_policy,
             )
+
+    async def permission_policy(self, *, agent_id: str) -> PermissionPolicyView:
+        """读取本作用域内该 Agent 的策略与修订。"""
+        async with self._reader() as store:
+            return await store.permission_policy(self._operator(), agent_id)
+
+    async def permission_target(
+        self, *, agent_id: str, tool_name: str
+    ) -> tuple[PermissionPolicyView, PermissionTarget | None]:
+        """按稳定 Agent ID 和工具名读取同一关系快照用于试算。"""
+        async with self._reader() as store:
+            return await store.permission_target(self._operator(), agent_id, tool_name)
+
+    async def agent_retired(self, agent_id: str) -> bool:
+        """检查关系库中的持久删除标记；缺失文件时直接返回。"""
+        if self._store is None:
+            try:
+                self._db_path.stat()
+            except FileNotFoundError:
+                return False
+        try:
+            async with self._reader() as store:
+                return await store.agent_retired(agent_id)
+        except AccessError as error:
+            if error.code in {"unavailable", "ability_schema_not_current"}:
+                # 配置写入前检查关系库；旧库沿用唯一的迁移入口。
+                store = await self.store()
+                return await store.agent_retired(agent_id)
+            raise
+
+    async def update_permission_policy(
+        self, *, agent_id: str, policy: PermissionPolicy | None, expected_revision: int
+    ) -> PermissionPolicyView:
+        """在可信管理身份下提交一次策略保存或重置。"""
+        store = await self.store()
+        actor = self._operator()
+        if policy is None:
+            return await store.reset_permission_policy(actor, agent_id, expected_revision)
+        return await store.write_permission_policy(actor, agent_id, policy, expected_revision)
 
     async def content(
         self,
@@ -487,8 +530,12 @@ class AbilityReadStore:
         """授予能力；返回写后的视图与修订号。"""
         store = await self.store()
         operator = self._operator()
+        roots = self._default_grant_roots() if self._default_grant_roots else ()
         return await self._write(
-            store, operator, agent_id, lambda: store.write_grant(operator, agent_id, change)
+            store,
+            operator,
+            agent_id,
+            lambda: store.write_grant(operator, agent_id, change, default_roots=roots),
         )
 
     async def revoke(

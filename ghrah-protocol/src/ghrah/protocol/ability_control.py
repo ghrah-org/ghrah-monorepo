@@ -130,6 +130,7 @@ class AbilityGrantView(TreeModel):
     members: list[str] = Field(default_factory=list)
     content: list[str] = Field(default_factory=list)
     roots: list[str] = Field(default_factory=list)
+    shell_write_roots: list[str] = Field(default_factory=list)
     axes: list[MemberAxes] = Field(default_factory=list)
     revision: int = Field(ge=0)
     source: Literal["admin", "deployment", "agent-default", "migration"]

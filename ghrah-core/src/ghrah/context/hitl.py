@@ -125,3 +125,40 @@ async def orphan_all(
         "AND (? IS NULL OR agent_name=?) AND (? IS NULL OR session_id=?)",
         (now, now, agent_name, agent_name, session_id, session_id),
     )
+
+
+async def client_deadline(
+    db: aiosqlite.Connection, agent_name: str, promise_id: str, proposed: int | None
+) -> int | None:
+    """读取已登记的批次截止值，或在持有写事务时登记第一个客户端的值。"""
+    request = await (
+        await db.execute(
+            "SELECT turn_id, options FROM hitl_requests "
+            "WHERE agent_name=? AND promise_id=? AND status='pending'",
+            (agent_name, promise_id),
+        )
+    ).fetchone()
+    if request is None:
+        return None
+    options = json.loads(request["options"])
+    batch_id = options.get("_hitl_batch_id")
+    if not batch_id or options.get("_hitl_wait_timeout") is None:
+        return None
+    existing = await (
+        await db.execute(
+            "SELECT json_extract(options, '$._hitl_deadline_ms') FROM hitl_requests "
+            "WHERE turn_id=? AND json_valid(options) "
+            "AND json_extract(options, '$._hitl_batch_id')=? "
+            "AND json_type(options, '$._hitl_deadline_ms')='integer' LIMIT 1",
+            (request["turn_id"], batch_id),
+        )
+    ).fetchone()
+    if existing is not None:
+        return existing[0]
+    if proposed is not None:
+        await db.execute(
+            "UPDATE hitl_requests SET options=json_set(options, '$._hitl_deadline_ms', ?) "
+            "WHERE promise_id=?",
+            (proposed, promise_id),
+        )
+    return proposed

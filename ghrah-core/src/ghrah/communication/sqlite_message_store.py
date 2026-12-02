@@ -354,11 +354,7 @@ class SqliteMessageStore(SqliteTurnStore):
         async with self._lifecycle_lock:
             await self._open(prepare_context=prepare_context)
 
-    async def _open(self, *, prepare_context: bool) -> None:
-        if self._immutable_reads:
-            raise RuntimeError("An immutable runtime database cannot start a writer")
-        if self.connection is not None or self._owner is not None:
-            raise RuntimeError("MessageManager is already open")
+    def _acquire_owner(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             links = self.db_path.stat().st_nlink
@@ -372,7 +368,34 @@ class SqliteMessageStore(SqliteTurnStore):
         except sqlite3.OperationalError as exc:
             owner.close()
             raise RuntimeError("Message database already has an active manager") from exc
-        self._owner = owner
+        return owner
+
+    @asynccontextmanager
+    async def reserve_offline(self) -> AsyncIterator[None]:
+        """持有与运行时同一把独占锁，核对已有库归属，不打开消息写侧。"""
+        async with self._lifecycle_lock:
+            if self._immutable_reads or self._owner is not None:
+                raise RuntimeError("Message database is not available for offline writes")
+            owner = self._acquire_owner()
+            try:
+                try:
+                    self.db_path.stat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    uri = self.db_path.as_uri() + "?mode=ro"
+                    async with aiosqlite.connect(uri, uri=True) as db:
+                        await self._check_startup_metadata(db)
+                yield
+            finally:
+                owner.close()
+
+    async def _open(self, *, prepare_context: bool) -> None:
+        if self._immutable_reads:
+            raise RuntimeError("An immutable runtime database cannot start a writer")
+        if self.connection is not None or self._owner is not None:
+            raise RuntimeError("MessageManager is already open")
+        self._owner = self._acquire_owner()
         self._closing = False
         try:
             self._execution_token = object()

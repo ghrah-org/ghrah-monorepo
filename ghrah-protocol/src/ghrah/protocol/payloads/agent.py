@@ -285,6 +285,9 @@ class HITLRequestPayload(BaseModel):
     turn_id: str | None = None
     delivery_id: str | None = None
     deadline_at: str | None = None
+    session_id: str | None = None
+    batch_id: str | None = None
+    wait_timeout: float | None = None
     tool_args: dict[str, Any] = Field(default_factory=dict)
     context: dict[str, Any] = Field(default_factory=dict)
     reason: str = ""
@@ -354,6 +357,8 @@ class HITLResponsePayload(BaseModel):
     reason: str | None = None
     # 审批附加结果
     result: Any = None
+    decision_kind: Literal["timeout", "start_clock"] | None = None
+    client_deadline_ms: int | None = Field(default=None, ge=0, le=253402300799999)
 
     @model_validator(mode="after")
     def _require_locator(self) -> HITLResponsePayload:
@@ -365,6 +370,10 @@ class HITLResponsePayload(BaseModel):
                 "hitl_response requires either promise_id or the complete triplet "
                 "(agent_name + ability_name + tool_call_id); got neither"
             )
+        if self.decision_kind and (self.approved or not has_promise):
+            raise ValueError("Client clock feedback requires a promise and approved=false")
+        if (self.decision_kind == "start_clock") != (self.client_deadline_ms is not None):
+            raise ValueError("Only start_clock requires a client deadline")
         return self
 
 

@@ -134,6 +134,7 @@ export function replacementGrant(
     instance_id: grant.instance_id,
     members,
     allowed_roots: [...grant.roots],
+    shell_write_roots: null,
     skill: null,
     skills: skillsFromContent(grant.content),
     whole_container: false,

@@ -28,11 +28,12 @@ provide**——Ouroboros 同名服务全局唯一（无 isolate 时），每实�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 from ghrah.protocol.types import (
     AbilityResultPayload,
@@ -69,6 +70,7 @@ from ghrah.ability.assembly import (
     AbilityAssembly,
     AbilitySourceMode,
 )
+from ghrah.ability.builtin.shell.operations.execute_command import resolve_shell_cwd
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
 from ghrah.ability.surface.assembly import SurfaceThresholds
 from ghrah.ability.surface.config import (
@@ -105,7 +107,7 @@ from ghrah.core.events import (
     TurnOpenedEvent,
     TurnWaitingHitlEvent,
 )
-from ghrah.core.hitl import HITLPromiseRegistry
+from ghrah.core.hitl import DEFAULT_HITL_TIMEOUT, HITLPromiseRegistry
 from ghrah.core.host_command_bridge import HostCommandBridge
 from ghrah.core.host_command_port import HostCommandPort
 from ghrah.core.room_protocol import SerialRoomBridge
@@ -133,7 +135,7 @@ class CoreUnitConfig:
 
     Attributes:
         default_timeout: Agent 间通信默认超时（秒）
-        hitl_timeout: HITL 审批等待超时（秒）。
+        hitl_timeout: HITL 审批等待超时（秒），负值表示无限等待。
             AgentBuilder 不透传 hitl_timeout 到 LocalAbilityExecutor，
             CoreUnit 在 spawn 后对 executor 做 best-effort 调整。
         workspace_root: 工作区根目录默认值；AgentConfig 未显式指定时应用
@@ -147,11 +149,8 @@ class CoreUnitConfig:
             make）。与内置 DEFAULT_SAFE_COMMANDS 并集合并，只增不减。
         safe_extra_sub_commands: 部署方追加的子命令 safe 白名单
             （{"pnpm": ("test", "lint")} 形状），与内置表并集合并。
-        hitl_consecutive_timeout_limit: HITL 连续超时熔断阈值——连续 N 次
-            审批超时后，后续 HITL 等待降级为 hitl_degraded_timeout 并在
-            错误中声明审批通道疑似离线（引导 agent 收敛/end_task）；任何
-            approve/reject 即复位。0 = 禁用（默认，零隐式）。
-        hitl_degraded_timeout: 熔断降级后的 HITL 等待秒数。
+        hitl_consecutive_timeout_limit: 保留给旧部署的配置字段，已停用。
+        hitl_degraded_timeout: 保留给旧部署的配置字段，已停用。
         environment_injection: 环境信息注入开关——True 时 spawn 流程组装
             环境快照（部署形态/授权根/HITL 参数）注入 AgentConfig，经
             AgentBuilder 渲染 [Environment] prompt 段。默认 False（零隐式）。
@@ -189,13 +188,16 @@ class CoreUnitConfig:
         surface_hard_cap: auto 模式下切渐进的总成员数默认上限。
         surface_search_limit: 单次搜索结果默认上限（硬上限 20，不可配置）。
         surface_loaded_limit: 已加载集默认上限。
+        permission_authority: 权限判定路径——``legacy`` 只走旧 Hook，
+            ``shadow`` 旧 Hook 决定行为并对照记录新审查，``v2`` 由新审查层
+            决定且不挂载旧权限 Hook。默认 ``legacy``。
     """
 
     # 空 = 未归属：Agent 作用域事件将按契约跳过发布（绝不猜测归属）。
     # 装配层显式传入；standalone 亦须传入。
     project_id: str = ""
     default_timeout: float = 300.0
-    hitl_timeout: float = 300.0
+    hitl_timeout: float = DEFAULT_HITL_TIMEOUT
     workspace_root: str | None = None
     auto_approve_abilities: tuple[str, ...] = ()
     require_approval_by_default: bool = True
@@ -225,6 +227,9 @@ class CoreUnitConfig:
     # 本地包 Provider 的显式安装根；None 不读取安装存储。
     ability_install_root: str | None = None
     ability_filesystem_roots: tuple[str, ...] = ()
+    # 权限判定路径：legacy 只走旧 Hook；shadow 旧 Hook 决定行为、新审查只记
+    # 分歧；v2 由新审查层决定且不挂载旧权限 Hook。默认保持既有生产行为。
+    permission_authority: Literal["legacy", "shadow", "v2"] = "legacy"
     max_cluster_members: int = 20
     # 工具表面阈值：本层只承载配置，表面装配读取；默认值单源在
     # ghrah.ability.surface.config。显式 static 的绝对上限固定 64，不开放配置。
@@ -249,6 +254,13 @@ class CoreUnitConfig:
     # value = 允许派发的不透明命令名。空表 = 任何成员都不注入 HostCommandPort。
     # 领域命令名与包身份由装配方（Subject）写入，Core 不解读。
     host_command_grants: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+    # 受信宿主按 Agent 身份为每次新运行提供工作目录。
+    working_directory_provider: Callable[[str], Awaitable[Any]] | None = None
+
+    async def command_working_dir(self) -> str | None:
+        """返回部署为命令提供的默认目录，供执行和试算共用。"""
+        return await resolve_shell_cwd(self.shell_cwd_provider)
 
 
 # ----------------------------------------------------------------
@@ -297,6 +309,19 @@ def _wire_recovery_mode(mode: str) -> str:
     """把运行时的恢复方式折成 wire 词表；未知值按"新建"返回，保持视图 always-valid。"""
     return _WIRE_RECOVERY_MODES.get(mode, "created")
 
+
+_AGENT_LIFECYCLE_COMMANDS = frozenset(
+    {
+        CommandType.SPAWN_AGENT.value,
+        CommandType.TERMINATE_AGENT.value,
+        CommandType.CREATE_AGENT_ASSEMBLY.value,
+        CommandType.START_AGENT_ASSEMBLY.value,
+        CommandType.STOP_AGENT_ASSEMBLY.value,
+        CommandType.UPDATE_AGENT_ASSEMBLY.value,
+        CommandType.UPDATE_AGENT_MODEL.value,
+        CommandType.DELETE_AGENT_ASSEMBLY.value,
+    }
+)
 
 _COMMANDS: frozenset[str] = frozenset(
     {
@@ -386,6 +411,9 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
                 "turn_id": event.turn_id,
                 "delivery_id": event.delivery_id,
                 "deadline_at": event.deadline_at,
+                "session_id": event.session_id,
+                "batch_id": event.batch_id,
+                "wait_timeout": event.wait_timeout,
                 "shell_remember": event.shell_remember.model_dump()
                 if event.shell_remember is not None
                 else None,
@@ -577,6 +605,7 @@ class CoreUnit:
         self._mcp_deployment: Any = None
         # 实例配置快照（运行期配置权威）；未注入路径时为 None（standalone）。
         self._agent_instances: Any = None
+        self._agent_lifecycle_lock = asyncio.Lock()
 
         self._handlers: dict[str, _CommandHandler] = {
             CommandType.SPAWN_AGENT.value: self._handle_spawn_agent,
@@ -721,17 +750,23 @@ class CoreUnit:
             from ghrah.ability.access import build_startup_materializer
             from ghrah.core.agents.bindings import MemberBindingState
 
+            if self._config.message_manager is not None:
+                await self._config.message_manager.configure_agent_retirement(
+                    self._config.ability_store.retired_agents,
+                    self._config.ability_store.agent_retired,
+                )
             startup_materializer = build_startup_materializer(
                 store=self._config.ability_store,
                 source=assembly.source,
                 scope_id=self._config.project_id,
                 policy=self._config.ability_grant_policy,
                 workspace_root=self._config.workspace_root,
+                working_directory_provider=self._config.working_directory_provider,
                 auto_approve_abilities=self._config.auto_approve_abilities,
                 filesystem_roots=self._config.ability_filesystem_roots,
                 require_approval_by_default=self._config.require_approval_by_default,
                 command_runner=self._config.command_runner,
-                shell_cwd_provider=self._config.shell_cwd_provider,
+                shell_cwd_provider=self._config.command_working_dir,
                 shell_allow_lookup=self._config.shell_allow_lookup,
                 safe_extra_commands=self._config.safe_extra_commands,
                 safe_extra_sub_commands=self._config.safe_extra_sub_commands,
@@ -740,6 +775,7 @@ class CoreUnit:
                 surface_search_limit=self._config.surface_search_limit,
                 surface_loaded_limit=self._config.surface_loaded_limit,
                 binding_state=MemberBindingState(self._require_agent_instances),
+                permission_authority=self._config.permission_authority,
             )
         self._startup_materializer = startup_materializer
 
@@ -847,6 +883,22 @@ class CoreUnit:
         if handler is None:
             return {"success": False, "error": f"Unknown command: {command}"}
         try:
+            if command in _AGENT_LIFECYCLE_COMMANDS:
+                async with self._agent_lifecycle_lock:
+                    agent_id = str(payload.get("agent_id") or "").strip()
+                    if (
+                        command
+                        in {
+                            CommandType.START_AGENT_ASSEMBLY.value,
+                            CommandType.UPDATE_AGENT_ASSEMBLY.value,
+                            CommandType.UPDATE_AGENT_MODEL.value,
+                        }
+                        and agent_id
+                        and self._config.ability_store is not None
+                        and await self._config.ability_store.agent_retired(agent_id)
+                    ):
+                        return self._err(f"agent not found: {agent_id}")
+                    return await handler(payload, cmd_ctx)
             return await handler(payload, cmd_ctx)
         except Exception as e:
             logger.exception(f"CoreUnit: error handling {command}: {e}")
@@ -913,14 +965,19 @@ class CoreUnit:
         Returns:
             环境快照 dict（deployment/workspace_root/allowed_roots/hitl 参数等）。
         """
-        roots: list[str] = []
-        if self._config.workspace_root:
-            roots.append(self._config.workspace_root)
+        directory = getattr(abilities, "directory", None)
+        base = self._config.workspace_root
+        if directory is not None:
+            base = str(directory.path) if directory.path is not None else None
+        roots: list[str] = [base] if directory is None and base else []
+        root_facts = (
+            ("allowed_paths",) if directory is not None else ("allowed_paths", "workspace_root")
+        )
         for ability in abilities or []:
             checker = getattr(ability, "_checker", None)
             if checker is None:
                 continue
-            for prop in ("allowed_paths", "workspace_root"):
+            for prop in root_facts:
                 try:
                     value = getattr(checker, prop, None)
                 except Exception:
@@ -936,12 +993,12 @@ class CoreUnit:
         return {
             "deployment": deployment,
             "project_id": self._config.project_id,
-            "workspace_root": self._config.workspace_root,
-            "default_working_dir": self._config.workspace_root,
+            "workspace_root": base,
+            "default_working_dir": base,
             "allowed_roots": roots,
             "hitl_timeout": self._config.hitl_timeout,
-            "hitl_consecutive_timeout_limit": self._config.hitl_consecutive_timeout_limit,
-            "hitl_degraded_timeout": self._config.hitl_degraded_timeout,
+            "hitl_consecutive_timeout_limit": 0,
+            "hitl_degraded_timeout": 0,
         }
 
     @staticmethod
@@ -1210,14 +1267,8 @@ class CoreUnit:
         if not result.get("success"):
             return result
         store = self._require_agent_instances()
-        await store.save(
-            agent_id=record.agent_id,
-            name=record.name,
-            config=record.config,
-            members=record.members,
-            surface=record.surface,
-            mcp_refs=record.mcp_refs,
-            incarnation_id=(result.get("data") or {}).get("incarnation_id"),
+        await store.set_incarnation(
+            record.agent_id, (result.get("data") or {}).get("incarnation_id")
         )
         return result
 
@@ -1330,44 +1381,36 @@ class CoreUnit:
             await supervisor.terminate_agent(str(online.get("name") or ""))
         result = await self._spawn_resolved(resolved)
         if result.get("success"):
-            await store.save(
-                agent_id=agent_id,
-                name=resolved.config.name,
-                config=config_to_snapshot(resolved.config),
-                members=members,
-                surface=surface,
-                mcp_refs=list(spec.config.mcp_refs),
-                incarnation_id=(result.get("data") or {}).get("incarnation_id"),
-            )
+            await store.set_incarnation(agent_id, (result.get("data") or {}).get("incarnation_id"))
         return result
 
     async def _handle_delete_agent_assembly(
         self, payload: dict[str, Any], cmd_ctx: Any
     ) -> dict[str, Any]:
-        """停止（若在线）并删除快照；两边都不存在时幂等成功。"""
-        del cmd_ctx
+        """停止（若在线）并清理关系和快照；重复删除幂等。"""
+        from ghrah.core.agents.deletion import delete_agent_data
+
         agent_id = str(payload.get("agent_id") or "").strip()
         if not agent_id:
             return self._err("agent_id is required")
-        try:
-            store = self._require_agent_instances()
-        except RuntimeError as error:
-            return self._err(str(error))
+        relations = self._config.ability_store
+        if relations is None and self._agent_instances is None:
+            return self._err("agent instance and ability stores not configured")
         supervisor = self._require_supervisor()
-        online = await self._online_agent(agent_id)
-        if online is not None:
-            name = str(online.get("name") or "")
-            await supervisor.terminate_agent(name)
-            self._emit_event(
-                EventType.AGENT_TERMINATED.value,
-                {
-                    "name": name,
-                    "agent_id": agent_id,
-                    "incarnation_id": online.get("incarnation_id"),
-                },
+
+        async def stop() -> bool:
+            result = await self._handle_stop_agent_assembly(payload, cmd_ctx)
+            return bool(result["data"]["stopped"])
+
+        async with supervisor.exclude_spawns():
+            stopped, deleted = await delete_agent_data(
+                agent_id,
+                relations=relations,
+                instances=self._agent_instances,
+                stop=stop,
+                messages=self._config.message_manager,
             )
-        deleted = await store.delete(agent_id)
-        return self._ok({"agent_id": agent_id, "deleted": deleted, "stopped": online is not None})
+        return self._ok({"agent_id": agent_id, "deleted": deleted, "stopped": stopped})
 
     async def _handle_update_agent_model(
         self, payload: dict[str, Any], cmd_ctx: Any
@@ -1376,9 +1419,7 @@ class CoreUnit:
 
         在线实例需要重启才能载入新模型；离线时只落库，下次启动生效。
         """
-        from dataclasses import replace as _replace
-
-        from ghrah.core.agents import config_from_snapshot, config_to_snapshot
+        from dataclasses import asdict
 
         del cmd_ctx
         agent_id = str(payload.get("agent_id") or "").strip()
@@ -1391,26 +1432,18 @@ class CoreUnit:
             store = self._require_agent_instances()
         except RuntimeError as error:
             return self._err(str(error))
-        record = await store.get(agent_id)
+        overrides = payload.get("model_overrides")
+        record = await store.update_model(
+            agent_id,
+            {
+                "endpoint_name": endpoint_name,
+                "model_overrides": asdict(self._model_overrides(overrides))
+                if overrides is not None
+                else None,
+            },
+        )
         if record is None:
             return self._err(f"agent instance snapshot not found: {agent_id}")
-        config = config_from_snapshot(record.config)
-        overrides = payload.get("model_overrides")
-        updated = _replace(
-            config,
-            endpoint_name=endpoint_name,
-            model_overrides=(None if overrides is None else self._model_overrides(overrides)),
-        )
-        snapshot = config_to_snapshot(updated)
-        await store.save(
-            agent_id=agent_id,
-            name=record.name,
-            config=snapshot,
-            members=record.members,
-            surface=record.surface,
-            mcp_refs=record.mcp_refs,
-            incarnation_id=record.incarnation_id,
-        )
         # 在线才重启（新模型需要重新装配）；离线时只落库，下次启动生效。
         if self._supervisor is None:
             return self._ok(
@@ -1451,22 +1484,8 @@ class CoreUnit:
     async def _handle_get_agent_config(
         self, payload: dict[str, Any], cmd_ctx: Any
     ) -> dict[str, Any]:
-        """按 ``agent_id`` 读 Core 的实例配置事实。
-
-        事实来源是实例快照（配置）与快照里冻结的成员申请（路径）；``grants`` 是
-        授权关系库的事实，本命令不复制它——需要成员级授权时走 ``abilities`` 面。
-        """
-        from dataclasses import asdict as _asdict
-
-        from ghrah.protocol.views.core import (
-            AgentConfigContextView,
-            AgentConfigCoreOnlyView,
-            AgentConfigModelView,
-            AgentConfigPathView,
-            AgentConfigPersistenceView,
-            AgentConfigPromptView,
-            AgentConfigView,
-        )
+        """读取当前 Core 单元的实例快照及部署审批配置。"""
+        from ghrah.core.read.agent_config import snapshot_config
 
         del cmd_ctx
         try:
@@ -1477,49 +1496,7 @@ class CoreUnit:
         record = await store.get(request.agent_id)
         if record is None:
             return self._err(f"agent instance snapshot not found: {request.agent_id}")
-        from ghrah.core.agents import config_from_snapshot
-
-        config = config_from_snapshot(record.config)
-        persistence = None
-        if config.context is not None:
-            context_data = _asdict(config.context)
-            persistence = AgentConfigPersistenceView(
-                type=context_data.get("persistence_type"),
-                compress=context_data.get("persistence_compress"),
-                auto_persist=context_data.get("auto_persist"),
-                root_dir=context_data.get("persistence_root_dir"),
-                run_id=context_data.get("persistence_run_id"),
-            )
-        paths = [
-            AgentConfigPathView(root=str(root), access="write", deny=False)
-            for item in record.members
-            for root in ((item.get("permissions") or {}).get("allowed_paths") or [])
-        ]
-        view = AgentConfigView(
-            agent_id=record.agent_id,
-            name=config.name,
-            description=config.description,
-            model=AgentConfigModelView(
-                endpoint_name=config.endpoint_name,
-                model_overrides=(
-                    _asdict(config.model_overrides) if config.model_overrides is not None else None
-                ),
-            ),
-            prompt=AgentConfigPromptView(system_prompt=config.system_prompt),
-            context=AgentConfigContextView(
-                max_iterations=config.max_iterations,
-                communication_timeout=config.communication_timeout,
-                window=_asdict(config.window) if config.window is not None else None,
-                persistence=persistence,
-            ),
-            paths=paths,
-            core_only=AgentConfigCoreOnlyView(
-                workspace_root=config.workspace_root or "",
-                cluster_context_injection=config.cluster_context_injection,
-                environment_context_injection=config.environment_context_injection,
-            ),
-        )
-        return self._ok(view.model_dump(mode="json"))
+        return self._ok(snapshot_config(record, self._config).model_dump(mode="json"))
 
     async def _materialize_builtin_abilities(self, agent: str, resolved: Any) -> Any:
         """经授权装配边界物化工具表。"""
@@ -1557,9 +1534,6 @@ class CoreUnit:
             executor = getattr(info.actor_handle, "_ability_executor", None)
             if executor is not None and hasattr(executor, "_hitl_timeout"):
                 executor._hitl_timeout = self._config.hitl_timeout
-            if executor is not None and hasattr(executor, "_hitl_timeout_limit"):
-                executor._hitl_timeout_limit = self._config.hitl_consecutive_timeout_limit
-                executor._hitl_degraded_timeout = self._config.hitl_degraded_timeout
             if executor is not None and hasattr(executor, "update_hitl_promise_registry"):
                 executor.update_hitl_promise_registry(self._hitl_promises)
         except Exception:
@@ -1715,6 +1689,12 @@ class CoreUnit:
         supervisor = self._require_supervisor()
         result = await supervisor.health_check()
         return self._ok(result)
+
+    def working_directory_for(self, agent_id: str, run: str) -> Any:
+        """返回当前运行的受信目录，供只读试算使用。"""
+        if self._startup_materializer is None:
+            return None
+        return self._startup_materializer.working_directory_for(agent_id, run)
 
     def get_entity_runtime(self, project_id: str, agent_id: str) -> dict[str, Any]:
         """按实体身份读取当前执行实例，不返回可写 Actor 引用。"""
@@ -1995,16 +1975,39 @@ class CoreUnit:
         turn_id = None
         durably_resolved = False
         cm = getattr(agent_handle, "_context_manager", None)
-        if (
+        executor = getattr(agent_handle, "_ability_executor", None)
+        durable = (
             isinstance(cm, ContextManager)
             and cm.persistence is not None
             and cm.persistence.turn_store is not None
-        ):
+        )
+        if hp.decision_kind:
             if active_promise is None:
                 return self._err("No pending HITL request matches the response")
-            stored = await cm.resolve_hitl_request(
-                active_promise, approved=hp.approved, resolved_by=None, resolution=result
-            )
+            if durable:
+                deadline = await cm.hitl_client_deadline(active_promise, hp.client_deadline_ms)
+            else:
+                read_deadline = getattr(executor, "hitl_client_deadline", None)
+                deadline = (
+                    read_deadline(active_promise, hp.client_deadline_ms) if read_deadline else None
+                )
+            if deadline is None:
+                if durable:
+                    stored = await cm.read_hitl_request(active_promise)
+                    if stored.persisted and stored.status != "pending":
+                        return self._ok({"resolved": False, "status": "already_resolved"})
+                return self._err("No client deadline for HITL request")
+            if hp.decision_kind == "start_clock":
+                return self._ok({"client_deadline_ms": deadline})
+        if durable:
+            if active_promise is None:
+                return self._err("No pending HITL request matches the response")
+            if hp.decision_kind == "timeout":
+                stored = await cm.expire_hitl_request(active_promise)
+            else:
+                stored = await cm.resolve_hitl_request(
+                    active_promise, approved=hp.approved, resolved_by=None, resolution=result
+                )
             if stored.error is not None:
                 return self._err("Could not confirm persistent HITL decision")
             if not stored.persisted:
@@ -2016,13 +2019,13 @@ class CoreUnit:
         if active_promise:
             self._hitl_promises.remove(active_promise)
 
-        executor = getattr(agent_handle, "_ability_executor", None)
         if executor is not None and hasattr(executor, "receive_hitl_response"):
             resolved = executor.receive_hitl_response(
                 ability_name=ability_name,
                 tool_call_id=tool_call_id,
                 approved=hp.approved,
                 result=result,
+                **({"timed_out": True} if hp.decision_kind == "timeout" and not durable else {}),
             )
         else:
             await agent_handle.receive_hitl_response(
@@ -2042,7 +2045,7 @@ class CoreUnit:
                     "promise_id": active_promise,
                     "ability_name": ability_name,
                     "tool_call_id": tool_call_id,
-                    "status": "approved" if hp.approved else "rejected",
+                    "status": hp.decision_kind or ("approved" if hp.approved else "rejected"),
                     "turn_id": turn_id,
                 },
             )

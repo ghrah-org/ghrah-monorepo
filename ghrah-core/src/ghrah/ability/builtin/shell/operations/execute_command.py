@@ -7,11 +7,12 @@
 功能：
 - 执行 shell 命令并返回输出
 - 支持 SAFE/DANGEROUS/REQUIRE_HITL 三级命令安全分类
-- 双模式执行：单体模式（subprocess）和 Subject 模式（SandboxExecutor）
+- 支持本地 Shell、旧 argv 执行器及宿主隔离 Shell
 
 执行模式：
 1. 单体模式（command_runner=None）：asyncio.create_subprocess_shell
-2. Subject 模式（command_runner=SandboxExecutor）：委托给 command_runner
+2. argv 执行器：将命令拆分后委托给 command_runner
+3. 隔离 Shell：将完整脚本文本及文件边界委托给 ConfinedShellRunner
 
 安全检查：
 - inline 硬拒绝：CommandSafetyChecker.category == DANGEROUS → FAILURE
@@ -31,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghrah.ability.execution.base import Ability
+from ghrah.ability.execution.shell import ConfinedShellRunner
 from ghrah.ability.permissions.command_safety import (
     CommandSafetyCategory,
     CommandSafetyChecker,
@@ -135,6 +137,12 @@ class CommandRunner(Protocol):
     ) -> CommandResult: ...
 
 
+async def resolve_shell_cwd(provider: Callable[[], Awaitable[str | None]] | None) -> str | None:
+    """将部署提供的默认工作目录归一为运行与试算共用的参数。"""
+    value = await provider() if provider is not None else None
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
 class ExecuteCommandAbility(Ability):
     """命令执行能力 — 支持单体和 Subject 双模式。
 
@@ -156,11 +164,14 @@ class ExecuteCommandAbility(Ability):
         self,
         hooks: list[Hook] | None = None,
         command_checker: CommandSafetyChecker | None = None,
-        command_runner: CommandRunner | None = None,
+        command_runner: CommandRunner | ConfinedShellRunner | None = None,
         timeout: float = 300.0,
         fold_stdout_lines: int = 100,
         shell_cwd_provider: Callable[[], Awaitable[str | None]] | None = None,
         shell_allow_lookup: ShellAllowLookup | None = None,
+        shell_read_roots: tuple[str, ...] = (),
+        shell_denied_paths: tuple[str, ...] = (),
+        shell_write_roots: tuple[str, ...] = (),
     ) -> None:
         self._hooks = hooks or []
         self._checker = command_checker or CommandSafetyChecker()
@@ -168,6 +179,9 @@ class ExecuteCommandAbility(Ability):
         self._timeout = timeout
         self._shell_cwd_provider = shell_cwd_provider
         self._shell_allow_lookup = shell_allow_lookup
+        self._shell_read_roots = shell_read_roots
+        self._shell_denied_paths = shell_denied_paths
+        self._shell_write_roots = shell_write_roots
         # 0 = 关闭折叠（保留旧行为：仅字节截断）；stderr 永不折叠
         self._fold_stdout_lines = fold_stdout_lines
 
@@ -203,7 +217,7 @@ class ExecuteCommandAbility(Ability):
         """在审批前确定本次调用的工作目录，随后复用同一份参数。"""
         if call.arguments_prepared or call.arguments.get("working_dir") is not None:
             return call
-        cwd = await self._default_shell_cwd()
+        cwd = await resolve_shell_cwd(self._shell_cwd_provider)
         return replace(
             call,
             arguments={**call.arguments, "working_dir": cwd},
@@ -222,45 +236,53 @@ class ExecuteCommandAbility(Ability):
                 data={"error": "command is required"},
             )
 
-        entries = await self._shell_allow_lookup() if self._shell_allow_lookup is not None else ()
-        verdict = self._checker.check_command(command, working_dir=working_dir, shell_allow=entries)
-        if verdict.category == CommandSafetyCategory.DANGEROUS:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": verdict.reason, "command": command},
+        authorization = call.shell_authorization
+        if not isinstance(self._command_runner, ConfinedShellRunner) or authorization is None:
+            entries = (
+                await self._shell_allow_lookup() if self._shell_allow_lookup is not None else ()
             )
+            verdict = self._checker.check_command(
+                command, working_dir=working_dir, shell_allow=entries
+            )
+            if verdict.category == CommandSafetyCategory.DANGEROUS:
+                return ActionResult(
+                    outcome=ActionOutcome.FAILURE,
+                    data={"error": verdict.reason, "command": command},
+                )
 
         if self._command_runner is not None:
-            return await self._execute_via_runner(command, working_dir)
+            write_roots = (
+                self._shell_write_roots if authorization and authorization.may_write else ()
+            )
+            return await self._execute_via_runner(command, working_dir, write_roots)
         return await self._execute_subprocess(command, working_dir)
 
-    async def _default_shell_cwd(self) -> str | None:
-        """Project 配置的 shell 初始目录；未配置或读取失败时不覆盖。"""
-        if self._shell_cwd_provider is None:
-            return None
-        value = await self._shell_cwd_provider()
-        if not isinstance(value, str):
-            return None
-        text = value.strip()
-        return text or None
-
-    async def _execute_via_runner(self, command: str, working_dir: str | None) -> ActionResult:
-        try:
-            args = shlex.split(command)
-        except ValueError as e:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": f"Failed to parse command: {e}", "command": command},
-            )
-
+    async def _execute_via_runner(
+        self, command: str, working_dir: str | None, write_roots: tuple[str, ...]
+    ) -> ActionResult:
         try:
             runner = self._command_runner
             assert runner is not None
-            result = await runner.execute_command(
-                command=args,
-                cwd=working_dir,
-                timeout=self._timeout,
-            )
+            if isinstance(runner, ConfinedShellRunner):
+                if working_dir is None:
+                    raise ValueError("Confined Shell requires an authorized working directory")
+                result = await runner.execute(
+                    command,
+                    working_dir,
+                    self._shell_read_roots,
+                    self._shell_denied_paths,
+                    write_roots,
+                )
+            else:
+                try:
+                    args = shlex.split(command)
+                except ValueError as e:
+                    raise ValueError(f"Failed to parse command: {e}") from e
+                result = await runner.execute_command(
+                    command=args,
+                    cwd=working_dir,
+                    timeout=self._timeout,
+                )
         except Exception as e:
             return ActionResult(
                 outcome=ActionOutcome.FAILURE,

@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { bindHitlClock } from "./hitl-clock.js";
 import type {
   ActionChainUpdatedPayload,
   ActionNode,
@@ -122,6 +123,15 @@ export function connectStores(
   const pendingHitlReads = new Map<string, ReturnType<typeof createHttpAbortController>>();
   const restoredHitlAgents = new Set<string>();
   let restoreHitl = false;
+  let clockRequiresRecovery = false;
+  const stopHitlClock = bindHitlClock(client, hitl, (request) => {
+    if (connection.state !== "connected") return false;
+    if (!clockRequiresRecovery || !options.turnApi || restoredHitlAgents.has(agentKey(request))) {
+      return true;
+    }
+    void recoverAgentHitl(request);
+    return false;
+  });
 
   function cancelHitlRecovery() {
     restoreHitl = false;
@@ -197,6 +207,7 @@ export function connectStores(
   });
   client.onReconnecting(() => connection.setReconnecting());
   client.onReconnected(() => {
+    clockRequiresRecovery = true;
     connection.setConnected();
     transcript?.resume(true);
     cancelHitlRecovery();
@@ -816,6 +827,7 @@ export function connectStores(
   }
 
   return () => {
+    stopHitlClock();
     for (const eventType of eventTypes) client.off(eventType);
     client.off(SystemType.COMMAND_RESULT);
     client.clearLifecycleCallbacks();

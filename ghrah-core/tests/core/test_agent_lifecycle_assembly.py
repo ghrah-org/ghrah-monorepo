@@ -9,9 +9,14 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from ghrah.ability.access import AbilityAccessStore, AccessError, AccessIdentity
 from ghrah.core.agents import AgentInstanceStore, config_to_snapshot
 from ghrah.core.unit import CoreUnit, CoreUnitConfig
 from ghrah.types.config_types import AgentConfig
@@ -34,6 +39,10 @@ class _FakeSupervisor:
     async def terminate_agent(self, name: str) -> None:
         self.terminated.append(name)
         self.online = False
+
+    @asynccontextmanager
+    async def exclude_spawns(self) -> AsyncIterator[None]:
+        yield
 
 
 async def _unit(
@@ -94,16 +103,35 @@ async def test_stop_is_idempotent_when_offline(tmp_path: Path) -> None:
 
 
 async def test_delete_terminates_and_removes_snapshot(tmp_path: Path) -> None:
-    unit, store, supervisor = await _unit(tmp_path)
+    _, store, supervisor = await _unit(tmp_path)
+    abilities = await AbilityAccessStore.open(
+        tmp_path / "abilities.sqlite3",
+        "project",
+        operators=frozenset({"deployment"}),
+        runs=lambda agent: "inc-1" if supervisor.online and agent == AGENT_ID else None,
+    )
+    unit = CoreUnit(CoreUnitConfig(project_id="project", ability_store=abilities))
+    unit._agent_instances = store
+    unit._supervisor = supervisor
+    operator = AccessIdentity("project", "deployment", None, operator=True)
     try:
         await _seed(store)
+        await abilities.ensure_agent(operator, AGENT_ID)
+        await abilities.reset_permission_policy(operator, AGENT_ID, 0)
         result = await unit.handle_command("delete_agent_assembly", {"agent_id": AGENT_ID}, None)
 
         assert result is not None and result["success"] is True
         assert result["data"] == {"agent_id": AGENT_ID, "deleted": True, "stopped": True}
         assert supervisor.terminated == ["weekly"]
         assert await store.get(AGENT_ID) is None
+        assert await abilities.agent_retired(AGENT_ID)
+        with pytest.raises(AccessError, match="not_found"):
+            await abilities.ensure_agent(operator, AGENT_ID)
+        with pytest.raises(AccessError, match="not_found"):
+            async with abilities.startup_registration(operator, AGENT_ID):
+                pytest.fail("retired Agent obtained a registration")
     finally:
+        await abilities.close()
         await store.close()
 
 

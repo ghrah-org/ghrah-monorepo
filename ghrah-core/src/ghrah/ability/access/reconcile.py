@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +71,8 @@ class GrantInstance:
     version_digest: str
     definition: dict[str, Any]
     allowed_roots: tuple[str, ...] = ()
+    shell_write_roots: tuple[str, ...] = ()
+    grant_revision: int = 0
 
     @property
     def facts(self) -> GrantFacts:
@@ -148,6 +150,7 @@ async def apply_grants(
     instances: Collection[GrantInstance],
     policy_digest: str | None = None,
     max_attempts: int = DEFAULT_CAS_ATTEMPTS,
+    retain_existing_roots: bool = False,
 ) -> ReconciliationResult:
     """把目标事实幂等地写进关系库。
 
@@ -162,6 +165,7 @@ async def apply_grants(
         instances: 与 ``desired`` 对齐的实例集合。
         policy_digest: 本次核定依据的策略摘要，写入变更历史。
         max_attempts: CAS 冲突后的最大尝试次数。
+        retain_existing_roots: 托管目录模式保留已有授予根。
 
     Returns:
         核定结果摘要。
@@ -179,7 +183,15 @@ async def apply_grants(
         try:
             for alias in sorted(desired):
                 instance = catalog[alias]
-                if alias in records and _matches(records[alias], desired[alias], instance):
+                previous = records.get(alias)
+                if (
+                    retain_existing_roots
+                    and previous is not None
+                    and previous.instance_id == instance.instance_id
+                    and previous.roots
+                ):
+                    instance = replace(instance, allowed_roots=previous.roots)
+                if previous is not None and _matches(previous, desired[alias], instance):
                     continue
                 revision = await store.write_grant(
                     actor,
@@ -191,6 +203,7 @@ async def apply_grants(
                         allowed_roots=instance.allowed_roots,
                         policy=policy_digest,
                     ),
+                    retain_roots_on_rebind=retain_existing_roots,
                 )
                 granted.append(alias)
             for alias in sorted(set(records) - set(desired)):

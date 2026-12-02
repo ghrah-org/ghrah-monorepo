@@ -9,8 +9,7 @@
 ``recovery`` 经其 ensure/get handle 消费 spawn/list/terminate/shutdown
 语义（对齐旧 CLUSTER_TRANSPORT_MANAGER 消费面，零改动平移）。
 
-``init`` 经 ctx 取 ``MANIFEST_STORE`` + ``WORKSPACE_SERVICE`` 构造 spawn
-物化器（manifest_ref 展开 + 权限物化），随 registry 注入 handle。
+运行时持久化按 Project 数据根装配，工作区基座由 Workspace 服务提供。
 无命令路由（cluster 命令 = registry 操作，经 project/recovery 消费）。
 """
 
@@ -19,13 +18,22 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+from ghrah.protocol.paths import intersect_roots
+from ghrah.protocol.ports.execution import (
+    ConfinedShellRunner,
+    ShellExecution,
+    WorkingDirectory,
+    WorkingDirectoryError,
+)
 from ghrah.protocol.types import CommandType, ProjectStatus
 
 from ghrah.subject.config import SubjectConfig
 from ghrah.subject.core_cluster.registry import default_core_unit_factory
 from ghrah.subject.errors import StableError
+from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.room.content_blocks import (
     CONTENT_TEXT_REQUIRED,
     resolve_content_attachments,
@@ -39,6 +47,7 @@ from ghrah.subject.runtime.service_keys import (
     SANDBOX_EXECUTOR,
     WORKSPACE_SERVICE,
 )
+from ghrah.subject.sandbox.executor import SandboxExecutor
 from ghrah.subject.unit.base import CommandContext, RouteSpec, SubjectUnit, UnitMeta
 
 __all__ = ["CoreClusterRegistryUnit"]
@@ -175,9 +184,12 @@ class CoreClusterRegistryUnit(SubjectUnit):
         self._ports: Any | None = None
         self._catalog: Any | None = None
         self._ctx: Any | None = None
+        requires = {WORKSPACE_SERVICE}
+        if unit_factory is None and config.sandbox.shell_backend == "bubblewrap":
+            requires.add(SANDBOX_EXECUTOR)
         self._meta = UnitMeta(
             name="core_cluster_registry",
-            requires=frozenset({WORKSPACE_SERVICE, SANDBOX_EXECUTOR}),
+            requires=frozenset(requires),
             provides=frozenset({CORE_CATALOG_SERVICE, CORE_CLUSTER_REGISTRY, CORE_PORT_SERVICE}),
             routes=RouteSpec(commands=_PROJECT_AGENT_COMMANDS | {_HITL_RESPONSE_COMMAND}),
         )
@@ -231,23 +243,69 @@ class CoreClusterRegistryUnit(SubjectUnit):
                         continue
                     raise RuntimeError(error or str(result))
 
-            async def shell_cwd_lookup(project_id: str) -> str | None:
-                # Project unit 在本 unit 之后才 provide store；读取发生在命令执行时。
-                try:
-                    project_store = ctx.get(PROJECT_STORE.name)
-                except Exception:
-                    return None
-                if project_store is None:
-                    return None
-                try:
-                    record = await project_store.get(project_id)
-                except Exception:
-                    logger.warning("shell cwd lookup failed for project %s", project_id)
-                    return None
-                if record is None:
-                    return None
-                path = str(getattr(record, "shell_cwd", "") or "").strip()
-                return path or None
+            workspace = ctx.get(WORKSPACE_SERVICE.name)
+
+            async def protected_project_roots() -> tuple[Path, ...]:
+                store = ctx.get(PROJECT_STORE.name)
+                return tuple(
+                    ProjectPaths.from_locator(entry.project_root_locator).root
+                    for entry in await store.list(archived=None)
+                    if entry.project_root_locator
+                )
+
+            async def working_directory_lookup(project_id: str, agent_id: str) -> WorkingDirectory:
+                store = ctx.get(PROJECT_STORE.name)
+                project = await store.get(project_id)
+                if project is None:
+                    raise WorkingDirectoryError("Agent working directory is unavailable")
+                return workspace.agent_working_directory(project, agent_id, protected_project_roots)
+
+            shell_runner_for = None
+            if self._config.sandbox.shell_backend == "bubblewrap":
+                sandbox = ctx.get(SANDBOX_EXECUTOR.name)
+                if not isinstance(sandbox, SandboxExecutor):
+                    raise TypeError("SANDBOX_EXECUTOR service must be SandboxExecutor")
+                static_protected = (
+                    self._config.persistence.db_path,
+                    self._config.manifest.manifest_root,
+                    self._config.taskstore.db_path,
+                    self._config.agentconf_db_path or str(Path.home() / ".agentconf/config.db"),
+                )
+                if self._config.ability.install_root:
+                    static_protected += (self._config.ability.install_root,)
+
+                def bind_shell(project_id: str) -> ConfinedShellRunner:
+                    async def execute_shell(
+                        command: str,
+                        cwd: str,
+                        roots: tuple[str, ...],
+                        excluded: tuple[str, ...],
+                        write_roots: tuple[str, ...],
+                    ) -> ShellExecution:
+                        store = ctx.get(PROJECT_STORE.name)
+                        project = await store.get(project_id)
+                        if project is None:
+                            raise WorkingDirectoryError("Shell project is unavailable")
+                        protected = await protected_project_roots()
+                        mounts = workspace.project_mounted_roots(project)
+                        read_roots = intersect_roots(roots, mounts) if mounts else ()
+                        project_writes = tuple(
+                            root
+                            for root in write_roots
+                            if any(Path(root).is_relative_to(read_root) for read_root in read_roots)
+                            and any(Path(mount) in Path(root).parents for mount in mounts)
+                        )
+                        return await sandbox.execute_shell(
+                            command,
+                            cwd,
+                            read_roots,
+                            (*excluded, *static_protected, *(str(path) for path in protected)),
+                            write_roots=project_writes,
+                        )
+
+                    return ConfinedShellRunner(execute_shell)
+
+                shell_runner_for = bind_shell
 
             async def shell_allow_lookup(project_id: str) -> list[dict[str, str]]:
                 """每次现读当前项目记忆，不经 HTTP，也不复制到启动配置。"""
@@ -267,13 +325,14 @@ class CoreClusterRegistryUnit(SubjectUnit):
                 self._config,
                 llm_factory=self._llm_factory,
                 room_projector=project_room,
-                shell_cwd_lookup=shell_cwd_lookup,
+                working_directory_lookup=working_directory_lookup,
                 shell_allow_lookup=shell_allow_lookup,
+                workspace_root=workspace.root_path,
+                shell_runner_for=shell_runner_for,
             )
         from ghrah.core.wiring import build_core_catalog, build_core_port
         from ghrah.protocol.ports.keys import CORE_CATALOG, CORE_PORT
 
-        from ghrah.subject.project.paths import ProjectPaths
         from ghrah.subject.runtime.core_ports import CorePorts
 
         def _locator_for(project_id: str) -> str | None:

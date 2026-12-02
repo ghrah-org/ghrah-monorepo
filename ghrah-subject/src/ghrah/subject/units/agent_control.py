@@ -19,6 +19,8 @@ from fastapi.responses import JSONResponse
 from ghrah.protocol.agent_control import (
     AgentAbilitySummary,
     AgentAdminView,
+    AgentConfigResourcePatch,
+    AgentConfigResourceView,
     AgentCreateRequest,
     AgentDeletedView,
     AgentDesiredStateRequest,
@@ -30,9 +32,12 @@ from ghrah.protocol.agent_control import (
     AgentSpecificationSummary,
     AgentSpecPatch,
     AgentSummaryView,
+    AgentWorkspacePatch,
+    AgentWorkspaceUpdateView,
 )
 from ghrah.protocol.errors import ApiError
 from ghrah.protocol.payloads.entity import AgentEntityPayload
+from ghrah.protocol.permission_control import PermissionExplainRequest
 from pydantic import ValidationError
 
 from ghrah.subject.config import SubjectConfig
@@ -43,9 +48,11 @@ from ghrah.subject.runtime.service_keys import (
     OBSERVER_ENDPOINT,
     PROJECT_MANAGER,
     PROJECT_STORE,
+    WORKSPACE_MANAGER,
 )
 from ghrah.subject.unit.base import RouteSpec, SubjectUnit, UnitMeta
-from ghrah.subject.units.ability_control import AbilityApiError, _authorized
+from ghrah.subject.units.ability_control import PROBLEM_TO_HTTP, AbilityApiError, _authorized
+from ghrah.subject.workspace.project_config import WorkspaceRevisionConflictError
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +66,8 @@ _COMMAND_STATUS: dict[str, tuple[str, int]] = {
     "agent_not_found": ("not_found", 404),
     "project_not_active": ("project_not_active", 409),
     "agent_terminate_failed": ("agent_terminate_failed", 503),
+    "agent_room_cleanup_failed": ("agent_room_cleanup_failed", 503),
+    "agent_workspace_cleanup_failed": ("agent_workspace_cleanup_failed", 503),
     "agent_stop_failed": ("agent_stop_failed", 503),
     "agent_start_failed": ("agent_start_failed", 503),
     "agent_runtime_unavailable": ("agent_runtime_unavailable", 503),
@@ -117,6 +126,7 @@ def build_agent_control_router(
     project_store: Any,
     projects: Any,
     core_ports: Any = None,
+    workspaces: Any = None,
 ) -> APIRouter:
     """构造 Agent 资源路由。认证与能力管理面相同。"""
     router = APIRouter(prefix="/api/v1")
@@ -218,6 +228,22 @@ def build_agent_control_router(
         if agent is None:
             raise AbilityApiError("not_found", f"Agent 不存在：{agent_id}")
         return agent
+
+    def _config_port(project: ProjectRecord) -> Any:
+        if core_ports is None:
+            raise AbilityApiError("capability_unavailable", "Core 配置端口未装配")
+        core_ports.remember_locator(project.project_id, project.project_root_locator)
+        return core_ports.for_project(project.project_id)
+
+    async def _call_config(awaitable: Any) -> Any:
+        try:
+            return await awaitable
+        except ApiError as error:
+            problem = error.problem
+            code = PROBLEM_TO_HTTP.get(problem.code.value, "internal")
+            raise AbilityApiError(
+                code, problem.detail or code, detail=problem.details or None
+            ) from error
 
     async def _fail_command(
         result: dict[str, Any],
@@ -331,6 +357,113 @@ def build_agent_control_router(
         return view.model_dump(mode="json")
 
     router.add_api_route("/projects/{project_id}/agents/{agent_id}", _get, methods=["GET"])
+
+    @router.get("/projects/{project_id}/agents/{agent_id}/config")
+    async def _get_config(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        agent = await _find(project, agent_id)
+        view = await _call_config(_config_port(project).agents.config(agent_id=agent_id))
+        return AgentConfigResourceView(
+            project_id=project_id,
+            specification=_summary_spec(project, agent),
+            config=view,
+            workspace=workspaces.workspace_config_view(
+                project, agent_id, current=view.state.working_directory
+            )
+            if workspaces is not None
+            else None,
+        ).model_dump(mode="json")
+
+    @router.patch("/projects/{project_id}/agents/{agent_id}/config")
+    async def _patch_config(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        if not _authorized(request, config):
+            raise AbilityApiError("access_denied", "非回环请求需要有效 Bearer token")
+        try:
+            change = AgentConfigResourcePatch.model_validate(await _body(request)).root
+        except ValidationError as error:
+            raise AbilityApiError(
+                "invalid_request",
+                "配置修改不合法",
+                detail={"errors": error.errors(include_context=False)},
+            ) from error
+        async with projects.lifecycle_lock(project_id):
+            project = await _project(request, project_id)
+            await _find(project, agent_id)
+            if project.find_deletion(agent_id=agent_id) is not None:
+                raise AbilityApiError("not_found", f"Agent {agent_id} 正在删除")
+            if isinstance(change, AgentWorkspacePatch):
+                if workspaces is None:
+                    raise AbilityApiError("capability_unavailable", "Workspace 配置未装配")
+                if project.archived_at is not None:
+                    raise AbilityApiError("resource_archived", "项目已归档", status=409)
+                core = await _call_config(_config_port(project).agents.config(agent_id=agent_id))
+                try:
+                    workspaces.update_agent_workspace(
+                        project, agent_id, change.override, change.expected_revision
+                    )
+                except WorkspaceRevisionConflictError as error:
+                    raise AbilityApiError(
+                        "conflict",
+                        str(error),
+                        detail={"current_revision": error.revision},
+                        status=409,
+                    ) from error
+                except ValueError as error:
+                    raise AbilityApiError("invalid_request", str(error), status=400) from error
+                workspace = workspaces.workspace_config_view(
+                    project, agent_id, current=core.state.working_directory
+                )
+                return AgentWorkspaceUpdateView(
+                    agent_id=agent_id, revision=workspace.revision, workspace=workspace
+                ).model_dump(mode="json")
+            result = await _call_config(
+                _config_port(project).agents.update_config(agent_id=agent_id, change=change)
+            )
+        return result.model_dump(mode="json")
+
+    @router.post("/projects/{project_id}/agents/{agent_id}/config/permission/explain")
+    async def _permission_explain(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        await _find(project, agent_id)
+        if project.find_deletion(agent_id=agent_id) is not None:
+            raise AbilityApiError("not_found", f"Agent {agent_id} 正在删除")
+        try:
+            query = PermissionExplainRequest.model_validate(await _body(request))
+        except ValidationError as error:
+            raise AbilityApiError(
+                "invalid_request",
+                "权限试算请求不合法",
+                detail={"errors": error.errors(include_context=False)},
+            ) from error
+        view = await _call_config(
+            _config_port(project).permissions.explain(agent_id=agent_id, request=query)
+        )
+        return view.model_dump(mode="json")
+
+    @router.get("/projects/{project_id}/permission-policy/presets")
+    async def _permission_presets(
+        project_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        project = await _project(request, project_id)
+        view = await _call_config(_config_port(project).permissions.presets())
+        return view.model_dump(mode="json")
 
     async def _create(
         project_id: str,
@@ -460,13 +593,13 @@ def build_agent_control_router(
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
         project = await _project(request, project_id)
-        agent = await _find(project, agent_id)
+        agent = next((item for item in project.agents if item.agent_id == agent_id), None)
         result = await projects.handle_command(
             "project_remove_agent",
             {
                 "project_id": project_id,
                 "agent_id": agent_id,
-                "agent_name": agent.name,
+                "agent_name": agent.name if agent is not None else "",
                 "expected_version": expected_revision,
             },
         )
@@ -495,6 +628,7 @@ class AgentControlUnit(SubjectUnit):
                     PROJECT_MANAGER,
                     PROJECT_STORE,
                     CORE_PORT_SERVICE,
+                    WORKSPACE_MANAGER,
                 }
             ),
             routes=RouteSpec(),
@@ -517,6 +651,7 @@ class AgentControlUnit(SubjectUnit):
             project_store=ctx.get(PROJECT_STORE.name),
             projects=ctx.get(PROJECT_MANAGER.name),
             core_ports=ctx.get(CORE_PORT_SERVICE.name),
+            workspaces=ctx.get(WORKSPACE_MANAGER.name),
         )
         endpoint.app.include_router(router)
         self._router = router

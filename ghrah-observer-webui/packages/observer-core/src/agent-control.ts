@@ -5,9 +5,21 @@
 import {
   AbilityTreeIdSchema,
   AgentAdminViewSchema,
+  AgentConfigResourcePatchSchema,
+  AgentConfigResourceViewSchema,
+  AgentConfigResourceUpdateViewSchema,
   AgentDeletedViewSchema,
+  PermissionExplainRequestSchema,
+  PermissionExplainViewSchema,
+  PermissionPresetsViewSchema,
   type AgentAdminView,
+  type AgentConfigResourcePatch,
+  type AgentConfigResourceView,
+  type AgentConfigResourceUpdateView,
   type AgentDeletedView,
+  type PermissionPresetsView,
+  type PermissionExplainRequest,
+  type PermissionExplainView,
 } from "@ghrah/protocol";
 import { HttpClient } from "./http.js";
 import { useConnectionStore } from "./stores/connection.js";
@@ -28,6 +40,16 @@ export interface AgentControlClientOptions {
  */
 export interface AgentControlClient {
   get(agentId: string): Promise<AgentAdminView>;
+  config(agentId: string): Promise<AgentConfigResourceView>;
+  updateConfig(
+    agentId: string,
+    change: AgentConfigResourcePatch,
+  ): Promise<AgentConfigResourceUpdateView>;
+  permissionPresets(): Promise<PermissionPresetsView>;
+  explainPermission(
+    agentId: string,
+    request: PermissionExplainRequest,
+  ): Promise<PermissionExplainView>;
   setDesiredState(
     agentId: string,
     state: AgentDesiredState,
@@ -47,7 +69,7 @@ export function createAgentControlClient(
     return `${base}/${AbilityTreeIdSchema.parse(agentId)}${suffix}`;
   }
 
-  function rejectTarget(view: AgentAdminView, agentId: string): void {
+  function rejectTarget(view: AgentAdminView | AgentConfigResourceView, agentId: string): void {
     if (view.project_id !== projectId || view.specification.agent_id !== agentId) {
       throw new Error("Agent control target mismatch");
     }
@@ -58,6 +80,37 @@ export function createAgentControlClient(
       const view = AgentAdminViewSchema.parse(await http.get<unknown>(agentPath(agentId)));
       rejectTarget(view, agentId);
       return view;
+    },
+    async config(agentId) {
+      const view = AgentConfigResourceViewSchema.parse(
+        await http.get<unknown>(agentPath(agentId, "/config")),
+      );
+      rejectTarget(view, agentId);
+      if (view.config.agent_id !== agentId) throw new Error("Agent control target mismatch");
+      return view;
+    },
+    async updateConfig(agentId, change) {
+      const parsed = AgentConfigResourcePatchSchema.parse(change);
+      const view = AgentConfigResourceUpdateViewSchema.parse(
+        await http.patch<unknown>(agentPath(agentId, "/config"), parsed),
+      );
+      if (view.agent_id !== agentId || view.kind !== parsed.kind) {
+        throw new Error("Agent control target mismatch");
+      }
+      return view;
+    },
+    async permissionPresets() {
+      return PermissionPresetsViewSchema.parse(
+        await http.get<unknown>(`/api/v1/projects/${projectId}/permission-policy/presets`),
+      );
+    },
+    async explainPermission(agentId, request) {
+      return PermissionExplainViewSchema.parse(
+        await http.post<unknown>(
+          agentPath(agentId, "/config/permission/explain"),
+          PermissionExplainRequestSchema.parse(request),
+        ),
+      );
     },
     async setDesiredState(agentId, state, expectedRevision) {
       const view = AgentAdminViewSchema.parse(

@@ -21,7 +21,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -97,6 +98,12 @@ class RuntimeRegistry:
     def set_ability_store_factory(self, factory: AbilityStoreFactory | None) -> None:
         """设置启动授权关系库工厂（装配方在构造后注入）。"""
         self._ability_store_factory = factory
+
+    @asynccontextmanager
+    async def lifecycle(self) -> AsyncIterator[None]:
+        """在持久化生命周期操作期间保持作用域挂载状态稳定。"""
+        async with self._lock:
+            yield
 
     async def ensure(self) -> RuntimeHandle:
         """取（或懒启动）本作用域单元。
@@ -273,6 +280,14 @@ class RuntimeRegistry:
         if not isinstance(tools, (list, tuple)):
             return None
         return tuple(str(item) for item in tools)
+
+    def working_directory_for(self, agent_id: str, run: str) -> Any:
+        """读取稳定身份及运行代次绑定的宿主目录。"""
+        handle = self._handle
+        if handle is None:
+            return None
+        read = getattr(handle.unit, "working_directory_for", None)
+        return read(agent_id, run) if callable(read) else None
 
     def run_id_for(self, agent_id: str) -> str | None:
         """同步解析某 Agent 当前的生命周期 run（离线返回 ``None``）。

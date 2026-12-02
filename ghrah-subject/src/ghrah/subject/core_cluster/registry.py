@@ -42,6 +42,7 @@ from ghrah.subject.runtime.ouroboros_bridge import mount_unit, wait_active
 from ghrah.subject.unit.base import CommandContext
 
 if TYPE_CHECKING:
+    from ghrah.protocol.ports.execution import ConfinedShellRunner, WorkingDirectory
     from ouroboros import Context, Fiber  # type: ignore[import-untyped]
 
     from ghrah.subject.config import SubjectConfig
@@ -509,6 +510,10 @@ def default_core_unit_factory(
     ability_store_resolver: Callable[[str, str], Awaitable[Any]] | None = None,
     shell_cwd_lookup: Callable[[str], Awaitable[str | None]] | None = None,
     shell_allow_lookup: Callable[[str], Awaitable[list[dict[str, str]]]] | None = None,
+    *,
+    workspace_root: str | None = None,
+    shell_runner_for: Callable[[str], ConfinedShellRunner] | None = None,
+    working_directory_lookup: Callable[[str, str], Awaitable[WorkingDirectory]] | None = None,
 ) -> Callable[[str, str, str], Any]:
     """生产工厂：(cluster_id, project_id, root_locator) → CoreUnit。
 
@@ -629,8 +634,8 @@ def default_core_unit_factory(
 
         core_config = CoreUnitConfig(
             project_id=project_id,
-            hitl_timeout=config.core.command_timeout,
-            workspace_root=config.workspace_root,
+            hitl_timeout=config.hitl.wait_timeout,
+            workspace_root=workspace_root if workspace_root is not None else config.workspace_root,
             # AgentConf 库路径与 REST 控制面同源：spawn 校验/默认 LLM 工厂读同一份库。
             # 仅在非空时传入：旧版 ghrah-core 没有该字段，未配置路径的部署不应因此起不来。
             **({"agentconf_db_path": config.agentconf_db_path} if config.agentconf_db_path else {}),
@@ -644,17 +649,22 @@ def default_core_unit_factory(
             hitl_consecutive_timeout_limit=config.hitl_policy.hitl_consecutive_timeout_limit,
             hitl_degraded_timeout=config.hitl_policy.hitl_degraded_timeout,
             environment_injection=config.hitl_policy.environment_injection,
+            **({"command_runner": shell_runner_for(project_id)} if shell_runner_for else {}),
             # 实例配置快照：运行期配置权威落在项目 Root 内，与链库同目录。
             agent_instances_path=str(
                 ProjectPaths.from_locator(project_root_locator).db_dir / "agents.sqlite3"
             ),
             shell_cwd_provider=shell_cwd_provider if shell_cwd_lookup is not None else None,
+            working_directory_provider=partial(working_directory_lookup, project_id)
+            if working_directory_lookup is not None
+            else None,
             shell_allow_lookup=partial(shell_allow_lookup, project_id)
             if shell_allow_lookup is not None
             else None,
             # 能力来源装配模式：同一模式决定声明目录、工具实例与 Skill 读取服务。
             ability_install_root=config.ability.install_root,
             ability_filesystem_roots=config.ability.filesystem_roots,
+            permission_authority=config.ability.permission_authority,
             mcp=config.mcp,
             llm_factory=llm_factory,
             host_command_grants=_PROJECT_AGENT_MANAGE_HOST_COMMAND_GRANTS,

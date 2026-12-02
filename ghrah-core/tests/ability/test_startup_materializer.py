@@ -892,6 +892,67 @@ async def test_project_shell_cwd_is_checked_against_the_tool_grant(store, tmp_pa
     assert allowed.data["working_dir"] == str(workspace)
 
 
+async def test_confined_shell_denies_stale_read_roots_after_rebinding(store, tmp_path):
+    from ghrah.ability.execution.shell import ConfinedShellRunner, ShellExecution
+
+    agent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    seen = []
+
+    async def cwd() -> str:
+        return str(nested)
+
+    async def shell(command, directory, roots, excluded, write_roots):
+        seen.append(roots)
+        return ShellExecution(0, "ok", "")
+
+    assembly, resolved = _resolved(
+        AGENT_YAML[: AGENT_YAML.index("abilities:")]
+        + "abilities:\n  - type: conversation\n  - ref: ghrah.shell.execute_command\n"
+    )
+    materializer = _materializer(
+        store,
+        assembly,
+        tmp_path,
+        shell_cwd_provider=cwd,
+        command_runner=ConfinedShellRunner(shell),
+    )
+    table = await materializer.materialize(agent=agent, resolved=resolved)
+    tool = next(item for item in table.abilities if item.name == "execute_command")
+    binding = next(item for item in table.tools if item.member == "execute_command")
+    call = make_call(member="execute_command", arguments={"command": "pwd"})
+    services = make_services()
+    assert (await tool.execute(call, services)).outcome.value == "success"
+
+    grant = next(item for item in await store.grants(DEPLOY, agent) if item.alias == binding.alias)
+    revision = await store.write_grant(
+        DEPLOY,
+        agent,
+        GrantAbilityRequest(
+            alias=grant.alias,
+            instance_id=grant.instance_id,
+            members=list(grant.members),
+            allowed_roots=[str(nested)],
+            expected_revision=await store.agent_revision(DEPLOY, agent),
+        ),
+    )
+    await store.write_bind_tool(
+        DEPLOY,
+        agent,
+        BindToolRequest(
+            alias=binding.alias,
+            member=binding.member,
+            tool_name=binding.tool_name,
+            expected_revision=revision,
+        ),
+    )
+    denied = await tool.execute(call, services)
+    assert denied.outcome.value == "failure"
+    assert "Shell grant changed" in denied.data["error"]
+    assert seen == [(str(tmp_path),)]
+
+
 async def test_project_shell_cwd_inside_filesystem_roots_is_admitted(store, tmp_path):
     """项目 shell 目录落在部署文件根内时，shell 授予根必须覆盖它（事故回归）。
 
@@ -966,6 +1027,61 @@ def _shell_manifest():
         AGENT_YAML[: AGENT_YAML.index("abilities:")]
         + "abilities:\n  - type: conversation\n  - ref: ghrah.shell.execute_command\n"
     )
+
+
+async def test_managed_version_migration_keeps_narrow_shell_grant(store, tmp_path):
+    """同一份能力换成版本化实例时，保留管理员收窄的读根和显式写根。"""
+    from ghrah.protocol.ports.execution import WorkingDirectory
+
+    agent = "a" * 32
+    workspace = tmp_path / "workspace"
+    read_root = workspace / "narrow"
+    write_root = read_root / "dist"
+    write_root.mkdir(parents=True)
+    assembly, resolved = _shell_manifest()
+
+    await migrate_agent(
+        store,
+        agent,
+        grants=[MigrationGrant(package="ghrah.shell", members=("execute_command",))],
+        workspace_root=str(workspace),
+    )
+    before = next(grant for grant in await store.grants(DEPLOY, agent) if grant.alias == "shell")
+    await store.write_grant(
+        DEPLOY,
+        agent,
+        GrantAbilityRequest(
+            alias=before.alias,
+            instance_id=before.instance_id,
+            members=list(before.members),
+            allowed_roots=[str(read_root)],
+            shell_write_roots=[str(write_root)],
+            expected_revision=await store.agent_revision(DEPLOY, agent),
+        ),
+    )
+
+    async def verify(_paths):
+        pass
+
+    async def directory(_agent):
+        return WorkingDirectory(read_root, verify)
+
+    shell = next(
+        item for item in resolved.abilities if item.ability_name == "ghrah.shell.execute_command"
+    )
+    shell.package_version = "0.1.0"
+    materializer = _materializer(
+        store, assembly, workspace, policy=None, working_directory_provider=directory
+    )
+    await materializer.materialize(agent=agent, resolved=resolved)
+    after = next(grant for grant in await store.grants(DEPLOY, agent) if grant.alias == "shell")
+    assert after.instance_id != before.instance_id
+    assert after.roots == (str(read_root),)
+    assert after.shell_write_roots == (str(write_root),)
+
+    await materializer.materialize(agent=agent, resolved=resolved)
+    repeated = next(grant for grant in await store.grants(DEPLOY, agent) if grant.alias == "shell")
+    assert repeated == after
 
 
 async def test_no_policy_instance_root_change_keeps_other_agents_facts(store, tmp_path):
@@ -1160,3 +1276,78 @@ async def test_shell_memory_reaches_hook_and_execution_recheck(store, tmp_path):
     denied = await executor.execute_ability(tool, call, services)
     assert denied.outcome.value == "failure"
     assert len(executed) == 1
+
+
+async def test_managed_directory_controls_file_and_shell_paths_on_each_run(store, tmp_path):
+    from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
+
+    assembly, resolved = _resolved(AGENT_YAML + "  - ref: ghrah.shell.execute_command\n")
+    agent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    mount = tmp_path / "repo"
+    nested = mount / "nested"
+    nested.mkdir(parents=True)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    (mount / "a.txt").write_text("inherited", encoding="utf-8")
+    (nested / "a.txt").write_text("overridden", encoding="utf-8")
+    (extra / "a.txt").write_text("independent", encoding="utf-8")
+    saved = mount
+    valid = True
+
+    async def verify(_paths):
+        if not valid:
+            raise WorkingDirectoryError("Workspace mount is no longer registered")
+
+    async def directory(_agent):
+        return WorkingDirectory(saved, verify)
+
+    materializer = _materializer(
+        store,
+        assembly,
+        tmp_path,
+        filesystem_roots=(str(mount), str(extra)),
+        working_directory_provider=directory,
+    )
+    result = await materializer.materialize(agent=agent, resolved=resolved)
+    services = make_services()
+    read_file = next(tool for tool in result.abilities if tool.name == "read_file")
+    command = next(tool for tool in result.abilities if tool.name == "execute_command")
+    call = make_call(arguments={"file_path": "a.txt"})
+    saved = nested
+    first = await read_file.execute(call, services)
+    assert first.outcome.value == "success" and "inherited" in first.data["content"]
+    independent = await read_file.execute(
+        make_call(arguments={"file_path": str(extra / "a.txt")}), services
+    )
+    assert independent.outcome.value == "success"
+    executed = await command.execute(make_call(arguments={"command": "pwd -P"}), services)
+    assert executed.outcome.value == "success"
+    assert executed.data["stdout"].strip() == str(mount)
+    overridden = await command.execute(
+        make_call(arguments={"command": "pwd -P", "working_dir": "nested"}), services
+    )
+    assert overridden.data["working_dir"] == str(nested)
+
+    binding = next(item for item in result.tools if item.member == "read_file")
+    grant = next(item for item in await store.grants(DEPLOY, agent) if item.alias == binding.alias)
+    await store.write_grant(
+        DEPLOY,
+        agent,
+        GrantAbilityRequest(
+            alias=grant.alias,
+            instance_id=grant.instance_id,
+            members=list(grant.members),
+            allowed_roots=[str(nested)],
+            expected_revision=await store.agent_revision(DEPLOY, agent),
+        ),
+    )
+
+    restored = await materializer.materialize(agent=agent, resolved=resolved)
+    read_file = next(tool for tool in restored.abilities if tool.name == "read_file")
+    second = await read_file.execute(call, services)
+    assert second.outcome.value == "success" and "overridden" in second.data["content"]
+    grant = next(item for item in await store.grants(DEPLOY, agent) if item.alias == binding.alias)
+    assert grant.roots == (str(nested),)
+    valid = False
+    rejected = await read_file.execute(call, services)
+    assert rejected.outcome.value == "failure" and "no longer registered" in rejected.data["error"]
