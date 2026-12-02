@@ -130,6 +130,7 @@ export interface MockDeliveryRecord {
   display_state?: string;
   queue_position?: number;
   cancelable?: boolean;
+  consumed_node_id?: string | null;
 }
 
 interface AgentRecord {
@@ -796,9 +797,17 @@ export class MockState {
           (item.message.sender_id === payload.agent_id ||
             item.deliveries.some((delivery) => delivery.recipient_id === payload.agent_id)),
       );
-      return item
-        ? ok({ message: item.message, deliveries: item.deliveries })
-        : fail("message_not_found");
+      if (item) return ok({ message: item.message, deliveries: item.deliveries });
+      const match = this._roomMailboxDelivery(
+        payload.project_id,
+        (entry, delivery) =>
+          mockMessageId(entry) === op.message_id && delivery.recipient_id === payload.agent_id,
+      );
+      if (!match) return fail("message_not_found");
+      return ok({
+        message: { message_id: op.message_id },
+        deliveries: [mockDeliveryView(match.delivery, op.message_id)],
+      });
     }
     if (
       op.type === "mailbox.retry" ||
@@ -810,12 +819,19 @@ export class MockState {
         (project.status !== "active" || agent.runtimeState !== "running")
       )
         return fail("agent_not_running");
-      const delivery = this._directMessages
-        .filter((item) => item.projectId === payload.project_id)
-        .flatMap((item) => item.deliveries)
-        .find(
-          (item) => item.delivery_id === op.delivery_id && item.recipient_id === payload.agent_id,
-        );
+      const roomMatch = this._roomMailboxDelivery(
+        payload.project_id,
+        (_entry, delivery) =>
+          delivery.delivery_id === op.delivery_id && delivery.recipient_id === payload.agent_id,
+      );
+      const delivery =
+        roomMatch?.delivery ??
+        this._directMessages
+          .filter((item) => item.projectId === payload.project_id)
+          .flatMap((item) => item.deliveries)
+          .find(
+            (item) => item.delivery_id === op.delivery_id && item.recipient_id === payload.agent_id,
+          );
       if (!delivery) return fail("delivery_not_found");
       if (op.type === "mailbox.cancel") {
         if (delivery.state !== "pending" || delivery.turn_id || delivery.consumed_node_id)
@@ -828,11 +844,21 @@ export class MockState {
         delivery.queue_position = 0;
         return ok({ delivery });
       }
-      if (op.type === "mailbox.retry" && delivery.error === "cancelled_by_user") {
+      if (
+        op.type === "mailbox.retry" &&
+        (delivery.state === "failed" || delivery.state === "interrupted") &&
+        !delivery.consumed_node_id &&
+        !delivery.blocked_reason
+      ) {
         delivery.state = "pending";
         delivery.error = null;
+        delivery.turn_id = null;
         delivery.display_state = "queued";
         delivery.cancelable = true;
+        delivery.queue_position = undefined;
+        if (roomMatch) {
+          this._scheduleRoomDelivery(roomMatch.room, roomMatch.entry, delivery);
+        }
         return ok({ delivery });
       }
       return fail("invalid_delivery_state");
@@ -1622,11 +1648,15 @@ export class MockState {
     author: string;
     author_type: "agent" | "human";
     data?: Record<string, unknown>;
+    delivery_policy?: "inject" | "queue";
   }): CommandOutcome {
     const room = this.rooms.get(p.room_id);
     if (!room) return fail(`room not found: ${p.room_id}`);
     const guard = this._activeRoomGuard(room);
     if (guard) return guard;
+    const policy = p.delivery_policy ?? "queue";
+    if (policy === "inject" && p.author_type !== "human")
+      return fail("delivery_policy_not_allowed");
     const memberIdentity = (value: string): string => {
       const matches = room.members.filter(
         (member) => member.subject === value || member.subject_name === value,
@@ -1669,21 +1699,41 @@ export class MockState {
     };
     this.roomLogs.get(room.room_id)!.push(entry);
     this.emit(EventType.ROOM_LOG_APPENDED, { entry });
-    this._startDeliverySimulation(room, entry);
-    return ok({ entry });
+    const records = this._startDeliverySimulation(room, entry, policy);
+    const deliveries = records.map((record) => {
+      const view = mockDeliveryView(record, mockMessageId(entry));
+      return {
+        delivery_id: record.delivery_id,
+        policy,
+        policy_applied: policy === "inject" && view.turn_id !== null,
+        turn_id: view.turn_id,
+        display_state: view.display_state,
+        queue_position: view.queue_position,
+      };
+    });
+    return ok(records.length ? { entry, deliveries } : { entry });
   }
 
-  /**
-   * 为一条刚落账的 room 消息建投递记录并起推进定时器。
-   *
-   * 只在 ``simulateDeliveries`` 开启时动作（默认关闭，不扰动既有用例）。
-   * 记录**不经事件**下发：真实 Core 也只在 ``room_get_log`` 读通时注入
-   * ``data.deliveries``，前端靠轮询 ``room_get_log`` 取得推进结果。
-   * 之所以不重发 ``ROOM_LOG_APPENDED``：前端 ``onRoomLogAppended`` 仅以其作为 transcript 失效信号，
-   * 同 id 重发会被静默丢弃，达不到刷新目的。
-   */
-  private _startDeliverySimulation(room: RoomInfoPayload, entry: RoomLogEntryPayload): void {
-    if (!this._simulateDeliveries) return;
+  private _roomMailboxDelivery(
+    projectId: string,
+    predicate: (entry: RoomLogEntryPayload, delivery: MockDeliveryRecord) => boolean,
+  ) {
+    for (const room of this.rooms.values()) {
+      if (room.project_id !== projectId) continue;
+      for (const entry of this.roomLogs.get(room.room_id) ?? []) {
+        const delivery = this._deliveries.get(entry.id)?.find((item) => predicate(entry, item));
+        if (delivery) return { room, entry, delivery };
+      }
+    }
+    return undefined;
+  }
+
+  private _startDeliverySimulation(
+    room: RoomInfoPayload,
+    entry: RoomLogEntryPayload,
+    policy: "inject" | "queue",
+  ): MockDeliveryRecord[] {
+    if (!this._simulateDeliveries) return [];
     const declared = entry.data?.targets;
     const targeted = Array.isArray(declared) && declared.length > 0;
     const recipients = targeted
@@ -1691,38 +1741,67 @@ export class MockState {
       : room.members
           .filter((member) => member.subject_type === "agent")
           .map((member) => member.subject);
-    if (recipients.length === 0) return;
-    this._deliveries.set(
-      entry.id,
-      recipients.map((recipient) => ({
+    if (recipients.length === 0) return [];
+    const records = recipients.map((recipient): MockDeliveryRecord => {
+      const session = this.actionStates.get(agentKey(room.project_id, recipient))?.activeSessionId;
+      const active =
+        policy === "inject" && session
+          ? [...this._roomTurns.values()].find(
+              ({ projectId, roomId, turn }) =>
+                projectId === room.project_id &&
+                roomId === room.room_id &&
+                turn.agent_name === recipient &&
+                turn.session_id === session &&
+                isActiveTurn(turn),
+            )
+          : undefined;
+      return {
         delivery_id: uuid(),
         recipient_id: recipient,
         state: "pending",
         error: null,
         blocked_reason: null,
-      })),
-    );
-    const advance = (next: string, delay: number) => {
-      const timer = setTimeout(() => {
-        const records = this._deliveries.get(entry.id);
-        if (!records) return;
-        for (const record of records) {
-          if (record.state === "pending" || record.state === "processing") {
-            record.state = next;
-            if (next === "processing" && (entry.author_type === "human" || targeted)) {
-              this._openRoomTurn(room, entry, record);
-            } else if (next === "completed" && record.turn_id) {
-              this._closeRoomTurn(record.turn_id);
-            }
-          }
-        }
-        this._deliveryTimers.delete(`${entry.id}:${next}`);
-      }, delay);
-      this._deliveryTimers.set(`${entry.id}:${next}`, timer);
-    };
-    // 两拍推进：先 processing 表示已接手，再 completed 表示接收回调返回。
-    advance("processing", this._deliveryIntervalMs);
-    advance("completed", this._deliveryIntervalMs * 2);
+        ...(policy === "inject" && { delivery_policy: policy }),
+        ...(active && { turn_id: active.turn.turn_id, display_state: "injected" }),
+      };
+    });
+    this._deliveries.set(entry.id, records);
+    for (const record of records) {
+      if (!record.turn_id) this._scheduleRoomDelivery(room, entry, record);
+    }
+    return records;
+  }
+
+  private _scheduleRoomDelivery(
+    room: RoomInfoPayload,
+    entry: RoomLogEntryPayload,
+    delivery: MockDeliveryRecord,
+  ): void {
+    const key = delivery.delivery_id;
+    const prior = this._deliveryTimers.get(key);
+    if (prior) clearTimeout(prior);
+    const start = setTimeout(() => {
+      this._deliveryTimers.delete(key);
+      if (!this._deliveries.get(entry.id)?.includes(delivery) || delivery.state !== "pending")
+        return;
+      delivery.state = "processing";
+      delivery.display_state = undefined;
+      delivery.cancelable = undefined;
+      if (
+        entry.author_type === "human" ||
+        (Array.isArray(entry.data.targets) && entry.data.targets.length)
+      )
+        this._openRoomTurn(room, entry, delivery);
+      const complete = setTimeout(() => {
+        this._deliveryTimers.delete(key);
+        if (!this._deliveries.get(entry.id)?.includes(delivery) || delivery.state !== "processing")
+          return;
+        delivery.state = "completed";
+        if (delivery.turn_id) this._closeRoomTurn(delivery.turn_id);
+      }, this._deliveryIntervalMs);
+      this._deliveryTimers.set(key, complete);
+    }, this._deliveryIntervalMs);
+    this._deliveryTimers.set(key, start);
   }
 
   private _openRoomTurn(
@@ -2036,6 +2115,18 @@ export class MockState {
       node_count: nodes.length,
       duration_ms: Math.max(0, Date.parse(turn.closed_at) - Date.parse(turn.opened_at)),
     };
+    const room = this.rooms.get(record.roomId);
+    if (room) {
+      for (const entry of this.roomLogs.get(room.room_id) ?? []) {
+        for (const delivery of this._deliveries.get(entry.id) ?? []) {
+          if (delivery.turn_id !== turnId || delivery.display_state !== "injected") continue;
+          delivery.turn_id = null;
+          delivery.delivery_policy = "queue";
+          delivery.display_state = undefined;
+          this._scheduleRoomDelivery(room, entry, delivery);
+        }
+      }
+    }
     this.emit(EventType.TURN_CLOSED, {
       project_id: projectId,
       agent_id: turn.agent_name,

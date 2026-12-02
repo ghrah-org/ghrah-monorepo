@@ -79,6 +79,8 @@ test("Room reads transcript and reconciles identical sends without the WS histor
     await expect(page.locator("[data-ability=end_task]")).toHaveText(/Archived final reply/);
 
     const composer = page.locator(".chat-composer");
+    const policy = composer.getByRole("combobox", { name: "Delivery policy" });
+    await policy.selectOption("inject");
     for (let count = 0; count < 2; count += 1) {
       await composer.locator("textarea").fill("same text twice");
       await composer.locator('button[type="submit"]').click();
@@ -88,6 +90,10 @@ test("Room reads transcript and reconciles identical sends without the WS histor
     ).toHaveCount(2);
     await expect(page.locator("[data-pending=true]")).toHaveCount(0);
     expect(wsRoomSends).toHaveLength(2);
+    expect(wsRoomSends.map((payload) => JSON.parse(payload).payload.delivery_policy)).toEqual([
+      "inject",
+      "queue",
+    ]);
 
     await page.locator('button[aria-controls="room-detail-drawer"]').click();
     const manual = page.waitForResponse((response) => {

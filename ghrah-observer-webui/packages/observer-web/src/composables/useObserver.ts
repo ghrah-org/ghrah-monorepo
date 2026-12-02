@@ -20,6 +20,7 @@ import {
   resolveProjectApiMode,
   RestProjectObserverClient,
   type RollbackPreviewOptions,
+  type RoomSendOptions,
   type RoomTarget,
   type SessionTarget,
   type TranscriptReader,
@@ -33,11 +34,13 @@ import {
   useManifestsStore,
   useProjectsStore,
   useRoomsStore,
+  useTranscriptStore,
 } from "@ghrah/observer-core";
 import {
   type AbilityDefinitionPayload,
   type AgentConfigPayload,
   type ContentBlock,
+  DeliveryViewSchema,
   RoomLogEntryPayloadSchema,
   type TurnRollbackPreviewView,
 } from "@ghrah/protocol";
@@ -305,16 +308,23 @@ export function useObserver() {
     content: string,
     targets?: string[],
     blocks?: ContentBlock[],
+    options?: RoomSendOptions,
   ) {
     const current = observer;
     if (!current || connection.state !== "connected" || !isActiveRoom(target)) return null;
     current.reader.invalidate(target);
     try {
-      const result = await current.client.roomSend(target.roomId, {
-        message: content,
-        ...(targets && targets.length > 0 ? { targets } : {}),
-        ...(blocks && blocks.length > 0 ? { content_blocks: blocks } : {}),
-      });
+      const result = await current.client.roomSend(
+        target.roomId,
+        {
+          message: content,
+          ...(targets && targets.length > 0 ? { targets } : {}),
+          ...(blocks && blocks.length > 0 ? { content_blocks: blocks } : {}),
+        },
+        undefined,
+        undefined,
+        options,
+      );
       if (observer !== current) return undefined;
       if (result.success) {
         const data = result.data;
@@ -391,6 +401,57 @@ export function useObserver() {
 
   async function refreshRoom(target: RoomTarget) {
     if (isActiveRoom(target)) await observer?.reader.refreshRoom(target);
+  }
+
+  function roomDelivery(target: RoomTarget, entryId: string, deliveryId: string) {
+    const current = observer;
+    if (!current || connection.state !== "connected" || !isActiveRoom(target))
+      throw new Error("delivery_unavailable");
+    const entry = useTranscriptStore()
+      .entriesOf(target)
+      .find((item) => item.entry_id === entryId);
+    const delivery = entry?.deliveries.find((item) => item.delivery_id === deliveryId);
+    if (!entry?.message_id || !delivery || delivery.message_id !== entry.message_id) {
+      throw new Error("delivery_not_found");
+    }
+    const mailbox = current.client.agent(target.projectId, delivery.recipient_id).mailbox;
+    return { current, delivery, mailbox };
+  }
+
+  async function checkRoomDeliveryRetry(target: RoomTarget, entryId: string, deliveryId: string) {
+    const { current, delivery, mailbox } = roomDelivery(target, entryId, deliveryId);
+    const result = await mailbox.getMessage(delivery.message_id);
+    const view = DeliveryViewSchema.array().safeParse(result.deliveries);
+    if (observer !== current || !view.success) return false;
+    return view.data.some(
+      (item) =>
+        item.delivery_id === deliveryId &&
+        item.message_id === delivery.message_id &&
+        item.recipient_id === delivery.recipient_id &&
+        (item.state === "failed" || item.state === "interrupted") &&
+        !item.consumed_node_id &&
+        !item.blocked_reason &&
+        !item.result_ready,
+    );
+  }
+
+  async function changeRoomDelivery(
+    target: RoomTarget,
+    entryId: string,
+    deliveryId: string,
+    action: "cancel" | "retry",
+  ) {
+    const { current, delivery, mailbox } = roomDelivery(target, entryId, deliveryId);
+    try {
+      if (action === "cancel" && !delivery.cancelable) throw new Error("delivery_not_cancelable");
+      await mailbox[action](deliveryId);
+    } finally {
+      if (observer === current) {
+        await current.reader
+          .refreshEntry(target, entryId)
+          .catch(() => current.reader.invalidate(target));
+      }
+    }
   }
 
   async function loadTurnDetail(roomId: string, turnId: string) {
@@ -682,6 +743,8 @@ export function useObserver() {
     loadTranscript,
     loadOlder,
     refreshRoom,
+    checkRoomDeliveryRetry,
+    changeRoomDelivery,
     loadTurnDetail,
     listProjects,
     createProject,

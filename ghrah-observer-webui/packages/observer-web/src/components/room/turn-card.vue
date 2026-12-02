@@ -209,20 +209,16 @@ function toggle() {
               <InsertNote
                 v-for="{ entry, step } in inserts"
                 :key="entry.entry_id"
-                mode="inline"
                 :entry="entry"
                 :step="step"
-                :project-id="projectId ?? ''"
               />
             </template>
           </div>
           <InsertNote
             v-for="{ entry, step } in timeline.remaining"
             :key="entry.entry_id"
-            mode="inline"
             :entry="entry"
             :step="step"
-            :project-id="projectId ?? ''"
           />
           <EntryContent
             v-for="{ entry, blocks } in replies"
@@ -235,6 +231,11 @@ function toggle() {
           />
           <div v-if="inserted.waitingInserts.length" class="insert-waiting">
             {{ t("room.insert.waiting") }}
+            <InsertNote
+              v-for="entry in inserted.waitingInserts"
+              :key="entry.entry_id"
+              :entry="entry"
+            />
           </div>
           <div v-if="waits.length || $slots.waits" class="tc-wait-list">
             <WaitRow v-for="request in waits" :key="request.requestId" :request="request" />

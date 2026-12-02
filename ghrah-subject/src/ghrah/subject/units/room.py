@@ -85,6 +85,20 @@ class RoomUnit(SubjectUnit):
             ports.remember_locator(project_id, locator)
             return await ports.for_project(project_id).transcript.facts(query)
 
+        async def injection_turns(
+            room: RoomRecord, locator: str, recipients: list[str]
+        ) -> list[str]:
+            if not recipients:
+                return []
+            facts = await read_facts(
+                room.project_id,
+                locator,
+                RoomFactsQuery(
+                    room_id=room.room_id, active_agent_ids=recipients, include_turns=True
+                ),
+            )
+            return [turn.turn_id for turn in facts.turns]
+
         async def project_roots() -> dict[str, str]:
             result = await project_manager.handle_command("project_list", {"archived": None})
             projects = (result.get("data") or {}).get("projects", [])
@@ -154,20 +168,26 @@ class RoomUnit(SubjectUnit):
                     "error": f"agent {reason} in room project: {target}",
                 }
             agent, handle = resolved[0]
+            agent_id = str(agent.get("agent_id") or target)
+            metadata: dict[str, Any] = {
+                "room_id": room_id,
+                "project_id": room.project_id,
+                "agent_id": agent_id,
+            }
+            if delivery_policy == "inject":
+                metadata["allowed_injection_turn_ids"] = await injection_turns(
+                    room, str(project.get("project_root_locator") or ""), [agent_id]
+                )
             return await handle.send_message(
                 SendMessagePayload(
                     project_id=room.project_id,
-                    agent_id=str(agent.get("agent_id") or target),
+                    agent_id=agent_id,
                     target=str(agent["name"]),
                     content=content,
                     sender=sender,
                     content_blocks=blocks,
                     delivery_policy=delivery_policy,
-                    metadata={
-                        "room_id": room_id,
-                        "project_id": room.project_id,
-                        "agent_id": str(agent.get("agent_id") or target),
-                    },
+                    metadata=metadata,
                 )
             )
 
@@ -225,6 +245,10 @@ class RoomUnit(SubjectUnit):
                     if has_message or blocks is not None
                     else []
                 )
+                if payload.delivery_policy == "inject":
+                    meta["allowed_injection_turn_ids"] = await injection_turns(
+                        room, project["project_root_locator"], targets
+                    )
                 try:
                     message = await manager.send_external(
                         sender=payload.author,

@@ -97,6 +97,36 @@ afterEach(async () => {
 });
 
 describe("mock-server 协议层", () => {
+  it("replays an identical Room send once and rejects a policy change for the same request", async () => {
+    const client = await makeClient();
+    try {
+      const roomId = await setupRoom(client);
+      const payload = {
+        room_id: roomId,
+        author: "user",
+        author_type: "human",
+        delivery_policy: "inject",
+        data: { message: "Replay this delivery." },
+      };
+      const requestId = crypto.randomUUID();
+      const send = (policy: string) =>
+        requestWithId(
+          client,
+          CommandType.ROOM_SEND,
+          { ...payload, delivery_policy: policy },
+          requestId,
+        );
+      const accepted = await send("inject");
+      expect(accepted.success).toBe(true);
+      expect((await send("inject")).data).toEqual(accepted.data);
+      expect(await send("queue")).toMatchObject({ success: false, error: "idempotency_conflict" });
+      const log = await request(client, CommandType.ROOM_GET_LOG, { room_id: roomId });
+      expect(log.data).toMatchObject({ entries: [(accepted.data as { entry: unknown }).entry] });
+    } finally {
+      await client.disconnect();
+    }
+  });
+
   it("unsubscribe distinguishes names with the same concatenation", async () => {
     const client = await makeClient();
     try {

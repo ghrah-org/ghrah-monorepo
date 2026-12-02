@@ -4,6 +4,7 @@
 
 import type { TranscriptEntryView } from "@ghrah/protocol";
 import type { ChatBlock } from "../block-compat.js";
+import type { RoomSendOptions } from "../client.js";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { type ChatEntry, contentBlocksFromData, withTextContent } from "../projection.js";
@@ -11,11 +12,17 @@ import type { AgentTarget, RoomTarget } from "../scope.js";
 
 export const DEFAULT_HUMAN_AUTHOR = "user";
 
+export interface RoomSendAttempt extends Required<RoomSendOptions> {
+  blocks: ChatBlock[];
+}
+
 export interface OptimisticChatEntry extends ChatEntry {
   projectId: string;
   roomId: string;
   clientSeq: number;
   serverEntryId?: string;
+  roomSend?: RoomSendAttempt;
+  retryableSend?: boolean;
 }
 
 export const useChatStore = defineStore("ghrah-chat", () => {
@@ -36,6 +43,7 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     roomId: string;
     targets?: string[];
     blocks?: ChatBlock[];
+    roomSend?: RoomSendAttempt;
   }): OptimisticChatEntry {
     const clientSeq = ++lastClientSeq;
     const blocks = withTextContent(partial.blocks, partial.content);
@@ -55,6 +63,7 @@ export const useChatStore = defineStore("ghrah-chat", () => {
       roomId: partial.roomId,
       targets: partial.targets?.length ? partial.targets : undefined,
       pending: true,
+      ...(partial.roomSend && { roomSend: partial.roomSend }),
     };
     entries.value = [...entries.value, entry];
     return entry;
@@ -147,17 +156,44 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     if (index >= 0) failPending(index, error);
   }
 
-  function markPendingErrorBySeq(target: RoomTarget, clientSeq: number, error: string) {
+  function markPendingErrorBySeq(
+    target: RoomTarget,
+    clientSeq: number,
+    error: string,
+    retryableSend = false,
+  ) {
     const index = entries.value.findIndex(
       (entry) => entry.clientSeq === clientSeq && pendingForRoom(entry, target),
     );
-    if (index >= 0) failPending(index, error);
+    if (index >= 0) failPending(index, error, retryableSend);
   }
 
-  function failPending(index: number, error: string) {
+  function failPending(index: number, error: string, retryableSend = false) {
     const next = [...entries.value];
-    next[index] = { ...next[index], pending: false, error };
+    next[index] = {
+      ...next[index],
+      pending: false,
+      error,
+      ...(retryableSend && { retryableSend }),
+    };
     entries.value = next;
+  }
+
+  function retryRoomSend(target: RoomTarget, clientSeq: number): OptimisticChatEntry | undefined {
+    const index = entries.value.findIndex(
+      (entry) =>
+        !entry.pending &&
+        entry.retryableSend &&
+        entry.roomSend &&
+        entry.clientSeq === clientSeq &&
+        entry.projectId === target.projectId &&
+        entry.roomId === target.roomId,
+    );
+    const entry = entries.value[index];
+    if (!entry) return undefined;
+    const retry = { ...entry, pending: true, retryableSend: false, error: undefined };
+    entries.value[index] = retry;
+    return retry;
   }
 
   const allEntries = computed<ChatEntry[]>(() => entries.value);
@@ -201,6 +237,7 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     clearBlockLoss,
     markPendingError,
     markPendingErrorBySeq,
+    retryRoomSend,
     clearAgent,
     clearRoom,
     clearProject,

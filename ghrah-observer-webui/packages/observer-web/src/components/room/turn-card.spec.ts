@@ -136,7 +136,8 @@ describe("TurnCard", () => {
     expect(wrapper.get(".insert-note--inline").text()).toBe(
       "↶ injected · step 2 · Check the logs.",
     );
-    expect(wrapper.get(".insert-waiting").text()).toBe("Waiting to be consumed");
+    expect(wrapper.get(".insert-waiting").text()).toContain("Waiting to be consumed");
+    expect(wrapper.get(".insert-waiting .insert-note--inline").text()).toBe("↶ Check the logs.");
   });
 
   it("shows the compact badge and token change on a compact-only turn", async () => {

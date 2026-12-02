@@ -97,6 +97,7 @@ export class AgentEntity {
       this.call({ type: "mailbox.list_outbox", limit, before_seq: beforeSeq }),
     getMessage: (messageId: string) =>
       this.call({ type: "mailbox.get_message", message_id: messageId }),
+    cancel: (deliveryId: string) => this.call({ type: "mailbox.cancel", delivery_id: deliveryId }),
     retry: (deliveryId: string) => this.call({ type: "mailbox.retry", delivery_id: deliveryId }),
     resume: (deliveryId: string) => this.call({ type: "mailbox.resume", delivery_id: deliveryId }),
   };

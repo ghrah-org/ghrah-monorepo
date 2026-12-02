@@ -5,7 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 -->
 
 <script setup lang="ts">
-import type { ChatBlock } from "@ghrah/observer-core";
+import type { ChatBlock, OptimisticChatEntry } from "@ghrah/observer-core";
+import { generateRequestId, type RoomSendPayload } from "@ghrah/protocol";
 import {
   useAgentsStore,
   useChatStore,
@@ -33,6 +34,7 @@ import ConversationResizer from "./conversation-resizer.vue";
 import MessageInput from "./message-input.vue";
 import RoomDetailDrawer, { type DeliveryDiagnostic } from "./room-detail-drawer.vue";
 import UiButton from "@/components/ui/button.vue";
+import UiSelect from "@/components/ui/select.vue";
 
 const props = defineProps<{
   projectId: string;
@@ -171,6 +173,14 @@ const roomMeta = computed(() => {
   });
 });
 
+const deliveryPolicy = ref<RoomSendPayload["delivery_policy"]>("queue");
+watch(
+  () => [props.projectId, props.roomId],
+  () => {
+    deliveryPolicy.value = "queue";
+  },
+);
+
 async function handleSend(targets: string[], content: string, blocks: ChatBlock[] = []) {
   const projectId = props.projectId;
   const roomId = props.roomId;
@@ -186,23 +196,43 @@ async function handleSend(targets: string[], content: string, blocks: ChatBlock[
     agentName: "",
     targets,
     blocks,
+    roomSend: { requestId: generateRequestId(), deliveryPolicy: deliveryPolicy.value, blocks },
   });
-  roomSend(target, pending.clientSeq, content, targets, blocks)
-    .then((r) => {
-      if (r === null)
-        chat.markPendingErrorBySeq(target, pending.clientSeq, t("chat.sendFailedDisconnected"));
-      else if (r && !r.success)
-        chat.markPendingErrorBySeq(target, pending.clientSeq, r.error ?? t("agentEntity.failed"));
-    })
-    .catch((e) =>
-      chat.markPendingErrorBySeq(
-        target,
-        pending.clientSeq,
-        t("chat.sendFailed", { msg: String(e ?? "") }),
-      ),
-    );
+  deliveryPolicy.value = "queue";
+  void sendPending(pending);
   sticky.value = true;
   await nextTick(() => scrollToBottom());
+}
+
+async function sendPending(entry: OptimisticChatEntry) {
+  const { projectId, roomId, clientSeq } = entry;
+  if (!entry.roomSend) return;
+  const { requestId, deliveryPolicy, blocks } = entry.roomSend;
+  const target = { projectId, roomId };
+  try {
+    const result = await roomSend(target, clientSeq, entry.content, entry.targets ?? [], blocks, {
+      requestId,
+      deliveryPolicy,
+    });
+    if (result == null) {
+      chat.markPendingErrorBySeq(target, clientSeq, t("chat.sendFailedDisconnected"), true);
+    } else if (!result.success) {
+      chat.markPendingErrorBySeq(target, clientSeq, result.error ?? t("agentEntity.failed"));
+    }
+  } catch (error) {
+    chat.markPendingErrorBySeq(
+      target,
+      clientSeq,
+      t("chat.sendFailed", { msg: String(error ?? "") }),
+      true,
+    );
+  }
+}
+
+function retrySend(clientSeq: number) {
+  if (!canChat.value) return;
+  const pending = chat.retryRoomSend(props, clientSeq);
+  if (pending) void sendPending(pending);
 }
 
 /** 旧核会静默忽略 content_blocks：服务端回读没带回媒体块时给出可见提示。 */
@@ -336,7 +366,13 @@ function displayName(id: string): string {
         class="chat-conversation flex-1 overflow-y-auto px-3 py-4"
         @scroll.passive="handleScroll"
       >
-        <RoomConversation :key="room.room_id" :room-id="roomId" :project-id="projectId" />
+        <RoomConversation
+          :key="room.room_id"
+          :room-id="roomId"
+          :project-id="projectId"
+          :can-send="canChat"
+          @retry-send="retrySend"
+        />
       </div>
 
       <!-- 左右各一只手柄；窄屏列宽本就该占满，不放手柄以免诱导用户把自己拖窄。 -->
@@ -374,7 +410,19 @@ function displayName(id: string): string {
       :members="room.members"
       :project-id="projectId"
       @send="handleSend"
-    />
+    >
+      <template #before-send>
+        <UiSelect
+          :model-value="deliveryPolicy"
+          :disabled="!canChat"
+          :aria-label="t('chat.input.deliveryPolicy')"
+          @update:model-value="deliveryPolicy = $event === 'inject' ? 'inject' : 'queue'"
+        >
+          <option value="queue">{{ t("chat.input.deliveryQueue") }}</option>
+          <option value="inject">{{ t("chat.input.deliveryInject") }}</option>
+        </UiSelect>
+      </template>
+    </MessageInput>
 
     <RoomDetailDrawer
       :open="detailOpen"

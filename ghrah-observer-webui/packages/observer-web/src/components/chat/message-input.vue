@@ -419,6 +419,7 @@ const placeholder = computed(() =>
 
       <div class="chat-toolbar-spacer" />
 
+      <slot name="before-send" />
       <UiButton type="submit" :disabled="!canSend" variant="primary" size="sm">
         {{ t("chat.input.send") }}
       </UiButton>

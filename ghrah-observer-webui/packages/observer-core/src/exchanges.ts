@@ -25,9 +25,16 @@ export function projectExchanges(
   const exchanges: Exchange[] = [];
   const byMessageId = new Map<string, Exchange>();
   const byEntryId = new Map<string, Exchange>();
+  const openerEntries = new Set(turns.map((turn) => turn.opener_entry_id));
+  const openerMessages = new Set(turns.map((turn) => turn.opener_message_id));
   let current: Exchange | undefined;
   for (const entry of entries) {
-    if (isAnchor(entry, agentMemberIds)) {
+    if (
+      isAnchor(entry, agentMemberIds) ||
+      (entry.author_type === "agent" &&
+        (openerEntries.has(entry.entry_id) ||
+          (entry.message_id !== null && openerMessages.has(entry.message_id))))
+    ) {
       current = {
         anchorId: entry.entry_id,
         anchorMessageId: entry.message_id,

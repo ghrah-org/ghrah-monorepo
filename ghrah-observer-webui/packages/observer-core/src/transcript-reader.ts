@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import type { RoomTranscriptView, TurnCardView } from "@ghrah/protocol";
+import type { RoomTranscriptView, TranscriptEntryView, TurnCardView } from "@ghrah/protocol";
 import { watch } from "vue";
 import { createHttpAbortController, HttpError } from "./http.js";
 import { roomKey, type RoomTarget } from "./scope.js";
@@ -214,6 +214,20 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }
   }
 
+  async function loadEntry(work: RoomWork, entry: TranscriptEntryView) {
+    const page = await readPage(work, { beforeSeq: entry.seq + 1, limit: 1 }).catch(
+      (error: unknown) => {
+        if (error instanceof HttpError && error.status === 404) return null;
+        throw error;
+      },
+    );
+    const updated = page?.entries[0];
+    if (current(work) && updated?.entry_id === entry.entry_id && updated.seq === entry.seq) {
+      store.replaceEntry(work.state, updated);
+      chat.onTranscriptEntry(work.state, updated);
+    }
+  }
+
   async function supplement(
     work: RoomWork,
     previous: ReadonlyMap<string, TurnCardView>,
@@ -229,21 +243,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         (!hasActiveDelivery(entry) && !(manual && entry.deliveries.length))
       )
         continue;
-      reads.push(
-        enqueueSupplement(work, async () => {
-          const page = await readPage(work, { beforeSeq: entry.seq + 1, limit: 1 }).catch(
-            (error: unknown) => {
-              if (error instanceof HttpError && error.status === 404) return null;
-              throw error;
-            },
-          );
-          const updated = page?.entries[0];
-          if (current(work) && updated?.entry_id === entry.entry_id && updated.seq === entry.seq) {
-            store.replaceEntry(work.state, updated);
-            chat.onTranscriptEntry(work.state, updated);
-          }
-        }),
-      );
+      reads.push(enqueueSupplement(work, () => loadEntry(work, entry)));
     }
 
     for (const turn of work.state.turns.values()) {
@@ -365,6 +365,15 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     return enqueue(work, () => refresh(work, true)).finally(() => scheduleNext(work));
   }
 
+  function refreshEntry(target: RoomTarget, entryId: string): Promise<void> {
+    const work = workByRoom.get(roomKey(target));
+    if (!work) return Promise.resolve();
+    return enqueue(work, async () => {
+      const entry = work.state.entries.find((item) => item.entry_id === entryId);
+      if (entry) await enqueueSupplement(work, () => loadEntry(work, entry));
+    }).finally(() => scheduleNext(work));
+  }
+
   function invalidate(target: RoomTarget, turnId?: string) {
     const work = workByRoom.get(roomKey(target));
     if (!work) return;
@@ -472,6 +481,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     loadInitial,
     loadOlder,
     refreshRoom,
+    refreshEntry,
     loadTurnDetail,
     onRoomUnavailable,
     invalidate,

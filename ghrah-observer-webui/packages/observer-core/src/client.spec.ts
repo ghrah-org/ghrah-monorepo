@@ -829,6 +829,19 @@ describe("ObserverClient", () => {
       );
       expect(parsed.payload.data).toEqual({ message: "看图", content_blocks: blocks });
     });
+
+    it("roomSend keeps an explicit retry ID and writes policy at the envelope payload level", async () => {
+      await connectClient(client, mockWs);
+      const parsed = await runRequest(
+        client.roomSend("r1", { message: "hello" }, undefined, undefined, {
+          requestId: "same-attempt",
+          deliveryPolicy: "inject",
+        }),
+      );
+      expect(parsed.request_id).toBe("same-attempt");
+      expect(parsed.payload.delivery_policy).toBe("inject");
+      expect(parsed.payload.data).toEqual({ message: "hello" });
+    });
   });
 
   describe("project methods", () => {

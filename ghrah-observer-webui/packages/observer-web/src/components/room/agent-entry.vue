@@ -44,5 +44,6 @@ const blocks = computed(() =>
       <span v-if="targets?.length">{{ targets.map((name) => `@${name}`).join(" ") }}</span>
     </template>
     <EntryContent :project-id="projectId" :content="entry.content" :blocks="blocks" />
+    <slot />
   </EntryRow>
 </template>

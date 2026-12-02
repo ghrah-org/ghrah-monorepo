@@ -150,6 +150,67 @@ describe("MockState 投递态模拟", () => {
     expect(recipients).toEqual(["a2"]);
   });
 
+  it("binds explicit injection to an active recipient and queues the other recipient", () => {
+    const { state, events } = makeState({ simulateDeliveries: true, deliveryIntervalMs: 100 });
+    const { roomId } = seed(state, ["a1", "a2"]);
+    send(state, roomId, { message: "start a1", targets: ["a1"] });
+    vi.advanceTimersByTime(100);
+    const opened = events.find((event) => event.type === EventType.TURN_OPENED);
+    expect(opened).toBeDefined();
+    const mixed = state.handleCommand(CommandType.ROOM_SEND, {
+      room_id: roomId,
+      author: "human:user",
+      author_type: "human",
+      delivery_policy: "inject",
+      data: { message: "same anchor", targets: ["a1", "a2"] },
+    });
+    expect(mixed).toMatchObject({
+      success: true,
+      data: {
+        deliveries: [
+          { policy: "inject", policy_applied: true, turn_id: opened?.payload.turn_id },
+          { policy: "inject", policy_applied: false, display_state: "queued" },
+        ],
+      },
+    });
+    expect(events.filter((event) => event.type === EventType.TURN_OPENED)).toHaveLength(1);
+  });
+
+  it("reads, cancels and retries just the selected Room delivery through the mailbox", () => {
+    const { state } = makeState({ simulateDeliveries: true, deliveryIntervalMs: 100 });
+    const { projectId, roomId } = seed(state, ["a1", "a2"]);
+    const entry = send(state, roomId, { message: "two recipients", targets: ["a1", "a2"] });
+    const [a1, a2] = deliveriesOf(readLog(state, roomId), entry.id)!;
+    const operate = (agentId: string, operation: Record<string, unknown>) =>
+      state.handleCommand(CommandType.AGENT_ENTITY, {
+        project_id: projectId,
+        agent_id: agentId,
+        operation,
+      });
+    expect(operate("a2", { type: "mailbox.cancel", delivery_id: a1.delivery_id })).toMatchObject({
+      success: false,
+      error: "delivery_not_found",
+    });
+    expect(operate("a1", { type: "mailbox.cancel", delivery_id: a1.delivery_id })).toMatchObject({
+      success: true,
+      data: { delivery: { display_state: "cancelled" } },
+    });
+    expect(
+      operate("a1", { type: "mailbox.get_message", message_id: `mm:${entry.id}` }),
+    ).toMatchObject({
+      success: true,
+      data: { deliveries: [{ delivery_id: a1.delivery_id, display_state: "cancelled" }] },
+    });
+    expect(operate("a1", { type: "mailbox.retry", delivery_id: a1.delivery_id })).toMatchObject({
+      success: true,
+    });
+    vi.advanceTimersByTime(100);
+    expect(deliveriesOf(readLog(state, roomId), entry.id)).toMatchObject([
+      { delivery_id: a1.delivery_id, state: "processing" },
+      { delivery_id: a2.delivery_id, state: "processing" },
+    ]);
+  });
+
   it("deliveries 不经 ROOM_LOG_APPENDED 下发，只出现在 room_get_log", () => {
     const { state, events } = makeState({
       simulateDeliveries: true,

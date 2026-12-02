@@ -76,6 +76,31 @@ it("starts incremental reads at zero in an empty Room and merges a burst of even
   ).toEqual(["entry-1"]);
 });
 
+it("refreshes a single terminal entry after a delivery operation with no new sequence", async () => {
+  const { reader, roomTranscript } = setup();
+  const failed = processingEntry(1);
+  const [delivery] = failed.deliveries;
+  delivery.state = "failed";
+  delivery.display_state = "failed";
+  const queued = {
+    ...failed,
+    deliveries: [{ ...delivery, state: "pending", display_state: "queued" }],
+  };
+  roomTranscript
+    .mockResolvedValueOnce(page([failed, entry(2)]))
+    .mockResolvedValueOnce(page([queued], { latest_seq: 2 }));
+  await reader.loadInitial(target);
+  await reader.refreshEntry(target, "entry-1");
+  expect(roomTranscript).toHaveBeenLastCalledWith(
+    "p",
+    "r",
+    expect.objectContaining({ beforeSeq: 2, limit: 1 }),
+  );
+  const store = useTranscriptStore();
+  expect(store.entriesOf(target)).toEqual([queued, entry(2)]);
+  expect(store.room(target)?.nextSinceSeq).toBe(2);
+});
+
 it("makes the initial history available before active turn details arrive", async () => {
   const { reader, roomTranscript, turnDetail } = setup();
   const detail = deferred<TurnDetailView>();
