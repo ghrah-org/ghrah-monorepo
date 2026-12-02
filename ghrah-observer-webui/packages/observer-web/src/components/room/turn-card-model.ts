@@ -10,7 +10,7 @@ import type {
   TurnCardView,
 } from "@ghrah/protocol";
 
-import { nodeClass, type AbilityClass } from "../action-chain/ability-class.js";
+import { nodeClass, nodeError, type NodeClass } from "../action-chain/ability-class.js";
 
 type Translate = (key: string, values: Record<string, number | string>) => string;
 
@@ -19,16 +19,9 @@ export type Phase =
   | { kind: "failed" | "aborted" | "rolled_back"; reason: string | null }
   | { kind: "interrupted" }
   | { kind: "waiting_hitl"; since: string }
-  | { kind: "acting"; abilityClass: AbilityClass; step: number }
+  | { kind: "acting"; abilityClass: NodeClass; step: number }
   | { kind: RoomActivityPhase }
   | { kind: "idle" };
-
-export function nodeError(node: ActionNode | undefined): string | null {
-  const error = node?.metadata.error;
-  if (typeof error === "string" && error.trim()) return error;
-  const reason = node?.metadata.incomplete_reason;
-  return typeof reason === "string" && reason.trim() ? reason : null;
-}
 
 export function derivePhase(turn: TurnCardView, nodes: readonly ActionNode[], _now: number): Phase {
   switch (turn.status) {

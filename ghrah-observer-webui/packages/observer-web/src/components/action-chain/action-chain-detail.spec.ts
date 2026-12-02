@@ -19,6 +19,7 @@ function node(overrides: Partial<ActionNode> = {}): ActionNode {
     ability_names: ["write_file"],
     messages_delta: [],
     action_results: [],
+    metadata: {},
     ...overrides,
   } as ActionNode;
 }
@@ -40,6 +41,15 @@ describe("ActionChainDetail", () => {
     expect(wrapper.find(".ac-detail-outcome--failure").exists()).toBe(true);
     expect(wrapper.text()).toContain("iter=3");
     expect(wrapper.text()).toContain("Failure");
+  });
+
+  it("shows a compact node with its compact color in the detail header", () => {
+    const wrapper = mount(ActionChainDetail, {
+      props: { node: node({ metadata: { node_kind: "compact" } }) },
+    });
+    const header = wrapper.get(".ac-detail-header--compact");
+    expect(header.attributes("style")).toContain("var(--chain-compact)");
+    expect(header.get(".ac-detail-kind").text()).toBe("Compact");
   });
 
   it("aggregates first non-failure outcome when no failure exists", () => {

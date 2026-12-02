@@ -103,7 +103,10 @@ describe("ActionChainCanvas", () => {
   it("renders the ability legend", () => {
     const graph = graphOf([{ id: "a", parent_id: null, timestamp: "t1" }]);
     const wrapper = mount(ActionChainCanvas, { props: { graph, selectedNodeId: null } });
-    expect(wrapper.findAll(".ac-legend-item")).toHaveLength(4);
+    expect(wrapper.findAll(".ac-legend-item")).toHaveLength(8);
+    expect(wrapper.get(".ac-legend-swatch--compact").attributes("style")).toContain(
+      "var(--chain-compact)",
+    );
   });
 
   it("does not clip overflow: wide SVG must overflow toward the outer scroller", () => {

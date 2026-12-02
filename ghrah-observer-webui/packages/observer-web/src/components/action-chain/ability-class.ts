@@ -9,6 +9,7 @@ import { isCompactNode } from "./compact-node.js";
 type ActionChainAbilityClass = "write" | "read" | "converse" | "unknown";
 export type AbilityClass =
   ActionChainAbilityClass | "think" | "execute" | "tool" | "spawn" | "compact";
+export type NodeClass = AbilityClass | "diagnose";
 
 function classifyAbilityName(name: string): ActionChainAbilityClass {
   const n = name.toLowerCase();
@@ -73,16 +74,36 @@ function mostProminent(
   return best;
 }
 
-/** 画布与详情抽屉使用现有的四档样式。 */
+/** 保留按能力名称归类的旧四档接口。 */
 export function abilityClass(abilityNames: string[]): AbilityClass {
   return mostProminent(abilityNames, classifyAbilityName);
 }
 
-export function nodeClass(node: ActionNode): AbilityClass {
+export function nodeClass(node: ActionNode): NodeClass {
+  if (node.metadata.node_kind === "incomplete") return "diagnose";
   if (isCompactNode(node)) return "compact";
   return mostProminent(node.ability_names, classifyNodeAbilityName);
 }
 
-export function chainToken(cls: AbilityClass): string {
+export function chainToken(cls: NodeClass): string {
+  if (cls === "diagnose") return "var(--chain-error)";
   return `var(--chain-${cls === "execute" ? "tool" : cls})`;
+}
+
+export function nodeError(node: ActionNode | undefined): string | null {
+  const error = node?.metadata.error;
+  if (typeof error === "string" && error.trim()) return error;
+  const reason = node?.metadata.incomplete_reason;
+  return typeof reason === "string" && reason.trim() ? reason : null;
+}
+
+export function nodeStatus(node: ActionNode): "running" | "completed" | "failed" | undefined {
+  if (node.metadata.node_kind === "incomplete") return "failed";
+  const explicit = node.metadata.status;
+  if (explicit === "running" || explicit === "completed" || explicit === "failed") return explicit;
+  if (
+    nodeError(node) ||
+    node.action_results.some((result) => result.action_result?.outcome === "failure")
+  )
+    return "failed";
 }

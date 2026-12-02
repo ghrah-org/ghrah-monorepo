@@ -359,6 +359,8 @@ test("拖宽时锁定纵向阅读位置", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await openProject(page);
   await page.locator(".room-list-row", { hasText: "architecture" }).click();
+  // 先等演示审批条出现，避免它在拖拽期间改变会话视口高度。
+  await expect(page.locator(".hitl-bar")).toBeVisible();
   const input = page.locator("textarea.field-multiline-chat");
   await expect(input).toBeVisible();
 
@@ -439,6 +441,64 @@ test("拖宽时锁定纵向阅读位置", async ({ page }) => {
   await page.waitForTimeout(120);
   const bottomAfter = await readState();
   expect(bottomAfter.max - bottomAfter.scrollTop).toBeLessThan(2);
+});
+
+test("ActionChain 与 Room 在亮暗主题共用节点色", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "light"));
+  await openProject(page);
+  await page.locator(".agent-list li", { hasText: "architect" }).click();
+  const graph = page.locator(".ac-canvas");
+  const node = graph.getByRole("button").first();
+  await node.press("Enter");
+  await expect(node).toHaveAttribute("aria-pressed", "true");
+  await expect(node).toHaveCSS("outline-style", "solid");
+
+  const setDark = (dark: boolean) =>
+    page.evaluate((enabled) => document.documentElement.classList.toggle("dark", enabled), dark);
+  const compactColors = new Map<boolean, string>();
+  for (const dark of [false, true]) {
+    await setDark(dark);
+    const compactColor = await graph
+      .locator(".ac-legend-swatch--compact")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect(graph.locator(".ac-legend-swatch--unknown")).not.toHaveCSS(
+      "background-color",
+      compactColor,
+    );
+    compactColors.set(dark, compactColor);
+
+    const nodeColor = await node
+      .locator(".ac-node-dot")
+      .evaluate((el) => getComputedStyle(el).fill);
+    await expect(node.locator(".ac-node-colorbar")).toHaveCSS("fill", nodeColor);
+    await expect(page.locator(".ac-detail-colorbar")).toHaveCSS("background-color", nodeColor);
+
+    for (const width of [1600, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const scale of ["1", "1.1"]) {
+        await page.evaluate(
+          (value) => document.documentElement.style.setProperty("--font-scale", value),
+          scale,
+        );
+        const legendFits = await graph
+          .locator(".ac-legend")
+          .evaluate((legend) => legend.scrollWidth <= legend.clientWidth);
+        expect(legendFits, `${width}px at scale ${scale}, dark=${dark}`).toBe(true);
+      }
+    }
+  }
+  expect(compactColors.get(false)).not.toBe(compactColors.get(true));
+
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(page.locator(".hitl-bar")).toBeVisible();
+  await page.locator(".room-list-row", { hasText: "backend" }).click();
+  const compactCard = page.locator('.turn-card[data-turn-id$=":compact"]');
+  await compactCard.locator(".tc-toggle").click();
+  const compactDot = compactCard.locator(".node--compact .node-dot");
+  for (const [dark, color] of compactColors) {
+    await setDark(dark);
+    await expect(compactDot).toHaveCSS("background-color", color);
+  }
 });
 
 test("Room 轮次卡默认密度与展开位置", async ({ page }) => {

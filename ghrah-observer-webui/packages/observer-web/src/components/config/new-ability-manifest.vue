@@ -106,28 +106,28 @@ async function submit(save: boolean) {
   flex-direction: column;
   gap: var(--spacing-3);
   padding: var(--spacing-4);
-  background: var(--ac-node-bg);
-  border: 1px solid var(--ac-node-border);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-panel-border);
   border-radius: var(--radius-md);
 }
 .new-ability-hint {
-  color: var(--ac-node-subtext);
+  color: var(--ui-panel-muted);
   font-size: var(--font-ui-note);
 }
 .new-ability textarea {
   width: 100%;
   box-sizing: border-box;
   padding: var(--spacing-3);
-  border: 1px solid var(--ac-node-border);
+  border: 1px solid var(--ui-panel-border);
   border-radius: var(--radius-md);
-  background: var(--ac-node-bg);
+  background: var(--ui-panel);
   color: inherit;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: var(--font-ui-note);
   resize: vertical;
 }
 .new-ability textarea:focus-visible {
-  outline: 2px solid var(--ac-read);
+  outline: 2px solid var(--color-selected-line);
 }
 .new-ability-actions {
   display: flex;

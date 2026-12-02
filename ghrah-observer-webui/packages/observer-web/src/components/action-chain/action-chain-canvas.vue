@@ -7,10 +7,21 @@ SPDX-License-Identifier: Apache-2.0
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { chainToken } from "./ability-class.js";
 import ActionNodeCard from "./action-node.vue";
 import type { LayoutGraph } from "./layout-graph.js";
 
 const { t } = useI18n();
+const legendKinds = [
+  "think",
+  "read",
+  "write",
+  "converse",
+  "tool",
+  "spawn",
+  "compact",
+  "unknown",
+] as const;
 
 const props = defineProps<{
   graph: LayoutGraph;
@@ -44,26 +55,14 @@ function onBackground(): void {
 <template>
   <div class="ac-canvas">
     <div class="ac-legend">
-      <span class="ac-legend-item"
-        ><i class="ac-legend-swatch ac-legend-swatch--write" />{{
-          t("actionChain.legendWrite")
-        }}</span
-      >
-      <span class="ac-legend-item"
-        ><i class="ac-legend-swatch ac-legend-swatch--read" />{{
-          t("actionChain.legendRead")
-        }}</span
-      >
-      <span class="ac-legend-item"
-        ><i class="ac-legend-swatch ac-legend-swatch--converse" />{{
-          t("actionChain.legendConverse")
-        }}</span
-      >
-      <span class="ac-legend-item"
-        ><i class="ac-legend-swatch ac-legend-swatch--unknown" />{{
-          t("actionChain.legendUnknown")
-        }}</span
-      >
+      <span v-for="kind in legendKinds" :key="kind" class="ac-legend-item">
+        <i
+          :class="['ac-legend-swatch', `ac-legend-swatch--${kind}`]"
+          :style="{ '--chain-node-color': chainToken(kind) }"
+          aria-hidden="true"
+        />
+        {{ t(`room.verb.${kind}`) }}
+      </span>
     </div>
     <div
       ref="viewport"
@@ -75,7 +74,7 @@ function onBackground(): void {
         :width="graph.width"
         :height="graph.height"
         class="ac-canvas-svg"
-        role="img"
+        role="group"
         :aria-label="t('actionChain.canvasLabel')"
       >
         <!-- 泳道分隔虚线 -->
