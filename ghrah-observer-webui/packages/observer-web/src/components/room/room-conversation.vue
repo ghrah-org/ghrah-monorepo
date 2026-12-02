@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 <script setup lang="ts">
 import {
   isActiveTurn,
+  type ChainTarget,
   pendingDeliveryActivity,
   projectExchanges,
   projectTurnActivity,
@@ -17,7 +18,7 @@ import {
   useTranscriptStore,
 } from "@ghrah/observer-core";
 import type { TranscriptEntryView, TurnCardView } from "@ghrah/protocol";
-import { computed, reactive, ref } from "vue";
+import { computed, onScopeDispose, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import UiButton from "@/components/ui/button.vue";
 import { roomAlign } from "@/composables/useRoomAlign";
@@ -32,14 +33,18 @@ import { recipientOrder } from "./turn-card-model.js";
 import { waitRequestFromPending, type WaitRequest } from "./wait-request.js";
 
 const props = defineProps<{ projectId: string; roomId: string; canSend?: boolean }>();
-const emit = defineEmits<{ retrySend: [clientSeq: number] }>();
+const emit = defineEmits<{ retrySend: [clientSeq: number]; openAgent: [target: ChainTarget] }>();
 const { t } = useI18n();
 const transcript = useTranscriptStore();
 const chat = useChatStore();
 const agents = useAgentsStore();
 const rooms = useRoomsStore();
 const hitl = useHitlStore();
-const { loadTurnDetail } = useObserver();
+const { loadTurnDetail, loadRecoveryBranch } = useObserver();
+let disposed = false;
+onScopeDispose(() => {
+  disposed = true;
+});
 
 const entries = computed(() => transcript.entriesOf(props));
 const turns = computed(() => transcript.turnsOf(props));
@@ -58,6 +63,9 @@ const now = useRoomActivityClock(
     entries.value.some((item) => item.deliveries.some(pendingDeliveryActivity)),
 );
 const roster = computed(() => agents.agentsForProject(props.projectId));
+const canOperate = computed(
+  () => !!props.canSend && rooms.activeRooms.get(props.roomId)?.project_id === props.projectId,
+);
 const agentIds = computed(
   () =>
     new Set(
@@ -113,6 +121,25 @@ function activityOf(turn: TurnCardView | undefined) {
   return turn && isActiveTurn(turn)
     ? projectTurnActivity(turn, transcript.activityOf(props, turn), now.value)
     : undefined;
+}
+
+async function openRecovery(turn: TurnCardView): Promise<boolean> {
+  const { projectId, roomId } = props;
+  const { recovery_branch_id: branchId, session_id: sessionId, agent_name: agentId } = turn;
+  if (!branchId || !sessionId || turnsById.value.get(turn.turn_id)?.recovery_branch_id !== branchId)
+    return false;
+  const agentName = agents.getAgent({ projectId, agentId })?.agentName ?? recipientName(agentId);
+  const target = { projectId, agentId, agentName, sessionId, branchId };
+  if (
+    !(await loadRecoveryBranch(target)) ||
+    disposed ||
+    roomId !== props.roomId ||
+    projectId !== props.projectId
+  )
+    return false;
+  if (turnsById.value.get(turn.turn_id)?.recovery_branch_id !== branchId) return false;
+  emit("openAgent", target);
+  return true;
 }
 
 async function expand(turn: TurnCardView) {
@@ -397,6 +424,8 @@ const conversation = computed(() => {
         :turn="turn"
         :placeholder="placeholder"
         :activity="activityOf(turn)"
+        :can-operate="canOperate"
+        :open-recovery="openRecovery"
         :now="turn && !isActiveTurn(turn) ? undefined : now"
         :room-id="roomId"
         :project-id="projectId"

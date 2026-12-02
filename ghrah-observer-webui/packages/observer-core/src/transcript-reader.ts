@@ -360,9 +360,12 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }).finally(() => scheduleNext(work));
   }
 
-  function refreshRoom(target: RoomTarget) {
+  function refreshRoom(target: RoomTarget, turnId?: string) {
     const work = workFor(target);
-    return enqueue(work, () => refresh(work, true)).finally(() => scheduleNext(work));
+    return enqueue(work, () => {
+      if (turnId) work.turnIds.add(turnId);
+      return refresh(work, !turnId);
+    }).finally(() => scheduleNext(work));
   }
 
   function refreshEntry(target: RoomTarget, entryId: string): Promise<void> {

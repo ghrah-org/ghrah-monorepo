@@ -416,6 +416,7 @@ watch(
             :project-id="activeTab.target.projectId"
             :room-id="activeTab.target.roomId"
             @room-invalidated="invalidateRoom"
+            @open-agent="openAgent"
           />
           <ActionChainPanel
             v-else-if="activeTab?.kind === 'agent'"

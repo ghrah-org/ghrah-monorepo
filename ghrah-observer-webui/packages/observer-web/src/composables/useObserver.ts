@@ -27,6 +27,7 @@ import {
   TurnApiClient,
   useActionChainsStore,
   useAgentsStore,
+  useBranchesStore,
   useChangesStore,
   useChatStore,
   useConnectionStore,
@@ -34,14 +35,18 @@ import {
   useManifestsStore,
   useProjectsStore,
   useRoomsStore,
+  useSessionsStore,
   useTranscriptStore,
 } from "@ghrah/observer-core";
 import {
+  ActionNodeSchema,
   type AbilityDefinitionPayload,
   type AgentConfigPayload,
   type ContentBlock,
+  BranchInfoPayloadSchema,
   DeliveryViewSchema,
   RoomLogEntryPayloadSchema,
+  SessionInfoPayloadSchema,
   type TurnRollbackPreviewView,
 } from "@ghrah/protocol";
 import { ref, shallowRef, watch } from "vue";
@@ -399,8 +404,8 @@ export function useObserver() {
     if (room) await observer?.reader.loadOlder({ projectId: room.project_id, roomId });
   }
 
-  async function refreshRoom(target: RoomTarget) {
-    if (isActiveRoom(target)) await observer?.reader.refreshRoom(target);
+  async function refreshRoom(target: RoomTarget, turnId?: string) {
+    if (isActiveRoom(target)) await observer?.reader.refreshRoom(target, turnId);
   }
 
   function roomDelivery(target: RoomTarget, entryId: string, deliveryId: string) {
@@ -457,6 +462,42 @@ export function useObserver() {
   async function loadTurnDetail(roomId: string, turnId: string) {
     const room = rooms.activeRooms.get(roomId);
     if (room) await observer?.reader.loadTurnDetail({ projectId: room.project_id, roomId }, turnId);
+  }
+
+  async function loadRecoveryBranch(target: ChainTarget): Promise<boolean> {
+    const current = observer;
+    const sessions = useSessionsStore();
+    const branches = useBranchesStore();
+    const available = () => observer === current && agents.getAgent(target) !== undefined;
+    if (!available()) return false;
+    if (!sessions.getSession(target)) {
+      const result = await current?.client.listSessions(target);
+      const data = result?.data as { sessions?: unknown } | null;
+      const list = SessionInfoPayloadSchema.array().safeParse(data?.sessions);
+      if (!available() || !result?.success || !list.success) return false;
+      sessions.mergePushedAgentSessions(target, list.data);
+      if (!sessions.getSession(target)) return false;
+    }
+    if (!branches.getBranch(target)) {
+      const result = await current?.client.listBranches(target);
+      const data = result?.data as { branches?: unknown } | null;
+      const list = BranchInfoPayloadSchema.array().safeParse(data?.branches);
+      if (!available() || !result?.success || !list.success) return false;
+      branches.mergePushedSessionBranches(target, list.data);
+    }
+    const branch = branches.getBranch(target)?.info;
+    if (!branch || branch.lifecycle === "deleted") return false;
+    if (
+      branch.head_node_id &&
+      !actionChains.nodesForSession(target).some(({ id }) => id === branch.head_node_id)
+    ) {
+      const result = await current?.client.getChainHistory(target);
+      const data = result?.data as { nodes?: unknown } | null;
+      const history = ActionNodeSchema.array().safeParse(data?.nodes);
+      if (!available() || !result?.success || !history.success) return false;
+      actionChains.mergeHistory(target, history.data);
+    }
+    return available() && !!branches.getBranch(target) && !!sessions.getSession(target);
   }
 
   async function listProjects(options: ListProjectsOptions = {}) {
@@ -746,6 +787,7 @@ export function useObserver() {
     checkRoomDeliveryRetry,
     changeRoomDelivery,
     loadTurnDetail,
+    loadRecoveryBranch,
     listProjects,
     createProject,
     updateProject,
