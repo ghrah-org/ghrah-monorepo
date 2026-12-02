@@ -279,6 +279,28 @@ function restoreEntryAnchor(el: HTMLElement, anchor: { node: HTMLElement; offset
   if (Math.abs(delta) > 0.5) el.scrollTop += delta;
 }
 
+let roomLayout: {
+  container: HTMLElement;
+  anchor: ReturnType<typeof firstVisibleEntry>;
+  atBottom: boolean;
+} | null = null;
+
+function captureRoomLayout() {
+  const container = messageContainer.value;
+  if (!container || applyingWidth) return;
+  const atBottom = isNearBottom();
+  roomLayout = { container, atBottom, anchor: atBottom ? null : firstVisibleEntry(container) };
+}
+
+function restoreRoomLayout() {
+  const saved = roomLayout;
+  roomLayout = null;
+  if (!saved || saved.container !== messageContainer.value || applyingWidth) return;
+  if (saved.atBottom) scrollToBottom();
+  else if (saved.anchor && saved.container.contains(saved.anchor.node))
+    restoreEntryAnchor(saved.container, saved.anchor);
+}
+
 /**
  * 调宽期间锁定纵向阅读位置：贴底时保持贴底，否则锚定第一条可见消息，
  * 宽度变化引起回流后把它放回原视口偏移，避免内容随拖拽上下漂移。
@@ -372,6 +394,8 @@ function displayName(id: string): string {
           :project-id="projectId"
           :can-send="canChat"
           @retry-send="retrySend"
+          @vue:before-update="captureRoomLayout"
+          @vue:updated="restoreRoomLayout"
         />
       </div>
 
@@ -445,8 +469,7 @@ function displayName(id: string): string {
  * 既不会顶掉手柄的位置，也不会让手柄被挤出视野。3rem 与 chat-panel 里的
  * RESIZER_GUTTER_REM 对应（两侧各 1.5rem）。
  *
- * overflow-anchor 关掉浏览器自带的滚动锚定：拖宽时由 applyConversationWidth
- * 显式锚定第一条可见消息，避免两套锚定互相打架。
+ * 消息和轮次卡更新时保留第一个可见条目的偏移，调宽时复用同一锚点算法。
  */
 .chat-conversation {
   display: flex;

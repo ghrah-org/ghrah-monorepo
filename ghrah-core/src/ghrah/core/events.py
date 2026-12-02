@@ -270,6 +270,7 @@ class ContextUsageUpdatedEvent(CoreEvent):
     real_cache_write_tokens: int | None = None
     compaction: dict[str, Any] | None = None
     iteration: int | None = None
+    turn_id: str | None = None
 
 
 @dataclass

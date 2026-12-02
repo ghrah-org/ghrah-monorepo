@@ -1110,6 +1110,7 @@ class ActorAgent:
         """正常接收和中断续跑共用最终结果持久收尾与事件发布。"""
         # 构建最终回复
         response = self._build_response(message)
+        turn_id = self._context_manager.active_turn_id
 
         finisher = get_delivery_finisher(self._context_manager)
         if finisher is not None:
@@ -1125,6 +1126,7 @@ class ActorAgent:
                 message_type="result",
                 metadata={
                     "iteration": self._iteration_state.iteration,
+                    **({"turn_id": turn_id} if turn_id is not None else {}),
                 },
             )
         )
@@ -1686,6 +1688,7 @@ class ActorAgent:
                     real_cache_write_tokens=real_cache_write,
                     compaction=cm.evaluate_compaction_decision(),
                     iteration=self._iteration_state.iteration,
+                    turn_id=cm.active_turn_id,
                 )
             )
         except Exception as e:

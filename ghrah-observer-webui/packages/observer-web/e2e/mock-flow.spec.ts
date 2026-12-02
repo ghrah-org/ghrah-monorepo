@@ -6,7 +6,7 @@ import { AgentSnapshotSchema, RoomInfoPayloadSchema } from "@ghrah/protocol";
 const MOCK_TEMPLATE_ID = "mock.template";
 const MOCK_TEMPLATE_REVISION = "1";
 
-test("Room reads transcript and reconciles identical sends without the WS history command", async ({
+test("Room keeps live activity and identical sends reconciled through a lost ACK and reconnect", async ({
   page,
 }) => {
   const socketUrl = "ws://127.0.0.1:4113/ws";
@@ -32,8 +32,13 @@ test("Room reads transcript and reconciles identical sends without the WS histor
     const agentId = agent.identity.agent_id;
     const created = await client.createRoom(projectId, "Transcript Room");
     const room = RoomInfoPayloadSchema.parse((created.data as { room: unknown }).room);
+    const secondCreated = await client.createRoom(projectId, "Quiet Room");
+    const secondRoom = RoomInfoPayloadSchema.parse((secondCreated.data as { room: unknown }).room);
     expect(
       (await client.joinRoom(room.room_id, agentId, "agent", "transcript-worker")).success,
+    ).toBe(true);
+    expect(
+      (await client.joinRoom(secondRoom.room_id, agentId, "agent", "transcript-worker")).success,
     ).toBe(true);
     expect(
       (
@@ -48,6 +53,8 @@ test("Room reads transcript and reconciles identical sends without the WS histor
 
     let browserSocket: WebSocketRoute | undefined;
     let beforeReconnect: (() => Promise<void>) | undefined;
+    let droppedResult = false;
+    let sentActivity = false;
     const wsRoomSends: string[] = [];
     const wsHistoryCommands: string[] = [];
     await page.routeWebSocket(
@@ -64,6 +71,35 @@ test("Room reads transcript and reconciles identical sends without the WS histor
           if (payload.toString().includes('"type":"room_get_log"'))
             wsHistoryCommands.push(payload.toString());
           server.send(payload);
+        });
+        server.onMessage((raw) => {
+          const message = JSON.parse(raw.toString());
+          if (
+            message.type === "command_result" &&
+            wsRoomSends.length &&
+            message.payload?.request_id === JSON.parse(wsRoomSends[0]).request_id
+          ) {
+            droppedResult = true;
+            return;
+          }
+          socket.send(raw);
+          if (
+            !sentActivity &&
+            wsRoomSends.length &&
+            message.type === "turn_opened" &&
+            message.payload?.project_id === projectId &&
+            message.payload?.agent_id === agentId
+          ) {
+            sentActivity = true;
+            const { project_id, agent_id, agent_name, turn_id } = message.payload;
+            socket.send(
+              JSON.stringify({
+                type: "context_usage_updated",
+                timestamp: Date.now() / 1000,
+                payload: { project_id, agent_id, agent_name, turn_id, phase: "pre_call" },
+              }),
+            );
+          }
         });
       },
     );
@@ -86,9 +122,18 @@ test("Room reads transcript and reconciles identical sends without the WS histor
       await composer.locator('button[type="submit"]').click();
     }
     await expect(
+      page.locator(".turn-card .tc-phase-text", { hasText: /^Generating$/ }),
+    ).toBeVisible();
+    await expect(page.locator(".agent-activity")).toContainText("Generating");
+    await page.locator(".room-list-row", { hasText: secondRoom.name }).press("Enter");
+    await expect(page.locator(".agent-activity")).toHaveCount(0);
+    await expect(page.locator(".turn-card")).toHaveCount(0);
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    await expect(
       page.locator("[class*=entry-human--]", { hasText: "same text twice" }),
     ).toHaveCount(2);
     await expect(page.locator("[data-pending=true]")).toHaveCount(0);
+    expect(droppedResult).toBe(true);
     expect(wsRoomSends).toHaveLength(2);
     expect(wsRoomSends.map((payload) => JSON.parse(payload).payload.delivery_policy)).toEqual([
       "inject",

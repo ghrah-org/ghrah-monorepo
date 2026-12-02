@@ -785,6 +785,7 @@ class TestStandalone:
                 basis="real",
                 budget_tokens=1000,
                 iteration=2,
+                turn_id="turn-1",
             )
         )
         assert emitted[0][0] == "core:context_usage_updated"
@@ -795,6 +796,7 @@ class TestStandalone:
         assert payload["phase"] == "post_call"
         assert payload["basis"] == "real"
         assert payload["occupied_tokens"] == 850
+        assert payload["turn_id"] == "turn-1"
 
     async def test_unit_without_emit_ctx(
         self, ability_core_config: Callable[..., CoreUnitConfig]

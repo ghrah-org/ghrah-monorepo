@@ -326,6 +326,7 @@ class ContextUsageUpdatedPayload(BaseModel):
     compaction: dict[str, Any] | None = None
     """本轮压缩决策记录（compaction_decision；未配置窗口时为 None）"""
     iteration: int | None = None
+    turn_id: str | None = None
 
 
 class HITLResponsePayload(BaseModel):

@@ -587,7 +587,18 @@ export default {
       rolledBack: "Rolled back",
       waitingHitl: "Waiting for approval",
       acting: "Last step: {ability} (step {n})",
+      queued: "Waiting to be picked up",
+      preparing: "Picked up · Preparing",
+      generating: "Generating",
+      model_returned: "Model returned",
+      recent_step: "Recent step",
+      drafting: "Intermediate text",
+      stale: "No recent activity",
       reason: "{label} · {reason}",
+    },
+    activity: {
+      steps: "{n} steps",
+      signalAge: "Last signal {duration} ago",
     },
     verb: {
       read: "Read",

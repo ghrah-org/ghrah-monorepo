@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 SPDX-License-Identifier: Apache-2.0
 -->
 <script setup lang="ts">
-import { contentBlocksFromData, withTextContent } from "@ghrah/observer-core";
+import { contentBlocksFromData, withTextContent, type RoomActivity } from "@ghrah/observer-core";
 import type { TranscriptEntryView, TurnCardView, TurnDetailView } from "@ghrah/protocol";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -26,12 +26,16 @@ import {
   nodeSummary,
   triggerText,
   turnStats,
+  type Phase,
 } from "./turn-card-model.js";
 
 const props = defineProps<{
   roomId: string;
   projectId?: string;
-  turn: TurnCardView;
+  turn?: TurnCardView;
+  placeholder?: { agentId: string; startedAt: number; phase: "queued" | "preparing" };
+  activity?: RoomActivity;
+  now?: number;
   agentDisplayName?: string;
   opener?: TranscriptEntryView | null;
   replies?: readonly TranscriptEntryView[];
@@ -46,7 +50,12 @@ const { t, locale } = useI18n();
 
 const detail = computed(() => {
   const view = props.detail;
-  if (view?.turn.turn_id === props.turn.turn_id && view.turn.agent_name === props.turn.agent_name) {
+  if (
+    view &&
+    props.turn &&
+    view.turn.turn_id === props.turn.turn_id &&
+    view.turn.agent_name === props.turn.agent_name
+  ) {
     return view;
   }
   return undefined;
@@ -54,13 +63,28 @@ const detail = computed(() => {
 const nodes = computed(() => detail.value?.nodes ?? []);
 // 空缓存只可能是轮次刚打开时的 0 节点快照；轮次已有节点时应重新拉取。
 const needsDetail = computed(
-  () => !detail.value || (nodes.value.length === 0 && props.turn.stats.node_count > 0),
+  () => !detail.value || (nodes.value.length === 0 && (props.turn?.stats.node_count ?? 0) > 0),
 );
 const compactNode = computed(() => {
   const [first] = nodes.value;
   return nodes.value.length === 1 && first && isCompactNode(first) ? first : undefined;
 });
 const compact = computed(() => (compactNode.value ? compactMetrics(compactNode.value) : null));
+const now = computed(() => props.now ?? Date.now());
+const live = computed<RoomActivity | undefined>(
+  () => props.activity ?? (props.placeholder ? { ...props.placeholder, steps: 0 } : undefined),
+);
+const finalReply = computed(
+  () =>
+    props.turn?.status === "open" &&
+    props.replies?.find(
+      (entry) =>
+        entry.ability === "end_task" ||
+        (entry.ability === "conversation" &&
+          live.value?.responseAt !== undefined &&
+          live.value.responseAt >= entry.timestamp * 1000),
+    ),
+);
 const last = computed(() => {
   const metrics = compact.value;
   if (metrics && metrics.tokensBefore !== null && metrics.tokensAfter !== null) {
@@ -69,24 +93,56 @@ const last = computed(() => {
       after: metrics.tokensAfter,
     });
   }
-  return firstLine(props.replies?.at(-1)?.content ?? "") || nodeSummary(nodes.value.at(-1));
+  return (
+    firstLine(props.replies?.at(-1)?.content ?? "") ||
+    (props.turn?.status === "open" && live.value?.preview) ||
+    nodeSummary(nodes.value.at(-1))
+  );
 });
 
-const agentName = computed(() => props.agentDisplayName?.trim() || props.turn.agent_name);
+const agentId = computed(() => props.turn?.agent_name ?? props.placeholder?.agentId ?? "");
+const agentName = computed(() => props.agentDisplayName?.trim() || agentId.value);
 const initial = computed(() => Array.from(agentName.value)[0]?.toLocaleUpperCase(locale.value));
 const agentColor = computed(
-  () => `var(--agent-a${agentColorIndex(props.turn.agent_name)}, var(--color-text-muted))`,
+  () => `var(--agent-a${agentColorIndex(agentId.value)}, var(--color-text-muted))`,
 );
-const trigger = computed(() => triggerText(props.turn, props.opener ?? null, t));
-const phase = computed(() => derivePhase(props.turn, nodes.value, Date.now()));
-const stats = computed(() => turnStats(props.turn, nodes.value, Date.now()));
-const inserted = computed(() => injectedSummary(props.entries ?? [], props.turn.turn_id));
+const trigger = computed(() =>
+  props.turn ? triggerText(props.turn, props.opener ?? null, t) : "",
+);
+const phase = computed<Phase>(() => {
+  const durable = props.turn
+    ? derivePhase(props.turn, nodes.value, now.value)
+    : ({ kind: "idle" } as const);
+  if (finalReply.value) return { kind: "done" };
+  if (
+    live.value &&
+    (durable.kind === "idle" ||
+      (durable.kind === "acting" && live.value.lastSignalAt !== undefined))
+  ) {
+    return { kind: live.value.phase };
+  }
+  return durable;
+});
+const stats = computed(() =>
+  props.turn ? turnStats(props.turn, nodes.value, now.value) : undefined,
+);
+const duration = computed(() => {
+  if (finalReply.value && live.value) {
+    const elapsed = finalReply.value.timestamp * 1000 - live.value.startedAt;
+    return Number.isFinite(elapsed) ? Math.max(0, elapsed) : null;
+  }
+  if (stats.value) return stats.value.durationMs;
+  return live.value && Number.isFinite(live.value.startedAt)
+    ? Math.max(0, now.value - live.value.startedAt)
+    : null;
+});
+const inserted = computed(() => injectedSummary(props.entries ?? [], props.turn?.turn_id ?? ""));
 const waits = computed(
   () =>
     props.waits?.filter(
       (request) =>
-        request.turnId === props.turn.turn_id &&
-        request.agentId === props.turn.agent_name &&
+        request.turnId === props.turn?.turn_id &&
+        request.agentId === agentId.value &&
         request.status === "pending",
     ) ?? [],
 );
@@ -115,15 +171,18 @@ const timeline = computed(() => {
   return { rows, remaining: [...byStep.values()].flat() };
 });
 
-const bodyId = computed(() => `tc-body-${props.turn.turn_id}`);
-const storageKey = computed(() => `tc-expanded:${props.roomId}:${props.turn.turn_id}`);
+const bodyId = computed(() => (props.turn ? `tc-body-${props.turn.turn_id}` : ""));
+const storageKey = computed(() =>
+  props.turn ? `tc-expanded:${props.roomId}:${props.turn.turn_id}` : "",
+);
 const remembered = ref<boolean | null>(null);
-const expanded = computed(() => remembered.value ?? props.turn.status === "waiting_hitl");
+const expanded = computed(() => remembered.value ?? props.turn?.status === "waiting_hitl");
 
 watch(
   storageKey,
   (key) => {
     remembered.value = null;
+    if (!key) return;
     try {
       const stored = globalThis.sessionStorage?.getItem(key);
       if (stored === "true" || stored === "false") remembered.value = stored === "true";
@@ -137,7 +196,7 @@ watch(
 watch(
   [storageKey, expanded],
   ([, open]) => {
-    if (open && needsDetail.value && !props.loading) emit("expand", props.turn);
+    if (props.turn && open && needsDetail.value && !props.loading) emit("expand", props.turn);
   },
   { immediate: true },
 );
@@ -156,9 +215,9 @@ function toggle() {
   <article
     class="turn-card"
     data-room-item
-    :class="{ 'turn-card--compact': compactNode }"
-    :data-turn-id="turn.turn_id"
-    :data-status="turn.status"
+    :class="{ 'turn-card--compact': compactNode, 'room-skeleton': !turn }"
+    :data-turn-id="turn?.turn_id"
+    :data-status="turn?.status ?? placeholder?.phase"
     :data-expanded="expanded"
     :style="{ '--agent-color': agentColor }"
   >
@@ -169,21 +228,37 @@ function toggle() {
     </div>
     <div class="tc-main">
       <ActivityHeader
-        :turn="turn"
+        :opened-at="turn?.opened_at ?? placeholder?.startedAt"
+        :can-expand="!!turn"
         :phase="phase"
         :trigger="trigger"
         :agent-name="agentName"
         :compact="compact"
         :expanded="expanded"
         :body-id="bodyId"
-        :duration-ms="stats.durationMs"
+        :duration-ms="duration"
+        :signal-age-ms="
+          phase.kind === 'stale' && live?.lastSignalAt !== undefined
+            ? Math.max(0, now - live.lastSignalAt)
+            : undefined
+        "
+        :steps="!finalReply && turn?.status === 'open' ? live?.steps : undefined"
+        :ability="
+          phase.kind === 'recent_step' || phase.kind === 'drafting' ? live?.ability : undefined
+        "
         @toggle="toggle"
       />
       <p v-if="inserted.injected || inserted.waiting" class="tc-injected">
         {{ t("room.card.injected", { injected: inserted.injected, waiting: inserted.waiting }) }}
       </p>
       <p v-if="!expanded && last" class="tc-last">{{ last }}</p>
-      <section :id="bodyId" class="tc-body" :hidden="!expanded" :aria-hidden="!expanded">
+      <section
+        v-if="turn"
+        :id="bodyId"
+        class="tc-body"
+        :hidden="!expanded"
+        :aria-hidden="!expanded"
+      >
         <template v-if="expanded">
           <div v-if="loading || (!detail && !error)" class="tc-skeleton" role="status">
             {{ t("room.card.loading") }}
@@ -247,7 +322,7 @@ function toggle() {
         </template>
       </section>
       <StatsBar
-        v-if="expanded && turn.status !== 'open'"
+        v-if="expanded && turn && stats && turn.status !== 'open'"
         :stats="stats"
         :turn-index="turn.turn_index"
       />

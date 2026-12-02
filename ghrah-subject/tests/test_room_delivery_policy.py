@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 from pathlib import Path
 
 from ghrah.context import ContextManager
@@ -11,7 +12,7 @@ from ghrah.subject.config import RecoveryConfig, SubjectConfig
 from ghrah.subject.project.models import AgentRecord, make_project_record
 from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command
-from ghrah.subject.runtime.service_keys import CORE_PORT_SERVICE, PROJECT_STORE
+from ghrah.subject.runtime.service_keys import CORE_PORT_SERVICE, OBSERVER_ENDPOINT, PROJECT_STORE
 from ghrah.subject.units import mount_builtin_units
 
 
@@ -59,6 +60,20 @@ async def test_room_send_projects_real_core_delivery_receipts(tmp_path: Path) ->
             )
             assert queued["success"], queued
             assert queued["data"]["entry"]["data"]["message"] == "queued"
+            queued_entry_id = queued["data"]["entry"]["id"]
+            event_store = ctx.get(OBSERVER_ENDPOINT.name).observer_event_bus.event_store
+            async with asyncio.timeout(3):
+                while True:
+                    events = [
+                        event["payload"]["entry"]
+                        for event in event_store.replay_since(0)
+                        if event["type"] == "room_log_appended"
+                        and event["payload"]["entry"]["id"] == queued_entry_id
+                    ]
+                    if events:
+                        break
+                    await asyncio.sleep(0.01)
+            assert [entry["data"]["request_id"] for entry in events] == ["queue"]
             (delivery,) = map(DeliveryAcceptanceView.model_validate, queued["data"]["deliveries"])
             assert delivery.policy == "queue"
             assert delivery.turn_id is None

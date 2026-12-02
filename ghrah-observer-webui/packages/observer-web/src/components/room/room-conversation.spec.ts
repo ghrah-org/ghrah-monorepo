@@ -161,6 +161,108 @@ it("shows the optimistic row and a loading skeleton in an empty room", () => {
   expect(wrapper.find(".room-skeleton").exists()).toBe(true);
 });
 
+it("keeps the activity card in place as the send gains a delivery, a turn, and a reply", async () => {
+  const chat = useChatStore();
+  const content = "Same text";
+  const first = chat.addPendingEntry({ ...target, to: target.roomId, agentName: "", content });
+  const second = chat.addPendingEntry({ ...target, to: target.roomId, agentName: "", content });
+  const wrapper = mount(RoomConversation, { props: target });
+  const cards = () => wrapper.findAll(".turn-card");
+  const original = cards().map((card) => card.element);
+  expect(original).toHaveLength(2);
+  const expectSameCards = () => {
+    expect(cards()).toHaveLength(2);
+    cards().forEach((card, index) => expect(card.element).toBe(original[index]));
+  };
+
+  const accepted = entry({
+    content,
+    deliveries: [delivery({ turn_id: null, display_state: "queued", delivery_policy: "queue" })],
+  });
+  chat.attachServerEntryId(target, first.clientSeq, accepted.entry_id);
+  chat.onTranscriptEntry(target, accepted);
+  hydrate([accepted], []);
+  await wrapper.vm.$nextTick();
+  expectSameCards();
+  expect(chat.pendingOf(target).map(({ clientSeq }) => clientSeq)).toEqual([second.clientSeq]);
+
+  const current = turn({ opened_at: new Date(Date.now() - 100).toISOString() });
+  const { store } = hydrate([accepted], [current]);
+  store.noteActivity(
+    { projectId: target.projectId, agentId: current.agent_name },
+    current.turn_id,
+    target.roomId,
+    { kind: "generating", at: Date.now() },
+  );
+  await wrapper.vm.$nextTick();
+  expectSameCards();
+  expect(cards()[0].get(".tc-live").text()).toBe("Generating");
+  expect(cards()[1].get(".tc-live").text()).toBe("Waiting to be picked up");
+
+  const reply = entry({
+    entry_id: "reply",
+    message_id: "reply-message",
+    turn_id: current.turn_id,
+    seq: 2,
+    author_type: "agent",
+    author: current.agent_name,
+    ability: "end_task",
+    content: "Final reply",
+  });
+  hydrate([accepted, reply], [current]);
+  await wrapper.vm.$nextTick();
+  expectSameCards();
+  expect(cards()[0].get(".tc-last").text()).toBe("Final reply");
+  expect(cards()[0].get(".tc-live").text()).toBe("Done");
+  expect(cards()[1].get(".tc-live").text()).toBe("Waiting to be picked up");
+});
+
+it.each(["response first", "reply first"])(
+  "finishes the matching ordinary reply once with %s",
+  async (order) => {
+    const startedAt = Date.now() - 2000;
+    const open = turn({ opened_at: new Date(startedAt).toISOString() });
+    const { store } = hydrate([entry()], [open]);
+    const reply = entry({
+      entry_id: "reply",
+      message_id: "reply-message",
+      turn_id: open.turn_id,
+      seq: 2,
+      timestamp: startedAt / 1000 + 1,
+      author_type: "agent",
+      author: open.agent_name,
+      ability: "conversation",
+      content: "Ordinary response",
+    });
+    const noteResponse = (turnId: string) =>
+      store.noteActivity(
+        { projectId: target.projectId, agentId: open.agent_name },
+        turnId,
+        target.roomId,
+        { kind: "response", at: startedAt + 1100 },
+      );
+    const wrapper = mount(RoomConversation, { props: target });
+    const card = wrapper.get(".turn-card").element;
+    if (order === "response first") noteResponse(open.turn_id);
+    else hydrate([entry(), reply], [open]);
+    noteResponse("other-turn");
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".tc-live").text()).toBe("Picked up · Preparing");
+
+    if (order === "response first") hydrate([entry(), reply], [open]);
+    else noteResponse(open.turn_id);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".turn-card").element).toBe(card);
+    expect(wrapper.get(".tc-live").text()).toBe("Done");
+    expect(wrapper.get(".tc-last").text()).toBe(reply.content);
+
+    hydrate([entry(), reply], [{ ...open, status: "closed" }]);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get(".turn-card").element).toBe(card);
+    expect(wrapper.findAll(".tc-last")).toHaveLength(1);
+  },
+);
+
 it("only renders pending waits for the same project, agent, and turn", () => {
   const waiting = turn({ status: "waiting_hitl" });
   hydrate([entry()], [waiting]);

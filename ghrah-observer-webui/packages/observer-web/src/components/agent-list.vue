@@ -10,17 +10,22 @@ import {
   type AgentTarget,
   agentKey,
   type ContextUsageDisplay,
+  isActiveTurn,
+  projectTurnActivity,
   sameAgent,
   useAgentsStore,
   useContextUsageStore,
   useProjectsStore,
   useRoomsStore,
+  useTranscriptStore,
 } from "@ghrah/observer-core";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import AgentActionMenu from "@/components/agent-action-menu.vue";
 import AgentUsageRing from "@/components/agent-usage-ring.vue";
 import UiButton from "@/components/ui/button.vue";
+import { useRoomActivityClock } from "@/composables/useRoomActivityClock";
+import { formatDuration, phaseText } from "./room/turn-card-model.js";
 
 const { t } = useI18n();
 
@@ -28,6 +33,7 @@ const agents = useAgentsStore();
 const projects = useProjectsStore();
 const rooms = useRoomsStore();
 const contextUsage = useContextUsageStore();
+const transcript = useTranscriptStore();
 const emit = defineEmits<{
   openAgent: [target: AgentTarget];
   openSettings: [section: "agents"];
@@ -36,6 +42,38 @@ const emit = defineEmits<{
 const visibleAgents = computed(() => {
   const projectId = projects.activeProjectId;
   return projectId ? agents.activeAgentsForProject(projectId) : [];
+});
+
+const roomTarget = computed(() => {
+  const room = rooms.activeRoom;
+  return room && room.project_id === projects.activeProjectId
+    ? { projectId: room.project_id, roomId: room.room_id }
+    : null;
+});
+const activeTurns = computed(() =>
+  roomTarget.value ? transcript.turnsOf(roomTarget.value).filter(isActiveTurn) : [],
+);
+const now = useRoomActivityClock(() => activeTurns.value.length > 0);
+const activities = computed(() => {
+  const scope = roomTarget.value;
+  const result = new Map<string, string>();
+  if (!scope) return result;
+  const oldestFirst = [...activeTurns.value].sort((left, right) =>
+    left.opened_at.localeCompare(right.opened_at),
+  );
+  for (const turn of oldestFirst) {
+    if (result.has(turn.agent_name)) continue;
+    const live = projectTurnActivity(turn, transcript.activityOf(scope, turn), now.value);
+    const label =
+      turn.status === "waiting_hitl"
+        ? t("room.phase.waitingHitl")
+        : phaseText({ kind: live.phase }, t);
+    const elapsed = Number.isFinite(live.startedAt)
+      ? formatDuration(Math.max(0, now.value - live.startedAt))
+      : undefined;
+    result.set(turn.agent_name, [label, elapsed].filter(Boolean).join(" · "));
+  }
+  return result;
 });
 
 /** agent 名 → 所属 room 列表（RoomMember.subject_type === "agent"）。 */
@@ -99,7 +137,12 @@ function selectAgent(agent: AgentInfo) {
         ]"
         @click="selectAgent(agent)"
       >
-        <span class="min-w-0 truncate">{{ agent.agentName }}</span>
+        <div class="min-w-0">
+          <div class="truncate">{{ agent.agentName }}</div>
+          <div v-if="activities.has(agent.agentId)" class="agent-activity truncate">
+            {{ activities.get(agent.agentId) }}
+          </div>
+        </div>
         <div class="flex shrink-0 items-center gap-1">
           <span
             v-for="roomName in roomsOf(agent)"
@@ -118,3 +161,10 @@ function selectAgent(agent: AgentInfo) {
     <p v-else class="text-gray-400 dark:text-gray-600 text-sm italic">{{ t("agents.empty") }}</p>
   </div>
 </template>
+
+<style scoped>
+.agent-activity {
+  color: var(--color-text-muted);
+  font-size: var(--font-ui-note);
+}
+</style>

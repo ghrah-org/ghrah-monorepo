@@ -10,6 +10,11 @@ import type {
 } from "@ghrah/protocol";
 import { defineStore } from "pinia";
 import { reactive, shallowRef } from "vue";
+import {
+  addRoomActivitySignal,
+  type RoomActivityEvidence,
+  type RoomActivitySignal,
+} from "../room-activity.js";
 import { type AgentKey, roomKey, type RoomTarget } from "../scope.js";
 import { useRoomsStore } from "./rooms.js";
 
@@ -57,6 +62,8 @@ function withKnownOpener(incoming: TurnCardView, current?: TurnCardView): TurnCa
 export const useTranscriptStore = defineStore("ghrah-transcript", () => {
   const rooms = shallowRef(new Map<string, TranscriptRoom>());
   const details = shallowRef(new Map<string, { target: TurnTarget; view: TurnDetailView }>());
+  const activity = reactive(new Map<string, RoomActivityEvidence>());
+  let ignoreBefore = 0;
   const detailRecency = new Set<string>();
   const roomDirectory = useRoomsStore();
 
@@ -87,6 +94,7 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
       );
       if (evicted) {
         next.delete(evicted[0]);
+        clearActivityRoom(evicted[1]);
       }
     }
     rooms.value = next;
@@ -104,6 +112,97 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
 
   function turnsOf(target: RoomTarget): TurnCardView[] {
     return [...(room(target)?.turns.values() ?? [])];
+  }
+
+  function noteActivity(
+    agent: AgentKey,
+    turnId: string | undefined,
+    roomId: string | undefined,
+    signal: RoomActivitySignal,
+  ) {
+    if (
+      !agent.projectId ||
+      !agent.agentId ||
+      !Number.isFinite(signal.at) ||
+      signal.at < ignoreBefore
+    )
+      return;
+    const candidates = [...rooms.value.values()].filter(
+      (state) => state.projectId === agent.projectId && (!roomId || state.roomId === roomId),
+    );
+    if (!turnId) {
+      if (
+        !roomId &&
+        [...roomDirectory.activeRooms.values()].filter(
+          (item) =>
+            item.project_id === agent.projectId &&
+            item.members.some(
+              (member) => member.subject_type === "agent" && member.subject === agent.agentId,
+            ),
+        ).length > 1
+      )
+        return;
+      const active = candidates.flatMap((state) =>
+        [...state.turns.values()].filter(
+          (turn) =>
+            turn.agent_name === agent.agentId &&
+            isActiveTurn(turn) &&
+            signal.at >= Date.parse(turn.opened_at),
+        ),
+      );
+      if (active.length !== 1) return;
+      turnId = active[0].turn_id;
+    }
+    const known = candidates.flatMap((state) => {
+      const turn = state.turns.get(turnId);
+      return turn?.agent_name === agent.agentId ? [turn] : [];
+    });
+    if (
+      known.length &&
+      known.every((turn) => !isActiveTurn(turn) || signal.at < Date.parse(turn.opened_at))
+    )
+      return;
+    const target = { ...agent, turnId };
+    const key = turnKey(target);
+    const previous = activity.get(key);
+    const next = addRoomActivitySignal(previous, target, roomId, signal);
+    if (!next || next === previous) return;
+    activity.delete(key);
+    activity.set(key, next);
+    if (activity.size > 256) activity.delete(activity.keys().next().value!);
+  }
+
+  function activityOf(target: RoomTarget, turn: TurnCardView): RoomActivityEvidence | undefined {
+    const evidence = activity.get(
+      turnKey({ projectId: target.projectId, agentId: turn.agent_name, turnId: turn.turn_id }),
+    );
+    if (!evidence || (evidence.roomId && evidence.roomId !== target.roomId)) return;
+    if (
+      !evidence.roomId &&
+      [...rooms.value.values()].filter(
+        (state) =>
+          state.projectId === target.projectId &&
+          state.turns.get(turn.turn_id)?.agent_name === turn.agent_name,
+      ).length > 1
+    )
+      return;
+    return evidence;
+  }
+
+  function clearActivityRoom(target: RoomTarget, state = room(target)) {
+    for (const [key, evidence] of activity) {
+      if (
+        evidence.target.projectId === target.projectId &&
+        (evidence.roomId === target.roomId ||
+          (!evidence.roomId && state?.turns.has(evidence.target.turnId)))
+      )
+        activity.delete(key);
+    }
+  }
+
+  function resetActivity() {
+    activity.clear();
+    ignoreBefore = Date.now();
   }
 
   function applyPage(state: TranscriptRoom, page: RoomTranscriptView, mode: TranscriptPageMode) {
@@ -202,6 +301,7 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
   }
 
   function clearRoom(target: RoomTarget) {
+    clearActivityRoom(target);
     const key = roomKey(target);
     if (!rooms.value.has(key)) return;
     const next = new Map(rooms.value);
@@ -211,6 +311,13 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
   }
 
   function clearAgent(target: AgentKey) {
+    for (const [key, evidence] of activity) {
+      if (
+        evidence.target.projectId === target.projectId &&
+        evidence.target.agentId === target.agentId
+      )
+        activity.delete(key);
+    }
     for (const state of rooms.value.values()) {
       if (state.projectId !== target.projectId) continue;
       for (const [turnId, turn] of state.turns) {
@@ -223,6 +330,9 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
   }
 
   function clearProject(projectId: string) {
+    for (const [key, evidence] of activity) {
+      if (evidence.target.projectId === projectId) activity.delete(key);
+    }
     const next = new Map(rooms.value);
     for (const [key, state] of rooms.value) {
       if (state.projectId !== projectId) continue;
@@ -233,6 +343,8 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
   }
 
   function clearAll() {
+    activity.clear();
+    ignoreBefore = 0;
     rooms.value = new Map();
     details.value = new Map();
     detailRecency.clear();
@@ -245,6 +357,9 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
     has,
     entriesOf,
     turnsOf,
+    noteActivity,
+    activityOf,
+    resetActivity,
     applyPage,
     replaceEntry,
     turnDetail,

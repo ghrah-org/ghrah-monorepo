@@ -5,7 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 -->
 <script setup lang="ts">
 import {
+  isActiveTurn,
+  pendingDeliveryActivity,
   projectExchanges,
+  projectTurnActivity,
+  type OptimisticChatEntry,
   useAgentsStore,
   useChatStore,
   useHitlStore,
@@ -17,6 +21,7 @@ import { computed, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import UiButton from "@/components/ui/button.vue";
 import { roomAlign } from "@/composables/useRoomAlign";
+import { useRoomActivityClock } from "@/composables/useRoomActivityClock";
 import { useObserver } from "@/composables/useObserver";
 import AgentEntry from "./agent-entry.vue";
 import DeliveryList from "./delivery-list.vue";
@@ -46,6 +51,12 @@ const outgoing = computed(() =>
   ),
 );
 const members = computed(() => rooms.rooms.get(props.roomId)?.members ?? []);
+const now = useRoomActivityClock(
+  () =>
+    turns.value.some(isActiveTurn) ||
+    outgoing.value.some((item) => item.pending) ||
+    entries.value.some((item) => item.deliveries.some(pendingDeliveryActivity)),
+);
 const roster = computed(() => agents.agentsForProject(props.projectId));
 const agentIds = computed(
   () =>
@@ -98,6 +109,12 @@ function detailOf(turn: TurnCardView) {
   });
 }
 
+function activityOf(turn: TurnCardView | undefined) {
+  return turn && isActiveTurn(turn)
+    ? projectTurnActivity(turn, transcript.activityOf(props, turn), now.value)
+    : undefined;
+}
+
 async function expand(turn: TurnCardView) {
   const { roomId } = props;
   const id = turn.turn_id;
@@ -126,6 +143,70 @@ const waitsByTurn = computed(() => {
   }
   return map;
 });
+
+interface TurnSlot {
+  key: string;
+  agentId: string;
+  turn?: TurnCardView;
+  placeholder?: { agentId: string; startedAt: number; phase: "queued" | "preparing" };
+}
+
+function turnSlots(
+  opened: TurnCardView[],
+  anchor?: TranscriptEntryView,
+  pending?: OptimisticChatEntry,
+): TurnSlot[] {
+  const current = new Map(opened.map((turn) => [recipientId(turn.agent_name), turn]));
+  const slots = opened.map((turn): TurnSlot => {
+    const agentId = recipientId(turn.agent_name);
+    return {
+      key:
+        anchor && current.get(agentId) === turn ? `recipient:${agentId}` : `turn:${turn.turn_id}`,
+      agentId,
+      turn,
+    };
+  });
+  const recipients = new Set<string>();
+  const append = (agentId: string, startedAt: number, phase: "queued" | "preparing") => {
+    if (recipients.has(agentId) || current.has(agentId)) return;
+    recipients.add(agentId);
+    slots.push({
+      key: `recipient:${agentId}`,
+      agentId,
+      placeholder: { agentId, startedAt, phase },
+    });
+  };
+  if (pending?.pending) {
+    const targets = pending.targets?.length
+      ? pending.targets
+      : members.value
+          .filter(({ subject_type }) => subject_type === "agent")
+          .map(({ subject }) => subject);
+    for (const target of targets)
+      append(recipientId(target), Date.parse(pending.timestamp), "queued");
+  }
+  if (anchor) {
+    for (const delivery of anchor.deliveries) {
+      if (
+        !pendingDeliveryActivity(delivery) ||
+        (delivery.turn_id && turnsById.value.has(delivery.turn_id))
+      )
+        continue;
+      append(
+        recipientId(delivery.recipient_id),
+        anchor.timestamp * 1000,
+        delivery.display_state === "queued" || delivery.state === "pending"
+          ? "queued"
+          : "preparing",
+      );
+    }
+    if (slots.length > 1) {
+      const rank = recipientOrder(anchor, recipientId);
+      slots.sort((a, b) => (rank.get(a.agentId) ?? rank.size) - (rank.get(b.agentId) ?? rank.size));
+    }
+  }
+  return slots;
+}
 
 const conversation = computed(() => {
   const history = projectExchanges(entries.value, turns.value, outgoing.value, agentIds.value);
@@ -212,24 +293,27 @@ const conversation = computed(() => {
         : [...targets].map((id) => groupByTurn.get(id)).find(Boolean);
     (insertGroup ?? group)?.entries.push(entry);
   }
-  for (const { exchange, turns } of groups) {
-    const opener = entryById.value.get(exchange.anchorId);
-    if (!opener || turns.length < 2) continue;
-    const rank = recipientOrder(opener, recipientId);
-    const turnRank = new Map(
-      turns.map((turn) => [turn.turn_id, rank.get(recipientId(turn.agent_name)) ?? rank.size]),
-    );
-    turns.sort(
-      (left, right) =>
-        (turnRank.get(left.turn_id) ?? rank.size) - (turnRank.get(right.turn_id) ?? rank.size),
-    );
-  }
-  const visible = groups
-    .filter(({ entries, turns }) => entries.length || turns.length)
-    .map(({ exchange, entries, turns }) => ({ key: exchange.anchorId, entries, turns }));
-  if (withoutOpener.length)
-    visible.push({ key: "unanchored-turns", entries: [], turns: withoutOpener });
   const byPendingId = new Map(outgoing.value.map((item) => [`pending:${item.clientSeq}`, item]));
+  const visible = groups.flatMap(({ exchange, entries, turns }) => {
+    const anchor = entryById.value.get(exchange.anchorId);
+    const pending = exchange.optimistic ? byPendingId.get(exchange.anchorId) : undefined;
+    if (pending?.serverEntryId && entryById.value.has(pending.serverEntryId)) return [];
+    const slots = turnSlots(turns, anchor, pending);
+    if (!entries.length && !slots.length && !pending) return [];
+    const key = exchange.optimistic
+      ? exchange.anchorId
+      : chat.localAnchor(props, exchange.anchorId);
+    return [{ key, entries, slots, pending }];
+  });
+  if (withoutOpener.length) {
+    const pendingIndex = visible.findIndex(({ pending }) => pending);
+    visible.splice(pendingIndex < 0 ? visible.length : pendingIndex, 0, {
+      key: "unanchored-turns",
+      entries: [],
+      slots: turnSlots(withoutOpener),
+      pending: undefined,
+    });
+  }
   return {
     groups: visible,
     anchorIds,
@@ -237,10 +321,6 @@ const conversation = computed(() => {
     openerByTurn,
     repliesByTurn,
     insertsByTurn,
-    pending: history.flatMap(({ anchorId, optimistic }) => {
-      const item = optimistic ? byPendingId.get(anchorId) : undefined;
-      return item ? [item] : [];
-    }),
   };
 });
 </script>
@@ -292,48 +372,50 @@ const conversation = computed(() => {
         </AgentEntry>
         <SystemEntry v-else :entry="entry" :project-id="projectId" />
       </template>
+      <HumanEntry
+        v-if="group.pending"
+        :outgoing="group.pending"
+        :project-id="projectId"
+        :align="roomAlign"
+        :current-author="chat.currentAuthor"
+        :targets="targetLabels(group.pending.targets)"
+      >
+        <UiButton
+          v-if="group.pending.retryableSend"
+          type="button"
+          variant="ghost"
+          size="xs"
+          :disabled="!canSend"
+          @click="emit('retrySend', group.pending.clientSeq)"
+        >
+          {{ t("chat.retrySend") }}
+        </UiButton>
+      </HumanEntry>
       <TurnCard
-        v-for="turn in group.turns"
-        :key="turn.turn_id"
+        v-for="{ key, agentId, turn, placeholder } in group.slots"
+        :key="key"
         :turn="turn"
+        :placeholder="placeholder"
+        :activity="activityOf(turn)"
+        :now="turn && !isActiveTurn(turn) ? undefined : now"
         :room-id="roomId"
         :project-id="projectId"
-        :agent-display-name="identity(turn.agent_name).name"
-        :opener="conversation.openerByTurn.get(turn.turn_id)"
-        :entries="conversation.insertsByTurn.get(turn.turn_id)"
-        :replies="conversation.repliesByTurn.get(turn.turn_id)"
-        :waits="waitsByTurn.get(turn.turn_id)"
-        :detail="detailOf(turn)"
-        :loading="details.get(turn.turn_id) === 'loading'"
-        :error="details.get(turn.turn_id) === 'error' ? 'load' : null"
+        :agent-display-name="recipientName(agentId)"
+        :opener="turn && conversation.openerByTurn.get(turn.turn_id)"
+        :entries="turn && conversation.insertsByTurn.get(turn.turn_id)"
+        :replies="turn && conversation.repliesByTurn.get(turn.turn_id)"
+        :waits="turn && waitsByTurn.get(turn.turn_id)"
+        :detail="turn && detailOf(turn)"
+        :loading="turn && details.get(turn.turn_id) === 'loading'"
+        :error="turn && details.get(turn.turn_id) === 'error' ? 'load' : null"
         @expand="expand"
       />
     </template>
-    <HumanEntry
-      v-for="item in conversation.pending"
-      :key="item.clientSeq"
-      :outgoing="item"
-      :project-id="projectId"
-      :align="roomAlign"
-      :current-author="chat.currentAuthor"
-      :targets="targetLabels(item.targets)"
-    >
-      <UiButton
-        v-if="item.retryableSend"
-        type="button"
-        variant="ghost"
-        size="xs"
-        :disabled="!canSend"
-        @click="emit('retrySend', item.clientSeq)"
-      >
-        {{ t("chat.retrySend") }}
-      </UiButton>
-    </HumanEntry>
     <template v-if="!conversation.groups.length">
       <p v-if="chat.hasPending({ projectId, roomId })" class="room-skeleton" role="status">
         {{ t("room.humanState.pending") }}
       </p>
-      <p v-else-if="!conversation.pending.length" class="room-empty">{{ t("chat.empty") }}</p>
+      <p v-else class="room-empty">{{ t("chat.empty") }}</p>
     </template>
   </div>
 </template>
@@ -346,7 +428,7 @@ const conversation = computed(() => {
   min-width: 0;
 }
 .room-empty,
-.room-skeleton {
+p.room-skeleton {
   margin: var(--spacing-3) 0;
   color: var(--color-text-muted);
   text-align: center;

@@ -451,6 +451,7 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
                 "real_cache_write_tokens": event.real_cache_write_tokens,
                 "compaction": event.compaction,
                 "iteration": event.iteration,
+                **({"turn_id": event.turn_id} if event.turn_id is not None else {}),
             }
         )
     elif isinstance(event, SessionCreatedEvent):

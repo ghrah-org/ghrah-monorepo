@@ -3,6 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export {
+  pendingDeliveryActivity,
+  projectTurnActivity,
+  type RoomActivity,
+  type RoomActivityPhase,
+} from "./room-activity.js";
+
+export {
   createAbilityTreeClient,
   createRestAbilityTreeTransport,
   type AbilityTreeClient,
@@ -130,6 +137,7 @@ export {
 export { createTranscriptReader, type TranscriptReader } from "./transcript-reader.js";
 export { humanStateOf, isAnchor, projectExchanges, type Exchange } from "./exchanges.js";
 export {
+  isActiveTurn,
   MAX_TURN_DETAILS,
   MAX_CACHED_TRANSCRIPTS,
   type TranscriptPageMode,

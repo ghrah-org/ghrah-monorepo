@@ -473,12 +473,14 @@ class TestCompactContextContracts:
                         "needs_compaction": False,
                     },
                     "iteration": 3,
+                    "turn_id": "turn-1",
                 },
             }
         )
         assert isinstance(env.payload, ContextUsageUpdatedPayload)
         narrowed = expect_payload(env, ContextUsageUpdatedPayload)
         assert narrowed.phase == "pre_call"
+        assert narrowed.turn_id == "turn-1"
         assert narrowed.basis == "anchor"
         assert narrowed.occupied_tokens is None
         assert narrowed.budget_source == "declared"

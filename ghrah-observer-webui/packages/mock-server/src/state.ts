@@ -311,7 +311,11 @@ export class MockState {
 
   // ─── 命令路由 ───
 
-  handleCommand(commandType: string, rawPayload: Record<string, unknown>): CommandOutcome {
+  handleCommand(
+    commandType: string,
+    rawPayload: Record<string, unknown>,
+    requestId?: string,
+  ): CommandOutcome {
     switch (commandType) {
       case CommandType.AGENT_ENTITY_CREATE:
         return this._parse(AgentEntityCreatePayloadSchema, rawPayload, (payload) => {
@@ -383,7 +387,7 @@ export class MockState {
       case CommandType.ROOM_GET_LOG:
         return this._parse(RoomGetLogPayloadSchema, rawPayload, (p) => this._roomGetLog(p));
       case CommandType.ROOM_SEND:
-        return this._parse(RoomSendPayloadSchema, rawPayload, (p) => this._roomSend(p));
+        return this._parse(RoomSendPayloadSchema, rawPayload, (p) => this._roomSend(p, requestId));
 
       // Project（最小实现）
       case CommandType.PROJECT_CREATE:
@@ -1643,13 +1647,16 @@ export class MockState {
   }
 
   /** room_send：room 内 seq 单点分配 + 追加 RoomLog + 广播 ROOM_LOG_APPENDED；同步返回 {entry}。 */
-  private _roomSend(p: {
-    room_id: string;
-    author: string;
-    author_type: "agent" | "human";
-    data?: Record<string, unknown>;
-    delivery_policy?: "inject" | "queue";
-  }): CommandOutcome {
+  private _roomSend(
+    p: {
+      room_id: string;
+      author: string;
+      author_type: "agent" | "human";
+      data?: Record<string, unknown>;
+      delivery_policy?: "inject" | "queue";
+    },
+    requestId?: string,
+  ): CommandOutcome {
     const room = this.rooms.get(p.room_id);
     if (!room) return fail(`room not found: ${p.room_id}`);
     const guard = this._activeRoomGuard(room);
@@ -1674,6 +1681,7 @@ export class MockState {
     // 缺省/空 = 整室广播。
     const targets = p.data?.targets;
     let data = p.data ?? {};
+    if (requestId && p.author_type === "human") data = { ...data, request_id: requestId };
     if (targets !== undefined) {
       if (!Array.isArray(targets) || !targets.every((t) => typeof t === "string")) {
         return fail("invalid targets: expected string[]");

@@ -389,6 +389,16 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     if (!entry) invalidate(target);
   }
 
+  function acknowledgeRoomLog(target: RoomTarget, entryId: string, requestId: string) {
+    const item = chat.entries.find(
+      (candidate) =>
+        candidate.projectId === target.projectId &&
+        candidate.roomId === target.roomId &&
+        candidate.roomSend?.requestId === requestId,
+    );
+    if (item) acknowledgeSend(target, item.clientSeq, entryId);
+  }
+
   function invalidateAgent(
     projectId: string,
     agentId: string,
@@ -487,6 +497,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     invalidate,
     invalidateAgent,
     acknowledgeSend,
+    acknowledgeRoomLog,
     pause,
     resume,
     dispose,

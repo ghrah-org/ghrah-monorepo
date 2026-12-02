@@ -270,7 +270,7 @@ export class MockServer {
             return;
           }
         }
-        const outcome = this.state.handleCommand(message.type, message.payload);
+        const outcome = this.state.handleCommand(message.type, message.payload, requestId);
         if (replayable) {
           this._requestResults.set(requestId, { ...outcome, fingerprint });
           if (this._requestResults.size > this._options.replayBufferSize) {

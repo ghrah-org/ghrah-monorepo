@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { humanStateOf } from "@ghrah/observer-core";
+import { humanStateOf, type RoomActivityPhase } from "@ghrah/observer-core";
 import type {
   ActionNode,
   TranscriptDeliveryView,
@@ -20,6 +20,7 @@ export type Phase =
   | { kind: "interrupted" }
   | { kind: "waiting_hitl"; since: string }
   | { kind: "acting"; abilityClass: AbilityClass; step: number }
+  | { kind: RoomActivityPhase }
   | { kind: "idle" };
 
 export function nodeError(node: ActionNode | undefined): string | null {

@@ -562,7 +562,18 @@ export default {
       rolledBack: "已回滚",
       waitingHitl: "等待审批",
       acting: "最近一步：{ability}（第 {n} 步）",
+      queued: "等待接手",
+      preparing: "已接手 · 准备中",
+      generating: "正在生成",
+      model_returned: "模型已返回",
+      recent_step: "最近一步",
+      drafting: "已产出中间文本",
+      stale: "暂无新进展",
       reason: "{label} · {reason}",
+    },
+    activity: {
+      steps: "{n} 步",
+      signalAge: "距最近信号 {duration}",
     },
     verb: {
       read: "读",
