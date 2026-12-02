@@ -19,15 +19,21 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Any, cast
 
 from ghrah.protocol.views.core import AgentAssemblySpec, AgentMemberPermissions
 
 from ghrah.ability.access.startup import CONTROL_HANDLERS
+from ghrah.ability.loading.ability_schema import V1_SEMVER_PATTERN, AbilityDefinition
 from ghrah.ability.member import AbilityType, Member, MemberAxes, MemberError, MemberType
+from ghrah.ability.package.installed_store import parse_full_name
+from ghrah.ability.package.provider import InstalledAbilityProvider
 from ghrah.ability.source import BuiltinAbilitySource
+from ghrah.ability.versions import AbilityVersion
 from ghrah.core.config.builders import build_model_overrides_from_dict, build_window_from_dict
+from ghrah.manifest.ability import AbilityManifest
+from ghrah.manifest.errors import ManifestError, ManifestValidationError
 from ghrah.manifest.resolver import ResolvedAbility, ResolvedAgent
 from ghrah.manifest.types import PermissionFlags, SurfaceConfig
 from ghrah.types.config_types import AgentConfig, ContextConfig, ModelOverrides, WindowConfig
@@ -41,6 +47,7 @@ __all__ = [
     "member_axes_from_spec",
     "normalize_snapshot_members",
     "parse_spec_member",
+    "prepare_member_requests",
     "resolve_assembly",
     "resolve_members",
     "surface_from_snapshot",
@@ -199,6 +206,16 @@ def _resolve_member(
             manifest = source.load_ability(fallback, version=version)
         except Exception as retry_error:  # noqa: BLE001
             raise AssemblyError(f"member not resolvable: {member}: {retry_error}") from retry_error
+    return _resolved_member(manifest, request, version=version)
+
+
+def _resolved_member(
+    manifest: AbilityManifest,
+    request: AgentMemberPermissions | None,
+    *,
+    version: str | None,
+    capture: AbilityVersion | None = None,
+) -> ResolvedAbility:
     declared = manifest.metadata.permissions
     requested = _permissions(request)
     return ResolvedAbility(
@@ -210,6 +227,7 @@ def _resolve_member(
         requested_permissions=requested,
         declared_permissions=declared,
         package_version=version,
+        package_capture=capture,
     )
 
 
@@ -237,7 +255,7 @@ def resolve_assembly(
         raise AssemblyError("recovery mode must read the Core snapshot, not resolve a spec")
     config = _build_config(spec, workspace_root)
     items = [item.model_dump() for item in spec.members]
-    abilities = resolve_members(source, items)
+    items, abilities = prepare_member_requests(source, items)
     surface = (
         SurfaceConfig.model_validate(spec.config.surface.model_dump())
         if spec.config is not None and spec.config.surface is not None
@@ -245,7 +263,11 @@ def resolve_assembly(
     )
     member_axes = member_axes_from_spec(items)
     return ResolvedAgent(
-        config=config, abilities=abilities, surface=surface, member_axes=member_axes
+        config=config,
+        abilities=abilities,
+        surface=surface,
+        member_axes=member_axes,
+        member_requests=items,
     )
 
 
@@ -323,19 +345,171 @@ def parse_spec_member(item: dict[str, Any]) -> Member:
 
 
 def resolve_members(
+    source: BuiltinAbilitySource, members: list[dict[str, Any]]
+) -> list[ResolvedAbility]:
+    """装配成员，同时为每个外部成员固定实际版本。"""
+    return prepare_member_requests(source, members)[1]
+
+
+def _version_error(
+    source: BuiltinAbilitySource,
+    package: str,
+    member: str,
+    expected: str | None,
+    reason: str,
+    *,
+    whole: bool,
+) -> AssemblyError:
+    return AssemblyError(source.version_diagnostic(package, member, expected, reason, whole=whole))
+
+
+def prepare_member_requests(
     source: BuiltinAbilitySource,
     members: list[dict[str, Any]],
+    *,
+    restoring: bool = False,
+    frozen: dict[tuple[str, str], tuple[str, str]] | None = None,
+) -> tuple[list[dict[str, Any]], list[ResolvedAbility]]:
+    """一次解析产出运行成员和逐成员快照输入，恢复时只接受已有版本证据。"""
+    if not isinstance(source, BuiltinAbilitySource):
+        return members, _resolve_catalog_members(source, members)
+
+    requests: list[dict[str, Any]] = []
+    resolved: list[ResolvedAbility] = []
+    captures: dict[tuple[str, str | None], AbilityVersion] = {}
+    definitions: dict[str, tuple[AbilityDefinition, dict[str, Member]]] = {}
+    for item in members:
+        raw = item.get("permissions")
+        request = AgentMemberPermissions.model_validate(raw) if raw is not None else None
+        full_name = str(item.get("member") or "")
+        expected = item.get("version")
+        whole = bool(item.get("whole_container"))
+        reference = None
+        if whole:
+            parts = parse_full_name(full_name)
+            if parts is None or (
+                expected is not None
+                and (not isinstance(expected, str) or not V1_SEMVER_PATTERN.fullmatch(expected))
+            ):
+                raise AssemblyError("package not resolvable: invalid package identity or version")
+            namespace, name = parts
+            package = namespace if namespace == name else full_name
+        else:
+            try:
+                reference = parse_spec_member(item)
+            except AssemblyError:
+                raise AssemblyError(
+                    "member not resolvable: invalid member identity or version"
+                ) from None
+            package = reference.package_full_name
+
+        if (
+            expected is None
+            and item.get("ability_type") != "external"
+            and source.is_builtin_package(package)
+        ):
+            try:
+                if whole:
+                    for manifest in source.load_package_members(package):
+                        requests.append(
+                            {
+                                **item,
+                                "member": manifest.full_name,
+                                "ability_type": "kernel",
+                                "type": "skill"
+                                if manifest.implementation.type == "skill"
+                                else "operation",
+                                "whole_container": False,
+                            }
+                        )
+                        resolved.append(_resolved_member(manifest, request, version=None))
+                else:
+                    requests.append({**item, "ability_type": "kernel"})
+                    resolved.append(_resolve_member(source, full_name, request))
+            except AssemblyError, ManifestError:
+                raise _version_error(
+                    source, package, full_name, expected, "member_missing", whole=whole
+                ) from None
+            continue
+
+        expected_digest = item.get("package_digest") if restoring else None
+        if restoring and expected is None:
+            proof = None
+            if frozen is not None and reference is not None:
+                proof = frozen.get((package, reference.key))
+                if proof is None and reference.type == "skill":
+                    proof = frozen.get((package, reference.key.replace("_", "-")))
+            if proof is None:
+                raise _version_error(
+                    source, package, full_name, expected, "snapshot_version_unproven", whole=whole
+                )
+            expected, expected_digest = proof
+        cache_key = (package, expected)
+        capture = captures.get(cache_key)
+        if capture is None:
+            try:
+                capture = source.capture_for_assembly(
+                    package, full_name, version=expected, whole=whole
+                )
+            except ManifestValidationError as error:
+                raise AssemblyError(str(error)) from None
+            captures[cache_key] = capture
+        if expected_digest is not None and capture.digest != expected_digest:
+            raise _version_error(
+                source, package, full_name, expected, "snapshot_digest_changed", whole=whole
+            )
+
+        if capture.digest not in definitions:
+            try:
+                definition = capture.definition()
+                by_key = {
+                    member.key: member for member in definition.to_members(ability_type="external")
+                }
+            except ManifestError, ValueError:
+                raise _version_error(
+                    source, package, full_name, expected, "package_definition_invalid", whole=whole
+                ) from None
+            definitions[capture.digest] = definition, by_key
+        definition, by_key = definitions[capture.digest]
+        version = definition.identity.version
+        captures[package, version] = capture
+        selected = list(by_key.values())
+        if reference is not None:
+            member = by_key.get(reference.key)
+            if member is None and reference.type == "skill":
+                member = by_key.get(reference.key.replace("_", "-"))
+            if member is None:
+                raise _version_error(
+                    source, package, full_name, expected, "member_missing", whole=whole
+                )
+            if member.type != reference.type:
+                raise _version_error(
+                    source, package, full_name, expected, "member_type_mismatch", whole=whole
+                )
+
+            if reference.key == member.key:
+                member = replace(member, member=reference.member)
+            selected = [member]
+
+        for member in selected:
+            manifest = InstalledAbilityProvider.manifest_from_definition(definition, member.key)
+            wire = member.to_wire()
+            if item.get("axes") is None:
+                wire.pop("axes")
+            else:
+                wire["axes"] = item["axes"]
+            if request is not None:
+                wire["permissions"] = request.model_dump(exclude_none=True)
+            wire["package_digest"] = capture.digest
+            requests.append(wire)
+            resolved.append(_resolved_member(manifest, request, version=version, capture=capture))
+    return requests, resolved
+
+
+def _resolve_catalog_members(
+    source: BuiltinAbilitySource, members: list[dict[str, Any]]
 ) -> list[ResolvedAbility]:
-    """按快照里的成员申请重建能力列表（恢复路径用；成员定义来自能力来源）。
-
-    Args:
-        source: 能力来源；成员定义从它加载，**不从 Subject 的模板读**。
-        members: 快照里冻结的成员申请，元素形如
-            ``{"member": str, "permissions": dict | None, "axes": dict | None}``。
-
-    Returns:
-        与请求顺序一致的 ``ResolvedAbility`` 列表。
-    """
+    """兼容仅提供清单查询的能力目录。"""
     resolved: list[ResolvedAbility] = []
     for item in members:
         raw = item.get("permissions")
@@ -350,7 +524,7 @@ def resolve_members(
             except Exception as error:  # noqa: BLE001 — 统一折成装配错误
                 raise AssemblyError(f"package not resolvable: {package}: {error}") from error
             for manifest in manifests:
-                resolved.append(_resolve_member(source, manifest.full_name, request))
+                resolved.append(_resolved_member(manifest, request, version=item.get("version")))
             continue
         # 入参先过 Core 的成员实体：全名/类型/版本层/轴在这里统一校验一次。
         entity = parse_spec_member(item)

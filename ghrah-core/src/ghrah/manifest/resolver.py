@@ -14,8 +14,9 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ghrah.core.config.builders import (
     build_context_from_overrides,
@@ -34,6 +35,7 @@ from ghrah.types.config_types import AgentConfig, ContextConfig, WindowConfig
 
 if TYPE_CHECKING:  # 仅类型标注：模块级导入会让 ability → manifest 形成环
     from ghrah.ability.member import MemberAxes
+    from ghrah.ability.versions import AbilityVersion
 
 __all__ = [
     "ResolvedAbility",
@@ -62,7 +64,10 @@ class ResolvedAbility:
     """原始包声明；执行物化与原始模板约束共同计算有效权限。"""
 
     package_version: str | None = None
-    """模板显式指定的安装包版本，供启动授权和执行物化使用。"""
+    """装配选中的安装包版本，供启动授权和执行物化使用。"""
+
+    package_capture: AbilityVersion | None = None
+    """校验后固定的外部包定义与摘要。"""
 
     @classmethod
     def from_builtin(cls, ability_type: str, *, catalog: AbilityCatalogPort) -> ResolvedAbility:
@@ -92,12 +97,21 @@ class ResolvedAgent:
     缺省为空表示调用方没有提供轴（旧调用路径），工具面按全绑定处理。
     """
 
+    member_requests: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+
 
 class ManifestResolver:
     """用同一个 v1 目录解析 Agent 模板中的 type 和 ref。"""
 
-    def __init__(self, catalog: AbilityCatalogPort) -> None:
+    def __init__(
+        self,
+        catalog: AbilityCatalogPort,
+        *,
+        resolve_ref: Callable[[str], tuple[list[AbilityManifest], AbilityVersion | None]]
+        | None = None,
+    ) -> None:
         self._catalog = catalog
+        self._resolve_ref = resolve_ref
 
     def resolve(self, manifest: AgentManifest, runtime_name: str | None = None) -> ResolvedAgent:
         """将 AgentManifest 解析为 ResolvedAgent。
@@ -169,6 +183,18 @@ class ManifestResolver:
         resolved: list[ResolvedAbility] = []
         for ref in ability_refs:
             if ref.ref:
+                if self._resolve_ref is not None:
+                    members, capture = self._resolve_ref(ref.ref)
+                    version = capture.definition().identity.version if capture is not None else None
+                    resolved.extend(
+                        dataclasses.replace(
+                            self._from_manifest(item, ref),
+                            package_version=version,
+                            package_capture=capture,
+                        )
+                        for item in members
+                    )
+                    continue
                 try:
                     ability_manifest = self._catalog.load_ability(ref.ref)
                 except (ManifestNotFoundError, ManifestValidationError) as error:
