@@ -689,8 +689,13 @@ def _assign_stored(
         groups.setdefault(_group_key(draft), []).append(draft)
 
 
-def _attach_instances(groups: dict[str, list[_GroupDraft]], instances: list[_InstanceFact]) -> None:
-    """把实例标识和修订写到同身份的每一行，只把当前选中摘要标成 selected。"""
+def _attach_instances(
+    groups: dict[str, list[_GroupDraft]], instances: list[_InstanceFact], aliases: dict[str, str]
+) -> None:
+    """按版本摘要关联实例；多实例时优先展示当前 Agent 实际获授的实例。"""
+    counts: dict[str | None, int] = {}
+    for fact in instances:
+        counts[fact.full_name] = counts.get(fact.full_name, 0) + 1
     for fact in instances:
         matched = groups.get(fact.full_name, []) if fact.full_name else []
         if not matched:
@@ -713,9 +718,14 @@ def _attach_instances(groups: dict[str, list[_GroupDraft]], instances: list[_Ins
             groups.setdefault(_group_key(draft), []).append(draft)
             continue
         for draft in matched:
+            selected = bool(draft.digest) and draft.digest == fact.selected_digest
+            if not selected and (draft.instance_id is not None or counts[fact.full_name] > 1):
+                continue
+            if selected and draft.selected and fact.instance_id not in aliases:
+                continue
             draft.instance_id = fact.instance_id
             draft.instance_revision = fact.revision
-            draft.selected = bool(draft.digest) and draft.digest == fact.selected_digest
+            draft.selected = selected
 
 
 def _version_view(
@@ -835,7 +845,7 @@ async def build_package_groups(
         stored, instances, aliases = await _load_relation(store, operator, agent_id)
         selected = {fact.selected_digest for fact in instances if fact.selected_digest}
         _assign_stored(groups, stored, selected)
-        _attach_instances(groups, instances)
+        _attach_instances(groups, instances, aliases)
 
     ordered = sorted(groups, key=lambda key: (key.startswith("digest:"), key))
     return AbilityPackageGroupsView(

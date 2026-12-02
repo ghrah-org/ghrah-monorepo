@@ -61,6 +61,9 @@ class ResolvedAbility:
     declared_permissions: PermissionFlags | None = None
     """原始包声明；执行物化与原始模板约束共同计算有效权限。"""
 
+    package_version: str | None = None
+    """模板显式指定的安装包版本，供启动授权和执行物化使用。"""
+
     @classmethod
     def from_builtin(cls, ability_type: str, *, catalog: AbilityCatalogPort) -> ResolvedAbility:
         """从显式 v1 来源读取内置成员。"""

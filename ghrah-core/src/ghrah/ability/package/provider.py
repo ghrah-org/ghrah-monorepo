@@ -68,7 +68,7 @@ class InstalledAbilityProvider:
         return item
 
     def capture(self, package: str, *, version: str | None = None) -> AbilityVersion:
-        """先验证安装记录，再捕获可提交的领域版本；不 import Operation。"""
+        """验证安装记录并捕获版本。显式版本读取不改写默认选择。"""
         item = self._resolve(package, version)
         results = self._installer.verify(package, item.version)
         if not results or not results[0].ok:
@@ -92,7 +92,8 @@ class InstalledAbilityProvider:
         ):
             raise ManifestValidationError(f"安装槽与包身份不一致：{package}@{item.version}")
         self._captured[captured.digest] = (item, captured)
-        self._selected.setdefault(package, item.version)
+        if version is None:
+            self._selected.setdefault(package, item.version)
         return captured
 
     def definitions(self) -> dict[str, AbilityDefinition]:
@@ -119,10 +120,10 @@ class InstalledAbilityProvider:
                 result[package.full_name] = definition
         return result
 
-    def manifest(self, full_name: str) -> AbilityManifest:
+    def manifest(self, full_name: str, *, version: str | None = None) -> AbilityManifest:
         """从已校验索引投影成员声明；此处不加载实现。"""
         package, _, member = full_name.rpartition(".")
-        definition = self.capture(package).definition()
+        definition = self.capture(package, version=version).definition()
         operation = definition.operations.get(member)
         if operation is None and member not in definition.skills:
             # skill 键常是 kebab-case，而 ability 名只允许 [a-z0-9_]：反向归一后再查一次

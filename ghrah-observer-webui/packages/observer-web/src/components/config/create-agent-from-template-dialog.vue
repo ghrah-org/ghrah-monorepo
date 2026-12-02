@@ -12,7 +12,7 @@ SPDX-License-Identifier: Apache-2.0
  * 走 `POST /api/v1/projects/{project_id}/agents`，`expected_revision` 用项目当前 version。
  */
 import type { HttpClient as HttpClientType } from "@ghrah/observer-core";
-import { HttpClient, useConnectionStore } from "@ghrah/observer-core";
+import { createAgentTemplatesApi, HttpClient, useConnectionStore } from "@ghrah/observer-core";
 import { ProjectInfoPayloadSchema } from "@ghrah/protocol";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -37,19 +37,6 @@ const { t } = useI18n();
 const connection = useConnectionStore();
 
 const ProjectListSchema = z.object({ projects: z.array(ProjectInfoPayloadSchema) });
-const TemplateDetailSchema = z.object({
-  available_members: z.array(
-    z.object({
-      namespace: z.string(),
-      name: z.string(),
-      member: z.string(),
-      type: z.enum(["operation", "skill", "mcp"]),
-      version: z.string().nullable().optional(),
-      ability_type: z.enum(["kernel", "external"]),
-    }),
-  ),
-});
-
 interface MemberOption {
   name: string;
   kind: "operation" | "skill";
@@ -72,12 +59,15 @@ const members = ref<MemberOption[]>([]);
 /** 初始绑定的成员全名：进模型上下文的成员，创建后模型仍可自行增删。 */
 const boundMembers = ref<string[]>([]);
 const loadingMembers = ref(true);
+const membersReady = ref(false);
 
 function client(): HttpClientType {
   return new HttpClient({ baseUrl: connection.httpBaseUrl, token: connection.apiToken });
 }
 
-const canSubmit = computed(() => projectId.value !== "" && name.value.trim() !== "");
+const canSubmit = computed(
+  () => membersReady.value && projectId.value !== "" && name.value.trim() !== "",
+);
 
 onMounted(async () => {
   try {
@@ -98,8 +88,9 @@ onMounted(async () => {
   }
   try {
     // 模板成员是"可能拥有的全集"；这里选的是创建后立刻进模型上下文的子集。
-    const detail = TemplateDetailSchema.parse(
-      await client().get(`/api/v1/agent-templates/${props.template.template_id}`),
+    const detail = await createAgentTemplatesApi(client()).get(
+      props.template.template_id,
+      props.template.revision,
     );
     members.value = detail.available_members
       .filter((item) => item.type !== "mcp")
@@ -108,6 +99,7 @@ onMounted(async () => {
         kind: item.type === "skill" ? ("skill" as const) : ("operation" as const),
       }));
     boundMembers.value = members.value.map((item) => item.name);
+    membersReady.value = true;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t("config.template.memberLoadFailed");
   } finally {

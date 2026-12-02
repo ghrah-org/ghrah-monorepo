@@ -58,8 +58,10 @@ export class AgentTemplatesApi {
     return AgentTemplateListViewSchema.parse(raw);
   }
 
-  async get(templateId: string): Promise<AgentTemplateDetailView> {
-    const raw = await this.http.get<unknown>(AgentTemplatesApi.item(templateId));
+  async get(templateId: string, revision?: number): Promise<AgentTemplateDetailView> {
+    const raw = await this.http.get<unknown>(AgentTemplatesApi.item(templateId), {
+      query: { revision },
+    });
     return AgentTemplateDetailViewSchema.parse(raw);
   }
 
