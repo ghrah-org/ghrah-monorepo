@@ -9,6 +9,17 @@ export interface Project {
   description: string;
   archived: boolean;
   revision: number;
+  agent_management?: boolean;
+}
+
+export interface ProjectAgent {
+  project_id: string;
+  agent_id: string;
+  template_revision: number;
+  name: string;
+  description: string;
+  archived: boolean;
+  revision: number;
 }
 
 /** Project 根构件交给直属 Observer NodeTree 子构件的选中项。 */
@@ -74,6 +85,17 @@ export function project(value: unknown): Project {
   return {
     project_id: string(row.project_id), name: string(row.name), description: string(row.description),
     archived: boolean(row.archived), revision: revision(row.revision),
+    agent_management: row.agent_management === true,
+  };
+}
+
+function agent(value: unknown): ProjectAgent {
+  const row = record(value);
+  return {
+    project_id: string(row.project_id), agent_id: string(row.agent_id),
+    template_revision: revision(row.template_revision), name: string(row.name),
+    description: string(row.description), revision: revision(row.revision),
+    archived: boolean(row.archived),
   };
 }
 
@@ -113,6 +135,8 @@ export function managementApi(host: ObserverHost) {
       page(await call("room-list", { project_id, cursor, include_archived: true }, signal), room),
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
+    agents: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
+      page(await call("project-agent-list", { project_id, cursor, include_archived: true }, signal), agent),
   };
 }
 

@@ -88,6 +88,8 @@ ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` 
 
 Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
 
+选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。启动时固定 Workspace 工作目录，停止时释放绑定。要使用现有 Agentconf 数据库，可在清单的 `settings.project-agent-runtime.agentconf_db_path` 指定路径。
+
 独立发行版可以使用 `ghrah-agent-runtime/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
 
 - `settings.core-abilities.filesystem_scopes` 以稳定 Agent ID 为键。每项配置绝对路径 `root` 和可选的 `writable`。装配写操作时还需设置 `filesystem_approval` 并授权 Core 调用该 Scheme 的 `approve_filesystem` 动作。

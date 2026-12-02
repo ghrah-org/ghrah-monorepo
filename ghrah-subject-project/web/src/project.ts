@@ -3,6 +3,7 @@ import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, renderSlot, shallowRef, vShow, watch, withDirectives } from "vue";
 import type { Project, ProjectNavigationScope, ProjectSlotScope } from "./api.ts";
 import { managementApi, project } from "./api.ts";
+import { AgentPanel } from "./agent-panel.ts";
 import Instance from "./instance.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
 import type { ProjectView } from "./project-navigation.ts";
@@ -86,7 +87,7 @@ export default defineComponent({
         }),
         h("div", { class: "project-navigation", hidden: !hasNavigation }, [
           renderSlot(slots, "navigation", { ...navigation }, () => [
-            active && projectNavigation(active.name, view.value, selectView),
+            active && projectNavigation(active.name, view.value, selectView, active.agent_management),
             h(Instance, { host, scope: { target: profileTarget.value } }),
           ]),
         ]),
@@ -112,6 +113,9 @@ export default defineComponent({
               active && withDirectives(h(WorkspacePanel, {
                 key: active.project_id, api, projectId: active.project_id, archived: active.archived,
               }), [[vShow, view.value === "workspaces"]]),
+              active?.agent_management && view.value === "agents" && h(AgentPanel, {
+                key: active.project_id, host, api, projectId: active.project_id, archived: active.archived,
+              }),
               notice(command.error.value),
             ]),
             extensions,

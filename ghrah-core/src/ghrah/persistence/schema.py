@@ -4,9 +4,20 @@ import sqlite3
 
 from ghrah.persistence.database import APPLICATION_ID, transaction
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
+PROJECT_AGENT_SOURCES = """
+CREATE TABLE project_agent_sources (
+    agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
+    project_id TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    fingerprint TEXT NOT NULL,
+    template_revision INTEGER NOT NULL CHECK (template_revision > 0),
+    max_iterations INTEGER NOT NULL,
+    communication_timeout REAL NOT NULL
+)
+"""
 
 SCHEMA = (
     """
@@ -132,6 +143,7 @@ SCHEMA = (
         FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
     )
     """,
+    PROJECT_AGENT_SOURCES,
 )
 
 
@@ -141,9 +153,11 @@ def initialize_database(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    if (owner, version) == (APPLICATION_ID, 2):
+    if owner == APPLICATION_ID and version in (2, 3):
         with transaction(db):
-            db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
+            if version == 2:
+                db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
+            db.execute(PROJECT_AGENT_SOURCES)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(

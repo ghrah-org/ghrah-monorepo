@@ -298,17 +298,18 @@ class FilesystemTools:
             scope = scopes.get(agent_id)
             return bool(scope and (not write or scope.writable and self._approve))
         return bool(
-            self._workspace
-            and (not write or self._approve)
-            or scopes
-            and (not write or self._approve and any(s.writable for s in scopes.values()))
+            scopes and (not write or self._approve and any(s.writable for s in scopes.values()))
         )
 
     def handler(self, core: Core, ref: ToolRef, schema: dict) -> ToolHandler | None:
         """只装配已有根和所需审批端口的操作。"""
-        if not self.supports(ref.member):
+        operation = OPERATIONS.get(ref.member)
+        if operation is None:
             return None
-        function, path_keys, write = OPERATIONS[ref.member]
+        function, path_keys, write = operation
+        dynamic = self._workspace is not None and (not write or self._approve is not None)
+        if not dynamic and not self.supports(ref.member):
+            return None
         validator = Draft202012Validator(schema)
 
         async def invoke(run: AgentRun, arguments: Arguments) -> JsonValue:

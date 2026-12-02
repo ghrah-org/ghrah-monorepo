@@ -198,6 +198,11 @@ class WorkspaceRuns:
             raise SubjectError("STALE_AGENT_RUN", "Agent 的 Workspace 运行绑定已失效")
         return running
 
+    def owner_for(self, project_id: str, agent_id: str, instance_id: str) -> str | None:
+        """返回 Init 撤回的精确实例当前所持有的运行绑定。"""
+        running = self._runs.get((project_id, agent_id))
+        return running.owner if running and running.instance_id == instance_id else None
+
     def stop(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> Write:
         """结束指定运行的路径绑定。"""
         self.require(owner, project_id, agent_id, instance_id)

@@ -23,7 +23,17 @@ actions = [
 
 [providers.core-abilities.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish"]
+actions = ["publish", "admit", "withdraw"]
+
+[providers.core-abilities.schemes.project-agents]
+contract = "ghrah.project-core-agents/v1"
+actions = ["project_agent_create", "project_agent_get", "project_agent_configure", "project_agent_model"]
+
+[providers.core-abilities.bindings.project-agents]
+path = "/scheme/agent/project"
+scheme = "project-agents"
+scope = "system"
+namespace = "system"
 
 [providers.core-abilities.bindings.ability]
 path = "/scheme/ability/default"

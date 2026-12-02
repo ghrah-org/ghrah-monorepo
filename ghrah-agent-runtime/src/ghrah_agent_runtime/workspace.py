@@ -90,9 +90,17 @@ class WorkspaceClient:
         self._runs[run] = project
         return result
 
-    async def stop(self, run: AgentRun) -> None:
+    async def stop(self, run: AgentRun, *, project: str | None = None) -> None:
         """停止指定实例的 Workspace 路径授权。"""
-        await self._invoke(run, "workspace_run_stop", {})
+        target = project or self._runs.get(run)
+        if target is not None:
+            await call_provider(
+                self._caller,
+                self._path(run, target),
+                "workspace_run_stop",
+                {"instance_id": run.instance_id},
+                timeout_ms=3000,
+            )
         self._runs.pop(run, None)
 
     async def _invoke(

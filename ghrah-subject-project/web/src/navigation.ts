@@ -16,7 +16,7 @@ export default defineComponent({
       const { project, view, selectView, profileTarget } = props.scope;
       const scope = { target: profileTarget };
       return h("div", { class: "subject-navigation-contents" }, [
-        project && projectNavigation(project.name, view, selectView),
+        project && projectNavigation(project.name, view, selectView, project.agent_management),
         renderSlot(slots, "instance", scope, () => [h(Instance, { host: props.host, scope })]),
       ]);
     };

@@ -5,6 +5,12 @@ const ERRORS: Record<string, string> = {
   REVISION_CONFLICT: "记录已变化，已尝试刷新，请确认后再提交。",
   PROJECT_ARCHIVED: "请先恢复项目。",
   ROOM_ARCHIVED: "请先恢复 Room。",
+  AGENT_ARCHIVED: "请先恢复 Agent。",
+  TEMPLATE_ARCHIVED: "该模板已归档，请选择其他模板。",
+  ABILITY_UNAVAILABLE: "指定修订的能力已不可用，请检查选择。",
+  CREATION_PENDING: "创建结果待确认。请保留当前输入，再次提交以继续对账。",
+  AGENT_CONFIG_CONFLICT: "Agent 配置已变化，已尝试刷新。",
+  AGENT_CONTROL_FAILED: "受管启停失败。请刷新详情查看原因。",
   WORKSPACE_UNAVAILABLE: "Workspace 目录不可用，请检查路径。",
   ACCESS_DENIED: "当前操作或目录超出管理范围。",
   NOT_FOUND: "管理记录已不可用。",
@@ -80,7 +86,8 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
     } catch (failure) {
       if (lifetime.signal.aborted) return;
       error.value = errorText(failure, "操作未确认，请刷新后核对结果。");
-      if (failure instanceof Error && "code" in failure && failure.code === "REVISION_CONFLICT") {
+      if (failure instanceof Error && "code" in failure &&
+          (failure.code === "REVISION_CONFLICT" || failure.code === "AGENT_CONFIG_CONFLICT")) {
         requests.delete(key);
         await refresh();
       }

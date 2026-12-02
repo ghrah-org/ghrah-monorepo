@@ -146,6 +146,16 @@ class WorkspaceEffects:
             await asyncio.gather(*tasks, return_exceptions=True)
         return ProviderResult(stopped.value, "EFFECT_OCCURRED")
 
+    async def withdraw(self, arguments: dict) -> ProviderResult:
+        """由受信 Init 回收已撤回进程的绑定，处理 Core 宿主先退出的情况。"""
+        if not {"project_id", "agent_id", "instance_id"} <= arguments.keys():
+            return ProviderResult({}, "NO_EFFECT")
+        identity = {
+            key: request_key(arguments[key]) for key in ("project_id", "agent_id", "instance_id")
+        }
+        owner = self._runs.owner_for(**identity)
+        return await self.stop(owner, **identity) if owner else ProviderResult({}, "NO_EFFECT")
+
     async def execute(
         self,
         owner: str,

@@ -56,6 +56,7 @@ class Distribution:
     initial: tuple[str, ...]
     services: dict[str, Service]
     host: dict
+    project_agents: tuple[str, str] | None = None
 
 
 def _identity(key: str) -> Subject:
@@ -196,7 +197,7 @@ def load_manifest(path: Path) -> Distribution:
     _fields(
         raw,
         {"schema", "version", "services"},
-        {"components", "settings", "access", "ready_dependencies"},
+        {"components", "settings", "access", "ready_dependencies", "project_agents"},
     )
     version = raw["version"]
     if type(raw["schema"]) is not int or raw["schema"] != 1:
@@ -231,6 +232,22 @@ def load_manifest(path: Path) -> Distribution:
         key: _service(key, value, settings.get(key, {}), identity, principal)
         for key, value in providers.items()
     }
+    project_agents = None
+    if "project_agents" in raw:
+        policy = raw["project_agents"]
+        _fields(policy, {"subject", "template"})
+        subject, template = _name(policy["subject"]), _name(policy["template"])
+        entry = services.get(template)
+        if (
+            subject not in initial
+            or entry is None
+            or template in initial
+            or entry.bindings
+            or entry.lifecycle_scheme("ready") is None
+            or any(template in service.dependencies for service in services.values())
+        ):
+            raise ValueError("Project Agent 启动模板须独立声明、提供 ready 且不含固定命名绑定")
+        project_agents = (subject, template)
     names = [
         key
         for key, service in services.items()
@@ -246,7 +263,7 @@ def load_manifest(path: Path) -> Distribution:
         "launches": [asdict(service.launch) for service in services.values()],
         "callers": {"control": asdict(identity.bind(principal, SCOPE if providers else None))},
     }
-    return Distribution(version, initial, services, host)
+    return Distribution(version, initial, services, host, project_agents)
 
 
 def _access(rules: list, providers: dict[str, dict]):
@@ -267,7 +284,14 @@ def _service(
 ) -> Service:
     if not isinstance(settings, dict):
         raise ValueError("服务设置须为表")
-    reserved = {"service_id", "provider", "administrator", "identities", "entry_grants"}
+    reserved = {
+        "service_id",
+        "provider",
+        "administrator",
+        "identities",
+        "entry_grants",
+        "agent_control",
+    }
     if (reserved | {"component_config"}) & settings.keys():
         raise ValueError("服务设置不能覆盖装配器持有的身份与入口字段")
     schemes = []

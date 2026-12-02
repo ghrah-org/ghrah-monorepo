@@ -22,7 +22,7 @@ test("Project 根节点管理直属 Room 与 Workspace，切换项目和重启�
     const sample = await readFile(join(root, "examples/subject-project.toml"), "utf8");
     const manifest = join(directory, "test.toml");
     const configured = sample.replaceAll("../ghrah-", `${root}ghrah-`)
-      .replace('".ghrah-data/subject-project"', JSON.stringify(directory))
+      .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject-data")))
       .replace('workspace_roots = ["."]', `workspace_roots = ${JSON.stringify([directory])}`)
       .replace(`"${root}ghrah-subject-project/component.toml",`,
         `"${root}ghrah-subject-project/component.toml", ${JSON.stringify(join(probe, "component.toml"))},`)

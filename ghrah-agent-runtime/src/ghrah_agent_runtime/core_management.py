@@ -16,6 +16,8 @@ from ghrah_kernel.worker import connect_worker
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
 from .ability_settings import ability_ports
+from .project_agents import ACTIONS as AGENT_ACTIONS
+from .project_agents import ProjectAgents
 from .workspace import workspace_client
 
 MOUNT = "/scheme/ability/default"
@@ -36,7 +38,16 @@ ACTIONS = [
 ]
 SCHEMES = [
     {"name": "ability", "contract": "ghrah.abilities/v1", "actions": ACTIONS},
-    {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
+    {
+        "name": "project-agents",
+        "contract": "ghrah.project-core-agents/v1",
+        "actions": list(AGENT_ACTIONS),
+    },
+    {
+        "name": "lifecycle",
+        "contract": "ghrah.service-lifecycle/v1",
+        "actions": ["publish", "admit", "withdraw"],
+    },
 ]
 
 
@@ -61,6 +72,7 @@ async def run() -> None:
                 shell=workspace.shell_handler if workspace and workspace.shell_enabled else None,
             )
             api = AbilityApi(core, library)
+            agents = ProjectAgents(core, library, workspace)
             importer = AbilityImport(
                 core,
                 library,
@@ -70,20 +82,21 @@ async def run() -> None:
             )
 
             def open_resource(context: ProviderContext, path: str) -> dict:
-                if path != "/" or provider.bound[context.scheme_id]["name"] != "ability":
+                scheme = provider.bound[context.scheme_id]
+                if path != "/" or scheme["name"] == "lifecycle":
                     raise ProviderFault("NOT_FOUND", "Ability 资源不存在", effect="NO_EFFECT")
                 try:
                     grant = identities.grant(context.principal, "system", service)
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
-                actions = sorted(set(ACTIONS) & set(grant["allowed_actions"]))
+                actions = sorted(set(scheme["actions"]) & set(grant["allowed_actions"]))
                 if not actions:
                     raise ProviderFault(
                         "ACCESS_DENIED", "缺少 Ability 动作许可", effect="NO_EFFECT"
                     )
                 return {
                     "result": "opened",
-                    "provider_object_id": "ability",
+                    "provider_object_id": scheme["name"],
                     "actions": actions,
                     "grant": {**grant, "allowed_actions": actions},
                 }
@@ -138,6 +151,16 @@ async def run() -> None:
                         await worker.caller.close(handle)
                     return ProviderResult({"published": True}, "EFFECT_OCCURRED")
                 try:
+                    if action in ("admit", "withdraw"):
+                        if context.principal != config["administrator"]:
+                            raise ProviderFault(
+                                "ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT"
+                            )
+                        return await (agents.admit if action == "admit" else agents.withdraw)(
+                            arguments
+                        )
+                    if action in AGENT_ACTIONS:
+                        return agents.invoke(action, arguments)
                     if action in IMPORT_ACTIONS:
                         return await importer.invoke(context.caller_domain_id, action, arguments)
                     return api.invoke(action, arguments)

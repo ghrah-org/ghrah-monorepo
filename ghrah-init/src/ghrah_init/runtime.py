@@ -21,6 +21,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 
+from .agent_control import configure, serve_agents
 from .control import serve_control
 from .manifest import Distribution
 from .services import ServiceManager
@@ -89,6 +90,10 @@ async def run_system(
     with ExitStack() as resources:
         try:
             root = Path(resources.enter_context(TemporaryDirectory(prefix="ghrah-init-")))
+            agent_socket = root / "agents.sock"
+            agent_token = None
+            if distribution.project_agents:
+                distribution, agent_token = configure(distribution, agent_socket)
             configuration = root / "host.json"
             configuration.write_text(json.dumps(distribution.host), encoding="utf-8")
             credential = secrets.token_hex(16)
@@ -130,8 +135,16 @@ async def run_system(
                         or disconnected.is_set()
                     ):
                         raise RuntimeError("内核未确认空服务图就绪")
-                    manager = ServiceManager(client, distribution.services)
+                    manager = ServiceManager(
+                        client,
+                        distribution.services,
+                        distribution.project_agents[1] if distribution.project_agents else None,
+                    )
                     async with AsyncExitStack() as stack:
+                        if agent_token:
+                            await stack.enter_async_context(
+                                serve_agents(agent_socket, agent_token, manager)
+                            )
                         for key in distribution.initial:
                             if stop.is_set():
                                 break

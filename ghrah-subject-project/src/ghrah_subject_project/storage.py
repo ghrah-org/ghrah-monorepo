@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -67,6 +67,31 @@ CREATE TABLE agent_template_revisions (
 );
 """
 
+AGENT_SCHEMA = """
+CREATE TABLE project_agents (
+    agent_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(project_id),
+    template_id TEXT NOT NULL,
+    template_revision INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    FOREIGN KEY (template_id, template_revision)
+        REFERENCES agent_template_revisions(template_id, revision)
+);
+CREATE INDEX agents_by_project ON project_agents(project_id, agent_id);
+CREATE TABLE agent_creations (
+    principal TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    input TEXT NOT NULL,
+    core_request_id TEXT NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    agent_id TEXT REFERENCES project_agents(agent_id),
+    PRIMARY KEY (principal, request_id)
+);
+"""
+
 
 class SubjectError(ValueError):
     """可投影到 Scheme 和 Web 接口的领域错误。"""
@@ -103,13 +128,14 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 "SELECT 1 FROM sqlite_schema LIMIT 1"
             ).fetchone() is None:
                 db.executescript(
-                    f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} "
+                    f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
                     f"PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
-            elif (owner, version) == (APPLICATION_ID, 1):
+            elif owner == APPLICATION_ID and version in (1, 2):
+                upgrade = TEMPLATE_SCHEMA if version == 1 else ""
                 db.executescript(
-                    f"BEGIN IMMEDIATE; {TEMPLATE_SCHEMA} "
+                    f"BEGIN IMMEDIATE; {upgrade} {AGENT_SCHEMA} "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):

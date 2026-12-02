@@ -1,7 +1,7 @@
 """Agent 的持久身份、配置、会话与受信运行回执。"""
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -56,6 +56,18 @@ class AgentRun:
 
     agent_id: str
     instance_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAgentSource:
+    """创建回执使用的稳定身份和不可变模板参数。"""
+
+    project_id: str
+    request_id: str
+    fingerprint: str
+    template_revision: int
+    max_iterations: int
+    communication_timeout: float
 
 
 def _validate_config(model_endpoint: str | None, system_prompt: str) -> None:
@@ -129,22 +141,78 @@ class AgentDirectory:
         template = self._templates.get(template_id)
         if template is None:
             raise CoreError("TEMPLATE_NOT_FOUND", "Agent 模板不存在")
-        agent_id = uuid4().hex
         with transaction(self._db) as db:
-            cursor = db.execute(
-                """
-                INSERT INTO agents (agent_id, name, template_id, model_endpoint, system_prompt)
-                VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING
-            """,
-                (agent_id, name, template_id, template.model_endpoint, template.system_prompt),
-            )
-            if cursor.rowcount != 1:
-                raise CoreError("AGENT_NAME_CONFLICT", "Agent 名称已存在")
-            db.execute(
-                "INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, 'default')",
-                (agent_id, uuid4().hex),
-            )
+            agent_id = self._insert(db, name, template)
         return self.get(agent_id)
+
+    def _insert(self, db: sqlite3.Connection, name: str, template: AgentTemplate) -> str:
+        agent_id = uuid4().hex
+        cursor = db.execute(
+            """
+            INSERT INTO agents (agent_id, name, template_id, model_endpoint, system_prompt)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING
+            """,
+            (agent_id, name, template.template_id, template.model_endpoint, template.system_prompt),
+        )
+        if cursor.rowcount != 1:
+            raise CoreError("AGENT_NAME_CONFLICT", "Agent 名称已存在")
+        db.execute(
+            "INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, 'default')",
+            (agent_id, uuid4().hex),
+        )
+        return agent_id
+
+    def create_project_agent(
+        self,
+        source: ProjectAgentSource,
+        template: AgentTemplate,
+        members: Callable[[], Iterable[tuple[str, str, str]]],
+    ) -> tuple[str, bool]:
+        """一次提交身份、会话、已核定的精确授权和创建回执。"""
+        with transaction(self._db) as db:
+            old = db.execute(
+                "SELECT agent_id, fingerprint FROM project_agent_sources WHERE request_id = ?",
+                (source.request_id,),
+            ).fetchone()
+            if old is not None:
+                if old["fingerprint"] != source.fingerprint:
+                    raise CoreError("IDEMPOTENCY_CONFLICT", "创建编号已用于不同 Agent 输入")
+                return old["agent_id"], False
+            refs = tuple(members())
+            agent_id = self._insert(db, f"project-agent-{source.request_id}", template)
+            db.executemany(
+                """
+                INSERT INTO ability_grants (agent_id, package, version, member, source, allowed)
+                VALUES (?, ?, ?, ?, 'template', 1)
+                """,
+                ((agent_id, *ref) for ref in refs),
+            )
+            db.execute(
+                "INSERT INTO project_agent_sources VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    agent_id,
+                    source.project_id,
+                    source.request_id,
+                    source.fingerprint,
+                    source.template_revision,
+                    source.max_iterations,
+                    source.communication_timeout,
+                ),
+            )
+        return agent_id, True
+
+    def project_agent(self, project_id: str, agent_id: str) -> dict:
+        """核对运行或配置请求的项目归属，并返回模板来源。"""
+        row = self._db.execute(
+            """
+            SELECT template_revision, max_iterations, communication_timeout
+            FROM project_agent_sources WHERE project_id = ? AND agent_id = ?
+            """,
+            (project_id, agent_id),
+        ).fetchone()
+        if row is None:
+            raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
+        return dict(row)
 
     def get(self, agent_id: str) -> AgentRecord:
         """读取指定 Agent 的配置和运行回执。"""

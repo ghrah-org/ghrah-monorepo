@@ -27,11 +27,13 @@ actions = [
     "workspace_agent_get", "workspace_agent_configure",
     "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
     "workspace_permission_preview", "workspace_shell_execute",
+    "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
+    "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
 ]
 
 [providers.subject-project.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish"]
+actions = ["publish", "withdraw"]
 
 [providers.subject-project.bindings.project]
 path = "/scheme/project/default"

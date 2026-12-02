@@ -34,6 +34,7 @@ class Route:
     path: str
     action: str
     upload: UploadRoute | None = None
+    timeout_ms: int = 1500
 
     def action_names(self) -> tuple[str, ...]:
         """返回打开同一 Provider 句柄所需的动作。"""
@@ -303,13 +304,16 @@ class Registry:
 
 
 def _route(item: dict) -> Route:
-    _check(item, {"method", "path", "action"}, frozenset({"upload"}))
+    _check(item, {"method", "path", "action"}, frozenset({"upload", "timeout_ms"}))
+    timeout_ms = item.get("timeout_ms", 1500)
     if (
         item["method"] not in ("GET", "POST")
         or not isinstance(item["path"], str)
         or not re.fullmatch(r"/api(?:/[a-zA-Z0-9_-]+)+", item["path"])
         or not isinstance(item["action"], str)
         or not item["action"]
+        or type(timeout_ms) is not int
+        or not 0 < timeout_ms <= 12000
     ):
         raise ProviderFault("INVALID_ARGUMENT", "路由格式无效", effect="NO_EFFECT")
     upload = None
@@ -326,4 +330,4 @@ def _route(item: dict) -> Route:
         ):
             raise ProviderFault("INVALID_ARGUMENT", "上传路由描述无效", effect="NO_EFFECT")
         upload = UploadRoute(**fields)
-    return Route(item["method"], item["path"], item["action"], upload)
+    return Route(item["method"], item["path"], item["action"], upload, timeout_ms)

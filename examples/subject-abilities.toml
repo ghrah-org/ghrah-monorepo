@@ -11,7 +11,12 @@ components = [
     "../ghrah-subject-project/component.toml",
     "../ghrah-subject-project/instance-management.toml",
     "../ghrah-agent-runtime/core-management.toml",
+    "../ghrah-agent-runtime/project-runtime.toml",
 ]
+
+[project_agents]
+subject = "subject-project"
+template = "project-agent-runtime"
 
 [ready_dependencies]
 core-abilities = ["observer"]
@@ -100,6 +105,8 @@ actions = [
     "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
     "workspace_update", "workspace_detach", "ability_choices",
     "workspace_agent_get", "workspace_agent_configure",
+    "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
+    "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
 ]
@@ -107,7 +114,12 @@ actions = [
 [[access]]
 subject = "subject-project"
 resource = "core-abilities"
-actions = ["catalog_list"]
+actions = ["catalog_list", "project_agent_create", "project_agent_get", "project_agent_configure"]
+
+[[access]]
+subject = "project-agent-runtime"
+resource = "core-abilities"
+actions = ["project_agent_model"]
 
 [[access]]
 subject = "core-abilities"

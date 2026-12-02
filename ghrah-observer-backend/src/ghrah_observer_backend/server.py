@@ -87,7 +87,13 @@ def application(registry: Registry, shell: Path) -> web.Application:
             if route.upload is not None:
                 result = await upload(request, registry, publication, route)
             else:
-                result = await invoke(registry.caller, publication.handle, route.action, arguments)
+                result = await invoke(
+                    registry.caller,
+                    publication.handle,
+                    route.action,
+                    arguments,
+                    timeout_ms=route.timeout_ms,
+                )
             return web.json_response(result)
         except ForwardError as exc:
             return exc.response()

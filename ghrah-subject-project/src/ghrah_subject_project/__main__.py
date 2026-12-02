@@ -12,6 +12,7 @@ from ghrah_kernel.worker import connect_worker
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
+from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .storage import SubjectError, Write, open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
@@ -32,10 +33,15 @@ SCHEMES = [
             *TEMPLATE_ACTIONS,
             *WORKSPACE_CONFIG,
             *WORKSPACE_RUNTIME,
+            *PROJECT_AGENT_ACTIONS,
         ],
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
-    {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
+    {
+        "name": "lifecycle",
+        "contract": "ghrah.service-lifecycle/v1",
+        "actions": ["publish", "withdraw"],
+    },
 ]
 NODE = "project.management"
 HTTP_ROOT = "/api/subject/project"
@@ -52,7 +58,17 @@ async def run() -> None:
             not isinstance(ability_catalog, str) or not ability_catalog.startswith("/")
         ):
             raise ValueError("ability_catalog 必须是绝对 Scheme 路径")
-        browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else ACTIONS
+        browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else list(ACTIONS)
+        agent_routes = config.get("agent_control")
+        agent_catalog = config.get("core_agent_catalog", "/scheme/agent/project")
+        if agent_routes is not None:
+            if (
+                not isinstance(agent_routes, dict)
+                or not isinstance(agent_catalog, str)
+                or not agent_catalog.startswith("/")
+            ):
+                raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
+            browser_actions.extend(PROJECT_AGENT_ACTIONS)
         template_management = config.get("template_management", False)
         if type(template_management) is not bool:
             raise ValueError("template_management 必须是布尔值")
@@ -73,6 +89,9 @@ async def run() -> None:
                 config.get("workspace_roots", []),
                 protected,
                 config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
+                agent_management=(worker.caller, agent_catalog, agent_routes)
+                if agent_routes
+                else None,
             )
             templates = TemplateProtocol(
                 Templates(db), Path(agentconf_db) if agentconf_db else None
@@ -129,6 +148,10 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
+                if action == "withdraw":
+                    if context.principal != config["administrator"]:
+                        raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    return await protocol.workspace_effects.withdraw(arguments)
                 if action == "publish":
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
@@ -148,6 +171,11 @@ async def run() -> None:
                                         "method": "POST",
                                         "path": f"{HTTP_ROOT}/{name.replace('_', '-')}",
                                         "action": name,
+                                        **(
+                                            {"timeout_ms": 12000}
+                                            if name in PROJECT_AGENT_ACTIONS
+                                            else {}
+                                        ),
                                     }
                                     for name in browser_actions
                                 ]
@@ -195,6 +223,8 @@ async def run() -> None:
                     return ProviderResult(
                         result.value, "EFFECT_OCCURRED" if result.changed else "NO_EFFECT"
                     )
+                if action == "project_get" and agent_routes:
+                    result = {**result, "agent_management": True}
                 return ProviderResult(result, "NO_EFFECT")
 
             provider = Provider(

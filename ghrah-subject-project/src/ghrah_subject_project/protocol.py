@@ -3,10 +3,14 @@
 import re
 import sqlite3
 from collections.abc import Callable
-from inspect import Signature, signature
+from inspect import Signature, isawaitable, signature
 
+from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
+from .agent_store import AgentStore
+from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
+from .project_agents import COLLECTION, MEMBER, AgentControl, ProjectAgents
 from .projects import Projects
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -46,13 +50,17 @@ ACTIONS = tuple(action for _, group in SCOPES for action in group)
 SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
     (BINDING + "/shell", (SHELL,)),
+    (PROJECT + r"/agents", COLLECTION),
+    (PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})", MEMBER),
 )
-REQUEST_ACTIONS = frozenset({"project_create", "room_create", "workspace_attach"})
+REQUEST_ACTIONS = frozenset(
+    {"project_create", "room_create", "workspace_attach", "project_agent_create"}
+)
 
 
 def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
     if path == BROWSER:
-        return {}, ACTIONS
+        return {}, (*ACTIONS, *PROJECT_AGENT_ACTIONS)
     for pattern, actions in SCOPES:
         match = re.fullmatch(pattern, path)
         if match:
@@ -69,12 +77,16 @@ class ProjectProtocol:
         roots: list[str],
         protected: list[str] | None = None,
         shell_timeout: float = DEFAULT_TIMEOUT,
+        *,
+        agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         self._projects = Projects(db)
         self._rooms = Rooms(db)
         self._workspaces = Workspaces(db, roots, protected)
         runs = WorkspaceRuns(db, self._workspaces)
         effects = WorkspaceEffects(runs, shell_timeout)
+        self.workspace_effects = effects
+        self._agents = AgentStore(db)
         candidates = {
             "project_list": self._projects.list,
             "project_create": self._projects.create,
@@ -102,6 +114,11 @@ class ProjectProtocol:
             "workspace_permission_preview": effects.preview,
             SHELL: effects.execute,
         }
+        if agent_management:
+            caller, target, control = agent_management
+            candidates.update(
+                ProjectAgents(self._agents, runs, caller, target, AgentControl(control)).handlers()
+            )
         self._handlers: dict[str, tuple[Callable, Signature]] = {
             action: (handler, signature(handler)) for action, handler in candidates.items()
         }
@@ -109,13 +126,15 @@ class ProjectProtocol:
     def open(self, path: str, granted: list[str]) -> list[str]:
         """打开已存在的业务资源，返回入口许可和资源动作的交集。"""
         scope, actions = _resource(path)
-        allowed = [action for action in actions if action in granted]
+        allowed = [action for action in actions if action in granted and action in self._handlers]
         if not allowed:
             raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
         if "room_id" in scope:
             self._rooms.get(**scope)
         elif "workspace_id" in scope:
             self._workspaces.get(**scope)
+        elif "agent_id" in scope and path.endswith(scope["agent_id"]):
+            self._agents.get(**scope)
         elif "project_id" in scope:
             self._projects.get(project_id=scope["project_id"])
         return allowed
@@ -125,7 +144,7 @@ class ProjectProtocol:
     ) -> dict | Write | ProviderResult:
         """按资源句柄限定输入并交给对应领域服务。"""
         scope, actions = _resource(path)
-        if action not in actions:
+        if action not in actions or action not in self._handlers:
             raise SubjectError("ACCESS_DENIED", "动作不属于此管理资源")
         if not isinstance(arguments, dict) or any(
             key in arguments and arguments[key] != value for key, value in scope.items()
@@ -145,6 +164,6 @@ class ProjectProtocol:
         except TypeError as exc:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
         result = handler(*positional, **parameters)
-        if action in {"workspace_run_stop", SHELL}:
+        if isawaitable(result):
             return await result
         return result
