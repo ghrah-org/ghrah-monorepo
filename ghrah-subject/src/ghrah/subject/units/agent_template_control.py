@@ -238,10 +238,15 @@ def build_agent_template_control_router(
     async def _get(
         template_id: str,
         request: Request,
+        revision: int | None = Query(default=None, ge=1),
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
         await _authorize(request)
-        record = await _guarded(service.get(template_id))
+        record = await _guarded(
+            service.get(template_id)
+            if revision is None
+            else service.get_version(template_id, revision)
+        )
         return _detail(record).model_dump(mode="json")
 
     router.add_api_route("/agent-templates/{template_id}", _get, methods=["GET"])

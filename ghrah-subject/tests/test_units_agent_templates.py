@@ -427,6 +427,19 @@ async def test_list_defaults_to_latest_and_can_include_history(running: Any) -> 
     assert status == 200
     assert [item["revision"] for item in listing["templates"]] == [1, 2]
 
+    item_url = f"{base}/api/v1/agent-templates/{template_id}"
+    status, latest, _ = await _request(item_url)
+    assert status == 200
+    assert latest["revision"] == 2
+    status, historical, _ = await _request(f"{item_url}?revision=1")
+    assert status == 200
+    assert historical["revision"] == 1
+    assert historical["is_latest"] is False
+    assert historical["metadata"] == created["metadata"]
+    status, missing, _ = await _request(f"{item_url}?revision=3")
+    assert status == 404
+    assert missing["error"]["code"] == "template_not_found"
+
 
 async def test_error_codes(running: Any) -> None:
     base, _, _ = running

@@ -45,6 +45,7 @@ interface PackageRow {
   package: string;
   /** 落库的包版本；内核件为 null（没有版本概念）。 */
   version: string | null;
+  abilityType: "kernel" | "external";
   /** 读目录用的具体版本：内核件也要有个版本才能读画像，仅用于请求。 */
   fetchVersion: string;
   wholeContainer: boolean;
@@ -61,16 +62,14 @@ interface PackageRow {
 }
 
 interface PackageOption {
-  /** 下拉值：内核件是包名，能力件是 `<包>@<最新版本>`。 */
+  /** 下拉值：内核件是包名，能力件是 `<包>@<版本>`。 */
   value: string;
   fullName: string;
-  /** 能力件的最新版本；内核件为 null。 */
+  /** 内核件为 null。 */
   version: string | null;
   /** 包来源：内核件（内置）或带版本的能力件。 */
   origin: "builtin" | "installed";
   label: string;
-  /** 是否服务端判定的最新版本（仅能力件）。 */
-  latest: boolean;
   /** 读画像用的具体版本号：内核件也有内部版本，仅用于兜底请求。 */
   fetchVersion: string;
   /** 该包可选版本的 operation 键，来自同一个查询接口。 */
@@ -160,27 +159,40 @@ async function loadOptions() {
     const groups = AbilityPackageGroupsViewSchema.parse(
       await client.get("/api/v1/ability-package-groups"),
     );
-    // 与「Ability 配置」页同一个接口：一个包一条选项。
-    // 内核件（kernel）没有版本概念 → 选项值只用包名；能力件（external）用服务端
-    // 判定的最新版本。成员清单也由这个接口给出，不再单独读版本画像。
-    packages.value = groups.groups.map((group) => {
+    // 内核件只有一个选项；外部能力件按安装版本分别提供成员。
+    packages.value = groups.groups.flatMap<PackageOption>((group) => {
       const fullName = group.full_name ?? `${group.namespace ?? ""}.${group.name ?? ""}`;
-      const kernel = group.ability_type === "kernel";
-      const latest = group.latest_version ?? null;
-      const selectable =
-        group.versions.find((item) => item.version === latest) ?? group.versions.at(-1);
       const titleSuffix = group.title ? ` · ${group.title}` : "";
-      return {
-        value: kernel ? fullName : `${fullName}@${latest ?? ""}`,
-        fullName,
-        version: kernel ? null : latest,
-        origin: kernel ? ("builtin" as const) : ("installed" as const),
-        latest: !kernel,
-        fetchVersion: selectable?.version ?? "",
-        operations: group.operations,
-        skills: group.skills,
-        label: kernel ? `${fullName}${titleSuffix}` : `${fullName} v${latest ?? ""}${titleSuffix}`,
-      };
+      if (group.ability_type === "kernel") {
+        return [
+          {
+            value: fullName,
+            fullName,
+            version: null,
+            origin: "builtin",
+            fetchVersion: group.versions.at(-1)?.version ?? "",
+            operations: group.operations,
+            skills: group.skills,
+            label: `${fullName}${titleSuffix}`,
+          },
+        ];
+      }
+      return group.versions.flatMap<PackageOption>((item) =>
+        item.version === null
+          ? []
+          : [
+              {
+                value: `${fullName}@${item.version}`,
+                fullName,
+                version: item.version,
+                origin: "installed",
+                fetchVersion: item.version,
+                operations: item.operations,
+                skills: item.skills,
+                label: `${fullName} v${item.version}${titleSuffix}`,
+              },
+            ],
+      );
     });
   } catch {
     packages.value = [];
@@ -191,7 +203,7 @@ async function loadOptions() {
     // 内核件不带版本：选项值只用包名，和下拉里的条目对齐。
     row.optionValue = row.version === null ? row.package : `${row.package}@${row.version}`;
     const option = packages.value.find((item) => item.value === row.optionValue);
-    row.fetchVersion = option?.fetchVersion ?? "";
+    row.fetchVersion = option?.fetchVersion ?? row.version ?? "";
     await ensureMembers(row);
   }
 }
@@ -199,7 +211,7 @@ async function loadOptions() {
 async function fetchMembers(
   fullName: string,
   version: string,
-): Promise<{ operations: string[]; skills: string[]; mcpKeys: string[] }> {
+): Promise<{ operations: string[]; skills: string[]; mcpKeys: string[] } | null> {
   const key = `${fullName}@${version}`;
   const cached = abilityCache.get(key);
   if (cached !== undefined) return cached;
@@ -207,7 +219,7 @@ async function fetchMembers(
   const parts = fullName.split(".");
   const namespace = parts[0];
   const name = parts[1] ?? parts[0];
-  if (!namespace) return { operations: [], skills: [], mcpKeys: [] };
+  if (!namespace || !version) return null;
   try {
     // 与「Ability 配置」页同一个版本详情接口：返回该版本可申请的操作键与技能键。
     const profile = AbilityPackageVersionProfileViewSchema.parse(
@@ -221,7 +233,7 @@ async function fetchMembers(
     abilityCache.set(key, members);
     return members;
   } catch {
-    return { operations: [], skills: [], mcpKeys: [] };
+    return null;
   }
 }
 
@@ -229,22 +241,21 @@ async function ensureMembers(row: PackageRow) {
   if (row.package === "") return;
   // 成员清单优先来自同一个查询接口（能力包组），只有接口没给成员时才回退到
   // 版本画像——内核件同样不需要先有版本。
-  const option = packages.value.find((item) => item.value === row.optionValue);
+  const optionValue = row.optionValue;
+  const option = packages.value.find((item) => item.value === optionValue);
   const isMcp = row.package === "mcp" || row.package.startsWith("mcp.");
   const members =
     !isMcp && option !== undefined && (option.operations.length > 0 || option.skills.length > 0)
       ? { operations: option.operations, skills: option.skills, mcpKeys: [] }
       : await fetchMembers(row.package, row.fetchVersion);
-  row.available = members.operations;
-  row.availableSkills = members.skills;
-  row.mcpKeys = members.mcpKeys;
+  if (members === null || row.optionValue !== optionValue) return;
+  row.available = [...new Set([...members.operations, ...row.selected])];
+  row.availableSkills = [...new Set([...members.skills, ...row.selectedSkills])];
+  row.mcpKeys = [...new Set([...members.mcpKeys, ...row.mcpKeys])];
   if (row.wholeContainer) {
     // 整包 = 全选：保存时按具体成员键落库，所以这里直接把目录里的成员都选上。
     row.selected = [...members.operations];
     row.selectedSkills = [...members.skills];
-  } else {
-    row.selected = row.selected.filter((key) => members.operations.includes(key));
-    row.selectedSkills = row.selectedSkills.filter((key) => members.skills.includes(key));
   }
 }
 
@@ -256,6 +267,7 @@ function applyOption(row: PackageRow, value: string) {
   row.fetchVersion = option?.fetchVersion ?? "";
   // 内核件没有版本层：留 null，别把内部版本号写进模板。
   row.version = option === undefined || option.origin === "builtin" ? null : option.version;
+  row.abilityType = option?.origin === "installed" ? "external" : "kernel";
 }
 
 function emptyRow(): PackageRow {
@@ -263,6 +275,7 @@ function emptyRow(): PackageRow {
     optionValue: "",
     package: "",
     version: null,
+    abilityType: "kernel",
     fetchVersion: "",
     wholeContainer: false,
     available: [],
@@ -289,6 +302,7 @@ async function onOptionChange(row: PackageRow, value: string) {
   row.selectedSkills = [];
   row.available = [];
   row.availableSkills = [];
+  row.mcpKeys = [];
   await ensureMembers(row);
 }
 
@@ -333,16 +347,6 @@ function splitTags(): string[] {
     .filter(Boolean);
 }
 
-/**
- * 「整包」以 `whole_container` 原样交给后端：成员由 Core 按自己的能力来源展开。
- *
- * 前端**不**展开成具体成员键：两侧目录可能不同步（实测 `ghrah.cluster` 在 Subject
- * 目录里有 `send`，Core 的包定义里没有），展开后的成员会在创建时解析失败。
- */
-function originOf(fullName: string): "builtin" | "installed" {
-  return packages.value.find((option) => option.fullName === fullName)?.origin ?? "builtin";
-}
-
 type TemplateMember = NonNullable<AgentTemplateCreateRequest["available_members"]>[number];
 
 function memberOf(
@@ -352,15 +356,14 @@ function memberOf(
 ): TemplateMember {
   const [namespace, name] = row.package.split(".");
   const abilityName = name || namespace;
-  const kernel = originOf(row.package) === "builtin";
   return {
     namespace,
     name: abilityName,
     // 三段全名：namespace.ability_name.member_name。
     member: `${namespace}.${abilityName}.${key}`,
     type,
-    version: kernel ? null : row.version,
-    ability_type: kernel ? "kernel" : "external",
+    version: row.version,
+    ability_type: row.abilityType,
   };
 }
 
@@ -381,12 +384,14 @@ function rowsFromMembers(members: readonly TemplateMember[]): PackageRow[] {
   const grouped = new Map<string, PackageRow>();
   for (const member of members) {
     const fullName = `${member.namespace}.${member.name}`;
-    let row = grouped.get(fullName);
+    const optionValue = member.version === null ? fullName : `${fullName}@${member.version}`;
+    let row = grouped.get(optionValue);
     if (row === undefined) {
       row = {
-        optionValue: member.version === null ? fullName : `${fullName}@${member.version}`,
+        optionValue,
         package: fullName,
         version: member.version ?? null,
+        abilityType: member.ability_type,
         fetchVersion: member.version ?? "",
         wholeContainer: false,
         available: [],
@@ -395,7 +400,7 @@ function rowsFromMembers(members: readonly TemplateMember[]): PackageRow[] {
         selectedSkills: [],
         mcpKeys: [],
       } satisfies PackageRow;
-      grouped.set(fullName, row);
+      grouped.set(optionValue, row);
     }
     const key = member.member.split(".").at(-1) ?? member.member;
     if (member.type === "skill") {
@@ -599,6 +604,14 @@ onMounted(loadOptions);
               @change="onOptionChange(row, ($event.target as HTMLSelectElement).value)"
             >
               <option value="">{{ t("config.template.choosePackage") }}</option>
+              <option
+                v-if="
+                  row.optionValue && !packages.some((option) => option.value === row.optionValue)
+                "
+                :value="row.optionValue"
+              >
+                {{ row.optionValue }}
+              </option>
               <option v-for="option in packages" :key="option.value" :value="option.value">
                 {{ option.label }}
               </option>

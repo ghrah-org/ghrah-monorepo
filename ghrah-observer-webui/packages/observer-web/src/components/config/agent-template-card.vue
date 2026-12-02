@@ -81,7 +81,12 @@ const archived = computed(() => props.template.archived_at !== null);
       <UiButton variant="primary" size="sm" :disabled="archived" @click="emit('spawn')">
         {{ t("config.template.spawn") }}
       </UiButton>
-      <UiButton variant="secondary" size="sm" :disabled="archived" @click="emit('edit')">
+      <UiButton
+        variant="secondary"
+        size="sm"
+        :disabled="archived || !template.is_latest"
+        @click="emit('edit')"
+      >
         {{ t("config.template.edit") }}
       </UiButton>
       <UiButton

@@ -127,7 +127,7 @@ class BuiltinAbilitySource:
             definitions.update(self.packages.definitions())
         return definitions
 
-    def capture_package(self, package: str) -> AbilityVersion:
+    def capture_package(self, package: str, *, version: str | None = None) -> AbilityVersion:
         """按登记表捕获包版本；安装包必须先通过 lock 校验。
 
         登记表没有的第三方包，与 :meth:`load_ability` 一样走已配置的安装提供器。
@@ -136,12 +136,12 @@ class BuiltinAbilitySource:
         origin = self._origins.get(package)
         if origin is None:
             if self.packages is not None and not package.startswith("ghrah."):
-                return self.packages.capture(package)
+                return self.packages.capture(package, version=version)
             raise ManifestValidationError(f"能力包来源不可用：{package}")
         if origin.kind == "installed":
             if self.packages is None:
                 raise ManifestValidationError(f"能力包来源不可用：{package}")
-            return self.packages.capture(package)
+            return self.packages.capture(package, version=version)
         definition = next(
             (
                 item
@@ -217,28 +217,13 @@ class BuiltinAbilitySource:
             return AbilityManifest.model_validate(skill_manifest.model_dump())
         if self.packages is not None:
             package, _, _member = full_name.rpartition(".")
-            if version:
-                self._select_package_version(package, version)
             origin = self._origins.get(package)
             if origin is not None and origin.kind == "installed":
-                return self.packages.manifest(full_name)
+                return self.packages.manifest(full_name, version=version)
             # 非 ghrah 安装包（第三方）仍走 Provider；登记表无条目时也尝试。
             if origin is None and not package.startswith("ghrah."):
-                return self.packages.manifest(full_name)
+                return self.packages.manifest(full_name, version=version)
         raise ManifestNotFoundError(f"Ability manifest not found: {full_name}")
-
-    def _select_package_version(self, package: str, version: str) -> None:
-        """按成员声明的版本选定安装包版本（幂等；同版本不重复校验）。"""
-        if not package or self.packages is None:
-            return
-        done = getattr(self, "_selected_versions", None)
-        if done is None:
-            done = self._selected_versions = set()
-        key = (package, version)
-        if key in done:
-            return
-        self.packages.select_version(package, version)
-        done.add(key)
 
     def _builtin_skill_manifests(self) -> dict[str, AbilityManifest]:
         """内置技能成员 → 能力清单投影（惰性一次，成员键做名字归一）。"""

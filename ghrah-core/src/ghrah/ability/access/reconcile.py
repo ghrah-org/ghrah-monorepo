@@ -123,18 +123,18 @@ def desired_grants(
         return {}
     desired = {} if policy.mode == "replace" else _template_facts(catalog, template)
     for rule in policy.for_agent(agent):
-        instance = _instance_for_package(catalog, rule.package)
+        candidates = [instance for instance in catalog.values() if instance.package == rule.package]
+        if not candidates:
+            raise GrantReconcileError(f"策略引用了本次启动未解析的包：{rule.package}")
         target = rule.member
         if rule.effect == "revoke":
-            if target is None:
-                desired.pop(instance.alias, None)
-            else:
-                facts = desired.get(instance.alias, GrantFacts())
-                desired[instance.alias] = facts.without_address(target)
-                if desired[instance.alias].empty:
-                    desired.pop(instance.alias)
+            for instance in candidates:
+                if target is None:
+                    desired.pop(instance.alias, None)
+                elif instance.alias in desired:
+                    desired[instance.alias] = desired[instance.alias].without_address(target)
             continue
-        addition = _rule_facts(instance, rule)
+        instance, addition = _grant_target(candidates, template, rule)
         desired[instance.alias] = desired.get(instance.alias, GrantFacts()).union(addition)
     return {alias: facts for alias, facts in sorted(desired.items()) if not facts.empty}
 
@@ -216,16 +216,17 @@ async def apply_grants(
 def _instance_catalog(
     instances: Collection[GrantInstance],
 ) -> dict[str, GrantInstance]:
-    """按 alias 建索引，并拒绝 alias 或包名重复。"""
+    """按 alias 建索引；同一个包的不同版本可登记为独立实例。"""
     catalog: dict[str, GrantInstance] = {}
-    packages: set[str] = set()
+    versions: set[tuple[str, str | None]] = set()
     for instance in instances:
         if instance.alias in catalog:
             raise GrantReconcileError(f"实例别名重复：{instance.alias}")
-        if instance.package in packages:
-            raise GrantReconcileError(f"同一包出现多个实例：{instance.package}")
+        key = (instance.package, instance.definition.get("identity", {}).get("version"))
+        if key in versions:
+            raise GrantReconcileError(f"同一包版本出现多个实例：{instance.package}@{key[1]}")
         catalog[instance.alias] = instance
-        packages.add(instance.package)
+        versions.add(key)
     return catalog
 
 
@@ -266,12 +267,31 @@ def _template_facts(
     return result
 
 
-def _instance_for_package(catalog: Mapping[str, GrantInstance], package: str) -> GrantInstance:
-    """按包身份定位本次启动的实例；未解析即拒绝，不回退到模板。"""
-    for instance in catalog.values():
-        if instance.package == package:
-            return instance
-    raise GrantReconcileError(f"策略引用了本次启动未解析的包：{package}")
+def _grant_target(
+    candidates: list[GrantInstance],
+    template: Mapping[str, Collection[str]],
+    rule: GrantRule,
+) -> tuple[GrantInstance, GrantFacts]:
+    """混合版本时用模板声明定位成员，避免把一条授予扩大到多个版本。"""
+    if len(candidates) == 1:
+        instance = candidates[0]
+        return instance, _rule_facts(instance, rule)
+    member = rule.operation or rule.skill
+    if member is None:
+        raise GrantReconcileError(f"能力包使用多个版本，整包授予不明确：{rule.package}")
+    preferred = [instance for instance in candidates if member in template.get(instance.alias, ())]
+    matches = []
+    failure = None
+    for instance in preferred or candidates:
+        try:
+            matches.append((instance, _rule_facts(instance, rule)))
+        except GrantReconcileError as error:
+            failure = error
+    if not matches and failure is not None:
+        raise failure
+    if len(matches) != 1:
+        raise GrantReconcileError(f"策略授予的成员存在于多个版本：{rule.package}/{rule.member}")
+    return matches[0]
 
 
 def _rule_facts(instance: GrantInstance, rule: GrantRule) -> GrantFacts:

@@ -206,6 +206,7 @@ def _resolve_member(
         hooks=manifest.hooks,
         requested_permissions=requested,
         declared_permissions=declared,
+        package_version=version,
     )
 
 
@@ -350,7 +351,7 @@ def resolve_members(
             continue
         # 入参先过 Core 的成员实体：全名/类型/版本层/轴在这里统一校验一次。
         entity = parse_spec_member(item)
-        resolved.append(_resolve_member(source, entity.member, request))
+        resolved.append(_resolve_member(source, entity.member, request, version=entity.version))
     return resolved
 
 

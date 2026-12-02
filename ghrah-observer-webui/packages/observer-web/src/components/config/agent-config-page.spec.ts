@@ -33,6 +33,22 @@ const hoisted = vi.hoisted(() => {
           projects: [{ project_id: "p1", name: "default", version: 7, archived_at: null }],
         };
       }
+      if (path === "/api/v1/ability-package-groups") {
+        return {
+          scope: "distribution",
+          groups: [
+            {
+              full_name: "acme.workbench",
+              ability_type: "external",
+              latest_version: "0.3.0",
+              versions: [
+                { version: "0.2.0", operations: ["legacy"] },
+                { version: "0.3.0", operations: ["presentation"] },
+              ],
+            },
+          ],
+        };
+      }
       throw new Error(`unexpected GET ${path}`);
     }
 
@@ -106,6 +122,20 @@ const DETAIL: AgentTemplateDetailView = {
   archived_at: null,
   reference_count: 3,
 };
+
+function workbenchMember(
+  key: string,
+  version: string,
+): AgentTemplateDetailView["available_members"][number] {
+  return {
+    namespace: "acme",
+    name: "workbench",
+    member: `acme.workbench.${key}`,
+    type: "operation",
+    version,
+    ability_type: "external",
+  };
+}
 
 function mountPage() {
   const pinia = createPinia();
@@ -251,5 +281,69 @@ describe("AgentConfigPage (templates)", () => {
       revision: 2,
       desired_state: "running",
     });
+  });
+
+  it("uses the same historical revision for detail, initial bindings and creation", async () => {
+    const historic = { ...SUMMARY, revision: 1, is_latest: false };
+    const historicalMember = workbenchMember("legacy", "0.2.0");
+    api.list
+      .mockResolvedValueOnce({ templates: [SUMMARY] })
+      .mockResolvedValue({ templates: [historic, SUMMARY] });
+    api.get.mockImplementation(async (_id, revision) =>
+      revision === 1
+        ? { ...DETAIL, revision: 1, is_latest: false, available_members: [historicalMember] }
+        : { ...DETAIL, available_members: [workbenchMember("presentation", "0.3.0")] },
+    );
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.findAll("input[type=checkbox]")[1]!.setValue(true);
+    await flushPromises();
+
+    const oldCard = wrapper.findAll(".template-card")[0]!;
+    await oldCard.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".templates-detail").text()).toContain("v1");
+    await oldCard.get(".btn-primary").trigger("click");
+    await flushPromises();
+
+    expect(api.get.mock.calls).toEqual([
+      ["t1", 1],
+      ["t1", 1],
+    ]);
+    const bindings = wrapper.findAll<HTMLInputElement>(".spawn-members input");
+    expect(bindings.map((input) => [input.element.value, input.element.checked])).toEqual([
+      [historicalMember.member, true],
+    ]);
+    await wrapper.get(".spawn-form").trigger("submit");
+    await flushPromises();
+    const post = httpCalls.find((call) => call.method === "POST");
+    expect(post?.body).toMatchObject({
+      template_id: "t1",
+      revision: 1,
+      initial_bindings: [historicalMember.member],
+    });
+  });
+
+  it("keeps mixed installed versions separate when editing a template", async () => {
+    const members = [workbenchMember("legacy", "0.2.0"), workbenchMember("presentation", "0.3.0")];
+    api.list.mockResolvedValue({ templates: [SUMMARY] });
+    api.get.mockResolvedValue({ ...DETAIL, available_members: members });
+    api.update.mockResolvedValue(DETAIL);
+    const wrapper = mountPage();
+    await flushPromises();
+
+    await buttonByText(wrapper, "Edit")!.trigger("click");
+    await flushPromises();
+    const packages = wrapper.findAll<HTMLSelectElement>(".template-form-package select");
+    expect(packages.map((select) => select.element.value)).toEqual([
+      "acme.workbench@0.2.0",
+      "acme.workbench@0.3.0",
+    ]);
+    await wrapper.get(".template-form").trigger("submit");
+    await flushPromises();
+    expect(api.update).toHaveBeenCalledWith(
+      "t1",
+      expect.objectContaining({ available_members: members }),
+    );
   });
 });

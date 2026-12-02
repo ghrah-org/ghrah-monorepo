@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from _helpers import symlink_or_skip
+from ghrah.protocol.views.core import AgentAssemblySpec
 
 from ghrah.ability.access import (
     AbilityAccessStore,
@@ -27,6 +28,8 @@ from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.package.generate import build
 from ghrah.ability.package.installer import AbilityInstaller
 from ghrah.ability.package.provider import InstalledAbilityProvider
+from ghrah.core.agents.assembly import resolve_assembly
+from ghrah.core.read.ability_catalog import build_package_groups
 from ghrah.manifest.errors import ManifestValidationError
 from ghrah.manifest.parser import parse_agent_manifest
 from ghrah.types.results import ActionOutcome
@@ -294,6 +297,100 @@ def test_install_root_is_explicit_and_rejected_in_legacy(tmp_path):
     with pytest.raises(ValueError, match="绝对路径"):
         AbilityAssembly.select("builtin", install_root="relative")
     assert AbilityAssembly.select("builtin").source.packages is None
+
+
+async def test_pinned_versions_materialize_together_and_survive_another_agent_start(
+    store, tmp_path
+):
+    installer, _ = _install(tmp_path, helpers={"legacy.py": MODULE})
+    _install(
+        tmp_path,
+        MODULE.replace('TITLE = "Read report"', 'TITLE = "New report"'),
+        version="2.0.0",
+        helpers={"presentation.py": MODULE},
+    )
+    source = AbilityAssembly.select("builtin", install_root=str(installer.root)).source
+    materializer = StartupGrantMaterializer(
+        store=store,
+        source=source,
+        actor=ACTOR,
+        policy=GrantPolicy(
+            rules=(GrantRule(package="acme.reports", agent="c" * 32, operation="render"),)
+        ),
+        workspace_root=str(tmp_path),
+    )
+    versions = {
+        item.version: item.lock.package_digest
+        for item in installer.store.versions_of("acme.reports")
+        if item.lock is not None
+    }
+    old = {"member": "acme.reports.legacy", "version": "1.0.0"}
+    new = {"member": "acme.reports.presentation", "version": "2.0.0"}
+
+    async def start(agent, members):
+        spec = AgentAssemblySpec.model_validate(
+            {
+                "name": f"reporter-{agent[0]}",
+                "config": {
+                    "model": {"endpoint_name": "default"},
+                    "prompt": {"system_prompt": "Read a report."},
+                    "limits": {"max_iterations": 10, "communication_timeout": 300},
+                },
+                "members": members,
+            }
+        )
+        resolved = resolve_assembly(spec, source)
+        result = await materializer.materialize(agent=agent, resolved=resolved)
+        return {
+            tool.member: tool.member_reference
+            for tool in result.abilities
+            if getattr(tool, "name", "") in {"legacy", "presentation", "render"}
+        }
+
+    historic = await start(AGENT, [old])
+    latest = await start("b" * 32, [new])
+    assert historic["legacy"].version_digest == versions["1.0.0"]
+    assert latest["presentation"].version_digest == versions["2.0.0"]
+    assert historic["legacy"].instance_id != latest["presentation"].instance_id
+    assert any(grant.alias == "reports" for grant in await store.grants(ACTOR, AGENT))
+
+    common = {"member": "acme.reports.render", "version": "1.0.0"}
+    mixed = await start("c" * 32, [old, new, common])
+    assert mixed["legacy"].version_digest == versions["1.0.0"]
+    assert mixed["presentation"].version_digest == versions["2.0.0"]
+    assert mixed["render"].version_digest == versions["1.0.0"]
+    assert mixed["legacy"].alias != mixed["presentation"].alias
+    assert (await start(AGENT, [old]))["legacy"].instance_id == historic["legacy"].instance_id
+    assert any(grant.alias == "reports" for grant in await store.grants(ACTOR, "b" * 32))
+
+    catalog = await build_package_groups(
+        str(installer.root),
+        store=store,
+        operator=ACTOR,
+        project_id="project",
+        agent_id="c" * 32,
+    )
+    group = next(group for group in catalog.groups if group.full_name == "acme.reports")
+    assert {
+        row.version: row.agent.alias
+        for row in group.versions
+        if row.agent is not None and row.agent.granted
+    } == {
+        "1.0.0": mixed["legacy"].alias,
+        "2.0.0": mixed["presentation"].alias,
+    }
+
+    assert (
+        source.load_ability("acme.reports.render", version="1.0.0").metadata.title == "Read report"
+    )
+    assert (
+        source.load_ability("acme.reports.render", version="2.0.0").metadata.title == "New report"
+    )
+    assert (
+        source.load_ability("acme.reports.render", version="1.0.0").metadata.title == "Read report"
+    )
+    with pytest.raises(ManifestValidationError, match="显式 select_version"):
+        source.load_ability("acme.reports.render")
 
 
 async def test_helper_imports_are_isolated_between_versions(tmp_path):

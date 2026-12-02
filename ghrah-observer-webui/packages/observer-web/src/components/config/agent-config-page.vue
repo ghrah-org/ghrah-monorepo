@@ -77,7 +77,9 @@ async function refresh() {
     templates.value = list.templates;
     if (selected.value) {
       const stillThere = list.templates.some(
-        (row) => row.template_id === selected.value?.template_id,
+        (row) =>
+          row.template_id === selected.value?.template_id &&
+          row.revision === selected.value.revision,
       );
       if (!stillThere) {
         selected.value = null;
@@ -91,14 +93,14 @@ async function refresh() {
   }
 }
 
-async function select(templateId: string) {
-  if (selected.value?.template_id === templateId) {
+async function select(templateId: string, revision: number) {
+  if (selected.value?.template_id === templateId && selected.value.revision === revision) {
     selected.value = null;
     versions.value = [];
     return;
   }
   try {
-    selected.value = await api().get(templateId);
+    selected.value = await api().get(templateId, revision);
     const list = await api().versions(templateId);
     versions.value = list.revisions;
   } catch (cause) {
@@ -134,7 +136,7 @@ function closeDialog() {
 async function onSaved() {
   closeDialog();
   await refresh();
-  if (selected.value) await select(selected.value.template_id);
+  if (selected.value) await select(selected.value.template_id, selected.value.revision);
 }
 
 function openSpawn(template: TemplateRef) {
@@ -160,7 +162,7 @@ async function confirmArchiveChange() {
       ? await client.unarchive(target.template_id, target.revision)
       : await client.archive(target.template_id, target.revision);
     if (selected.value?.template_id === target.template_id) {
-      selected.value = enable ? updated : null;
+      selected.value = enable ? { ...selected.value, archived_at: updated.archived_at } : null;
       if (!enable) versions.value = [];
     }
     await refresh();
@@ -232,8 +234,10 @@ onMounted(refresh);
       <li v-for="row in visible" :key="`${row.template_id}-${row.revision}`">
         <AgentTemplateCard
           :template="row"
-          :selected="selected?.template_id === row.template_id"
-          @select="select(row.template_id)"
+          :selected="
+            selected?.template_id === row.template_id && selected.revision === row.revision
+          "
+          @select="select(row.template_id, row.revision)"
           @spawn="openSpawn(row)"
           @edit="openEdit(row)"
           @change-archive-state="archiveTarget = row"
@@ -262,6 +266,7 @@ onMounted(refresh);
           </UiButton>
           <UiButton
             variant="secondary"
+            :disabled="!selected.is_latest || selected.archived_at !== null"
             @click="
               dialogTarget = selected;
               dialogOpen = true;
