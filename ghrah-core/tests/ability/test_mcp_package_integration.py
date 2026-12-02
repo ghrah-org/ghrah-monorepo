@@ -379,7 +379,10 @@ async def test_snapshot_changes_reject_calls_and_release_sessions(
                 actor, AGENT, UnbindToolRequest(tool_name="echo", expected_revision=revision)
             )
         elif change == "version":
-            instance = await env.store.instance("mcp-local")
+            grant = next(
+                grant for grant in await env.store.grants(ADMIN, AGENT) if grant.alias == "local"
+            )
+            instance = await env.store.instance(grant.instance_id)
             declaration = tmp_path / "next"
             declaration.mkdir()
             raw = (
@@ -393,7 +396,7 @@ async def test_snapshot_changes_reject_calls_and_release_sessions(
             await env.store.commit_version(ADMIN, version)
             await env.store.select_instance(
                 ADMIN,
-                "mcp-local",
+                grant.instance_id,
                 version.digest,
                 tmp_path,
                 expected_revision=instance["revision"],
