@@ -809,6 +809,7 @@ export default {
       loadFailed: "加载 Agent 模板失败。",
       saveFailed: "保存模板失败。",
       archiveFailed: "归档模板失败。",
+      enableFailed: "启用模板失败。",
       showArchived: "显示已归档",
       showHistory: "显示全部版本",
       search: "按名称或标签搜索模板",
@@ -843,6 +844,10 @@ export default {
       archiveTitle: "归档该模板？",
       archiveConfirm:
         "归档后模板仍留在库里，只是不再出现在默认列表；已经用它创建的 Agent 不受影响，继续运行。",
+      enable: "启用",
+      enableTitle: "启用该模板？",
+      enableConfirm: "启用后，模板会重新出现在默认列表中，可以编辑或用于创建 Agent。",
+      archiveActionLatestOnly: "请在最新版本上归档或启用该模板。",
       versions: "版本",
       references: "实例数",
       createTitle: "新建 Agent 模板",

@@ -841,6 +841,7 @@ export default {
       loadFailed: "Could not load agent templates.",
       saveFailed: "Could not save the template.",
       archiveFailed: "Could not archive the template.",
+      enableFailed: "Could not enable the template.",
       showArchived: "Show archived",
       showHistory: "Show all versions",
       search: "Search templates by name or tag",
@@ -876,6 +877,11 @@ export default {
       archiveTitle: "Archive template?",
       archiveConfirm:
         "Archived templates stay in storage but disappear from the default list. Agents already created from them keep running.",
+      enable: "Enable",
+      enableTitle: "Enable template?",
+      enableConfirm:
+        "The template will return to the default list and can be edited or used to create agents again.",
+      archiveActionLatestOnly: "Use the latest version to archive or enable this template.",
       versions: "Versions",
       references: "Agents",
       createTitle: "New agent template",
