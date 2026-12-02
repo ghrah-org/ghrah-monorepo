@@ -4,17 +4,19 @@ import asyncio
 import sqlite3
 from pathlib import Path
 
-from ghrah_core import open_core
-from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.errors import CoreError
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.core import open_core
+from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from .ability_api import AbilityApi
+from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
 from .ability_settings import ability_ports
+from .workspace import workspace_client
 
 MOUNT = "/scheme/ability/default"
 HTTP_ROOT = "/api/core/ability"
@@ -30,6 +32,7 @@ ACTIONS = [
     "ability_revoke",
     "ability_bind",
     "ability_unbind",
+    *IMPORT_ACTIONS,
 ]
 SCHEMES = [
     {"name": "ability", "contract": "ghrah.abilities/v1", "actions": ACTIONS},
@@ -47,15 +50,24 @@ async def run() -> None:
         if install_root is not None and (not isinstance(install_root, str) or not install_root):
             raise ValueError("ability_install_root 必须是非空目录路径")
         with open_core(Path(config["data_dir"]) / "core.sqlite3") as core:
-            filesystem, mcp = ability_ports(config, worker.caller)
+            workspace = workspace_client(config, worker.caller)
+            filesystem, mcp = ability_ports(config, worker.caller, workspace)
             library = AbilityLibrary(
                 core,
                 Path(install_root) if install_root else None,
                 core_tools,
                 filesystem=filesystem,
                 mcp=mcp,
+                shell=workspace.shell_handler if workspace and workspace.shell_enabled else None,
             )
             api = AbilityApi(core, library)
+            importer = AbilityImport(
+                core,
+                library,
+                Path(install_root) if install_root else None,
+                Path(config["data_dir"]),
+                mcp,
+            )
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 if path != "/" or provider.bound[context.scheme_id]["name"] != "ability":
@@ -101,14 +113,33 @@ async def run() -> None:
                                         "action": name,
                                     }
                                     for name in ACTIONS
-                                    if name != "catalog_list"
-                                ],
+                                    if name != "catalog_list" and not name.startswith("import_")
+                                ]
+                                + (
+                                    [
+                                        {
+                                            "method": "POST",
+                                            "path": f"{HTTP_ROOT}/catalog-import",
+                                            "action": "import_begin",
+                                            "upload": {
+                                                "append": "import_append",
+                                                "finish": "import_finish",
+                                                "abort": "import_abort",
+                                                "max_bytes": IMPORT_MAX_BYTES,
+                                            },
+                                        }
+                                    ]
+                                    if install_root
+                                    else []
+                                ),
                             },
                         )
                     finally:
                         await worker.caller.close(handle)
                     return ProviderResult({"published": True}, "EFFECT_OCCURRED")
                 try:
+                    if action in IMPORT_ACTIONS:
+                        return await importer.invoke(context.caller_domain_id, action, arguments)
                     return api.invoke(action, arguments)
                 except CoreError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
@@ -125,6 +156,7 @@ async def run() -> None:
             try:
                 await provider.serve()
             finally:
+                importer.close()
                 library.close()
 
 

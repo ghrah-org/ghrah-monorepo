@@ -12,11 +12,29 @@ from ghrah_kernel.worker import connect_worker
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
-from .protocol import ACTIONS, BROWSER, MOUNT, ProjectProtocol
+from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .storage import SubjectError, Write, open_database
+from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
+from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
+from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
+from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
+from .template_protocol import TemplateProtocol
+from .template_store import Templates
+from .workspace_effects import DEFAULT_TIMEOUT
 
 SCHEMES = [
-    {"name": "project", "contract": "ghrah.projects/v1", "actions": [*ACTIONS, ABILITY_CHOICES]},
+    {
+        "name": "project",
+        "contract": "ghrah.projects/v1",
+        "actions": [
+            *ACTIONS,
+            ABILITY_CHOICES,
+            *TEMPLATE_ACTIONS,
+            *WORKSPACE_CONFIG,
+            *WORKSPACE_RUNTIME,
+        ],
+    },
+    {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
     {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
 ]
 NODE = "project.management"
@@ -35,14 +53,40 @@ async def run() -> None:
         ):
             raise ValueError("ability_catalog 必须是绝对 Scheme 路径")
         browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else ACTIONS
+        template_management = config.get("template_management", False)
+        if type(template_management) is not bool:
+            raise ValueError("template_management 必须是布尔值")
+        template_routes = TEMPLATE_ACTIONS if template_management else ()
+        agentconf_db = config.get("agentconf_db_path")
+        if agentconf_db is not None and (not isinstance(agentconf_db, str) or not agentconf_db):
+            raise ValueError("agentconf_db_path 必须是非空路径")
         identities = StaticIdentityConfig.from_dict(config["identities"])
+        protected = config.get("workspace_protected_roots", [])
+        if not isinstance(protected, list):
+            raise ValueError("workspace_protected_roots 必须是目录列表")
+        protected = [config["data_dir"], *protected]
+        if agentconf_db:
+            protected.append(agentconf_db)
         with open_database(Path(config["data_dir"]) / "project.sqlite3") as db:
-            protocol = ProjectProtocol(db, config.get("workspace_roots", []))
+            protocol = ProjectProtocol(
+                db,
+                config.get("workspace_roots", []),
+                protected,
+                config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
+            )
+            templates = TemplateProtocol(
+                Templates(db), Path(agentconf_db) if agentconf_db else None
+            )
 
             def open_resource(context: ProviderContext, path: str) -> dict:
-                if provider.bound[context.scheme_id]["name"] != "project":
-                    raise ProviderFault("NOT_FOUND", "项目管理资源不存在", effect="NO_EFFECT")
-                if path == BROWSER and context.principal != OBSERVER:
+                scheme = provider.bound[context.scheme_id]["name"]
+                if scheme == "agent-templates" and path == "/":
+                    resource = TEMPLATE_RESOURCE
+                elif scheme == "project":
+                    resource = path
+                else:
+                    raise ProviderFault("NOT_FOUND", "Subject 管理资源不存在", effect="NO_EFFECT")
+                if resource == BROWSER and context.principal != OBSERVER:
                     raise ProviderFault(
                         "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
                     )
@@ -57,11 +101,17 @@ async def run() -> None:
                             for action in grant["allowed_actions"]
                             if action == ABILITY_CHOICES
                         ]
+                    elif resource == TEMPLATE_RESOURCE:
+                        actions = [
+                            action
+                            for action in TEMPLATE_ACTIONS
+                            if action in grant["allowed_actions"]
+                        ]
                     elif path == BROWSER:
                         actions = [
                             action
                             for action in grant["allowed_actions"]
-                            if action in browser_actions
+                            if action in (*browser_actions, *template_routes)
                         ]
                     else:
                         actions = protocol.open(path, grant["allowed_actions"])
@@ -71,7 +121,7 @@ async def run() -> None:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 return {
                     "result": "opened",
-                    "provider_object_id": path,
+                    "provider_object_id": resource,
                     "actions": actions,
                     "grant": {**grant, "allowed_actions": actions},
                 }
@@ -100,6 +150,16 @@ async def run() -> None:
                                         "action": name,
                                     }
                                     for name in browser_actions
+                                ]
+                                + [
+                                    {
+                                        "method": "POST",
+                                        "path": TEMPLATE_HTTP_ROOT
+                                        + "/"
+                                        + name.removeprefix("template_"),
+                                        "action": name,
+                                    }
+                                    for name in template_routes
                                 ],
                             },
                         )
@@ -113,13 +173,24 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
-                    result = protocol.invoke(
-                        context.provider_object_id, context.principal, action, arguments
-                    )
+                    if context.provider_object_id == TEMPLATE_RESOURCE or (
+                        context.provider_object_id == BROWSER and action in template_routes
+                    ):
+                        result = templates.invoke(context.principal, action, arguments)
+                    else:
+                        result = await protocol.invoke(
+                            context.provider_object_id,
+                            context.principal,
+                            action,
+                            arguments,
+                            caller_domain=context.caller_domain_id or context.session_id,
+                        )
                 except SubjectError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "项目数据操作失败") from exc
+                if isinstance(result, ProviderResult):
+                    return result
                 if isinstance(result, Write):
                     return ProviderResult(
                         result.value, "EFFECT_OCCURRED" if result.changed else "NO_EFFECT"

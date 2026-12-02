@@ -1,5 +1,5 @@
 export const cardStyles = `
-@scope (.core-ability-overlay) {
+@scope (.core-ability-page) {
   .ability-package {
     min-width: 0;
     border: 1px solid var(--color-border);

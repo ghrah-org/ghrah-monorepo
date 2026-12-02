@@ -66,11 +66,11 @@ pnpm -r build
 uv run --locked ghrah-init --manifest examples/subject-project.toml
 ```
 
-打开启动回执里的 `services.observer.details.observer_url`。Workspace 表单接受已有本地目录的绝对路径。示例允许工作区内的目录，可通过清单里的 `workspace_roots` 配置其他目录根。解除关联保留原目录。管理记录保存在 `.ghrah-data/subject-project/project.sqlite3`。
+打开启动回执里的 `services.observer.details.observer_url`。Workspace 表单接受已有本地目录的绝对路径。通过清单里的 `workspace_roots` 配置允许挂载的目录根，并用 `workspace_protected_roots` 保护其他组件的数据和凭据。选择与受保护位置互不重叠的工作目录。解除关联保留原目录。Project 管理记录保存在 `.ghrah-data/subject-project/project.sqlite3`，Workspace 挂载和 Agent 工作目录保存在各 Project 数据根中的 `.ghrah-workspaces.sqlite3`。
 
 Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通过发行版配置挂入 Project 根节点的 `project` 插槽，通过 `@ghrah/subject-project-web/project-slot` 引用选中项目的参数类型。
 
-## 启动 Project 与 Core 能力管理
+## 启动 Project、实例设置与能力管理
 
 完成相同的安装和前端构建后，启动包含 Ability 的发行版。
 
@@ -78,9 +78,13 @@ Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通�
 uv run --locked ghrah-init --manifest examples/subject-abilities.toml
 ```
 
-在 Project 第二列打开「实例管理」，再选择「能力管理」。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
+在 Project 左下角用头像或齿轮打开实例菜单。选择「能力管理」或「Agent 模板设置」会打开实例设置，并定位到左栏的相应页面。同一区域显示 Observer 目录连接状态和实际地址，点地址可断开或重连。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
 
-在清单的 `settings.core-abilities.ability_install_root` 中指定已有安装目录，示例默认使用 `.ghrah-data/abilities`。Core 读取 `<namespace>/<name>/<version>/ability.yaml` 及同级的 `<version>.lock.yaml`。安装或移除版本后，可点「重新加载能力包」。本地 Python Operation 由受信安装目录装配，Skill 正文、素材和参考文档按 Agent 授权读取。
+在清单的 `settings.core-abilities.ability_install_root` 中指定安装目录，示例默认使用 `.ghrah-data/abilities`。在能力目录点「导入能力包」，可选择或拖入最大 256 MiB 的 ZIP。Core 校验归档、安装指定版本并刷新能力目录。同版本同摘要可重复导入，同版本内容不同会报冲突。安装后的定义位于 `<namespace>/<name>/<version>/ability.yaml`，记录位于同级的 `<version>.lock.yaml`。目录若由其他方式改动，可点「重新加载能力包」。
+
+ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` / `Output` 的 Python Operation 和 `origin: mcp` 声明。需要动态生成模型的 Operation 应随包提供构建好的 `ability.yaml`。导入阶段只读取 Python 源码。获得授权的 Operation 在实际调用时通过受信安装目录加载。MCP 声明只引用部署配置中的服务名称，Core 连接该服务读取工具并生成快照。
+
+「Agent 模板」归当前 Subject 实例管理，可以在尚未选择 Project 时新建、编辑、查看历史修订和归档。模板存入 Subject 的 `project.sqlite3`，能力选择读取 Core 的实时目录。可用 `settings.subject-project.agentconf_db_path` 指定 Agentconf 数据库，表单只读取 LLM 端点名称，也支持手动填写。自定义发行版中，`settings.subject-project.template_management = true` 启用模板 Web 路由。
 
 Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
 
@@ -89,4 +93,4 @@ Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版�
 - `settings.core-abilities.filesystem_scopes` 以稳定 Agent ID 为键。每项配置绝对路径 `root` 和可选的 `writable`。装配写操作时还需设置 `filesystem_approval` 并授权 Core 调用该 Scheme 的 `approve_filesystem` 动作。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 
-Core 实现按职责分在 `agents/`、`communication/`、`ability/`、`mcp/`、`chat/` 与 `persistence/`。既有的 Python 导入路径继续可用。
+Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。

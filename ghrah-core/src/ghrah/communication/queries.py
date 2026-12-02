@@ -1,0 +1,64 @@
+"""读取同一份 Message 事实，组装信箱和轮次视图。"""
+
+import sqlite3
+
+from ghrah.communication.records import (
+    DeliveryRecord,
+    DeliveryState,
+    MessageKind,
+    MessageRecord,
+    TurnRecord,
+)
+from ghrah.errors import CoreError
+
+TURN_VIEW = """
+SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
+       m.client_request_id, m.text, m.kind, r.message_id AS reply_id, r.text AS reply_text
+FROM deliveries d
+JOIN turns t ON t.delivery_id = d.delivery_id
+JOIN messages m ON m.message_id = d.message_id
+LEFT JOIN messages r ON r.reply_to = d.message_id
+"""
+
+
+def turn_record(row: sqlite3.Row) -> TurnRecord:
+    """从一次一致性读取构造不可变轮次。"""
+    message = MessageRecord(
+        row["message_id"],
+        row["sender_id"],
+        bool(row["sender_is_agent"]),
+        row["sender_session_id"],
+        row["client_request_id"],
+        row["text"],
+        MessageKind(row["kind"]),
+    )
+    delivery = DeliveryRecord(
+        row["sequence"],
+        row["delivery_id"],
+        row["agent_id"],
+        row["session_id"],
+        DeliveryState(row["state"]),
+        row["instance_id"],
+        row["error"],
+    )
+    reply = None
+    if row["reply_id"] is not None:
+        reply = MessageRecord(
+            row["reply_id"],
+            delivery.agent_id,
+            True,
+            delivery.session_id,
+            None,
+            row["reply_text"],
+            MessageKind.RESPONSE,
+            message.message_id,
+        )
+    return TurnRecord(row["turn_id"], message, delivery, reply)
+
+
+def validate_page(after: int, limit: int) -> None:
+    """限制一次信箱读取的行数并校验游标。"""
+    if type(after) is not int or after < 0 or after > 2**63 - 1:
+        raise CoreError("INVALID_ARGUMENT", "信箱游标无效")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise CoreError("INVALID_ARGUMENT", "信箱分页条数无效")

@@ -22,9 +22,9 @@ _MODULES = (
 )
 
 for _name in _MODULES:
-    _module = import_module(f"ghrah_core.ability.package.{_name}")
+    _module = import_module(f"ghrah.ability.package.{_name}")
     globals()[_name] = _module
     sys.modules[f"{__name__}.{_name}"] = _module
 
-kernel_tools = import_module("ghrah_core.ability.builtin.core_tools")
+kernel_tools = import_module("ghrah.ability.builtin.core_tools")
 sys.modules[f"{__name__}.kernel_tools"] = kernel_tools

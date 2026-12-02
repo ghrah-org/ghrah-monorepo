@@ -1,9 +1,12 @@
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from runpy import run_path
 
 import pytest
 import yaml
+from ghrah.ability.package.sources import capture_packages
+from ghrah.ability.records import AbilityPackage, ToolSpec
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
 from ghrah_core.ability.package.digest import collect_files, tree_digest
@@ -46,7 +49,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
             assert all(group["latest_version"] is None for group in groups["groups"][1:])
             operations = groups["groups"][3]["versions"][0]
             assert "conversation" in operations["operations"]
-            assert "end_task" not in operations["grantable_operations"]
+            assert {"conversation", "end_task"} <= set(operations["grantable_operations"])
 
             agent = core.agents.create("甲", "local")
             run = core.agents.attach_run(agent.agent_id, "run-1")
@@ -168,3 +171,34 @@ def test_v1_installed_definitions_and_mcp_snapshots_keep_their_member_types(
             assert library.member_status(mcp_ref) is None
         finally:
             library.close()
+
+
+def test_core_catalog_recovers_previously_omitted_members_without_resetting_grants(tmp_path):
+    _, rows = capture_packages(None)
+    builtin = next(row for row in rows if row.full_name == "ghrah.core")
+    old_members = tuple(
+        ToolSpec(key, operation.description, operation.input_schema)
+        for key, operation in builtin.definition.operations.items()
+        if operation.expose and key != "end_task"
+    )
+    database = tmp_path / "core.sqlite3"
+    info = ToolRef(builtin.full_name, builtin.version, "session_info")
+    with open_core(database, templates=(AgentTemplate("local"),)) as core:
+        core.abilities.catalog.install(
+            AbilityPackage(builtin.full_name, builtin.version, old_members), digest=builtin.digest
+        )
+        agent = core.agents.create("甲", "local")
+        core.abilities.grant(agent.agent_id, info)
+        original = core.abilities.bind(agent.agent_id, "info", info)
+
+    with open_core(database) as core, closing(AbilityLibrary(core, None, core_tools)) as library:
+        run = core.agents.attach_run(agent.agent_id, "restart")
+        assert core.abilities.tools(run) == (original,)
+        assert (
+            core.abilities.catalog.version_digest(builtin.full_name, builtin.version)
+            == builtin.digest
+        )
+        for key in ("conversation", "end_task"):
+            ref = ToolRef(builtin.full_name, builtin.version, key)
+            assert library.member(ref)["registered"] is True
+            assert not core.abilities.explain(agent.agent_id, ref).allowed

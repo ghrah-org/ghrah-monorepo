@@ -12,7 +12,7 @@ RESOURCE = "/ability-choices"
 async def read_choices(
     caller: KernelClient, target: str, context: ProviderContext, arguments: dict
 ) -> ProviderResult:
-    """读取当前可执行能力，保留 Core 分页游标。"""
+    """读取模板可见的能力及其启用条件，保留 Core 分页游标。"""
     if not isinstance(arguments, dict) or not arguments.keys() <= {"cursor"}:
         raise ProviderFault("INVALID_ARGUMENT", "能力候选查询参数无效", effect="NO_EFFECT")
     try:
@@ -52,8 +52,11 @@ async def read_choices(
             )
             and type(entry.get("executable")) is bool
             and entry.get("kind") in ("operation", "mcp", "skill")
+            and entry.get("requirement")
+            in (None, "filesystem_scope", "filesystem_write_approval", "conversation_model")
+            and (entry.get("requirement") is None or entry["kind"] == "operation")
         ):
             raise ProviderFault("PROVIDER_UNAVAILABLE", "Core 能力成员格式无效", effect="NO_EFFECT")
-        if entry["executable"] or entry["kind"] == "skill":
+        if entry["executable"] or entry["kind"] == "skill" or entry.get("requirement") is not None:
             choices.append(entry)
     return ProviderResult({"items": choices, "next_cursor": data["next_cursor"]}, "NO_EFFECT")

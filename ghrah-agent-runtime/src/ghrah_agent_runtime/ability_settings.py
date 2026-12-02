@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
-from ghrah_core.ability.builtin.fs_tools import FilesystemScope, FilesystemTools
-from ghrah_core.agents.directory import AgentRun
-from ghrah_core.errors import CoreError
-from ghrah_core.mcp.runtime import Endpoint, McpTools
-from ghrah_core.validation import identifier
-from ghrah_kernel.client import RemoteError
+from ghrah.ability.builtin.fs_tools import FilesystemScope, FilesystemTools
+from ghrah.agents.directory import AgentRun
+from ghrah.errors import CoreError
+from ghrah.mcp.runtime import Endpoint, McpTools
+from ghrah.validation import identifier
 from ghrah_kernel.kernel_client import KernelClient
+
+from .workspace import WorkspaceClient, call_provider
 
 
 def _mapping(config: dict, key: str) -> dict:
@@ -18,7 +19,9 @@ def _mapping(config: dict, key: str) -> dict:
     return values
 
 
-def ability_ports(config: dict, caller: KernelClient) -> tuple[FilesystemTools, McpTools]:
+def ability_ports(
+    config: dict, caller: KernelClient, workspace: WorkspaceClient | None = None
+) -> tuple[FilesystemTools, McpTools]:
     """读取部署设置并装配可选的受信审批 Scheme。"""
     scopes = {}
     for agent, entry in _mapping(config, "filesystem_scopes").items():
@@ -56,21 +59,19 @@ def ability_ports(config: dict, caller: KernelClient) -> tuple[FilesystemTools, 
             "paths": list(paths),
         }
         try:
-            handle = await caller.open(approval, actions=["approve_filesystem"])
-            try:
-                invocation = await caller.invoke(
-                    handle, "approve_filesystem", payload, timeout_ms=55_000
-                )
-                try:
-                    reply = await caller.wait(invocation, timeout_ms=56_000)
-                finally:
-                    await caller.close(invocation)
-            finally:
-                await caller.close(handle)
-        except (RemoteError, OSError) as exc:
+            reply = await call_provider(
+                caller, approval, "approve_filesystem", payload, timeout_ms=55_000
+            )
+        except CoreError as exc:
             raise CoreError("PROVIDER_UNAVAILABLE", "文件审批服务不可用") from exc
-        if reply.error or reply.delivery_status != "DELIVERED":
-            raise CoreError("PROVIDER_UNAVAILABLE", "文件审批结果不可用")
-        return isinstance(reply.value, dict) and reply.value.get("approved") is True
+        return reply.get("approved") is True
 
-    return FilesystemTools(scopes, approve if approval else None), McpTools(servers)
+    return (
+        FilesystemTools(
+            scopes,
+            approve if approval else None,
+            workspace=workspace.file_scope if workspace else None,
+            workspace_active=workspace.active if workspace else None,
+        ),
+        McpTools(servers),
+    )

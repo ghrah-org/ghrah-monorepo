@@ -1,5 +1,5 @@
 export const catalogStyles = `
-@scope (.core-ability-overlay) {
+@scope (.core-ability-page) {
   .ability-catalog {
     display: flex;
     width: 100%;

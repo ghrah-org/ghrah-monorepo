@@ -71,7 +71,7 @@ actions = ["read"]
     const url = ready.services.observer.details.observer_url;
     await page.goto(url);
     await expect(page.locator("main > *")).toHaveCount(0);
-    await expect(page.locator("footer").getByText("已连接")).toBeVisible();
+    await expect(page.locator("footer")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Observer" })).toHaveCount(0);
     const opened = await control("enable");
     expect(opened).toMatchObject({ phase: "ready" });

@@ -17,12 +17,29 @@ from ghrah_kernel.provider import ProviderFault
 
 
 @dataclass(frozen=True, slots=True)
+class UploadRoute:
+    """流式文件路由的写入、提交、取消动作及字节上限。"""
+
+    append: str
+    finish: str
+    abort: str
+    max_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
 class Route:
     """一条精确路径绑定到组件公开动作。"""
 
     method: str
     path: str
     action: str
+    upload: UploadRoute | None = None
+
+    def action_names(self) -> tuple[str, ...]:
+        """返回打开同一 Provider 句柄所需的动作。"""
+        if self.upload is None:
+            return (self.action,)
+        return (self.action, self.upload.append, self.upload.finish, self.upload.abort)
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,7 +241,8 @@ class Registry:
         target_domain = None
         if routes:
             receipt = await self.caller.open_receipt(
-                data["target"], actions=sorted({item.action for item in routes})
+                data["target"],
+                actions=sorted({name for item in routes for name in item.action_names()}),
             )
             handle = receipt["handle_id"]
             target_domain = receipt["domain_id"]
@@ -285,7 +303,7 @@ class Registry:
 
 
 def _route(item: dict) -> Route:
-    _check(item, {"method", "path", "action"})
+    _check(item, {"method", "path", "action"}, frozenset({"upload"}))
     if (
         item["method"] not in ("GET", "POST")
         or not isinstance(item["path"], str)
@@ -294,4 +312,18 @@ def _route(item: dict) -> Route:
         or not item["action"]
     ):
         raise ProviderFault("INVALID_ARGUMENT", "路由格式无效", effect="NO_EFFECT")
-    return Route(**item)
+    upload = None
+    if "upload" in item:
+        fields = item["upload"]
+        _check(fields, {"append", "finish", "abort", "max_bytes"})
+        names = [item["action"], *(fields[key] for key in ("append", "finish", "abort"))]
+        if (
+            item["method"] != "POST"
+            or not all(isinstance(name, str) and name for name in names)
+            or len(set(names)) != 4
+            or type(fields["max_bytes"]) is not int
+            or not 0 < fields["max_bytes"] <= 256 << 20
+        ):
+            raise ProviderFault("INVALID_ARGUMENT", "上传路由描述无效", effect="NO_EFFECT")
+        upload = UploadRoute(**fields)
+    return Route(item["method"], item["path"], item["action"], upload)

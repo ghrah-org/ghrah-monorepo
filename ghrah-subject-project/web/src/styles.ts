@@ -2,6 +2,7 @@ export const styles = `
 .subject-project {
   --project-rail-width: 4rem;
   --project-nav-width: 13.5rem;
+  --project-avatar-size: 2.875rem;
   --project-chrome: #f0ede4;
   --project-canvas: #fcfaf4;
   --project-surface: #fff;
@@ -18,17 +19,14 @@ export const styles = `
   --project-dialog-overlay: rgb(15 23 42 / 32%);
 
   display: grid;
-  grid-template-columns: var(--project-rail-width) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: var(--project-rail-width) var(--project-nav-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   block-size: 100%;
   min-inline-size: 0;
   background: var(--project-chrome);
   color: var(--project-text);
   color-scheme: light dark;
   font: 0.875rem/1.4 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-.subject-project.has-navigation {
-  grid-template-columns: var(--project-rail-width) var(--project-nav-width) minmax(0, 1fr);
 }
 .subject-project :where(.project-rail, .project-navigation) {
   min-block-size: 0;
@@ -37,6 +35,7 @@ export const styles = `
   border-inline-end: 1px solid var(--project-border);
 }
 .subject-project .project-rail {
+  grid-area: 1 / 1;
   display: flex;
   align-items: center;
   flex-direction: column;
@@ -80,8 +79,8 @@ export const styles = `
 .subject-project .project-avatar {
   display: grid;
   box-sizing: border-box;
-  inline-size: 2.875rem;
-  block-size: 2.875rem;
+  inline-size: var(--project-avatar-size);
+  block-size: var(--project-avatar-size);
   place-items: center;
   border: 1px solid #d9dee8;
   border-radius: 50%;
@@ -116,14 +115,14 @@ export const styles = `
 }
 .subject-project .project-add:hover { border-color: var(--project-text); background: var(--project-hover); }
 .subject-project .project-rail-more { padding: 0.25rem 0.625rem; }
-.subject-project .project-navigation { padding: 0.75rem 0.625rem; }
+.subject-project .project-navigation { grid-area: 1 / 2; padding: 0.75rem 0.625rem; }
+.subject-project .project-profile { grid-area: 2 / 1 / 3 / 3; min-inline-size: 0; }
 .subject-project .subject-navigation-contents {
   display: flex;
   min-block-size: 100%;
   flex-direction: column;
   gap: 0.75rem;
 }
-.subject-project .subject-instance-entry { margin-block-start: auto; }
 .subject-project .project-navigation-name {
   margin: 0 0.5rem 0.625rem;
   overflow: hidden;
@@ -151,6 +150,7 @@ export const styles = `
 }
 .subject-project .project-navigation-mark { color: #6875d8; font-weight: 800; }
 .subject-project .project-workspace {
+  grid-area: 1 / 3 / 3;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-block-size: 0;
@@ -275,9 +275,13 @@ export const styles = `
 .subject-project .project-create-header h2 { font-size: 0.875rem; }
 .subject-project .project-create-header .project-close { padding: 0 0.375rem; border: 0; }
 @media (width <= 48rem) {
-  .subject-project, .subject-project.has-navigation { grid-template-columns: minmax(0, 1fr); }
-  .subject-project { grid-template-rows: auto minmax(0, 1fr); }
-  .subject-project.has-navigation { grid-template-rows: auto auto minmax(0, 1fr); }
+  .subject-project {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+  .subject-project .project-navigation { grid-area: 2 / 1; }
+  .subject-project .project-workspace { grid-area: 3 / 1; }
+  .subject-project .project-profile { grid-area: 4 / 1; }
   .subject-project .project-rail, .subject-project .project-navigation {
     overflow: auto hidden;
     border-inline-end: 0;
@@ -298,8 +302,6 @@ export const styles = `
   .subject-project .project-navigation-name { position: absolute; clip-path: inset(50%); }
   .subject-project .project-navigation ul { display: flex; inline-size: max-content; }
   .subject-project .subject-navigation-contents { flex-direction: row; align-items: center; }
-  .subject-project .subject-instance-entry { margin-block-start: 0; }
-  .subject-project .subject-instance-entry { display: flex; align-items: center; }
   .subject-project .project-navigation-row { white-space: nowrap; }
   .subject-project .project-workspace { margin: 0.375rem; }
   .subject-project .project-create-dialog { inset: 0; margin: auto; max-block-size: calc(100dvh - 2rem); }
@@ -309,6 +311,7 @@ export const styles = `
     --project-chrome: #0a0d0c;
     --project-canvas: #101312;
     --project-surface: #171a18;
+    --project-profile-menu: #1d201d;
     --project-field: #1f2320;
     --project-hover: #262b27;
     --project-border: #2b302c;

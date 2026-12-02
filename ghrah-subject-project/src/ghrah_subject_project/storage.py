@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -48,6 +49,24 @@ CREATE TABLE requests (
 );
 """
 
+TEMPLATE_SCHEMA = """
+CREATE TABLE agent_templates (
+    template_id TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL,
+    name TEXT NOT NULL,
+    latest_revision INTEGER NOT NULL,
+    archived_at TEXT,
+    UNIQUE (namespace, name)
+);
+CREATE TABLE agent_template_revisions (
+    template_id TEXT NOT NULL REFERENCES agent_templates(template_id),
+    revision INTEGER NOT NULL,
+    config TEXT NOT NULL CHECK (json_valid(config)),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (template_id, revision)
+);
+"""
+
 
 class SubjectError(ValueError):
     """可投影到 Scheme 和 Web 接口的领域错误。"""
@@ -67,7 +86,7 @@ class Write:
 
 @contextmanager
 def open_database(path: Path) -> Iterator[sqlite3.Connection]:
-    """独占打开 Subject v1 数据库。"""
+    """独占打开并在事务内升级 Subject 数据库。"""
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("ab") as lock:
@@ -84,10 +103,16 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 "SELECT 1 FROM sqlite_schema LIMIT 1"
             ).fetchone() is None:
                 db.executescript(
-                    f"BEGIN IMMEDIATE; {SCHEMA} PRAGMA application_id = {APPLICATION_ID}; "
-                    "PRAGMA user_version = 1; COMMIT;"
+                    f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} "
+                    f"PRAGMA application_id = {APPLICATION_ID}; "
+                    f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
-            elif (owner, version) != (APPLICATION_ID, 1):
+            elif (owner, version) == (APPLICATION_ID, 1):
+                db.executescript(
+                    f"BEGIN IMMEDIATE; {TEMPLATE_SCHEMA} "
+                    f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                )
+            elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):
                 raise ValueError("Project 数据库版本不兼容")
             db.execute("PRAGMA journal_mode = WAL")
             db.execute("PRAGMA synchronous = FULL")

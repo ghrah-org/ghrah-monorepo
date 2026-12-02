@@ -3,6 +3,7 @@ import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, renderSlot, shallowRef, vShow, watch, withDirectives } from "vue";
 import type { Project, ProjectNavigationScope, ProjectSlotScope } from "./api.ts";
 import { managementApi, project } from "./api.ts";
+import Instance from "./instance.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
 import type { ProjectView } from "./project-navigation.ts";
 import { projectNavigation } from "./project-navigation.ts";
@@ -19,6 +20,7 @@ export default defineComponent({
     const list = usePage(api.projects);
     const selected = ref<string | null>(null);
     const view = ref<ProjectView>("settings");
+    const profileTarget = shallowRef<HTMLElement | null>(null);
     const workspace = ref<HTMLDivElement | null>(null);
     const detail = shallowRef<Project | null>(null);
     const detailError = ref("");
@@ -68,10 +70,10 @@ export default defineComponent({
     return () => {
       const active = detail.value?.project_id === selected.value ? detail.value : null;
       const scope: ProjectSlotScope = { project: active };
-      const navigation: ProjectNavigationScope = { project: active, view: view.value, selectView };
+      const navigation: ProjectNavigationScope = { project: active, view: view.value, selectView, profileTarget: profileTarget.value };
       const extensions = slots.project?.(scope);
       const hasNavigation = Boolean(active || slots.navigation);
-      return h("section", { class: ["subject-project", { "has-navigation": hasNavigation }], "aria-label": "Project 管理" }, [
+      return h("section", { class: "subject-project", "aria-label": "Project 管理" }, [
         h("style", styles),
         h(ProjectSelector, {
           projects: list.data.value.items, selected: selected.value ?? undefined, error: creation.error.value,
@@ -82,10 +84,13 @@ export default defineComponent({
             else selected.value = id;
           },
         }),
-        hasNavigation && h("div", { class: "project-navigation" }, [
-          renderSlot(slots, "navigation", { ...navigation },
-            () => active ? [projectNavigation(active.name, view.value, selectView)] : []),
+        h("div", { class: "project-navigation", hidden: !hasNavigation }, [
+          renderSlot(slots, "navigation", { ...navigation }, () => [
+            active && projectNavigation(active.name, view.value, selectView),
+            h(Instance, { host, scope: { target: profileTarget.value } }),
+          ]),
         ]),
+        h("div", { ref: profileTarget, class: "project-profile" }),
         h("div", { class: "project-workspace" }, [
           h("header", { class: "project-workspace-bar" }, [h("h1", "Project 管理")]),
           h("div", { ref: workspace, class: "project-workspace-content" }, [

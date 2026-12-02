@@ -30,6 +30,7 @@ export default defineComponent({
     groups: { type: Array as PropType<PackageGroup[]>, required: true },
     state: { type: Object as PropType<CardState>, required: true },
     installed: Boolean, pending: Boolean, refreshing: Boolean,
+    importPackage: Function as PropType<(event: MouseEvent) => void>,
     refresh: { type: Function as PropType<() => void>, required: true },
   },
   setup(props) {
@@ -80,6 +81,9 @@ export default defineComponent({
             h("span", { class: "ability-stat" },
               props.groups.reduce((sum, group) => sum + group.versions.length, 0) + " 个版本"),
             warnings > 0 && h("span", { class: "ability-stat ability-stat-warn" }, warnings + " 个待检查"),
+            props.importPackage && h("button", { type: "button", disabled: props.refreshing,
+              onClick: props.importPackage,
+            }, "导入能力包"),
             h("button", { type: "button", disabled: props.refreshing, onClick: props.refresh }, "重新加载能力包"),
           ]),
         ]),

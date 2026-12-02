@@ -1,6 +1,9 @@
 import asyncio
+from contextlib import closing
 
 import pytest
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
 from ghrah_core import open_core
 from ghrah_core.ability_records import AbilityPackage, GrantDecision, ToolRef, ToolSpec
 from ghrah_core.actor import Message
@@ -71,6 +74,8 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
         return {"accepted": receipt.turn.message.message_id}
 
     class SenderModel:
+        supports_conversation = True
+
         async def step(self, inputs, tools):
             assert {tool.name for tool in tools} == {"echo", "send"}
             if isinstance(inputs[-1], Message):
@@ -82,15 +87,20 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
             return "已转交给乙"
 
     class RecipientModel:
+        supports_conversation = True
+
         async def step(self, inputs, tools):
             assert not tools and inputs[-1] == Message("user", "PING")
             return "PONG"
 
-    with open_core(
-        tmp_path / "core.sqlite3",
-        templates=(AgentTemplate("worker"),),
-        tools={ECHO: echo, SEND: send_to_peer},
-    ) as core:
+    with (
+        open_core(
+            tmp_path / "core.sqlite3",
+            templates=(AgentTemplate("worker"),),
+            tools={ECHO: echo, SEND: send_to_peer},
+        ) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
         a = core.agents.create("甲", "worker")
         b = core.agents.create("乙", "worker")
         (session_a,) = core.agents.sessions(a.agent_id)
@@ -98,6 +108,9 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
         run_a = core.agents.attach_run(a.agent_id, "run-a")
         run_b = core.agents.attach_run(b.agent_id, "run-b")
         core.abilities.catalog.install(PACKAGE)
+        conversation = ToolRef("ghrah.core", "0.1.0", "conversation")
+        core.abilities.grant(a.agent_id, conversation)
+        core.abilities.grant(b.agent_id, conversation)
         core.abilities.grant(a.agent_id, ECHO)
         core.abilities.grant(a.agent_id, SEND)
         echo_bound = core.abilities.bind(a.agent_id, "echo", ECHO)

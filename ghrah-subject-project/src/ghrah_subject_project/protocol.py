@@ -5,15 +5,29 @@ import sqlite3
 from collections.abc import Callable
 from inspect import Signature, signature
 
+from ghrah_kernel.provider import ProviderResult
+
 from .projects import Projects
 from .rooms import Rooms
 from .storage import SubjectError, Write
+from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
+from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
 
 MOUNT = "/scheme/project/default"
 BROWSER = "/browser"
 PATH_ID = r"[0-9a-f]{32}"
 PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
+BINDING = PROJECT + r"/agents/(?P<agent_id>[A-Za-z0-9_-]{1,128})/workspace"
+WORKSPACE_CONFIG = ("workspace_agent_get", "workspace_agent_configure")
+SHELL = "workspace_shell_execute"
+WORKSPACE_RUNTIME = (
+    "workspace_run_start",
+    "workspace_run_stop",
+    "workspace_file_scope",
+    "workspace_permission_preview",
+    SHELL,
+)
 SCOPES = (
     (r"/", ("project_list", "project_create")),
     (PROJECT, ("project_get", "project_update", "project_archive", "project_restore")),
@@ -29,6 +43,10 @@ SCOPES = (
     ),
 )
 ACTIONS = tuple(action for _, group in SCOPES for action in group)
+SCOPES += (
+    (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
+    (BINDING + "/shell", (SHELL,)),
+)
 REQUEST_ACTIONS = frozenset({"project_create", "room_create", "workspace_attach"})
 
 
@@ -45,10 +63,18 @@ def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
 class ProjectProtocol:
     """将句柄上的资源标识投影到同一套 Subject 应用服务。"""
 
-    def __init__(self, db: sqlite3.Connection, roots: list[str]) -> None:
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        roots: list[str],
+        protected: list[str] | None = None,
+        shell_timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
         self._projects = Projects(db)
         self._rooms = Rooms(db)
-        self._workspaces = Workspaces(db, roots)
+        self._workspaces = Workspaces(db, roots, protected)
+        runs = WorkspaceRuns(db, self._workspaces)
+        effects = WorkspaceEffects(runs, shell_timeout)
         candidates = {
             "project_list": self._projects.list,
             "project_create": self._projects.create,
@@ -68,8 +94,15 @@ class ProjectProtocol:
             "workspace_update": self._workspaces.update,
             "workspace_set_default": self._workspaces.set_default,
             "workspace_detach": self._workspaces.detach,
+            "workspace_agent_get": runs.get,
+            "workspace_agent_configure": runs.configure,
+            "workspace_run_start": runs.start,
+            "workspace_run_stop": effects.stop,
+            "workspace_file_scope": effects.file_scope,
+            "workspace_permission_preview": effects.preview,
+            SHELL: effects.execute,
         }
-        self._handlers: dict[str, tuple[Callable[..., dict | Write], Signature]] = {
+        self._handlers: dict[str, tuple[Callable, Signature]] = {
             action: (handler, signature(handler)) for action, handler in candidates.items()
         }
 
@@ -84,10 +117,12 @@ class ProjectProtocol:
         elif "workspace_id" in scope:
             self._workspaces.get(**scope)
         elif "project_id" in scope:
-            self._projects.get(**scope)
+            self._projects.get(project_id=scope["project_id"])
         return allowed
 
-    def invoke(self, path: str, principal: str, action: str, arguments: dict) -> dict | Write:
+    async def invoke(
+        self, path: str, principal: str, action: str, arguments: dict, *, caller_domain: str
+    ) -> dict | Write | ProviderResult:
         """按资源句柄限定输入并交给对应领域服务。"""
         scope, actions = _resource(path)
         if action not in actions:
@@ -97,10 +132,19 @@ class ProjectProtocol:
         ):
             raise SubjectError("INVALID_ARGUMENT", "请求与资源句柄的归属不一致")
         parameters = {**arguments, **scope}
-        positional = (principal,) if action in REQUEST_ACTIONS else ()
+        positional = (
+            (principal,)
+            if action in REQUEST_ACTIONS
+            else (caller_domain,)
+            if action in WORKSPACE_RUNTIME
+            else ()
+        )
         handler, handler_signature = self._handlers[action]
         try:
             handler_signature.bind(*positional, **parameters)
         except TypeError as exc:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
-        return handler(*positional, **parameters)
+        result = handler(*positional, **parameters)
+        if action in {"workspace_run_stop", SHELL}:
+            return await result
+        return result

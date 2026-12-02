@@ -1,16 +1,23 @@
 import asyncio
+from contextlib import closing
 from pathlib import Path
 from runpy import run_path
 
 import pytest
+import yaml
 from aiohttp import web
+from ghrah.ability.package.import_mcp import read_mcp_declaration
+from ghrah.ability.package.installer import install_package, prepare_mcp
+from ghrah.ability.package.lock import read_lock
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
 from ghrah_core.ability.builtin.fs_tools import FilesystemScope, FilesystemTools
 from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability.records import ToolRef
+from ghrah_core.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah_core.agents.directory import AgentTemplate
-from ghrah_core.agents.termination import EndTask
+from ghrah_core.agents.termination import TurnCompletion
+from ghrah_core.agents.turn_executor import ToolCall
+from ghrah_core.communication.records import DeliveryState
 from ghrah_core.communication.submission import Submission
 from ghrah_core.errors import CoreError
 from ghrah_core.mcp.runtime import Endpoint, McpTools
@@ -86,31 +93,106 @@ async def test_filesystem_respects_scopes_and_rechecks_approval(tmp_path):
             library.close()
 
 
-async def test_plain_conversation_and_end_task_settle_once(tmp_path):
+async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_path):
     class Model:
+        def __init__(self, *, supports_conversation):
+            self.supports_conversation = supports_conversation
+
         async def step(self, _context, tools):
             assert not tools
-            return answer
+            return "普通对话"
 
-    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
+    conversation = ToolRef("ghrah.core", "0.1.0", "conversation")
+    with (
+        open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
         agent = core.agents.create("甲", "test")
         run = core.agents.attach_run(agent.agent_id, "run-1")
         (session,) = core.agents.sessions(agent.agent_id)
-        replies = [
-            ("普通对话", "普通对话"),
-            (EndTask("当前", "摘要", "累计"), "当前"),
-            (EndTask(" ", "摘要", "累计"), "摘要"),
-            (EndTask(accumulated_reply="累计"), "累计"),
-            (EndTask(), "Task completed"),
-        ]
-        for index, (answer, expected) in enumerate(replies):
+        for index, (granted, capable) in enumerate(
+            [(False, True), (True, False), (True, True), (False, True)]
+        ):
+            core.abilities.apply_template_grants(agent.agent_id, [conversation] if granted else [])
+            if granted:
+                with pytest.raises(CoreError, match="没有工具入口"):
+                    core.abilities.bind(agent.agent_id, "conversation", conversation)
             core.messages.accept_external(
                 "room", agent.agent_id, session.session_id, Submission(f"message-{index}", "开始")
             )
-            turn = await core.run_next(run, Model())
+            turn = await core.run_next(run, Model(supports_conversation=capable))
+            if granted and capable:
+                assert turn.reply.text == "普通对话"
+            else:
+                assert turn.delivery.state == DeliveryState.FAILED
+                assert turn.delivery.error == "CONVERSATION_UNAVAILABLE"
+            assert await core.run_next(run, Model(supports_conversation=capable)) is None
+
+
+async def test_explicit_end_task_tool_and_alternative_completion_settle_once(tmp_path):
+    class Model:
+        supports_conversation = False
+
+        def __init__(self, *calls):
+            self.calls = iter(calls)
+
+        async def step(self, _context, _tools):
+            return next(self.calls)
+
+    async def alternate(_run, _arguments):
+        return TurnCompletion("后处理已接收")
+
+    end = ToolRef("ghrah.core", "0.1.0", "end_task")
+    info = ToolRef("ghrah.core", "0.1.0", "session_info")
+    custom = ToolRef("example.handoff", "1.0.0", "complete")
+    with (
+        open_core(
+            tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),), tools={custom: alternate}
+        ) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent = core.agents.create("甲", "test")
+        run = core.agents.attach_run(agent.agent_id, "run-1")
+        (session,) = core.agents.sessions(agent.agent_id)
+
+        def submit(request_id):
+            core.messages.accept_external(
+                "room", agent.agent_id, session.session_id, Submission(request_id, "开始")
+            )
+
+        for index, granted in enumerate((False, True)):
+            if granted:
+                core.abilities.apply_template_grants(agent.agent_id, [end])
+            assert core.abilities.tools(run) == ()
+            submit(f"unbound-{index}")
+            turn = await core.run_next(run, Model(ToolCall("finish", "finish", {})))
+            assert turn.delivery.error == "ABILITY_DENIED"
+
+        core.abilities.bind(agent.agent_id, "finish", end)
+        core.abilities.grant(agent.agent_id, info)
+        core.abilities.bind(agent.agent_id, "info", info)
+        core.abilities.catalog.install(
+            AbilityPackage(custom.package, custom.version, (ToolSpec(custom.member, "后处理"),))
+        )
+        core.abilities.grant(agent.agent_id, custom)
+        core.abilities.bind(agent.agent_id, "handoff", custom)
+
+        cases = [
+            ([ToolCall("finish", "finish", {"summary": "摘要"}, "当前")], "当前"),
+            ([ToolCall("finish", "finish", {"summary": "摘要"})], "摘要"),
+            (
+                [ToolCall("info", "info", {}, "累计"), ToolCall("finish", "finish", {})],
+                "累计",
+            ),
+            ([ToolCall("finish", "finish", {})], "Task completed"),
+            ([ToolCall("handoff", "handoff", {})], "后处理已接收"),
+        ]
+        for index, (calls, expected) in enumerate(cases):
+            submit(f"configured-{index}")
+            model = Model(*calls)
+            turn = await core.run_next(run, model)
             assert turn.reply.text == expected
-            assert await core.run_next(run, Model()) is None
-        assert len(core.messages.mailbox(agent.agent_id, session.session_id)) == len(replies)
+            assert await core.run_next(run, model) is None
 
 
 def test_old_skill_names_and_declared_text_resources(tmp_path):
@@ -170,7 +252,23 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 await asyncio.sleep(0.7)
             result = {"content": [{"type": "text", "text": value}], "isError": value == "failed"}
         elif method == "tools/list":
-            result = {"tools": []}
+            assert message.get("params", {}).get("cursor") in {None, "second-page"}
+            result = {
+                "tools": [
+                    {
+                        "name": "render_document",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}},
+                            "required": ["text"],
+                            "additionalProperties": False,
+                        },
+                        "annotations": {"readOnlyHint": True},
+                    }
+                ]
+            }
+            if not message.get("params", {}).get("cursor"):
+                result = {"tools": [], "nextCursor": "second-page"}
         else:
             raise AssertionError(method)
         return web.json_response({"jsonrpc": "2.0", "id": message["id"], "result": result})
@@ -210,6 +308,22 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                     "initialize",
                     "slow",
                 ]
+                source = tmp_path / "mcp-source"
+                source.mkdir()
+                header = yaml.safe_load((root / "mcp/demo/1.0.0/ability.yaml").read_text())
+                header["identity"]["version"] = "2.0.0"
+                (source / "ability.yaml").write_text(yaml.safe_dump(header))
+                declaration = read_mcp_declaration(source, header, "demo.zip")
+                with pytest.raises(CoreError, match="部署配置"):
+                    await mcp.discover("unknown")
+                package = prepare_mcp(declaration, await mcp.discover(declaration.server))
+                assert install_package(root, package)["version"] == "2.0.0"
+                lock = read_lock(root / "mcp/demo/2.0.0.lock.yaml")
+                assert lock.mcp and not lock.mcp.stale
+                library.reload()
+                assert (
+                    library.member_status(ToolRef("mcp.demo", "2.0.0", "render_document")) == "mcp"
+                )
             finally:
                 library.close()
     finally:

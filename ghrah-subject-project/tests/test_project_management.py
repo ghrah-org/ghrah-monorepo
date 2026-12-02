@@ -4,7 +4,8 @@ from contextlib import closing
 import pytest
 from ghrah_subject_project.projects import Projects
 from ghrah_subject_project.rooms import Rooms
-from ghrah_subject_project.storage import SubjectError, open_database
+from ghrah_subject_project.storage import SubjectError, once, open_database
+from ghrah_subject_project.workspace_store import FILE
 from ghrah_subject_project.workspaces import Workspaces
 
 
@@ -114,9 +115,9 @@ def test_workspace_scope_default_and_atomic_detach(tmp_path):
         ).value
         assert shared["workspace_id"] == main["workspace_id"] and shared["is_default"]
 
-        with closing(sqlite3.connect(path)) as writer:
+        with closing(sqlite3.connect(path.parent / "projects" / first / FILE)) as writer:
             writer.execute("""
-                CREATE TRIGGER reject_default BEFORE UPDATE ON project_workspaces
+                CREATE TRIGGER reject_default BEFORE UPDATE ON mounts
                 WHEN NEW.is_default = 1 BEGIN SELECT RAISE(ABORT, 'reject default'); END
             """)
             with pytest.raises(sqlite3.IntegrityError, match="reject default"):
@@ -149,3 +150,54 @@ def test_workspace_scope_default_and_atomic_detach(tmp_path):
         )
         assert workspaces.list(project_id=first)["items"] == []
         assert workspaces.get(project_id=second, workspace_id=main["workspace_id"])["available"]
+
+
+def test_legacy_workspace_import_preserves_identity_revision_and_replay(tmp_path):
+    path = tmp_path / "data" / "project.sqlite3"
+    directory = tmp_path / "working"
+    directory.mkdir()
+    workspace_id = "a" * 32
+    with open_database(path) as db:
+        project = Projects(db).create("caller", request_id="project", name="旧项目").value
+        project_id = project["project_id"]
+        args = {
+            "project_id": project_id,
+            "path": str(directory),
+            "name": "旧工作区",
+            "expected_revision": 0,
+        }
+        old = {
+            "project_id": project_id,
+            "workspace_id": workspace_id,
+            "path": str(directory),
+            "name": args["name"],
+            "is_default": True,
+            "available": True,
+            "revision": 1,
+        }
+        db.execute("INSERT INTO workspaces VALUES (?, ?)", (workspace_id, str(directory)))
+        db.execute(
+            "INSERT INTO project_workspaces VALUES (?, ?, ?, 1)",
+            (project_id, workspace_id, args["name"]),
+        )
+        db.execute("UPDATE projects SET workspace_revision = 1 WHERE project_id = ?", (project_id,))
+        once(db, "caller", "workspace_attach", "old", args, lambda: old)
+    with open_database(path) as db:
+        workspaces = Workspaces(db, [str(tmp_path)])
+        assert workspaces.get(project_id=project_id, workspace_id=workspace_id) == old
+        replay = workspaces.attach("caller", request_id="old", **args)
+        assert replay.value == old and not replay.changed
+        assert (path.parent / "projects" / project_id / FILE).is_file()
+        workspaces.detach(
+            project_id=project_id,
+            workspace_id=workspace_id,
+            expected_revision=1,
+            replacement_id=None,
+        )
+    with open_database(path) as db:
+        assert db.execute("SELECT count(*) FROM project_workspaces").fetchone()[0] == 1
+        assert Workspaces(db, [str(tmp_path)]).list(project_id=project_id) == {
+            "items": [],
+            "next_cursor": None,
+            "revision": 2,
+        }

@@ -4,15 +4,15 @@ import sys
 from pathlib import Path
 
 import yaml
-from ghrah_core.ability.package.digest import DIGEST_ALGORITHM, collect_files, tree_digest
-from ghrah_core.ability.package.lock import (
+from ghrah.ability.package.digest import DIGEST_ALGORITHM, collect_files, tree_digest
+from ghrah.ability.package.lock import (
     InstallLock,
     InstallSource,
     McpLock,
     lock_filename,
     write_lock,
 )
-from ghrah_core.ability.package.schema_fields import DEFAULT_EXECUTION
+from ghrah.ability.package.schema_fields import DEFAULT_EXECUTION
 
 SCHEMA = {
     "type": "object",

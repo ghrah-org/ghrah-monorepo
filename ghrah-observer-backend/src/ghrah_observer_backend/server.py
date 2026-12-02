@@ -9,22 +9,11 @@ from contextlib import aclosing
 from pathlib import Path
 
 from aiohttp import web
-from ghrah_kernel.client import RemoteError
 
+from .forward import ForwardError, invoke
+from .forward import error as _error
 from .registry import Registry
-
-INPUT_ERRORS = {
-    "INVALID_ARGUMENT": 400,
-    "ACCESS_DENIED": 403,
-    "NOT_FOUND": 404,
-    "CONFLICT": 409,
-    "IDEMPOTENCY_CONFLICT": 409,
-    "REVISION_CONFLICT": 409,
-}
-
-
-def _error(code: str, status: int, effect: str = "PROVIDER_REPORTED_NO_EFFECT") -> web.Response:
-    return web.json_response({"error": code, "effect": effect}, status=status)
+from .uploads import upload
 
 
 def application(registry: Registry, shell: Path) -> web.Application:
@@ -69,32 +58,39 @@ def application(registry: Registry, shell: Path) -> web.Application:
         match = registry.route(request.method, request.path)
         if match is None:
             return web.json_response({"error": "ROUTE_UNAVAILABLE"}, status=404)
+        publication, route = match
         arguments = {}
         if request.method == "POST":
             origin = request.headers.get("Origin")
             if origin and origin != f"{request.scheme}://{request.host}":
                 return _error("INVALID_ORIGIN", 403)
-            try:
-                body = await request.read()
-            except web.HTTPRequestEntityTooLarge:
-                return _error("INVALID_ARGUMENT", 413)
-            if body:
-                if request.content_type != "application/json":
-                    return _error("INVALID_ARGUMENT", 415)
+            if route.upload is None:
                 try:
-                    arguments = json.loads(body.decode("utf-8"))
-                    if not isinstance(arguments, dict):
+                    body = await request.read()
+                except web.HTTPRequestEntityTooLarge:
+                    return _error("INVALID_ARGUMENT", 413)
+                if body:
+                    if request.content_type != "application/json":
+                        return _error("INVALID_ARGUMENT", 415)
+                    try:
+                        arguments = json.loads(body.decode("utf-8"))
+                        if not isinstance(arguments, dict):
+                            return _error("INVALID_ARGUMENT", 400)
+                        json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                    except ValueError, RecursionError:
                         return _error("INVALID_ARGUMENT", 400)
-                    json.dumps(arguments, ensure_ascii=False, allow_nan=False).encode("utf-8")
-                except ValueError, RecursionError:
-                    return _error("INVALID_ARGUMENT", 400)
         if registry.route(request.method, request.path) != match:
             return _error("ROUTE_UNAVAILABLE", 404)
-        publication, route = match
         assert publication.handle is not None
         publication.acquire()
         try:
-            return await _invoke(registry, publication.handle, route.action, arguments)
+            if route.upload is not None:
+                result = await upload(request, registry, publication, route)
+            else:
+                result = await invoke(registry.caller, publication.handle, route.action, arguments)
+            return web.json_response(result)
+        except ForwardError as exc:
+            return exc.response()
         finally:
             publication.release()
 
@@ -105,19 +101,3 @@ def application(registry: Registry, shell: Path) -> web.Application:
     app.router.add_get("/observer/events", events)
     app.router.add_route("*", "/api/{path:.+}", dispatch)
     return app
-
-
-async def _invoke(registry: Registry, handle: str, action: str, args: dict) -> web.Response:
-    caller = registry.caller
-    try:
-        invocation = await caller.invoke(handle, action, args, timeout_ms=1500)
-        try:
-            result = await caller.wait(invocation)
-        finally:
-            await caller.close(invocation)
-    except (RemoteError, OSError) as exc:
-        return _error(getattr(exc, "code", "PROVIDER_UNAVAILABLE"), 503, "UNKNOWN")
-    if result.error is not None or result.delivery_status != "DELIVERED":
-        code = result.error.code if result.error else result.delivery_status
-        return _error(code, INPUT_ERRORS.get(code, 503), result.effect_evidence)
-    return web.json_response(result.value)

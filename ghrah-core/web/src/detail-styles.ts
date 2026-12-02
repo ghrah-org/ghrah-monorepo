@@ -1,5 +1,5 @@
 export const detailStyles = `
-@scope (.core-ability-overlay) {
+@scope (.core-ability-page) {
   .ability-detail {
     display: flex;
     min-width: 0;

@@ -3,11 +3,11 @@
 from dataclasses import asdict
 from inspect import signature
 
-from ghrah_core import Core
-from ghrah_core.ability.package.library import AbilityLibrary
-from ghrah_core.ability.records import ToolRef
-from ghrah_core.errors import CoreError
-from ghrah_core.validation import identifier
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.ability.records import ToolRef
+from ghrah.core import Core
+from ghrah.errors import CoreError
+from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
 PAGE_SIZE = 20
@@ -56,19 +56,18 @@ class AbilityApi:
         return handler(**arguments)
 
     def catalog_list(self, *, cursor: dict | None = None) -> ProviderResult:
-        """分页提供模板可选择的 Operation 和 Skill。"""
+        """分页提供模板可选择的能力成员和宿主条件。"""
         after = _ref(cursor) if cursor is not None else None
         access = self._core.abilities
         rows = access.catalog.member_page(after, PAGE_SIZE + 1)
         members = []
         for ref, description in rows[:PAGE_SIZE]:
-            if (kind := self._library.member_status(ref)) is not None:
+            if (candidate := self._library.template_candidate(ref)) is not None:
                 members.append(
                     {
                         **asdict(ref),
                         "description": description[:320],
-                        "executable": kind != "skill",
-                        "kind": kind,
+                        **candidate,
                     }
                 )
         return _result(

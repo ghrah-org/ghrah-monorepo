@@ -14,9 +14,31 @@ export interface ObserverRequestOptions {
 
 export interface ObserverHost {
   request(path: string, method?: "GET" | "POST", options?: ObserverRequestOptions): Promise<unknown>;
+  upload(path: string, file: File, options?: ObserverUploadOptions): Promise<unknown>;
+  readonly connection: ObserverConnection;
+}
+
+export interface ObserverUploadOptions {
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (ratio: number) => void;
+}
+
+export type ObserverConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected" | "invalid";
+
+export interface ObserverConnection {
+  readonly url: string;
+  subscribe(listener: (state: ObserverConnectionState) => void): () => void;
+  connect(): void;
+  disconnect(): void;
 }
 
 export interface ObserverRequestError extends Error {
   readonly code?: string;
   readonly effect?: string;
+}
+
+/** 设置页通过父插槽报告影响切页和关闭的状态。 */
+export interface ObserverSettingsPageScope {
+  setDirty(dirty: boolean): void;
+  setPending(pending: boolean): void;
 }

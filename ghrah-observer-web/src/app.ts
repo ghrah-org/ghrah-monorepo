@@ -1,8 +1,9 @@
 import type { Component, VNode } from "vue";
-import { createApp, h, markRaw, onUnmounted, ref, shallowRef } from "vue";
+import { createApp, h, markRaw, onUnmounted, shallowRef } from "vue";
 import type { DirectoryNode } from "./directory.ts";
 import { decodeDirectory, nodeKey } from "./directory.ts";
-import { host } from "./host.ts";
+import { createHost } from "./host.ts";
+import type { ObserverConnectionState, ObserverHost } from "./host-contract.ts";
 
 type ActiveNode = DirectoryNode & { readonly key: string };
 type ModuleState =
@@ -15,7 +16,7 @@ function isComponent(value: unknown): value is Component {
     || (typeof value === "object" && value !== null && !Array.isArray(value));
 }
 
-function renderRoots(nodes: readonly RenderedNode[]): (VNode | null)[] {
+function renderRoots(nodes: readonly RenderedNode[], host: ObserverHost): (VNode | null)[] {
   const children = new Map<string, RenderedNode[]>();
   for (const node of nodes) {
     if (!node.parent) continue;
@@ -41,11 +42,33 @@ function renderRoots(nodes: readonly RenderedNode[]): (VNode | null)[] {
 
 createApp({
   setup() {
-    const status = ref("正在连接");
     const rendered = shallowRef<RenderedNode[]>([]);
     const modules = new Map<string, ModuleState>();
     let active: ActiveNode[] = [];
-    const source = new EventSource("/observer/events");
+    let source: EventSource | undefined;
+    let status: ObserverConnectionState = "connecting";
+    const listeners = new Set<(value: ObserverConnectionState) => void>();
+    const url = new URL("/observer/events", location.href).href;
+    function report(value: ObserverConnectionState) {
+      if (status !== value) {
+        status = value;
+        for (const listener of listeners) listener(value);
+      }
+    }
+    const host = createHost({
+      url,
+      subscribe(listener) {
+        listeners.add(listener);
+        listener(status);
+        return () => { listeners.delete(listener); };
+      },
+      connect,
+      disconnect() {
+        source?.close();
+        source = undefined;
+        report("disconnected");
+      },
+    });
 
     function renderActive() {
       rendered.value = active.map((node) => ({
@@ -72,13 +95,13 @@ createApp({
       }
     }
 
-    source.onmessage = (event: MessageEvent<string>) => {
+    function onMessage(event: MessageEvent<string>) {
       const directory = decodeDirectory(event.data);
       if (directory.status !== "ready") {
-        status.value = directory.status === "unsupported" ? "目录版本不兼容" : "无法读取构件目录";
+        report("invalid");
         return;
       }
-      status.value = "已连接";
+      report("connected");
       active = directory.nodes.map((node) => ({ ...node, key: nodeKey(node) }));
       const activeKeys = new Set(active.map((node) => node.key));
       for (const key of modules.keys()) {
@@ -88,21 +111,22 @@ createApp({
         if (!modules.has(node.key)) void load(node);
       }
       renderActive();
-    };
-    source.onerror = () => {
-      status.value = "正在重新连接";
-      active = [];
-      modules.clear();
-      renderActive();
-    };
+    }
+    function connect() {
+      if (source) return;
+      report("connecting");
+      const next = new EventSource(url);
+      source = next;
+      next.onmessage = (event) => { if (source === next) onMessage(event); };
+      next.onerror = () => { if (source === next) report("reconnecting"); };
+    }
+    connect();
     onUnmounted(() => {
-      source.close();
+      source?.close();
+      listeners.clear();
       modules.clear();
     });
 
-    return () => [
-      h("main", renderRoots(rendered.value)),
-      h("footer", { class: "observer-connection", role: "status" }, status.value),
-    ];
+    return () => h("main", renderRoots(rendered.value, host));
   },
 }).mount("#app");

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { root, start } from "./observer-runtime.ts";
 
-test("Core 能力管理挂在 Subject 实例管理下，面板覆盖整个视口", async ({ page, request }) => {
+test("实例设置在 Core Ability 和 Subject Agent 模板之间切换", async ({ page, request }) => {
   const directory = await mkdtemp(join(tmpdir(), "ghrah-abilities-"));
   const manifest = join(directory, "test.toml");
   const socket = join(directory, "control.sock");
@@ -26,8 +26,8 @@ test("Core 能力管理挂在 Subject 实例管理下，面板覆盖整个视口
     await promisify(execFile)(join(root, ".venv/bin/python"), ["-c", `
 import sys
 from pathlib import Path
-from ghrah_core import open_core
-from ghrah_core.agent_directory import AgentTemplate
+from ghrah.agents.directory import AgentTemplate
+from ghrah.core import open_core
 
 with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
     core.agents.create("示例 Agent", "test")
@@ -36,8 +36,8 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     runtime = await start(manifest, socket);
     await page.goto(runtime.url);
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
-    const [project, navigation, instance, abilities] = catalog.nodes;
-    expect(catalog.nodes).toHaveLength(4);
+    const [project, navigation, instance, settings, templates, abilities] = catalog.nodes;
+    expect(catalog.nodes).toHaveLength(6);
     expect(project).toMatchObject({ id: "project.management", slot: "main" });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },
@@ -45,10 +45,16 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     expect(instance).toMatchObject({
       id: "subject.instance-management", slot: "instance", parent: { id: navigation.id, owner: navigation.owner },
     });
-    expect(abilities).toMatchObject({
-      id: "core.ability-management", slot: "ability", parent: { id: instance.id, owner: instance.owner },
+    expect(settings).toMatchObject({
+      id: "subject.settings", slot: "settings", parent: { id: instance.id, owner: instance.owner },
     });
-    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(4);
+    expect(templates).toMatchObject({
+      id: "subject.agent-templates", slot: "agent-templates", parent: { id: settings.id, owner: settings.owner },
+    });
+    expect(abilities).toMatchObject({
+      id: "core.ability-management", slot: "ability", parent: { id: settings.id, owner: settings.owner },
+    });
+    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(6);
 
     const subjectChoices = `${runtime.url}/api/subject/project/ability-choices`;
     const coreCatalog = `${runtime.url}/api/core/ability/catalog-groups`;
@@ -69,16 +75,25 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "render", kind: "operation" }),
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "report-guide", kind: "skill" }),
       expect.objectContaining({ package: "ghrah.core", member: "session_info", kind: "operation" }),
+      expect.objectContaining({ package: "ghrah.core", member: "conversation", requirement: "conversation_model", executable: false }),
+      expect.objectContaining({ package: "ghrah.core", member: "end_task", executable: true }),
+      expect.objectContaining({ package: "ghrah.fs", member: "read_file", executable: false, requirement: "filesystem_scope" }),
+      expect.objectContaining({ package: "ghrah.fs", member: "write_file", executable: false, requirement: "filesystem_write_approval" }),
     ]));
-    expect(initialChoices.some((choice) => choice.member === "conversation")).toBe(false);
 
-    const secondColumn = page.getByRole("region", { name: "Project 管理" }).locator(".project-navigation");
-    const entry = secondColumn.getByRole("button", { name: "实例管理" });
-    const abilityEntry = secondColumn.getByRole("button", { name: "能力管理", exact: true });
-    const dialog = page.getByRole("dialog", { name: "能力管理" });
+    const entry = page.locator(".project-profile .instance-menu-trigger");
+    const abilityEntry = page.getByRole("menuitem", { name: "能力管理", exact: true });
+    const openAbility = async () => {
+      await entry.click();
+      await expect(abilityEntry).toBeEnabled();
+      await abilityEntry.click();
+    };
+    const dialog = page.getByRole("dialog", { name: "实例设置", exact: true });
+    const nav = dialog.getByRole("navigation", { name: "实例设置导航" });
+    const abilityNav = nav.getByRole("button", { name: "Ability 配置" });
+    const templateNav = nav.getByRole("button", { name: "Agent 模板" });
     await expect(abilityEntry).toBeHidden();
-    await entry.click();
-    await abilityEntry.click();
+    await openAbility();
     await expect(dialog).toBeVisible();
     expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
     for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 570 }]) {
@@ -87,9 +102,9 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(abilityEntry).toBeFocused();
+    await expect(entry).toBeFocused();
 
-    await abilityEntry.click();
+    await openAbility();
     const coreCard = dialog.locator(".ability-package").filter({ hasText: "ghrah.core" });
     const reportCard = dialog.locator(".ability-package").filter({ hasText: "example.report" });
     const search = dialog.getByRole("searchbox", { name: "搜索能力包" });
@@ -105,6 +120,15 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(dialog.locator(".ability-section-head")).toHaveCount(0);
     await dialog.getByRole("group", { name: "排序" }).getByRole("button", { name: "成员数" }).click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
+    for (const member of ["conversation", "end_task"]) {
+      await coreCard.getByRole("button", { name: member, exact: true }).click();
+      const memberDetail = coreCard.getByRole("region", { name: "能力成员详情" });
+      await expect(memberDetail.getByRole("heading", { name: member, exact: true })).toBeVisible();
+      await expect(memberDetail.getByText(member === "conversation"
+        ? "需显式授权，且模型须支持纯文本回复" : "已装配执行器")).toBeVisible();
+      await expect(memberDetail.getByText("未授权", { exact: true })).toBeVisible();
+      await expect(memberDetail.getByRole("button", { name: "授予能力" })).toBeEnabled();
+    }
     await coreCard.getByRole("button", { name: "session_info", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Agent" }).selectOption({ label: "示例 Agent" });
     await dialog.getByRole("button", { name: "授予能力" }).click();
@@ -123,38 +147,205 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await dialog.getByRole("button", { name: "重新加载能力包" }).click();
     await expect(search).toHaveValue("report");
     await expect(dialog.getByText("1.1.0", { exact: true })).toBeVisible();
+    await search.clear();
+    const zip = join(directory, "test-notes.zip");
+    await promisify(execFile)(join(root, ".venv/bin/python"), ["-c", `
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("wrapped/SKILL.md", """---
+name: test-notes
+description: Test notes
+---
+# Notes
+""")
+    archive.writestr("wrapped/references/examples.md", "# Example" + "x" * 70000)
+`, zip], { cwd: root });
+    const importButton = dialog.getByRole("button", { name: "导入能力包", exact: true });
+    const importDialog = page.getByRole("dialog", { name: "导入能力包", exact: true });
+    await importButton.click();
+    await expect(importDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(importDialog).toBeHidden();
+    await expect(importButton).toBeFocused();
+    for (const message of ["已安装", "已安装过"]) {
+      await importButton.click();
+      await importDialog.locator('input[type="file"]').setInputFiles(zip);
+      const uploadResponse = page.waitForResponse((response) => response.url().endsWith("/catalog-import"));
+      await importDialog.getByRole("button", { name: "导入并安装" }).click();
+      const uploaded = await uploadResponse;
+      expect(uploaded.ok(), await uploaded.text()).toBe(true);
+      await expect(dialog.getByRole("status").filter({ hasText: message + " test-notes 0.1.0" })).toBeVisible();
+      await expect(dialog.locator(".ability-package").filter({ hasText: "test-notes" })).toBeVisible();
+    }
     const updatedChoices = await choices();
+    expect(updatedChoices).toContainEqual(expect.objectContaining({
+      package: "test-notes", version: "0.1.0", member: "test-notes", kind: "skill",
+    }));
     expect(updatedChoices).toContainEqual(expect.objectContaining({
       package: "example.report", version: "1.1.0", member: "render", kind: "operation",
     }));
 
-    await runtime.control("disable", "subject-instance-settings");
+    await templateNav.click();
+    const templatePage = dialog.getByRole("region", { name: "Agent 模板管理" });
+    await expect(templatePage).toBeVisible();
+    await templatePage.getByRole("button", { name: "新建模板" }).click();
+    let editor = dialog.getByRole("dialog", { name: "新建 Agent 模板" });
+    await editor.getByRole("textbox", { name: "命名空间" }).fill("example");
+    await editor.getByRole("textbox", { name: "名称", exact: true }).fill("writer");
+    await editor.getByRole("textbox", { name: "显示标题" }).fill("写作助手");
+    await editor.getByRole("combobox", { name: "模型端点" }).selectOption({ label: "手动填写" });
+    await editor.getByRole("textbox", { name: "端点名称" }).fill("offline");
+    await editor.getByRole("textbox", { name: "系统提示词" }).fill("保留首个修订的提示词");
+    await editor.getByText("ghrah.core · 0.1.0", { exact: true }).click();
+    const coreChoices = editor.locator("details").filter({
+      has: page.getByText("ghrah.core · 0.1.0", { exact: true }),
+    });
+    for (const name of ["conversation Operation 需要支持纯文本回复的模型", "end_task Operation"]) {
+      const checkbox = coreChoices.getByRole("checkbox", { name, exact: true });
+      await expect(checkbox).not.toBeChecked();
+      await checkbox.check();
+    }
+    await editor.getByRole("checkbox", { name: "session_info Operation" }).check();
+    await editor.getByText("ghrah.fs · 0.1.0", { exact: true }).click();
+    await editor.getByRole("checkbox", { name: "read_file Operation 需要文件访问范围" }).check();
+    await expect(editor.getByRole("checkbox", { name: "write_file Operation 需要可写文件范围和审批" })).toBeEnabled();
+    await editor.getByText("test-notes · 0.1.0", { exact: true }).click();
+    await editor.getByRole("checkbox", { name: "test-notes Skill" }).check();
+
+    await abilityNav.click();
+    const discard = dialog.getByRole("alertdialog", { name: "未保存的更改" });
+    await expect(discard).toBeVisible();
+    await discard.getByRole("button", { name: "继续编辑" }).click();
+    await expect(editor.getByRole("textbox", { name: "显示标题" })).toHaveValue("写作助手");
+    await expect(editor.getByRole("checkbox", { name: "test-notes Skill" })).toBeChecked();
+    await editor.getByRole("button", { name: "保存模板" }).click();
+    await expect(templatePage.getByRole("button", { name: "查看 example.writer v1" })).toBeVisible();
+    await templatePage.getByRole("button", { name: "编辑", exact: true }).click();
+    editor = dialog.getByRole("dialog", { name: "编辑 Agent 模板" });
+    const selected = editor.getByRole("list", { name: "已选成员" });
+    await expect(selected.getByText("ghrah.core · 0.1.0 · session_info")).toBeVisible();
+    await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toBeVisible();
+    await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
+    await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
+    await expect(selected.getByText("需要文件访问范围", { exact: true })).toBeVisible();
+    await editor.getByRole("textbox", { name: "系统提示词" }).fill("第二个修订");
+    await editor.getByRole("button", { name: "保存模板" }).click();
+    await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();
+    await templatePage.getByRole("checkbox", { name: "显示全部版本" }).check();
+    await templatePage.getByRole("button", { name: "查看 example.writer v1" }).click();
+    await expect(templatePage.getByText("保留首个修订的提示词")).toBeVisible();
+    await templatePage.getByRole("button", { name: "归档", exact: true }).click();
+    await dialog.getByRole("button", { name: "确认归档" }).click();
+    await expect(templatePage.getByRole("button", { name: /查看 example\.writer/ })).toHaveCount(0);
+    await templatePage.getByRole("checkbox", { name: "显示已归档" }).check();
+    await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();
+
+    await runtime.control("disable", "subject-agent-templates");
+    await expect(templateNav).toBeDisabled();
+    await expect(abilityNav).toHaveAttribute("aria-current", "page");
+    await expect(templatePage).toHaveCount(0);
+    await runtime.control("enable", "subject-agent-templates");
+    await expect(templateNav).toBeEnabled();
+    await expect(abilityNav).toHaveAttribute("aria-current", "page");
+    await dialog.getByRole("button", { name: "关闭实例设置" }).click();
+    await entry.click();
+    await page.getByRole("menuitem", { name: "Agent 模板设置" }).click();
+    await expect(templateNav).toHaveAttribute("aria-current", "page");
+    await abilityNav.click();
+
+    await runtime.control("disable", "subject-agent-templates");
+    await runtime.control("disable", "subject-settings");
     await expect(dialog).toBeHidden();
-    await expect(entry).toBeHidden();
+    await expect(entry).toBeVisible();
+    await entry.click();
+    await expect(abilityEntry).toBeDisabled();
+    await page.keyboard.press("Escape");
     expect((await request.post(coreCatalog, { data: {} })).status()).toBe(404);
     expect(await choices()).toEqual(updatedChoices);
-    await runtime.control("enable", "subject-instance-settings");
-    await entry.click();
-    await abilityEntry.click();
+    await runtime.control("enable", "subject-settings");
+    await runtime.control("enable", "subject-agent-templates");
+    await openAbility();
     await expect(dialog.getByText("example.report", { exact: true })).toBeVisible();
 
     await runtime.control("disable", "core-abilities");
-    await expect(dialog).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await expect(abilityNav).toBeDisabled();
+    await expect(templateNav).toHaveAttribute("aria-current", "page");
     const unavailable = await request.post(subjectChoices, { data: {} });
     expect(unavailable.status()).toBe(503);
     expect(await unavailable.json()).toMatchObject({ error: "PROVIDER_UNAVAILABLE" });
     expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).ok()).toBe(true);
     await runtime.control("enable", "core-abilities");
     expect(await choices()).toEqual(updatedChoices);
-    await expect(entry).toBeVisible();
-    if (await entry.getAttribute("aria-expanded") === "false") await entry.click();
-    await abilityEntry.click();
+    await expect(abilityNav).toBeEnabled();
+    await abilityNav.click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
     await coreCard.getByRole("button", { name: "session_info", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "解除绑定" })).toBeVisible();
     await dialog.getByRole("button", { name: "撤销授权" }).click();
     await expect(dialog.getByText("未授权", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "解除绑定" })).toHaveCount(0);
+  } finally {
+    await runtime?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Core 发行版可以单独打开能力管理", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-core-standalone-"));
+  let runtime;
+  try {
+    const manifest = join(directory, "single.toml");
+    await writeFile(manifest, `
+schema = 1
+version = "0.3.0-core-observer"
+services = ["names", "observer", "core-abilities"]
+components = [
+    "${root}ghrah-kernel/component.toml",
+    "${root}ghrah-observer-backend/component.toml",
+    "${root}ghrah-observer-web/component.toml",
+    "${root}ghrah-agent-runtime/core-management.toml",
+]
+
+[ready_dependencies]
+core-abilities = ["observer"]
+
+[settings.core-abilities]
+data_dir = ${JSON.stringify(join(directory, "core"))}
+publish_web = true
+
+[settings.observer]
+web_root = "ghrah-observer-web/dist"
+
+[settings.observer.asset_roots]
+core-abilities = "ghrah-core/web/dist"
+
+[[access]]
+subject = "core-abilities"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "observer"
+resource = "core-abilities"
+actions = [
+  "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list",
+  "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+  "catalog_import_status",
+]
+`);
+    runtime = await start(manifest, join(directory, "control.sock"));
+    await page.goto(runtime.url);
+    const open = page.getByRole("button", { name: "能力管理", exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "能力管理", exact: true });
+    await expect(dialog.getByText("ghrah.core", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "导入能力包" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(open).toBeFocused();
   } finally {
     await runtime?.stop();
     await rm(directory, { recursive: true, force: true });

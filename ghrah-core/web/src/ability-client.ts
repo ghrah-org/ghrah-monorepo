@@ -14,6 +14,7 @@ export interface Member {
   executable: boolean;
   available: boolean;
   registered: boolean;
+  conversation: boolean;
 }
 
 export interface PackageVersion {
@@ -36,7 +37,7 @@ export interface PackageGroup {
 }
 
 export interface VersionProfile {
-  members: { key: string; title: string; description: string; mcp: boolean; expose: boolean | null }[];
+  members: { key: string; title: string; description: string; mcp: boolean; expose: boolean | null; conversation: boolean }[];
   mcp: { server: string; fetched: string | null; stale: boolean | null; failed: boolean } | null;
   verify: { ok: boolean; code: string; expected: string | null; actual: string | null;
     added: string[]; removed: string[]; changed: string[]; truncated: boolean } | null;
@@ -86,6 +87,7 @@ function profile(value: unknown): VersionProfile {
       return {
         key: text(member.key), title: text(member.title), description: text(member.description),
         mcp: member.mcp === true, expose: typeof member.expose === "boolean" ? member.expose : null,
+        conversation: member.conversation === true,
       };
     }),
     mcp: mcp && {
@@ -109,7 +111,7 @@ function member(value: unknown): Member {
   }
   return {
     type: row.type, data: record(row.data), executable: row.executable,
-    available: row.available, registered: row.registered,
+    available: row.available, registered: row.registered, conversation: row.conversation === true,
   };
 }
 

@@ -92,7 +92,7 @@ test("Room 子节点可装卸，父节点恢复后继续同一对话", async ({ 
   }
 });
 
-test("长对话只滚动消息列表，输入框和连接状态栏保留在视口内", async ({ page, request }) => {
+test("长对话只滚动消息列表，输入框保留在视口内", async ({ page, request }) => {
   const directory = await mkdtemp(join(tmpdir(), "ghrah-room-layout-"));
   let runtime;
   try {
@@ -108,14 +108,14 @@ test("长对话只滚动消息列表，输入框和连接状态栏保留在视�
     const history = room.getByRole("log", { name: "对话记录" });
     const composer = room.getByRole("textbox", { name: "消息" });
     const send = room.getByRole("button", { name: "发送" });
-    const connection = page.getByRole("status").filter({ hasText: "已连接" });
+    await expect(page.locator("footer")).toHaveCount(0);
     await expect(history.getByText(/^收到：第 1 行消息/)).toBeAttached();
     for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 360 }]) {
       await page.setViewportSize(viewport);
       await expect(room).toBeInViewport({ ratio: 1 });
       await expect(composer).toBeInViewport({ ratio: 1 });
       await expect(send).toBeInViewport({ ratio: 1 });
-      await expect(connection).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => page.locator("#app > main").boundingBox()).toEqual({ ...viewport, x: 0, y: 0 });
       const composerPosition = await composer.boundingBox();
       await history.evaluate((element) => { element.scrollTop = 0; });
       await history.evaluate((element) => { element.scrollTop = element.scrollHeight; });

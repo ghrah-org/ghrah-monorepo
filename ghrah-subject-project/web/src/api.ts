@@ -18,6 +18,7 @@ export interface ProjectSlotScope {
 
 export interface ProjectNavigationScope extends ProjectSlotScope {
   readonly view: ProjectView;
+  readonly profileTarget: HTMLElement | null;
   selectView(view: ProjectView): void;
 }
 

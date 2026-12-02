@@ -1,4 +1,4 @@
-import type { ObserverHost, ObserverRequestError } from "./host-contract.ts";
+import type { ObserverConnection, ObserverHost, ObserverRequestError } from "./host-contract.ts";
 
 function requestError(data: unknown, status: number): ObserverRequestError {
   const payload = data !== null && typeof data === "object" ? data : {};
@@ -8,17 +8,44 @@ function requestError(data: unknown, status: number): ObserverRequestError {
 }
 
 /** 同源构件路由的统一浏览器入口。 */
-export const host: ObserverHost = Object.freeze<ObserverHost>({
-  async request(path, method = "GET", { body, signal } = {}) {
-    const response = await fetch(path, {
-      method, signal, cache: "no-store",
-      ...(body === undefined ? {} : {
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-      }),
-    });
-    if (!response.ok) {
-      throw requestError(await response.json().catch(() => null), response.status);
-    }
-    return response.json();
-  },
-});
+export function createHost(connection: ObserverConnection): ObserverHost {
+  return Object.freeze<ObserverHost>({
+    connection,
+    async request(path, method = "GET", { body, signal } = {}) {
+      const response = await fetch(path, {
+        method, signal, cache: "no-store",
+        ...(body === undefined ? {} : {
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        }),
+      });
+      if (!response.ok) {
+        throw requestError(await response.json().catch(() => null), response.status);
+      }
+      return response.json();
+    },
+    upload(path, file, { signal, onProgress } = {}) {
+      return new Promise((resolve, reject) => {
+        if (signal?.aborted) { reject(signal.reason); return; }
+        const transport = new XMLHttpRequest();
+        const abort = () => transport.abort();
+        function done() { signal?.removeEventListener("abort", abort); }
+        transport.open("POST", path);
+        transport.responseType = "json";
+        transport.upload.onprogress = (event) => {
+          if (event.lengthComputable && event.total) onProgress?.(event.loaded / event.total);
+        };
+        transport.onload = () => {
+          done();
+          if (transport.status >= 200 && transport.status < 300) resolve(transport.response);
+          else reject(requestError(transport.response, transport.status));
+        };
+        transport.onerror = () => { done(); reject(new Error("上传连接失败")); };
+        transport.onabort = () => { done(); reject(new DOMException("上传已取消", "AbortError")); };
+        signal?.addEventListener("abort", abort, { once: true });
+        const form = new FormData();
+        form.append("file", file, file.name);
+        transport.send(form);
+      });
+    },
+  });
+}

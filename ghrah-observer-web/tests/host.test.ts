@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { host } from "../src/host.ts";
+import { createHost } from "../src/host.ts";
+
+const host = createHost({
+  url: "/observer/events", subscribe: () => () => {}, connect: () => {}, disconnect: () => {},
+});
 
 test("宿主发送 JSON 并保留服务返回的错误和效果证据", async (t) => {
   const controller = new AbortController();

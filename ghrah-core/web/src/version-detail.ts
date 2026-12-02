@@ -104,7 +104,9 @@ export default defineComponent({
                 details?.title && details.title !== member && h("h4", { class: "ability-op-title" }, details.title),
                 h("span", { class: "ability-op-badges" }, [
                   details?.mcp && h("span", { class: "ability-chip ability-chip-mcp" }, "MCP"),
-                  details?.expose === false && h("span", { class: "ability-chip", "data-tone": "off" }, "内部成员"),
+                  details?.conversation
+                    ? h("span", { class: "ability-chip" }, "纯文本对话")
+                    : details?.expose === false && h("span", { class: "ability-chip", "data-tone": "off" }, "内部成员"),
                 ]),
               ]),
               details?.description && h("p", { class: "ability-op-desc" }, details.description),

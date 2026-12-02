@@ -18,6 +18,7 @@ contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+    "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
 ]
 
 [providers.core-abilities.schemes.lifecycle]

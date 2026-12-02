@@ -5,18 +5,10 @@ body {
 #app {
   block-size: 100dvh;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 #app > main {
   min-inline-size: 0;
   overflow: auto;
-}
-
-.observer-connection {
-  padding: 0.2rem 0.55rem;
-  border-top: 1px solid #ccc;
-  background: #fff;
-  color: #333;
-  font: 0.75rem/1.4 system-ui, sans-serif;
 }

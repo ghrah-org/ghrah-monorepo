@@ -1,0 +1,64 @@
+"""校验实例级 Agent 模板的可编辑配置。"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+
+class AbilityReference(BaseModel):
+    """模板保存能力目录中的精确成员引用。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    package: Label
+    version: Label
+    member: Label
+    kind: Literal["operation", "mcp", "skill"]
+
+
+class TemplateContent(BaseModel):
+    """插入修订时保存的配置快照。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    title: str = Field(default="", max_length=160)
+    description: str = Field(default="", max_length=1000)
+    tags: list[Label] = Field(default_factory=list, max_length=48)
+    deprecated: bool = False
+    endpoint_name: Label | None = None
+    system_prompt: str = Field(default="", max_length=24000)
+    max_iterations: int = Field(default=-1, ge=-1)
+    communication_timeout: float = Field(default=300, ge=-1, allow_inf_nan=False)
+    abilities: list[AbilityReference] = Field(default_factory=list, max_length=300)
+
+    @field_validator("tags")
+    @classmethod
+    def normalize_tags(cls, value: list[str]) -> list[str]:
+        """保持旧版标签的唯一排序。"""
+        return sorted(set(value))
+
+    @model_validator(mode="after")
+    def validate_snapshot(self) -> TemplateContent:
+        """限制快照体积，并校验每个成员只出现一次。"""
+        keys = {(item.package, item.version, item.member) for item in self.abilities}
+        if len(keys) != len(self.abilities):
+            raise ValueError("能力成员重复")
+        if len(self.model_dump_json().encode("utf-8")) > 36000:
+            raise ValueError("模板配置超过允许大小")
+        return self
+
+
+class TemplateCreate(TemplateContent):
+    """建立模板时确定日后保持稳定的身份。"""
+
+    namespace: str = Field(max_length=100, pattern=r"^[a-z][a-z0-9_.]*[a-z0-9]$")
+    name: str = Field(max_length=100, pattern=r"^[a-z][a-z0-9_]*$")

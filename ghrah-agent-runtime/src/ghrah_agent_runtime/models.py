@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
-from ghrah_core.chat.actor import Message, ModelError, TextModel
+from ghrah.chat.actor import Message, ModelError, TextModel
 
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 

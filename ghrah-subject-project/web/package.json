@@ -6,7 +6,7 @@
     "./project-slot": { "types": "./src/api.ts" }
   },
   "scripts": {
-    "build": "pnpm typecheck && esbuild src/project.ts src/navigation.ts src/instance.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outdir=dist",
+    "build": "pnpm typecheck && esbuild src/project.ts src/navigation.ts src/instance.ts src/settings.ts src/template-page.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outdir=dist",
     "typecheck": "tsc"
   },
   "devDependencies": {

@@ -10,8 +10,10 @@ SCHEMES = [
     {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
 ]
 NODES = {
-    "navigation": ("subject.navigation", "navigation.js", "instance"),
-    "instance": ("subject.instance-management", "instance.js", "ability"),
+    "navigation": ("subject.navigation", "navigation.js", ["instance"]),
+    "instance": ("subject.instance-management", "instance.js", ["settings"]),
+    "settings": ("subject.settings", "settings.js", ["agent-templates", "ability"]),
+    "templates": ("subject.agent-templates", "template-page.js", []),
 }
 
 
@@ -19,7 +21,7 @@ async def run() -> None:
     """在指定层级发布只负责界面组合的节点。"""
     async with connect_worker() as worker:
         config = worker.configuration
-        node, module, slot = NODES[config["provider"]]
+        node, module, slots = NODES[config["provider"]]
 
         def open_resource(_context: ProviderContext, _path: str) -> dict:
             raise ProviderFault("NOT_FOUND", "导航节点没有公开调用资源", effect="NO_EFFECT")
@@ -37,7 +39,7 @@ async def run() -> None:
                         "node": node,
                         "module": module,
                         "routes": [],
-                        "slots": [slot],
+                        "slots": slots,
                     },
                 )
             finally:
