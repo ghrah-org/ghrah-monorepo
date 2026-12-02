@@ -644,6 +644,7 @@ def default_core_unit_factory(
             hitl_consecutive_timeout_limit=config.hitl_policy.hitl_consecutive_timeout_limit,
             hitl_degraded_timeout=config.hitl_policy.hitl_degraded_timeout,
             environment_injection=config.hitl_policy.environment_injection,
+            prompt_behavior=config.prompt_behavior,
             # 实例配置快照：运行期配置权威落在项目 Root 内，与链库同目录。
             agent_instances_path=str(
                 ProjectPaths.from_locator(project_root_locator).db_dir / "agents.sqlite3"

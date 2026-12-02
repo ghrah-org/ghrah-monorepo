@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -56,6 +57,37 @@ class MessageRecord:
 
 
 @dataclass(frozen=True)
+class ScheduledTask:
+    """一条定时规则及其创建时固定的上下文位置。"""
+
+    task_id: str
+    agent_id: str
+    session_id: str
+    anchor_branch_id: str
+    anchor_node_id: str
+    run_at: datetime
+    content: str
+    interval_seconds: int | None = None
+
+
+@dataclass(frozen=True)
+class ScheduledRun:
+    """一次已投递的任务及其独立执行分支。"""
+
+    task_id: str
+    message_id: str
+    session_id: str
+    anchor_branch_id: str
+    anchor_node_id: str
+    scheduled_at: datetime
+
+    @property
+    def branch_id(self) -> str:
+        """以持久消息 ID 作为此次运行的稳定分支 ID。"""
+        return self.message_id
+
+
+@dataclass(frozen=True)
 class DeliveryRecord:
     """单个接收者的投递状态和失败信息。"""
 
@@ -81,6 +113,7 @@ class DeliveryRecord:
     display_state: str = field(default="", compare=False)
     queue_position: int = field(default=0, compare=False)
     policy_applied: bool = field(default=False, compare=False)
+    target_branch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +195,7 @@ class DeliveryClaim:
     message: MessageRecord
     target_session_id: str | None
     resume: ResumeCheckpoint | None
+    target_branch_id: str | None = None
 
 
 @dataclass(frozen=True)

@@ -576,6 +576,8 @@ class AgentAssemblyContext(BaseModel):
 
     window: dict[str, Any] | None = None
     persistence: dict[str, Any] | None = None
+    current_time_at: Literal["user_turn_start"] | None = None
+    include_turn_number: bool = False
 
 
 class AgentAssemblyPermission(BaseModel):

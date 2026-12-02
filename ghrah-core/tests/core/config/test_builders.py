@@ -15,6 +15,15 @@ from ghrah.manifest.agent import WindowOverrides
 from ghrah.types.config_types import WindowConfig
 
 
+def test_injection_budget_ratio_reaches_runtime_window_config() -> None:
+    assert build_window_from_dict({}).injection_budget_ratio is None
+    assert build_window_from_dict({"injection_budget_ratio": 0.2}).injection_budget_ratio == 0.2
+    overrides = WindowOverrides(injection_budget_ratio=0.2)
+    assert build_window_from_overrides(overrides).injection_budget_ratio == 0.2
+    with pytest.raises(ValueError, match="injection_budget_ratio"):
+        build_window_from_dict({"injection_budget_ratio": 1.1})
+
+
 class TestBuildWindowFromDict:
     """wire payload → WindowConfig。"""
 

@@ -40,12 +40,15 @@ import asyncio
 import copy
 import json
 import logging
-from collections.abc import Callable
-from contextlib import nullcontext
-from typing import Any
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from ghrah.ability.execution.errors import AbilityNotFoundError
 from ghrah.ability.execution.execution_services import (
+    USER_TURN_SCOPE,
     ExecutionServices,
     build_execution_services,
 )
@@ -60,6 +63,15 @@ from ghrah.chat.content import ContentBlock, TextBlock, block_to_dict, blocks_fr
 from ghrah.chat.message import ChatMessage
 from ghrah.context import recovery
 from ghrah.context.action_session import ActionSession
+from ghrah.context.assembly.clock import CURRENT_TIME, read_clock
+from ghrah.context.assembly.envelope import digest
+from ghrah.context.assembly.runtime import AssemblyRuntime
+from ghrah.context.assembly.skill import SKILL_CATALOG, SkillReminder
+from ghrah.context.assembly.snapshots import CLUSTER_MEMBERS, ENVIRONMENT
+from ghrah.context.assembly.spec import AssemblyContext, InjectionEvent, UserTurnContext
+from ghrah.context.assembly.stable import render_agent_prompt
+from ghrah.context.assembly.tool_guide import TOOL_GUIDE
+from ghrah.context.assembly.turn import TURN_NUMBER
 from ghrah.context.branch import ActionBranch
 from ghrah.context.iteration_commit import (
     ConsumedInputRegistrar,
@@ -73,7 +85,13 @@ from ghrah.context.iteration_commit import (
     get_iteration_input_loader,
 )
 from ghrah.context.iteration_state import IterationState
-from ghrah.context.manager import ContextManager, DeliverySessionUnavailableError
+from ghrah.context.manager import (
+    REQUEST_START,
+    USER_TURN_START,
+    ContextManager,
+    DeliverySessionUnavailableError,
+    is_request_start,
+)
 from ghrah.context.turn import (
     CompactClaimedError,
     RollbackTarget,
@@ -81,7 +99,7 @@ from ghrah.context.turn import (
     TurnClosure,
     TurnRevokedError,
 )
-from ghrah.context.window import parse_vendor_window_tokens
+from ghrah.context.window import RequestBudgetError, parse_vendor_window_tokens
 from ghrah.core.ability_protocol import AbilityProtocol, ExecutorProtocol
 from ghrah.core.event_publisher import (
     EventPublisher,
@@ -108,18 +126,17 @@ from ghrah.core.exceptions import (
     AgentError,
     AgentInitializationError,
 )
+from ghrah.core.hitl import HITLFutureStore
 from ghrah.core.llm_protocol import LLMProtocol, LLMResponseProtocol
 from ghrah.core.message import AgentMessage, MessageType, classify_source
 from ghrah.types.config_types import AgentConfig
 from ghrah.types.results import ActionOutcome, ActionResult
 
+if TYPE_CHECKING:
+    from ghrah.communication.storage import ScheduledRun
+
 logger = logging.getLogger(__name__)
 
-_VISIBLE_RESPONSE_RETRY_PROMPT = (
-    "The previous generation ended without user-visible text or a tool call. "
-    "Answer the user's request now and put the final answer in the normal response "
-    "content. Do not return only reasoning content."
-)
 _EMPTY_VISIBLE_RESPONSE = "模型未返回可展示的正文，请重试。"
 
 # 厂商上下文超限错误保守识别白名单：只认确定类别，不解析数字。
@@ -190,6 +207,20 @@ class ActorAgent:
         self.config = config
         self._supervisor = supervisor
         self._tool_table_projector = tool_table_projector
+        specs = [TOOL_GUIDE, SKILL_CATALOG] if tool_surface is not None else []
+        if config.environment_context_injection:
+            specs.append(ENVIRONMENT)
+        if config.cluster_context_injection:
+            specs.append(CLUSTER_MEMBERS)
+        self._user_turn_started_at: str | None = None
+        if config.current_time_at == "user_turn_start":
+            specs.append(CURRENT_TIME)
+        if config.include_turn_number:
+            specs.append(TURN_NUMBER)
+        self._assembly = AssemblyRuntime(specs)
+        self._notified_tool_surfaces: dict[str, str] = {}
+        self._skill_reminders: dict[str, SkillReminder] = {}
+        self._scheduled_assembly_scope: str | None = None
         self._tool_surface = tool_surface
         if tool_surface is not None:
             tool_surface.executor = ability_executor
@@ -214,6 +245,7 @@ class ActorAgent:
         # 驱动循环活跃指示：receive() 期间置位，供 request_compact() 区分
         # "驱动中置标志"与"空闲直接执行"双态
         self._drive_active: bool = False
+        self._user_turn_scope: object | None = None
 
         # 框架级消息历史（AgentMessage 对象，使用自有 ChatMessage 格式）
         # ContextManager 管理 ChatMessage 消息，这里保留框架 AgentMessage 对象的记录
@@ -426,6 +458,16 @@ class ActorAgent:
             后续版本移除。新代码请使用 MessageManager。
         """
         logger.warning("inject_message is deprecated; use MessageManager for durable delivery")
+        if message.role == "user" and (
+            message.metadata.get(REQUEST_START) is True
+            or message.metadata.get(USER_TURN_START) is True
+            or message.source == "human:user"
+            or message.metadata.get("external_sender") is True
+        ):
+            message = replace(
+                message,
+                metadata={**message.metadata, REQUEST_START: False, USER_TURN_START: False},
+            )
         await self._message_queue.put(message)
         logger.info(
             f"ActorAgent[{self.config.name}] message injected: "
@@ -607,6 +649,9 @@ class ActorAgent:
         target_session_id: str | None = None,
         input_loader: TurnInputLoader | None = None,
         register_consumed: ConsumedInputRegistrar | None = None,
+        *,
+        scheduled_run: ScheduledRun | None = None,
+        target_branch_id: str | None = None,
     ) -> AgentMessage:
         """经 Runner 执行显式原子接收，每轮节点由调用方提交器保存。"""
 
@@ -617,15 +662,20 @@ class ActorAgent:
                     raise RuntimeError(
                         "Session-routed receive cannot consume unscoped queued messages"
                     )
-                selection = (
-                    cm.use_session(target_session_id) if target_session_id else nullcontext()
-                )
-                with (
-                    selection,
-                    durable_iteration_scope(
-                        cm, committer, rollback, finish, input_loader, register_consumed
-                    ),
-                ):
+                with ExitStack() as selection:
+                    if target_session_id:
+                        selection.enter_context(cm.use_session(target_session_id))
+                    if scheduled_run is not None:
+                        selection.enter_context(
+                            self._use_scheduled_branch(self._scheduled_branch(scheduled_run))
+                        )
+                    elif target_branch_id is not None:
+                        selection.enter_context(self._use_scheduled_branch(target_branch_id))
+                    selection.enter_context(
+                        durable_iteration_scope(
+                            cm, committer, rollback, finish, input_loader, register_consumed
+                        )
+                    )
                     if finish is not None and target_session_id and message.metadata.get("turn_id"):
                         await cm.attach_claimed_turn(
                             turn_id=message.metadata["turn_id"],
@@ -633,7 +683,11 @@ class ActorAgent:
                             opener_delivery_id=message.metadata["delivery_id"],
                         )
                     try:
-                        return await self._receive_once(message)
+                        if scheduled_run is None:
+                            return await self._receive_once(message)
+                        return await self._receive_once(
+                            message, source=f"scheduler:{scheduled_run.task_id}"
+                        )
                     finally:
                         # 压缩失败可能发生在排空队列之前；持久 mailbox 是该输入的恢复来源。
                         for queued in self._drain_message_queue():
@@ -649,6 +703,52 @@ class ActorAgent:
 
         return await self._runner.run(operation)
 
+    def _scheduled_branch(self, run: ScheduledRun) -> str:
+        cm = self._context_manager
+        if cm.active_session_id != run.session_id:
+            raise ValueError("Scheduled run targets a different session")
+        existing = next(
+            (
+                branch
+                for branch in cm.list_branches(run.session_id, include_deleted=True)
+                if branch.branch_id == run.branch_id
+            ),
+            None,
+        )
+        if existing is None:
+            cm.create_branch(
+                session_id=run.session_id,
+                name=f"Scheduled {run.scheduled_at.isoformat()}",
+                from_node_id=run.anchor_node_id,
+                parent_branch_id=run.anchor_branch_id,
+                branch_id=run.branch_id,
+                metadata={"scheduled_task_id": run.task_id, "scheduled_message_id": run.message_id},
+            )
+        elif (existing.parent_branch_id, existing.fork_point_node_id) != (
+            run.anchor_branch_id,
+            run.anchor_node_id,
+        ):
+            raise ValueError("Scheduled branch does not match its saved anchor")
+        elif existing.head_node_id != run.anchor_node_id:
+            raise ValueError("Scheduled branch advanced before the input was consumed")
+        return run.branch_id
+
+    @contextmanager
+    def _use_scheduled_branch(self, branch_id: str) -> Iterator[None]:
+        scope = f"scheduled:{branch_id}"
+        self._scheduled_assembly_scope = scope
+        try:
+            with self._context_manager.use_branch(branch_id):
+                yield
+        finally:
+            self._assembly.clear_session(scope)
+            self._notified_tool_surfaces.pop(scope, None)
+            self._skill_reminders.pop(scope, None)
+            self._scheduled_assembly_scope = None
+
+    def _assembly_scope(self) -> str:
+        return self._scheduled_assembly_scope or self._context_manager.active_session_id
+
     async def resume_atomic(
         self,
         message: AgentMessage,
@@ -661,6 +761,7 @@ class ActorAgent:
         last_node_id: str,
         input_loader: TurnInputLoader | None = None,
         register_consumed: ConsumedInputRegistrar | None = None,
+        scoped_branch: bool = False,
     ) -> AgentMessage:
         """从指定持久 Head 的下一轮继续，不重注入输入，不重放已提交工具。"""
 
@@ -671,6 +772,7 @@ class ActorAgent:
                     raise RuntimeError("Cannot resume with unscoped queued messages")
                 with (
                     cm.use_session(session_id),
+                    self._use_scheduled_branch(branch_id) if scoped_branch else nullcontext(),
                     durable_iteration_scope(
                         cm, committer, rollback, finish, input_loader, register_consumed
                     ),
@@ -696,8 +798,11 @@ class ActorAgent:
                             -1
                         ].get("action_result")
                     self._drive_active = True
+                    if self.config.include_turn_number and self._is_user_turn_input(message):
+                        self._user_turn_scope = object()
                     try:
                         await self._drive_loop(
+                            resuming=True,
                             delivery_context={
                                 **{
                                     key: message.metadata[key]
@@ -705,10 +810,11 @@ class ActorAgent:
                                     if message.metadata.get(key)
                                 },
                                 "agent_id": self.config.effective_agent_id,
-                            }
+                            },
                         )
                     finally:
                         self._drive_active = False
+                        self._user_turn_scope = None
                     return await self._finish_response(message)
             finally:
                 # 续跑失败也要丢弃本轮压缩请求，避免下一轮意外压缩。
@@ -722,7 +828,17 @@ class ActorAgent:
         except Exception:
             logger.warning("Failed to publish %s", event.event_type, exc_info=True)
 
-    async def _receive_once(self, message: AgentMessage) -> AgentMessage:
+    @staticmethod
+    def _is_user_turn_input(message: AgentMessage) -> bool:
+        """识别来自用户的对话投递。"""
+        return message.type == MessageType.CHAT and (
+            message.metadata.get("external_sender") is True
+            or (not message.metadata.get("message_manager") and message.sender == "user")
+        )
+
+    async def _receive_once(
+        self, message: AgentMessage, *, source: str | None = None
+    ) -> AgentMessage:
         """在 Runner 中执行输入并收敛轮次生命周期。"""
         cm = self._context_manager
         if (
@@ -747,7 +863,11 @@ class ActorAgent:
                         opener_delivery_id=active.opener_delivery_id,
                     )
                 )
-            response = await self._execute_received_message(message)
+            response = (
+                await self._execute_received_message(message)
+                if source is None
+                else await self._execute_received_message(message, source=source)
+            )
             cm.check_turn_revoked()
             if response.type == MessageType.ERROR:
                 status, closing_kind = "failed", "error"
@@ -805,7 +925,9 @@ class ActorAgent:
             logger.exception("Could not converge failed turn %s", active.turn_id)
             return None
 
-    async def _execute_received_message(self, message: AgentMessage) -> AgentMessage:
+    async def _execute_received_message(
+        self, message: AgentMessage, *, source: str | None = None
+    ) -> AgentMessage:
         """处理 Runner 领取的消息并驱动一次执行循环。
 
         LLM 调用移入 _action 层，receive 不再直接传递 llm。
@@ -813,6 +935,7 @@ class ActorAgent:
 
         Args:
             message: 输入消息
+            source: 由受信投递端提供的来源标识
 
         Returns:
             回复消息
@@ -832,12 +955,22 @@ class ActorAgent:
                 "Agent behavior is determined by ability composition.",
             )
 
+        is_user_turn = self._is_user_turn_input(message)
+        session_id = self._assembly_scope()
         try:
+            if is_user_turn:
+                if self.config.current_time_at == "user_turn_start":
+                    self._user_turn_started_at = read_clock()
+                self._assembly.on_event(session_id, InjectionEvent.USER_TURN_START)
             # 确保LLM已初始化（但不再直接传递给 context）
             await self._ensure_llm()
             cm = self._context_manager
             cm.check_turn_revoked()
-            input_metadata = dict(message.metadata or {})
+            input_metadata = {
+                **message.metadata,
+                REQUEST_START: True,
+                USER_TURN_START: is_user_turn,
+            }
             if cm.active_turn_id is not None:
                 input_metadata["turn_id"] = cm.active_turn_id
 
@@ -858,7 +991,8 @@ class ActorAgent:
             await self._message_queue.put(
                 ChatMessage.user(
                     text_or_blocks=text_or_blocks,
-                    source=(
+                    source=source
+                    or (
                         message.sender
                         if message.metadata.get("external_sender")
                         else classify_source(message.sender)
@@ -880,10 +1014,13 @@ class ActorAgent:
                 if message.metadata and message.metadata.get(key)
             }
             self._drive_active = True
+            if self.config.include_turn_number and is_user_turn:
+                self._user_turn_scope = object()
             try:
                 await self._drive_loop(delivery_context=delivery_context or None)
             finally:
                 self._drive_active = False
+                self._user_turn_scope = None
 
             return await self._finish_response(message)
 
@@ -899,6 +1036,9 @@ class ActorAgent:
                 reply_to=message.id,
             )
             return error_reply
+        finally:
+            self._user_turn_started_at = None
+            self._assembly.discard(session_id, CURRENT_TIME.name)
 
     async def _finish_command_result(
         self, message: AgentMessage, result: ActionResult
@@ -1022,6 +1162,8 @@ class ActorAgent:
     async def _drive_loop(
         self,
         delivery_context: dict[str, Any] | None = None,
+        *,
+        resuming: bool = False,
     ) -> None:
         """核心驱动循环 — 每次迭代执行一个 action。
 
@@ -1050,7 +1192,10 @@ class ActorAgent:
             # 不排空消息队列、不计 max_iterations、不 advance。
             if cm.check_compact_trigger():
                 trigger_source = "manual" if cm.compact_requested else "threshold"
-                await self._run_compact_round(trigger_source)
+                await self._run_compact_round(
+                    trigger_source,
+                    protect_current_request=resuming or self._iteration_state.iteration > 0,
+                )
                 continue
 
             # 1. BEFORE_ACTION hook（drive_loop 级）
@@ -1194,8 +1339,9 @@ class ActorAgent:
                     if emergency or not cm.has_durable_turn:
                         cm.rollback_iteration(e)
                         for msg in iteration_drained_messages:
-                            if get_iteration_committer(cm) is None or not msg.metadata.get(
-                                "delivery_id"
+                            if not isinstance(e, RequestBudgetError) and (
+                                get_iteration_committer(cm) is None
+                                or not msg.metadata.get("delivery_id")
                             ):
                                 await self._message_queue.put(msg)
                     else:
@@ -1232,7 +1378,11 @@ class ActorAgent:
                         for msg in iteration_drained_messages:
                             if msg.metadata.get("delivery_id"):
                                 await self._message_queue.put(msg)
-                    await self._run_compact_round("emergency", budget_override=budget_override)
+                    await self._run_compact_round(
+                        "emergency",
+                        budget_override=budget_override,
+                        protect_current_request=resuming or self._iteration_state.iteration > 0,
+                    )
                     continue
 
                 error_call, error_services = self._build_hook_call(accumulated_data)
@@ -1290,7 +1440,12 @@ class ActorAgent:
             self._iteration_state.advance()
 
     async def _run_compact_round(
-        self, trigger_source: str, budget_override: int | None = None, *, idle: bool = False
+        self,
+        trigger_source: str,
+        budget_override: int | None = None,
+        *,
+        protect_current_request: bool = False,
+        idle: bool = False,
     ) -> dict[str, Any]:
         """执行一轮链上 compact 回合（ghrah.builtin 综合方法）。
 
@@ -1339,7 +1494,13 @@ class ActorAgent:
         # 已消费——否则标志残留会导致每轮进回合再退出，振荡
         manual_requested = cm.compact_requested
 
-        windows = split_compact_windows(cm.get_history(), keep_recent)
+        history = cm.get_history()
+        if protect_current_request:
+            for offset, node in enumerate(reversed(history[1:]), 1):
+                if any(is_request_start(message) for message in node.messages_delta):
+                    keep_recent = max(keep_recent, offset)
+                    break
+        windows = split_compact_windows(history, keep_recent)
         if windows is None:
             cm.consume_compact_request()
             logger.info(
@@ -1535,6 +1696,47 @@ class ActorAgent:
                 e,
             )
 
+    async def _read_skill_reminder(self, *, retry: bool = False) -> str | None:
+        """从授权面读取数据，由当前会话的技能 provider 生成提醒。"""
+        session = self._assembly_scope()
+        reminder = self._skill_reminders.setdefault(session, SkillReminder())
+        if not retry:
+            reminder.begin_request()
+        bound, unbound = await self._tool_surface.read_skill_groups()
+        return reminder.render(bound, unbound, retry=True)
+
+    def _queue_tool_guide(self, session_id: str) -> str | None:
+        """检测当前会话是否需要获知渐进式工具发现指引。"""
+        surface = self._tool_surface
+        if surface is None or not surface.progressive:
+            self._notified_tool_surfaces.pop(session_id, None)
+            self._assembly.discard(session_id, TOOL_GUIDE.name)
+            return None
+        members = getattr(surface, "discovery_members", ())
+        version = digest(
+            [
+                sorted(digest(tool) for tool in self._bound_tools),
+                members if isinstance(members, tuple) else (),
+            ]
+        )
+        if version != self._notified_tool_surfaces.get(session_id):
+            self._assembly.on_event(session_id, InjectionEvent.TOOL_SURFACE_CHANGED)
+        else:
+            self._assembly.discard(session_id, TOOL_GUIDE.name)
+        return version
+
+    def _read_user_turn_progress(self) -> UserTurnContext:
+        """读取会话进展及当前执行轮次的待审批操作。"""
+        number, state = self._context_manager.current_user_turn_progress()
+        if not number or self._user_turn_scope is None:
+            return UserTurnContext(number)
+        store = getattr(self._ability_executor, "hitl_store", None)
+        if isinstance(store, HITLFutureStore):
+            pending = store.list_waiting_turn(self._user_turn_scope)
+            if pending:
+                return UserTurnContext(number, "waiting_for_approval", pending)
+        return UserTurnContext(number, state)
+
     async def _action(self, accumulated_data: dict[str, Any]) -> dict[str, Any]:
         """执行一次 action：调用 LLM → 解析响应 → 执行 abilities。
 
@@ -1567,50 +1769,74 @@ class ActorAgent:
         # 这是诚实口径，由前端按 basis="anchor" 解读。
         if cm.window_manager is not None:
             await self._publish_context_usage("pre_call")
-        messages = await cm.get_llm_messages()
-        if self._tool_surface is not None and self._tool_surface.progressive:
-            from ghrah.ability.surface.runtime import DISCLOSURE_GUIDANCE
-
-            messages = list(messages)
-            insert_at = next(
-                (i for i, message in enumerate(messages) if message.role != "system"), len(messages)
-            )
-            messages.insert(
-                insert_at, ChatMessage.system(DISCLOSURE_GUIDANCE, source="system:runtime")
-            )
-        # 技能成员走消息面、工具成员走工具面：同一份成员记录按 type 分流。
-        # 目录摘要变化时才注入（含清空），摘要不变不重复占上下文。
-        if self._tool_surface is not None:
-            try:
-                reminder = await self._tool_surface.skill_reminder()
-            except Exception:
-                logger.warning("Skill catalog injection failed; skipping", exc_info=True)
-                reminder = None
-            if reminder:
-                messages = [*messages, ChatMessage.user(reminder, source="system:runtime")]
+        base_messages = await cm.get_llm_messages(protect_current_request=True)
+        session_id = self._assembly_scope()
+        tool_surface_version = self._queue_tool_guide(session_id)
+        ctx = AssemblyContext(
+            session_id=session_id,
+            read_skill_reminder=self._read_skill_reminder
+            if self._tool_surface is not None
+            else None,
+            progressive=tool_surface_version is not None,
+            user_turn_started_at=self._user_turn_started_at,
+            read_user_turn_progress=self._read_user_turn_progress,
+            read_environment=self.config.read_environment or (lambda: self.config.environment_info),
+            read_cluster_context=getattr(self._supervisor, "get_cluster_context", None),
+        )
+        window = self.config.window
+        budget_ratio = window.injection_budget_ratio if window is not None else None
+        assembly = await self._assembly.assemble(
+            base_messages, ctx, window=cm.window_manager, budget_ratio=budget_ratio
+        )
+        messages = assembly.messages
+        request_history = cm.request_history()
+        envelope = assembly.envelope(request_history, self._bound_tools)
         llm_response: LLMResponseProtocol = await llm.generate(messages)
+        self._assembly.acknowledge(session_id, assembly)
+        self._user_turn_started_at = None
+        self._assembly.discard(session_id, CURRENT_TIME.name)
+        if tool_surface_version is not None and any(
+            entry["name"] == TOOL_GUIDE.name and entry["status"] == "included"
+            for entry in assembly.entries
+        ):
+            self._notified_tool_surfaces[session_id] = tool_surface_version
         llm_responses: list[LLMResponseProtocol] = [llm_response]
 
-        # 某些 thinking 模型偶发以 finish_reason=stop 结束，但只返回
-        # reasoning_content，没有正文或 tool call。reasoning 不能直接投影给用户，
-        # 因此用仅对本次请求生效的协议提示安全补全一次；首次空响应不写入消息
-        # 历史，避免形成无法展示的幽灵 AI 消息。
+        # 空响应后沿用原请求，重新读取快照；已发送的一次性内容按原值重发。
+        # 首次空响应不写入历史。
         if not llm_response.tool_calls and not llm_response.text.strip():
             logger.warning(
                 "ActorAgent[%s]: LLM returned no visible content; retrying once",
                 self.config.name,
             )
-            retry_messages = list(messages)
-            insert_at = 0
-            while insert_at < len(retry_messages) and retry_messages[insert_at].role == "system":
-                insert_at += 1
-            retry_messages.insert(
-                insert_at,
-                ChatMessage.system(
-                    _VISIBLE_RESPONSE_RETRY_PROMPT,
-                    source="system:runtime",
-                ),
+            retry_ctx = replace(
+                ctx,
+                read_skill_reminder=partial(self._read_skill_reminder, retry=True)
+                if ctx.read_skill_reminder is not None
+                else None,
             )
+            refreshed = await self._assembly.assemble(
+                base_messages,
+                retry_ctx,
+                retry_from=assembly,
+                window=cm.window_manager,
+                budget_ratio=budget_ratio,
+            )
+            retry_record = {"assembly_digest": envelope["assembly_digest"]}
+            retry_messages = messages
+            if refreshed.messages != messages:
+                refreshed_envelope = refreshed.envelope(request_history, self._bound_tools)
+                retry_record = {
+                    "assembly_digest": refreshed_envelope["assembly_digest"],
+                    "view": refreshed_envelope["view"],
+                    "injections": refreshed_envelope["injections"],
+                }
+                retry_messages = refreshed.messages
+            elif refreshed.entries != assembly.entries:
+                retry_record["injections"] = refreshed.entries
+            if refreshed.budget is not None:
+                retry_record["budget"] = refreshed.budget
+            envelope["retries"].append(retry_record)
             llm_response = await llm.generate(retry_messages)
             llm_responses.append(llm_response)
 
@@ -1630,7 +1856,7 @@ class ActorAgent:
             accumulated_data["cot_content"] = cot_content
 
         # 构建 llm_metadata dict，供 commit_iteration 使用
-        llm_meta: dict[str, Any] = {}
+        llm_meta: dict[str, Any] = {"request_envelope": envelope}
         used = [usage for usage in token_usages if usage is not None]
         if used:
             llm_meta["token_usage"] = {
@@ -1994,7 +2220,7 @@ class ActorAgent:
         :meth:`_build_ability_call` 在装配期 grants 命中当前成员时
         传入 scoped 端口，避免共授其它 operation 经服务表越权派发。
         """
-        return build_execution_services(
+        services = build_execution_services(
             context_manager=self._context_manager,
             supervisor=self._supervisor,
             loop=LoopData(
@@ -2014,6 +2240,9 @@ class ActorAgent:
             message_factory=getattr(self._context_manager, "message_factory", None),
             host_command_port=host_command_port,
         )
+        if self._user_turn_scope is not None:
+            services.set(USER_TURN_SCOPE, self._user_turn_scope)
+        return services
 
     def _resolve_host_command_port(self, member: MemberReference) -> Any | None:
         """按装配期 grants 为当前成员解析 scoped 宿主命令端口。"""
@@ -2150,6 +2379,8 @@ class ActorAgent:
         metadata: dict[str, Any] | None = None,
     ) -> ActionSession:
         """创建独立 Root Session 并发布事件。"""
+        if system_prompt is not None:
+            system_prompt = render_agent_prompt(system_prompt, self.config.prompt_behavior)
         session = self._context_manager.create_session(
             name=name,
             origin_session_id=origin_session_id,

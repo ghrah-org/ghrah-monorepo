@@ -47,6 +47,7 @@
 | 文档 | 覆盖 |
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | §1 定位与五条原则 / §2 仓库结构与包边界 / §3 协议层（端口契约 + wire 契约）/ **§4 模块能力端口** / §5 Subject 运行时 / §6 Core 认知半区 / §7 上下文系统 / §8 能力系统 / §9 业务域 / §10 Observer 观察端 / §11 一致性与 CQRS / §12 恢复与弹性 / §13 配置启动与运维 / §14 已知偏离与技术债；附录 A 术语表、附录 B 按角色选读 |
+| [上下文装配与定时任务对接说明](ghrah-13-context-assembly-integration.md) | 模板与部署配置、模型请求装配、定时任务历史分支、投递查询及请求信封回放 |
 
 `ARCHITECTURE.html` 是由 `ARCHITECTURE.md` 生成的单文件分享页（`uv run python scripts/gen_architecture_html.py`），带侧边目录、搜索与移动端折叠。**内容以 Markdown 为准**；改文档只改 `.md`，然后重跑生成器，不要手改 HTML。
 

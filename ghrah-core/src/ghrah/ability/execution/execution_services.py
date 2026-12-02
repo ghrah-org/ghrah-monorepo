@@ -34,6 +34,7 @@ __all__ = [
     "MESSAGE_FACTORY",
     "SUPERVISOR",
     "TOOL_SURFACE",
+    "USER_TURN_SCOPE",
     "ExecutionServices",
     "ServiceKey",
     "build_execution_services",
@@ -84,6 +85,7 @@ class ExecutionServices:
         return dict(self._services)
 
 
+USER_TURN_SCOPE = ServiceKey[object]("user_turn_scope")
 CONTEXT_MANAGER: ServiceKey[ContextManagerProtocol] = ServiceKey("context_manager")
 SUPERVISOR: ServiceKey[SupervisorProtocol] = ServiceKey("supervisor")
 # Agent 循环数据（llm_response / response / 上次动作结果）；

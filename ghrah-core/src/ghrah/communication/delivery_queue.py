@@ -67,7 +67,9 @@ def blocker_joins(with_turns: bool) -> str:
     ) + "LEFT JOIN mm_delivery_results r ON r.delivery_id=prior.delivery_id "
 
 
-async def find_blocker(db: aiosqlite.Connection, delivery_id: str) -> aiosqlite.Row | None:
+async def find_blocker(
+    db: aiosqlite.Connection, delivery_id: str, *, branch_routes: bool = True
+) -> aiosqlite.Row | None:
     """返回同队列中首个真正阻塞的前序及原因。"""
     with_turns = await has_turns(db)
     reason = blocker_reason_sql(with_turns)
@@ -77,7 +79,9 @@ async def find_blocker(db: aiosqlite.Connection, delivery_id: str) -> aiosqlite.
             f"{reason} AS queue_block_reason "
             "FROM mm_deliveries current JOIN mm_deliveries prior "
             "ON prior.recipient_id=current.recipient_id "
-            "AND prior.target_session_id IS current.target_session_id AND prior.seq<current.seq "
+            "AND prior.target_session_id IS current.target_session_id "
+            + ("AND prior.target_branch_id IS current.target_branch_id " if branch_routes else "")
+            + "AND prior.seq<current.seq "
             + blocker_joins(with_turns)
             + "WHERE current.delivery_id=? AND current.state='pending' "
             "AND current.turn_id IS NULL AND prior.parked=0 "
@@ -93,6 +97,8 @@ async def first_queue_blocker(
     recipient_id: str,
     session_id: str | None,
     with_turns: bool,
+    branch_routes: bool,
+    branch_id: str | None,
 ) -> aiosqlite.Row | None:
     """在整个会话队列中找一次最早的阻塞投递，供按序投影复用。"""
     reason = blocker_reason_sql(with_turns)
@@ -101,8 +107,9 @@ async def first_queue_blocker(
         f"{reason} AS queue_block_reason FROM mm_deliveries prior "
         + blocker_joins(with_turns)
         + "WHERE prior.recipient_id=? AND prior.target_session_id IS ? AND prior.parked=0 "
-        f"AND ({reason}) IS NOT NULL ORDER BY prior.seq LIMIT 1",
-        (recipient_id, session_id),
+        + ("AND prior.target_branch_id IS ? " if branch_routes else "")
+        + f"AND ({reason}) IS NOT NULL ORDER BY prior.seq LIMIT 1",
+        (recipient_id, session_id, branch_id) if branch_routes else (recipient_id, session_id),
     ) as cursor:
         return await cursor.fetchone()
 
@@ -131,6 +138,7 @@ def delivery_projection(
     """从同一快照中的记录和顺序门证据派生投递视图。"""
     item = dict(row)
     item.pop("_sender", None)
+    item.pop("target_branch_id", None)
     state = display_state(item)
     item["display_state"] = state
     cancelable = (
@@ -156,14 +164,17 @@ async def project_delivery(db: aiosqlite.Connection, row: aiosqlite.Row) -> dict
     """读取单条投递的队列位置和阻塞者。"""
     if row["state"] != "pending" or row["turn_id"] is not None:
         return delivery_projection(row, position=0, blocker=None)
+    branch_routes = "target_branch_id" in row.keys()
+    params = (row["recipient_id"], row["target_session_id"], row["seq"])
     async with db.execute(
         "SELECT COUNT(*) FROM mm_deliveries WHERE recipient_id=? "
-        f"AND target_session_id IS ? AND seq<=? AND {QUEUED_SQL}",
-        (row["recipient_id"], row["target_session_id"], row["seq"]),
+        f"AND target_session_id IS ? AND seq<=? AND {QUEUED_SQL}"
+        + (" AND target_branch_id IS ?" if branch_routes else ""),
+        (*params, row["target_branch_id"]) if branch_routes else params,
     ) as cursor:
         position = await cursor.fetchone()
     assert position is not None
-    blocker = await find_blocker(db, row["delivery_id"])
+    blocker = await find_blocker(db, row["delivery_id"], branch_routes=branch_routes)
     return delivery_projection(row, position=position[0], blocker=blocker)
 
 

@@ -122,6 +122,21 @@ describe("agent template contracts", () => {
     expect(detail.path_request).toEqual([]);
   });
 
+  it("keeps the user turn time rule in a template request", () => {
+    const created = AgentTemplateCreateRequestSchema.parse({
+      metadata,
+      context_policy: {
+        overrides: { current_time_at: "user_turn_start", include_turn_number: true },
+      },
+    });
+    expect(created.context_policy?.overrides?.current_time_at).toBe("user_turn_start");
+    expect(created.context_policy?.overrides?.include_turn_number).toBe(true);
+    expect(
+      AgentTemplateCreateRequestSchema.parse({ metadata, context_policy: { overrides: {} } })
+        .context_policy?.overrides?.current_time_at,
+    ).toBeNull();
+  });
+
   it("rejects unknown fields on template contracts", () => {
     expect(() => AgentTemplateCreateRequestSchema.parse({ metadata, unknown: true })).toThrow();
     expect(() => AgentTemplateMetadataViewSchema.parse({ ...metadata, unknown: 1 })).toThrow();

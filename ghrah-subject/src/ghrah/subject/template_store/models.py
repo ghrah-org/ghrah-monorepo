@@ -124,8 +124,10 @@ class AgentTemplatePersistenceOverrides(_TemplateModel):
 
 
 class AgentTemplateContextOverrides(_TemplateModel):
-    """``context_policy.overrides``：只允许 ``persistence`` 一组。"""
+    """``context_policy.overrides``的持久化与模型上下文选项。"""
 
+    current_time_at: Literal["user_turn_start"] | None = None
+    include_turn_number: bool = False
     persistence: AgentTemplatePersistenceOverrides | None = None
 
 

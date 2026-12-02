@@ -202,9 +202,18 @@ def _config(template: AgentTemplateConfig) -> AgentAssemblyConfig:
     policy = template.context_policy
     persistence = policy.overrides.persistence if policy.overrides is not None else None
     context = None
-    if policy.window is not None or persistence is not None:
+    current_time_at = policy.overrides.current_time_at if policy.overrides else None
+    include_turn_number = policy.overrides.include_turn_number if policy.overrides else False
+    if (
+        policy.window is not None
+        or persistence is not None
+        or current_time_at
+        or include_turn_number
+    ):
         context = AgentAssemblyContext(
             window=policy.window,
+            current_time_at=current_time_at,
+            include_turn_number=include_turn_number,
             persistence=(
                 {
                     "type": persistence.type,

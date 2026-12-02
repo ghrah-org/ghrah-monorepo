@@ -600,3 +600,10 @@ class TestAbilityGrantPolicy:
         monkeypatch.setenv("GHRAH_SUBJECT_ABILITY_GRANT_POLICY", '{"rules": [{"package": "FS"}]}')
         with pytest.raises(ValueError, match="授权策略无效"):
             SubjectConfig.from_env()
+
+
+def test_prompt_behavior_is_explicit_deployment_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GHRAH_SUBJECT_PROMPT_BEHAVIOR", raising=False)
+    assert SubjectConfig.from_env().prompt_behavior == ""
+    monkeypatch.setenv("GHRAH_SUBJECT_PROMPT_BEHAVIOR", "Report failures.")
+    assert SubjectConfig.from_env().prompt_behavior == "Report failures."

@@ -865,6 +865,35 @@ class TestLocalAbilityExecutor:
         assert resolved_event.promise_id == request_event.promise_id
 
     @pytest.mark.asyncio
+    async def test_hitl_response_can_arrive_during_request_publication(self):
+        """前端看到审批请求时，promise 与当前执行的等待必须已可查询。"""
+        from ghrah.ability.execution.execution_services import USER_TURN_SCOPE
+
+        scope = object()
+        registry = HITLPromiseRegistry()
+        publisher = AsyncMock(spec=EventPublisher)
+        executor = LocalAbilityExecutor(
+            agent_name="test-agent", event_publisher=publisher, hitl_promise_registry=registry
+        )
+        call, services = _make_context(member="write_file", tool_call_id="fast-reply")
+        services.set(USER_TURN_SCOPE, scope)
+
+        async def respond(event):
+            if isinstance(event, HITLRequestEvent):
+                assert executor.hitl_store.has_waiting_turn(scope)
+                assert registry.resolve(event.promise_id) == (
+                    "test-agent",
+                    "write_file",
+                    "fast-reply",
+                )
+                assert executor.receive_hitl_response("write_file", "fast-reply", approved=True)
+
+        publisher.publish.side_effect = respond
+        outcome = await executor.handle_hitl_hook_result(HookResult.hitl(), call, services)
+        assert outcome.outcome == "approved"
+        assert not executor.hitl_store.has_waiting_turn(scope)
+
+    @pytest.mark.asyncio
     async def test_hitl_promise_registry_lifecycle(self):
         """promise 注册表：请求时登记 → 审批后移除；超时按三元组惰性清理。"""
         registry = HITLPromiseRegistry()

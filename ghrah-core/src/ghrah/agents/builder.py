@@ -21,6 +21,7 @@ from typing import Any
 
 from ghrah.ability.execution.executor import AbilityExecutor, LocalAbilityExecutor
 from ghrah.agents.base import ActorAgent
+from ghrah.context.assembly.stable import render_agent_prompt
 from ghrah.context.manager import ContextManager
 from ghrah.context.persistence import create_persistence
 from ghrah.context.token_estimator import TokenEstimator
@@ -95,79 +96,10 @@ def _build_window_manager(
     )
 
 
-def _render_cluster_context_section(cluster_context: dict[str, Any]) -> str:
-    """渲染 [Cluster Context] prompt 注入段。
-
-    形状（截断上限已在 SupervisorActor.get_cluster_context 侧落实）：
-        [Cluster Context]
-        members:
-        - name: <name> | description: <desc> | tags: [a, b]
-
-    Args:
-        cluster_context: ``supervisor.get_cluster_context()`` 的返回
-
-    Returns:
-        渲染后的 prompt 段（不含尾随空行，由拼接方决定间距）
-    """
-    members = cluster_context.get("members", [])
-    lines = ["[Cluster Context]"]
-    if members:
-        lines.append("members:")
-        for m in members:
-            tags = ", ".join(m.get("tags", []))
-            tag_part = f" | tags: [{tags}]" if tags else ""
-            lines.append(
-                f"- name: {m.get('name', '')} | description: {m.get('description', '')}{tag_part}"
-            )
-    else:
-        lines.append("members: (empty)")
-    return "\n".join(lines)
-
-
-def _render_environment_section(environment_info: dict[str, Any]) -> str:
-    """渲染 [Environment] prompt 注入段（授权边界可查询，008 T-2）。
-
-    形状（由 CoreUnit spawn 流程组装快照）：
-        [Environment]
-        deployment: subject-mounted
-        workspace_root: /path/to/ws
-        allowed_roots:
-        - /path/to/ws
-        hitl_timeout: 300s
-        hitl_consecutive_timeout_limit: 0 (disabled)
-
-    Args:
-        environment_info: 环境快照 dict
-
-    Returns:
-        渲染后的 prompt 段（不含尾随空行，由拼接方决定间距）
-    """
-    lines = ["[Environment]"]
-    deployment = environment_info.get("deployment", "")
-    lines.append(f"deployment: {deployment or 'standalone'}")
-    for key in ("workspace_root", "default_working_dir"):
-        value = environment_info.get(key)
-        if value:
-            lines.append(f"{key}: {value}")
-    roots = environment_info.get("allowed_roots") or []
-    if roots:
-        lines.append("allowed_roots:")
-        lines.extend(f"- {root}" for root in roots)
-    hitl_timeout = environment_info.get("hitl_timeout")
-    if hitl_timeout is not None:
-        lines.append(f"hitl_timeout: {hitl_timeout}s")
-    limit = environment_info.get("hitl_consecutive_timeout_limit")
-    if limit:
-        lines.append(f"hitl_consecutive_timeout_limit: {limit}")
-        lines.append(f"hitl_degraded_timeout: {environment_info.get('hitl_degraded_timeout')}s")
-    return "\n".join(lines)
-
-
 def _build_context_manager(
     config: AgentConfig,
     persistence_factory: Callable[[AgentConfig], Any] | None = None,
     llm_factory: Callable[[AgentConfig], LLMProtocol] | None = None,
-    supervisor: Any = None,
     estimator: TokenEstimator | None = None,
     ability_content: Any = None,
 ) -> ContextManager:
@@ -183,11 +115,6 @@ def _build_context_manager(
     compact 回合、recall 经 ContextManager.token_estimator 出口共用同一
     实例；None 时全线回落模块级默认实例。
 
-    集群身份注入（``config.cluster_context_injection=True`` 且 supervisor
-    提供 ``get_cluster_context``）时，[Cluster Context] 段前置拼接
-    system_prompt 头部；supervisor 不可用或缺方法 → 跳过注入 + warning
-    （不阻断——structural typing 的 Subject 侧实现可能未提供该方法）。
-
     auto_persist 默认值（per-agent 注入语义）：``persistence_factory`` 注入
     即表达持久化意图（Subject 生产路径），无 context_config 显式声明时
     默认开启；未注入且无 context_config 时维持 False（standalone 测试
@@ -195,43 +122,7 @@ def _build_context_manager(
     """
     from ghrah.chat.factory import ChatMessageFactory
 
-    system_prompt = config.system_prompt
-    if config.cluster_context_injection:
-        get_ctx = getattr(supervisor, "get_cluster_context", None)
-        if callable(get_ctx):
-            try:
-                section = _render_cluster_context_section(get_ctx())
-                system_prompt = f"{section}\n\n{system_prompt}" if system_prompt else section
-            except Exception:
-                logger.warning(
-                    "Cluster context injection failed for agent '%s' — skipping",
-                    config.name,
-                    exc_info=True,
-                )
-        else:
-            logger.warning(
-                "cluster_context_injection=True but supervisor unavailable "
-                "or lacks get_cluster_context — skipping injection for '%s'",
-                config.name,
-            )
-
-    # 环境信息注入（[Environment] 段前置；零隐式——须显式开关 + 快照齐备）
-    if config.environment_context_injection and config.environment_info:
-        try:
-            env_section = _render_environment_section(config.environment_info)
-            system_prompt = f"{env_section}\n\n{system_prompt}" if system_prompt else env_section
-        except Exception:
-            logger.warning(
-                "Environment injection failed for agent '%s' — skipping",
-                config.name,
-                exc_info=True,
-            )
-    elif config.environment_context_injection:
-        logger.warning(
-            "environment_context_injection=True but environment_info missing "
-            "— skipping injection for '%s'",
-            config.name,
-        )
+    system_prompt = render_agent_prompt(config.system_prompt, config.prompt_behavior)
 
     # 窗口管理器恒建：预算落定/观测与消息压缩是两个独立职责。
     # WindowManager 是预算的唯一载体（resolve_budget_from_capabilities 挂在它身上），
@@ -359,7 +250,6 @@ class AgentBuilder:
             config,
             persistence_factory,
             llm_factory=resolved_llm_factory,
-            supervisor=supervisor,
             ability_content=ability_content,
         )
 
@@ -368,7 +258,6 @@ class AgentBuilder:
                 config,
                 persistence_factory,
                 llm_factory=resolved_llm_factory,
-                supervisor=supervisor,
                 ability_content=ability_content,
             )
 

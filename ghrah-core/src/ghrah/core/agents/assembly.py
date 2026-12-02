@@ -139,7 +139,8 @@ def _build_config(spec: AgentAssemblySpec, workspace_root: str | None) -> AgentC
     config = spec.config
     if config is None:  # pragma: no cover - 由 AgentAssemblySpec 的校验保证
         raise AssemblyError("assembly spec without config cannot be created")
-    window = build_window_from_dict(config.context.window) if config.context else None
+    window_data = config.context.window if config.context else None
+    window = build_window_from_dict(window_data) if window_data is not None else None
     overrides = (
         build_model_overrides_from_dict(config.model.model_overrides)
         if config.model.model_overrides
@@ -155,6 +156,8 @@ def _build_config(spec: AgentAssemblySpec, workspace_root: str | None) -> AgentC
         communication_timeout=config.limits.communication_timeout,
         window=window,
         context=_build_context(spec),
+        current_time_at=config.context.current_time_at if config.context else None,
+        include_turn_number=config.context is not None and config.context.include_turn_number,
         model_overrides=overrides,
         workspace_root=workspace_root,
     )
@@ -371,6 +374,8 @@ def config_to_snapshot(config: AgentConfig) -> dict[str, Any]:
             asdict(config.model_overrides) if config.model_overrides is not None else None
         ),
         "workspace_root": config.workspace_root,
+        "current_time_at": config.current_time_at,
+        "include_turn_number": config.include_turn_number,
         "cluster_context_injection": config.cluster_context_injection,
         "environment_context_injection": config.environment_context_injection,
     }
@@ -393,6 +398,8 @@ def config_from_snapshot(data: dict[str, Any]) -> AgentConfig:
         context=ContextConfig(**context) if isinstance(context, dict) else None,
         model_overrides=ModelOverrides(**overrides) if isinstance(overrides, dict) else None,
         workspace_root=data.get("workspace_root"),
+        current_time_at=data.get("current_time_at"),
+        include_turn_number=data.get("include_turn_number") is True,
         cluster_context_injection=bool(data.get("cluster_context_injection", False)),
         environment_context_injection=bool(data.get("environment_context_injection", False)),
     )

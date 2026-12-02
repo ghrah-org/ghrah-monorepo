@@ -153,28 +153,37 @@ class MailboxReader:
             )
         ).fetchall()
         with_turns = await has_turns(self._db)
-        first_blocker = None
-        if any(row["state"] == "pending" and row["turn_id"] is None for row in rows):
-            first_blocker = await first_queue_blocker(
+        branch_routes = bool(rows and "target_branch_id" in rows[0].keys())
+        queued_branches = {
+            row["target_branch_id"] if branch_routes else None
+            for row in rows
+            if row["state"] == "pending" and row["turn_id"] is None
+        }
+        blockers = {
+            branch_id: await first_queue_blocker(
                 self._db,
                 recipient_id=self._identity.agent_id,
                 session_id=session_id,
                 with_turns=with_turns,
+                branch_routes=branch_routes,
+                branch_id=branch_id,
             )
+            for branch_id in queued_branches
+        }
         entries = []
-        queue_position = 0
+        queue_positions: dict[str | None, int] = {}
         for row in rows:
+            branch_id = row["target_branch_id"] if branch_routes else None
             queued = row["state"] == "pending" and row["turn_id"] is None
             if queued and row["consumed_node_id"] is None and row["parked"] == 0:
-                queue_position += 1
+                queue_positions[branch_id] = queue_positions.get(branch_id, 0) + 1
+            blocker = blockers.get(branch_id)
             item = delivery_projection(
                 row,
-                position=queue_position if queued else 0,
-                blocker=(
-                    first_blocker
-                    if queued and first_blocker is not None and first_blocker["seq"] < row["seq"]
-                    else None
-                ),
+                position=queue_positions.get(branch_id, 0) if queued else 0,
+                blocker=blocker
+                if queued and blocker is not None and blocker["seq"] < row["seq"]
+                else None,
             )
             entries.append(
                 {

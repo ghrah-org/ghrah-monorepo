@@ -95,7 +95,7 @@
 @card 定义面 | ability.yaml v2 · members 数组 #81-定义面-v2members-数组与-datapath
 @card 执行 | executor · Hook · HITL #84-执行localabilityexecutor-八步
 @card 工具面 | static / progressive · 5 个元工具 #86-工具面toolsurfaceruntime
-@card 技能面 | skill_reminder · read 地址 #86-工具面toolsurfaceruntime
+@card 技能面 | Skill provider · read 地址 #86-工具面toolsurfaceruntime
 @card 内置包 | 6 包 · 28 成员 #82-内置包与预装包
 @group 接口实现
 @card CoreUnit | 31 条命令 #61-coreunit-与-34-字段配置
@@ -938,7 +938,7 @@ Agent 的**自动拉起不在 Core**：Core 只负责「被要求时拉起/停�
 @layer 模型可见面
 @card 工具面 | ToolSurfaceRuntime · static / progressive #86-工具面toolsurfaceruntime
 @card 元工具 | search · describe · execute · bind · unbind #86-工具面toolsurfaceruntime
-@card 技能面 | skill_reminder · 每轮注入 · read 地址 #86-工具面toolsurfaceruntime
+@card 技能面 | Skill provider · 每轮注入 · read 地址 #86-工具面toolsurfaceruntime
 @note 硬边界：运行期不读安装目录 #88-运行期不读安装目录
 ```
 
@@ -1040,7 +1040,7 @@ HITL 的固定步骤：
 | progressive | 只下发元工具 `search_tools` / `describe_tool` / `execute_tool` / `bind_member` / `unbind_member`，其余工具按需发现、加载 |
 | 命名 | `assign_tool_names` 是纯函数：成员键 → 工具名；重名整批改写为 `<package>__<key>`，长度上限 64，超长取前 54 + `__` + sha256 前 8 位；保留名冲突直接拒绝，不静默改名 |
 | 预算 | 定义 token 占比默认 2%；静态工具上限 20；auto 硬上限 30；单次搜索默认 8（硬上限 20）；已加载集默认 8；显式 static 绝对上限 64 |
-| 技能目录 | `skill_reminder()` 每轮注入已绑定技能；未绑定可见技能只给一行绑定提示；纯技能包照常进目录 |
+| 技能目录 | `context/assembly/skill.py` 提供已绑定技能的请求快照；未绑定可见技能只给一行绑定提示；纯技能包照常进目录 |
 | 失效 | 成员被撤销/卸载时从 `ready` 与绑定集自然掉出；`refresh` 重建 static 集 |
 
 ### 8.7 成员实体：`Member`
