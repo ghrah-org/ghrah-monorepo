@@ -96,6 +96,7 @@ from ghrah.core.events import (
     ContextUsageUpdatedEvent,
     CoreEvent,
     CoreEventType,
+    GenerationPreviewEvent,
     HITLRequestEvent,
     HITLResolvedEvent,
     SessionActivatedEvent,
@@ -323,6 +324,7 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
         CoreEventType.AGENT_ERROR.value: "agent_error",
         CoreEventType.AGENT_RESPONSE.value: "agent_response",
         CoreEventType.CONTEXT_USAGE_UPDATED.value: "context_usage_updated",
+        CoreEventType.GENERATION_PREVIEW.value: "generation_preview",
         CoreEventType.SESSION_CREATED.value: "session_created",
         CoreEventType.SESSION_ACTIVATED.value: "session_activated",
         CoreEventType.SESSION_ARCHIVED.value: "session_archived",
@@ -372,6 +374,16 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
         if event.content_blocks is not None:
             payload_update["content_blocks"] = event.content_blocks
         payload.update(payload_update)
+    elif isinstance(event, GenerationPreviewEvent):
+        payload.update(
+            {
+                "generation_id": event.generation_id,
+                "room_id": event.room_id,
+                "cursor": event.cursor,
+                "text": event.text,
+                "status": event.status,
+            }
+        )
     elif isinstance(event, ContextUsageUpdatedEvent):
         payload.update(
             {

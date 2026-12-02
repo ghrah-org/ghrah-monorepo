@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 
 import { useChatStore, useConnectionStore, useRoomsStore } from "@ghrah/observer-core";
-import type { RoomInfoPayload, RoomLogEntryPayload } from "@ghrah/protocol";
+import type {
+  GenerationPreviewPayload,
+  RoomInfoPayload,
+  RoomLogEntryPayload,
+} from "@ghrah/protocol";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,6 +196,53 @@ describe("ChatPanel", () => {
     expect(wrapper.text()).toContain("pending-r1");
     expect(wrapper.text()).not.toContain("pending-r2");
     expect(entries[1].classes()).toContain("entry-pending");
+  });
+
+  it("shows a streaming bubble until the room log or a cancellation replaces it", async () => {
+    const { rooms, chat } = setup();
+    const frame = (
+      overrides: Partial<GenerationPreviewPayload> = {},
+    ): GenerationPreviewPayload => ({
+      project_id: "p1",
+      agent_id: "a1",
+      cluster_id: "c1",
+      agent_name: "architect",
+      generation_id: "g1",
+      room_id: "r1",
+      cursor: 1,
+      text: "partial",
+      status: "open",
+      ...overrides,
+    });
+    chat.applyGenerationPreview(frame());
+    const wrapper = mountPanel("r1");
+    await wrapper.vm.$nextTick();
+    expect(rooms.logs.get("r1") ?? []).toHaveLength(0);
+    expect(wrapper.find(".entry-streaming").text()).toContain("partial");
+
+    chat.applyGenerationPreview(frame({ cursor: 2, text: "partial answer" }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".entry-streaming").text()).toContain("partial answer");
+    expect(rooms.logs.get("r1") ?? []).toHaveLength(0);
+
+    const entry = logEntry("r1", 1, "architect", "agent", "partial answer");
+    rooms.setRoomLog("r1", [entry]);
+    chat.onRoomLogAppended(entry, "p1");
+    chat.applyGenerationPreview(frame({ cursor: 3, text: "late" }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".entry-streaming").exists()).toBe(false);
+    expect(wrapper.findAll(".chat-entry")).toHaveLength(1);
+    expect(wrapper.text()).toContain("partial answer");
+    expect(rooms.logs.get("r1")).toHaveLength(1);
+
+    chat.applyGenerationPreview(frame({ generation_id: "g2", cursor: 1, text: "again" }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".entry-streaming").text()).toContain("again");
+    chat.applyGenerationPreview(frame({ generation_id: "g2", status: "cancelled", text: "again" }));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".entry-streaming").exists()).toBe(false);
+    expect(wrapper.findAll(".chat-entry")).toHaveLength(1);
+    expect(rooms.logs.get("r1")).toHaveLength(1);
   });
 
   it("handleSend calls roomSend and adds pending entry", async () => {

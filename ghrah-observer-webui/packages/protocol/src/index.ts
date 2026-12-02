@@ -47,6 +47,8 @@ export {
   AbilityResultPayloadSchema,
   type ActionChainUpdatedPayload,
   ActionChainUpdatedPayloadSchema,
+  type GenerationPreviewPayload,
+  GenerationPreviewPayloadSchema,
   type ActionNode,
   ActionNodeSchema,
   type ActionResultItem,

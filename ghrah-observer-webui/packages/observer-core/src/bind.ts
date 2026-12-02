@@ -9,6 +9,7 @@ import type {
   BranchListResultPayload,
   CommandResultPayload,
   ContextUsageUpdatedPayload,
+  GenerationPreviewPayload,
   HITLRequestPayload,
   HITLResolvedPayload,
   ManifestAbilityEventPayload,
@@ -394,6 +395,9 @@ export function connectStores(
       if (room) chat.onRoomLogAppended(payload.entry, room.project_id);
     });
   });
+  client.on(EventType.GENERATION_PREVIEW, (msg: ServerMessage) => {
+    chat.applyGenerationPreview(msg.payload as GenerationPreviewPayload);
+  });
 
   const ordinaryProjectEvent = (msg: ServerMessage) => {
     const payload = msg.payload as ProjectEventPayload | ProjectAgentEventPayload;
@@ -547,6 +551,7 @@ export function connectStores(
     EventType.AGENT_TERMINATED,
     EventType.ACTION_CHAIN_UPDATED,
     EventType.CONTEXT_USAGE_UPDATED,
+    EventType.GENERATION_PREVIEW,
     EventType.HITL_REQUEST,
     EventType.AGENT_ERROR,
     EventType.MANIFEST_ABILITY_CREATED,

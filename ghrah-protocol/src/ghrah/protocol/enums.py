@@ -205,6 +205,7 @@ class EventType(StrEnum):
     HITL_REQUEST = "hitl_request"
     HITL_RESOLVED = "hitl_resolved"
     CONTEXT_USAGE_UPDATED = "context_usage_updated"
+    GENERATION_PREVIEW = "generation_preview"
     WORKSPACE_CREATED = "workspace_created"
     WORKSPACE_DESTROYED = "workspace_destroyed"
     WORKSPACE_SNAPSHOT_CREATED = "workspace_snapshot_created"

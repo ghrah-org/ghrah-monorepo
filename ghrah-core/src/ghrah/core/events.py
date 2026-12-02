@@ -26,6 +26,7 @@ __all__ = [
     "AgentErrorEvent",
     "AgentResponseEvent",
     "ContextUsageUpdatedEvent",
+    "GenerationPreviewEvent",
     "SessionCreatedEvent",
     "SessionActivatedEvent",
     "SessionArchivedEvent",
@@ -58,6 +59,7 @@ class CoreEventType(str, Enum):  # noqa: UP042
     AGENT_ERROR = "agent_error"
     AGENT_RESPONSE = "agent_response"
     CONTEXT_USAGE_UPDATED = "context_usage_updated"
+    GENERATION_PREVIEW = "generation_preview"
     SESSION_CREATED = "session_created"
     SESSION_ACTIVATED = "session_activated"
     SESSION_ARCHIVED = "session_archived"
@@ -142,6 +144,21 @@ class ActionChainUpdatedEvent(CoreEvent):
     event_type: CoreEventType = field(default=CoreEventType.ACTION_CHAIN_UPDATED, init=False)
     node: dict[str, Any] = field(default_factory=dict)
     branch: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class GenerationPreviewEvent(CoreEvent):
+    """一次模型生成的可见正文快照。
+
+    只供观察端投影。取消或失败时正文不进入消息历史。
+    """
+
+    event_type: CoreEventType = field(default=CoreEventType.GENERATION_PREVIEW, init=False)
+    generation_id: str = ""
+    room_id: str = ""
+    cursor: int = 0
+    text: str = ""
+    status: str = "open"
 
 
 @dataclass

@@ -29,6 +29,9 @@ export interface ChatEntry {
   targets?: string[];
   pending?: boolean;
   error?: string;
+  /** 模型生成中的临时正文。房间日志或取消后删除，不进入历史。 */
+  streaming?: boolean;
+  generationId?: string;
 }
 
 export interface FileChange {

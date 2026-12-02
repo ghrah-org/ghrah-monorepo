@@ -67,7 +67,7 @@ const sticky = ref(true);
 
 const room = computed(() => rooms.rooms.get(props.roomId) ?? null);
 
-/** 该 room 历史（room log 投影） + 本 room 的 pending/error 乐观层，按序合并。 */
+/** 房间日志、进行中的模型预览，以及本房间尚未被日志确认的人类消息。 */
 const roomEntries = computed<ChatEntry[]>(() => {
   const projectId = props.projectId;
   const roomId = props.roomId;
@@ -84,13 +84,14 @@ const roomEntries = computed<ChatEntry[]>(() => {
           : undefined;
       return roomLogToChatEntries(entry, { projectId, agentId });
     });
+  const streaming = chat.previewsForRoom(projectId, roomId);
   const pending = chat.allEntries.filter(
     (e) =>
       (e.pending === true || e.error !== undefined) &&
       e.projectId === projectId &&
       e.roomId === roomId,
   );
-  return [...history, ...pending];
+  return [...history, ...streaming, ...pending];
 });
 
 const canChat = computed(() => room.value !== null && connection.state === "connected");
@@ -296,7 +297,11 @@ function isText(block: ContentBlock): block is Extract<ContentBlock, { type: "te
       <div
         v-for="entry in roomEntries"
         :key="`${entry.nodeId}-${entry.childSeq}`"
-        :class="['chat-entry', entryClass(entry), { 'entry-pending': entry.pending }]"
+        :class="[
+          'chat-entry',
+          entryClass(entry),
+          { 'entry-pending': entry.pending, 'entry-streaming': entry.streaming },
+        ]"
       >
         <div class="entry-header">{{ entryHeader(entry) }}</div>
 

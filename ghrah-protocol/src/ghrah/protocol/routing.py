@@ -26,6 +26,7 @@ AGENT_SCOPED_EVENT_TYPES: frozenset[str] = frozenset(
         EventType.HITL_REQUEST.value,
         EventType.HITL_RESOLVED.value,
         EventType.CONTEXT_USAGE_UPDATED.value,
+        EventType.GENERATION_PREVIEW.value,
         EventType.SESSION_CREATED.value,
         EventType.SESSION_ACTIVATED.value,
         EventType.SESSION_ARCHIVED.value,

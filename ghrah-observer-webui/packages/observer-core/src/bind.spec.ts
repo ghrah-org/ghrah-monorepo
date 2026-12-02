@@ -514,6 +514,54 @@ describe("connectStores", () => {
       expect(chatStore.allEntries).toHaveLength(0);
     });
 
+    it("generation_preview updates the temporary bubble and a room log removes it", async () => {
+      await connectClient();
+      const chatStore = useChatStore();
+      useRoomsStore().onRoomCreated({ room: makeRoom("r1") as never });
+      internals(client)._dispatch(
+        EventType.GENERATION_PREVIEW,
+        makeMsg(EventType.GENERATION_PREVIEW, {
+          project_id: "p1",
+          agent_id: "a1",
+          cluster_id: "c1",
+          agent_name: "agent-1",
+          generation_id: "g1",
+          room_id: "r1",
+          cursor: 1,
+          text: "partial",
+          status: "open",
+        }),
+      );
+      expect(chatStore.previewsForRoom("p1", "r1").map((entry) => entry.content)).toEqual([
+        "partial",
+      ]);
+      expect(useRoomsStore().logs.get("r1") ?? []).toHaveLength(0);
+
+      internals(client)._dispatch(
+        EventType.ROOM_LOG_APPENDED,
+        makeMsg(EventType.ROOM_LOG_APPENDED, {
+          entry: makeLogEntry("r1", { data: { message: "partial" } }),
+        }),
+      );
+      expect(chatStore.previewsForRoom("p1", "r1")).toEqual([]);
+      expect(useRoomsStore().logs.get("r1")).toHaveLength(1);
+      internals(client)._dispatch(
+        EventType.GENERATION_PREVIEW,
+        makeMsg(EventType.GENERATION_PREVIEW, {
+          project_id: "p1",
+          agent_id: "a1",
+          cluster_id: "c1",
+          agent_name: "agent-1",
+          generation_id: "g1",
+          room_id: "r1",
+          cursor: 2,
+          text: "late",
+          status: "open",
+        }),
+      );
+      expect(chatStore.previewsForRoom("p1", "r1")).toEqual([]);
+    });
+
     it("action_chain_updated no longer feeds chat store", async () => {
       await connectClient();
       const chatStore = useChatStore();

@@ -16,6 +16,7 @@ import {
   DestroyWorkspacePayloadSchema,
   ErrorPayloadSchema,
   ExecuteAbilityPayloadSchema,
+  GenerationPreviewPayloadSchema,
   GetAgentInfoPayloadSchema,
   GetChainHistoryPayloadSchema,
   HealthCheckPayloadSchema,
@@ -646,6 +647,19 @@ describe("Event payload schemas", () => {
     });
     expect(result.message_type).toBe("result");
     expect(result.metadata).toEqual({});
+  });
+
+  it("GenerationPreviewPayloadSchema keeps the snapshot fields", () => {
+    const result = GenerationPreviewPayloadSchema.parse({
+      agent_name: "agent-1",
+      generation_id: "gen-1",
+      cursor: 2,
+      status: "open",
+    });
+    expect(result.agent_name).toBe("agent-1");
+    expect(result.cursor).toBe(2);
+    expect(result.text).toBe("");
+    expect(result.room_id).toBe("");
   });
 
   it("ActionChainUpdatedPayloadSchema with default node", () => {

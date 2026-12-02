@@ -8,7 +8,7 @@ Agent 生命周期/能力/订阅/HITL/集群命令与事件、上下文占用与
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -206,6 +206,24 @@ class ActionChainUpdatedPayload(BaseModel):
     agent_name: str
     node: dict[str, Any] = Field(default_factory=dict)
     branch: dict[str, Any] | None = None
+
+
+class GenerationPreviewPayload(BaseModel):
+    """一次模型生成的可见正文快照。
+
+    这不是对话事实。观察端只把它当作临时气泡；权威正文仍由房间日志承载。
+    ``cursor`` 在同一次 ``generation_id`` 内单调递增，慢客户端可以丢掉较旧的帧。
+    """
+
+    project_id: str = ""
+    agent_id: str = ""
+    cluster_id: str = ""
+    agent_name: str
+    generation_id: str
+    room_id: str = ""
+    cursor: int
+    text: str = ""
+    status: Literal["open", "completed", "cancelled", "failed"]
 
 
 class AgentErrorPayload(BaseModel):

@@ -1,4 +1,4 @@
-import type { RoomLogEntryPayload } from "@ghrah/protocol";
+import type { GenerationPreviewPayload, RoomLogEntryPayload } from "@ghrah/protocol";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useChatStore } from "./chat.js";
@@ -67,4 +67,48 @@ describe("useChatStore", () => {
     store.clearAll();
     expect(store.addPendingEntry(pending()).childSeq).toBe(-1);
   });
+
+  it("grows a preview bubble and drops it when the room log arrives", () => {
+    const store = useChatStore();
+    store.applyGenerationPreview(preview({ cursor: 1, text: "hel" }));
+    store.applyGenerationPreview(preview({ cursor: 2, text: "hello" }));
+    store.applyGenerationPreview(preview({ cursor: 1, text: "stale" }));
+    expect(store.previewsForRoom("p1", "r1").map((entry) => entry.content)).toEqual(["hello"]);
+    expect(store.entries).toHaveLength(0);
+
+    store.onRoomLogAppended(
+      log({ author: "architect", author_type: "agent", data: { message: "hello" } }),
+      "p1",
+    );
+    expect(store.previewsForRoom("p1", "r1")).toEqual([]);
+    expect(store.entries).toHaveLength(0);
+    store.applyGenerationPreview(preview({ cursor: 3, text: "late" }));
+    expect(store.previewsForRoom("p1", "r1")).toEqual([]);
+  });
+
+  it("drops a cancelled preview and ignores a late frame of that generation", () => {
+    const store = useChatStore();
+    store.applyGenerationPreview(preview());
+    store.applyGenerationPreview(preview({ status: "cancelled", text: "hello" }));
+    expect(store.previewsForRoom("p1", "r1")).toEqual([]);
+    store.applyGenerationPreview(preview({ cursor: 4, text: "again" }));
+    expect(store.previewsForRoom("p1", "r1")).toEqual([]);
+    store.applyGenerationPreview(preview({ generation_id: "g2", cursor: 1, text: "next" }));
+    expect(store.previewsForRoom("p1", "r1").map((entry) => entry.content)).toEqual(["next"]);
+  });
 });
+
+function preview(overrides: Partial<GenerationPreviewPayload> = {}): GenerationPreviewPayload {
+  return {
+    project_id: "p1",
+    agent_id: "a1",
+    cluster_id: "c1",
+    agent_name: "architect",
+    generation_id: "g1",
+    room_id: "r1",
+    cursor: 1,
+    text: "hello",
+    status: "open",
+    ...overrides,
+  };
+}
