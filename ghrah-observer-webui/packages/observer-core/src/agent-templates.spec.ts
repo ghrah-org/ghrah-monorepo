@@ -109,4 +109,17 @@ describe("AgentTemplatesApi", () => {
     ]);
     expect(calls[2]?.body).toEqual({ expected_revision: 3 });
   });
+
+  it("unarchives with the expected revision and returns the restored detail", async () => {
+    const { http, calls } = fakeHttp();
+    const restored = await new AgentTemplatesApi(http).unarchive("a/b", 1);
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: "/api/v1/agent-templates/a%2Fb/unarchive",
+        body: { expected_revision: 1 },
+      },
+    ]);
+    expect(restored).toMatchObject({ revision: 1, archived_at: null });
+  });
 });

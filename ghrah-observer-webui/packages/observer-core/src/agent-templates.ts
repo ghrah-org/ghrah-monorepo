@@ -19,6 +19,7 @@ import type {
   AgentTemplateListView,
   AgentTemplateReferencesView,
   AgentTemplateRevisionsView,
+  AgentTemplateUnarchiveRequest,
   AgentTemplateUpdateRequest,
 } from "@ghrah/protocol";
 
@@ -89,6 +90,15 @@ export class AgentTemplatesApi {
     const raw = await this.http.post<unknown>(`${AgentTemplatesApi.item(templateId)}/archive`, {
       expected_revision: expectedRevision,
     });
+    return AgentTemplateDetailViewSchema.parse(raw);
+  }
+
+  async unarchive(templateId: string, expectedRevision: number): Promise<AgentTemplateDetailView> {
+    const body: AgentTemplateUnarchiveRequest = { expected_revision: expectedRevision };
+    const raw = await this.http.post<unknown>(
+      `${AgentTemplatesApi.item(templateId)}/unarchive`,
+      body,
+    );
     return AgentTemplateDetailViewSchema.parse(raw);
   }
 }

@@ -70,3 +70,5 @@ export const AgentTemplateUpdateRequestSchema = z.object({"expected_revision":z.
 export type AgentTemplateUpdateRequest = z.infer<typeof AgentTemplateUpdateRequestSchema>;
 export const AgentTemplateArchiveRequestSchema = z.object({"expected_revision":z.number().int().min(1)}).strict();
 export type AgentTemplateArchiveRequest = z.infer<typeof AgentTemplateArchiveRequestSchema>;
+export const AgentTemplateUnarchiveRequestSchema = z.object({"expected_revision":z.number().int().min(1)}).strict();
+export type AgentTemplateUnarchiveRequest = z.infer<typeof AgentTemplateUnarchiveRequestSchema>;
