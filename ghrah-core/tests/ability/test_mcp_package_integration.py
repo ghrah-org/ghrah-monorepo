@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from ast import literal_eval
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
@@ -379,7 +380,9 @@ async def test_snapshot_changes_reject_calls_and_release_sessions(
                 actor, AGENT, UnbindToolRequest(tool_name="echo", expected_revision=revision)
             )
         elif change == "version":
-            instance = await env.store.instance("mcp-local")
+            grants = await env.store.grants(ADMIN, AGENT)
+            instance_id = next(grant.instance_id for grant in grants if grant.alias == "local")
+            instance = await env.store.instance(instance_id)
             declaration = tmp_path / "next"
             declaration.mkdir()
             raw = (
@@ -393,9 +396,9 @@ async def test_snapshot_changes_reject_calls_and_release_sessions(
             await env.store.commit_version(ADMIN, version)
             await env.store.select_instance(
                 ADMIN,
-                "mcp-local",
+                instance_id,
                 version.digest,
-                tmp_path,
+                Path(instance["root"]) if instance["root"] else None,
                 expected_revision=instance["revision"],
             )
         else:
