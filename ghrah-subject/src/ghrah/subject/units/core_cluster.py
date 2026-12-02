@@ -272,20 +272,31 @@ class CoreClusterRegistryUnit(SubjectUnit):
 
                 def bind_shell(project_id: str) -> ConfinedShellRunner:
                     async def execute_shell(
-                        command: str, cwd: str, roots: tuple[str, ...], excluded: tuple[str, ...]
+                        command: str,
+                        cwd: str,
+                        roots: tuple[str, ...],
+                        excluded: tuple[str, ...],
+                        write_roots: tuple[str, ...],
                     ) -> ShellExecution:
                         store = ctx.get(PROJECT_STORE.name)
                         project = await store.get(project_id)
                         if project is None:
                             raise WorkingDirectoryError("Shell project is unavailable")
                         protected = await protected_project_roots()
-                        mounts = tuple(workspace.project_workspace_roots(project).values())
+                        mounts = workspace.project_mounted_roots(project)
                         read_roots = intersect_roots(roots, mounts) if mounts else ()
+                        project_writes = tuple(
+                            root
+                            for root in write_roots
+                            if any(Path(root).is_relative_to(read_root) for read_root in read_roots)
+                            and any(Path(mount) in Path(root).parents for mount in mounts)
+                        )
                         return await sandbox.execute_shell(
                             command,
                             cwd,
                             read_roots,
                             (*excluded, *static_protected, *(str(path) for path in protected)),
+                            write_roots=project_writes,
                         )
 
                     return ConfinedShellRunner(execute_shell)

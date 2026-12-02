@@ -789,6 +789,7 @@ class AgentConfigGrantView(BaseModel):
     operations: list[AgentConfigOperationView] = Field(default_factory=list)
     skills: list[AgentConfigSkillView] = Field(default_factory=list)
     allowed_roots: list[str] = Field(default_factory=list)
+    shell_write_roots: list[str] = Field(default_factory=list)
 
 
 class AgentConfigAbilityView(BaseModel):

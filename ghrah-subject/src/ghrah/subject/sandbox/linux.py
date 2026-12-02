@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Linux Shell 的只读文件系统与无网络执行档案。"""
+"""Linux Shell 的文件边界与无网络执行档案。"""
 
 from __future__ import annotations
 
@@ -162,6 +162,7 @@ async def execute_linux_shell(
     timeout: float,
     max_output_bytes: int,
     runtime_roots: tuple[str, ...] = (),
+    write_roots: tuple[str, ...] = (),
 ) -> ShellExecution:
     """按调用创建 Bubblewrap 沙箱，在其中执行完整 Shell 文本。"""
     bwrap = shutil.which("bwrap", path=os.defpath) if sys.platform == "linux" else None
@@ -169,6 +170,17 @@ async def execute_linux_shell(
         raise RuntimeError("Linux sandbox requires Bubblewrap on the system PATH")
 
     directory, mounts = _mount_roots(cwd, read_roots, excluded, runtime_roots)
+    writable: list[Path] = []
+    for root in sorted(set(write_roots)):
+        path = Path(root)
+        if (
+            path.resolve(strict=True) != path
+            or not any(path.is_relative_to(read_root) for read_root in read_roots)
+            or any(_overlap(path, Path(runtime)) for runtime in runtime_roots)
+        ):
+            raise ValueError("Linux sandbox write root is outside the project read scope")
+        if not any(path.is_relative_to(parent) for parent in writable):
+            writable.append(path)
     with ExitStack() as stack:
         status = stack.enter_context(TemporaryFile())
         seccomp = stack.enter_context(TemporaryFile())
@@ -208,13 +220,17 @@ async def execute_linux_shell(
             *_runtime_mounts(),
         ]
         fds = [status.fileno(), seccomp.fileno()]
-        for root in mounts:
+        # 先挂只读父目录，再给已获授的子树单独挂载可写绑定。
+        for mount_option, root in (
+            *(("--ro-bind-fd", path) for path in mounts),
+            *(("--bind-fd", path) for path in writable),
+        ):
             fd = os.open(root, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
             stack.callback(os.close, fd)
             if os.readlink(f"/proc/self/fd/{fd}") != str(root):
-                raise ValueError("Linux sandbox read root changed before it could be mounted")
+                raise ValueError("Linux sandbox mount root changed before it could be mounted")
             fds.append(fd)
-            argv.extend(("--ro-bind-fd", str(fd), str(root)))
+            argv.extend((mount_option, str(fd), str(root)))
         for key, value in _ENV.items():
             argv.extend(("--setenv", key, value))
         argv.extend(

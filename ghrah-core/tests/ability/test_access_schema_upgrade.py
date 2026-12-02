@@ -5,7 +5,7 @@
 """旧关系库在保留既有授权的前提下升级到策略 schema。
 
 只验证「标识改名、不丢授权」：老库打开后列名切换为 ``scope``，已有行保留，
-版本标记升到 7，并添加策略表。
+版本标记升到 8，已有授予无写根。
 """
 
 from __future__ import annotations
@@ -61,14 +61,15 @@ CREATE INDEX idx_ability_changes_project_seq ON ability_changes(project,seq);
 """
 
 
-@pytest.mark.parametrize(("version", "tenant"), [(5, "project"), (6, "scope")])
+@pytest.mark.parametrize(("version", "tenant"), [(5, "project"), (6, "scope"), (7, "scope")])
 async def test_upgrade_keeps_grants(tmp_path: Path, version: int, tenant: str) -> None:
-    """v5 与 v6 的授权行在升级后均可读取。"""
+    """v5 至 v7 的授权行在升级后均可读取。"""
     db_path = tmp_path / "action_chain.db"
     async with aiosqlite.connect(db_path) as db:
         schema = _V5_SCHEMA
-        if version == 6:
-            schema = schema.replace("version=5", "version=6").replace("VALUES(5)", "VALUES(6)")
+        if version != 5:
+            schema = schema.replace("version=5", f"version={version}")
+            schema = schema.replace("VALUES(5)", f"VALUES({version})")
             schema = schema.replace("project", "scope")
         await db.executescript(schema)
         await db.execute(
@@ -89,6 +90,22 @@ async def test_upgrade_keeps_grants(tmp_path: Path, version: int, tenant: str) -
         await db.execute("INSERT INTO ability_agents VALUES(?,?,?)", ("scope-a", "alice", 7))
         await db.commit()
 
+    if version == 7:
+        offline = await AbilityAccessStore.open(
+            db_path,
+            "scope-a",
+            operators=frozenset({"deployment"}),
+            runs=lambda agent: None,
+            read_only=True,
+        )
+        try:
+            rows = await offline.grants(
+                AccessIdentity("scope-a", "deployment", None, operator=True), "alice"
+            )
+            assert rows[0].shell_write_roots == ()
+        finally:
+            await offline.close()
+
     store = await AbilityAccessStore.open(
         db_path,
         "scope-a",
@@ -101,12 +118,13 @@ async def test_upgrade_keeps_grants(tmp_path: Path, version: int, tenant: str) -
             AccessIdentity("scope-a", "deployment", None, operator=True), "alice"
         )
         assert [grant.alias for grant in grants] == ["files"]
+        assert grants[0].roots == ("/tmp",) and grants[0].shell_write_roots == ()
         async with store._db.execute("PRAGMA table_info(ability_grants)") as cursor:
             columns = {row["name"] for row in await cursor.fetchall()}
         assert "scope" in columns and "project" not in columns
         async with store._db.execute("SELECT version FROM ability_tree_schema") as cursor:
             row = await cursor.fetchone()
-        assert row is not None and row["version"] == 7
+        assert row is not None and row["version"] == 8
         async with store._db.execute("PRAGMA index_list(ability_changes)") as cursor:
             indexes = {row["name"] for row in await cursor.fetchall()}
         assert "idx_ability_changes_scope_seq" in indexes

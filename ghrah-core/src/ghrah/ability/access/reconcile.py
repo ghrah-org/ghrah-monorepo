@@ -71,6 +71,8 @@ class GrantInstance:
     version_digest: str
     definition: dict[str, Any]
     allowed_roots: tuple[str, ...] = ()
+    shell_write_roots: tuple[str, ...] = ()
+    grant_revision: int = 0
 
     @property
     def facts(self) -> GrantFacts:

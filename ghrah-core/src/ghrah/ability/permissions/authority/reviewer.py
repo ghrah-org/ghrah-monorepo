@@ -158,6 +158,19 @@ def _hard_denial(
             return f"path is outside the declared access scope with approval disabled: {path}", None
     category = None
     if intent.command is not None:
+        if facts.confined_shell:
+            if denied := facts.scope.denied_commands:
+                expression = classify_command_expression(intent.command)
+                segments = iter_classified_segments(expression)
+                if (
+                    expression.parse_warnings
+                    or not segments
+                    or any(
+                        command_in_scope(denied, shlex.join(segment.argv)) for segment in segments
+                    )
+                ):
+                    return "command conflicts with the declared Shell restrictions", None
+            return None, None
         if facts.scope.denied_commands and command_in_scope(
             facts.scope.denied_commands, intent.command
         ):
@@ -208,6 +221,8 @@ def _declaration_verdict(
             return allow("deployment auto-approves this member")
         if legacy_compat and not scope.require_hitl and not facts.require_approval_by_default:
             return deny("command requires approval but the deployment default disables it")
+        if facts.confined_shell:
+            return ask("confined Shell requires approval")
         return ask("command classification requires approval")
 
     if intent.paths:
@@ -394,7 +409,12 @@ class PermissionReviewer:
             policy_revision=snapshot.revision,
         )
         intent = self._intent(facts, call.arguments)
-        if intent.command is not None and not snapshot.explicit and self._shell_allow_lookup:
+        if (
+            intent.command is not None
+            and not facts.confined_shell
+            and not snapshot.explicit
+            and self._shell_allow_lookup
+        ):
             entries = await self._shell_allow_lookup()
             facts = replace(
                 facts, shell_allow=tuple((entry["kind"], entry["key"]) for entry in entries)

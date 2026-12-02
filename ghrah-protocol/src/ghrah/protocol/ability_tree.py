@@ -109,6 +109,7 @@ class AbilityNode(TreeModel):
     version_digest: str
     revision: int = Field(ge=0)
     allowed_roots: list[str]
+    shell_write_roots: list[str] = Field(default_factory=list)
     operations: list[OperationNode]
     skills: list[SkillNode] = Field(default_factory=list)
     skill: SkillNode | None = None
@@ -185,12 +186,14 @@ class GrantAbilityRequest(TreeModel):
     一个技能；``skills`` 用来一次授予同一包里的多个技能。``axes`` 显式覆盖
     成员的可见性与可用性，只能收紧或降级本次已授予的成员，不能新增成员。
     ``policy`` 是本次授予所依据策略的摘要，只用于变更历史审计。
+    ``shell_write_roots`` 明确指定已授予 Shell 的写目录。省略保留仍有效的根，空列表清除。
     """
 
     alias: TreeKey
     instance_id: TreeId
     members: list[TreeKey] = Field(default_factory=list)
     allowed_roots: list[str] = Field(default_factory=list)
+    shell_write_roots: list[str] | None = None
     skill: SkillReadScope | None = None
     skills: list[SkillReadScope] = Field(default_factory=list)
     whole_container: bool = False

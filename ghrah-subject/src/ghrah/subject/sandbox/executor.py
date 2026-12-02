@@ -230,6 +230,8 @@ class SandboxExecutor:
         cwd: str,
         read_roots: tuple[str, ...],
         excluded: tuple[str, ...],
+        *,
+        write_roots: tuple[str, ...] = (),
     ) -> ShellExecution:
         """使用 Linux 强制隔离执行 Shell，采用本服务的命令超时。"""
         if not self._started:
@@ -240,6 +242,7 @@ class SandboxExecutor:
             read_roots,
             excluded,
             runtime_roots=self._config.shell_runtime_roots,
+            write_roots=write_roots,
             timeout=self._config.default_timeout,
             max_output_bytes=self._config.max_output_bytes,
         )

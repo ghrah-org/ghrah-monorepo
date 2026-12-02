@@ -85,9 +85,9 @@ class _WorkspaceServiceAdapter:
         """提供 Workspace 解析出的受信运行目录。"""
         return self._manager.agent_working_directory(project, agent_id, protected_roots)
 
-    def project_workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
+    def project_mounted_roots(self, project: ProjectRecord) -> tuple[str, ...]:
         """提供项目当前登记的工作区根。"""
-        return self._manager.project_workspace_roots(project)
+        return self._manager.project_mounted_roots(project)
 
     def get_workspace_record(self, workspace_id: str) -> Any | None:
         return self._manager.get_record(workspace_id)

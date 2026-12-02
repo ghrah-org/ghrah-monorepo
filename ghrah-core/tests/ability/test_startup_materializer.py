@@ -903,7 +903,7 @@ async def test_confined_shell_denies_stale_read_roots_after_rebinding(store, tmp
     async def cwd() -> str:
         return str(nested)
 
-    async def shell(command, directory, roots, excluded):
+    async def shell(command, directory, roots, excluded, write_roots):
         seen.append(roots)
         return ShellExecution(0, "ok", "")
 

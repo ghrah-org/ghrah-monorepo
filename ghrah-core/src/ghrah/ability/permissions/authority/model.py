@@ -132,6 +132,7 @@ class PermissionFacts:
     safe_extra_commands: tuple[str, ...] = ()
     safe_extra_sub_commands: tuple[tuple[str, tuple[str, ...]], ...] = ()
     shell_allow: tuple[tuple[str, str], ...] = ()
+    confined_shell: bool = False
 
 
 @dataclass(frozen=True)

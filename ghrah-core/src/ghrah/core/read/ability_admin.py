@@ -72,6 +72,7 @@ def _grant_view(record: Any, digests: dict[str, dict[str, Any]]) -> AbilityGrant
         members=list(record.members),
         content=list(record.content),
         roots=list(record.roots),
+        shell_write_roots=list(record.shell_write_roots),
         axes=_axes_list(record.axes),
         revision=record.revision,
         source=record.source,

@@ -55,6 +55,7 @@ describe("AbilityControlClient", () => {
         instance_id: "files-1",
         members: [],
         allowed_roots: [],
+        shell_write_roots: null,
         skills: [],
         skill: null,
         whole_container: true,

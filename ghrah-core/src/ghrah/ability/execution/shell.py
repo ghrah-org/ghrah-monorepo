@@ -25,7 +25,27 @@ class ShellExecution:
 
 
 @dataclass(frozen=True, slots=True)
-class ConfinedShellRunner:
-    """接收完整 Shell 文本、已解析的 cwd、允许根和排除路径。"""
+class ShellGrant:
+    """隔离 Shell 在运行代次内使用的关系修订和文件根。"""
 
-    execute: Callable[[str, str, tuple[str, ...], tuple[str, ...]], Awaitable[ShellExecution]]
+    instance_id: str
+    revision: int
+    read_roots: tuple[str, ...]
+    write_roots: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ShellAuthorization:
+    """受信审查固定的策略修订，以及该模式是否可使用已有写根。"""
+
+    policy_revision: int
+    may_write: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ConfinedShellRunner:
+    """接收完整 Shell 文本、已解析的 cwd、读写根和排除路径。"""
+
+    execute: Callable[
+        [str, str, tuple[str, ...], tuple[str, ...], tuple[str, ...]], Awaitable[ShellExecution]
+    ]

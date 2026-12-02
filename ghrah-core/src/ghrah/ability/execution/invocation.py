@@ -18,7 +18,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ghrah.ability.execution.shell import ShellAuthorization
 
 __all__ = [
     "InvocationIdentity",
@@ -90,6 +93,8 @@ class OperationCall:
     # 执行端已确定本次调用的动态默认参数，包括没有默认值的情况。
     arguments_prepared: bool = False
     hitl_batch: HitlBatch | None = None
+    # 仅由受信权限执行器在审批后设置，模型参数不参与。
+    shell_authorization: ShellAuthorization | None = None
 
     def with_member(self, member: MemberReference) -> OperationCall:
         """返回固定为给定成员引用的调用。

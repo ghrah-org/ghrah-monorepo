@@ -139,9 +139,11 @@ async def test_linux_shell_uses_project_mounts_and_never_falls_back(
         execute_shell = SandboxExecutor.execute_shell
         received = []
 
-        async def capture(self, command, cwd, read_roots, excluded):
+        async def capture(self, command, cwd, read_roots, excluded, *, write_roots=()):
             received.append((command, cwd, read_roots))
-            return await execute_shell(self, command, cwd, read_roots, excluded)
+            return await execute_shell(
+                self, command, cwd, read_roots, excluded, write_roots=write_roots
+            )
 
         monkeypatch.setattr(SandboxExecutor, "execute_shell", capture)
         result = await invoke("cat marker | cat")

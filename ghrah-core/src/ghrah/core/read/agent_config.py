@@ -162,6 +162,7 @@ def _grant(item: AbilityGrantView) -> AgentConfigGrantView:
         operations=operations,
         skills=list(skills.values()),
         allowed_roots=item.roots,
+        shell_write_roots=item.shell_write_roots,
     )
 
 

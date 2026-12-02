@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from ghrah.protocol.permission_control import PermissionEffect
+from ghrah.protocol.permission_control import PermissionEffect, PermissionMode
 
 from ghrah.ability.execution.directory import WorkingDirectoryError
 from ghrah.ability.execution.execution_services import CONTEXT_MANAGER, ExecutionServices
@@ -31,6 +31,7 @@ from ghrah.ability.execution.hook_runner import HookRunner
 from ghrah.ability.execution.hook_store import HookStore
 from ghrah.ability.execution.hooks import HookPoint, HookResult
 from ghrah.ability.execution.invocation import HitlBatch, MemberReference, OperationCall
+from ghrah.ability.execution.shell import ShellAuthorization
 from ghrah.ability.paths import ABILITY_PATH_SPECS
 from ghrah.ability.permissions.authority.model import (
     PermissionDecision,
@@ -430,6 +431,14 @@ class LocalAbilityExecutor(AbilityExecutor):
                 )
         # HookRunner 已把 modified_context 合并进 LOOP 服务里的循环数据。
 
+        if decision is not None and decision.enforce and decision.facts.confined_shell:
+            call = replace(
+                call,
+                shell_authorization=ShellAuthorization(
+                    policy_revision=decision.facts.policy_revision,
+                    may_write=decision.facts.mode is not PermissionMode.READ_ONLY,
+                ),
+            )
         # 执行 Ability
         action_result = await ability.execute(call, services)
 

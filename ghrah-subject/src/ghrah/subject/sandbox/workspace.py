@@ -56,7 +56,7 @@ from ghrah.subject.workspace.project_config import (
 from ghrah.subject.workspace.providers.base import WorkspaceProvider
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable
+    from collections.abc import Awaitable, Callable, Iterable, Iterator
 
     from ghrah.subject.project.models import ProjectRecord
     from ghrah.subject.sandbox.executor import SandboxExecutor
@@ -397,13 +397,22 @@ class WorkspaceManager:
             None,
         )
 
+    def _registered_project_mounts(self, project: ProjectRecord) -> Iterator[MountedWorkspace]:
+        for mount in self._project_mounts(project):
+            record = self.get_record(mount.workspace_id)
+            if record is not None and record.deleted_at is None:
+                yield mount
+
+    def project_mounted_roots(self, project: ProjectRecord) -> tuple[str, ...]:
+        """按实际挂载提供根，供执行侧核对授权边界。"""
+        return tuple(
+            locator_to_path(mount.locator) for mount in self._registered_project_mounts(project)
+        )
+
     def project_workspace_roots(self, project: ProjectRecord) -> dict[str, str]:
         """为模板引用提供角色到现有工作区根的映射。"""
         roots: dict[str, str] = {}
-        for mount in self._project_mounts(project):
-            record = self.get_record(mount.workspace_id)
-            if record is None or record.deleted_at is not None:
-                continue
+        for mount in self._registered_project_mounts(project):
             role = mount.role or ("default" if mount.default_for_agents else mount.workspace_id)
             roots[role] = locator_to_path(mount.locator)
         return roots

@@ -33,7 +33,7 @@ from ghrah.protocol.ability_tree import (
     TreeId,
     UnbindToolRequest,
 )
-from ghrah.protocol.permission_control import PermissionPolicy, PermissionPolicyView
+from ghrah.protocol.permission_control import PermissionMode, PermissionPolicy, PermissionPolicyView
 from pydantic import ConfigDict, TypeAdapter
 
 from ghrah.ability.access.backends import admission_for, file_member_paths
@@ -49,17 +49,18 @@ from ghrah.ability.content import (
 from ghrah.ability.contracts import operation_result_schema
 from ghrah.ability.execution.invocation import MemberReference
 from ghrah.ability.permissions.command_scope import normalize_command_entry
-from ghrah.ability.provider_contracts import MCP_CONTRACT, PYTHON_CONTRACT
+from ghrah.ability.provider_contracts import MCP_CONTRACT, PYTHON_CONTRACT, SHELL_CONTRACT
 from ghrah.ability.versions import AbilityVersion
 
 if TYPE_CHECKING:
+    from ghrah.ability.execution.shell import ShellAuthorization, ShellGrant
     from ghrah.ability.surface.catalog import SurfaceCatalog
 
 logger = logging.getLogger(__name__)
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS ability_tree_schema (version INTEGER PRIMARY KEY CHECK(version=7));
-INSERT OR IGNORE INTO ability_tree_schema VALUES(7);
+CREATE TABLE IF NOT EXISTS ability_tree_schema (version INTEGER PRIMARY KEY CHECK(version=8));
+INSERT OR IGNORE INTO ability_tree_schema VALUES(8);
 CREATE TABLE IF NOT EXISTS ability_versions (
  scope TEXT NOT NULL, digest TEXT NOT NULL, definition TEXT NOT NULL,
  implementation TEXT NOT NULL, manifest TEXT NOT NULL DEFAULT '{}',
@@ -78,6 +79,7 @@ CREATE TABLE IF NOT EXISTS ability_grants (
  members TEXT NOT NULL, roots TEXT NOT NULL, revision INTEGER NOT NULL,
  content TEXT NOT NULL DEFAULT '[]', axes TEXT NOT NULL DEFAULT '{}',
  source TEXT NOT NULL DEFAULT 'admin',
+ shell_write_roots TEXT NOT NULL DEFAULT '[]',
  PRIMARY KEY(scope,agent,alias));
 CREATE TABLE IF NOT EXISTS ability_tools (
  scope TEXT NOT NULL, agent TEXT NOT NULL, name TEXT NOT NULL, alias TEXT NOT NULL,
@@ -100,8 +102,8 @@ CREATE TABLE IF NOT EXISTS ability_retired_agents (
 CREATE INDEX IF NOT EXISTS idx_ability_changes_scope_seq ON ability_changes(scope,seq);
 """
 
-_SCHEMA_VERSION = 7
-_UPGRADABLE_VERSIONS = (5, 6)
+_SCHEMA_VERSION = 8
+_UPGRADABLE_VERSIONS = (5, 6, 7)
 _LEGACY_V5_TABLES = (
     "ability_versions",
     "ability_content",
@@ -126,9 +128,61 @@ async def _upgrade_v5_to_v6(db: aiosqlite.Connection) -> None:
     await db.execute("DROP TABLE ability_tree_schema")
 
 
-async def _upgrade_v6_to_v7(db: aiosqlite.Connection) -> None:
-    """移除固定旧版本的标记，随后在同一事务创建 v7 标记和策略表。"""
-    await db.execute("DROP TABLE ability_tree_schema")
+async def _upgrade_to_v8(db: aiosqlite.Connection) -> None:
+    """保留原授予与策略，已有路径授予的写根为空。"""
+    await db.execute(
+        "ALTER TABLE ability_grants ADD COLUMN shell_write_roots TEXT NOT NULL DEFAULT '[]'"
+    )
+    await db.execute("DROP TABLE IF EXISTS ability_tree_schema")
+
+
+def _stored_shell_write_roots(row: Any) -> tuple[str, ...]:
+    """v7 的离线只读库仍可投影，旧记录的写根为空。"""
+    return tuple(json.loads(row["shell_write_roots"])) if "shell_write_roots" in row.keys() else ()
+
+
+def _grant_shell_write_roots(
+    change: GrantAbilityRequest,
+    definition: dict[str, Any],
+    members: list[str],
+    roots: list[str],
+    previous: Any,
+) -> tuple[str, ...]:
+    admission = admission_for(definition, "execute_command")
+    shell = (
+        "execute_command" in members
+        and admission is not None
+        and admission.contract == SHELL_CONTRACT
+    )
+    requested = change.shell_write_roots
+    if not shell:
+        if requested:
+            raise AccessError("invalid_change")
+        return ()
+    if requested is None:
+        if previous is None or previous["instance"] != change.instance_id:
+            return ()
+        return tuple(
+            root
+            for root in _stored_shell_write_roots(previous)
+            if any(Path(root).is_relative_to(read_root) for read_root in roots)
+        )
+    result: set[str] = set()
+    for root in requested:
+        path = Path(root)
+        try:
+            valid = (
+                path.is_absolute()
+                and path.resolve(strict=True) == path
+                and path.is_dir()
+                and any(path.is_relative_to(read_root) for read_root in roots)
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise AccessError("invalid_change") from exc
+        if not valid:
+            raise AccessError("invalid_change")
+        result.add(str(path))
+    return tuple(sorted(result))
 
 
 class PermissionPolicyConflictError(AccessError):
@@ -294,6 +348,7 @@ class GrantRecord:
     axes: dict[str, dict[str, bool]]
     revision: int
     source: str
+    shell_write_roots: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -303,6 +358,7 @@ class PermissionTarget:
     member: str
     roots: tuple[str, ...]
     definition: dict[str, Any]
+    shell_write_roots: tuple[str, ...] = ()
 
 
 class AbilityAccessStore:
@@ -372,7 +428,7 @@ class AbilityAccessStore:
         read_only: bool = False,
         immutable: bool = False,
     ) -> AbilityAccessStore:
-        """打开关系库，写入口负责建表和迁移，读入口只接受当前 schema。"""
+        """打开关系库。写入口负责迁移，离线读入口也支持尚无写根的 v7。"""
         if type(read_limit) is not int or not 1 <= read_limit <= 65536:
             raise ValueError("内容单次读取上限必须在 1..65536 内")
         if immutable and not read_only:
@@ -394,7 +450,7 @@ class AbilityAccessStore:
                 if not tables:
                     raise AccessError("unavailable")
                 rows = await db.execute_fetchall("SELECT version FROM ability_tree_schema")
-                if not rows or rows[0][0] != _SCHEMA_VERSION:
+                if not rows or rows[0][0] not in (7, _SCHEMA_VERSION):
                     raise AccessError("ability_schema_not_current")
                 retirement_table = await db.execute_fetchall(
                     "SELECT 1 FROM sqlite_master WHERE name='ability_retired_agents' "
@@ -431,8 +487,8 @@ class AbilityAccessStore:
                         )
                     if version == 5:
                         await _upgrade_v5_to_v6(db)
-                    if version == 6:
-                        await _upgrade_v6_to_v7(db)
+                    if version in _UPGRADABLE_VERSIONS:
+                        await _upgrade_to_v8(db)
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         await db.execute(statement)
@@ -878,7 +934,10 @@ class AbilityAccessStore:
             if version is None or not self._version_available(version):
                 return policy, None
             return policy, PermissionTarget(
-                member, tuple(json.loads(grant["roots"])), json.loads(version["definition"])
+                member,
+                tuple(json.loads(grant["roots"])),
+                json.loads(version["definition"]),
+                _stored_shell_write_roots(grant),
             )
 
     async def write_permission_policy(
@@ -1046,6 +1105,7 @@ class AbilityAccessStore:
                     axes=json.loads(item["axes"]),
                     revision=int(item["revision"]),
                     source=item["source"],
+                    shell_write_roots=_stored_shell_write_roots(item),
                 )
                 for item in rows
             ]
@@ -1229,13 +1289,15 @@ class AbilityAccessStore:
                 or not all(Path(root).is_relative_to(instance["root"]) for root in roots)
             ):
                 raise AccessError("invalid_change")
-            if previous and (
+            write_roots = _grant_shell_write_roots(change, definition, members, roots, previous)
+            same_selection = previous is not None and (
                 previous["instance"] == change.instance_id
                 and json.loads(previous["members"]) == members
                 and json.loads(previous["content"]) == content
                 and json.loads(previous["roots"]) == roots
                 and json.loads(previous["axes"]) == axes
-            ):
+            )
+            if same_selection and _stored_shell_write_roots(previous) == write_roots:
                 return current["revision"]
             revision = await self._bump(
                 actor,
@@ -1245,9 +1307,31 @@ class AbilityAccessStore:
                 instance["digest"],
                 change.policy,
             )
+            if same_selection:
+                await self._db.execute(
+                    "UPDATE ability_grants SET shell_write_roots=?,revision=?,source=? "
+                    "WHERE scope=? AND agent=? AND alias=?",
+                    (
+                        json.dumps(write_roots),
+                        revision,
+                        actor.source,
+                        self.scope_id,
+                        agent,
+                        change.alias,
+                    ),
+                )
+                await self._db.execute(
+                    "UPDATE ability_tools SET grant_revision=? "
+                    "WHERE scope=? AND agent=? AND alias=?",
+                    (revision, self.scope_id, agent, change.alias),
+                )
+                return revision
             await self._remove_grant(agent, change.alias)
             await self._db.execute(
-                "INSERT INTO ability_grants VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO ability_grants "
+                "(scope,agent,alias,instance,members,roots,revision,content,axes,source,"
+                "shell_write_roots) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     self.scope_id,
                     agent,
@@ -1259,6 +1343,7 @@ class AbilityAccessStore:
                     json.dumps(content),
                     json.dumps(axes),
                     actor.source,
+                    json.dumps(write_roots),
                 ),
             )
             return revision
@@ -1313,13 +1398,15 @@ class AbilityAccessStore:
                 await self._remove_grant(agent, change.alias)
             else:
                 await self._db.execute(
-                    "UPDATE ability_grants SET members=?,content=?,axes=?,revision=? "
+                    "UPDATE ability_grants SET members=?,content=?,axes=?,revision=?,"
+                    "shell_write_roots=? "
                     "WHERE scope=? AND agent=? AND alias=?",
                     (
                         json.dumps(sorted(facts.members)),
                         json.dumps(sorted(facts.content)),
                         json.dumps(facts.normalized_axes()),
                         revision,
+                        grant["shell_write_roots"] if "execute_command" in facts.members else "[]",
                         self.scope_id,
                         agent,
                         change.alias,
@@ -1479,6 +1566,7 @@ class AbilityAccessStore:
                     revision=grant["revision"],
                     availability="unknown" if available else "unavailable",
                     allowed_roots=json.loads(grant["roots"]),
+                    shell_write_roots=list(_stored_shell_write_roots(grant)),
                     skills=skills,
                     skill=skills[0] if skills else None,
                     operations=[
@@ -1946,7 +2034,9 @@ class AbilityAccessStore:
         *,
         expected_alias: str | None = None,
         expected_member: str | None = None,
-        expected_shell_grant: tuple[str, tuple[str, ...]] | None = None,
+        expected_shell_grant: ShellGrant | None = None,
+        shell_authorization: ShellAuthorization | None = None,
+        unconfined_shell: bool = False,
     ) -> str:
         """按 Agent 当前工具选择解析成员并在同一事务内完成接纳。
 
@@ -1961,7 +2051,9 @@ class AbilityAccessStore:
             arguments: 本次调用的参数。
             expected_alias: 启动时固定的能力别名；给出时当前选择必须一致。
             expected_member: 启动时固定的成员键；给出时当前选择必须一致。
-            expected_shell_grant: 隔离 Shell 固定的实例 ID 和文件根；变更后须重新物化。
+            expected_shell_grant: 隔离 Shell 固定的实例 ID、读根和写根。
+            shell_authorization: v2 审查固定的策略修订及写入许可。
+            unconfined_shell: 当前 Shell 不具备挂载强制能力。
 
         Returns:
             接纳依据（版本摘要 + 关系修订 + 工具修订）。
@@ -1978,14 +2070,28 @@ class AbilityAccessStore:
             if expected_member is not None and tool["member"] != expected_member:
                 raise AccessError("access_denied")
             fence = await self._resolve(actor, tool["alias"], tool["member"], tool=tool_name)
-            if expected_shell_grant is not None:
+            if expected_shell_grant is not None or unconfined_shell:
                 grant = await self._row("ability_grants", "agent=? AND alias=?", agent, fence.alias)
-                if (
-                    grant is None
-                    or (fence.instance_id, tuple(json.loads(grant["roots"])))
-                    != expected_shell_grant
-                ):
-                    raise AccessError("access_denied", "shell_grant_changed")
+                if grant is None:
+                    raise AccessError("access_denied", "grant_revoked")
+                if unconfined_shell and _stored_shell_write_roots(grant):
+                    raise AccessError("access_denied", "shell_backend_required")
+                if expected_shell_grant is not None:
+                    if (
+                        fence.instance_id != expected_shell_grant.instance_id
+                        or int(grant["revision"]) != expected_shell_grant.revision
+                        or tuple(json.loads(grant["roots"])) != expected_shell_grant.read_roots
+                        or _stored_shell_write_roots(grant) != expected_shell_grant.write_roots
+                    ):
+                        raise AccessError("access_denied", "shell_grant_changed")
+                    if shell_authorization is not None:
+                        view = await self._permission_policy(agent)
+                        if view.revision != shell_authorization.policy_revision or (
+                            shell_authorization.may_write
+                            and view.policy is not None
+                            and view.policy.mode is PermissionMode.READ_ONLY
+                        ):
+                            raise AccessError("access_denied", "shell_policy_changed")
             return await self._admit(actor, fence, arguments)
 
     async def _admit(

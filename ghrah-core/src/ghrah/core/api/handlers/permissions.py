@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from ghrah.protocol.ability_tree import EmptyTreeRequest
@@ -19,6 +20,7 @@ from ghrah.protocol.permission_control import (
 from ghrah.ability.access.backends import file_member_paths
 from ghrah.ability.execution.directory import WorkingDirectoryError, prepare_working_paths
 from ghrah.ability.execution.invocation import OperationCall
+from ghrah.ability.execution.shell import ConfinedShellRunner
 from ghrah.ability.loading.ability_schema import AbilityIdentity
 from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
 from ghrah.ability.permissions.authority.model import deployment_roots
@@ -81,6 +83,9 @@ async def _explain(
     if target is None:
         return deny(f"unknown tool binding '{request.tool_name}'")
     member = target.member
+    scoped_shell = member == "execute_command" and bool(target.shell_write_roots)
+    if scoped_shell and not isinstance(deployment.command_runner, ConfinedShellRunner):
+        return deny("Shell write grants require a confined Shell backend")
     definition = target.definition
     operation = definition.get("operations", {})
     member_definition: Any = operation.get(member) if isinstance(operation, Mapping) else None
@@ -137,6 +142,9 @@ async def _explain(
         safe_extra_commands=deployment.safe_extra_commands,
         safe_extra_sub_commands=deployment.safe_extra_sub_commands,
     )
+
+    if scoped_shell and deployment.permission_authority == "v2":
+        facts = replace(facts, confined_shell=True)
 
     async def load_policy():
         return policy_view

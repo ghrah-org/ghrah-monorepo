@@ -171,6 +171,7 @@ class ExecuteCommandAbility(Ability):
         shell_allow_lookup: ShellAllowLookup | None = None,
         shell_read_roots: tuple[str, ...] = (),
         shell_denied_paths: tuple[str, ...] = (),
+        shell_write_roots: tuple[str, ...] = (),
     ) -> None:
         self._hooks = hooks or []
         self._checker = command_checker or CommandSafetyChecker()
@@ -180,6 +181,7 @@ class ExecuteCommandAbility(Ability):
         self._shell_allow_lookup = shell_allow_lookup
         self._shell_read_roots = shell_read_roots
         self._shell_denied_paths = shell_denied_paths
+        self._shell_write_roots = shell_write_roots
         # 0 = 关闭折叠（保留旧行为：仅字节截断）；stderr 永不折叠
         self._fold_stdout_lines = fold_stdout_lines
 
@@ -234,19 +236,30 @@ class ExecuteCommandAbility(Ability):
                 data={"error": "command is required"},
             )
 
-        entries = await self._shell_allow_lookup() if self._shell_allow_lookup is not None else ()
-        verdict = self._checker.check_command(command, working_dir=working_dir, shell_allow=entries)
-        if verdict.category == CommandSafetyCategory.DANGEROUS:
-            return ActionResult(
-                outcome=ActionOutcome.FAILURE,
-                data={"error": verdict.reason, "command": command},
+        authorization = call.shell_authorization
+        if not isinstance(self._command_runner, ConfinedShellRunner) or authorization is None:
+            entries = (
+                await self._shell_allow_lookup() if self._shell_allow_lookup is not None else ()
             )
+            verdict = self._checker.check_command(
+                command, working_dir=working_dir, shell_allow=entries
+            )
+            if verdict.category == CommandSafetyCategory.DANGEROUS:
+                return ActionResult(
+                    outcome=ActionOutcome.FAILURE,
+                    data={"error": verdict.reason, "command": command},
+                )
 
         if self._command_runner is not None:
-            return await self._execute_via_runner(command, working_dir)
+            write_roots = (
+                self._shell_write_roots if authorization and authorization.may_write else ()
+            )
+            return await self._execute_via_runner(command, working_dir, write_roots)
         return await self._execute_subprocess(command, working_dir)
 
-    async def _execute_via_runner(self, command: str, working_dir: str | None) -> ActionResult:
+    async def _execute_via_runner(
+        self, command: str, working_dir: str | None, write_roots: tuple[str, ...]
+    ) -> ActionResult:
         try:
             runner = self._command_runner
             assert runner is not None
@@ -258,6 +271,7 @@ class ExecuteCommandAbility(Ability):
                     working_dir,
                     self._shell_read_roots,
                     self._shell_denied_paths,
+                    write_roots,
                 )
             else:
                 try:

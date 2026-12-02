@@ -56,7 +56,7 @@ from ghrah.ability.execution.invocation import (
     MemberReference,
     OperationCall,
 )
-from ghrah.ability.execution.shell import ConfinedShellRunner
+from ghrah.ability.execution.shell import ConfinedShellRunner, ShellGrant
 from ghrah.ability.loading.ability_roots import builtin_root
 from ghrah.ability.permissions.authority.intent import permission_facts, with_working_roots
 from ghrah.ability.permissions.authority.model import (
@@ -630,6 +630,8 @@ class StartupGrantMaterializer:
                     version_digest=version.digest,
                     definition=definition.model_dump(mode="json"),
                     allowed_roots=record.roots,
+                    shell_write_roots=record.shell_write_roots,
+                    grant_revision=record.revision,
                 )
             )
             desired[record.alias] = stored_facts(
@@ -790,15 +792,18 @@ class StartupGrantMaterializer:
             )
         except AccessError as error:
             raise StartupGrantError(f"启动授权写入失败：{error.code}") from error
-        if directory is not None:
-            grants = {
-                record.alias: record.roots
-                for record in await self._store.grants(self._actor, agent)
-            }
-            instances = [
-                replace(instance, allowed_roots=grants.get(instance.alias, ()))
-                for instance in instances
-            ]
+        grants = {record.alias: record for record in await self._store.grants(self._actor, agent)}
+        instances = [
+            replace(
+                instance,
+                allowed_roots=grants[instance.alias].roots,
+                shell_write_roots=grants[instance.alias].shell_write_roots,
+                grant_revision=grants[instance.alias].revision,
+            )
+            if instance.alias in grants
+            else instance
+            for instance in instances
+        ]
         bindings, revision = await self._bind(
             agent,
             desired,
@@ -1193,11 +1198,10 @@ class StartupGrantMaterializer:
                 workspace_root=self._workspace_root,
             )
             fields = file_member_paths(instance.definition, binding.member)
-            confined_shell = (
-                binding.member == "execute_command"
-                and resolved.implementation.type == "builtin"
-                and isinstance(self._command_runner, ConfinedShellRunner)
+            builtin_shell = (
+                binding.member == "execute_command" and resolved.implementation.type == "builtin"
             )
+            confined_shell = builtin_shell and isinstance(self._command_runner, ConfinedShellRunner)
             if confined_shell or (fields and directory is not None):
                 scope = with_working_roots(scope, instance.allowed_roots, ceiling)
             elif fields:
@@ -1255,11 +1259,16 @@ class StartupGrantMaterializer:
                     permission_scopes={resolved.ability_name: scope},
                     shell_cwd_provider=self._shell_cwd_provider,
                     shell_allow_lookup=self._shell_allow_lookup,
+                    shell_write_roots=instance.shell_write_roots if confined_shell else (),
                     permission_hooks=authority != "v2",
                 )
             if not built:
                 raise StartupGrantError(
                     f"成员 {binding.alias}/{binding.member} 无法实例化——builtin 来源不支持该后端"
+                )
+            if builtin_shell and instance.shell_write_roots and not confined_shell:
+                built[0] = PermissionDeniedAbility(
+                    built[0], "Shell write grants require a confined Shell backend"
                 )
             reviewer = None
             if authority != "legacy":
@@ -1267,8 +1276,13 @@ class StartupGrantMaterializer:
                     definition=instance.definition,
                     member=binding.member,
                     member_type=binding.member_type,
-                    facts=self._permission_facts(
-                        instance, binding.member, resolved, scope, base, ceiling
+                    facts=replace(
+                        self._permission_facts(
+                            instance, binding.member, resolved, scope, base, ceiling
+                        ),
+                        confined_shell=bool(
+                            authority == "v2" and confined_shell and instance.shell_write_roots
+                        ),
                     ),
                     provider=policy_provider,
                     enforce=authority == "v2",
@@ -1304,9 +1318,15 @@ class StartupGrantMaterializer:
                         agent,
                         binding,
                         instance.version_digest,
-                        expected_shell_grant=(instance.instance_id, instance.allowed_roots)
+                        expected_shell_grant=ShellGrant(
+                            instance.instance_id,
+                            instance.grant_revision,
+                            instance.allowed_roots,
+                            instance.shell_write_roots,
+                        )
                         if confined_shell
                         else None,
+                        unconfined_shell=builtin_shell and not confined_shell,
                     ),
                     current_run=lambda agent=agent: self._store.current_run(agent),
                     input_model=(
@@ -1358,7 +1378,8 @@ class StartupGrantMaterializer:
         binding: StartupToolBinding,
         version_digest: str,
         *,
-        expected_shell_grant: tuple[str, tuple[str, ...]] | None = None,
+        expected_shell_grant: ShellGrant | None = None,
+        unconfined_shell: bool = False,
     ) -> Any:
         """按启动时固定的成员、版本与受信 run 在当前关系中复核。
 
@@ -1394,6 +1415,8 @@ class StartupGrantMaterializer:
                     expected_alias=binding.alias,
                     expected_member=binding.member,
                     expected_shell_grant=expected_shell_grant,
+                    shell_authorization=call.shell_authorization,
+                    unconfined_shell=unconfined_shell,
                 )
             except AccessError as error:
                 return _denial(binding, error.code, getattr(error, "reason", None))
@@ -1438,6 +1461,10 @@ def _denial(binding: StartupToolBinding, code: str, reason: str | None = None) -
             + "it belongs to an earlier version of its ability package; restart this Agent so "
             "its tools are rebuilt from the current version"
         )
+    if reason == "shell_backend_required":
+        return prefix + "Shell write grants require a confined Shell backend"
+    if reason == "shell_policy_changed":
+        return prefix + "the Shell policy changed; submit the command again"
     if reason == "shell_grant_changed":
         return prefix + "the Shell grant changed; restart this Agent to apply the current roots"
     if reason in {"tool_revoked", "grant_revoked"}:

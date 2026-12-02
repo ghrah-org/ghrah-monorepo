@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from ghrah.ability.execution.shell import ConfinedShellRunner
@@ -85,6 +86,7 @@ def instantiate_resolved_abilities(
     shell_cwd_provider: Any = None,
     shell_allow_lookup: ShellAllowLookup | None = None,
     permission_hooks: bool = True,
+    shell_write_roots: tuple[str, ...] = (),
 ) -> list[AbilityProtocol]:
     """ResolvedAbility → Ability 实例列表（对齐独立库 runner 范式）。
 
@@ -143,6 +145,7 @@ def instantiate_resolved_abilities(
             shell_cwd_provider=shell_cwd_provider,
             shell_allow_lookup=shell_allow_lookup,
             permission_hooks=permission_hooks,
+            shell_write_roots=shell_write_roots,
         )
         required = _REQUIRED_PERMISSION.get(handler)
         if permission_hooks and required is not None and not getattr(effective, required):
@@ -170,6 +173,7 @@ def _instantiate_ability(
     shell_cwd_provider: Any = None,
     shell_allow_lookup: ShellAllowLookup | None = None,
     permission_hooks: bool = True,
+    shell_write_roots: tuple[str, ...] = (),
 ) -> AbilityProtocol:
     """单个 ResolvedAbility → Ability（对齐 runner._instantiate_ability）。"""
     permissions = ra.permissions
@@ -222,6 +226,12 @@ def _instantiate_ability(
                 )
             params["shell_read_roots"] = read_roots
             params["shell_denied_paths"] = scope.denied_paths
+            if not scope.fs_read_only:
+                params["shell_write_roots"] = tuple(
+                    root
+                    for root in shell_write_roots
+                    if any(Path(root).is_relative_to(read_root) for read_root in read_roots)
+                )
         if shell_cwd_provider is not None:
             params["shell_cwd_provider"] = shell_cwd_provider
         return create_ability("execute_command", **params)

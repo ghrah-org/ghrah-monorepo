@@ -336,6 +336,7 @@
             }
           ],
           "revision": 1,
+          "shell_write_roots": [],
           "skill": null,
           "skills": [],
           "version_digest": "sha256:f9681e6175f33a620215067f8fa98cf5c8f1b4eea8b05ddbaeb0292808f94d6f"
@@ -686,6 +687,7 @@
           }
         ],
         "revision": 1,
+        "shell_write_roots": [],
         "skill": null,
         "skills": [],
         "version_digest": "sha256:f9681e6175f33a620215067f8fa98cf5c8f1b4eea8b05ddbaeb0292808f94d6f"
@@ -1023,6 +1025,7 @@
           }
         ],
         "revision": 1,
+        "shell_write_roots": [],
         "skill": {
           "assets": [
             {
@@ -1489,6 +1492,7 @@
           }
         ],
         "revision": 1,
+        "shell_write_roots": [],
         "skill": null,
         "skills": [],
         "version_digest": "sha256:f9681e6175f33a620215067f8fa98cf5c8f1b4eea8b05ddbaeb0292808f94d6f"
@@ -1848,6 +1852,7 @@
           }
         ],
         "revision": 1,
+        "shell_write_roots": [],
         "skill": null,
         "skills": [],
         "version_digest": "sha256:f9681e6175f33a620215067f8fa98cf5c8f1b4eea8b05ddbaeb0292808f94d6f"
