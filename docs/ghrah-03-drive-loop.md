@@ -232,7 +232,7 @@
 | 接缝 | 位置 | 说明 |
 | --- | --- | --- |
 | 工具面 | `ToolSurfaceRuntime`（`ability/surface/runtime.py`）；`_action` 开头 `refresh_tool_projection()`，每轮从关系库重建 | 绑定集合决定常驻（static）工具；未绑定但可见的成员进 `search_tools`/`describe_tool`/`execute_tool` 通道；`bind_member`/`unbind_member` 可运行期改绑定 |
-| 技能目录注入 | `ActorAgent._action`（`agents/base.py`，`get_llm_messages()` 之后、`llm.generate` 之前） | 追加一条 `source="system:runtime"` 的 user 消息；按技能目录摘要变化注入，绑定技能进目录、可见未绑定只出"可 bind_member"提示 |
+| 技能目录注入 | `context/assembly/skill.py` → `context/assembly/runtime.py` | 窗口管理完成后，将目录并入请求尾部的 `assembly:snapshot`，详见 [技能系统 §6](ghrah-04-skill-system.md#6-目录注入核心) |
 | 能力执行 | `_ability_executor.execute_tool_calls` `:1399-1405` | 详见 `ghrah-01-ability-design-and-implementation.md` §9 |
 | 事件 | `ActionChainUpdatedEvent` `:870-882`、`AgentResponseEvent` `:740-750`、`AgentErrorEvent` `:908-913` | wire 载荷见 `ghrah-protocol/src/ghrah/protocol/payloads/agent.py:194` |
 | 落盘 | `cm.commit_iteration_async` `:861` | Core sqlite 为写侧权威，见 `ghrah-05-build-startup-and-troubleshooting.md` §6 |

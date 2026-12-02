@@ -638,7 +638,7 @@ async def test_reopen_rebuilds_message_indexes(tmp_path, source_version):
                 "SELECT name FROM sqlite_master WHERE type='index'"
             )
             assert indexes <= {row[0] for row in schema_indexes}
-            assert await (await db.execute("SELECT version FROM mm_meta")).fetchone() == (7,)
+            assert await (await db.execute("SELECT version FROM mm_meta")).fetchone() == (8,)
             deliveries = await db.execute_fetchall(
                 "SELECT state, turn_id, delivery_policy, parked, parked_reason FROM mm_deliveries"
             )

@@ -920,28 +920,413 @@ class TestReceiveIntegration:
         ] == ["user", "ai", "user", "ai"]
 
     @pytest.mark.asyncio
-    async def test_reasoning_only_response_retries_for_visible_text(self) -> None:
-        """终止响应只有 reasoning 时补全一次，且不把首次空响应写入历史。"""
+    async def test_request_budget_protects_input_then_evicts_snapshot(self) -> None:
+        """基础窗口先保护输入，随后只从注入内容中逐出。"""
         from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
 
-        agent = _create_agent()
+        agent = _create_agent(
+            AgentConfig(
+                name="test-agent",
+                system_prompt="identity",
+                window=WindowConfig(max_tokens=120),
+                environment_context_injection=True,
+                environment_info={"workspace_root": "长" * 200},
+            )
+        )
         agent.register_ability(ConversationAbility())
-        agent._llm = AsyncMock()
-        agent._llm.configure_tools = MagicMock()
+        agent._llm = _make_mock_llm()
+        cm = agent._context_manager
+        cm.begin_iteration()
+        cm.add_messages([ChatMessage.user("旧" * 90), ChatMessage.ai(text="old answer")])
+        cm.commit_iteration(ability_names=["conversation"])
+
+        current = "今" * 90
+        await agent.receive(_make_message(current))
+        sent = agent._llm.generate.await_args.args[0]
+        assert [message.text for message in sent if message.role == "user"] == [current]
+        assert any(message.text == "identity" for message in sent)
+        assert cm.window_manager.estimate_tokens(sent) <= 120
+        (env,) = cm.active_head.metadata["request_envelope"]["injections"]
+        assert (env["name"], env["status"], env["reason"]) == ("environment", "evicted", "budget")
+        assert any(message.text == "旧" * 90 for message in cm.request_history())
+
+    async def test_oversized_input_is_reported_before_send_and_allows_next_request(self) -> None:
+        """本轮必保消息超限时不发残缺请求，也不阻塞下一条输入。"""
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+
+        agent = _create_agent(
+            AgentConfig(
+                name="test-agent",
+                system_prompt="identity",
+                window=WindowConfig(max_tokens=120),
+            )
+        )
+        agent.register_ability(ConversationAbility())
+        agent._llm = _make_mock_llm()
+        with pytest.raises(AgentError, match="Shorten or split your input"):
+            await agent.receive(_make_message("长" * 150))
+        agent._llm.generate.assert_not_awaited()
+
+        await agent.receive(_make_message("try again"))
+        agent._llm.generate.assert_awaited_once()
+        sent = agent._llm.generate.await_args.args[0]
+        assert [message.text for message in sent if message.role == "user"] == ["try again"]
+
+    async def test_skill_snapshot_and_committed_envelope(self) -> None:
+        """连续轮次分别记录目录、读取失败和清空，发送快照不写入对话历史。"""
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+        from ghrah.agents.builder import AgentBuilder
+
+        class Abilities(list):
+            tool_surface = MagicMock()
+
+        from ghrah.context.assembly.envelope import replay_request
+        from ghrah.context.assembly.runtime import SNAPSHOT_HEADER
+
+        surface = Abilities.tool_surface
+        surface.progressive = False
+        surface.refresh = AsyncMock(return_value=[])
+        surface.drain_audit.return_value = []
+        agent = AgentBuilder.from_config(
+            AgentConfig(name="test-agent"), abilities=Abilities([ConversationAbility()])
+        )
+        agent._llm = _make_mock_llm()
+        agent._read_skill_reminder = AsyncMock(
+            side_effect=["catalog A", "catalog A", OSError(), "cleared", None]
+        )
+        for expected in ["catalog A", "catalog A", "failed", "cleared", "empty"]:
+            await agent.receive(_make_message("run tests"))
+            messages = agent._llm.generate.await_args.args[0]
+            sent = [m.text for m in messages if m.source == "assembly:snapshot"]
+            envelope = agent._context_manager.active_head.metadata["request_envelope"]
+            assert replay_request(agent._context_manager.get_messages(), envelope) == messages
+            guide, entry = envelope["injections"]
+            assert guide["name"] == "tool-surface-guide"
+            assert guide["status"] == "idle"
+            assert entry["name"] == "skill-catalog"
+            if expected in ("failed", "empty"):
+                assert entry["status"] == expected
+                assert sent == []
+            else:
+                assert entry["status"] == "included"
+                assert entry["text"] == expected
+                assert sent == [f"{SNAPSHOT_HEADER}\n\n{expected}"]
+        history = agent._context_manager.message_store.current_messages
+        assert all(m.source != "assembly:snapshot" for m in history)
+
+    async def test_a2_live_snapshots_keep_stable_prompt_unchanged(self) -> None:
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+
+        supervisor = MagicMock()
+        supervisor.get_cluster_context.return_value = {"members": [{"name": "A"}]}
+        environment = {"workspace_root": "/first"}
+        agent = _create_agent(
+            AgentConfig(
+                name="test-agent",
+                system_prompt="identity",
+                prompt_behavior="report failures",
+                cluster_context_injection=True,
+                environment_context_injection=True,
+                read_environment=lambda: environment,
+            ),
+            supervisor=supervisor,
+        )
+        agent.register_ability(ConversationAbility())
+        agent._llm = _make_mock_llm()
+
+        first_prompt = None
+        for path, members in [("/first", ["A"]), ("/second", ["A", "B"])]:
+            environment["workspace_root"] = path
+            supervisor.get_cluster_context.return_value = {
+                "members": [{"name": name} for name in members]
+            }
+            await agent._receive_once(_make_message("question"))
+            messages = agent._llm.generate.await_args.args[0]
+            prompt = messages[0].to_dict()
+            assert prompt["role"] == "system"
+            assert messages[0].text == "identity\n\nreport failures"
+            assert first_prompt is None or prompt == first_prompt
+            first_prompt = prompt
+            assert messages[-1].source == "assembly:snapshot"
+            assert f"workspace_root: {path}" in messages[-1].text
+            assert ("- name: B" in messages[-1].text) == ("B" in members)
+        assert all(
+            m.source != "assembly:snapshot"
+            for m in agent._context_manager.message_store.current_messages
+        )
+
+    async def test_explicit_session_persona_keeps_deployment_behavior(self) -> None:
+        agent = _create_agent(
+            AgentConfig(
+                name="test-agent", system_prompt="default", prompt_behavior="report failures"
+            )
+        )
+        session = await agent.create_session(system_prompt="custom persona")
+        assert session.system_prompt == "custom persona\n\nreport failures"
+
+    async def test_tool_guide_waits_for_success_and_repeats_on_change(self) -> None:
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+        from ghrah.agents.builder import AgentBuilder
+
+        class Abilities(list):
+            tool_surface = MagicMock()
+
+        surface = Abilities.tool_surface
+        surface.progressive = True
+        surface.discovery_members = ()
+        surface.refresh = AsyncMock(return_value=[])
+        surface.drain_audit.return_value = []
+        agent = AgentBuilder.from_config(
+            AgentConfig(name="test-agent"), abilities=Abilities([ConversationAbility()])
+        )
+        agent._llm = _make_mock_llm()
+        agent._llm.generate.side_effect = OSError("temporarily unavailable")
+        with pytest.raises(OSError, match="temporarily"):
+            await agent._action({})
+        agent._llm.generate.side_effect = None
+
+        for enabled, members, expected in [
+            (True, (), True),
+            (True, (), False),
+            (True, (("added", ("v1",)),), True),
+            (False, (), False),
+            (True, (("added", ("v1",)),), True),
+        ]:
+            surface.progressive = enabled
+            surface.discovery_members = members
+            await agent.receive(_make_message("question"))
+            messages = agent._llm.generate.await_args.args[0]
+            assert any(m.source == "assembly:tool-surface-guide" for m in messages) == expected
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    @pytest.mark.parametrize("include_turn_number", [True, False])
+    async def test_turn_start_time_is_captured_once_for_human_input(
+        self, enabled: bool, include_turn_number: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+
+        read_clock = MagicMock(return_value="2026-11-30T02:00:00+00:00")
+        monkeypatch.setattr("ghrah.agents.base.read_clock", read_clock)
+        agent = _create_agent(
+            AgentConfig(
+                name="test-agent",
+                current_time_at="user_turn_start" if enabled else None,
+                include_turn_number=include_turn_number,
+            )
+        )
+        agent.register_ability(
+            MockAbility(
+                name="write_file",
+                action_result=ActionResult(outcome=ActionOutcome.SUCCESS, data={}),
+                tool_schema={"type": "function", "function": {"name": "write_file"}},
+            )
+        )
+        agent.register_ability(ConversationAbility())
+        agent._llm = _make_mock_llm()
+        final_reply = agent._llm.generate.return_value
         agent._llm.generate.side_effect = [
-            LLMResponse(content_blocks=[ReasoningBlock(reasoning="内部思考")]),
-            LLMResponse(content_blocks=[TextBlock(text="下午好呀。")]),
+            LLMResponse(content_blocks=[ToolCallBlock(id="call", name="write_file", arguments={})]),
+            final_reply,
+            final_reply,
+            final_reply,
         ]
 
+        await agent.receive(
+            Message(
+                sender="alice",
+                recipient="test-agent",
+                content="question",
+                metadata={"external_sender": True, "message_manager": True},
+            )
+        )
+        await agent.receive(Message(sender="peer-agent", recipient="test-agent", content="peer"))
+        read_clock.return_value = "2026-11-30T02:07:00+00:00"
+        await agent.receive(_make_message("next user turn"))
+
+        sent_times = [
+            [m.text for m in call.args[0] if m.source == "assembly:current-time"]
+            for call in agent._llm.generate.await_args_list
+        ]
+        assert sent_times == (
+            [
+                ["User turn started at 2026-11-30T02:00:00+00:00 (UTC)."],
+                [],
+                [],
+                ["User turn started at 2026-11-30T02:07:00+00:00 (UTC)."],
+            ]
+            if enabled
+            else [[], [], [], []]
+        )
+        snapshots = [
+            [m.text for m in call.args[0] if m.source == "assembly:snapshot"]
+            for call in agent._llm.generate.await_args_list
+        ]
+        if include_turn_number:
+            for snapshot, number in zip(snapshots, (1, 1, 1, 2), strict=True):
+                assert len(snapshot) == 1
+                assert f"Current user turn number in this session: {number}." in snapshot[0]
+        else:
+            assert snapshots == [[], [], [], []]
+        assert read_clock.call_count == (2 if enabled else 0)
+        assert all(
+            m.source != "assembly:current-time"
+            for m in agent._context_manager.message_store.current_messages
+        )
+
+    async def test_text_only_reply_finishes_without_processing_status_request(self) -> None:
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+
+        agent = _create_agent(AgentConfig(name="test-agent", include_turn_number=True))
+        agent.register_ability(ConversationAbility())
+        agent._llm = _make_mock_llm("Here is the answer.")
+
+        reply = await agent.receive(_make_message("question"))
+
+        assert reply.content == "Here is the answer."
+        agent._llm.generate.assert_awaited_once()
+        messages = agent._llm.generate.await_args.args[0]
+        assert "A new user turn has started." in messages[-1].text
+
+    async def test_turn_status_tracks_real_approval_wait_and_resume(self) -> None:
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+        from ghrah.context.assembly.spec import AssemblyContext
+
+        class ReviewedToolHook(MockHook):
+            async def should_trigger(
+                self, call: OperationCall, services: ExecutionServices
+            ) -> bool:
+                return call.member.member == "reviewed_tool"
+
+        agent = _create_agent(AgentConfig(name="test-agent", include_turn_number=True))
+        tool = MockAbility(
+            name="reviewed_tool",
+            tool_schema={"type": "function", "function": {"name": "reviewed_tool"}},
+            hooks=[ReviewedToolHook(result=HookResult.hitl(message="review"))],
+        )
+        agent.register_ability(tool)
+        agent.register_ability(ConversationAbility())
+        agent._llm = _make_mock_llm()
+        agent._llm.generate.side_effect = [
+            LLMResponse(
+                content_blocks=[
+                    ToolCallBlock(id="review-1", name="reviewed_tool", arguments={}),
+                    ToolCallBlock(id="review-2", name="reviewed_tool", arguments={}),
+                ]
+            ),
+            agent._llm.generate.return_value,
+        ]
+        store = agent._ability_executor.hitl_store
+        task = asyncio.create_task(agent.receive(_make_message("please run the tool")))
+
+        async def snapshot_text() -> str:
+            view = await agent._assembly.assemble(
+                [],
+                AssemblyContext(None, read_user_turn_progress=agent._read_user_turn_progress),
+            )
+            return view.messages[-1].text
+
+        try:
+            async with asyncio.timeout(2):
+                while len(store.list_pending()) != 2:
+                    await asyncio.sleep(0)
+            progress = agent._read_user_turn_progress()
+            assert (progress.number, progress.phase) == (1, "waiting_for_approval")
+            assert agent._llm.generate.await_count == 1
+            assert tool.execute_count == 0
+
+            store.create_future("test-agent", "other_tool", "other-call", turn_scope=object())
+            text = await snapshot_text()
+            assert "still waiting for human approval" in text
+            assert 'Tool "reviewed_tool", tool call ID "review-1".' in text
+            assert 'Tool "reviewed_tool", tool call ID "review-2".' in text
+            assert "other-call" not in text
+
+            await agent.receive_hitl_response(
+                ability_name="reviewed_tool", tool_call_id="review-1", approved=True
+            )
+            text = await snapshot_text()
+            assert "review-1" not in text
+            assert "review-2" in text
+
+            await agent.receive_hitl_response(
+                ability_name="reviewed_tool", tool_call_id="review-2", approved=False
+            )
+            await asyncio.wait_for(task, timeout=2)
+            first, second = [call.args[0] for call in agent._llm.generate.await_args_list]
+            assert "A new user turn has started." in first[-1].text
+            assert "Current user turn number in this session: 1." in second[-1].text
+            assert "waiting for human approval" not in second[-1].text
+            assert "other-call" not in second[-1].text
+            assert (
+                "At least one tool call in this user turn has returned a result." in second[-1].text
+            )
+        finally:
+            store.cancel_all()
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("include_time", [True, False])
+    @pytest.mark.parametrize("changed", [True, False])
+    async def test_reasoning_only_response_retries_for_visible_text(
+        self, include_time: bool, changed: bool
+    ) -> None:
+        """空响应只刷新变动的快照，已发送的一次性通知保持原样。"""
+        from ghrah.ability.builtin.core.operations.conversation import ConversationAbility
+        from ghrah.agents.builder import AgentBuilder
+        from ghrah.context.assembly.envelope import replay_request
+
+        class Abilities(list):
+            tool_surface = MagicMock()
+
+        surface = Abilities.tool_surface
+        surface.progressive = True
+        surface.refresh = AsyncMock(return_value=[])
+        surface.drain_audit.return_value = []
+        environment = {"workspace_root": "/original"}
+        agent = AgentBuilder.from_config(
+            AgentConfig(
+                name="test-agent",
+                current_time_at="user_turn_start" if include_time else None,
+                environment_context_injection=True,
+                read_environment=lambda: environment,
+            ),
+            abilities=Abilities([ConversationAbility()]),
+        )
+        agent._read_skill_reminder = AsyncMock(return_value=None)
+        agent._llm = _make_mock_llm("下午好呀。")
+
+        async def generate(messages):
+            if agent._llm.generate.await_count == 1:
+                if changed:
+                    environment["workspace_root"] = "/updated"
+                return LLMResponse(content_blocks=[ReasoningBlock(reasoning="内部思考")])
+            return agent._llm.generate.return_value
+
+        agent._llm.generate.side_effect = generate
         reply = await agent.receive(_make_message("下午好"))
 
         assert reply.content == "下午好呀。"
         assert agent._llm.generate.await_count == 2
-        messages = agent._context_manager.message_store.current_messages
-        assert [message.role for message in messages] == ["user", "ai"]
-        assert messages[-1].text == "下午好呀。"
-        retry_messages = agent._llm.generate.await_args_list[1].args[0]
-        assert any(message.source == "system:runtime" for message in retry_messages)
+        history = agent._context_manager.get_messages()
+        assert [message.role for message in history] == ["user", "ai"]
+        first, retry = (call.args[0] for call in agent._llm.generate.await_args_list)
+        assert all(message.source != "system:runtime" for message in retry)
+        assert any(m.source == "assembly:current-time" for m in first) == include_time
+        first_context = [m for m in first if m.source != "assembly:snapshot"]
+        assert first_context == [m for m in retry if m.source != "assembly:snapshot"]
+        assert any(m.source == "assembly:tool-surface-guide" for m in retry)
+        if changed:
+            assert any("workspace_root: /updated" in m.text for m in retry)
+            assert not any("workspace_root: /original" in m.text for m in retry)
+        else:
+            assert retry is first
+        envelope = agent._context_manager.active_head.metadata["request_envelope"]
+        (retry_record,) = envelope["retries"]
+        assert ("view" in retry_record) == changed
+        assert replay_request(history, envelope) == first
+        assert replay_request(history, envelope, retry=True) == retry
 
     @pytest.mark.asyncio
     async def test_reasoning_only_retry_uses_safe_visible_fallback(self) -> None:
@@ -1732,7 +2117,7 @@ class TestCompactionDecisionSeam:
 
     @pytest.mark.asyncio
     async def test_retry_response_does_not_pollute_anchor(self) -> None:
-        """空可见响应重试时，锚点仍取首响应（重试含注入提示）。"""
+        """空可见响应重试时，锚点仍取首响应。"""
         from ghrah.chat.format import LLMResponse
         from ghrah.types.tokens import TokenUsage
 

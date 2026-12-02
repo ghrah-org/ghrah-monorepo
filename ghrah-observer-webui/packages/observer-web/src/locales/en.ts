@@ -942,6 +942,8 @@ export default {
       systemPromptExample:
         "You turn scattered progress notes into a structured weekly report: list facts first, then conclusions.",
       maxIterations: "Max iterations (-1 = unlimited)",
+      includeTurnTime: "Include the start time in the first model request of each user turn",
+      includeTurnNumber: "Include the current user turn number and state in model requests",
       maxIterationsHint:
         "How many tool-calling rounds one task may take. -1 means no limit; a small number such as 6 keeps runs cheap.",
       communicationTimeout: "Communication timeout (s)",

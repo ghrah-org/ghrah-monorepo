@@ -23,7 +23,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from ghrah.ability.execution.execution_services import CONTEXT_MANAGER, ExecutionServices
+from ghrah.ability.execution.execution_services import (
+    CONTEXT_MANAGER,
+    USER_TURN_SCOPE,
+    ExecutionServices,
+)
 from ghrah.ability.execution.hook_runner import HookRunner
 from ghrah.ability.execution.hook_store import HookStore
 from ghrah.ability.execution.hooks import HookPoint, HookResult
@@ -728,6 +732,7 @@ class LocalAbilityExecutor(AbilityExecutor):
                 agent_name=self._agent_name,
                 ability_name=call.member.member,
                 tool_call_id=tool_call_id,
+                turn_scope=services.get(USER_TURN_SCOPE),
             )
             if self._hitl_promise_registry is not None:
                 self._hitl_promise_registry.register(

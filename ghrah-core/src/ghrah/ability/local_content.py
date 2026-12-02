@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import html
 from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -120,14 +119,6 @@ class LocalGrantedContentProvider:
             for skill in node.skills
             if skill.body_allowed
         ]
-
-    async def catalog_text(self) -> str:
-        """每轮生成只含名称与摘要的目录，正文按需读取。"""
-        entries = [
-            f"- `{item['full_name']}`: {html.escape(item['description'])}"
-            for item in await self.skills()
-        ]
-        return "<available_skills>\n" + "\n".join(entries) + "\n</available_skills>"
 
     async def read(
         self, alias: str, member: str, *, offset: int = 0, limit: int = 65536

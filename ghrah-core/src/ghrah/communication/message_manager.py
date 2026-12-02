@@ -17,6 +17,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextvars import Context, ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -39,6 +40,8 @@ from ghrah.communication.storage import (
     MessageRecord,
     MessageSubmission,
     PreparedMessage,
+    ScheduledRun,
+    ScheduledTask,
 )
 from ghrah.context import turn
 from ghrah.context.iteration_commit import clear_durable_iteration_scope
@@ -304,6 +307,12 @@ class MessageManager:
                 raise RuntimeError("Atomic receive requires a claimed delivery")
             scope = _AtomicDelivery(self, execution, [], cm)
             resume_from = message.metadata.get("resume_from_node_id")
+            target_branch_id = message.metadata.get("target_branch_id")
+            scheduled_run = (
+                await self._sqlite.scheduled_run_for(message.id)
+                if message.sender.startswith("scheduler:")
+                else None
+            )
             if resume_from is not None:
                 scope.consumed = True
                 scope.last_node_id = resume_from
@@ -332,6 +341,7 @@ class MessageManager:
                         last_node_id=resume_from,
                         input_loader=self.load_turn_inputs,
                         register_consumed=scope.consumed_deliveries.add,
+                        **({"scoped_branch": True} if target_branch_id is not None else {}),
                     )
                 else:
                     result = await agent.receive_atomic(
@@ -342,6 +352,11 @@ class MessageManager:
                         message.metadata.get("target_session_id"),
                         self.load_turn_inputs,
                         scope.consumed_deliveries.add,
+                        **(
+                            {"scheduled_run": scheduled_run, "target_branch_id": target_branch_id}
+                            if target_branch_id is not None
+                            else {}
+                        ),
                     )
                 if result.type != MessageType.ERROR and not scope.consumed:
                     raise RuntimeError("Atomic receive finished without consuming the input")
@@ -567,6 +582,37 @@ class MessageManager:
             delivery_policy=delivery_policy,
             await_reply=await_reply,
         )
+
+    async def schedule_task(
+        self,
+        *,
+        agent_id: str,
+        run_at: datetime,
+        content: str,
+        session_id: str | None = None,
+        branch_id: str | None = None,
+        interval_seconds: int | None = None,
+    ) -> ScheduledTask:
+        """绑定当前已提交的分支 Head，并持久登记一次性或固定间隔任务。"""
+        if not self._session_routing:
+            raise RuntimeError("Scheduled tasks require durable session routing")
+        if _ATOMIC.get() is not None:
+            raise RuntimeError("Schedule the task after the source iteration commits")
+        self._check_identity(agent_id)
+        task = await self._sqlite.schedule_task(
+            agent_id=agent_id,
+            run_at=run_at,
+            content=content,
+            session_id=session_id,
+            branch_id=branch_id,
+            interval_seconds=interval_seconds,
+        )
+        self._wake.set()
+        return task
+
+    async def list_scheduled_runs(self, task_id: str) -> tuple[ScheduledRun, ...]:
+        """返回所有已投递的运行，按触发时间排序。"""
+        return await self._sqlite.list_scheduled_runs(task_id)
 
     async def wait_replies(
         self, message_id: str, *, timeout: float = -1, tolerate_errors: bool = False
@@ -931,6 +977,8 @@ class MessageManager:
     async def _scan(self) -> bool:
         """扫描并报告是否遇到 worker，供同步调度复查刚释放的队列。"""
         async with self._scan_lock:
+            if self._session_routing:
+                await self._sqlite.enqueue_due_tasks(time.time())
             await self.recover_completions()
             probe = await self._delivery_store.probe_delivery_recovery(
                 self._workers.keys(),
@@ -994,6 +1042,10 @@ class MessageManager:
             delivery_id = execution.delivery_id
             record = claim.message
             resume = claim.resume
+            metadata = dict(record.metadata)
+            metadata.pop("target_branch_id", None)
+            if claim.target_branch_id is not None:
+                metadata["target_branch_id"] = claim.target_branch_id
             message = AgentMessage(
                 id=record.message_id,
                 sender=record.sender_id.removeprefix("human:")
@@ -1005,7 +1057,7 @@ class MessageManager:
                 type=MessageType(record.metadata.get("message_type", "chat")),
                 content_blocks=record.metadata.get("content_blocks"),
                 metadata={
-                    **record.metadata,
+                    **metadata,
                     "external_sender": record.external_sender,
                     "message_manager": True,
                     "agent_id": agent_id,

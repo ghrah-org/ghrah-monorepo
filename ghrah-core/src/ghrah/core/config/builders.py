@@ -45,6 +45,7 @@ def build_window_from_dict(data: dict[str, Any]) -> WindowConfig:
         compact_threshold=data.get("compact_threshold"),
         compact_keep_recent=data.get("compact_keep_recent", DEFAULT_COMPACT_KEEP_RECENT),
         compact_method=data.get("compact_method", DEFAULT_COMPACT_METHOD),
+        injection_budget_ratio=data.get("injection_budget_ratio"),
     )
 
 
@@ -102,6 +103,7 @@ def build_window_from_overrides(overrides: Any) -> WindowConfig:
             if overrides.compact_method is not None
             else DEFAULT_COMPACT_METHOD
         ),
+        injection_budget_ratio=overrides.injection_budget_ratio,
     )
 
 

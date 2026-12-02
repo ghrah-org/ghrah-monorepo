@@ -23,6 +23,7 @@ from ghrah.ability.surface.catalog import (
     catalog_from_view,
 )
 from ghrah.ability.surface.runtime import ToolSurfaceRuntime
+from ghrah.context.assembly.skill import SkillReminder
 
 DEFINITION = """\
 format: ghrah.ability-definition
@@ -231,19 +232,19 @@ async def test_runtime_injects_every_turn_and_announces_changes() -> None:
     entries = _skill_entries(_definition(), "docs", (_node(),))
     catalog = SurfaceCatalog("project", "agent", "run", 1, (), tuple(entries))
     runtime = object.__new__(ToolSurfaceRuntime)
-    runtime._skill_digest = None
+    reminder = SkillReminder()
     runtime._catalog = lambda: _catalog(catalog)  # type: ignore[method-assign]
 
-    first = await runtime.skill_reminder()
+    first = reminder.render(*await runtime.read_skill_groups())
     assert first is not None and "`docs/guide`" in first
     assert "The following skills are available" in first
-    settled = await runtime.skill_reminder()
+    settled = reminder.render(*await runtime.read_skill_groups())
     assert settled is not None and "The following skills are available" in settled
     # 撤销后目录清空：给出一次"替换为空"的提醒，之后保持安静。
     empty = SurfaceCatalog("project", "agent", "run", 2, (), ())
     runtime._catalog = lambda: _catalog(empty)  # type: ignore[method-assign]
-    assert await runtime.skill_reminder() is not None
-    assert await runtime.skill_reminder() is None
+    assert reminder.render(*await runtime.read_skill_groups()) is not None
+    assert reminder.render(*await runtime.read_skill_groups()) is None
 
 
 async def test_runtime_filters_the_catalog_by_the_bind_axis() -> None:
@@ -251,17 +252,17 @@ async def test_runtime_filters_the_catalog_by_the_bind_axis() -> None:
     entries = _skill_entries(_definition(), "docs", (_node(),))
     catalog = SurfaceCatalog("project", "agent", "run", 1, (), tuple(entries))
     runtime = object.__new__(ToolSurfaceRuntime)
-    runtime._skill_digest = None
+    reminder = SkillReminder()
     runtime._bound = {"acme.tools.guide"}
     runtime._catalog = lambda: _catalog(catalog)  # type: ignore[method-assign]
 
-    bound_text = await runtime.skill_reminder()
+    bound_text = reminder.render(*await runtime.read_skill_groups())
     assert bound_text is not None and "`docs/guide`" in bound_text and "写作指南" in bound_text
     assert "not bound" not in bound_text
 
     runtime._bound = set()
-    runtime._skill_digest = None
-    unbound_text = await runtime.skill_reminder()
+    reminder = SkillReminder()
+    unbound_text = reminder.render(*await runtime.read_skill_groups())
     assert unbound_text is not None
     assert "not bound" in unbound_text and "`docs/guide`" in unbound_text
     # 未绑定技能不给摘要，避免"看得见却用不了"的错觉。
@@ -271,3 +272,30 @@ async def test_runtime_filters_the_catalog_by_the_bind_axis() -> None:
 
 async def _catalog(value: SurfaceCatalog) -> SurfaceCatalog:
     return value
+
+
+def test_provider_preserves_skill_reminder_bytes() -> None:
+    entries = _skill_entries(_definition(), "docs", (_node(),))
+    reminder = SkillReminder()
+    previous = None
+    for bound in (entries, entries, [], [], entries):
+        expected, previous = next_skill_reminder(bound, previous)
+        actual = reminder.render(bound, [])
+        assert actual == expected
+    note = reminder.render([], entries)
+    assert note == (
+        "<system-reminder>\n"
+        "These skills are available but not bound to this session: `docs/guide`. "
+        "Call bind_member with a catalog name (for example `docs/guide`) to bind one; "
+        "unbound skills are not part of the catalog above.\n</system-reminder>"
+    )
+
+
+def test_skill_retry_preserves_clear_notice_for_same_logical_request() -> None:
+    bound = _skill_entries(_definition(), "docs", (_node(),))
+    reminder = SkillReminder()
+    assert reminder.render(bound, []) is not None
+    cleared = reminder.render([], [])
+    assert cleared is not None
+    assert reminder.render([], [], retry=True) == cleared
+    assert reminder.render([], []) is None

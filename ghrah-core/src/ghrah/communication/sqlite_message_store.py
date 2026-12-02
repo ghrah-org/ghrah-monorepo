@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
+from math import floor
 from pathlib import Path
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -58,6 +59,8 @@ from ghrah.communication.storage import (
     ResumeCheckpoint,
     RoomProjection,
     SavedDeliveryResult,
+    ScheduledRun,
+    ScheduledTask,
     TurnInput,
 )
 from ghrah.context import recovery, turn
@@ -104,6 +107,7 @@ CREATE TABLE IF NOT EXISTS mm_deliveries (
     consumed_node_id TEXT,
     consumed_session_id TEXT,
     target_session_id TEXT,
+    target_branch_id TEXT,
     blocked_reason TEXT,
     last_node_id TEXT,
     resume_requested INTEGER NOT NULL DEFAULT 0,
@@ -136,6 +140,24 @@ CREATE TABLE IF NOT EXISTS mm_delivery_results (
     result_node_id TEXT,
     recorded_at REAL NOT NULL,
     content_blocks TEXT
+);
+CREATE TABLE IF NOT EXISTS mm_scheduled_tasks (
+    task_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    anchor_branch_id TEXT NOT NULL,
+    anchor_node_id TEXT NOT NULL,
+    next_run_at REAL,
+    content TEXT NOT NULL,
+    interval_seconds INTEGER CHECK (interval_seconds > 0)
+);
+CREATE INDEX IF NOT EXISTS mm_scheduled_due ON mm_scheduled_tasks(next_run_at)
+    WHERE next_run_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS mm_scheduled_runs (
+    message_id TEXT PRIMARY KEY REFERENCES mm_messages(message_id),
+    task_id TEXT NOT NULL REFERENCES mm_scheduled_tasks(task_id),
+    scheduled_at REAL NOT NULL,
+    UNIQUE (task_id, scheduled_at)
 );
 """
 _DELIVERY_INDEXES = (
@@ -340,7 +362,7 @@ class SqliteMessageStore(SqliteTurnStore):
             raise ValueError("Message database scope/schema mismatch") from exc
         if claimed:
             rows = await db.execute_fetchall("SELECT version FROM mm_meta WHERE singleton=1")
-            if not rows or rows[0][0] not in range(1, 8):
+            if not rows or rows[0][0] not in range(1, 9):
                 raise ValueError("Message database scope/schema mismatch")
         elif not self._adopt_legacy_chain:
             rows = await db.execute_fetchall(
@@ -389,7 +411,7 @@ class SqliteMessageStore(SqliteTurnStore):
                     await self._context_writer.initialize_in_transaction(db)
                 for statement in _SCHEMA.strip().rstrip(";").split(";"):
                     await db.execute(statement)
-                await db.execute("INSERT OR IGNORE INTO mm_meta VALUES (1, ?, 7)", (self.scope_id,))
+                await db.execute("INSERT OR IGNORE INTO mm_meta VALUES (1, ?, 8)", (self.scope_id,))
                 for table, column in (
                     ("mm_messages", "origin_node_id"),
                     ("mm_deliveries", "consumed_node_id"),
@@ -439,6 +461,7 @@ class SqliteMessageStore(SqliteTurnStore):
                 ).fetchall()
                 names = {column[1] for column in delivery_columns}
                 for name, definition in (
+                    ("target_branch_id", "TEXT"),
                     ("turn_id", "TEXT"),
                     (
                         "delivery_policy",
@@ -452,9 +475,16 @@ class SqliteMessageStore(SqliteTurnStore):
                         await db.execute(
                             f"ALTER TABLE mm_deliveries ADD COLUMN {name} {definition}"
                         )
+                await db.execute(
+                    "UPDATE mm_deliveries SET target_branch_id=message_id "
+                    "WHERE target_branch_id IS NULL "
+                    "AND message_id IN (SELECT message_id FROM mm_scheduled_runs)"
+                )
+                if "target_branch_id" not in names:
+                    await self._backfill_scheduled_reply_routes(db)
                 for statement in _DELIVERY_INDEXES:
                     await db.execute(statement)
-                await db.execute("UPDATE mm_meta SET version=7 WHERE singleton=1")
+                await db.execute("UPDATE mm_meta SET version=8 WHERE singleton=1")
                 # 已持久终态的首条投递先按该终态收敛，再归一进程遗留的处理状态。
                 await settle_terminal_turns(db)
                 await db.execute(
@@ -772,6 +802,16 @@ class SqliteMessageStore(SqliteTurnStore):
                         reason = "receiver_cannot_route_session"
                     elif await self._session_status(db, agent_id, target_session) != "open":
                         reason = "target_session_unavailable"
+                    elif (
+                        row["target_branch_id"] is not None
+                        and (
+                            row["target_branch_id"] != row["message_id"] or resume_node is not None
+                        )
+                        and not await self._branch_is_open(
+                            db, target_session, row["target_branch_id"]
+                        )
+                    ):
+                        reason = "target_branch_unavailable"
                     if reason:
                         await db.execute(
                             "UPDATE mm_deliveries SET blocked_reason=? WHERE delivery_id=?",
@@ -785,10 +825,22 @@ class SqliteMessageStore(SqliteTurnStore):
                         db, agent_name=agent_id, session_id=target_session, now=now
                     )
                     turn_id = uuid4().hex
+                    target_branch = row["target_branch_id"]
+                    anchor = None
+                    if target_branch == record.message_id:
+                        async with db.execute(
+                            "SELECT task.anchor_node_id FROM mm_scheduled_runs run "
+                            "JOIN mm_scheduled_tasks task ON task.task_id=run.task_id "
+                            "WHERE run.message_id=?",
+                            (record.message_id,),
+                        ) as cursor:
+                            anchor = await cursor.fetchone()
                     await turn.insert_turn_placeholder(
                         db,
                         turn.ActiveTurn(turn_id, agent_id, target_session, delivery_id, "mm"),
                         opened_at=now,
+                        branch_id=target_branch,
+                        base_node_id=anchor[0] if anchor is not None else None,
                     )
                 await db.execute(
                     "UPDATE mm_deliveries SET state='processing', "
@@ -806,6 +858,7 @@ class SqliteMessageStore(SqliteTurnStore):
                     ),
                     message=record,
                     target_session_id=target_session,
+                    target_branch_id=row["target_branch_id"],
                     resume=ResumeCheckpoint(
                         node_id=resume_node["id"],
                         session_id=resume_node["session_id"],
@@ -1118,6 +1171,7 @@ class SqliteMessageStore(SqliteTurnStore):
                         if message.sender_session_id is not None
                         else None
                     ),
+                    target_branch_id=await self._scheduled_reply_branch(db, message),
                     metadata={
                         **(
                             {"content_blocks": json.loads(row["content_blocks"])}
@@ -1418,6 +1472,14 @@ class SqliteMessageStore(SqliteTurnStore):
             if row is None or not row["blocked_reason"] or row["consumed_node_id"] is not None:
                 raise ValueError("Delivery is not a resumable blocked input")
             await self._validate_session(db, row["recipient_id"], row["target_session_id"])
+            if (
+                row["target_branch_id"] is not None
+                and row["target_branch_id"] != row["message_id"]
+                and not await self._branch_is_open(
+                    db, row["target_session_id"], row["target_branch_id"]
+                )
+            ):
+                raise ValueError("Delivery branch is missing or not open")
             await db.execute(
                 "UPDATE mm_deliveries SET state='pending', blocked_reason=NULL, error=NULL "
                 "WHERE delivery_id=?",
@@ -1551,7 +1613,8 @@ class SqliteMessageStore(SqliteTurnStore):
                 "r.delivery_id IS NOT NULL AS result_ready, "
                 "CASE WHEN d.state='pending' AND d.turn_id IS NULL THEN ("
                 "SELECT COUNT(*) FROM mm_deliveries q WHERE q.recipient_id=d.recipient_id "
-                "AND q.target_session_id IS d.target_session_id AND q.seq<=d.seq "
+                "AND q.target_session_id IS d.target_session_id "
+                "AND q.target_branch_id IS d.target_branch_id AND q.seq<=d.seq "
                 f"AND {QUEUED_SQL}) ELSE 0 END AS queue_position, "
                 f"({binding}) AS policy_applied "
                 "FROM mm_deliveries d LEFT JOIN mm_delivery_results r "
@@ -1571,6 +1634,205 @@ class SqliteMessageStore(SqliteTurnStore):
             )
             accepted = replace(accepted, deliveries=snapshots)
         return accepted
+
+    async def schedule_task(
+        self,
+        *,
+        agent_id: str,
+        run_at: datetime,
+        content: str,
+        session_id: str | None = None,
+        branch_id: str | None = None,
+        interval_seconds: int | None = None,
+    ) -> ScheduledTask:
+        """绑定当前已提交的分支 Head，并持久登记一次性或固定间隔任务。"""
+        if run_at.utcoffset() is None:
+            raise ValueError("run_at must include a timezone")
+        if not content.strip():
+            raise ValueError("Scheduled task content is required")
+        if interval_seconds is not None and interval_seconds <= 0:
+            raise ValueError("interval_seconds must be positive")
+
+        async with self.transaction() as db:
+            session_id = session_id or await self._default_session(db, agent_id)
+            await self._validate_session(db, agent_id, session_id)
+            anchor = await (
+                await db.execute(
+                    "SELECT b.branch_id, b.head_node_id FROM sessions s "
+                    "JOIN branches b ON b.session_id=s.session_id "
+                    "AND b.branch_id=COALESCE(?, s.active_branch_id) "
+                    "WHERE s.session_id=? AND b.lifecycle='open'",
+                    (branch_id, session_id),
+                )
+            ).fetchone()
+            if anchor is None:
+                raise ValueError("Scheduled task source branch is missing or not open")
+            task = ScheduledTask(
+                uuid4().hex,
+                agent_id,
+                session_id,
+                anchor["branch_id"],
+                anchor["head_node_id"],
+                run_at.astimezone(UTC),
+                content,
+                interval_seconds,
+            )
+            await db.execute(
+                "INSERT INTO mm_scheduled_tasks "
+                "(task_id, agent_id, session_id, anchor_branch_id, anchor_node_id, "
+                "next_run_at, content, interval_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    task.task_id,
+                    task.agent_id,
+                    task.session_id,
+                    task.anchor_branch_id,
+                    task.anchor_node_id,
+                    task.run_at.timestamp(),
+                    task.content,
+                    task.interval_seconds,
+                ),
+            )
+        return task
+
+    async def list_scheduled_runs(self, task_id: str) -> tuple[ScheduledRun, ...]:
+        """列出定时任务已投递的执行及可查询的消息和分支 ID。"""
+        async with self.lock:
+            rows = await (
+                await self.require_connection().execute(
+                    "SELECT r.*, t.session_id, t.anchor_branch_id, t.anchor_node_id "
+                    "FROM mm_scheduled_runs r JOIN mm_scheduled_tasks t USING (task_id) "
+                    "WHERE r.task_id=? ORDER BY r.scheduled_at",
+                    (task_id,),
+                )
+            ).fetchall()
+        return tuple(self._scheduled_run(row) for row in rows)
+
+    @staticmethod
+    def _scheduled_run(row: aiosqlite.Row) -> ScheduledRun:
+        return ScheduledRun(
+            row["task_id"],
+            row["message_id"],
+            row["session_id"],
+            row["anchor_branch_id"],
+            row["anchor_node_id"],
+            datetime.fromtimestamp(row["scheduled_at"], UTC),
+        )
+
+    async def scheduled_run_for(self, message_id: str) -> ScheduledRun | None:
+        """按权威任务运行记录查询原始历史锚点。"""
+        async with self.lock:
+            row = await (
+                await self.require_connection().execute(
+                    "SELECT r.*, t.session_id, t.anchor_branch_id, t.anchor_node_id "
+                    "FROM mm_scheduled_runs r JOIN mm_scheduled_tasks t USING (task_id) "
+                    "WHERE r.message_id=?",
+                    (message_id,),
+                )
+            ).fetchone()
+        return self._scheduled_run(row) if row is not None else None
+
+    async def enqueue_due_tasks(self, now: float) -> None:
+        """扫描到期任务，在同一事务写入投递、运行与下次触发时间。"""
+        async with self.lock:
+            rows = await self.require_connection().execute_fetchall(
+                "SELECT * FROM mm_scheduled_tasks WHERE next_run_at <= ? "
+                "ORDER BY next_run_at, task_id",
+                (now,),
+            )
+        if not rows:
+            return
+        # 调度器的扫描锁串行推进任务；在写事务内复核源会话可用性。
+        async with self.transaction() as db:
+            for task in rows:
+                task_id = task["task_id"]
+                agent_id = task["agent_id"]
+                if await self._session_status(db, agent_id, task["session_id"]) != "open":
+                    continue
+                due = task["next_run_at"]
+                occurred_at = datetime.fromtimestamp(due, UTC).isoformat()
+                message_id = await self.insert_message(
+                    db,
+                    f"scheduler:{task_id}",
+                    (agent_id,),
+                    task["content"],
+                    MessageKind.NOTIFICATION,
+                    f"scheduled:{occurred_at}",
+                    None,
+                    target_sessions={agent_id: task["session_id"]},
+                    metadata={"scheduled_task_id": task_id, "scheduled_at": occurred_at},
+                )
+                await db.execute(
+                    "INSERT INTO mm_scheduled_runs (message_id, task_id, scheduled_at) "
+                    "VALUES (?, ?, ?)",
+                    (message_id, task_id, due),
+                )
+                await db.execute(
+                    "UPDATE mm_deliveries SET target_branch_id=? WHERE message_id=?",
+                    (message_id, message_id),
+                )
+                interval = task["interval_seconds"]
+                next_run = (
+                    None
+                    if interval is None
+                    else due + (floor((now - due) / interval) + 1) * interval
+                )
+                await db.execute(
+                    "UPDATE mm_scheduled_tasks SET next_run_at=? WHERE task_id=?",
+                    (next_run, task_id),
+                )
+
+    @staticmethod
+    async def _branch_is_open(
+        db: aiosqlite.Connection, session_id: str | None, branch_id: str
+    ) -> bool:
+        row = await (
+            await db.execute(
+                "SELECT 1 FROM branches WHERE session_id=? AND branch_id=? AND lifecycle='open'",
+                (session_id, branch_id),
+            )
+        ).fetchone()
+        return row is not None
+
+    @staticmethod
+    async def _scheduled_reply_branch(
+        db: aiosqlite.Connection, request: MessageRecord
+    ) -> str | None:
+        if request.origin_node_id is None or request.sender_session_id is None:
+            return None
+        row = await (
+            await db.execute(
+                "WITH RECURSIVE origin_branch(id) AS ("
+                "SELECT created_on_branch_id FROM nodes WHERE id=? AND agent_name=? "
+                "AND session_id=?), ancestors(id) AS ("
+                "SELECT id FROM origin_branch UNION "
+                "SELECT b.parent_branch_id FROM branches b JOIN ancestors a ON b.branch_id=a.id "
+                "WHERE b.parent_branch_id IS NOT NULL) "
+                "SELECT id FROM origin_branch WHERE EXISTS ("
+                "SELECT 1 FROM ancestors JOIN mm_scheduled_runs r ON r.message_id=ancestors.id)",
+                (request.origin_node_id, request.sender_id, request.sender_session_id),
+            )
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    async def _backfill_scheduled_reply_routes(self, db: aiosqlite.Connection) -> None:
+        """为旧库中尚未消费的回复恢复任务分支路由。"""
+        rows = await (
+            await db.execute(
+                "SELECT d.delivery_id, response.reply_to FROM mm_deliveries d "
+                "JOIN mm_messages response ON response.message_id=d.message_id "
+                "WHERE response.kind='response' AND d.state!='completed' "
+                "AND d.consumed_node_id IS NULL AND d.target_session_id IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM mm_scheduled_runs)"
+            )
+        ).fetchall()
+        for row in rows:
+            request = await self._read_message(db, row["reply_to"])
+            branch_id = await self._scheduled_reply_branch(db, request)
+            if branch_id is not None:
+                await db.execute(
+                    "UPDATE mm_deliveries SET target_branch_id=? WHERE delivery_id=?",
+                    (branch_id, row["delivery_id"]),
+                )
 
     async def _default_session(self, db: aiosqlite.Connection, agent_id: str) -> str:
         exists = await (
@@ -1657,6 +1919,7 @@ class SqliteMessageStore(SqliteTurnStore):
             bool(row["parked"]),
             row["parked_reason"],
             row["queue_block_reason"] if "queue_block_reason" in row.keys() else None,
+            target_branch_id=row["target_branch_id"],
         )
 
     async def insert_message(
@@ -1676,6 +1939,7 @@ class SqliteMessageStore(SqliteTurnStore):
         external_sender: bool = False,
         delivery_policy: Literal["inject", "queue"] = "queue",
         await_reply: bool = True,
+        target_branch_id: str | None = None,
     ) -> str:
         routes = dict(target_sessions or {})
         stored_metadata = dict(metadata or {})
@@ -1692,6 +1956,8 @@ class SqliteMessageStore(SqliteTurnStore):
             parts.extend([sender_session_id, sorted(routes.items())])
         if stored_metadata or external_sender:
             parts.extend([stored_metadata, external_sender])
+        if target_branch_id is not None:
+            parts.append({"target_branch_id": target_branch_id})
         if delivery_policy != "queue" or not await_reply:
             parts.append({"delivery_policy": delivery_policy, "await_reply": await_reply})
         payload = json.dumps(parts, ensure_ascii=False)
@@ -1739,12 +2005,24 @@ class SqliteMessageStore(SqliteTurnStore):
             blocked = None
             if session is not None and await self._session_status(db, target, session) != "open":
                 blocked = "target_session_unavailable"
+            elif target_branch_id is not None and not await self._branch_is_open(
+                db, session, target_branch_id
+            ):
+                blocked = "target_branch_unavailable"
             delivery_id = uuid4().hex
             await db.execute(
                 "INSERT INTO mm_deliveries "
                 "(delivery_id, message_id, recipient_id, state, target_session_id, blocked_reason, "
-                "delivery_policy) VALUES (?, ?, ?, 'pending', ?, ?, ?)",
-                (delivery_id, message_id, target, session, blocked, delivery_policy),
+                "delivery_policy, target_branch_id) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)",
+                (
+                    delivery_id,
+                    message_id,
+                    target,
+                    session,
+                    blocked,
+                    delivery_policy,
+                    target_branch_id,
+                ),
             )
             if (
                 delivery_policy == "inject"
@@ -1763,6 +2041,9 @@ class SqliteMessageStore(SqliteTurnStore):
                 await db.execute(
                     "UPDATE mm_deliveries SET turn_id=(SELECT turn_id FROM turns "
                     "WHERE agent_name=? AND session_id=? AND status IN ('open','waiting_hitl') "
+                    "AND NOT EXISTS (SELECT 1 FROM mm_deliveries opener "
+                    "WHERE opener.delivery_id=turns.opener_delivery_id "
+                    "AND opener.target_branch_id IS NOT NULL) "
                     "AND (? IS NULL OR EXISTS ("
                     " SELECT 1 FROM json_each(?) WHERE value=turns.turn_id))) "
                     "WHERE delivery_id=? AND state='pending' AND turn_id IS NULL "
@@ -1800,14 +2081,16 @@ class SqliteMessageStore(SqliteTurnStore):
             "WHERE d.recipient_id=? "
             "AND d.state='pending' AND ((d.turn_id IS NULL AND d.consumed_node_id IS NULL) "
             "OR (d.resume_requested=1 AND d.consumed_node_id IS NOT NULL)) "
-            "AND d.blocked_reason IS NULL AND d.parked=0 GROUP BY d.target_session_id) "
+            "AND d.blocked_reason IS NULL AND d.parked=0 "
+            "GROUP BY d.target_session_id, d.target_branch_id) "
             "SELECT d.* FROM queue_heads h JOIN mm_deliveries d ON d.seq=h.seq "
             "WHERE NOT EXISTS (SELECT 1 FROM mm_messages reply JOIN mm_inline_waits w "
             "ON w.message_id=reply.reply_to WHERE reply.message_id=d.message_id "
             "AND w.state='waiting') AND NOT EXISTS (SELECT 1 FROM mm_deliveries prior "
             + blocker_joins(with_turns)
             + "WHERE prior.recipient_id=d.recipient_id AND prior.seq<d.seq "
-            "AND prior.target_session_id IS d.target_session_id AND prior.parked=0 "
+            "AND prior.target_session_id IS d.target_session_id "
+            "AND prior.target_branch_id IS d.target_branch_id AND prior.parked=0 "
             f"AND ({reason}) IS NOT NULL) ORDER BY d.seq LIMIT 1"
         )
 
@@ -1851,7 +2134,8 @@ class SqliteMessageStore(SqliteTurnStore):
             return node, "session_or_branch_closed"
         if (
             node["head_node_id"] != node["id"]
-            or node["active_branch_id"] != node["created_on_branch_id"]
+            or (delivery["target_branch_id"] or node["active_branch_id"])
+            != node["created_on_branch_id"]
         ):
             return node, "session_head_changed"
         if request_ids := self._checkpoint_inline_requests(node):

@@ -103,14 +103,27 @@ def ordinary_closure(record: TurnRecord | None) -> TurnClosure | None:
 
 
 async def insert_turn_placeholder(
-    db: aiosqlite.Connection, turn: ActiveTurn, *, opened_at: str
+    db: aiosqlite.Connection,
+    turn: ActiveTurn,
+    *,
+    opened_at: str,
+    branch_id: str | None = None,
+    base_node_id: str | None = None,
 ) -> None:
-    """在执行前登记轮次，提交首个有效节点时再补锚点。"""
+    """执行前登记轮次；定向投递可预先提供分支及历史锚点。"""
     await db.execute(
         "INSERT INTO turns (turn_id, agent_name, session_id, "
-        "opener_delivery_id, status, opened_at) "
-        "VALUES (?, ?, ?, ?, 'open', ?)",
-        (turn.turn_id, turn.agent_name, turn.session_id, turn.opener_delivery_id, opened_at),
+        "opener_delivery_id, status, opened_at, branch_id, base_node_id) "
+        "VALUES (?, ?, ?, ?, 'open', ?, ?, ?)",
+        (
+            turn.turn_id,
+            turn.agent_name,
+            turn.session_id,
+            turn.opener_delivery_id,
+            opened_at,
+            branch_id,
+            base_node_id,
+        ),
     )
 
 
@@ -247,14 +260,15 @@ async def _finalize_turn(
         WITH RECURSIVE head_path(id, parent_id, created_on_branch_id, metadata, depth) AS (
             SELECT n.id, n.parent_id, n.created_on_branch_id, n.metadata, 0
             FROM turns t JOIN sessions s USING (session_id, agent_name)
-            JOIN branches b ON b.branch_id=s.active_branch_id
+            JOIN branches b ON b.branch_id=COALESCE(t.branch_id,s.active_branch_id)
             JOIN nodes n ON n.id=b.head_node_id WHERE t.turn_id=?
             UNION ALL
             SELECT n.id, n.parent_id, n.created_on_branch_id, n.metadata, h.depth+1
             FROM nodes n JOIN head_path h ON n.id=h.parent_id
             WHERE NOT ({NOT_INCOMPLETE_SQL.replace("metadata", "h.metadata")})
         )
-        SELECT t.start_node_id, s.active_branch_id, h.id AS base,
+        SELECT t.start_node_id, COALESCE(t.branch_id,s.active_branch_id) AS branch_id,
+               COALESCE(h.id,t.base_node_id) AS base,
                json_extract(h.metadata, '$.node_kind') AS base_kind
         FROM turns t LEFT JOIN sessions s USING (session_id, agent_name)
         LEFT JOIN head_path h ON {NOT_INCOMPLETE_SQL.replace("metadata", "h.metadata")}
@@ -265,7 +279,7 @@ async def _finalize_turn(
         anchors = await cursor.fetchone()
     if anchors is None:
         return None
-    branch = anchors["active_branch_id"]
+    branch = anchors["branch_id"]
     base = anchors["base"]
     end = None if anchors["base_kind"] == "compact" else base
     end_branch = branch if end is not None else None

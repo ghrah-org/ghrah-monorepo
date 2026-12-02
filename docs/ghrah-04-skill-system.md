@@ -36,7 +36,7 @@
 | ② 构建 | 读 frontmatter 生成 `members`，写回 `ability.yaml`（定义面 `schema_version: '2'`） | 已实现 | `generate.build` / `generate.check`（同文件） |
 | ③ 安装 | 只读复制到 `<install_root>/<ns>/<name>/<version>/`，旁边写 `<version>.lock.yaml` | 已实现 | `AbilityInstaller.install`（`.../package/installer.py`） |
 | ④ 启动提交 | 捕获定义与正文，提交成 `ability_versions` + `ability_content` | 已实现 | `commit_version`（`.../access/store.py`）、`register_package_instance`（`.../access/startup.py`） |
-| ⑤ 每轮目录 | 驱动循环调用 `ToolSurfaceRuntime.skill_reminder()`，按 `bind` 分流后追加提醒 | 已实现 | `.../surface/runtime.py`、`.../agents/base.py` |
+| ⑤ 每轮目录 | `AssemblyRuntime.assemble()` 通过 Skill provider 读取目录，按 `bind` 分流后并入请求快照 | 已实现 | `context/assembly/skill.py`、`context/assembly/runtime.py` |
 | ⑥ 读正文 | 按 `alias/skill`、裸键或 `read:` 地址定位，从 `ability_content` 读全文 | 已实现 | `LocalGrantedContentProvider.load_skill`（`.../ability/local_content.py`） |
 
 证据一律用「符号 + 文件」，行号以 `a742fcf` 为准（§9 的裸文件名相对 `ghrah-core/src/ghrah/ability/`）；状态只用**已实现 / 未实施 / 已废弃**三态。
@@ -175,58 +175,23 @@ files:
 
 ## 6 目录注入（核心）
 
-技能成员走**消息面**，工具成员走**工具面**。驱动循环在构造本轮 LLM 请求时调用 `ToolSurfaceRuntime.skill_reminder()`，拿到文本后追加一条 `role="user"`、`source="system:runtime"` 的消息（`ghrah-core/src/ghrah/agents/base.py:1405-1414`）：
+### 6.1 接线与注入时序
 
-```python
-if self._tool_surface is not None:
-    try:
-        reminder = await self._tool_surface.skill_reminder()
-    except Exception:
-        logger.warning("Skill catalog injection failed; skipping", exc_info=True)
-        reminder = None
-    if reminder:
-        messages = [*messages, ChatMessage.user(reminder, source="system:runtime")]
-```
+1. [`agents/base.py`](../ghrah-core/src/ghrah/agents/base.py) 的 `ActorAgent.__init__()` 为装有工具面的 Agent 注册 `SKILL_CATALOG`。`_action()` 先取经过窗口管理的会话消息，再调用 `AssemblyRuntime.assemble()`。
+2. [`context/assembly/skill.py`](../ghrah-core/src/ghrah/context/assembly/skill.py) 的 `provide_skill_catalog()` 调用当前 Agent 的 `_read_skill_reminder()`。[工具面 `read_skill_groups()`](../ghrah-core/src/ghrah/ability/surface/runtime.py) 从当前授权视图读取技能，按该 Agent 当前绑定的成员分成两组。
+3. `SkillReminder.render()` 结合两组技能与上次绑定目录的摘要，生成本次提醒。[`context/assembly/runtime.py`](../ghrah-core/src/ghrah/context/assembly/runtime.py) 把有内容且预算允许的快照项合成一条请求尾部消息，角色为 `user`，来源为 `assembly:snapshot`。
+4. 模型请求信封记录本次快照的内容与装入结果，随迭代节点保存。自动目录只在发送视图中出现，会话消息增量不含这条快照。显式读取的技能正文由内容接口按需处理。
 
-这条消息只存在于本次请求的 `messages` 副本里，**不写回 Context 历史**，因此不随轮次堆叠、也不参与历史压缩；每轮重新计算。没有工具面（未接线 `ToolSurfaceRuntime`）的 Agent 不会有技能目录。成员来源是同一次关系库快照：`_catalog()` → `read_agent_catalog` → `surface_snapshot`（`.../surface/runtime.py:167-184`；`.../surface/catalog.py:162-176`），不是重扫安装目录。
+### 6.2 目录内容
 
-`skill_reminder` 委托 `skill_context.next_skill_reminder`（`ghrah-core/src/ghrah/ability/loading/skill_context.py:182-207`）：
-
-| 情形 | 本轮输出 |
+| 当前目录 | 本次提醒 |
 | --- | --- |
-| 有绑定的技能 | 每轮返回完整目录文本 |
-| 会话首次（`last_digest is None`） | "介绍"口径：`The following skills are available in this session:` |
-| 摘要与上次相同 | 仍用"介绍"口径（文案稳定，利于前缀缓存） |
-| 摘要变化 | "完整替换"口径：`This complete catalog replaces every earlier available-skills list...` |
-| 从有到无 | 一次"已清空"口径（`No skills are currently available...`），之后不再注入 |
-| 从未有过技能 | 返回 `None`，不占上下文 |
+| 有已绑定技能 | 发当前完整目录，列名称和摘要。与上次不同则提示替换旧目录。 |
+| 有可见但未绑定的技能 | 另外列名称并提示使用 `bind_member`。只有未绑定技能时只发这段提示。 |
+| 两组都空 | 从有绑定技能变为空时给一次清空提醒，目录持续为空则省略。 |
+| 读取失败或预算不足 | 本次省略目录，信封标记为 `failed` 或 `evicted`。 |
 
-摘要由 `digest_skill_catalog` 计算，只取 `catalog_name`、截断后的 `description` 与 `read` 地址，**正文变化不改变摘要**（`.../loading/skill_context.py:117-139`）。所以"摘要不变"的含义是**不重复宣告目录变化**，不是不注入；目录每轮出现一次。注意 `agents/base.py:1406` 的注释写作"摘要变化时才注入"，与 `next_skill_reminder` 实际行为不一致，排障以 `next_skill_reminder` 与 `test_skill_injection.py:229-246` 为准。
-
-`skill_reminder` 先按绑定轴分组（`.../surface/runtime.py:184-201`）：
-
-| 授予状态 | 进正式目录 | 额外输出 |
-| --- | --- | --- |
-| `visible=true, bind=true` | 是，完整条目 | 无 |
-| `visible=true, bind=false` | 否 | 末尾一行"可用但未绑定"，只列名字与绑定入口，不展开摘要 |
-| `visible=false` | 否 | 目录与提示都不出现 |
-| 调用方未提供成员轴（旧装配） | 全部可见技能按已绑定处理 | 无 |
-
-未绑定提示模板固定在 `_UNBOUND_SKILLS_TEMPLATE`（`.../surface/runtime.py:35-41`），示例名取第一个未绑定技能；绑定操作走 `set_member_bound`，技能按目录名（`alias/key`）、成员全名或成员键匹配，变更立即写回实例快照（`:304-362`）。解绑不会把技能从授予快照里删掉，只是不再进正式目录。
-
-每条目录固定为 ``- `alias/key` (read: `<ability 根相对路径>`): description``，渲染在 `skill_context._skill_line`（`.../loading/skill_context.py:142-152`）：`catalog_name` 是目录名，也是模型传给 `load_skill` 的名字；`read` 地址来自成员 `data.path`；description 空白折叠后超过 500 字符截为 497 + `...`（`CATALOG_DESCRIPTION_MAX_CHARS`，`:61`、`:101-114`），其中的 `&` / `<` / `>` 被转义以免破坏 `<system-reminder>` 边界（`_escape_text`，`:382-384`）。示例：
-
-```text
-- `reports/guide` (read: `reporting/reporting/0.1.0/skills/guide/SKILL.md`): 报告编写规范与版式要求
-```
-
-目录名用成员键而不是点分全名：模型要拿这个名字去调加载入口，显示限定名会让它调不动（`skill_context.py:20-22`）。
-
-目录收集技能时按授权投影里的**技能节点**独立遍历，不挂在工具循环里，因此没有 operation 的纯技能包同样进目录（`catalog_from_view` 第二段循环，`.../surface/catalog.py:143-151`）；只有 `body_allowed` 为真才进目录（`_skill_entries`，`:94-107`）。这是已修复的缺陷：此前技能目录依赖同包是否有工具，纯技能包会整体消失；回归用例见 `test_skill_injection.py:177-182`。
-
-没有技能且从未注入过 → `None`，完全不占上下文；有技能但全部未绑定 → 不返回"空目录"文案，只返回绑定提示；绑定集合从有到空 → 注入一次"已清空"，之后安静（`next_skill_reminder`）。
-
-为什么不在 ContextManager：Context 的职责是历史、窗口管理与压缩。技能目录是"这一轮给模型的临时上下文"，放进 Context 会与窗口管理顺序耦合（旧实现必须排在窗口管理之后，否则被压缩），还需要 `message_factory` 等接线，缺一个就静默跳过。现在注入点放在驱动循环，`skill_reminder` 只产文本，Context 完全不知道目录存在；目录不进历史、不参与压缩，撤销/换代对下一轮立即生效。
+[`ability/loading/skill_context.py`](../ghrah-core/src/ghrah/ability/loading/skill_context.py) 中的 `next_skill_reminder()` 与 `render_skill_catalog()` 负责绑定目录的版本比较和文本渲染。目录摘要按会话或定时任务分支分别维护，同一次请求重试沿用该请求的比较基准。
 
 ## 7 `load_skill`
 
@@ -307,6 +272,6 @@ extras = controls + ([RunScriptTool(self).bind_tool()] if scripts else [])
 | --- | --- | --- |
 | `ghrah-core/src/ghrah/skills/`（已废弃）+ `SkillUnit`（已废弃），连同用户扫描根 `~/.ghrah/skill-ability`（已废弃）/ `GHRAH_SUBJECT_SKILL_ROOT`（已废弃） | 一套独立技能包实现：扫扁平 `<root>/<name>/SKILL.md`、解析 frontmatter、按自己的格式写锁；`SkillUnit.init` 是唯一消费者，外部包靠用户目录旁路扫描 | 与现行"能力包成员 + `skills/<key>/` 目录"是两种定义面，同一份磁盘出现两套身份与两套锁；删除后无生产路径依赖，扫描/捕获/装载收敛到 `ghrah.ability.*`，外部包统一走 `ability.install_root` 安装槽 |
 | 每技能一份锁 / 双锁（已废弃） | 建目录时按技能补一份锁，安装域还想维护另一份；两代 schema 并存，漂移无法裁决 | 两份摘要没有唯一权威，谁覆盖谁无法从产物判断。现在只有安装域生成的 `<version>.lock.yaml`（`schema: 1`），启动捕获校验一次，运行期不读锁 |
-| ContextManager 注入（已废弃） | 由 `ContextManager.get_llm_messages` 在窗口管理后追加目录消息，经 `ServiceKey.SKILL_PROVIDER`（已废弃）与 `source="skill:catalog"`（已废弃）接线 | 注入是"这一轮给模型的临时上下文"，放在历史/窗口管理里会与压缩顺序耦合，还会因缺少消息工厂静默跳过。现在由 `skill_reminder()` 在驱动循环产出、`ActorAgent` 追加，不写历史 |
+| ContextManager 注入（已废弃） | 由 `ContextManager.get_llm_messages` 在窗口管理后追加目录消息，经 `ServiceKey.SKILL_PROVIDER`（已废弃）与 `source="skill:catalog"`（已废弃）接线 | 注入是"这一轮给模型的临时上下文"，放在历史/窗口管理里会与压缩顺序耦合，还会因缺少消息工厂静默跳过。现在由 Skill provider 读取目录，`AssemblyRuntime` 装配请求快照 |
 
 一句话：**技能是能力包的一种成员；作者写 `skills/<name>/SKILL.md`，构建把它变成 `members`，安装把它变成版本目录 + 安装记录，启动把它提交成 `ability_versions` + `ability_content`，运行期每轮从库里取目录、按需从库里读正文。** 任何"直接读安装目录/直接读旧技能根/按文件名猜正文"的做法都不在这条链上，出现即为缺陷。

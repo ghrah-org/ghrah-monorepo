@@ -319,6 +319,8 @@ ability/                        能力域根：来源装配与共享契约
 
 要点：没有"先执行再补授权"的路径——接纳发生在实现调用之前；HITL 是 Hook 结果的一个分支，不是独立执行阶段；撤权与版本变更在下一轮 `refresh` 即从可见面消失。
 
+技能目录沿 [模型请求装配](ghrah-13-context-assembly-integration.md) 进入模型。排查时从 `context/assembly/skill.py` 的 `provide_skill_catalog()` 与 `context/assembly/runtime.py` 的 `assemble()` 看读取和预算结果。
+
 ### 8.3 元工具是固定通道
 
 `core` 包占 5 个保留名（`ability/surface/naming.py:39`）：`search_tools`、`describe_tool`、`execute_tool`、`bind_member`、`unbind_member`。它们只消费**当前目录**，目标调用仍走第 8.2 段的校验/接纳/审批：
