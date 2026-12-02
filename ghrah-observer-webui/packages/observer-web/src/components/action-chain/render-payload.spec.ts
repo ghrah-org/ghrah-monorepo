@@ -106,6 +106,19 @@ describe("renderContentBlock", () => {
     });
   });
 
+  it("renders a zero-argument tool_call whose arguments key is missing", () => {
+    const malformed = {
+      type: "tool_call",
+      id: "tc-1",
+      name: "session_info",
+    } as unknown as ContentBlock;
+    expect(renderContentBlock(malformed)).toEqual({
+      kind: "kv-table",
+      title: "session_info",
+      rows: [],
+    });
+  });
+
   it("stringifies object/array tool_call values as structured rows", () => {
     const block = renderContentBlock(
       toolCallBlock("execute_command", { files: ["a", "b"], opts: { verbose: true } }),

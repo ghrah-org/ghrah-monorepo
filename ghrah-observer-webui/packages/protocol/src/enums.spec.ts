@@ -48,6 +48,8 @@ describe("CommandType", () => {
     "get_agent_info",
     "agent_compact_context",
     "agent_reset",
+    "turn_abort",
+    "turn_rollback",
     "subscribe",
     "unsubscribe",
     "execute_ability",
@@ -124,6 +126,10 @@ describe("CommandType", () => {
     "room_get_members",
     "room_get_log",
     "room_send",
+    "chat_action_list",
+    "material_state_register",
+    "material_state_get",
+    "material_state_sync",
     "session_create",
     "session_activate",
     "session_list",
@@ -163,6 +169,9 @@ describe("EventType", () => {
     "ability_package_changed",
     "hitl_request",
     "hitl_resolved",
+    "turn_opened",
+    "turn_waiting_hitl",
+    "turn_closed",
     "context_usage_updated",
     "workspace_created",
     "workspace_destroyed",
@@ -272,6 +281,8 @@ describe("CORE_COMMANDS", () => {
     "get_agent_info",
     "agent_compact_context",
     "agent_reset",
+    "turn_abort",
+    "turn_rollback",
     "session_create",
     "session_activate",
     "session_list",
@@ -448,9 +459,10 @@ describe("ROOM_COMMANDS", () => {
     "room_get_members",
     "room_get_log",
     "room_send",
+    "chat_action_list",
   ]);
 
-  it("contains exactly 12 room command values", () => {
+  it("contains exactly 13 room command values", () => {
     expect(ROOM_COMMANDS).toEqual(PYTHON_ROOM);
   });
 });

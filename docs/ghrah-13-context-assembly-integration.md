@@ -24,7 +24,7 @@ Core【base.py::_action()，普通对话和定时任务共用】
 └── MessageManager 查询定时任务执行 → 按 session_id / branch_id 定位任务历史
 ```
 
-与原流程相比，本轮把 Skill 目录和 Tool 发现指引从 `_action()` 内的拼接逻辑迁入装配器，把环境和成员说明从会话创建时的 system 前缀迁到请求快照，并接入开轮时间、轮次与审批明细、两阶段预算、请求回放及定时历史分支。A0 清理了旧 `catalog_text()` 与未读取的 `_skill_catalog_digest`，现行 Skill 行为见 [技能系统 §8](ghrah-04-skill-system.md#8-会话注入技能目录如何进入模型上下文)。
+与原流程相比，本轮把 Skill 目录和 Tool 发现指引从 `_action()` 内的拼接逻辑迁入装配器，把环境和成员说明从会话创建时的 system 前缀迁到请求快照，并接入开轮时间、轮次与审批明细、两阶段预算、请求回放及定时历史分支。A0 清理了旧 `catalog_text()` 与未读取的 `_skill_catalog_digest`，现行 Skill 行为见 [技能系统 §6](ghrah-04-skill-system.md#6-目录注入核心)。
 
 ## 2. 上游如何传配置
 
@@ -92,7 +92,7 @@ task = await core_unit.schedule_task(
 )
 ```
 
-如果创建任务时主分支走到 `N2`，登记后主分支继续到 `N4`，那么到点后任务仍从 `N2` 开自己的分支，读取截至 `N2` 的消息和本次任务正文。每次运行独立开分支，原来的当前会话与主分支选择保留。任务沿 Agent 的 Runner 排队，空闲时可以直接执行。源会话已归档时不产生新投递。任务内发出的跨 Agent 请求，其异步回复按请求来源返回执行分支；旧库中尚未消费的相关回复会补齐分支路由。参见 [Core 宿主入口](../ghrah-core/src/ghrah/core/unit.py)、[调度与投递记录](../ghrah-core/src/ghrah/communication/message_manager.py)、[分支接收](../ghrah-core/src/ghrah/agents/base.py)。
+如果创建任务时主分支走到 `N2`，登记后主分支继续到 `N4`，那么到点后任务仍从 `N2` 开自己的分支，读取截至 `N2` 的消息和本次任务正文。每次运行独立开分支，原来的当前会话与主分支选择保留。任务沿 Agent 的 Runner 排队，空闲时可以直接执行。源会话已归档时不产生新投递。任务内发出的跨 Agent 请求，其异步回复按请求来源返回执行分支；旧库中尚未消费的相关回复会补齐分支路由。参见 [Core 宿主入口](../ghrah-core/src/ghrah/core/unit.py)、[调度入口](../ghrah-core/src/ghrah/communication/message_manager.py)、[任务与投递存储](../ghrah-core/src/ghrah/communication/sqlite_message_store.py)、[分支接收](../ghrah-core/src/ghrah/agents/base.py)。
 
 当前定时任务登记和执行查询属于 Core 进程内接口。要在 Room 验收「一分钟后提醒我」，还需接通 Agent 登记任务的入口，以及到点执行后投递回原 Room 的路径。
 
@@ -113,7 +113,7 @@ task = await core_unit.schedule_task(
 | 这次投递是否完成 | 调 `MessageManager.get_deliveries(message_id)`，读 `state`、`error`、`blocked_reason`，以及执行产生的节点 ID。 | `delivery_id`、`consumed_node_id`、`result_node_id` |
 | 这次任务说了什么、模型看到什么 | 用任务的 Agent、`session_id`、本次运行的 `branch_id` 读取链历史，再按节点读消息或信封。 | 分支 ID → 节点 ID → `messages_delta` / `metadata.request_envelope` |
 
-Subject 项目部署中，定时规则、执行与投递记录以及链节点都由 Core 持久化到项目 `db/action-chains.sqlite3`。下游读现有接口即可做展示或诊断，沿用现有的项目和 Agent 归属校验。实时审批交互走原有 HITL 事件，信封记录模型请求当时的视图。参见 [项目库路径](../ghrah-subject/src/ghrah/subject/project/paths.py)、[消息与投递模型](../ghrah-core/src/ghrah/communication/message_manager.py)。
+Subject 项目部署中，定时规则、执行与投递记录以及链节点都由 Core 持久化到项目 `db/action-chains.sqlite3`。下游读现有接口即可做展示或诊断，沿用现有的项目和 Agent 归属校验。实时审批交互走原有 HITL 事件，信封记录模型请求当时的视图。参见 [项目库路径](../ghrah-subject/src/ghrah/subject/project/paths.py)、[消息与投递模型](../ghrah-core/src/ghrah/communication/storage.py)。
 
 ## 6. 联调验收
 

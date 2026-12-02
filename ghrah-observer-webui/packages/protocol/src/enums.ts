@@ -21,6 +21,8 @@ export enum CommandType {
   GET_AGENT_INFO = "get_agent_info",
   AGENT_COMPACT_CONTEXT = "agent_compact_context",
   AGENT_RESET = "agent_reset",
+  TURN_ABORT = "turn_abort",
+  TURN_ROLLBACK = "turn_rollback",
   SUBSCRIBE = "subscribe",
   UNSUBSCRIBE = "unsubscribe",
 
@@ -109,6 +111,10 @@ export enum CommandType {
   ROOM_GET_MEMBERS = "room_get_members",
   ROOM_GET_LOG = "room_get_log",
   ROOM_SEND = "room_send",
+  CHAT_ACTION_LIST = "chat_action_list",
+  MATERIAL_STATE_REGISTER = "material_state_register",
+  MATERIAL_STATE_GET = "material_state_get",
+  MATERIAL_STATE_SYNC = "material_state_sync",
 
   SESSION_CREATE = "session_create",
   SESSION_ACTIVATE = "session_activate",
@@ -139,6 +145,9 @@ export enum EventType {
   ABILITY_PACKAGE_CHANGED = "ability_package_changed",
   HITL_REQUEST = "hitl_request",
   HITL_RESOLVED = "hitl_resolved",
+  TURN_OPENED = "turn_opened",
+  TURN_WAITING_HITL = "turn_waiting_hitl",
+  TURN_CLOSED = "turn_closed",
   CONTEXT_USAGE_UPDATED = "context_usage_updated",
   WORKSPACE_CREATED = "workspace_created",
   WORKSPACE_DESTROYED = "workspace_destroyed",
@@ -239,6 +248,8 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   CommandType.GET_AGENT_INFO,
   CommandType.AGENT_COMPACT_CONTEXT,
   CommandType.AGENT_RESET,
+  CommandType.TURN_ABORT,
+  CommandType.TURN_ROLLBACK,
   CommandType.SESSION_CREATE,
   CommandType.SESSION_ACTIVATE,
   CommandType.SESSION_LIST,
@@ -351,6 +362,13 @@ export const ROOM_COMMANDS: ReadonlySet<string> = new Set([
   CommandType.ROOM_GET_MEMBERS,
   CommandType.ROOM_GET_LOG,
   CommandType.ROOM_SEND,
+  CommandType.CHAT_ACTION_LIST,
+]);
+
+export const MATERIAL_STATE_COMMANDS: ReadonlySet<string> = new Set([
+  CommandType.MATERIAL_STATE_REGISTER,
+  CommandType.MATERIAL_STATE_GET,
+  CommandType.MATERIAL_STATE_SYNC,
 ]);
 
 export type MessageType = CommandType | EventType | SystemType;

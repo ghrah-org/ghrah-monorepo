@@ -21,10 +21,12 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from ghrah.protocol.errors import ApiError
 from ghrah.protocol.payloads.entity import (
     AgentEntityCreatePayload,
     AgentEntityListPayload,
@@ -45,14 +47,17 @@ from ghrah.protocol.types import (
     ProjectUnlinkTaskPayload,
     ProjectUpdatePayload,
     RecoveryAction,
+    RoomSubjectType,
 )
 from pydantic import ValidationError
 
-from ghrah.subject.agents.creation import CreateAgentRequest, CreationError, create_agent
+from ghrah.subject.agents.creation import CreationError, prepare_agent_assembly
 from ghrah.subject.errors import StableError
 from ghrah.subject.project.entities import AgentEntityManager
 from ghrah.subject.project.isolation import validate_workspace_locators_non_nested
 from ghrah.subject.project.models import (
+    AgentOrigin,
+    AgentPresentation,
     AgentRecord,
     ProjectRecord,
     ProjectStatus,
@@ -71,6 +76,7 @@ from ghrah.subject.project.store import (
     ProjectNotFoundError,
     ProjectStore,
 )
+from ghrah.subject.room.models import RoomRecord, now_iso
 from ghrah.subject.template_store.store import TemplateStore
 from ghrah.subject.workspace.locator import locator_to_path, path_to_locator
 
@@ -85,10 +91,27 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+CREATE_TIMEOUT_SECONDS = 45.0
+
 # server 装配层（units/websocket_observer_endpoint.py 的 _EngineDispatchAdapter）
 # 会把 request_id/session_id 信封字段注入 payload 副本；ProjectCreatePayload /
 # ProjectUpdatePayload 为 extra="forbid" strict 模型，验证前需剥离。
 _ENVELOPE_KEYS = frozenset({"request_id", "session_id"})
+
+
+def _dump_pending_tasks() -> None:
+    """Core 创建超时时记录存活协程栈，便于定位卡点。"""
+    tasks = [task for task in asyncio.all_tasks() if not task.done()]
+    logger.error("create_agent 超时：仍有 %d 个协程在跑", len(tasks))
+    for task in tasks:
+        logger.error("-- task %s", task.get_name())
+        for frame in task.get_stack():
+            logger.error(
+                "   %s:%s in %s",
+                frame.f_code.co_filename,
+                frame.f_lineno,
+                frame.f_code.co_name,
+            )
 
 
 class ProjectLock:
@@ -326,9 +349,18 @@ class ProjectManager:
             return _err(str(e))
 
     async def _handle_entity(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return _ok(
-            await self.agents.execute(AgentEntityPayload.model_validate(_strip_envelope(payload)))
-        )
+        try:
+            return _ok(
+                await self.agents.execute(
+                    AgentEntityPayload.model_validate(_strip_envelope(payload))
+                )
+            )
+        except ApiError as exc:
+            problem = exc.problem
+            code = problem.code.value.lower()
+            if problem.detail == "mailbox_project_mismatch":
+                code = problem.detail
+            return _err_code(code, problem.detail or "")
 
     async def _handle_entity_create(self, payload: dict[str, Any]) -> dict[str, Any]:
         entity = await self.agents.create(
@@ -338,10 +370,16 @@ class ProjectManager:
 
     async def _handle_entity_list(self, payload: dict[str, Any]) -> dict[str, Any]:
         request = AgentEntityListPayload.model_validate(_strip_envelope(payload))
+        project, error = await self._get_active_project(request.project_id)
+        if error is not None or project is None:
+            return error or _err(f"project not found: {request.project_id}")
         return _ok(
             {
                 "items": await self.agents.list(request.project_id),
                 "available_ability_types": self.agents.available_ability_types(),
+                # 项目版本：前端以它作为 REST 建 Agent 的 expected_revision（映射为
+                # expected_version）；缺这个字段会让前端无法构造创建请求。
+                "revision": project.version,
                 **self.agents.model_catalog(),
             }
         )
@@ -864,38 +902,65 @@ class ProjectManager:
                 raise StableError("project_unavailable", project_id)
             if any(a.name == spec.name for a in project.agents):
                 raise StableError("agent_name_exists", spec.name)
+            expected = project.version if expected_version is None else expected_version
+            if (conflict := self._check_expected_version(project, expected)) is not None:
+                raise ConcurrentModificationError(conflict["error"])
             templates = self._template_store() if self._template_store is not None else None
             if templates is None:
                 raise StableError(
                     "template_store_unavailable", "agent template store is not mounted"
                 )
+            try:
+                prepared = await prepare_agent_assembly(
+                    template_id=spec.template_id,
+                    revision=spec.revision,
+                    agent_name=spec.name,
+                    templates=templates,
+                    workspaces=self._workspace_roots(project),
+                    initial_bindings=(
+                        None if spec.initial_bindings is None else tuple(spec.initial_bindings)
+                    ),
+                )
+            except CreationError as error:
+                raise StableError(error.code, error.detail) from error
+
             handle = await self._cluster_transport.ensure_cluster(
                 project_id,
                 project_id=project_id,
                 project_root_locator=project.project_root_locator,
             )
             try:
-                created = await create_agent(
-                    CreateAgentRequest(
-                        template_id=spec.template_id,
-                        revision=spec.revision,
-                        name=spec.name,
-                        desired_state=spec.desired_state,
-                        initial_bindings=(
-                            None if spec.initial_bindings is None else tuple(spec.initial_bindings)
-                        ),
-                    ),
-                    templates=templates,
-                    workspaces=self._workspace_roots(project),
-                    available=None,
-                    create=handle.create_assembly,
+                created = await asyncio.wait_for(
+                    handle.create_assembly(prepared.spec), timeout=CREATE_TIMEOUT_SECONDS
                 )
-            except CreationError as error:
-                raise StableError(error.code, error.detail) from error
-            record = created.record.model_copy(
-                update={"project_id": project.project_id, "agent_id": created.agent_id}
+            except TimeoutError as error:
+                _dump_pending_tasks()
+                raise StableError(
+                    "agent_create_timeout",
+                    f"agent assembly did not finish in {CREATE_TIMEOUT_SECONDS:.0f}s",
+                ) from error
+            except Exception as error:  # noqa: BLE001
+                raise StableError("agent_create_failed", str(error)) from error
+
+            metadata = prepared.metadata
+            now = datetime.now(UTC)
+            record = AgentRecord(
+                agent_id=created.agent_id,
+                project_id=project.project_id,
+                name=spec.name,
+                presentation=AgentPresentation(
+                    title=metadata.title,
+                    description=metadata.description,
+                    tags=list(metadata.tags),
+                    icon=metadata.icon,
+                    deprecated=metadata.deprecated,
+                ),
+                origin=AgentOrigin(template_id=spec.template_id, revision=spec.revision),
+                desired_state=spec.desired_state,
+                runtime_status="running",
+                created_at=now,
+                updated_at=now,
             )
-            expected = expected_version if expected_version is not None else project.version
             updated = await self._store.update(
                 project_id,
                 expected,
@@ -1082,6 +1147,12 @@ class ProjectManager:
 
             return r.model_copy(update={"agents": [a for a in r.agents if not is_target(a)]})
 
+        # 忙碌守卫：正在处理消息时拒绝删除，避免 terminate 杀掉在途轮次。
+        # 运行态读不到（offline / unknown）时 busy 为 None，不阻塞删除。
+        runtime = await self.agents.runtime(existing, target)
+        if runtime.get("busy") is True:
+            return _err_code("agent_busy", f"agent {target.name} is processing messages")
+
         # 先 terminate runtime、成功后再删定义：terminate 失败保留定义并返回
         # 稳定错误码——宁可不删，不留"定义已删、runtime 仍在运行"的游离
         # Agent。cluster 未挂载（stopped/archived 后）视为无 runtime。
@@ -1116,6 +1187,7 @@ class ProjectManager:
                 return _err_code("agent_terminate_failed", terminate_error)
 
         updated = await self._store.update(p.project_id, expected, mutator)
+        await self._purge_room_members(existing.project_id, target)
         # 引用计数与创建时的 increment_reference 配对；失败不影响删除结果。
         try:
             templates = self._template_store() if self._template_store is not None else None
@@ -1132,6 +1204,49 @@ class ProjectManager:
                 "agent_id": target.agent_id,
             }
         )
+
+    async def _purge_room_members(self, project_id: str, agent: AgentRecord) -> None:
+        """删除 Agent 后清掉项目内所有 Room 的成员关系；日志不动。"""
+        if self._room_store is None:
+            return
+        keys = {value for value in (agent.agent_id, agent.name) if value}
+        try:
+            rooms = await self._room_store.list(project_id=project_id)
+        except Exception:
+            logger.warning("remove_agent: list rooms failed", exc_info=True)
+            return
+        for room in rooms:
+            removed = [
+                member
+                for member in room.members
+                if member.subject_type == RoomSubjectType.AGENT
+                and (member.subject in keys or member.subject_name in keys)
+            ]
+            if not removed:
+                continue
+            keep = [member for member in room.members if member not in removed]
+            try:
+                updated = await self._room_store.update(
+                    room.room_id,
+                    expected_version=None,
+                    mutator=lambda current: current.model_copy(
+                        update={"members": keep, "updated_at": now_iso()}
+                    ),
+                )
+            except Exception:
+                logger.warning(
+                    "remove_agent: room %s member purge failed", room.room_id, exc_info=True
+                )
+                continue
+            if updated is None:
+                continue
+            for member in removed:
+                await self._emit_room_member_left(updated, member.subject)
+
+    async def _emit_room_member_left(self, room: RoomRecord, subject: str) -> None:
+        if self._on_event is None:
+            return
+        await self._on_event("room_member_left", {"room": room.to_wire(), "subject": subject})
 
     async def _handle_link_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._toggle_task_link(payload, link=True)

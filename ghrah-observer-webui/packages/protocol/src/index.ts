@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+export * from "./payloads/material.js";
+export { MATERIAL_STATE_COMMANDS } from "./enums.js";
+
 export {
   createCommand,
   createCommandResult,
@@ -96,10 +99,14 @@ export {
   BranchListPayloadSchema,
   type BranchListResultPayload,
   BranchListResultPayloadSchema,
+  type BranchListView,
+  BranchListViewSchema,
   type BroadcastMessagePayload,
   BroadcastMessagePayloadSchema,
   type ChainHistoryResultPayload,
   ChainHistoryResultPayloadSchema,
+  type HistoryView,
+  HistoryViewSchema,
   type ChatMessageWire,
   ChatMessageWireSchema,
   type ClaimantType,
@@ -229,6 +236,14 @@ export {
   RecoveryActionSchema,
   type RegisterAbilityPayload,
   RegisterAbilityPayloadSchema,
+  type ChatActionListPayload,
+  ChatActionListPayloadSchema,
+  type ChatActionListResultPayload,
+  ChatActionListResultPayloadSchema,
+  type ChatActionPayload,
+  ChatActionPayloadSchema,
+  type ChatActionSendPayload,
+  ChatActionSendPayloadSchema,
   type RoomCreatePayload,
   RoomCreatePayloadSchema,
   type RoomDeletedEventPayload,
@@ -295,6 +310,8 @@ export {
   SessionListPayloadSchema,
   type SessionListResultPayload,
   SessionListResultPayloadSchema,
+  type SessionCatalogView,
+  SessionCatalogViewSchema,
   type SpawnAgentPayload,
   SpawnAgentPayloadSchema,
   type SubscribePayload,
@@ -408,3 +425,54 @@ export {
   type DiscoveredResource,
   type CatalogSnapshot,
 } from "./scheme.js";
+
+export {
+  type TurnOpenedPayload,
+  TurnOpenedPayloadSchema,
+  type TurnWaitingHitlPayload,
+  TurnWaitingHitlPayloadSchema,
+  type TurnClosedPayload,
+  TurnClosedPayloadSchema,
+  type TurnAbortPayload,
+  TurnAbortPayloadSchema,
+  type TurnRollbackPayload,
+  TurnRollbackPayloadSchema,
+  type TurnAbortView,
+  TurnAbortViewSchema,
+  type TurnRollbackView,
+  TurnRollbackViewSchema,
+  type TurnRollbackPreviewView,
+  TurnRollbackPreviewViewSchema,
+  type TurnCardView,
+  TurnCardSchema,
+  type TurnDetailView,
+  TurnDetailSchema,
+  type TurnListView,
+  TurnListSchema,
+  type TurnStatsView,
+  TurnStatsSchema,
+  type HitlRequestListView,
+  HitlRequestListViewSchema,
+} from "./payloads/turn.js";
+
+export {
+  DeliveryViewSchema,
+  type DeliveryView,
+  DeliveryAcceptanceViewSchema,
+  MessageAcceptanceViewSchema,
+  DeliveryQueueEntryViewSchema,
+  DeliveryQueueViewSchema,
+  type DeliveryAcceptanceView,
+  type MessageAcceptanceView,
+  type DeliveryQueueEntryView,
+  type DeliveryQueueView,
+} from "./payloads/delivery.js";
+
+export {
+  RoomTranscriptSchema,
+  type RoomTranscriptView,
+  TranscriptDeliverySchema,
+  type TranscriptDeliveryView,
+  TranscriptEntrySchema,
+  type TranscriptEntryView,
+} from "./payloads/room.js";

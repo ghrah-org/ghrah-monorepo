@@ -12,11 +12,14 @@ Python 侧在此 pin wire 格式，双侧漂移任一侧测试即红。
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from ghrah.protocol.types import (
     COMMAND_PAYLOAD_MAP,
     EVENT_PAYLOAD_MAP,
     ROOM_COMMANDS,
+    ChatActionListPayload,
+    ChatActionListResultPayload,
     CommandType,
     Envelope,
     EventType,
@@ -96,6 +99,7 @@ class TestRoomEnums:
                 "room_get_members",
                 "room_get_log",
                 "room_send",
+                "chat_action_list",
             }
         )
 
@@ -171,10 +175,34 @@ class TestRoomPayloadRoundTrip:
                     "author": "human:yuki",
                     "author_type": "human",
                     "data": {"message": "请评审最新架构草案"},
+                    "delivery_policy": "queue",
                 },
             ),
             (RoomListResultPayload, {"rooms": [ROOM_INFO], "count": 1}),
             (RoomLogResultPayload, {"entries": [ROOM_LOG_ENTRY], "count": 1}),
+            (
+                ChatActionListPayload,
+                {"room_id": "room-001", "limit": 200},
+            ),
+            (
+                ChatActionListResultPayload,
+                {
+                    "actions": [
+                        {
+                            "action_id": "action-001",
+                            "project_id": "proj-001",
+                            "room_id": "room-001",
+                            "action": "requirement.update",
+                            "payload": {"change_request": "数量改为 30"},
+                            "status": "sent",
+                            "room_log_id": "entry-001",
+                            "created_at": "2026-11-17T00:00:00Z",
+                            "updated_at": "2026-11-17T00:00:01Z",
+                        }
+                    ],
+                    "count": 1,
+                },
+            ),
             (RoomEventPayload, {"room": ROOM_INFO}),
             (RoomDeletedEventPayload, {"room_id": "room-001", "project_id": "proj-001"}),
             (
@@ -248,6 +276,18 @@ class TestRoomEnvelopeIntegration:
         )
         assert isinstance(env.payload, RoomSendPayload)
         assert env.payload.data["message"] == "hi"
+        assert env.payload.delivery_policy == "queue"
+
+    def test_room_send_rejects_unknown_delivery_policy(self):
+        with pytest.raises(ValidationError, match="delivery_policy"):
+            RoomSendPayload.model_validate(
+                {
+                    "room_id": "r",
+                    "author": "reader",
+                    "author_type": "human",
+                    "delivery_policy": "now",
+                }
+            )
 
     def test_room_event_envelope_resolves_model(self):
         env = envelope_from_dict(

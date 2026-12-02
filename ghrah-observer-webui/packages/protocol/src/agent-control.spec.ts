@@ -12,6 +12,7 @@ import {
   AgentTemplateMemberViewSchema,
   AgentTemplateMetadataViewSchema,
   AgentTemplatePathRequestViewSchema,
+  AgentTemplateUnarchiveRequestSchema,
   AgentTemplateUpdateRequestSchema,
 } from "./agent-control.js";
 
@@ -78,6 +79,14 @@ describe("agent control contracts", () => {
 
 describe("agent template contracts", () => {
   const metadata = { namespace: "writing", name: "weekly_report" };
+
+  it("requires a positive expected revision to unarchive a template", () => {
+    const schema = AgentTemplateUnarchiveRequestSchema;
+    expect(schema.parse({ expected_revision: 2 })).toEqual({ expected_revision: 2 });
+    expect(schema.safeParse({}).success).toBe(false);
+    expect(schema.safeParse({ expected_revision: 0 }).success).toBe(false);
+    expect(schema.safeParse({ expected_revision: 2, extra: true }).success).toBe(false);
+  });
 
   it("defaults a sparse template draft", () => {
     const created = AgentTemplateCreateRequestSchema.parse({ metadata });

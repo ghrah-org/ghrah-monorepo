@@ -98,6 +98,10 @@ class AgentTemplateService:
         """归档模板（只写 ``archived_at``；重复归档幂等）。"""
         return await self._store.archive(template_id, expected_revision)
 
+    async def unarchive(self, template_id: str, expected_revision: int) -> AgentTemplateRecord:
+        """恢复模板的全部版本，返回原最新版本。"""
+        return await self._store.unarchive(template_id, expected_revision)
+
     # ─── 读取 ───
 
     async def get(self, template_id: str) -> AgentTemplateRecord:

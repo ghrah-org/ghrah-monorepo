@@ -13,16 +13,19 @@ CAPABILITY_REGISTRY/CLUSTER_TRANSPORT_MANAGER）随旧实现剔除。
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ghrah.subject.sandbox.executor import SandboxExecutor
 from ghrah.subject.sandbox.workspace import WorkspaceManager
+from ghrah.subject.service_key import SubjectServiceKey
 from ghrah.subject.task.store import TaskStore
 from ghrah.subject.workspace.models import WorkspaceRecord
 
 if TYPE_CHECKING:
+    from ghrah.protocol.views.core import AgentAssemblySpec, AgentStartView
+
     from ghrah.subject.project.models import AgentRecord, ProjectRecord
+    from ghrah.subject.room.models import RoomLogRecord
 
 __all__ = [
     "ABILITY_ACCESS",
@@ -57,14 +60,6 @@ __all__ = [
     "TaskManagerService",
     "WorkspaceService",
 ]
-
-
-@dataclass(frozen=True)
-class SubjectServiceKey[T]:
-    """Typed key for values stored in the Ouroboros context (name carrier)."""
-
-    name: str
-    service_type: type[Any] | tuple[type[Any], ...] = object
 
 
 class AbilityAccessHandle(Protocol):
@@ -176,6 +171,11 @@ class RoomManagerService(Protocol):
     async def handle_command(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Dispatch a room command. Returns a dispatcher-shape result dict."""
 
+    async def get_log_page(
+        self, room_id: str, *, since_seq: int, limit: int
+    ) -> list[RoomLogRecord]:
+        """按序从消息权威读通正文，供持久消费者（物料数据同步）处理。"""
+
     async def append_log(
         self,
         room_id: str,
@@ -217,6 +217,9 @@ class ClusterHandle(Protocol):
 
     async def terminate_agent(self, agent_id: str, agent_name: str) -> dict[str, Any]:
         """发 terminate_agent，返回 command_result dict。"""
+
+    async def create_assembly(self, spec: AgentAssemblySpec) -> AgentStartView:
+        """将装配规格提交给 Core，返回可用实例的回执。"""
 
     async def start_assembly(self, agent_id: str) -> Any:
         """按实例快照启动 Agent（幂等）。"""

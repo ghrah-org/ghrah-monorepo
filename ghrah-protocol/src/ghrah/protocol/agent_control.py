@@ -52,6 +52,7 @@ __all__ = [
     "AgentTemplateRevisionsView",
     "AgentTemplateSummaryView",
     "AgentTemplateSurfaceView",
+    "AgentTemplateUnarchiveRequest",
     "AgentTemplateUpdateRequest",
 ]
 
@@ -460,5 +461,11 @@ class AgentTemplateUpdateRequest(TreeModel):
 
 class AgentTemplateArchiveRequest(TreeModel):
     """归档模板（CAS）。"""
+
+    expected_revision: int = Field(ge=1)
+
+
+class AgentTemplateUnarchiveRequest(TreeModel):
+    """按预期版本恢复归档的模板。"""
 
     expected_revision: int = Field(ge=1)

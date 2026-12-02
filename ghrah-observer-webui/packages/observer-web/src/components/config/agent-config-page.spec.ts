@@ -4,6 +4,7 @@
 
 // @vitest-environment happy-dom
 
+import type { AgentTemplateDetailView, AgentTemplateSummaryView } from "@ghrah/protocol";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ const api = {
   versions: vi.fn(),
   references: vi.fn(),
   archive: vi.fn(),
+  unarchive: vi.fn(),
 };
 
 const hoisted = vi.hoisted(() => {
@@ -57,7 +59,7 @@ vi.mock("@ghrah/observer-core", async (importOriginal) => {
 
 import AgentConfigPage from "./agent-config-page.vue";
 
-const SUMMARY = {
+const SUMMARY: AgentTemplateSummaryView = {
   format: "ghrah.agent-templates.summary.v1",
   template_id: "t1",
   revision: 2,
@@ -77,7 +79,7 @@ const SUMMARY = {
   reference_count: 3,
 };
 
-const DETAIL = {
+const DETAIL: AgentTemplateDetailView = {
   format: "ghrah.agent-templates.v1",
   template_id: "t1",
   revision: 2,
@@ -91,12 +93,13 @@ const DETAIL = {
     window: null,
     overrides: null,
   },
-  ability_request: {
-    surface: { mode: "auto", static: [], max_static: null },
-    packages: [],
-    mcp_refs: [],
+  available_members: [],
+  permission_request: {
+    auto_approve: [],
+    require_approval_by_default: true,
+    safe_extra_commands: [],
+    safe_extra_sub_commands: null,
   },
-  permission_request: null,
   path_request: [],
   created_at: SUMMARY.created_at,
   updated_at: SUMMARY.updated_at,
@@ -155,6 +158,9 @@ describe("AgentConfigPage (templates)", () => {
   });
 
   it("asks the server for history when the toggle is switched on", async () => {
+    api.list.mockResolvedValueOnce({ templates: [SUMMARY] }).mockResolvedValueOnce({
+      templates: [{ ...SUMMARY, revision: 1, is_latest: false }, SUMMARY],
+    });
     const wrapper = mountPage();
     await flushPromises();
 
@@ -163,6 +169,64 @@ describe("AgentConfigPage (templates)", () => {
     await flushPromises();
 
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ includeHistory: true }));
+    const archiveButtons = wrapper.findAll<HTMLButtonElement>(".template-card-actions .btn-ghost");
+    expect(archiveButtons.map((button) => button.element.disabled)).toEqual([true, false]);
+  });
+
+  it("enables an archived template and refreshes its card and open details", async () => {
+    const archivedAt = "2026-11-19T00:00:00Z";
+    api.list
+      .mockResolvedValueOnce({ templates: [] })
+      .mockResolvedValueOnce({ templates: [{ ...SUMMARY, archived_at: archivedAt }] })
+      .mockResolvedValue({ templates: [SUMMARY] });
+    api.get.mockResolvedValue({ ...DETAIL, archived_at: archivedAt });
+    api.unarchive.mockResolvedValue(DETAIL);
+    const wrapper = mountPage();
+    await flushPromises();
+
+    await wrapper.get("input[type=checkbox]").setValue(true);
+    await flushPromises();
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ includeArchived: true }));
+    expect(buttonByText(wrapper, "Archive")).toBeUndefined();
+
+    await wrapper.get(".template-card").trigger("click");
+    await flushPromises();
+    const detailSpawn = wrapper.get<HTMLButtonElement>(".templates-detail .btn-primary");
+    expect(detailSpawn.element.disabled).toBe(true);
+
+    const enable = buttonByText(wrapper, "Enable")!;
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    expect(enable.element.dispatchEvent(enter)).toBe(true);
+    await enable.trigger("click");
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.text()).toContain("Enable template?");
+    expect(api.unarchive).not.toHaveBeenCalled();
+    await dialog.get(".btn-primary").trigger("click");
+    await flushPromises();
+
+    expect(api.unarchive).toHaveBeenCalledExactlyOnceWith("t1", 2);
+    expect(api.archive).not.toHaveBeenCalled();
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(wrapper.get(".template-card").classes()).not.toContain("is-archived");
+    expect(buttonByText(wrapper, "Archive")).toBeDefined();
+    expect(detailSpawn.element.disabled).toBe(false);
+  });
+
+  it("continues to archive active templates", async () => {
+    api.list.mockResolvedValueOnce({ templates: [SUMMARY] }).mockResolvedValue({ templates: [] });
+    api.archive.mockResolvedValue({ ...DETAIL, archived_at: "2026-11-19T00:00:00Z" });
+    const wrapper = mountPage();
+    await flushPromises();
+
+    await buttonByText(wrapper, "Archive")!.trigger("click");
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.text()).toContain("Archive template?");
+    await dialog.get(".btn-danger").trigger("click");
+    await flushPromises();
+
+    expect(api.archive).toHaveBeenCalledExactlyOnceWith("t1", 2);
+    expect(api.unarchive).not.toHaveBeenCalled();
+    expect(wrapper.find(".template-card").exists()).toBe(false);
   });
 
   it("creates an agent in a project from a card", async () => {

@@ -85,7 +85,7 @@ export function humanizeKey(key: string): string {
 
 function kvTable(title: string | undefined, data: Record<string, unknown>): PayloadBlock {
   const rows: KvRow[] = [];
-  for (const [key, raw] of Object.entries(data)) {
+  for (const [key, raw] of Object.entries(data ?? {})) {
     if (raw == null) continue;
     const { text, structured } = stringifyValue(raw);
     const { text: value, truncated } = structured ? clip(text) : { text, truncated: false };
@@ -256,7 +256,7 @@ export function renderContentBlock(
     }
     case "tool_call": {
       if (SUPPRESSED_TOOL_CALL_NAMES.has(block.name)) return null;
-      return kvTable(block.name, block.arguments);
+      return kvTable(block.name, block.arguments ?? {});
     }
     case "tool_result": {
       const renderer =

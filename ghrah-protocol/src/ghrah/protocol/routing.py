@@ -42,6 +42,8 @@ CORE_COMMANDS: frozenset[str] = frozenset(
         CommandType.GET_AGENT_INFO.value,
         CommandType.AGENT_COMPACT_CONTEXT.value,
         CommandType.AGENT_RESET.value,
+        CommandType.TURN_ABORT.value,
+        CommandType.TURN_ROLLBACK.value,
         CommandType.SESSION_CREATE.value,
         CommandType.SESSION_ACTIVATE.value,
         CommandType.SESSION_LIST.value,
@@ -188,6 +190,16 @@ ROOM_COMMANDS: frozenset[str] = frozenset(
         CommandType.ROOM_GET_MEMBERS.value,
         CommandType.ROOM_GET_LOG.value,
         CommandType.ROOM_SEND.value,
+        CommandType.CHAT_ACTION_LIST.value,
+    }
+)
+
+
+MATERIAL_STATE_COMMANDS: frozenset[str] = frozenset(
+    {
+        CommandType.MATERIAL_STATE_REGISTER.value,
+        CommandType.MATERIAL_STATE_GET.value,
+        CommandType.MATERIAL_STATE_SYNC.value,
     }
 )
 
