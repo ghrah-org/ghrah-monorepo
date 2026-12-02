@@ -20,6 +20,7 @@ import {
   resolveProjectApiMode,
   RestProjectObserverClient,
   type RollbackPreviewOptions,
+  type RoomHistoryPosition,
   type RoomSendOptions,
   type RoomTarget,
   type SessionTarget,
@@ -403,6 +404,14 @@ export function useObserver() {
     if (isActiveRoom(target)) await observer?.reader.loadOlder(target);
   }
 
+  async function loadHistoryGap(target: RoomTarget) {
+    if (isActiveRoom(target)) await observer?.reader.loadHistoryGap(target);
+  }
+
+  function rememberRoomHistory(target: RoomTarget, position: RoomHistoryPosition | null) {
+    observer?.reader.setHistoryPosition(target, position);
+  }
+
   async function refreshRoom(target: RoomTarget, turnId?: string) {
     if (isActiveRoom(target)) await observer?.reader.refreshRoom(target, turnId);
   }
@@ -782,6 +791,8 @@ export function useObserver() {
     leaveRoom,
     loadTranscript,
     loadOlder,
+    loadHistoryGap,
+    rememberRoomHistory,
     refreshRoom,
     checkRoomDeliveryRetry,
     changeRoomDelivery,

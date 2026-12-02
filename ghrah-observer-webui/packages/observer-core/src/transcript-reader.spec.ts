@@ -494,3 +494,88 @@ it("retries an idle Room after a failed event read and resets from a fresh tail 
   ).toEqual([4]);
   expect(useTranscriptStore().room(target)).toMatchObject({ nextSinceSeq: 4, nextBeforeSeq: 4 });
 });
+
+it("keeps a reading window until reconnect rebuilds it and fills a gap without moving the live cursor", async () => {
+  const { reader, roomTranscript, turnDetail } = setup();
+  const restoredHistory = deferred<RoomTranscriptView>();
+  const pending = processingEntry(2);
+  const settled = {
+    ...pending,
+    deliveries: pending.deliveries.map((item) => ({
+      ...item,
+      state: "completed",
+      display_state: "completed",
+    })),
+  };
+  const closed = turn("aborted", { recovery_branch_id: "recovered" });
+  turnDetail.mockResolvedValue({ turn: closed, nodes: [] });
+  roomTranscript
+    .mockResolvedValueOnce(page([pending, entry(3)], { next_before_seq: 2, has_more: true }))
+    .mockResolvedValueOnce(page([entry(90), entry(91)], { next_before_seq: 90, has_more: true }))
+    .mockReturnValueOnce(restoredHistory.promise)
+    .mockResolvedValueOnce(page([entry(92)], { next_since_seq: 92 }))
+    .mockResolvedValueOnce(
+      page([entry(40), entry(89)], { next_before_seq: 40, has_more: true, latest_seq: 92 }),
+    )
+    .mockResolvedValueOnce(
+      page([entry(3), entry(4), entry(39)], { next_before_seq: 3, has_more: true, latest_seq: 92 }),
+    );
+  await reader.loadInitial(target);
+  reader.setHistoryPosition(target, { firstSeq: 2, lastSeq: 3 });
+  const store = useTranscriptStore();
+  reader.pause();
+  reader.resume(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.entriesOf(target)).toEqual([pending, entry(3)]);
+  expect(roomTranscript).toHaveBeenLastCalledWith(
+    "p",
+    "r",
+    expect.objectContaining({ beforeSeq: 4 }),
+  );
+  restoredHistory.resolve(page([entry(1), settled, entry(3)], { turns: [closed], latest_seq: 91 }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.room(target)).toMatchObject({
+    nextBeforeSeq: null,
+    nextSinceSeq: 91,
+    historyGap: 90,
+  });
+  expect(store.entriesOf(target)).toContainEqual(settled);
+  expect(store.turnsOf(target)).toEqual([closed]);
+  reader.invalidate(target);
+  await vi.advanceTimersByTimeAsync(150);
+  expect(store.room(target)).toMatchObject({ nextSinceSeq: 92, historyGap: 90 });
+  await reader.loadHistoryGap(target);
+  expect(store.room(target)).toMatchObject({ nextSinceSeq: 92, historyGap: 40 });
+  await reader.loadHistoryGap(target);
+  expect(store.room(target)).toMatchObject({
+    nextBeforeSeq: null,
+    nextSinceSeq: 92,
+    historyGap: null,
+  });
+  expect(store.entriesOf(target).map(({ seq }) => seq)).toEqual([
+    1, 2, 3, 4, 39, 40, 89, 90, 91, 92,
+  ]);
+});
+
+it("reopens an evicted Room around its remembered history without fetching intervening pages", async () => {
+  const { reader, roomTranscript } = setup();
+  roomTranscript
+    .mockResolvedValueOnce(page([entry(1), entry(2)]))
+    .mockResolvedValueOnce(page([entry(80)], { next_before_seq: 80, has_more: true }))
+    .mockResolvedValueOnce(page([entry(1), entry(2)], { latest_seq: 80 }));
+  await reader.loadInitial(target);
+  reader.setHistoryPosition(target, { firstSeq: 1, lastSeq: 2 });
+  const store = useTranscriptStore();
+  for (let index = 0; index < MAX_CACHED_TRANSCRIPTS; index += 1) {
+    store.enterRoom({ ...target, roomId: `other-${index}` });
+  }
+  expect(store.room(target)).toBeUndefined();
+  await reader.loadInitial(target);
+  expect(roomTranscript.mock.calls.map(([, , options]) => options?.beforeSeq)).toEqual([
+    undefined,
+    undefined,
+    3,
+  ]);
+  expect(store.entriesOf(target).map(({ seq }) => seq)).toEqual([1, 2, 80]);
+  expect(store.room(target)).toMatchObject({ historyGap: 80, nextSinceSeq: 80 });
+});

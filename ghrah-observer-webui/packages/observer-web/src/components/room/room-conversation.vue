@@ -404,6 +404,30 @@ const items = computed<ConversationItem[]>((previous = []) => {
   return rows;
 });
 
+function turnSequence(turn: TurnCardView | undefined) {
+  if (!turn) return;
+  return (
+    conversation.value.openerByTurn.get(turn.turn_id)?.seq ??
+    conversation.value.repliesByTurn.get(turn.turn_id)?.[0]?.seq
+  );
+}
+
+const gapBefore = computed(() => {
+  const boundary = transcript.room(props)?.historyGap;
+  if (boundary == null) return;
+  return (
+    items.value.find((item) => {
+      const seq =
+        item.kind === "entry"
+          ? item.entry.seq
+          : item.kind === "turn"
+            ? turnSequence(item.turn)
+            : undefined;
+      return seq !== undefined && seq >= boundary;
+    })?.key ?? "end"
+  );
+});
+
 const turnIndex = computed(() =>
   items.value.flatMap((item) => {
     if (item.kind !== "turn" || !item.turn) return [];
@@ -433,6 +457,7 @@ const turnIndex = computed(() =>
       <option v-for="{ id, label } in turnIndex" :key="id" :value="id">{{ label }}</option>
     </UiSelect>
     <template v-for="item in items" :key="item.key">
+      <slot v-if="item.key === gapBefore" name="history-gap" />
       <template v-if="item.kind === 'entry'">
         <HumanEntry
           v-if="item.entry.author_type === 'human'"
@@ -499,6 +524,7 @@ const turnIndex = computed(() =>
       <TurnCard
         v-else
         :turn="item.turn"
+        :data-history-seq="turnSequence(item.turn)"
         :placeholder="item.placeholder"
         :activity="activityOf(item.turn)"
         :can-operate="canOperate"
@@ -517,6 +543,7 @@ const turnIndex = computed(() =>
         @expand="expand"
       />
     </template>
+    <slot v-if="gapBefore === 'end'" name="history-gap" />
     <template v-if="!items.length">
       <p v-if="chat.hasPending({ projectId, roomId })" class="room-skeleton" role="status">
         {{ t("room.humanState.pending") }}

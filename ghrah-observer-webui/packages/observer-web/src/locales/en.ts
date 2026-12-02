@@ -561,6 +561,8 @@ export default {
   room: {
     history: {
       loadEarlier: "Load earlier messages",
+      loadGap: "Load messages between these pages",
+      positionChanged: "The original message is no longer available. Showing nearby history.",
       loading: "Loading earlier messages…",
       retry: "Retry loading earlier messages",
       loadFailed: "Could not load earlier messages.",

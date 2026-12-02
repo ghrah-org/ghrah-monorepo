@@ -134,7 +134,11 @@ export {
   type TranscriptPageOptions,
   type TurnListOptions,
 } from "./turn-api.js";
-export { createTranscriptReader, type TranscriptReader } from "./transcript-reader.js";
+export {
+  createTranscriptReader,
+  type RoomHistoryPosition,
+  type TranscriptReader,
+} from "./transcript-reader.js";
 export { humanStateOf, isAnchor, projectExchanges, type Exchange } from "./exchanges.js";
 export {
   isActiveTurn,

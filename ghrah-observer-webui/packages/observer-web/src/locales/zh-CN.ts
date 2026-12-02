@@ -536,6 +536,8 @@ export default {
   room: {
     history: {
       loadEarlier: "加载更早消息",
+      loadGap: "加载两段历史之间的消息",
+      positionChanged: "原消息已不可用，已定位到附近历史。",
       loading: "正在加载更早消息…",
       retry: "重试加载更早消息",
       loadFailed: "无法加载更早的消息。",

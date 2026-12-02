@@ -18,11 +18,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const roomSendMock = vi.fn();
 const refreshRoomMock = vi.fn();
 const loadOlderMock = vi.fn();
+const rememberRoomHistoryMock = vi.fn();
 vi.mock("@/composables/useObserver", () => ({
   useObserver: () => ({
     roomSend: roomSendMock,
     refreshRoom: refreshRoomMock,
     loadOlder: loadOlderMock,
+    rememberRoomHistory: rememberRoomHistoryMock,
   }),
 }));
 

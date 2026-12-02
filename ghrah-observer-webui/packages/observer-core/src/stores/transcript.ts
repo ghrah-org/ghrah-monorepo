@@ -29,12 +29,13 @@ export interface TranscriptRoom extends RoomTarget {
   entries: TranscriptEntryView[];
   turns: Map<string, TurnCardView>;
   nextBeforeSeq: number | null;
+  historyGap: number | null;
   nextSinceSeq: number | null;
   latestSeq: number;
   readAt: string | null;
 }
 
-export type TranscriptPageMode = "initial" | "older" | "incremental";
+export type TranscriptPageMode = "initial" | "older" | "gap" | "incremental";
 
 function turnKey({ projectId, agentId, turnId }: TurnTarget): string {
   return JSON.stringify([projectId, agentId, turnId]);
@@ -82,6 +83,7 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
         entries: [],
         turns: new Map(),
         nextBeforeSeq: null,
+        historyGap: null,
         nextSinceSeq: null,
         latestSeq: 0,
         readAt: null,
@@ -205,15 +207,21 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
     ignoreBefore = Date.now();
   }
 
-  function applyPage(state: TranscriptRoom, page: RoomTranscriptView, mode: TranscriptPageMode) {
+  function applyPage(
+    state: TranscriptRoom,
+    page: RoomTranscriptView,
+    mode: TranscriptPageMode,
+    historyGap: number | null = null,
+  ) {
     const advancingFrom = state.nextSinceSeq;
+    const history = mode === "older" || mode === "gap";
     const entries =
       mode === "initial"
         ? new Map<string, TranscriptEntryView>()
         : new Map(state.entries.map((entry) => [entry.entry_id, entry]));
     for (const entry of page.entries) {
       if (mode === "incremental" && advancingFrom !== null && entry.seq <= advancingFrom) continue;
-      if (mode === "older" && entries.has(entry.entry_id)) continue;
+      if (history && entries.has(entry.entry_id)) continue;
       entries.set(entry.entry_id, entry);
     }
     state.entries = [...entries.values()].sort((left, right) => left.seq - right.seq);
@@ -221,14 +229,15 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
     const turns = mode === "initial" ? new Map<string, TurnCardView>() : new Map(state.turns);
     for (const incoming of page.turns) {
       const current = turns.get(incoming.turn_id);
-      if (mode === "older" && current) {
+      if (history && current) {
         turns.set(incoming.turn_id, withKnownOpener(current, incoming));
       } else {
         turns.set(incoming.turn_id, withKnownOpener(incoming, current));
       }
     }
     state.turns = turns;
-    if (mode !== "incremental") state.nextBeforeSeq = page.next_before_seq;
+    if (mode === "initial" || mode === "older") state.nextBeforeSeq = page.next_before_seq;
+    if (mode === "initial" || mode === "gap") state.historyGap = historyGap;
     if (mode === "initial") {
       state.nextSinceSeq = page.latest_seq;
       state.latestSeq = page.latest_seq;

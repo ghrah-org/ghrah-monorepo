@@ -22,11 +22,17 @@ const POLL_DELAY = 1000;
 const MAX_INCREMENTAL_PAGES = 5;
 const MAX_SUPPLEMENTAL_READS = 2;
 
+export interface RoomHistoryPosition {
+  firstSeq: number;
+  lastSeq: number;
+}
+
 interface RoomWork {
   state: TranscriptRoom;
   request: ReturnType<typeof createHttpAbortController>;
   tail: Promise<void>;
   older?: Promise<void>;
+  gap?: Promise<void>;
   turnIds: Set<string>;
   timer?: unknown;
   scheduledAt: number;
@@ -41,6 +47,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
   const store = useTranscriptStore();
   const chat = useChatStore();
   const workByRoom = new Map<string, RoomWork>();
+  const historyPositions = new Map<string, RoomHistoryPosition>();
   const waiting: Array<() => void> = [];
   const timers = globalThis as {
     setTimeout?: (handler: () => void, ms: number) => unknown;
@@ -182,9 +189,71 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     return page;
   }
 
-  function applyPage(work: RoomWork, page: RoomTranscriptView, mode: TranscriptPageMode) {
-    store.applyPage(work.state, page, mode);
+  function applyPage(
+    work: RoomWork,
+    page: RoomTranscriptView,
+    mode: TranscriptPageMode,
+    historyGap: number | null = null,
+  ) {
+    store.applyPage(work.state, page, mode, historyGap);
     for (const entry of page.entries) chat.onTranscriptEntry(work.state, entry);
+  }
+
+  async function readHistoryPage(work: RoomWork, cursor: number) {
+    const page = await readPage(work, { beforeSeq: cursor, limit: 50 });
+    const next = page.next_before_seq;
+    if (
+      (next !== null && (next >= cursor || !page.entries.some((entry) => entry.seq < cursor))) ||
+      (next === null && page.has_more)
+    ) {
+      throw new HttpError({
+        code: "cursor_stalled",
+        status: 0,
+        message: "transcript 历史游标未前进",
+      });
+    }
+    return page;
+  }
+
+  async function rebuild(work: RoomWork) {
+    const tail = await readPage(work, { limit: 50 });
+    if (!current(work)) return;
+    const position = historyPositions.get(roomKey(work.state));
+    const tailStart = tail.entries[0]?.seq;
+    if (
+      !position ||
+      tail.next_before_seq === null ||
+      tailStart === undefined ||
+      position.firstSeq >= tailStart
+    ) {
+      applyPage(work, tail, "initial");
+      return;
+    }
+
+    const history = await readHistoryPage(work, position.lastSeq + 1);
+    if (!current(work)) return;
+    const latestPosition = historyPositions.get(roomKey(work.state));
+    if (latestPosition && latestPosition !== position) {
+      work.dirty = work.reset = true;
+      return;
+    }
+    if (!history.entries.length || !latestPosition) {
+      applyPage(work, tail, "initial");
+      return;
+    }
+
+    const historyEnd = history.entries.at(-1)!.seq;
+    applyPage(
+      work,
+      {
+        ...tail,
+        entries: [...tail.entries, ...history.entries],
+        turns: [...tail.turns, ...history.turns],
+        next_before_seq: history.next_before_seq,
+      },
+      "initial",
+      historyEnd + 1 < tailStart ? tail.next_before_seq : null,
+    );
   }
 
   async function loadDetail(work: RoomWork, turn: TurnCardView) {
@@ -278,19 +347,29 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     work.unavailable = false;
     const invalidated = new Set(work.turnIds);
     work.turnIds.clear();
+    const rebuilding = work.reset || state.nextSinceSeq === null;
     try {
-      if (work.reset || state.nextSinceSeq === null) {
-        const page = await readPage(work, { limit: 50 });
-        if (!current(work)) return;
-        applyPage(work, page, "initial");
+      if (rebuilding) {
+        const previous = new Map(state.turns);
         work.reset = false;
-        if (page.turns.some(isActiveTurn) || invalidated.size > 0) {
+        await rebuild(work);
+        if (!current(work)) return;
+        if (work.reset) {
+          for (const turnId of invalidated) work.turnIds.add(turnId);
+          return;
+        }
+        if (
+          [...state.turns.values()].some(
+            (turn) => isActiveTurn(turn) || isActiveTurn(previous.get(turn.turn_id) ?? turn),
+          ) ||
+          invalidated.size > 0
+        ) {
           // 首屏历史已可渲染。详情继续排在同一串行队列中。
           void enqueue(work, () =>
             supplement(
               work,
-              new Map(),
-              new Set(page.entries.map((entry) => entry.entry_id)),
+              previous,
+              new Set(state.entries.map((entry) => entry.entry_id)),
               new Set(),
               invalidated,
               false,
@@ -326,6 +405,8 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
       }
       await supplement(work, previous, seenEntries, seenTurns, invalidated, manual);
     } catch (error) {
+      // 失败时保留旧的阅读窗口和游标，重连重试仍走尾页重建。
+      if (rebuilding) work.reset = true;
       recordRefreshFailure(work, error, invalidated);
       throw error;
     }
@@ -351,31 +432,46 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }).finally(() => scheduleNext(work));
   }
 
-  function loadOlder(target: RoomTarget) {
+  function loadHistory(target: RoomTarget, kind: "older" | "gap") {
     const work = workFor(target);
-    if (work.older) return work.older;
-    work.older = enqueue(work, async () => {
-      const cursor = work.state.nextBeforeSeq;
+    const pending = work[kind];
+    if (pending) return pending;
+    const request = enqueue(work, async () => {
+      if (work.reset) await refresh(work);
+      if (!current(work) || work.reset) return;
+      const state = work.state;
+      const cursor = kind === "gap" ? state.historyGap : state.nextBeforeSeq;
       if (cursor === null) return;
-      const page = await readPage(work, { beforeSeq: cursor, limit: 50 });
+      const page = await readHistoryPage(work, cursor);
       if (!current(work)) return;
-      const next = page.next_before_seq;
-      if (
-        (next !== null && (next >= cursor || !page.entries.some((entry) => entry.seq < cursor))) ||
-        (next === null && page.has_more)
-      ) {
-        throw new HttpError({
-          code: "cursor_stalled",
-          status: 0,
-          message: "transcript 历史游标未前进",
-        });
+      if (kind === "older") {
+        applyPage(work, page, "older");
+        return;
       }
-      applyPage(work, page, "older");
+      const upperStart = state.entries.findIndex((entry) => entry.seq >= cursor);
+      const lowerEnd = state.entries[upperStart - 1]?.seq;
+      const next = page.next_before_seq;
+      applyPage(
+        work,
+        page,
+        "gap",
+        next !== null && lowerEnd !== undefined && next > lowerEnd + 1 ? next : null,
+      );
+      if (page.entries[0]?.entry_id === state.entries[0]?.entry_id) state.nextBeforeSeq = next;
     }).finally(() => {
-      work.older = undefined;
+      work[kind] = undefined;
       scheduleNext(work);
     });
-    return work.older;
+    work[kind] = request;
+    return request;
+  }
+
+  function setHistoryPosition(target: RoomTarget, position: RoomHistoryPosition | null) {
+    const key = roomKey(target);
+    const previous = historyPositions.get(key);
+    if (!position) historyPositions.delete(key);
+    else if (previous?.firstSeq !== position.firstSeq || previous.lastSeq !== position.lastSeq)
+      historyPositions.set(key, position);
   }
 
   function refreshRoom(target: RoomTarget, turnId?: string) {
@@ -504,13 +600,16 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     disposed = true;
     pause();
     stopWatching();
+    historyPositions.clear();
     store.clearAll();
     clearUnavailableRoom = store.clearRoom;
   }
 
   return {
     loadInitial,
-    loadOlder,
+    loadOlder: (target: RoomTarget) => loadHistory(target, "older"),
+    loadHistoryGap: (target: RoomTarget) => loadHistory(target, "gap"),
+    setHistoryPosition,
     refreshRoom,
     refreshEntry,
     loadTurnDetail,

@@ -403,6 +403,153 @@ function firstVisible(page: Page) {
   });
 }
 
+function entryOffset(page: Page, id: string) {
+  return page.locator(".chat-conversation").evaluate((el, entryId) => {
+    const row = el.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(entryId)}"]`);
+    return row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+  }, id);
+}
+
+test("restores the history viewport after switching tabs and reconnecting across a gap", async ({
+  page,
+}) => {
+  const socketUrl = "ws://127.0.0.1:4113/ws";
+  const client = new ObserverClient(socketUrl);
+  await client.connect();
+  const name = `history-recovery-${crypto.randomUUID()}`;
+  const created = await client.createProject(name, {
+    projectRootLocator: "/mock/history-recovery",
+  });
+  const projectId = (created.data as { project: { project_id: string } }).project.project_id;
+  let browserSocket: WebSocketRoute | undefined;
+  let beforeReconnect: (() => Promise<void>) | undefined;
+  try {
+    const createdRoom = await client.createRoom(projectId, "History window");
+    const room = RoomInfoPayloadSchema.parse((createdRoom.data as { room: unknown }).room);
+    expect((await client.createRoom(projectId, "Other history tab")).success).toBe(true);
+    const endpoint = `/api/v1/projects/${projectId}/rooms/${room.room_id}/transcript`;
+    const send = async (first: number, last: number) => {
+      const messages = await Promise.all(
+        Array.from({ length: last - first + 1 }, (_, index) =>
+          client.roomSend(room.room_id, { message: `Window message ${first + index}` }),
+        ),
+      );
+      expect(messages.every(({ success }) => success)).toBe(true);
+    };
+    await send(1, 170);
+    await page.routeWebSocket(
+      (url) => `${url.origin}${url.pathname}` === socketUrl,
+      async (socket) => {
+        const prepare = beforeReconnect;
+        beforeReconnect = undefined;
+        await prepare?.();
+        socket.connectToServer();
+        browserSocket = socket;
+      },
+    );
+    const historyReads: number[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === endpoint && url.searchParams.has("before_seq"))
+        historyReads.push(Number(url.searchParams.get("before_seq")));
+    });
+    await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+    await page.goto("/");
+    await page.locator(".project-item", { hasText: name }).click();
+    await page.locator(".room-list-row", { hasText: "History window" }).press("Enter");
+    const pane = page.locator(".chat-conversation");
+    const entries = pane.locator("[data-room-item][data-entry-id]");
+    await expect(entries).toHaveCount(50);
+    await expect
+      .poll(() => pane.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(2);
+    await pane.evaluate((el) => {
+      el.scrollTop = 24;
+    });
+    await expect(entries).toHaveCount(100);
+
+    const anchorMessage = pane.getByText("Window message 92", { exact: true });
+    const focusHistory = () =>
+      anchorMessage.evaluate((node) => {
+        const pane = node.closest<HTMLElement>(".chat-conversation")!;
+        const row = node.closest<HTMLElement>("[data-room-item]")!;
+        pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top + 5;
+      });
+    await focusHistory();
+    await expect.poll(async () => (await firstVisible(page))?.offset).toBeLessThan(0);
+    const anchor = (await firstVisible(page))!;
+    expect(anchor.id).toBeTruthy();
+    const expectAnchor = async () => {
+      await expect
+        .poll(async () => {
+          const offset = await entryOffset(page, anchor.id!);
+          return offset === null ? Infinity : Math.abs(offset - anchor.offset);
+        })
+        .toBeLessThanOrEqual(2);
+    };
+    await page.locator(".room-list-row", { hasText: "Other history tab" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Other history tab" })).toBeVisible();
+    await page.getByRole("tab", { name: "History window" }).click();
+    await expectAnchor();
+
+    beforeReconnect = () => send(171, 260);
+    await browserSocket!.close({ code: 1001, reason: "restore reading window" });
+    const fill = pane.getByRole("button", { name: "Load messages between these pages" });
+    await expect(fill).toBeAttached();
+    await expectAnchor();
+    await expect(pane.getByText("Window message 260", { exact: true })).toBeAttached();
+    expect(historyReads.at(-1)).toBeLessThan(121);
+    await fill.click();
+    await expect(pane.getByText("Window message 180", { exact: true })).toBeAttached();
+
+    await focusHistory();
+    await expectAnchor();
+    await page.route(
+      (url) => url.pathname === endpoint && url.searchParams.has("before_seq"),
+      async (route) => {
+        const response = await route.fetch();
+        const snapshot = (await response.json()) as RoomTranscriptView;
+        await route.fulfill({
+          response,
+          json: {
+            ...snapshot,
+            entries: snapshot.entries.filter((entry) => entry.entry_id !== anchor.id),
+          },
+        });
+      },
+    );
+    await browserSocket!.close({ code: 1001, reason: "restore a nearby message" });
+    await expect(
+      page.getByText("The original message is no longer available. Showing nearby history."),
+    ).toBeVisible();
+    await expect(anchorMessage).toHaveCount(0);
+    await expect(pane.getByText("Window message 93", { exact: true })).toBeInViewport();
+
+    await pane.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect
+      .poll(() => pane.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(2);
+    beforeReconnect = () => send(261, 261);
+    await browserSocket!.close({ code: 1001, reason: "restore live tail" });
+    await expect(pane.getByText("Window message 261", { exact: true })).toBeVisible();
+    await expect(entries).toHaveCount(50);
+    await expect(fill).toHaveCount(0);
+
+    await page.reload();
+    await page.locator(".project-item", { hasText: name }).click();
+    await page.locator(".room-list-row", { hasText: "History window" }).press("Enter");
+    await expect(pane.getByText("Window message 261", { exact: true })).toBeInViewport();
+    await expect(entries).toHaveCount(50);
+  } finally {
+    const current = await client.getProject(projectId);
+    const project = (current.data as { project: { version: number } }).project;
+    await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });
+    await client.disconnect();
+  }
+});
+
 test("pages a long Room history without shifting the reader or losing new messages", async ({
   page,
 }) => {

@@ -15,7 +15,16 @@ import {
   useRoomsStore,
   useTranscriptStore,
 } from "@ghrah/observer-core";
-import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  onScopeDispose,
+  ref,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import {
   CONVERSATION_WIDTH_DEFAULT_REM,
@@ -28,7 +37,6 @@ import {
 } from "@/composables/useConversationWidth";
 import { useObserver } from "@/composables/useObserver";
 import { useRoomMemberLabel } from "@/composables/useRoomMemberLabel";
-import { useTabScrollRestore } from "@/composables/useTabScrollRestore";
 import { useWorkspaceColumns } from "@/composables/useWorkspaceColumns";
 import RoomConversation from "@/components/room/room-conversation.vue";
 import ConversationResizer from "./conversation-resizer.vue";
@@ -52,7 +60,7 @@ const agents = useAgentsStore();
 const rooms = useRoomsStore();
 const transcript = useTranscriptStore();
 const connection = useConnectionStore();
-const { roomSend, refreshRoom, loadOlder } = useObserver();
+const { roomSend, refreshRoom, loadOlder, loadHistoryGap, rememberRoomHistory } = useObserver();
 const refreshing = ref(false);
 const deliveryError = ref("");
 async function refreshDeliveries() {
@@ -128,6 +136,7 @@ onScopeDispose(() => {
 const NEAR_BOTTOM_PX = 40;
 const HISTORY_TRIGGER_PX = 96;
 const sticky = ref(true);
+const viewActive = ref(true);
 
 const room = computed(() => {
   const current = rooms.rooms.get(props.roomId);
@@ -137,28 +146,34 @@ const room = computed(() => {
 const roomEntries = computed(() => transcript.entriesOf(props));
 const historyScope = computed(() => roomKey(props));
 const historyCursor = computed(() => transcript.room(props)?.nextBeforeSeq ?? null);
+const historyGap = computed(() => transcript.room(props)?.historyGap ?? null);
 const historyLoaded = computed(() => transcript.has(props) && roomEntries.value.length > 0);
-const historyRequest = ref<string | null>(null);
-const historyError = ref(false);
-const loadingHistory = computed(() => historyRequest.value === historyScope.value);
-const canLoadHistory = computed(
-  () => !!room.value && historyCursor.value !== null && connection.state === "connected",
+type HistoryRead = "older" | "gap";
+const historyRequest = ref<{ scope: string; kind: HistoryRead }>();
+const historyError = ref<HistoryRead>();
+const loadingHistory = computed(() =>
+  historyRequest.value?.scope === historyScope.value ? historyRequest.value.kind : undefined,
 );
-watch([historyScope, historyCursor], () => {
-  historyError.value = false;
+const canLoadHistory = computed(
+  () => viewActive.value && !!room.value && connection.state === "connected",
+);
+watch([historyScope, historyCursor, historyGap], () => {
+  historyError.value = undefined;
 });
 
-async function loadEarlier() {
-  if (!canLoadHistory.value || loadingHistory.value) return;
+async function loadEarlier(kind: HistoryRead) {
+  const cursor = kind === "gap" ? historyGap.value : historyCursor.value;
+  if (cursor === null || !canLoadHistory.value || loadingHistory.value) return;
   const scope = historyScope.value;
-  historyRequest.value = scope;
-  historyError.value = false;
+  historyRequest.value = { scope, kind };
+  historyError.value = undefined;
   try {
-    await loadOlder({ projectId: props.projectId, roomId: props.roomId });
+    const read = kind === "gap" ? loadHistoryGap : loadOlder;
+    await read({ projectId: props.projectId, roomId: props.roomId });
   } catch {
-    if (historyScope.value === scope) historyError.value = true;
+    if (historyScope.value === scope && connection.state === "connected") historyError.value = kind;
   } finally {
-    if (historyRequest.value === scope) historyRequest.value = null;
+    if (historyRequest.value?.scope === scope) historyRequest.value = undefined;
   }
 }
 
@@ -272,11 +287,26 @@ function retrySend(clientSeq: number) {
 const blockLossNotice = computed(() => chat.blockLossRooms.has(props.roomId));
 
 let previousScrollTop = 0;
+let readingAnchor: HistoryAnchor | null = null;
+const anchorFallback = ref(false);
+
+function rememberAnchor(anchor: HistoryAnchor | null) {
+  readingAnchor = anchor;
+  rememberRoomHistory(
+    props,
+    anchor?.firstSeq !== undefined
+      ? { firstSeq: anchor.firstSeq, lastSeq: anchor.lastSeq ?? anchor.firstSeq }
+      : null,
+  );
+}
+
 function scrollToBottom() {
   const el = messageContainer.value;
   if (!el) return;
   el.scrollTop = el.scrollHeight;
   previousScrollTop = el.scrollTop;
+  rememberAnchor(null);
+  anchorFallback.value = false;
 }
 
 function isNearBottom(): boolean {
@@ -285,76 +315,100 @@ function isNearBottom(): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
 }
 
-// sticky 用户切回落新底；上翻用户切回回原位置，LRU 补拉瞬态靠 pending 重试
-const { onScroll } = useTabScrollRestore(messageContainer, {
-  contentKey: messageCount,
-  target: () => (sticky.value ? "bottom" : null),
-});
-
 let applyingWidth = false;
 
 function handleScroll(): void {
   const el = messageContainer.value;
-  if (!el) return;
+  if (!el || !viewActive.value || el.scrollTop === previousScrollTop) return;
   const enteredHistory =
     previousScrollTop > HISTORY_TRIGGER_PX && el.scrollTop <= HISTORY_TRIGGER_PX;
   previousScrollTop = el.scrollTop;
   // 调宽引起的滚动是程序式位置校正，不代表用户改变贴底/上翻意图。
-  if (!applyingWidth) sticky.value = isNearBottom();
-  onScroll();
-  if (enteredHistory && !applyingWidth && !sticky.value && !historyError.value && el.isConnected)
-    void loadEarlier();
+  if (applyingWidth) return;
+  sticky.value = isNearBottom();
+  rememberAnchor(sticky.value ? null : (firstVisibleEntry(el) ?? readingAnchor));
+  anchorFallback.value = false;
+  if (enteredHistory && !sticky.value && historyError.value !== "older") void loadEarlier("older");
 }
 
 interface HistoryAnchor {
   scope: string;
   entryId?: string;
   turnId?: string;
+  seq?: number;
+  firstSeq?: number;
+  lastSeq?: number;
   offset: number;
+}
+
+const rowsSelector = "[data-room-item][data-entry-id], [data-room-item][data-turn-id]";
+const entriesById = computed(
+  () => new Map(roomEntries.value.map((entry) => [entry.entry_id, entry])),
+);
+function sequenceOf(node: HTMLElement) {
+  const { entryId, historySeq } = node.dataset;
+  if (entryId) return entriesById.value.get(entryId)?.seq;
+  if (historySeq !== undefined) return Number(historySeq);
 }
 
 function firstVisibleEntry(el: HTMLElement): HistoryAnchor | null {
   const container = el.getBoundingClientRect();
-  for (const node of el.querySelectorAll<HTMLElement>(
-    "[data-room-item][data-entry-id], [data-room-item][data-turn-id]",
-  )) {
+  let anchor: HistoryAnchor | null = null;
+  for (const node of el.querySelectorAll<HTMLElement>(rowsSelector)) {
     const rect = node.getBoundingClientRect();
     if (rect.top >= container.bottom) break;
     if (rect.bottom <= container.top) continue;
     const { entryId, turnId } = node.dataset;
-    const replyTurn =
-      entryId && roomEntries.value.find((entry) => entry.entry_id === entryId)?.turn_id;
-    return {
-      scope: historyScope.value,
-      entryId,
-      turnId: turnId ?? replyTurn ?? undefined,
-      offset: rect.top - container.top,
-    };
+    const seq = sequenceOf(node);
+    if (!anchor) {
+      const replyTurn = entryId ? entriesById.value.get(entryId)?.turn_id : null;
+      anchor = {
+        scope: historyScope.value,
+        entryId,
+        turnId: turnId ?? replyTurn ?? undefined,
+        seq,
+        offset: rect.top - container.top,
+      };
+    }
+    if (seq !== undefined) {
+      anchor.firstSeq = Math.min(anchor.firstSeq ?? seq, seq);
+      anchor.lastSeq = Math.max(anchor.lastSeq ?? seq, seq);
+    }
   }
-  return null;
+  return anchor;
 }
 
-function restoreEntryAnchor(el: HTMLElement, anchor: HistoryAnchor) {
+function restoreEntryAnchor(el: HTMLElement, anchor: HistoryAnchor, allowFallback = false) {
   if (anchor.scope !== historyScope.value) return;
   const entry = anchor.entryId
     ? el.querySelector<HTMLElement>(
         `[data-room-item][data-entry-id="${CSS.escape(anchor.entryId)}"]`,
       )
     : null;
-  const node =
+  let node =
     entry ??
     (anchor.turnId
       ? el.querySelector<HTMLElement>(
           `[data-room-item][data-turn-id="${CSS.escape(anchor.turnId)}"]`,
         )
       : null);
+  const anchorSeq = anchor.seq ?? anchor.firstSeq;
+  if (!node && allowFallback && transcript.has(props) && anchorSeq !== undefined) {
+    let distance = Infinity;
+    for (const candidate of el.querySelectorAll<HTMLElement>(rowsSelector)) {
+      const seq = sequenceOf(candidate);
+      if (seq === undefined || Math.abs(seq - anchorSeq) >= distance) continue;
+      node = candidate;
+      distance = Math.abs(seq - anchorSeq);
+    }
+    if (node) anchorFallback.value = true;
+  }
   if (!node) return;
   const containerTop = el.getBoundingClientRect().top;
   const delta = node.getBoundingClientRect().top - containerTop - anchor.offset;
   if (Math.abs(delta) > 0.5) el.scrollTop += delta;
   previousScrollTop = el.scrollTop;
-  // 内容变化后的滚动恢复会在下一 tick 执行，先记录锚点校正后的位置。
-  onScroll();
+  if (!sticky.value) rememberAnchor(firstVisibleEntry(el) ?? anchor);
 }
 
 let roomLayout: {
@@ -365,18 +419,38 @@ let roomLayout: {
 
 function captureRoomLayout() {
   const container = messageContainer.value;
-  if (!container || applyingWidth) return;
-  const atBottom = isNearBottom();
-  roomLayout = { container, atBottom, anchor: atBottom ? null : firstVisibleEntry(container) };
+  if (!container || !viewActive.value || applyingWidth) return;
+  const anchor = sticky.value ? null : (readingAnchor ?? firstVisibleEntry(container));
+  roomLayout = { container, atBottom: sticky.value, anchor };
 }
 
 function restoreRoomLayout() {
   const saved = roomLayout;
   roomLayout = null;
-  if (!saved || saved.container !== messageContainer.value || applyingWidth) return;
+  if (!saved || saved.container !== messageContainer.value || !viewActive.value || applyingWidth)
+    return;
   if (saved.atBottom) scrollToBottom();
-  else if (saved.anchor) restoreEntryAnchor(saved.container, saved.anchor);
+  else if (saved.anchor) restoreEntryAnchor(saved.container, saved.anchor, true);
 }
+
+function activateViewport() {
+  viewActive.value = true;
+  void nextTick(() => {
+    const el = messageContainer.value;
+    if (!viewActive.value || !el) return;
+    if (sticky.value) scrollToBottom();
+    else if (readingAnchor) restoreEntryAnchor(el, readingAnchor, true);
+  });
+}
+onMounted(activateViewport);
+onActivated(activateViewport);
+onDeactivated(() => {
+  viewActive.value = false;
+  roomLayout = null;
+});
+onScopeDispose(() => {
+  rememberRoomHistory(props, null);
+});
 
 /**
  * 调宽期间锁定纵向阅读位置：贴底时保持贴底，否则锚定第一条可见消息，
@@ -417,7 +491,11 @@ function resetWidth(): void {
 
 // 贴底时新消息才自动跟随滚底；上翻浏览历史不被打断
 watch([messageCount, turnCount], () => {
-  if (sticky.value) nextTick(() => scrollToBottom());
+  if (viewActive.value && sticky.value) {
+    void nextTick(() => {
+      if (viewActive.value && sticky.value) scrollToBottom();
+    });
+  }
 });
 
 /** 成员 ID → 显示名（subject_name / agents store / room 成员表回退原始值）。 */
@@ -482,20 +560,45 @@ function displayName(id: string): string {
                 type="button"
                 variant="ghost"
                 size="xs"
-                :aria-busy="loadingHistory"
-                :aria-disabled="loadingHistory || !canLoadHistory"
-                @click="loadEarlier"
+                :aria-busy="loadingHistory === 'older'"
+                :aria-disabled="!!loadingHistory || !canLoadHistory"
+                @click="loadEarlier('older')"
               >
                 {{
-                  loadingHistory
+                  loadingHistory === "older"
                     ? t("room.history.loading")
-                    : historyError
+                    : historyError === "older"
                       ? t("room.history.retry")
                       : t("room.history.loadEarlier")
                 }}
               </UiButton>
               <span v-else role="status">{{ t("room.history.start") }}</span>
-              <span v-if="historyError" role="alert">{{ t("room.history.loadFailed") }}</span>
+              <span v-if="historyError === 'older'" role="alert">{{
+                t("room.history.loadFailed")
+              }}</span>
+            </div>
+          </template>
+          <template #history-gap>
+            <div class="room-history-pager">
+              <UiButton
+                type="button"
+                variant="ghost"
+                size="xs"
+                :aria-busy="loadingHistory === 'gap'"
+                :aria-disabled="!!loadingHistory || !canLoadHistory"
+                @click="loadEarlier('gap')"
+              >
+                {{
+                  loadingHistory === "gap"
+                    ? t("room.history.loading")
+                    : historyError === "gap"
+                      ? t("room.history.retry")
+                      : t("room.history.loadGap")
+                }}
+              </UiButton>
+              <span v-if="historyError === 'gap'" role="alert">{{
+                t("room.history.loadFailed")
+              }}</span>
             </div>
           </template>
         </RoomConversation>
@@ -526,6 +629,9 @@ function displayName(id: string): string {
       </template>
     </div>
 
+    <p v-if="room && anchorFallback" class="room-history-pager" role="status">
+      {{ t("room.history.positionChanged") }}
+    </p>
     <p v-if="blockLossNotice" class="chat-block-loss" role="status">
       {{ t("chat.sendFailedNoBlocks") }}
     </p>

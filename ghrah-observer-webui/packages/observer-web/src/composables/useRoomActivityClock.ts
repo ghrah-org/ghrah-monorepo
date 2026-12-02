@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { onScopeDispose, readonly, ref, watch } from "vue";
+import { computed, onActivated, onDeactivated, onScopeDispose, ref, watch } from "vue";
 
 const now = ref(Date.now());
 const activeViews = new Set<symbol>();
@@ -23,7 +23,21 @@ export function useRoomActivityClock(active: () => boolean) {
       timer = undefined;
     }
   }
-  watch(active, setActive, { immediate: true });
+  const visible = ref(true);
+  const pausedAt = ref(now.value);
+  watch(active, (enabled) => setActive(visible.value && enabled), { immediate: true });
+  onActivated(() => {
+    visible.value = true;
+    if (active()) {
+      now.value = Date.now();
+      setActive(true);
+    }
+  });
+  onDeactivated(() => {
+    pausedAt.value = now.value;
+    visible.value = false;
+    setActive(false);
+  });
   onScopeDispose(() => setActive(false));
-  return readonly(now);
+  return computed(() => (visible.value ? now.value : pausedAt.value));
 }
