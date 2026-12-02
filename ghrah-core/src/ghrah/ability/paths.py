@@ -9,8 +9,9 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
+
+from ghrah.protocol.paths import is_subpath
 
 
 @dataclass(frozen=True)
@@ -80,26 +81,6 @@ def extract_paths(ability_name: str, tool_args: dict[str, Any]) -> list[str]:
             paths.append(value)
             break
     return paths
-
-
-def is_subpath(path: str | Path, parent: str | Path) -> bool:
-    """检查 path 是否在 parent 目录下（严格前缀匹配，防止 /tmp/data 匹配 /tmp/database）。
-
-    使用 pathlib.Path.resolve() 解析符号链接，并用 is_relative_to() 做子路径判断，
-    正确处理根目录场景（如 parent="/"）。
-
-    Args:
-        path: 待检查的路径
-        parent: 父目录路径
-
-    Returns:
-        True 如果 path 是 parent 或 parent 的子路径
-    """
-    path_resolved = Path(os.path.normcase(Path(path).resolve()))
-    parent_resolved = Path(os.path.normcase(Path(parent).resolve()))
-    if parent_resolved == path_resolved:
-        return True
-    return path_resolved.is_relative_to(parent_resolved)
 
 
 def resolve_fs_permission_paths(

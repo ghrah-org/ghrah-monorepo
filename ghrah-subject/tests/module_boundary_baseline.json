@@ -18,7 +18,6 @@
     "src/ghrah/subject/core_cluster/registry.py::ghrah.core.unit": 1,
     "src/ghrah/subject/project/entities.py::ghrah.agents.entity": 1,
     "src/ghrah/subject/project/manager.py::ghrah.ability.access.identity": 1,
-    "src/ghrah/subject/sandbox/executor.py::ghrah.ability.paths": 1,
     "src/ghrah/subject/shipped_abilities/project_agent_manage/operations/_shared.py::ghrah.ability.execution.execution_services": 1,
     "src/ghrah/subject/shipped_abilities/project_agent_manage/operations/_shared.py::ghrah.types.results": 1,
     "src/ghrah/subject/shipped_abilities/project_agent_manage/operations/add_project_agent.py::ghrah.types.results": 1,

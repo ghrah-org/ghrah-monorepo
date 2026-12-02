@@ -28,13 +28,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
-from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
 from ghrah.protocol.agent_control import (
     AgentWorkspaceConfigView,
     AgentWorkspaceLocation,
     AgentWorkspaceMountOption,
 )
 from ghrah.protocol.payloads.project import WritableWorkspaceSpec
+from ghrah.protocol.ports.execution import WorkingDirectory, WorkingDirectoryError
 
 from ghrah.subject.workspace import (
     PlainWorkspaceProvider,

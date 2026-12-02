@@ -6,40 +6,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
-from pathlib import Path
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
+from ghrah.protocol.ports.execution import WorkingDirectory, WorkingDirectoryError
+
 from ghrah.ability.execution.invocation import OperationCall
-
-
-class WorkingDirectoryError(ValueError):
-    """调用缺少可信目录，或路径越出当前范围。"""
-
-
-@dataclass(frozen=True)
-class WorkingDirectory:
-    """启动时解析的位置。宿主在每次效果前核对其当前有效性。"""
-
-    path: Path | None
-    verify: Callable[[tuple[Path, ...]], Awaitable[None]]
-
-    def resolve(self, value: str | None = None) -> Path:
-        """处理省略目录、相对路径和单次绝对覆盖。"""
-        if self.path is None:
-            raise WorkingDirectoryError("Agent working directory is unavailable")
-        try:
-            return (self.path / (value or ".")).resolve()
-        except (OSError, RuntimeError, ValueError) as error:
-            raise WorkingDirectoryError("Invalid working path") from error
-
-    async def validate(self, paths: tuple[Path, ...], ceiling: tuple[str, ...]) -> None:
-        """在效果前查验宿主边界和部署上限。"""
-        await self.verify(paths)
-        roots = tuple(Path(root) for root in ceiling)
-        if any(not any(path.is_relative_to(root) for root in roots) for path in paths):
-            raise WorkingDirectoryError("Path is outside the deployment filesystem roots")
 
 
 async def prepare_working_paths(

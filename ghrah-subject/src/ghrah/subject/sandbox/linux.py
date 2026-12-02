@@ -18,7 +18,7 @@ from contextlib import ExitStack, suppress
 from pathlib import Path
 from tempfile import TemporaryFile
 
-from ghrah.ability.execution.shell import ShellExecution
+from ghrah.protocol.ports.execution import ShellExecution
 
 _RUNTIME = ("/usr", "/bin", "/lib", "/lib64", "/sbin")
 _RESERVED = (*_RUNTIME, "/proc", "/dev", "/sys", "/run")

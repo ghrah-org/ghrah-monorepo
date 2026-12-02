@@ -11,13 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ghrah.protocol.paths import intersect_roots
 from ghrah.protocol.permission_control import (
     PermissionEffect,
     PermissionMode,
     PermissionPolicy,
 )
 
-from ghrah.ability.paths import is_subpath
 from ghrah.ability.permissions.scope import EffectivePermission
 
 __all__ = [
@@ -69,32 +69,6 @@ def arguments_digest(arguments: dict[str, Any]) -> str:
         default=str,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def intersect_roots(grant: tuple[str, ...], ceiling: tuple[str, ...]) -> tuple[str, ...]:
-    """按目录包含关系求授予根与部署包络的交集。
-
-    两侧都保留更窄的一方；空包络表示部署未声明天花板，此时授予根即有效根。
-
-    Args:
-        grant: 关系库中的授予根。
-        ceiling: 部署包络根。
-
-    Returns:
-        去重且排序后的有效根。
-    """
-    if not ceiling:
-        return tuple(sorted(set(grant)))
-    if not grant:
-        return ()
-    effective: set[str] = set()
-    for granted in grant:
-        for bound in ceiling:
-            if is_subpath(granted, bound):
-                effective.add(granted)
-            elif is_subpath(bound, granted):
-                effective.add(bound)
-    return tuple(sorted(effective))
 
 
 @dataclass(frozen=True)

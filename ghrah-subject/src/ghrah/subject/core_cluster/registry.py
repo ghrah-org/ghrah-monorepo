@@ -42,7 +42,7 @@ from ghrah.subject.runtime.ouroboros_bridge import mount_unit, wait_active
 from ghrah.subject.unit.base import CommandContext
 
 if TYPE_CHECKING:
-    from ghrah.ability.execution.shell import ConfinedShellRunner
+    from ghrah.protocol.ports.execution import ConfinedShellRunner, WorkingDirectory
     from ouroboros import Context, Fiber  # type: ignore[import-untyped]
 
     from ghrah.subject.config import SubjectConfig
@@ -513,7 +513,7 @@ def default_core_unit_factory(
     *,
     workspace_root: str | None = None,
     shell_runner_for: Callable[[str], ConfinedShellRunner] | None = None,
-    working_directory_lookup: Callable[[str, str], Awaitable[Any]] | None = None,
+    working_directory_lookup: Callable[[str, str], Awaitable[WorkingDirectory]] | None = None,
 ) -> Callable[[str, str, str], Any]:
     """生产工厂：(cluster_id, project_id, root_locator) → CoreUnit。
 

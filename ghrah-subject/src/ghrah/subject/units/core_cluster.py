@@ -21,9 +21,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ghrah.ability.execution.directory import WorkingDirectory, WorkingDirectoryError
-from ghrah.ability.execution.shell import ConfinedShellRunner, ShellExecution
-from ghrah.ability.permissions.authority.model import intersect_roots
+from ghrah.protocol.paths import intersect_roots
+from ghrah.protocol.ports.execution import (
+    ConfinedShellRunner,
+    ShellExecution,
+    WorkingDirectory,
+    WorkingDirectoryError,
+)
 from ghrah.protocol.types import CommandType, ProjectStatus
 
 from ghrah.subject.config import SubjectConfig

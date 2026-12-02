@@ -8,8 +8,8 @@ import asyncio
 import os
 from dataclasses import dataclass, field
 
-from ghrah.ability.execution.shell import ShellExecution
-from ghrah.ability.paths import is_subpath
+from ghrah.protocol.paths import is_subpath
+from ghrah.protocol.ports.execution import ShellExecution
 
 from ghrah.subject.sandbox.linux import execute_linux_shell
 
