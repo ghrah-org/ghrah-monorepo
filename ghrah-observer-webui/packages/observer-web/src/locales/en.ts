@@ -1958,7 +1958,7 @@ export default {
       rollback: "Roll back adopted version",
       run: "Run",
       running: "Running...",
-      selectVisible: "Select project",
+      selectVisible: "Select visible",
     },
     sidebar: {
       tasks: "Tasks",
@@ -2159,6 +2159,7 @@ export default {
       selectionReady: "These trajectories will be frozen for the selected ability",
       crossProject: "The first slice only allows trajectories from one project",
       trajectoryCount: "trajectories",
+      projectCount: "projects",
       noMatch: "No matching trajectories",
       noAbility: "No available ability",
       loadingTrajectories: "Loading trajectories...",

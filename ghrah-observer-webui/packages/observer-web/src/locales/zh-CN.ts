@@ -1889,7 +1889,7 @@ export default {
       rollback: "回退已采纳版本",
       run: "运行",
       running: "运行中…",
-      selectVisible: "全选当前项目",
+      selectVisible: "全选可见",
     },
     sidebar: {
       tasks: "Tasks",
@@ -2088,6 +2088,7 @@ export default {
       selectionReady: "将冻结这些轨迹并基于所选 ability 创建任务",
       crossProject: "第一切片只允许同一 project 内的轨迹；请缩小选择范围",
       trajectoryCount: "条轨迹",
+      projectCount: "个项目",
       noMatch: "没有匹配的轨迹",
       noAbility: "没有可用 ability",
       loadingTrajectories: "正在加载轨迹…",

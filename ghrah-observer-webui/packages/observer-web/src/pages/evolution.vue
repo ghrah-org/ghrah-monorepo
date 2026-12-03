@@ -274,24 +274,23 @@ const trajectoryGroups = computed(() => {
   });
 });
 
-const selectedProjectId = computed(() => {
-  const first = catalog.trajectories.find((item) => selectedSessions.value.has(item.session_id));
-  return first?.project_id ?? null;
-});
+function trajectoryKey(item: TrajectoryItem): string {
+  return `${item.project_id}\u0000${item.session_id}`;
+}
 
-const selectedProjectCount = computed(() => {
-  const projects = new Set<string>();
-  for (const sessionId of selectedSessions.value) {
-    const item = catalog.trajectories.find((trajectory) => trajectory.session_id === sessionId);
-    if (item?.project_id) projects.add(item.project_id);
-  }
-  return projects.size;
-});
-
-const crossProject = computed(() => selectedProjectCount.value > 1);
-const canCreate = computed(
-  () => selectedSessions.value.size > 0 && Boolean(selectedAbility.value) && !crossProject.value,
+const selectedItems = computed(() =>
+  catalog.trajectories.filter((item) => selectedSessions.value.has(trajectoryKey(item))),
 );
+const selectedProjectCount = computed(
+  () => new Set(selectedItems.value.map((item) => item.project_id)).size,
+);
+const selectedSelections = computed(() =>
+  selectedItems.value.map((item) => ({
+    project_id: item.project_id,
+    session_id: item.session_id,
+  })),
+);
+const canCreate = computed(() => selectedSessions.value.size > 0 && Boolean(selectedAbility.value));
 const customModelActive = computed(() => modelEndpoint.value === "__custom");
 
 const selectedTaskRunning = computed(() => {
@@ -503,17 +502,11 @@ function closeTaskModal(): void {
   taskModalOpen.value = false;
 }
 
-function toggleSession(sessionId: string): void {
-  const item = catalog.trajectories.find((trajectory) => trajectory.session_id === sessionId);
+function toggleSession(item: TrajectoryItem): void {
+  const key = trajectoryKey(item);
   const next = new Set(selectedSessions.value);
-  if (next.has(sessionId)) {
-    next.delete(sessionId);
-  } else {
-    const scope = selectedProjectId.value;
-    // 第一切片只允许同一 project；切到另一个 project 时改为只选这一条。
-    if (scope && item?.project_id && item.project_id !== scope) next.clear();
-    next.add(sessionId);
-  }
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
   selectedSessions.value = next;
 }
 
@@ -522,13 +515,7 @@ function selectAbility(fullName: string): void {
 }
 
 function selectVisible(): void {
-  const scope = selectedProjectId.value ?? filteredTrajectories.value[0]?.project_id;
-  if (!scope) return;
-  const next = new Set<string>();
-  for (const item of filteredTrajectories.value) {
-    if (item.project_id === scope) next.add(item.session_id);
-  }
-  selectedSessions.value = next;
+  selectedSessions.value = new Set(filteredTrajectories.value.map((item) => trajectoryKey(item)));
 }
 
 async function createTask(): Promise<void> {
@@ -544,7 +531,7 @@ async function createTask(): Promise<void> {
     const created = await api<RawEvolutionTask>("/api/v1/evolution/tasks", {
       method: "POST",
       body: JSON.stringify({
-        session_ids: [...selectedSessions.value],
+        selections: selectedSelections.value,
         ability_full_name: selectedAbility.value,
         model_endpoint: endpoint || null,
         task_id: taskId.value.trim() || null,
@@ -1912,12 +1899,12 @@ onUnmounted(() => {
                       v-for="item in group.items"
                       :key="item.session_id"
                       class="trajectory-row"
-                      :class="{ checked: selectedSessions.has(item.session_id) }"
+                      :class="{ checked: selectedSessions.has(trajectoryKey(item)) }"
                     >
                       <input
                         type="checkbox"
-                        :checked="selectedSessions.has(item.session_id)"
-                        @change="toggleSession(item.session_id)"
+                        :checked="selectedSessions.has(trajectoryKey(item))"
+                        @change="toggleSession(item)"
                       />
                       <span>
                         <span class="trajectory-title">{{ item.title || "—" }}</span>
@@ -2022,16 +2009,16 @@ onUnmounted(() => {
           <div class="selection-bar">
             <span>
               {{
-                crossProject
-                  ? $t("evolution.modal.crossProject")
-                  : canCreate
-                    ? $t("evolution.modal.selectionReady")
-                    : $t("evolution.modal.selectionHint")
+                canCreate
+                  ? $t("evolution.modal.selectionReady")
+                  : $t("evolution.modal.selectionHint")
               }}
             </span>
             <span>
               <b>{{ selectedSessions.size }}</b>
               {{ $t("evolution.modal.trajectoryCount") }}
+              <b>{{ selectedProjectCount }}</b>
+              {{ $t("evolution.modal.projectCount") }}
               <b>{{ selectedAbilityName || "—" }}</b>
             </span>
           </div>

@@ -123,14 +123,14 @@ describe("Evolution page", () => {
         );
       expect(call).toBeTruthy();
       expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-        session_ids: ["s1"],
+        selections: [{ project_id: "p1", session_id: "s1" }],
         ability_full_name: "demo.cutter",
         mode: "full",
       });
     });
   });
 
-  it("keeps select-project scoped when projects share a name", async () => {
+  it("allows selecting trajectories across projects with the same name", async () => {
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/v1/evolution/tasks")) return response([TASK]);
@@ -195,16 +195,15 @@ describe("Evolution page", () => {
 
     await wrapper
       .findAll("button")
-      .find((button) => button.text().includes("Select project"))!
+      .find((button) => button.text().includes("Select visible"))!
       .trigger("click");
-    expect(wrapper.text()).toContain("2 selected");
-    expect(wrapper.text()).toContain("First project 2");
+    expect(wrapper.text()).toContain("3 selected");
     const checkboxes = wrapper.findAll('input[type="checkbox"]');
     expect(checkboxes).toHaveLength(3);
     expect(checkboxes.map((item) => (item.element as HTMLInputElement).checked)).toEqual([
       true,
       true,
-      false,
+      true,
     ]);
 
     await wrapper.find('input[type="radio"]').setValue(true);
@@ -212,6 +211,22 @@ describe("Evolution page", () => {
       .findAll("button")
       .find((button) => button.text().includes("Create task"))!;
     await vi.waitFor(() => expect(create.attributes("disabled")).toBeUndefined());
+    await create.trigger("click");
+    await vi.waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(
+          ([url, init]) =>
+            String(url).endsWith("/api/v1/evolution/tasks") && init?.method === "POST",
+        );
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+        selections: [
+          { project_id: "p1", session_id: "s1" },
+          { project_id: "p1", session_id: "s2" },
+          { project_id: "p2", session_id: "s3" },
+        ],
+      });
+    });
   });
 
   it("opens artifacts as a read-only preview instead of a download link", async () => {
