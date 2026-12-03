@@ -1,0 +1,138 @@
+"""Project Room 的成员关系与 Core 会话引用。"""
+
+import sqlite3
+from collections.abc import Awaitable, Callable
+
+from .agent_store import AgentStore
+from .projects import require_project
+from .rooms import Rooms
+from .storage import SubjectError, Write, transaction
+from .validation import PAGE_SIZE, page, page_args, resource_id, revision
+
+ACTIONS = ("room_member_list", "room_member_add", "room_member_remove")
+
+
+class RoomMembers:
+    """保存归属和归档状态。会话由 Core 持有，移除成员后保留引用。"""
+
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        rooms: Rooms,
+        agents: AgentStore,
+        ensure_session: Callable[[str, str, str], Awaitable[str]],
+    ) -> None:
+        self._db = db
+        self._rooms = rooms
+        self._agents = agents
+        self._ensure_session = ensure_session
+
+    def handlers(self) -> dict:
+        """返回 Room 资源上的成员管理动作。"""
+        return dict(zip(ACTIONS, (self.list, self.add, self.remove), strict=True))
+
+    def list(
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        cursor: str | None = None,
+        limit: int = PAGE_SIZE,
+        include_removed: bool = False,
+    ) -> dict:
+        """分页读取 Room 的成员，默认只含当前关系。"""
+        self._rooms.get(project_id=project_id, room_id=room_id)
+        after, count = page_args(cursor, limit, include_removed)
+        rows = self._db.execute(
+            """
+            SELECT m.agent_id, m.session_id, m.active, a.name, a.archived
+            FROM room_members m JOIN project_agents a ON m.agent_id = a.agent_id
+            WHERE m.room_id = ? AND a.project_id = ? AND m.agent_id > ? AND (? OR m.active)
+            ORDER BY m.agent_id LIMIT ?
+            """,
+            (room_id, project_id, after, include_removed, count),
+        )
+        return page(
+            [
+                {**dict(row), "active": bool(row["active"]), "archived": bool(row["archived"])}
+                for row in rows
+            ],
+            limit,
+            "agent_id",
+        )
+
+    def _writable_room(self, project_id: str, room_id: str, expected: int) -> dict:
+        require_project(self._db, project_id, writable=True)
+        room = self._rooms.get(project_id=project_id, room_id=room_id)
+        revision(expected, room["revision"])
+        if room["archived"]:
+            raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
+        return room
+
+    async def add(
+        self, *, project_id: str, room_id: str, agent_id: str, expected_revision: int
+    ) -> Write:
+        """校验项目归属并关联同一 Room 的持久会话。"""
+        self._writable_room(project_id, room_id, expected_revision)
+        self._agents.writable(project_id, agent_id)
+        current = self._member(room_id, agent_id)
+        session_id = (
+            current["session_id"]
+            if current
+            else await self._ensure_session(project_id, room_id, agent_id)
+        )
+        with transaction(self._db):
+            room = self._writable_room(project_id, room_id, expected_revision)
+            self._agents.writable(project_id, agent_id)
+            current = self._member(room_id, agent_id)
+            if current and current["active"]:
+                return self._result(room, agent_id, current["session_id"], True, changed=False)
+            self._db.execute(
+                """INSERT INTO room_members (room_id, agent_id, session_id, active)
+                VALUES (?, ?, ?, 1) ON CONFLICT (room_id, agent_id) DO UPDATE SET active = 1""",
+                (room_id, agent_id, session_id),
+            )
+            return self._result(room, agent_id, session_id, True, changed=True)
+
+    def remove(
+        self, *, project_id: str, room_id: str, agent_id: str, expected_revision: int
+    ) -> Write:
+        """结束成员关系并保留已发生会话的引用。"""
+        with transaction(self._db):
+            room = self._writable_room(project_id, room_id, expected_revision)
+            self._agents.get(project_id=project_id, agent_id=agent_id)
+            current = self._member(room_id, agent_id)
+            if not current:
+                raise SubjectError("NOT_FOUND", "Room 内没有该成员")
+            changed = bool(current["active"])
+            if changed:
+                self._db.execute(
+                    "UPDATE room_members SET active = 0 WHERE room_id = ? AND agent_id = ?",
+                    (room_id, agent_id),
+                )
+            return self._result(room, agent_id, current["session_id"], False, changed=changed)
+
+    def _member(self, room_id: str, agent_id: str) -> sqlite3.Row | None:
+        return self._db.execute(
+            "SELECT session_id, active FROM room_members WHERE room_id = ? AND agent_id = ?",
+            (room_id, agent_id),
+        ).fetchone()
+
+    def _result(
+        self, room: dict, agent_id: str, session_id: str, active: bool, *, changed: bool
+    ) -> Write:
+        room_id = resource_id(room["room_id"])
+        if changed:
+            self._db.execute(
+                "UPDATE rooms SET revision = revision + 1 WHERE room_id = ?", (room_id,)
+            )
+        return Write(
+            {
+                "room_id": room_id,
+                "agent_id": agent_id,
+                "session_id": session_id,
+                "active": active,
+                "revision": room["revision"] + int(changed),
+            },
+            changed,
+        )

@@ -18,6 +18,7 @@ from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
+from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
@@ -38,6 +39,7 @@ SCHEMES = [
             *WORKSPACE_CONFIG,
             *WORKSPACE_RUNTIME,
             *PROJECT_AGENT_ACTIONS,
+            *ROOM_MEMBER_ACTIONS,
         ],
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
@@ -77,7 +79,7 @@ async def run() -> None:
                 or not agent_catalog.startswith("/")
             ):
                 raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
-            browser_actions.extend(PROJECT_AGENT_ACTIONS)
+            browser_actions.extend((*PROJECT_AGENT_ACTIONS, *ROOM_MEMBER_ACTIONS))
         template_management = config.get("template_management", False)
         if type(template_management) is not bool:
             raise ValueError("template_management 必须是布尔值")

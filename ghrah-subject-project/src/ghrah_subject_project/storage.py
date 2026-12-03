@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -93,6 +93,17 @@ CREATE TABLE agent_creations (
 """
 
 
+ROOM_MEMBERS_SCHEMA = """
+CREATE TABLE room_members (
+    room_id TEXT NOT NULL REFERENCES rooms(room_id),
+    agent_id TEXT NOT NULL REFERENCES project_agents(agent_id),
+    session_id TEXT NOT NULL UNIQUE,
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
+    PRIMARY KEY (room_id, agent_id)
+);
+"""
+
+
 class SubjectError(ValueError):
     """可投影到 Scheme 和 Web 接口的领域错误。"""
 
@@ -129,13 +140,15 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
             ).fetchone() is None:
                 db.executescript(
                     f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
+                    f"{ROOM_MEMBERS_SCHEMA} "
                     f"PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
-            elif owner == APPLICATION_ID and version in (1, 2):
-                upgrade = TEMPLATE_SCHEMA if version == 1 else ""
+            elif owner == APPLICATION_ID and version in (1, 2, 3):
+                template_upgrade = TEMPLATE_SCHEMA if version == 1 else ""
+                agent_upgrade = AGENT_SCHEMA if version <= 2 else ""
                 db.executescript(
-                    f"BEGIN IMMEDIATE; {upgrade} {AGENT_SCHEMA} "
+                    f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {ROOM_MEMBERS_SCHEMA} "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):

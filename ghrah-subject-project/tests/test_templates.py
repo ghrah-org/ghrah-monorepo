@@ -3,7 +3,13 @@ from sqlite3 import connect
 
 import pytest
 from agentconf import AgentsConfig
-from ghrah_subject_project.storage import APPLICATION_ID, SCHEMA, SubjectError, open_database
+from ghrah_subject_project.storage import (
+    APPLICATION_ID,
+    SCHEMA,
+    SCHEMA_VERSION,
+    SubjectError,
+    open_database,
+)
 from ghrah_subject_project.template_protocol import TemplateProtocol
 from ghrah_subject_project.template_store import Templates
 
@@ -19,7 +25,8 @@ def test_v1_upgrade_preserves_resources_and_template_revisions(tmp_path):
 
     ref = {"package": "example.report", "version": "1.0.0", "member": "guide", "kind": "skill"}
     with open_database(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("SELECT COUNT(*) FROM room_members").fetchone()[0] == 0
         assert db.execute("SELECT name FROM projects").fetchone()[0] == "项目"
         assert db.execute("SELECT name FROM rooms").fetchone()[0] == "房间"
         assert db.execute("SELECT name FROM project_workspaces").fetchone()[0] == "工作区"

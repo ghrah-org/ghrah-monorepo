@@ -29,6 +29,7 @@ actions = [
     "workspace_permission_preview", "workspace_shell_execute",
     "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
     "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
+    "room_member_list", "room_member_add", "room_member_remove",
 ]
 
 [providers.subject-project.schemes.lifecycle]

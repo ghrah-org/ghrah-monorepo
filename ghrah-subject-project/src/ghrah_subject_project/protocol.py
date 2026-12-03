@@ -13,6 +13,8 @@ from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, AgentControl, ProjectAgents
 from .projects import Projects
+from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
+from .room_members import RoomMembers
 from .rooms import Rooms
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
@@ -39,7 +41,7 @@ SCOPES = (
     (PROJECT + r"/rooms", ("room_list", "room_create")),
     (
         PROJECT + rf"/rooms/(?P<room_id>{PATH_ID})",
-        ("room_get", "room_update", "room_archive", "room_restore"),
+        ("room_get", "room_update", "room_archive", "room_restore", *ROOM_MEMBER_ACTIONS),
     ),
     (PROJECT + r"/workspaces", ("workspace_list", "workspace_attach", "workspace_set_default")),
     (
@@ -47,7 +49,9 @@ SCOPES = (
         ("workspace_get", "workspace_update", "workspace_detach"),
     ),
 )
-ACTIONS = tuple(action for _, group in SCOPES for action in group)
+ACTIONS = tuple(
+    action for _, group in SCOPES for action in group if action not in ROOM_MEMBER_ACTIONS
+)
 SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
     (BINDING + "/shell", (SHELL,)),
@@ -61,7 +65,7 @@ REQUEST_ACTIONS = frozenset(
 
 def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
     if path == BROWSER:
-        return {}, (*ACTIONS, *PROJECT_AGENT_ACTIONS)
+        return {}, (*ACTIONS, *PROJECT_AGENT_ACTIONS, *ROOM_MEMBER_ACTIONS)
     for pattern, actions in SCOPES:
         match = re.fullmatch(pattern, path)
         if match:
@@ -118,8 +122,10 @@ class ProjectProtocol:
         }
         if agent_management:
             caller, target, control = agent_management
+            agents = ProjectAgents(self._agents, runs, caller, target, AgentControl(control))
+            candidates.update(agents.handlers())
             candidates.update(
-                ProjectAgents(self._agents, runs, caller, target, AgentControl(control)).handlers()
+                RoomMembers(db, self._rooms, self._agents, agents.room_session).handlers()
             )
         self._handlers: dict[str, tuple[Callable, Signature]] = {
             action: (handler, signature(handler)) for action, handler in candidates.items()
