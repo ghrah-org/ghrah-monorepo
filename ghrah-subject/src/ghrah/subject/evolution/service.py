@@ -234,17 +234,24 @@ class EvolutionService:
         package_root: Path,
         model_endpoint: str | None,
         session_ids: tuple[str, ...] | None = None,
+        selections: list[dict[str, str]] | None = None,
         mode: str | None = None,
     ) -> None:
         layout = TaskLayout(self.config.root / task_id)
         layout.root.mkdir(parents=True, exist_ok=True)
+        payload_selections = list(selections or [])
+        sources = list(dict.fromkeys(str(item["source_db"]) for item in payload_selections)) or [
+            str(source)
+        ]
         (layout.root / "api_request.json").write_text(
             json.dumps(
                 {
                     "source_db": str(source),
+                    "sources": sources,
                     "ability_root": str(package_root),
                     "model_endpoint": model_endpoint or self.config.default_model,
                     "session_ids": list(session_ids or ()),
+                    "selections": payload_selections,
                     "mode": mode or self.config.mode,
                 },
                 ensure_ascii=False,
@@ -300,14 +307,21 @@ class EvolutionService:
     async def create_from_catalog(
         self,
         *,
-        session_ids: list[str],
+        session_ids: list[str] | None = None,
+        selections: list[dict[str, str]] | None = None,
         ability_full_name: str,
         model_endpoint: str | None = None,
         task_id: str | None = None,
         mode: str | None = None,
     ) -> dict[str, Any]:
-        selection = tuple(dict.fromkeys(session_ids))
-        source, trajectories = await self.catalog.resolve_trajectories(selection)
+        selection_ids = tuple(dict.fromkeys(session_ids or []))
+        selection_pairs = tuple(
+            (str(item["project_id"]), str(item["session_id"])) for item in (selections or [])
+        )
+        trajectories = await self.catalog.resolve_trajectories(
+            selection_ids,
+            selections=selection_pairs,
+        )
         selected_ability = self.catalog.resolve_ability(ability_full_name)
         package_root = Path(str(selected_ability["package_root"]))
         ability = _ability_base(package_root)
@@ -317,6 +331,15 @@ class EvolutionService:
             )
         report = _check_report(package_root, ability)
         resolved_task_id = _safe_task_id(task_id)
+        selected = [
+            {
+                "project_id": item.project_id,
+                "session_id": item.session_id,
+                "source_db": str(item.source_db),
+            }
+            for item in trajectories
+        ]
+        source = trajectories[0].source_db
         record = create_task(
             task_id=resolved_task_id,
             ability=ability,
@@ -325,6 +348,7 @@ class EvolutionService:
             out_root=self.config.root,
             created_at=_now(),
             session_ids=tuple(item.session_id for item in trajectories),
+            selections=selected,
         )
         self._write_request(
             resolved_task_id,
@@ -332,6 +356,7 @@ class EvolutionService:
             package_root=package_root,
             model_endpoint=model_endpoint,
             session_ids=tuple(item.session_id for item in trajectories),
+            selections=selected,
             mode=mode,
         )
         return self.get(record.task_id)

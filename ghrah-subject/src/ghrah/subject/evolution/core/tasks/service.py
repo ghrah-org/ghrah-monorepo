@@ -44,6 +44,7 @@ from ghrah.subject.evolution.core.source.trajectory import (
     normalize_session,
     write_trajectory_package,
 )
+from ghrah.subject.evolution.core.tasks.sources import grouped_pool_refs
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
 __all__ = ["create_task", "run_task"]
@@ -86,6 +87,8 @@ def _check_report(report: dict[str, Any]) -> dict[str, Any]:
 def _pool_refs(
     source: Path,
     session_ids: tuple[str, ...] | None = None,
+    *,
+    project_id: str | None = None,
 ) -> list[dict[str, Any]]:
     selected = set(session_ids) if session_ids is not None else None
     refs: list[dict[str, Any]] = []
@@ -98,15 +101,17 @@ def _pool_refs(
             if not nodes:
                 continue
             started_at = str(nodes[0]["timestamp"] or session.created_at or "")
-            refs.append(
-                {
-                    "traj_id": trajectory_id(session.session_id, branch.branch_id, started_at),
-                    "session_id": session.session_id,
-                    "branch_id": branch.branch_id,
-                    "start_node_id": str(nodes[0]["id"]),
-                    "end_node_id": str(nodes[-1]["id"]),
-                }
-            )
+            ref: dict[str, Any] = {
+                "traj_id": trajectory_id(session.session_id, branch.branch_id, started_at),
+                "session_id": session.session_id,
+                "branch_id": branch.branch_id,
+                "start_node_id": str(nodes[0]["id"]),
+                "end_node_id": str(nodes[-1]["id"]),
+            }
+            if project_id is not None:
+                ref["project_id"] = project_id
+                ref["source_db"] = str(source)
+            refs.append(ref)
     return refs
 
 
@@ -114,21 +119,71 @@ def create_task(
     *,
     task_id: str,
     ability: AbilityBase,
-    source: str | Path,
+    source: str | Path | None = None,
     check_report: dict[str, Any],
     out_root: str | Path,
     created_at: str,
     label_root: str | Path | None = None,
     session_ids: tuple[str, ...] | None = None,
+    selections: list[dict[str, Any]] | None = None,
 ) -> TaskRecord:
-    """创建任务并冻结输入快照；只登记，不执行轨迹重建。"""
+    """创建任务并冻结输入快照；支持一个任务聚合多个 project 来源。"""
     layout = TaskLayout(Path(out_root) / task_id)
     if layout.task_json.exists():
         raise TaskStateError(f"任务已存在: {task_id}")
     layout.ensure()
-    source_path = Path(source).expanduser().resolve()
     report = _check_report(check_report)
-    refs = _pool_refs(source_path, session_ids)
+    selection_items = [dict(item) for item in (selections or [])]
+    if selection_items:
+        grouped: dict[Path, dict[str, Any]] = {}
+        for item in selection_items:
+            source_value = item.get("source_db")
+            if not source_value:
+                raise TaskStateError("跨 project 选择缺少 source_db")
+            item_source = Path(str(source_value)).expanduser().resolve()
+            project_id = str(item.get("project_id") or "")
+            slot = grouped.setdefault(
+                item_source,
+                {"sessions": [], "project_ids": set()},
+            )
+            slot["sessions"].append(str(item["session_id"]))
+            if project_id:
+                slot["project_ids"].add(project_id)
+        refs: list[dict[str, Any]] = []
+        source_snapshots: list[dict[str, Any]] = []
+        for item_source in sorted(grouped, key=lambda path: str(path)):
+            slot = grouped[item_source]
+            project_ids = sorted(slot["project_ids"])
+            if len(project_ids) > 1:
+                raise TaskStateError("一个来源库只能对应一个 project")
+            project_id = project_ids[0] if project_ids else None
+            refs.extend(
+                _pool_refs(
+                    item_source,
+                    tuple(slot["sessions"]),
+                    project_id=project_id,
+                )
+            )
+            source_snapshots.append(
+                {
+                    "kind": "sqlite",
+                    "project_id": project_id,
+                    "path": str(item_source),
+                    "sha256": _source_sha256(item_source),
+                }
+            )
+    else:
+        if source is None:
+            raise TaskStateError("缺少来源库或轨迹选择")
+        source_path = Path(source).expanduser().resolve()
+        refs = _pool_refs(source_path, session_ids)
+        source_snapshots = [
+            {
+                "kind": "sqlite",
+                "path": str(source_path),
+                "sha256": _source_sha256(source_path),
+            }
+        ]
     if not refs:
         raise TaskStateError("来源会话没有可用的节点")
     pool = {
@@ -136,11 +191,7 @@ def create_task(
         "sha256": _digest(refs),
         "refs": refs,
     }
-    source_snapshot = {
-        "kind": "sqlite",
-        "path": str(source_path),
-        "sha256": _source_sha256(source_path),
-    }
+    source_snapshot = source_snapshots[0]
     traj_ids = [str(ref["traj_id"]) for ref in refs]
     snapshot = label_snapshot(
         label_root or layout.root / "label_events",
@@ -159,6 +210,8 @@ def create_task(
         "check_report": report,
         "pool": pool,
         "source": source_snapshot,
+        "sources": source_snapshots,
+        "selections": selection_items,
         "label_snapshot": {
             "as_of": snapshot["as_of"],
             "sha256": snapshot["sha256"],
@@ -256,9 +309,15 @@ def run_task(
         if task.status not in {"created", "ingesting", "analyzing"}:
             raise TaskStateError(f"任务状态不允许运行: {task.status}")
         store.update_task(task_id, status="ingesting", started_at=timestamp)
-    source = Path(str(task_snapshot["source"]["path"]))
-    refs = list(task_snapshot["pool"]["refs"])
-    trajectories = _trajectories_for_pool(source, refs, layout)
+    trajectories: list[SessionTrajectory] = []
+    for source_snapshot, refs in grouped_pool_refs(task_snapshot):
+        trajectories.extend(
+            _trajectories_for_pool(
+                Path(str(source_snapshot["path"])),
+                refs,
+                layout,
+            )
+        )
     goal_report = identify_goals(
         trajectories,
         judge,

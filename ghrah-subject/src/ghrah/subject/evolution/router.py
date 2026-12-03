@@ -23,12 +23,20 @@ from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
 __all__ = ["create_router"]
 
 
+class TrajectorySelection(BaseModel):
+    """跨 project 轨迹选择；project_id 用于消歧，不参与轨迹内容。"""
+
+    project_id: str
+    session_id: str
+
+
 class CreateTaskBody(BaseModel):
     """创建任务请求；二选一：目录选择或显式路径。"""
 
     source_db: str | None = None
     ability_root: str | None = None
     session_ids: list[str] = []
+    selections: list[TrajectorySelection] = []
     ability_full_name: str | None = None
     model_endpoint: str | None = None
     task_id: str | None = None
@@ -80,12 +88,13 @@ def create_router(
     async def create_task(body: CreateTaskBody) -> dict[str, Any]:
         if body.mode is not None and body.mode not in {"ingest", "full"}:
             raise HTTPException(status_code=400, detail="mode 只能是 ingest 或 full")
-        if body.session_ids:
+        if body.selections or body.session_ids:
             if not body.ability_full_name:
                 raise HTTPException(status_code=400, detail="选择轨迹时必须选择 ability")
             return await _call(
                 resolved.create_from_catalog,
                 session_ids=body.session_ids,
+                selections=[item.model_dump() for item in body.selections],
                 ability_full_name=body.ability_full_name,
                 model_endpoint=body.model_endpoint,
                 task_id=body.task_id,

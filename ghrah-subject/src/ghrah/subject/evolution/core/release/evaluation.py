@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import statistics
 from pathlib import Path
@@ -22,6 +23,7 @@ from ghrah.subject.evolution.core.domain.ports import ReplayJudge
 from ghrah.subject.evolution.core.release.verification import verify_candidate
 from ghrah.subject.evolution.core.source.sqlite import SqliteSessionSource
 from ghrah.subject.evolution.core.source.trajectory import normalize_session
+from ghrah.subject.evolution.core.tasks.sources import source_for_ref
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
 __all__ = ["decide_from_cases", "evaluate_task", "evaluate_with_replay"]
@@ -157,11 +159,18 @@ def evaluate_with_replay(
     )
     refs = {str(ref["traj_id"]): ref for ref in snapshot["pool"]["refs"]}
     cases: list[dict[str, Any]] = []
-    with SqliteSessionSource.open(Path(str(snapshot["source"]["path"]))) as source:
+    with contextlib.ExitStack() as stack:
+        opened: dict[str, SqliteSessionSource] = {}
         for traj_id in split.get("eval_ids", []):
             ref = refs.get(str(traj_id))
             if ref is None:
                 continue
+            source_snapshot = source_for_ref(snapshot, ref)
+            source_key = str(source_snapshot["path"])
+            source = opened.get(source_key)
+            if source is None:
+                source = stack.enter_context(SqliteSessionSource.open(Path(source_key)))
+                opened[source_key] = source
             trajectory = normalize_session(
                 source,
                 str(ref["session_id"]),

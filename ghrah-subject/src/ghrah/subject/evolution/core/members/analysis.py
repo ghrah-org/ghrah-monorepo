@@ -24,6 +24,7 @@ from ghrah.subject.evolution.core.domain.ports import MemberJudge
 from ghrah.subject.evolution.core.members.gates import gate_records
 from ghrah.subject.evolution.core.source.sqlite import SqliteSessionSource
 from ghrah.subject.evolution.core.source.trajectory import normalize_session
+from ghrah.subject.evolution.core.tasks.sources import grouped_pool_refs
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
 __all__ = [
@@ -236,17 +237,17 @@ def _load_outcomes(layout: TaskLayout) -> dict[str, Outcome]:
 
 
 def _trajectories(layout: TaskLayout, snapshot: dict[str, Any]) -> list[SessionTrajectory]:
-    source = Path(str(snapshot["source"]["path"]))
     result: list[SessionTrajectory] = []
-    with SqliteSessionSource.open(source) as session_source:
-        for ref in snapshot["pool"]["refs"]:
-            result.append(
-                normalize_session(
-                    session_source,
-                    str(ref["session_id"]),
-                    branch_id=str(ref["branch_id"]) or None,
+    for source_snapshot, refs in grouped_pool_refs(snapshot):
+        with SqliteSessionSource.open(Path(str(source_snapshot["path"]))) as session_source:
+            for ref in refs:
+                result.append(
+                    normalize_session(
+                        session_source,
+                        str(ref["session_id"]),
+                        branch_id=str(ref["branch_id"]) or None,
+                    )
                 )
-            )
     return result
 
 

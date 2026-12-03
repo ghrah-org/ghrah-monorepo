@@ -142,20 +142,44 @@ class EvolutionCatalog:
         return items
 
     async def resolve_trajectories(
-        self, session_ids: tuple[str, ...]
-    ) -> tuple[Path, list[TrajectoryItem]]:
-        if not session_ids:
+        self,
+        session_ids: tuple[str, ...] = (),
+        *,
+        selections: tuple[tuple[str, str], ...] = (),
+    ) -> list[TrajectoryItem]:
+        """解析轨迹选择，支持同一任务聚合多个 project。
+
+        ``selections`` 为 ``(project_id, session_id)``，可避免不同 project
+        的 session_id 冲突；旧调用可继续只传 ``session_ids``。
+        """
+        if not session_ids and not selections:
             raise CatalogError("至少选择一条轨迹链")
         all_items = await self.list_trajectories()
-        by_session = {item.session_id: item for item in all_items}
+        if selections:
+            by_key = {(item.project_id, item.session_id): item for item in all_items}
+            missing = [
+                f"{project_id}/{session_id}"
+                for project_id, session_id in selections
+                if (project_id, session_id) not in by_key
+            ]
+            if missing:
+                raise CatalogError(f"轨迹不存在: {', '.join(missing)}")
+            return [by_key[selection] for selection in selections]
+        by_session: dict[str, TrajectoryItem] = {}
+        duplicates: set[str] = set()
+        for item in all_items:
+            if item.session_id in by_session:
+                duplicates.add(item.session_id)
+            by_session[item.session_id] = item
+        if duplicates:
+            raise CatalogError(
+                "存在跨 project 重复的 session_id，请按 project 选择轨迹: "
+                + ", ".join(sorted(duplicates))
+            )
         missing = [session_id for session_id in session_ids if session_id not in by_session]
         if missing:
             raise CatalogError(f"轨迹不存在: {', '.join(missing)}")
-        selected = [by_session[session_id] for session_id in session_ids]
-        sources = {item.source_db for item in selected}
-        if len(sources) != 1:
-            raise CatalogError("第一切片只支持同一 project 内的轨迹；请分项目创建")
-        return sources.pop(), selected
+        return [by_session[session_id] for session_id in session_ids]
 
     def list_abilities(self) -> list[dict[str, Any]]:
         latest: dict[str, dict[str, Any]] = {}

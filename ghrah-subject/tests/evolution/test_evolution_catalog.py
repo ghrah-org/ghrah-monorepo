@@ -108,8 +108,12 @@ async def test_catalog_lists_session_grouped_trajectories(tmp_path: Path) -> Non
     assert items[0].title == "设计刀具"
     assert "load_skill" in items[0].ability_names
 
-    with pytest.raises(CatalogError):
-        await catalog.resolve_trajectories(("s1", "s2"))
+    selected = await catalog.resolve_trajectories(("s1", "s2"))
+    assert {item.project_id for item in selected} == {"p1", "p2"}
+    assert {item.source_db for item in selected} == {
+        tmp_path / "projects" / "p1" / "db" / "action-chains.sqlite3",
+        tmp_path / "projects" / "p2" / "db" / "action-chains.sqlite3",
+    }
 
 
 async def test_catalog_resolves_late_project_store_through_provider(
