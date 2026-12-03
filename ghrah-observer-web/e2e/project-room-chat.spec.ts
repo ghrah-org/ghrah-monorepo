@@ -18,6 +18,7 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
   const database = join(directory, "agentconf.db");
   const prompts: unknown[] = [];
   const firstReply = ["收到项目消息", "**已完成实际执行**",
+    "### 消息流标题", "1. 列表第一项\n2. 列表第二项",
     ...Array.from({ length: 24 }, (_, index) => `用于验证阅读位置的回复段落 ${index + 1}`),
   ].join("\n\n");
   let releaseReply = () => {};
@@ -118,6 +119,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       client_request_id: "forged", text: "由客户端伪造会话" })).status()).toBe(400);
     expect((await call("project-room/transcript", scope)).turns).toEqual([]);
 
+    await page.setViewportSize({ width: 1600, height: 760 });
+    await page.emulateMedia({ colorScheme: "light" });
+    const submittedTexts: string[] = [];
+    page.on("request", (outgoing) => {
+      if (outgoing.url().endsWith("/project-room/messages")) submittedTexts.push(outgoing.postDataJSON().text);
+    });
     await page.goto(runtime.url);
     await page.getByRole("button", { name: "正式项目", exact: true }).click();
     const sidebar = page.getByRole("region", { name: "Room 导航" });
@@ -156,8 +163,34 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await drawer.getByRole("button", { name: "关闭 Room 详情" }).click();
     await expect(recipient.getByRole("option", { name: "项目协作者" })).toHaveCount(1);
     await recipient.selectOption(agent_id);
+    const editor = room.getByLabel("消息", { exact: true });
+    const inputPanel = room.locator(".room-message-input");
+    const messageColumn = room.locator(".project-room-column");
+    const handle = room.getByRole("separator", { name: "从右侧调节消息列宽度" });
+    await expect(handle).toHaveAttribute("aria-valuenow", "56");
+    expect((await messageColumn.boundingBox())?.width).toBeCloseTo(56 * 16, 0);
+    expect((await inputPanel.boundingBox())?.width).toBeCloseTo(56 * 16, 0);
+    await handle.press("ArrowRight");
+    await expect(handle).toHaveAttribute("aria-valuenow", "58");
+    expect((await messageColumn.boundingBox())?.width).toBeCloseTo(58 * 16, 0);
+    expect((await inputPanel.boundingBox())?.width).toBeCloseTo(58 * 16, 0);
+    await handle.dblclick({ position: { x: 5, y: 20 } });
+    await expect(handle).toHaveAttribute("aria-valuenow", "56");
+
+    await editor.fill("输入法候选");
+    await editor.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    await expect(editor).toHaveValue("输入法候选");
+    await editor.press("End");
+    await editor.press("Shift+Enter");
+    await expect(editor).toHaveValue("输入法候选\n");
+    const focusedHeight = (await editor.boundingBox())!.height;
+    await editor.fill("多行草稿\n".repeat(24));
+    expect((await editor.boundingBox())!.height).toBeGreaterThan(focusedHeight);
+    expect(await editor.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+    await expect(room.getByRole("button", { name: "发送", exact: true })).toBeInViewport();
+
     const text = "请回读这条项目消息";
-    await room.getByLabel("消息", { exact: true }).fill(text);
+    await editor.fill(text);
     const delivered = page.waitForResponse((response) => response.url().endsWith("/project-room/messages"));
     await room.getByRole("button", { name: "发送", exact: true }).click();
     const response = await delivered;
@@ -179,6 +212,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(card.locator(".tc-last")).toHaveText("收到项目消息");
     await card.locator(".tc-toggle").click();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
+    const source = room.locator(".project-room-opener").filter({ hasText: text });
+    const humanAvatar = (await source.locator(".room-message-avatar").boundingBox())!;
+    const agentAvatar = (await card.locator(".tc-avatar").boundingBox())!;
+    expect(humanAvatar.x).toBeGreaterThan(agentAvatar.x);
+    await expect(source.locator("time")).toHaveAttribute("datetime", /T/);
+    await expect(card.locator(".tc-reply ol")).toHaveCSS("list-style-type", "decimal");
+    await expect(card.locator(".tc-reply h3")).toHaveCSS("font-weight", "600");
     const durable = (await call("project-room/transcript", scope)).turns;
     expect(durable).toMatchObject([{
       turn_id: receipt.deliveries[0].turn_id, message_id: receipt.message_id,
@@ -190,10 +230,17 @@ with AgentsConfig(Path(sys.argv[1])) as config:
 
     await page.reload();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
-    await room.getByLabel("消息", { exact: true }).fill("保留在工作讨论的草稿");
     const history = room.getByRole("region", { name: "聊天记录" });
+    await history.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const draft = "保留在工作讨论的草稿\n".repeat(8);
+    await editor.fill(draft);
+    await expect.poll(() => history.evaluate((element) =>
+      Math.round(element.scrollHeight - element.clientHeight - element.scrollTop))).toBe(0);
     await history.evaluate((element) => { element.scrollTop = 108; });
     expect(await history.evaluate((element) => element.scrollTop)).toBe(108);
+    await handle.press("ArrowRight");
+    await expect(handle).toHaveAttribute("aria-valuenow", "58");
+    await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(108);
     await openRoom("另室复盘");
     await expect(room.getByRole("heading", { name: "另室复盘" })).toBeVisible();
     await expect(room.getByText("暂无消息。", { exact: true })).toBeVisible();
@@ -208,8 +255,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect(secondMember.session_id).not.toBe(member.session_id);
     await page.getByRole("tab", { name: "工作讨论更新", exact: true }).click();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
-    await expect(room.getByLabel("消息", { exact: true })).toHaveValue("保留在工作讨论的草稿");
+    await expect(editor).toHaveValue(draft);
     await expect(room.getByLabel("收件 Agent")).toHaveValue(agent_id);
+    await expect(handle).toHaveAttribute("aria-valuenow", "58");
     await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(108);
 
     const previous = new URL(page.url());
@@ -240,6 +288,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(room.getByLabel("消息", { exact: true })).toBeDisabled();
     await expect(card).toBeVisible();
     expect(prompts).toHaveLength(2);
+    expect(submittedTexts).toEqual([text, "另一间 Room 的文本"]);
+
+    await page.setViewportSize({ width: 390, height: 680 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "110%"; });
+    await expect(handle).toBeHidden();
+    await expect(inputPanel).toHaveCSS("background-color", "rgb(23, 26, 24)");
+    await expect(source.locator(".project-room-opener-text")).toHaveCSS("background-color", "rgb(31, 35, 32)");
+    await expect(editor).toBeInViewport();
+    expect(await room.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(390);
   } finally {
     releaseReply();
     await runtime?.stop();

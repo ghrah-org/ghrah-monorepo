@@ -1,6 +1,35 @@
 // SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 // SPDX-License-Identifier: Apache-2.0
 
+const darkSurface = `
+  --agent-a1: #8fb79c;
+  --agent-a2: #d2a879;
+  --agent-a3: #d98a7f;
+  --agent-a4: #d6c07a;
+  --agent-a5: #94a8b8;
+  --agent-a6: #c99aa8;
+  --agent-a7: #a6b894;
+  --agent-a8: #b6a6c9;
+  --row-tint-expanded: color-mix(in srgb, var(--color-surface-2) 36%, transparent);
+  --row-tint-hover: color-mix(in srgb, var(--color-surface-2) 60%, transparent);
+  --color-surface: #171a18;
+  --color-surface-2: #1f2320;
+  --color-surface-3: #262b27;
+  --color-border: #2b302c;
+  --color-border-strong: #3e443f;
+  --color-text: #ecede8;
+  --color-text-muted: #a9ada6;
+  --color-text-subtle: #7e827c;
+  --color-selected-line: #86b7c2;
+  --color-danger: #e08a80;
+  --color-success: #57b98d;
+  --color-warn: #d6a94f;
+  --color-action: #e9eae4;
+  --color-on-action: #141614;
+  --room-dialog-message: #b0b7c3;
+  color-scheme: dark;
+`;
+
 export const surfaceStyles = `
 .room-card-surface {
   --agent-a1: #2e7d62;
@@ -47,36 +76,18 @@ export const surfaceStyles = `
   --color-action: #1b1a17;
   --color-on-action: #fbfbf7;
   --room-dialog-message: #5f6776;
+  color-scheme: light;
   color: var(--color-text);
 }
 .dark .room-card-surface,
 [data-theme="dark"] .room-card-surface,
 .room-card-surface[data-theme="dark"] {
-  --agent-a1: #8fb79c;
-  --agent-a2: #d2a879;
-  --agent-a3: #d98a7f;
-  --agent-a4: #d6c07a;
-  --agent-a5: #94a8b8;
-  --agent-a6: #c99aa8;
-  --agent-a7: #a6b894;
-  --agent-a8: #b6a6c9;
-  --row-tint-expanded: color-mix(in srgb, var(--color-surface-2) 36%, transparent);
-  --row-tint-hover: color-mix(in srgb, var(--color-surface-2) 60%, transparent);
-  --color-surface: #171a18;
-  --color-surface-2: #1f2320;
-  --color-surface-3: #262b27;
-  --color-border: #2b302c;
-  --color-border-strong: #3e443f;
-  --color-text: #ecede8;
-  --color-text-muted: #a9ada6;
-  --color-text-subtle: #7e827c;
-  --color-selected-line: #86b7c2;
-  --color-danger: #e08a80;
-  --color-success: #57b98d;
-  --color-warn: #d6a94f;
-  --color-action: #e9eae4;
-  --color-on-action: #141614;
-  --room-dialog-message: #b0b7c3;
+${darkSurface}
+}
+@media (prefers-color-scheme: dark) {
+  .room-card-surface:not([data-theme="light"], [data-theme="light"] *) {
+    ${darkSurface}
+  }
 }
 `;
 
@@ -96,6 +107,11 @@ pre {
 .block-error {
   color: var(--color-danger);
 }
+.markdown-body {
+  min-inline-size: 0;
+  overflow-x: auto;
+}
+
 .markdown-body p {
   margin: 0.125rem 0;
 }
@@ -138,10 +154,7 @@ pre {
   text-decoration: underline;
 }
 
-.markdown-body h1),
-.markdown-body h2),
-.markdown-body h3),
-.markdown-body h4 {
+.markdown-body :is(h1, h2, h3, h4) {
   font-weight: 600;
   margin: 0.25rem 0;
 }
@@ -151,8 +164,7 @@ pre {
 .markdown-body h2 {
   font-size: 1rem;
 }
-.markdown-body h3),
-.markdown-body h4 {
+.markdown-body :is(h3, h4) {
   font-size: 0.9375rem;
 }
 
@@ -167,8 +179,7 @@ pre {
   margin: 0.25rem 0;
   font-size: 0.875rem;
 }
-.markdown-body th),
-.markdown-body td {
+.markdown-body :is(th, td) {
   border: 1px solid var(--color-border-strong);
   padding: 0.25rem 0.5rem;
 }

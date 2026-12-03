@@ -1,9 +1,10 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { ProjectComposerScope } from "@ghrah/room-web/composer-slot";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, useId, watch } from "vue";
+import { defineComponent, h, onMounted, onUnmounted, ref, useId, vModelSelect, watch, withDirectives } from "vue";
 import type { Attempt } from "./draft.ts";
 import { decodeDraft } from "./draft.ts";
+import { MessageInput } from "./message-input.ts";
 
 const MEMBERS = "/api/subject/project/room-member-list";
 const SEND = "/api/project-room/messages";
@@ -16,17 +17,6 @@ interface Member {
   readonly agent_id: string;
   readonly name: string;
 }
-
-const styles = `
-.project-composer { display:grid; gap:6px; min-inline-size:0; }
-.project-composer .pc-target { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.project-composer textarea { box-sizing:border-box; inline-size:100%; min-block-size:2.5rem;
-  block-size:clamp(2.5rem,10dvh,5rem); max-block-size:25dvh; resize:vertical;
-  font:inherit; padding:8px; border:1px solid var(--chrome-border, #aebfb8); border-radius:6px; }
-.project-composer label { font-weight:600; }
-.project-composer p { margin:0; }
-.project-composer button[type="submit"] { justify-self:end; }
-`;
 
 function record(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
@@ -144,8 +134,7 @@ export default defineComponent({
         && members.value.some((member) => member.agent_id === recipient.value);
     }
 
-    async function send(event: Event) {
-      event.preventDefault();
+    async function send() {
       if (!canSend()) return;
       const text = draft.value;
       const agent_id = recipient.value;
@@ -184,38 +173,29 @@ export default defineComponent({
       memberRequest?.abort();
     });
 
-    return () => h("form", { class: "project-composer", onSubmit: send }, [
-      h("style", styles),
-      h("div", { class: "pc-target" }, [
+    return () => h(MessageInput, {
+      text: draft.value, readOnly: props.scope.readOnly, sending: sending.value,
+      canSend: canSend(), updateText: (text) => { draft.value = text; }, send,
+    }, {
+      tools: () => h("div", { class: "pc-target" }, [
         h("label", { for: `${label}-recipient` }, "收件 Agent"),
-        h("select", {
-          id: `${label}-recipient`, value: recipient.value, disabled: props.scope.readOnly,
-          onChange: (event: Event) => {
-            if (event.currentTarget instanceof HTMLSelectElement) recipient.value = event.currentTarget.value;
-          },
+        withDirectives(h("select", {
+          id: `${label}-recipient`, disabled: props.scope.readOnly,
+          "onUpdate:modelValue": (value: string) => { recipient.value = value; },
         }, [
           h("option", { value: "", disabled: true }, "选择成员"),
           ...members.value.map((member) => h("option", { key: member.agent_id, value: member.agent_id }, member.name)),
-        ]),
+        ]), [[vModelSelect, recipient.value]]),
         cursor.value && h("button", { type: "button", disabled: loading.value,
           onClick: () => readMembers(true) }, "更多成员"),
         membersIssue.value && h("button", { type: "button", disabled: loading.value,
           onClick: () => readMembers() }, "重试读取成员"),
         !loading.value && !membersIssue.value && !members.value.length && !cursor.value && h("p", "暂无收件成员。"),
       ]),
-      membersIssue.value && h("p", { role: "alert" }, membersIssue.value),
-      h("label", { for: `${label}-message` }, "消息"),
-      h("textarea", {
-        id: `${label}-message`, value: draft.value, disabled: props.scope.readOnly,
-        onInput: (event: Event) => {
-          if (event.currentTarget instanceof HTMLTextAreaElement) draft.value = event.currentTarget.value;
-        },
-        onKeydown: (event: KeyboardEvent) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) void send(event);
-        },
-      }),
-      notice.value && h("p", { role: "alert" }, notice.value),
-      h("button", { type: "submit", disabled: !canSend() }, sending.value ? "发送中" : "发送"),
-    ]);
+      status: () => [
+        membersIssue.value && h("p", { role: "alert" }, membersIssue.value),
+        notice.value && h("p", { role: "alert" }, notice.value),
+      ],
+    });
   },
 });
