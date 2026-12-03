@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ghrah.protocol.views.core import AgentMemberPermissions
+
 from ghrah.ability.loading.ability_catalog import load_ability_definitions
 from ghrah.ability.loading.ability_schema import definition_from_payload
 from ghrah.ability.member import Member, MemberError
@@ -28,6 +30,7 @@ from ghrah.core.agents.assembly import (
     parse_spec_member,
 )
 from ghrah.core.read.ability_catalog import read_installed_version
+from ghrah.manifest.resolver import ResolvedAgent
 
 __all__ = ["resolve_member_entities"]
 
@@ -105,8 +108,32 @@ def _enrich(reference: Member, definition_member: Member) -> Member:
         raise AssemblyError(f"invalid member entry {reference.member!r}: {error}") from error
 
 
+def assembly_snapshot_members(resolved: ResolvedAgent) -> list[dict[str, Any]]:
+    """补齐内置成员定义，外部成员沿用装配已校验并展开的快照。"""
+    builtin = iter(
+        resolve_member_entities(
+            [item for item in resolved.member_requests if item.get("ability_type") == "kernel"],
+            install_root=None,
+        )
+    )
+    snapshots = []
+    for item in resolved.member_requests:
+        if item.get("ability_type") == "kernel":
+            wire = next(builtin).to_wire()
+            if item.get("permissions") is not None:
+                wire["permissions"] = AgentMemberPermissions.model_validate(
+                    item["permissions"]
+                ).model_dump(exclude_none=True)
+        else:
+            wire = {**item, "axes": member_axes_for_creation(parse_spec_member(item)).to_wire()}
+        snapshots.append(wire)
+    return snapshots
+
+
 def resolve_member_entities(
-    items: list[dict[str, Any]], *, install_root: str | None
+    items: list[dict[str, Any]],
+    *,
+    install_root: str | None,
 ) -> list[Member]:
     """把规格成员补齐成定义态成员实体。
 

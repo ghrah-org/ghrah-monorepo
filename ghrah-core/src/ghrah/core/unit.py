@@ -1157,7 +1157,7 @@ class CoreUnit:
             config_to_snapshot,
             resolve_assembly,
         )
-        from ghrah.core.agents.members import resolve_member_entities
+        from ghrah.core.agents.members import assembly_snapshot_members
 
         del cmd_ctx
         source = self._require_assembly().source
@@ -1179,11 +1179,7 @@ class CoreUnit:
         agent_id = uuid4().hex
         try:
             resolved = resolve_assembly(spec, source, workspace_root=self._config.workspace_root)
-            # 规格里的成员是引用态；创建时按来源读定义，补成定义态成员再落快照。
-            snapshot_members = resolve_member_entities(
-                [item.model_dump() for item in spec.members],
-                install_root=self._config.ability_install_root,
-            )
+            snapshot_members = assembly_snapshot_members(resolved)
         except AssemblyError as error:
             return self._err(str(error))
         resolved.config = replace(resolved.config, agent_id=agent_id)
@@ -1195,7 +1191,7 @@ class CoreUnit:
             agent_id=agent_id,
             name=resolved.config.name,
             config=config_to_snapshot(resolved.config),
-            members=[member.to_wire() for member in snapshot_members],
+            members=snapshot_members,
             surface=surface,
             mcp_refs=list(spec.config.mcp_refs),
             incarnation_id=(result.get("data") or {}).get("incarnation_id"),
@@ -1219,19 +1215,33 @@ class CoreUnit:
             AssemblyError,
             config_from_snapshot,
             member_axes_from_spec,
-            resolve_members,
             surface_from_snapshot,
         )
+        from ghrah.core.agents.assembly import prepare_member_requests
+        from ghrah.core.agents.members import assembly_snapshot_members
         from ghrah.manifest.resolver import ResolvedAgent
 
         source = self._require_assembly().source
+        frozen = None
+        if self._startup_materializer is not None and any(
+            item.get("version") is None
+            and not source.is_builtin_package(str(item.get("member", "")).rpartition(".")[0])
+            for item in record.members
+        ):
+            frozen = await self._startup_materializer.snapshot_member_versions(record.agent_id)
         try:
+            members, abilities = prepare_member_requests(
+                source, record.members, restoring=True, frozen=frozen
+            )
             resolved = ResolvedAgent(
                 config=config_from_snapshot(record.config),
-                abilities=resolve_members(source, record.members),
+                abilities=abilities,
                 surface=surface_from_snapshot(record.surface),
-                member_axes=member_axes_from_spec(record.members),
+                member_axes=member_axes_from_spec(members),
+                member_requests=members,
             )
+            if any(item.get("whole_container") for item in record.members):
+                members = assembly_snapshot_members(resolved)
         except AssemblyError as error:
             return self._err(str(error))
         result = await self._spawn_resolved(resolved)
@@ -1242,7 +1252,7 @@ class CoreUnit:
             agent_id=record.agent_id,
             name=record.name,
             config=record.config,
-            members=record.members,
+            members=members,
             surface=record.surface,
             mcp_refs=record.mcp_refs,
             incarnation_id=(result.get("data") or {}).get("incarnation_id"),
@@ -1315,9 +1325,9 @@ class CoreUnit:
         from ghrah.core.agents import (
             AssemblyError,
             config_to_snapshot,
-            normalize_snapshot_members,
             resolve_assembly,
         )
+        from ghrah.core.agents.members import assembly_snapshot_members
 
         del cmd_ctx
         agent_id = str(payload.get("agent_id") or "").strip()
@@ -1334,15 +1344,14 @@ class CoreUnit:
             spec = AgentAssemblySpec.model_validate(payload.get("spec") or {})
         except ValidationError as error:
             return self._err(f"invalid assembly spec: {error}")
-        spec = spec.model_copy(update={"agent_id": agent_id})
         source = self._require_assembly().source
         try:
             resolved = resolve_assembly(spec, source, workspace_root=self._config.workspace_root)
+            members = assembly_snapshot_members(resolved)
         except AssemblyError as error:
             return self._err(str(error))
         resolved.config = replace(resolved.config, agent_id=agent_id)
         surface = spec.config.surface.model_dump() if spec.config.surface is not None else None
-        members = normalize_snapshot_members([item.model_dump() for item in spec.members])
         await store.save(
             agent_id=agent_id,
             name=resolved.config.name,

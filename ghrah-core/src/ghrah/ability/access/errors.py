@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from ghrah.protocol.ability_tree import TreeErrorCode
 
-__all__ = ["AccessError"]
+__all__ = ["AccessError", "SkillAccessError"]
 
 
 class AccessError(ValueError):
@@ -23,3 +23,24 @@ class AccessError(ValueError):
         self.code = code
         self.reason = reason
         super().__init__(code)
+
+
+class SkillAccessError(AccessError):
+    """Skill 失败时保留获授权威已确定的成员名和可供选择的名字。"""
+
+    def __init__(
+        self,
+        code: TreeErrorCode,
+        reason: str | None = None,
+        *,
+        full_name: str | None = None,
+        granted_skills: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(code, reason)
+        self.full_name = full_name
+        self.granted_skills = granted_skills
+
+    def __str__(self) -> str:
+        if self.granted_skills:
+            return f"{self.code}. Granted Skills: {', '.join(self.granted_skills)}"
+        return self.code

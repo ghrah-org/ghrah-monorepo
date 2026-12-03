@@ -53,6 +53,7 @@ from ghrah.ability.execution.invocation import (
     OperationCall,
 )
 from ghrah.ability.loading.ability_roots import builtin_root
+from ghrah.ability.package.provider import InstalledAbilityProvider
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
 from ghrah.ability.permissions.scope import resolve_effective_permission
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
@@ -365,6 +366,7 @@ async def register_package_instance(
     workspace_root: str | None,
     source: Any = None,
     package_version: str | None = None,
+    package_capture: AbilityVersion | None = None,
     qualify_alias: bool = False,
     filesystem_roots: tuple[str, ...] = (),
     invalidate_grants: bool = True,
@@ -399,7 +401,17 @@ async def register_package_instance(
     )
     if entry is None and (source is None or package_version is None):
         raise StartupGrantError(f"未找到能力包：{package}")
-    if source is not None:
+    if package_capture is not None:
+        identity = package_capture.definition().identity
+        if (
+            identity.full_name != package
+            or identity.version != package_version
+            or source is None
+            or not source.version_available(package_capture)
+        ):
+            raise StartupGrantError(f"已校验的能力包版本不可用：{package}@{package_version}")
+        version = package_capture
+    elif source is not None:
         version = source.capture_package(package, version=package_version)
     else:
         assert entry is not None
@@ -625,6 +637,40 @@ class StartupGrantMaterializer:
             abilities, bindings, await self._store.agent_revision(self._actor, agent), (), ()
         )
 
+    async def snapshot_member_versions(self, agent: str) -> dict[tuple[str, str], tuple[str, str]]:
+        """从版本独立实例的已有授予找出能唯一证明的旧快照成员版本。"""
+        try:
+            grants = await self._store.grants(self._actor, agent)
+        except AccessError as error:
+            if error.code != "not_found":
+                raise
+            return {}
+        candidates: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for grant in grants:
+            try:
+                instance = await self._store.instance(grant.instance_id)
+            except AccessError as error:
+                if error.code != "not_found":
+                    raise
+                continue
+            identity = instance["definition"]["identity"]
+            namespace, name, release = (
+                identity["namespace"],
+                identity.get("name"),
+                identity["version"],
+            )
+            package = f"{namespace}.{name}" if name and name != namespace else namespace
+            if grant.instance_id != _instance_id(package, release):
+                continue
+            skills = {
+                parts[1]
+                for address in grant.content
+                if (parts := address.split("/", 2))[0] == "skills" and len(parts) >= 2
+            }
+            for key in (*grant.members, *skills):
+                candidates.setdefault((package, key), set()).add((release, instance["digest"]))
+        return {key: next(iter(values)) for key, values in candidates.items() if len(values) == 1}
+
     async def materialize(self, *, agent: str, resolved: ResolvedAgent) -> StartupMaterialization:
         """执行一次启动物化。
 
@@ -678,11 +724,19 @@ class StartupGrantMaterializer:
         package_counts = Counter(package for package, _ in containers)
         for package, package_version in sorted(containers, key=lambda key: (key[0], key[1] or "")):
             members = containers[(package, package_version)]
+            captures = {
+                item.package_capture.digest: item.package_capture
+                for item in members.values()
+                if item.package_capture is not None
+            }
+            if len(captures) > 1:
+                raise StartupGrantError(f"装配期间能力包版本发生变化：{package}@{package_version}")
             instance, version = await self._register(
                 catalog,
                 package,
                 set(members),
                 package_version=package_version,
+                package_capture=next(iter(captures.values()), None),
                 qualify_alias=package_counts[package] > 1,
                 invalidate_grants=invalidate_grants,
             )
@@ -927,6 +981,7 @@ class StartupGrantMaterializer:
         members: set[str],
         *,
         package_version: str | None = None,
+        package_capture: AbilityVersion | None = None,
         qualify_alias: bool = False,
         invalidate_grants: bool = True,
     ) -> tuple[GrantInstance, AbilityVersion]:
@@ -954,6 +1009,7 @@ class StartupGrantMaterializer:
             workspace_root=self._workspace_root,
             source=self._source,
             package_version=package_version,
+            package_capture=package_capture,
             qualify_alias=qualify_alias,
             filesystem_roots=self._filesystem_roots,
             invalidate_grants=invalidate_grants,
@@ -1111,7 +1167,7 @@ class StartupGrantMaterializer:
             operation = instance.definition["operations"][binding.member]
             template = sources.get(binding.alias, {}).get(binding.member)
             resolved = self._resolved_operation(
-                instance.package, binding.member, instance.definition["identity"]["version"]
+                instance, binding.member, template.package_capture if template is not None else None
             )
             scope = resolve_effective_permission(
                 resolved.permissions,
@@ -1249,9 +1305,19 @@ class StartupGrantMaterializer:
 
         return admit
 
-    def _resolved_operation(self, package: str, member: str, version: str) -> ResolvedAbility:
-        """按已登记的版本装载成员视图。"""
-        view = self._source.load_ability(f"{package}.{member}", version=version)
+    def _resolved_operation(
+        self, instance: GrantInstance, member: str, capture: AbilityVersion | None
+    ) -> ResolvedAbility:
+        """投影登记时校验过的定义；从关系库恢复时核对固定摘要。"""
+        package = instance.package
+        version = instance.definition["identity"]["version"]
+        if self._source.is_builtin_package(package):
+            view = self._source.load_ability(f"{package}.{member}", version=version)
+        else:
+            capture = capture or self._source.capture_package(package, version=version)
+            if capture.digest != instance.version_digest:
+                raise StartupGrantError(f"已登记的能力包摘要发生变化：{package}@{version}")
+            view = InstalledAbilityProvider.manifest_from_definition(capture.definition(), member)
         return ResolvedAbility(
             ability_name=view.full_name,
             tool_schema=view.tool,
