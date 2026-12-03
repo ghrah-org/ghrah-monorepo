@@ -33,7 +33,7 @@ actions = [
 
 [providers.subject-project.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish", "withdraw"]
+actions = ["publish", "admit", "withdraw"]
 
 [providers.subject-project.bindings.project]
 path = "/scheme/project/default"
@@ -51,5 +51,15 @@ actions = [
 [providers.subject-project.bindings.agent-templates]
 path = "/scheme/agent-template/default"
 scheme = "agent-templates"
+scope = "system"
+namespace = "system"
+
+[providers.subject-project.schemes.project-agent-access]
+contract = "ghrah.project-agent-access/v1"
+actions = ["resolve"]
+
+[providers.subject-project.bindings.project-agent-access]
+path = "/scheme/project-agent-access/default"
+scheme = "project-agent-access"
 scope = "system"
 namespace = "system"

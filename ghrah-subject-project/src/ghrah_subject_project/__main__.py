@@ -12,6 +12,10 @@ from ghrah_kernel.worker import connect_worker
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
+from .agent_access import ACTION as RESOLVE_AGENT
+from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
+from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
+from .agent_access import project_scope
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .storage import SubjectError, Write, open_database
@@ -38,9 +42,14 @@ SCHEMES = [
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
     {
+        "name": AGENT_ACCESS_SCHEME,
+        "contract": AGENT_ACCESS_CONTRACT,
+        "actions": [RESOLVE_AGENT],
+    },
+    {
         "name": "lifecycle",
         "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "withdraw"],
+        "actions": ["publish", "admit", "withdraw"],
     },
 ]
 NODE = "project.management"
@@ -118,7 +127,7 @@ async def run() -> None:
                 scheme = provider.bound[context.scheme_id]["name"]
                 if scheme == "agent-templates" and path == "/":
                     resource = TEMPLATE_RESOURCE
-                elif scheme == "project":
+                elif scheme in ("project", AGENT_ACCESS_SCHEME):
                     resource = path
                 else:
                     raise ProviderFault("NOT_FOUND", "Subject 管理资源不存在", effect="NO_EFFECT")
@@ -131,7 +140,13 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
-                    if path == ABILITY_RESOURCE and ability_catalog:
+                    if scheme == AGENT_ACCESS_SCHEME:
+                        actions = (
+                            [RESOLVE_AGENT] if RESOLVE_AGENT in grant["allowed_actions"] else []
+                        )
+                        if actions:
+                            resource = project_scope(path)
+                    elif path == ABILITY_RESOURCE and ability_catalog:
                         actions = [
                             action
                             for action in grant["allowed_actions"]
@@ -165,10 +180,20 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
-                if action == "withdraw":
+                if action in ("admit", "withdraw"):
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
-                    return await protocol.workspace_effects.withdraw(arguments)
+                    try:
+                        if action == "admit":
+                            changed = protocol.agent_access.admit(arguments)
+                            return ProviderResult({}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+                        changed = protocol.agent_access.withdraw(arguments)
+                    except SubjectError as exc:
+                        raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                    workspace = await protocol.workspace_effects.withdraw(arguments)
+                    return (
+                        ProviderResult(workspace.value, "EFFECT_OCCURRED") if changed else workspace
+                    )
                 if action == "publish":
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
@@ -218,7 +243,11 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
-                    if context.provider_object_id == TEMPLATE_RESOURCE or (
+                    if action == RESOLVE_AGENT:
+                        result = protocol.agent_access.resolve(
+                            context.provider_object_id, arguments
+                        )
+                    elif context.provider_object_id == TEMPLATE_RESOURCE or (
                         context.provider_object_id == BROWSER and action in template_routes
                     ):
                         if action == "template_endpoints" and agentconf_catalog:

@@ -8,6 +8,7 @@ from inspect import Signature, isawaitable, signature
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
+from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, AgentControl, ProjectAgents
@@ -87,6 +88,7 @@ class ProjectProtocol:
         effects = WorkspaceEffects(runs, shell_timeout)
         self.workspace_effects = effects
         self._agents = AgentStore(db)
+        self.agent_access = ProjectAgentAccess(self._agents)
         candidates = {
             "project_list": self._projects.list,
             "project_create": self._projects.create,
