@@ -165,8 +165,8 @@ def _create_source(tmp_path: Path) -> Path:
                 ),
             ),
         )
-        connection.execute("insert into context_schema (singleton, version) values (1, 3)")
-        connection.execute("insert into ability_tree_schema (version) values (5)")
+        connection.execute("insert into context_schema (singleton, version) values (1, 4)")
+        connection.execute("insert into ability_tree_schema (version) values (6)")
         connection.commit()
     finally:
         connection.close()

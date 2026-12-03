@@ -29,8 +29,8 @@ from ghrah.subject.evolution.core.domain.models import (
 
 __all__ = ["CONTEXT_SCHEMA_VERSION", "ABILITY_TREE_SCHEMA_VERSION", "SqliteSessionSource"]
 
-CONTEXT_SCHEMA_VERSION = 3
-ABILITY_TREE_SCHEMA_VERSION = 5
+CONTEXT_SCHEMA_VERSION = 4
+ABILITY_TREE_SCHEMA_VERSION = 6
 _REQUIRED_TABLES = frozenset({"nodes", "sessions", "branches"})
 
 

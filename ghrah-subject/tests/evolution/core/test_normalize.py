@@ -121,7 +121,7 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _create_source(tmp_path: Path, *, context_version: int = 3) -> Path:
+def _create_source(tmp_path: Path, *, context_version: int = 4) -> Path:
     path = tmp_path / "action-chains.sqlite3"
     connection = sqlite3.connect(path)
     try:
@@ -130,7 +130,7 @@ def _create_source(tmp_path: Path, *, context_version: int = 3) -> Path:
             "insert into context_schema (singleton, version) values (1, ?)",
             (context_version,),
         )
-        connection.execute("insert into ability_tree_schema (version) values (5)")
+        connection.execute("insert into ability_tree_schema (version) values (6)")
         connection.execute(
             "insert into sessions (session_id, agent_name, name, root_node_id, "
             "active_branch_id, lifecycle, system_prompt, created_at) "
@@ -350,8 +350,8 @@ def _insert_node(
 def test_inspect_and_list_sessions(tmp_path: Path) -> None:
     path = _create_source(tmp_path)
     info = inspect_source(path)
-    assert info.context_schema_version == 3
-    assert info.ability_tree_schema_version == 5
+    assert info.context_schema_version == 4
+    assert info.ability_tree_schema_version == 6
     assert info.session_count == 1
     assert info.node_count == 4
     sessions = list_sessions(path)
