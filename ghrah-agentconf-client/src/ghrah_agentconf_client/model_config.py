@@ -13,6 +13,8 @@ from agentconf.exceptions import (
     CapabilityNotFoundError,
     CapabilityTypeMismatchError,
     EndpointNotFoundError,
+    MCPProviderNotFoundError,
+    MCPServerNotFoundError,
     MigrationRequiredError,
     ProviderNotFoundError,
     ResourceAlreadyExistsError,
@@ -21,11 +23,13 @@ from agentconf.exceptions import (
 )
 from agentconf.models.model_endpoint import ModelEndpointCreate, ModelEndpointUpdate
 from agentconf.models.provider import ProviderCreate, ProviderUpdate
-from agentconf.models.secure import contains_mask, reveal
+from agentconf.models.secure import contains_mask
 from agentconf.storage.database import SCHEMA_VERSION
 from ghrah_kernel.provider import ProviderFault, ProviderResult
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
+from .config_requests import changed_fields, page, read_revision, read_text
+from .mcp_config import MCP_ACTIONS, McpConfig, mcp_provider_fields
 from .views import (
     endpoint_name_view,
     endpoint_view,
@@ -53,6 +57,7 @@ BROWSER_ACTIONS = (
     "endpoint_resolve",
     "capability_list",
     "capability_get",
+    *MCP_ACTIONS,
 )
 ACTIONS = (*BROWSER_ACTIONS, DIRECTORY)
 WRITES = frozenset(
@@ -60,23 +65,10 @@ WRITES = frozenset(
 )
 
 
-def _text(value: str, *, empty: bool = False) -> str:
-    if not isinstance(value, str) or len(value) > 1024 or (not empty and not value.strip()):
-        raise ValueError("查询参数无效")
-    return value
-
-
-def _change(config: dict, model: type[BaseModel]) -> dict:
-    if not isinstance(config, dict):
-        raise ValueError("配置必须为对象")
-    validated = model.model_validate(config)
-    return {key: reveal(getattr(validated, key)) for key in validated.model_fields_set}
-
-
 def _provider_create_fields(config: dict) -> dict:
     if contains_mask(config):
         raise ValueError("新配置不能包含旧值掩码")
-    return _change(config, ProviderCreate)
+    return changed_fields(config, ProviderCreate)
 
 
 def _model_formats(api_formats: list[str] | None) -> frozenset[str]:
@@ -84,13 +76,7 @@ def _model_formats(api_formats: list[str] | None) -> frozenset[str]:
         return frozenset()
     if not isinstance(api_formats, list) or not 1 <= len(api_formats) <= 64:
         raise ValueError("接口格式筛选须为非空列表")
-    return frozenset(_text(value) for value in api_formats)
-
-
-def _expected(revision: int) -> int:
-    if type(revision) is not int or not 1 <= revision <= 2**53 - 1:
-        raise ValueError("资源修订无效")
-    return revision
+    return frozenset(read_text(value) for value in api_formats)
 
 
 def _selectable_name(name: str) -> bool:
@@ -102,35 +88,18 @@ def _validate_endpoint_name(name: str | None) -> None:
         raise ValueError("模型端点名最多 256 个字符，且必须是单行文本")
 
 
-def _page(values: list, cursor: str | None, key, view, *, limit: int = 64) -> dict:
-    after = _text(cursor) if cursor is not None else ""
-    items = []
-    remaining = 38000
-    previous = after
-    for item in sorted(values, key=key):
-        marker = key(item)
-        if marker <= after:
-            continue
-        result = view(item)
-        size = len(json.dumps(result, ensure_ascii=False).encode()) + 1
-        if len(items) == limit or size > remaining:
-            if not items:
-                raise ProviderFault("RECORD_TOO_LARGE", "配置记录超过读取上限", effect="NO_EFFECT")
-            return {"items": items, "next_cursor": previous}
-        items.append(result)
-        previous = marker
-        remaining -= size
-    return {"items": items, "next_cursor": None}
-
-
 class ModelConfig:
     """针对一个发行版配置库的请求处理。"""
 
     def __init__(self, path: Path | None) -> None:
         self._path = (path or Path(AgentsConfig.DEFAULT_DB_PATH)).expanduser().resolve()
         self._lock = Lock()
+        mcp = McpConfig()
+        handlers = {
+            action: getattr(mcp if action in MCP_ACTIONS else self, action) for action in ACTIONS
+        }
         self._handlers = {
-            action: (getattr(self, action), signature(getattr(self, action))) for action in ACTIONS
+            action: (handler, signature(handler)) for action, handler in handlers.items()
         }
 
     def invoke(self, action: str, arguments: dict, *, initialize: bool = False) -> ProviderResult:
@@ -149,9 +118,11 @@ class ModelConfig:
                 if missing:
                     if action == DIRECTORY:
                         _model_formats(arguments.get("api_formats"))
-                        return ProviderResult(_page([], arguments.get("cursor"), str, str), effect)
+                        return ProviderResult(page([], arguments.get("cursor"), str, str), effect)
                     if action == "provider_create":
                         _provider_create_fields(arguments["config"])
+                    elif action == "mcp_provider_create":
+                        mcp_provider_fields(arguments["config"])
                     elif action == "status" and initialize:
                         may_write = True
                     else:
@@ -166,7 +137,13 @@ class ModelConfig:
             raise ProviderFault(
                 "MIGRATION_REQUIRED", "Agentconf 配置库需要显式迁移", effect="NO_EFFECT"
             ) from None
-        except ProviderNotFoundError, EndpointNotFoundError, CapabilityNotFoundError:
+        except (
+            ProviderNotFoundError,
+            EndpointNotFoundError,
+            CapabilityNotFoundError,
+            MCPProviderNotFoundError,
+            MCPServerNotFoundError,
+        ):
             raise ProviderFault("NOT_FOUND", "Agentconf 配置不存在", effect=effect) from None
         except RevisionConflictError:
             raise ProviderFault(
@@ -177,7 +154,7 @@ class ModelConfig:
         except ResourceAlreadyExistsError:
             raise ProviderFault("CONFLICT", "配置名称重复或引用无效", effect=effect) from None
         except CapabilityTypeMismatchError, ValidationError, TypeError, ValueError:
-            raise ProviderFault("INVALID_ARGUMENT", "请检查填写的模型配置", effect=effect) from None
+            raise ProviderFault("INVALID_ARGUMENT", "请检查填写的连接配置", effect=effect) from None
         except AgentsConfigError, OSError, sqlite3.Error:
             effect = "UNKNOWN" if may_write else "NO_EFFECT"
             raise ProviderFault(
@@ -199,7 +176,7 @@ class ModelConfig:
 
     def provider_list(self, client: AgentsConfig, *, cursor: str | None = None) -> dict:
         """分页读取共享模型连接的脱敏摘要。"""
-        return _page(
+        return page(
             client.list_providers(),
             cursor,
             lambda item: item.id,
@@ -208,7 +185,7 @@ class ModelConfig:
 
     def provider_get(self, client: AgentsConfig, *, id: str) -> dict:
         """按稳定 ID 读取 Provider 的安全编辑视图。"""
-        return provider_view(client.get_provider_by_id(_text(id)))
+        return provider_view(client.get_provider_by_id(read_text(id)))
 
     def provider_create(self, client: AgentsConfig, *, config: dict) -> dict:
         """建立模型 Provider。"""
@@ -224,11 +201,11 @@ class ModelConfig:
         config: dict,
     ) -> dict | ProviderResult:
         """按 ID 和修订更新 Provider，省略的连接值继续沿用。"""
-        old = client.get_provider_by_id(_text(id))
-        expected = _expected(expected_revision)
+        old = client.get_provider_by_id(read_text(id))
+        expected = read_revision(expected_revision)
         if old.revision != expected:
             raise RevisionConflictError("配置修订已变化")
-        changes = provider_changes(old, _change(config, ProviderUpdate))
+        changes = provider_changes(old, changed_fields(config, ProviderUpdate))
         if not changes:
             return ProviderResult(provider_view(old), "NO_EFFECT")
         updated = client.update_provider(
@@ -241,19 +218,19 @@ class ModelConfig:
 
     def provider_delete(self, client: AgentsConfig, *, id: str, expected_revision: int) -> dict:
         """按条件删除未被端点引用的 Provider。"""
-        old = client.get_provider_by_id(_text(id))
+        old = client.get_provider_by_id(read_text(id))
         client.delete_provider(
-            old.name, expected_id=old.id, expected_revision=_expected(expected_revision)
+            old.name, expected_id=old.id, expected_revision=read_revision(expected_revision)
         )
-        return {"id": old.id, "name": old.name}
+        return {"id": old.id, "name": endpoint_name_view(old.name, old.id)}
 
     def provider_references(
         self, client: AgentsConfig, *, id: str, cursor: str | None = None
     ) -> dict:
         """列出引用 Provider 的模型端点。"""
-        row = client.get_provider_by_id(_text(id))
+        row = client.get_provider_by_id(read_text(id))
         references = [item for item in client.list_model_endpoints() if item.provider_id == row.id]
-        return _page(
+        return page(
             references,
             cursor,
             lambda item: item.id,
@@ -277,9 +254,9 @@ class ModelConfig:
             "api_format": api_format,
         }
         rows = client.list_model_endpoints(
-            **{key: _text(value) for key, value in filters.items() if value is not None}
+            **{key: read_text(value) for key, value in filters.items() if value is not None}
         )
-        return _page(
+        return page(
             rows,
             cursor,
             lambda item: item.id,
@@ -288,12 +265,12 @@ class ModelConfig:
 
     def endpoint_get(self, client: AgentsConfig, *, id: str) -> dict:
         """按稳定 ID 读取模型端点。"""
-        row = client.get_model_endpoint_by_id(_text(id))
+        row = client.get_model_endpoint_by_id(read_text(id))
         return endpoint_view(row, client.get_provider_by_id(row.provider_id).name)
 
     def endpoint_create(self, client: AgentsConfig, *, config: dict) -> dict:
         """建立端点并由 SDK 核对 Provider 和能力档案。"""
-        fields = _change(config, ModelEndpointCreate)
+        fields = changed_fields(config, ModelEndpointCreate)
         _validate_endpoint_name(fields["name"])
         row = client.create_model_endpoint(**fields)
         return endpoint_view(row, client.get_provider_by_id(row.provider_id).name)
@@ -307,11 +284,11 @@ class ModelConfig:
         config: dict,
     ) -> dict | ProviderResult:
         """修改端点配置与能力档案绑定。"""
-        old = client.get_model_endpoint_by_id(_text(id))
-        expected = _expected(expected_revision)
+        old = client.get_model_endpoint_by_id(read_text(id))
+        expected = read_revision(expected_revision)
         if old.revision != expected:
             raise RevisionConflictError("配置修订已变化")
-        changes = _change(config, ModelEndpointUpdate)
+        changes = changed_fields(config, ModelEndpointUpdate)
         if "name" in changes and changes["name"] != old.name:
             _validate_endpoint_name(changes["name"])
         if not changes:
@@ -328,15 +305,15 @@ class ModelConfig:
 
     def endpoint_delete(self, client: AgentsConfig, *, id: str, expected_revision: int) -> dict:
         """按 ID 和修订删除端点。"""
-        row = client.get_model_endpoint_by_id(_text(id))
+        row = client.get_model_endpoint_by_id(read_text(id))
         client.delete_model_endpoint(
-            row.name, expected_id=row.id, expected_revision=_expected(expected_revision)
+            row.name, expected_id=row.id, expected_revision=read_revision(expected_revision)
         )
         return {"id": row.id, "name": endpoint_name_view(row.name, row.id)}
 
     def endpoint_resolve(self, client: AgentsConfig, *, id: str) -> dict:
         """静态解析端点，交付继承后的安全投影。"""
-        row = client.get_model_endpoint_by_id(_text(id))
+        row = client.get_model_endpoint_by_id(read_text(id))
         resolved = client.resolve_model_endpoint(row.name)
         if resolved.endpoint_id != row.id:
             raise RevisionConflictError("端点身份已变化")
@@ -356,7 +333,7 @@ class ModelConfig:
             for item in client.list_model_endpoints(model_type="llm")
             if _selectable_name(item.name) and (not formats or item.api_format in formats)
         ]
-        return _page(
+        return page(
             rows,
             cursor,
             lambda item: item.name,
@@ -376,14 +353,16 @@ class ModelConfig:
         query: str = "",
     ) -> dict:
         """按类型和关键字查询本地能力档案。"""
-        needle = _text(query, empty=True).casefold()
-        rows = client.catalog_list(model_type=_text(model_type) if model_type is not None else None)
+        needle = read_text(query, empty=True).casefold()
+        rows = client.catalog_list(
+            model_type=read_text(model_type) if model_type is not None else None
+        )
         matches = [
             row
             for row in rows
             if needle in row.model_key.casefold() or needle in row.display_name.casefold()
         ]
-        return _page(
+        return page(
             matches,
             cursor,
             lambda item: item.model_key,
@@ -392,4 +371,4 @@ class ModelConfig:
 
     def capability_get(self, client: AgentsConfig, *, model_key: str) -> dict:
         """读取指定档案的声明字段。"""
-        return profile_view(client.catalog_get(_text(model_key)))
+        return profile_view(client.catalog_get(read_text(model_key)))

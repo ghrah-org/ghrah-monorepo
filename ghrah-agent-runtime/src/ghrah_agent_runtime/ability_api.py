@@ -92,7 +92,7 @@ class AbilityApi:
 
     def catalog_reload(self) -> ProviderResult:
         """重新装配实际安装目录。"""
-        changed = self._library.reload()
+        changed = self._library.reload(refresh_connections=True)
         return _result({"reloaded": True}, changed)
 
     def agent_list(self, *, cursor: str | None = None) -> ProviderResult:

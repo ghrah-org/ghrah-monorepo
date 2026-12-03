@@ -51,8 +51,13 @@ class AbilityLibrary:
         self._core.abilities.replace_package_members({}, ())
         self._runtime.close()
 
-    def reload(self) -> bool:
+    def reload(self, *, refresh_connections: bool = False) -> bool:
         """重新捕获包组，版本冲突和不完整安装留在目录供诊断。"""
+        if refresh_connections and self._mcp is not None:
+            return self._mcp.reconfigure(self._load)
+        return self._load()
+
+    def _load(self) -> bool:
         available, rows = capture_packages(self._root)
         handlers: dict[ToolRef, ToolHandler] = {}
         skills: set[ToolRef] = set()

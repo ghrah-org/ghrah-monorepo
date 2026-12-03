@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from agentconf import AgentsConfig
 from ghrah.ability.builtin.fs_tools import FilesystemScope, FilesystemTools
 from ghrah.agents.directory import AgentRun
 from ghrah.errors import CoreError
@@ -9,6 +10,7 @@ from ghrah.mcp.runtime import Endpoint, McpTools
 from ghrah.validation import identifier
 from ghrah_kernel.kernel_client import KernelClient
 
+from .mcp_agentconf import AgentconfMcpSource
 from .workspace import WorkspaceClient, call_provider
 
 
@@ -47,6 +49,18 @@ def ability_ports(
             raise ValueError("MCP 服务器须包含 url 和可选 bearer_env")
         servers[name] = Endpoint(entry["url"], entry.get("bearer_env"))
 
+    database = config.get("agentconf_db_path")
+    if database is not None and (not isinstance(database, str) or not database.strip()):
+        raise ValueError("agentconf_db_path 必须是非空路径")
+    agentconf_mcp = config.get("agentconf_mcp", database is not None)
+    if type(agentconf_mcp) is not bool:
+        raise ValueError("agentconf_mcp 必须是布尔值")
+    source = (
+        AgentconfMcpSource(Path(database or AgentsConfig.DEFAULT_DB_PATH).expanduser().resolve())
+        if agentconf_mcp
+        else None
+    )
+
     approval = config.get("filesystem_approval")
     if approval is not None and (not isinstance(approval, str) or not approval.startswith("/")):
         raise ValueError("filesystem_approval 必须是绝对 Scheme 路径")
@@ -73,5 +87,5 @@ def ability_ports(
             workspace=workspace.file_scope if workspace else None,
             workspace_active=workspace.active if workspace else None,
         ),
-        McpTools(servers),
+        McpTools(servers, source.resolve if source else None),
     )

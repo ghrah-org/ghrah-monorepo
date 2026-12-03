@@ -82,7 +82,7 @@ uv run --locked ghrah-init --manifest examples/subject-abilities.toml
 
 在清单的 `settings.core-abilities.ability_install_root` 中指定安装目录，示例默认使用 `.ghrah-data/abilities`。在能力目录点「导入能力包」，可选择或拖入最大 256 MiB 的 ZIP。Core 校验归档、安装指定版本并刷新能力目录。同版本同摘要可重复导入，同版本内容不同会报冲突。安装后的定义位于 `<namespace>/<name>/<version>/ability.yaml`，记录位于同级的 `<version>.lock.yaml`。目录若由其他方式改动，可点「重新加载能力包」。
 
-ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` / `Output` 的 Python Operation 和 `origin: mcp` 声明。需要动态生成模型的 Operation 应随包提供构建好的 `ability.yaml`。导入阶段只读取 Python 源码。获得授权的 Operation 在实际调用时通过受信安装目录加载。MCP 声明只引用部署配置中的服务名称，Core 连接该服务读取工具并生成快照。
+ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` / `Output` 的 Python Operation 和 `origin: mcp` 声明。需要动态生成模型的 Operation 应随包提供构建好的 `ability.yaml`。导入阶段只读取 Python 源码。获得授权的 Operation 在实际调用时通过受信安装目录加载。MCP 声明通过 `mcp.server` 引用服务名称，Core 连接该服务读取工具并生成快照。
 
 「Agent 模板」归当前 Subject 实例管理，可以在尚未选择 Project 时新建、编辑、查看历史修订和归档。模板存入 Subject 的 `project.sqlite3`，能力选择读取 Core 的实时目录。模板表单通过 Agentconf 客户端读取 LLM 端点，另有手动填写入口。自定义发行版中，`settings.subject-project.template_management = true` 启用模板 Web 路由。
 
@@ -96,7 +96,13 @@ Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版�
 
 默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
 
-自定义发行版若使用另一份配置库，请在 `settings.agentconf-client.agentconf_db_path` 与 `settings.project-agent-runtime.agentconf_db_path` 填入相同的绝对路径，并将库的父目录加入 `settings.subject-project.workspace_protected_roots`。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject-project.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject-project.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
+自定义发行版若使用另一份配置库，请在 `settings.agentconf-client.agentconf_db_path`、`settings.project-agent-runtime.agentconf_db_path` 和 `settings.core-abilities.agentconf_db_path` 填入相同的绝对路径，并将库的父目录加入 `settings.subject-project.workspace_protected_roots`。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject-project.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject-project.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
+
+### 实例 MCP 设置
+
+在同一设置入口切换到「MCP」，可保存独立的 MCP 提供商和服务。服务可使用无认证、随连接保存、共享认证或外部凭据。选择共享认证时，可继承提供商的默认绑定，也可为该服务单独配置绑定。提供商详情列出引用服务，删除前需要解除这些引用。
+
+服务详情的「静态解析」显示连接来源与认证绑定。保存 Streamable HTTP 服务后，可在「能力管理」导入引用该服务名的 MCP 能力包，再按成员授予 Agent。服务、共享认证或凭据更新后，在「能力管理」点击「重新加载能力包」，或重启 Core，使新的配置修订生效。stdio、自定义传输和外部凭据支持保存和静态预览。协议版本提示随配置保存，Core 当前通过 MCP SDK 的初始化握手协商版本。
 
 ### 独立 Core Ability 装配
 
@@ -104,5 +110,6 @@ Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版�
 
 - `settings.core-abilities.filesystem_scopes` 以稳定 Agent ID 为键。每项配置绝对路径 `root` 和可选的 `writable`。装配写操作时还需设置 `filesystem_approval` 并授权 Core 调用该 Scheme 的 `approve_filesystem` 动作。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
+- `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 
 Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。

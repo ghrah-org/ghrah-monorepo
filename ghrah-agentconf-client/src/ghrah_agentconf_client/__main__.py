@@ -1,4 +1,4 @@
-"""发布实例级模型配置 Scheme、浏览器路由和设置构件。"""
+"""发布实例级模型与 MCP 配置 Scheme、浏览器路由和设置构件。"""
 
 import asyncio
 import os
@@ -65,6 +65,18 @@ async def run() -> None:
                     raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
                 if not publish_web:
                     return ProviderResult({"published": False}, "NO_EFFECT")
+                allowed = identities.grant(OBSERVER, "system", service)["allowed_actions"]
+                routes = [
+                    {
+                        "method": "POST",
+                        "path": "/api/agentconf/" + name.replace("_", "-"),
+                        "action": name,
+                    }
+                    for name in BROWSER_ACTIONS
+                    if name in allowed
+                ]
+                if not routes:
+                    return ProviderResult({"published": False}, "NO_EFFECT")
                 handle = await worker.caller.open("/observer", actions=["register"])
                 try:
                     await worker.caller.call(
@@ -75,26 +87,25 @@ async def run() -> None:
                             "target": MOUNT + BROWSER,
                             "node": "agentconf.connections",
                             "module": "connections.js",
-                            "routes": [
-                                {
-                                    "method": "POST",
-                                    "path": "/api/agentconf/" + name.replace("_", "-"),
-                                    "action": name,
-                                }
-                                for name in BROWSER_ACTIONS
-                            ],
+                            "routes": routes,
                         },
                     )
                 finally:
                     await worker.caller.close(handle)
                 return ProviderResult({"published": True}, "EFFECT_OCCURRED")
-            initialize = (
-                action == "status"
-                and context.provider_object_id == BROWSER
-                and "provider_create"
-                in identities.grant(context.principal, "system", service)["allowed_actions"]
-            )
-            return await asyncio.to_thread(model.invoke, action, arguments, initialize=initialize)
+            if action == "status" and context.provider_object_id == BROWSER:
+                allowed = identities.grant(context.principal, "system", service)["allowed_actions"]
+                actions = set(BROWSER_ACTIONS).intersection(allowed)
+                initialize = bool(
+                    actions & {"provider_create", "mcp_provider_create", "mcp_server_create"}
+                )
+                result = await asyncio.to_thread(
+                    model.invoke, action, arguments, initialize=initialize
+                )
+                return ProviderResult(
+                    {**result.value, "browser_actions": sorted(actions)}, result.reported_effect
+                )
+            return await asyncio.to_thread(model.invoke, action, arguments)
 
         provider = Provider(
             worker.endpoint,

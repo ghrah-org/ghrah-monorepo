@@ -34,7 +34,8 @@ export type Draft = ProviderDraft | EndpointDraft;
 
 export function providerDraft(row?: Provider): ProviderDraft {
   return {
-    kind: "provider", name: row?.name ?? "", provider_type: row?.provider_type ?? "",
+    kind: "provider", name: row?.name_truncated ? "" : row?.name ?? "",
+    provider_type: row?.provider_type_truncated ? "" : row?.provider_type ?? "",
     base_url: "", api_key: "", clear: false,
     connection_options: row?.connection_options === null ? "" : JSON.stringify(row?.connection_options ?? {}, null, 2),
   };
@@ -73,7 +74,7 @@ export function changes(draft: Draft, original: Draft | null, creating: boolean)
   return config;
 }
 
-function input(label: string, value: string, change: (value: string) => void, options: {
+export function input(label: string, value: string, change: (value: string) => void, options: {
   required?: boolean; type?: string; placeholder?: string; list?: string; disabled?: boolean;
 } = {}) {
   return h("label", { class: "connections-field" }, [
@@ -98,8 +99,13 @@ export function typeSelect(value: string, onChange: (value: string) => void, inc
 
 export function providerFields(draft: ProviderDraft, row: Provider | null) {
   return [
-    input("名称", draft.name, (value) => { draft.name = value; }, { required: true }),
-    input("提供方类型", draft.provider_type, (value) => { draft.provider_type = value; }, { required: true }),
+    input("名称", draft.name, (value) => { draft.name = value; }, {
+      required: !row?.name_truncated, placeholder: row?.name_truncated ? "留空保留原名称" : undefined,
+    }),
+    input("提供方类型", draft.provider_type, (value) => { draft.provider_type = value; }, {
+      required: !row?.provider_type_truncated,
+      placeholder: row?.provider_type_truncated ? "留空保留原提供方类型" : undefined,
+    }),
     input("基础地址", draft.base_url, (value) => { draft.base_url = value; }, {
       required: !row, type: "url", placeholder: row ? "留空保留原地址" : "https://…",
     }),
@@ -152,7 +158,10 @@ export function endpointFields(
       }, [h("option", { value: "" }, "请选择"),
         ...(draft.provider_name && !providers.some(({ name }) => name === draft.provider_name)
           ? [h("option", { value: draft.provider_name }, draft.provider_name)] : []),
-        ...providers.map((row) => h("option", { value: row.name }, row.name))]),
+        ...providers.map((item) => h("option", {
+          key: item.id, value: item.name,
+          disabled: item.name_truncated && item.id !== row?.provider_id,
+        }, item.name + (item.name_truncated && item.id !== row?.provider_id ? "（请先改名）" : "")))]),
     ]),
     input("请求模型", draft.model_name, (value) => { draft.model_name = value; }, { required: true }),
     typeSelect(draft.model_type, (value) => { draft.model_type = value; draft.capabilities_key = ""; }),

@@ -6,7 +6,9 @@ export interface Provider {
   id: string;
   revision: number;
   name: string;
+  name_truncated?: true;
   provider_type: string;
+  provider_type_truncated?: true;
   base_url: string;
   api_key_configured: boolean;
   connection_options?: JsonObject | null;
@@ -83,10 +85,10 @@ export function explain(failure: unknown) {
     case "RESOURCE_IN_USE": return "这条记录仍被引用。";
     case "CONFLICT": return "已经有同名记录，或关联配置无效。";
     case "NOT_FOUND": return "这条配置已不存在。请刷新列表。";
-    case "INVALID_ARGUMENT": return "请检查名称、地址和连接选项。";
+    case "INVALID_ARGUMENT": return "请检查名称、地址、认证和连接选项。";
     case "ACCESS_DENIED": return "当前入口没有此操作的许可。";
     case "STORAGE_UNAVAILABLE": return "Agentconf 配置库暂时不可用。";
-    case "ROUTE_UNAVAILABLE": return "模型配置组件暂时不可用。";
+    case "ROUTE_UNAVAILABLE": return "此操作入口暂不可用，或发行版尚未开放该动作。";
     default: return "操作未确认。请刷新后核对配置。";
   }
 }

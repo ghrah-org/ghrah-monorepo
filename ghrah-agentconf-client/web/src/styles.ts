@@ -3,10 +3,27 @@ export const connectionsStyles = `
   position: relative;
   display: flex;
   flex-direction: column;
+  gap: 0.5rem;
   min-width: 0;
   min-height: 100%;
   color: inherit;
   container: connections / inline-size;
+}
+.connections > .connections-note { margin: 0; }
+.connections-view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.connections-switch-confirm {
+  position: absolute;
+  z-index: 6;
+  top: 3rem;
+  align-self: center;
+  background: var(--settings-card);
 }
 .connections-body {
   display: flex;

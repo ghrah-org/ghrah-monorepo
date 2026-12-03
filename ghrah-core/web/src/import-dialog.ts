@@ -11,6 +11,9 @@ function importError(error: unknown): string {
     case "INVALID_PACKAGE": return "压缩包内容或能力包定义无效。";
     case "CONFLICT": return "已有同名同版本的能力包，或包身份已保留。";
     case "MCP_UNAVAILABLE": return "无法读取 MCP 服务的工具，请检查 Core 中的服务配置。";
+    case "MCP_CONFIG_CHANGED": return "MCP 连接或凭据已变化，请先重新加载能力包，再重试导入。";
+    case "MCP_UNSUPPORTED_TRANSPORT": return "Core 仅支持 Streamable HTTP MCP 服务。";
+    case "MCP_UNSUPPORTED_AUTH": return "Core 尚未接入 MCP 外部凭据。";
     case "BUSY": return "已有导入正在进行，请稍后重试。";
     case "STORAGE_UNAVAILABLE": return "安装存储暂时不可用，请刷新目录确认结果。";
     default: return "导入失败，请检查连接后重试。";

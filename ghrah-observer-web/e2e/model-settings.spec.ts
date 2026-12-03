@@ -4,21 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { root, start } from "./observer-runtime.ts";
-
-async function writeModelManifest(directory: string, database: string) {
-  const manifest = join(directory, "test.toml");
-  const dbSetting = "agentconf_db_path = " + JSON.stringify(database);
-  const source = await readFile(join(root, "examples/subject-abilities.toml"), "utf8");
-  await writeFile(manifest, source.replaceAll("../ghrah-", root + "ghrah-")
-    .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
-    .replace('".ghrah-data/core-management"', JSON.stringify(join(directory, "core")))
-    .replace('".ghrah-data/abilities"', JSON.stringify(join(directory, "installed")))
-    .replace('workspace_roots = ["."]', "workspace_roots = [" + JSON.stringify(directory) + "]")
-    .replace("[settings.agentconf-client]\n", "[settings.agentconf-client]\n" + dbSetting + "\n")
-    + "\n[settings.project-agent-runtime]\n" + dbSetting + "\n");
-  return manifest;
-}
+import { root, start, writeAgentconfManifest } from "./observer-runtime.ts";
 
 test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点", async ({ page, request }) => {
   const secret = "fixture-api-token";
@@ -46,7 +32,7 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     const dbSetting = "agentconf_db_path = " + JSON.stringify(database);
     const workspace = join(directory, "work");
     await mkdir(workspace);
-    const manifest = await writeModelManifest(directory, database);
+    const manifest = await writeAgentconfManifest(directory, database);
     runtime = await start(manifest, socket);
     const url = runtime.url;
     async function post(action: string, data: object = {}) {
@@ -262,7 +248,7 @@ with AgentsConfig(argv[1]) as client:
     legacy = client.create_model_endpoint(provider.name, "旧" * 24000, "model", "openai.chat_completions")
     print(legacy.id)
 `, database], { encoding: "utf8" }).trim();
-    const manifest = await writeModelManifest(directory, database);
+    const manifest = await writeAgentconfManifest(directory, database);
     runtime = await start(manifest, join(directory, "control.sock"));
     await page.goto(runtime.url);
     await page.locator(".project-profile .instance-menu-trigger").click();
