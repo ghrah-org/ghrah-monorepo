@@ -13,6 +13,7 @@ import SidebarRow from "@/components/ui/sidebar-row.vue";
 type ProjectViewKind = "changes" | "agents" | "assembly" | "artifacts" | "project" | "quality";
 const emit = defineEmits<{
   openProjectView: [view: { kind: ProjectViewKind; projectId: string }];
+  openEvolution: [];
 }>();
 const projects = useProjectsStore();
 const { t } = useI18n();
@@ -25,11 +26,18 @@ function open(kind: ProjectViewKind) {
 function openQuality() {
   emit("openProjectView", { kind: "quality", projectId: projects.activeProjectId ?? "" });
 }
+
+function openEvolution() {
+  emit("openEvolution");
+}
 </script>
 
 <template>
   <nav class="project-fixed-nav" :aria-label="t('projectNav.label')">
     <SidebarList>
+      <SidebarRow @select="openEvolution">
+        <template #leading>◈</template>{{ t("projectNav.evolution") }}
+      </SidebarRow>
       <SidebarRow @select="openQuality">
         <template #leading>✓</template>{{ t("projectNav.quality") }}
       </SidebarRow>

@@ -203,7 +203,8 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 let eventSource: EventSource | undefined;
 let styleLink: HTMLLinkElement | undefined;
 
-const apiBase = computed(() => (connection.httpBaseUrl || "").replace(/\/$/, ""));
+const debugApiBase = new URLSearchParams(window.location.search).get("api")?.trim() ?? "";
+const apiBase = computed(() => (debugApiBase || connection.httpBaseUrl || "").replace(/\/$/, ""));
 const selectedTask = computed(
   () => tasks.value.find((task) => task.task_id === selectedId.value) ?? null,
 );

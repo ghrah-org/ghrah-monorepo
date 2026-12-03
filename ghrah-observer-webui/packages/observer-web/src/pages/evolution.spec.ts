@@ -86,6 +86,17 @@ describe("Evolution page", () => {
     expect(wrapper.text()).toContain("Demo ability");
   });
 
+  it("uses ?api as the debug HTTP base", async () => {
+    window.history.replaceState(null, "", "/?api=http://127.0.0.1:4212/");
+    mount(Evolution);
+    await vi.waitFor(() => {
+      expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+        "http://127.0.0.1:4212/api/v1/evolution/tasks",
+        expect.anything(),
+      );
+    });
+  });
+
   it("creates a task from selected trajectory and ability", async () => {
     const wrapper = mount(Evolution);
     await vi.waitFor(() => expect(wrapper.text()).toContain("evo-test-1"));

@@ -255,6 +255,10 @@ function openProjectView(view: { kind: ProjectViewKind; projectId: string }) {
   void activateTab(tab);
 }
 
+function openEvolutionPage() {
+  window.location.hash = "#/evolution";
+}
+
 async function activateTab(tab: WorkspaceTab) {
   const projectId = projectIdOf(tab);
   if (projects.activeProjectId !== projectId) await switchProject(projectId);
@@ -378,7 +382,7 @@ watch(
         <div ref="roomScroll" class="room-sidebar-scroll">
           <RoomSelector @open-room="openRoom" @room-invalidated="invalidateRoom" />
         </div>
-        <ProjectFixedNav @open-project-view="openProjectView" />
+        <ProjectFixedNav @open-project-view="openProjectView" @open-evolution="openEvolutionPage" />
       </div>
     </aside>
     <section class="workspace-main" :aria-label="t('dashboard.workspaceTabs')">

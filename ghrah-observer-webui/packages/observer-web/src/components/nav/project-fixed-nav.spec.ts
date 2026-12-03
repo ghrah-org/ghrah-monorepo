@@ -10,7 +10,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it } from "vitest";
 import ProjectFixedNav from "./project-fixed-nav.vue";
 
-const ALWAYS_ENABLED_ROWS = 1; // 质量检查进入工作区 tab（无 Project 也可打开）
+const ALWAYS_ENABLED_ROWS = 2; // 自进化 / 质量检查均为全局入口，无 Project 也可打开
 
 describe("ProjectFixedNav", () => {
   beforeEach(() => {
@@ -26,9 +26,15 @@ describe("ProjectFixedNav", () => {
     expect(projectRows.every((button) => button.attributes("disabled") !== undefined)).toBe(true);
   });
 
-  it("opens the quality view without a project so the panel can prompt", async () => {
+  it("opens evolution without a project", async () => {
     const wrapper = mount(ProjectFixedNav);
     await wrapper.findAll("button")[0].trigger("click");
+    expect(wrapper.emitted("openEvolution")).toEqual([[]]);
+  });
+
+  it("opens the quality view without a project so the panel can prompt", async () => {
+    const wrapper = mount(ProjectFixedNav);
+    await wrapper.findAll("button")[1].trigger("click");
     expect(wrapper.emitted("openProjectView")).toEqual([[{ kind: "quality", projectId: "" }]]);
   });
 
@@ -42,6 +48,7 @@ describe("ProjectFixedNav", () => {
 
     for (const button of wrapper.findAll("button")) await button.trigger("click");
 
+    expect(wrapper.emitted("openEvolution")).toEqual([[]]);
     expect(wrapper.emitted("openProjectView")).toEqual([
       [{ kind: "quality", projectId: "p1" }],
       [{ kind: "changes", projectId: "p1" }],
