@@ -133,6 +133,7 @@ export {
   type RollbackPreviewOptions,
   type TranscriptPageOptions,
   type TurnListOptions,
+  type TurnNodesPageOptions,
 } from "./turn-api.js";
 export {
   createTranscriptReader,

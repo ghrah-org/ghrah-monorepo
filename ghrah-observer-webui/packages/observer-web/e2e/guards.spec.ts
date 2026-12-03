@@ -12,6 +12,8 @@
 // 4. 侧边栏收起可用、面板隐藏、状态持久化。
 
 import { expect, test, type Page } from "@playwright/test";
+import { ObserverClient } from "@ghrah/observer-core";
+import { RoomInfoPayloadSchema } from "@ghrah/protocol";
 
 async function openProject(page: Page) {
   await page.goto("/");
@@ -380,90 +382,98 @@ test("宽度手柄：左右各一且不压滚动条，拖拽对称调宽", async
 /** 拖宽时锁定纵向阅读位置：上翻时锚定首条可见消息，位置由 scrollTop 主动补偿。 */
 test("拖宽时锁定纵向阅读位置", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await openProject(page);
-  await page.locator(".room-list-row", { hasText: "architecture" }).click();
-  // 先等演示审批条出现，避免它在拖拽期间改变会话视口高度。
-  await expect(page.locator(".hitl-bar")).toBeVisible();
-  const input = page.locator("textarea.field-multiline-chat");
-  await expect(input).toBeVisible();
+  // 用无 Agent 的独立 Room 固定消息高度，避免实时活动卡在拖拽期间改变视口。
+  const client = new ObserverClient("ws://127.0.0.1:4113/ws");
+  await client.connect();
+  const name = `resize-${crypto.randomUUID()}`;
+  const created = await client.createProject(name, { projectRootLocator: "/mock/resize" });
+  const { project_id: projectId } = (created.data as { project: { project_id: string } }).project;
+  try {
+    const response = await client.createRoom(projectId, "Resize");
+    const room = RoomInfoPayloadSchema.parse((response.data as { room: unknown }).room);
+    const paragraph = Array(30)
+      .fill("这是一段足够长的聊天内容，用来把会话撑到可以纵向滚动，观察拖宽时的滚动位置。")
+      .join(" ");
+    for (let i = 0; i < 8; i += 1) {
+      expect(
+        (await client.roomSend(room.room_id, { message: `消息 ${i}：${paragraph}` })).success,
+      ).toBe(true);
+    }
+    await page.goto("/");
+    await page.locator(".project-item", { hasText: name }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    await expect(page.locator(".chat-conversation [data-room-item][data-entry-id]")).toHaveCount(8);
 
-  // 演示房间内容不足以滚动：发几条长消息把会话撑到可纵向滚动。
-  for (let i = 0; i < 8; i += 1) {
-    await input.fill(
-      `消息 ${i}：` +
-        Array(30)
-          .fill("这是一段足够长的聊天内容，用来把会话撑到可以纵向滚动，观察拖宽时的滚动位置。")
-          .join(" "),
-    );
-    await input.press("Enter");
-    await page.waitForTimeout(200);
-  }
-  await page.waitForTimeout(400);
+    const readState = () =>
+      page.evaluate(() => {
+        const el = document.querySelector(".chat-conversation") as HTMLElement;
+        const containerTop = el.getBoundingClientRect().top;
+        const entries = [...el.querySelectorAll("[data-room-item]")] as HTMLElement[];
+        const firstVisible = entries.find(
+          (entry) => entry.getBoundingClientRect().bottom > containerTop,
+        );
+        return {
+          scrollTop: el.scrollTop,
+          max: el.scrollHeight - el.clientHeight,
+          anchor: firstVisible ? firstVisible.getBoundingClientRect().top - containerTop : null,
+        };
+      });
 
-  const readState = () =>
-    page.evaluate(() => {
+    // 放到中间位置：既非贴底，锚点之上也有内容，拖窄必然引起回流。
+    await page.evaluate(() => {
       const el = document.querySelector(".chat-conversation") as HTMLElement;
-      const containerTop = el.getBoundingClientRect().top;
-      const entries = [...el.querySelectorAll("[data-room-item]")] as HTMLElement[];
-      const firstVisible = entries.find(
-        (entry) => entry.getBoundingClientRect().bottom > containerTop,
-      );
-      return {
-        scrollTop: el.scrollTop,
-        max: el.scrollHeight - el.clientHeight,
-        anchor: firstVisible ? firstVisible.getBoundingClientRect().top - containerTop : null,
-      };
+      el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2);
     });
+    await page.waitForTimeout(120);
+    const before = await readState();
+    expect(before.anchor).not.toBeNull();
 
-  // 放到中间位置：既非贴底，锚点之上也有内容，拖窄必然引起回流。
-  await page.evaluate(() => {
-    const el = document.querySelector(".chat-conversation") as HTMLElement;
-    el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2);
-  });
-  await page.waitForTimeout(120);
-  const before = await readState();
-  expect(before.anchor).not.toBeNull();
+    const box = await page.locator(".conversation-resizer.is-right").boundingBox();
+    if (!box) throw new Error("missing right handle");
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(box.x + box.width / 2 - (36 * step) / 6, y);
+      await page.waitForTimeout(30);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const after = await readState();
 
-  const box = await page.locator(".conversation-resizer.is-right").boundingBox();
-  if (!box) throw new Error("missing right handle");
-  const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + box.width / 2, y);
-  await page.mouse.down();
-  for (let step = 1; step <= 6; step += 1) {
-    await page.mouse.move(box.x + box.width / 2 - (36 * step) / 6, y);
-    await page.waitForTimeout(30);
+    // 首条可见消息停在原视口偏移；scrollTop 主动补偿，而不是内容被卷走。
+    expect(Math.abs((after.anchor ?? 0) - (before.anchor ?? 0))).toBeLessThan(2);
+    expect(after.scrollTop).toBeGreaterThan(before.scrollTop + 10);
+    expect(after.max).toBeGreaterThan(before.max + 10);
+
+    // 贴底时调宽保持贴底：内容高度随宽度变化，视口仍然停在最新消息处。
+    await page.evaluate(() => {
+      const el = document.querySelector(".chat-conversation") as HTMLElement;
+      el.scrollTop = el.scrollHeight;
+    });
+    await page.waitForTimeout(120);
+    const bottomBefore = await readState();
+    expect(bottomBefore.max - bottomBefore.scrollTop).toBeLessThan(2);
+
+    const bottomBox = await page.locator(".conversation-resizer.is-right").boundingBox();
+    if (!bottomBox) throw new Error("missing right handle");
+    const bottomY = bottomBox.y + bottomBox.height / 2;
+    await page.mouse.move(bottomBox.x + bottomBox.width / 2, bottomY);
+    await page.mouse.down();
+    for (let step = 1; step <= 4; step += 1) {
+      await page.mouse.move(bottomBox.x + bottomBox.width / 2 - (24 * step) / 4, bottomY);
+      await page.waitForTimeout(30);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const bottomAfter = await readState();
+    expect(bottomAfter.max - bottomAfter.scrollTop).toBeLessThan(2);
+  } finally {
+    const current = await client.getProject(projectId);
+    const project = (current.data as { project: { version: number } }).project;
+    await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });
+    await client.disconnect();
   }
-  await page.mouse.up();
-  await page.waitForTimeout(120);
-  const after = await readState();
-
-  // 首条可见消息停在原视口偏移；scrollTop 主动补偿，而不是内容被卷走。
-  expect(Math.abs((after.anchor ?? 0) - (before.anchor ?? 0))).toBeLessThan(2);
-  expect(after.scrollTop).toBeGreaterThan(before.scrollTop + 10);
-  expect(after.max).toBeGreaterThan(before.max + 10);
-
-  // 贴底时调宽保持贴底：内容高度随宽度变化，视口仍然停在最新消息处。
-  await page.evaluate(() => {
-    const el = document.querySelector(".chat-conversation") as HTMLElement;
-    el.scrollTop = el.scrollHeight;
-  });
-  await page.waitForTimeout(120);
-  const bottomBefore = await readState();
-  expect(bottomBefore.max - bottomBefore.scrollTop).toBeLessThan(2);
-
-  const bottomBox = await page.locator(".conversation-resizer.is-right").boundingBox();
-  if (!bottomBox) throw new Error("missing right handle");
-  const bottomY = bottomBox.y + bottomBox.height / 2;
-  await page.mouse.move(bottomBox.x + bottomBox.width / 2, bottomY);
-  await page.mouse.down();
-  for (let step = 1; step <= 4; step += 1) {
-    await page.mouse.move(bottomBox.x + bottomBox.width / 2 - (24 * step) / 4, bottomY);
-    await page.waitForTimeout(30);
-  }
-  await page.mouse.up();
-  await page.waitForTimeout(120);
-  const bottomAfter = await readState();
-  expect(bottomAfter.max - bottomAfter.scrollTop).toBeLessThan(2);
 });
 
 test("ActionChain 与 Room 在亮暗主题共用节点色", async ({ page }) => {

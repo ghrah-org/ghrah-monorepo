@@ -585,6 +585,8 @@ export default {
       recovery: "Recovery branch available",
       compactTokens: "{before} → {after} tok",
       emptyNodes: "No steps recorded",
+      earlierSteps: "Load earlier steps ({n})",
+      earlierNodes: "Load earlier records",
       loadFailed: "Failed to load steps",
       loading: "Loading steps…",
       retry: "Retry",

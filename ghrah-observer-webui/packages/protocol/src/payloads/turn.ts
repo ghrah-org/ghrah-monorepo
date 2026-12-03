@@ -158,6 +158,14 @@ export const TurnDetailSchema = z.object({
   nodes: z.array(ActionNodeSchema),
 });
 
+export const TurnNodesPageSchema = TurnDetailSchema.extend({
+  nodes: z.array(ActionNodeSchema).max(50),
+  first_node_index: z.number().int().nonnegative(),
+  steps_before: z.number().int().nonnegative(),
+  next_before_node_id: z.string().min(1).nullable(),
+}).strict();
+
+export type TurnNodesPage = z.infer<typeof TurnNodesPageSchema>;
 export type TurnListView = z.infer<typeof TurnListSchema>;
 export type TurnStatsView = z.infer<typeof TurnStatsSchema>;
 export type TurnCardView = z.infer<typeof TurnCardSchema>;

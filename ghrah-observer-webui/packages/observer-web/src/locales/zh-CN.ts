@@ -560,6 +560,8 @@ export default {
       recovery: "恢复分支可用",
       compactTokens: "{before} → {after} tok",
       emptyNodes: "没有记录步骤",
+      earlierSteps: "加载更早的 {n} 步",
+      earlierNodes: "加载更早的记录",
       loadFailed: "步骤加载失败",
       loading: "正在加载步骤…",
       retry: "重试",

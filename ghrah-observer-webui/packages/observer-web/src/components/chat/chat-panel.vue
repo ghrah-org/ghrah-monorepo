@@ -540,6 +540,7 @@ function displayName(id: string): string {
     <div v-else ref="conversationArea" class="relative flex min-h-0 flex-1 flex-col">
       <div
         ref="messageContainer"
+        data-room-scroll
         class="chat-conversation flex-1 overflow-y-auto px-3 py-4"
         @scroll.passive="handleScroll"
       >

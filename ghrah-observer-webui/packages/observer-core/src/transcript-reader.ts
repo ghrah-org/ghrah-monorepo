@@ -43,7 +43,7 @@ interface RoomWork {
   unavailable: boolean;
 }
 
-export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript" | "turnDetail">) {
+export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript" | "turnNodes">) {
   const store = useTranscriptStore();
   const chat = useChatStore();
   const workByRoom = new Map<string, RoomWork>();
@@ -256,14 +256,15 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     );
   }
 
-  async function loadDetail(work: RoomWork, turn: TurnCardView) {
+  async function loadDetail(work: RoomWork, turn: TurnCardView, beforeNodeId?: string) {
     const target: TurnTarget = {
       projectId: work.state.projectId,
       agentId: turn.agent_name,
       turnId: turn.turn_id,
     };
     try {
-      const detail = await api.turnDetail(target.projectId, target.agentId, target.turnId, {
+      const detail = await api.turnNodes(target.projectId, target.agentId, target.turnId, {
+        ...(beforeNodeId === undefined ? {} : { beforeNodeId }),
         signal: work.request.signal,
       });
       if (detail.turn.turn_id !== target.turnId || detail.turn.agent_name !== target.agentId) {
@@ -274,7 +275,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         });
       }
       if (current(work) && work.state.turns.get(target.turnId)?.agent_name === target.agentId) {
-        store.setTurnDetail(work.state, target, detail);
+        store.setTurnDetail(work.state, target, detail, beforeNodeId);
       }
     } catch (error) {
       if (!current(work)) return;
@@ -573,7 +574,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }
   }
 
-  function loadTurnDetail(target: RoomTarget, turnId: string) {
+  function loadTurnDetail(target: RoomTarget, turnId: string, older = false) {
     const work = workByRoom.get(roomKey(target));
     const turn = work?.state.turns.get(turnId);
     if (!work || !turn) return Promise.resolve();
@@ -583,6 +584,12 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         agentId: turn.agent_name,
         turnId,
       });
+      if (older) {
+        if (cached?.next_before_node_id) {
+          await enqueueSupplement(work, () => loadDetail(work, turn, cached.next_before_node_id!));
+        }
+        return;
+      }
       // 空缓存可能是轮次刚打开时拉到的 0 节点快照；轮次已有节点时必须重拉，
       // 否则详情会一直停在「没有记录步骤」。
       const stale = cached !== undefined && cached.nodes.length === 0 && turn.stats.node_count > 0;

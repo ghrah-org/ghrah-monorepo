@@ -10,8 +10,13 @@ import {
   withTextContent,
   type RoomActivity,
 } from "@ghrah/observer-core";
-import type { TranscriptEntryView, TurnCardView, TurnDetailView } from "@ghrah/protocol";
-import { computed, ref, useId, watch } from "vue";
+import type {
+  TranscriptEntryView,
+  TurnCardView,
+  TurnDetailView,
+  TurnNodesPage,
+} from "@ghrah/protocol";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import ActivityHeader from "./activity-header.vue";
@@ -47,7 +52,8 @@ const props = defineProps<{
   replies?: readonly TranscriptEntryView[];
   waits?: readonly WaitRequest[];
   entries?: readonly TranscriptEntryView[];
-  detail?: TurnDetailView;
+  detail?: TurnDetailView & Partial<Pick<TurnNodesPage, "steps_before" | "next_before_node_id">>;
+  loadEarlierNodes?: (turn: TurnCardView) => Promise<void>;
   loading?: boolean;
   error?: string | null;
   canOperate?: boolean;
@@ -76,7 +82,12 @@ const needsDetail = computed(
 );
 const compactNode = computed(() => {
   const [first] = nodes.value;
-  return nodes.value.length === 1 && first && isCompactNode(first) ? first : undefined;
+  return nodes.value.length === 1 &&
+    !detail.value?.next_before_node_id &&
+    first &&
+    isCompactNode(first)
+    ? first
+    : undefined;
 });
 const compact = computed(() => (compactNode.value ? compactMetrics(compactNode.value) : null));
 const now = computed(() => props.now ?? Date.now());
@@ -178,16 +189,53 @@ const replies = computed(
       blocks: withTextContent(contentBlocksFromData(entry), entry.content),
     })) ?? [],
 );
+const earlierSteps = computed(() => detail.value?.steps_before ?? 0);
+const earlierCursor = computed(() => detail.value?.next_before_node_id);
+const earlierLoading = ref(false);
+const earlierFailed = ref(false);
+const timelineRoot = ref<HTMLElement | null>(null);
+
+async function loadEarlier(event: MouseEvent) {
+  const { turn, loadEarlierNodes } = props;
+  const startCursor = earlierCursor.value;
+  if (!turn || !loadEarlierNodes || !startCursor || earlierLoading.value) return;
+  const button = event.currentTarget as HTMLElement;
+  const container = button.closest<HTMLElement>("[data-room-scroll]");
+  const top = container?.getBoundingClientRect().top;
+  const anchor = [
+    ...(timelineRoot.value?.querySelectorAll<HTMLElement>("[data-turn-node]") ?? []),
+  ].find((row) => top === undefined || row.getBoundingClientRect().bottom > top);
+  const offset = anchor?.getBoundingClientRect().top;
+  const hadFocus = document.activeElement === button;
+  earlierLoading.value = true;
+  earlierFailed.value = false;
+  try {
+    await loadEarlierNodes(turn);
+    earlierFailed.value = earlierCursor.value === startCursor;
+  } catch {
+    earlierFailed.value = true;
+  } finally {
+    earlierLoading.value = false;
+  }
+  await nextTick();
+  if (container && anchor?.isConnected && offset !== undefined) {
+    container.scrollTop += anchor.getBoundingClientRect().top - offset;
+  }
+  if (hadFocus && !button.isConnected && document.activeElement === document.body) {
+    anchor?.focus({ preventScroll: true });
+  }
+}
 const timeline = computed(() => {
   const byStep = new Map<number, typeof inserted.value.inlineInserts>();
   for (const item of inserted.value.inlineInserts) {
+    if (item.step <= earlierSteps.value) continue;
     const atStep = byStep.get(item.step) ?? [];
     atStep.push(item);
     byStep.set(item.step, atStep);
   }
-  let step = 0;
+  let step = earlierSteps.value;
   const rows = nodes.value.map((node) => {
-    if (isCompactNode(node) || node.metadata.node_kind === "incomplete")
+    if (node.metadata.node_kind === "compact" || node.metadata.node_kind === "incomplete")
       return { node, inserts: [] };
     const inserts = byStep.get(++step) ?? [];
     byStep.delete(step);
@@ -297,6 +345,27 @@ function toggle() {
         :aria-hidden="!expanded"
       >
         <template v-if="expanded">
+          <div v-if="earlierCursor && loadEarlierNodes" class="tc-earlier">
+            <UiButton
+              type="button"
+              variant="ghost"
+              size="xs"
+              :aria-busy="earlierLoading"
+              :aria-disabled="earlierLoading"
+              @click="loadEarlier"
+            >
+              {{
+                earlierLoading
+                  ? t("room.card.loading")
+                  : earlierSteps
+                    ? t("room.card.earlierSteps", { n: earlierSteps })
+                    : t("room.card.earlierNodes")
+              }}
+            </UiButton>
+            <p v-if="earlierFailed" class="tc-error" role="alert">
+              {{ t("room.card.loadFailed") }}
+            </p>
+          </div>
           <div v-if="loading || (!detail && !error)" class="tc-skeleton" role="status">
             {{ t("room.card.loading") }}
           </div>
@@ -315,9 +384,14 @@ function toggle() {
           <div v-else-if="nodes.length === 0" class="tc-skeleton" role="status">
             {{ t("room.card.loading") }}
           </div>
-          <div v-else class="tc-timeline">
+          <div v-else ref="timelineRoot" class="tc-timeline">
             <template v-for="{ node, inserts } in timeline.rows" :key="node.id">
-              <NodeRow :node="node" :project-id="projectId ?? ''" />
+              <NodeRow
+                :node="node"
+                :project-id="projectId ?? ''"
+                :data-turn-node="node.id"
+                tabindex="-1"
+              />
               <InsertNote
                 v-for="{ entry, step } in inserts"
                 :key="entry.entry_id"

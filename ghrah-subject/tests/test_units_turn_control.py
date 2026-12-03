@@ -4,6 +4,7 @@
 
 """通过实际 full profile 和 CorePort 验证 Observer 只读路由。"""
 
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -151,6 +152,59 @@ async def test_reads_committed_history_without_starting_core(tmp_path: Path, mon
             assert (await client.get(f"{foreign_agent}/turns")).status_code == 404
             missing_project = prefix.replace(f"/{project.project_id}", "/missing")
             assert (await client.get(f"{missing_project}/turns")).status_code == 404
+
+            page_url = f"{prefix}/turns/{turn_id}/nodes"
+            with closing(sqlite3.connect(paths.action_chain_db_path)) as db:
+                db.executemany(
+                    "INSERT INTO nodes (id, agent_name, session_id, turn_id, timestamp, "
+                    "created_on_branch_id, metadata) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            f"paging-{index:03}",
+                            agent.agent_id,
+                            session_id,
+                            turn_id,
+                            "2026-12-02T00:00:00+00:00",
+                            branch_id,
+                            json.dumps(
+                                {"node_kind": {0: "compact", 1: "incomplete"}.get(index, "step")}
+                            ),
+                        )
+                        for index in reversed(range(102))
+                    ],
+                )
+                db.commit()
+
+            tail = (await client.get(page_url)).json()
+            middle = (
+                await client.get(page_url, params={"before_node_id": tail["next_before_node_id"]})
+            ).json()
+            first = (
+                await client.get(page_url, params={"before_node_id": middle["next_before_node_id"]})
+            ).json()
+            assert [item["first_node_index"] for item in (tail, middle, first)] == [52, 2, 0]
+            assert [item["steps_before"] for item in (tail, middle, first)] == [50, 0, 0]
+            assert first["next_before_node_id"] is None
+            assert [node["metadata"]["node_kind"] for node in first["nodes"]] == [
+                "compact",
+                "incomplete",
+            ]
+            assert [node["id"] for item in (first, middle, tail) for node in item["nodes"]] == [
+                f"paging-{index:03}" for index in range(102)
+            ]
+            assert tail["turn"]["stats"]["steps"] == 100
+            assert tail["turn"]["stats"]["node_count"] == 102
+            complete = (await client.get(f"{prefix}/turns/{turn_id}")).json()
+            assert tail["nodes"] == complete["nodes"][-50:]
+            assert (await client.get(f"{other_prefix}/turns/{turn_id}/nodes")).status_code == 404
+            assert (
+                await client.get(page_url, params={"before_node_id": "unknown"})
+            ).status_code == 400
+            assert (
+                await client.get(page_url, params={"before_node_id": chain.active_head.id})
+            ).status_code == 400
+            assert (await client.get(page_url, params={"limit": 51})).status_code == 400
 
             await store.archive(project.project_id, expected_version=project.version)
             archived = await client.get(f"{prefix}/sessions")

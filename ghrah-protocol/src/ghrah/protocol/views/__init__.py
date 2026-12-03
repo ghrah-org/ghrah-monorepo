@@ -34,6 +34,7 @@ from ghrah.protocol.views.observer_room import (
     TranscriptEntryView,
     TurnCardView,
     TurnDetailView,
+    TurnNodesPage,
     TurnStatsView,
 )
 
@@ -62,5 +63,6 @@ __all__ = [
     "SessionView",
     "TurnCardView",
     "TurnDetailView",
+    "TurnNodesPage",
     "TurnStatsView",
 ]

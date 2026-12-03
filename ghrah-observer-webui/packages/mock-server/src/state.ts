@@ -75,6 +75,7 @@ import {
   type TranscriptEntryView,
   type TurnCardView,
   type TurnDetailView,
+  type TurnNodesPage,
   TurnAbortPayloadSchema,
   type TurnAbortView,
   TurnAbortViewSchema,
@@ -1440,6 +1441,35 @@ export class MockState {
     const record = this._roomTurns.get(turnId);
     if (record?.projectId !== projectId || record.turn.agent_name !== agentId) return null;
     return { turn: record.turn, nodes: record.nodes };
+  }
+
+  turnNodes(
+    projectId: string,
+    agentId: string,
+    turnId: string,
+    cursor: string | null,
+    limit: number,
+  ): TurnNodesPage | null | undefined {
+    const detail = this.turnDetail(projectId, agentId, turnId);
+    if (!detail) return null;
+    const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const nodes = [...detail.nodes].sort(
+      (a, b) => compare(a.timestamp ?? "", b.timestamp ?? "") || compare(a.id, b.id),
+    );
+    const end = cursor === null ? nodes.length : nodes.findIndex(({ id }) => id === cursor);
+    if (end < 0) return undefined;
+    const start = Math.max(0, end - limit);
+    return {
+      turn: detail.turn,
+      nodes: nodes.slice(start, end),
+      first_node_index: start,
+      steps_before: nodes
+        .slice(0, start)
+        .filter(
+          ({ metadata }) => metadata.node_kind !== "compact" && metadata.node_kind !== "incomplete",
+        ).length,
+      next_before_node_id: start ? nodes[start].id : null,
+    };
   }
 
   /** 读回滚预览：以轮次现有分支 / 节点字段补齐，未知轮次返回 null。 */

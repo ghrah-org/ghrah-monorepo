@@ -3,7 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ActionNodeSchema } from "@ghrah/protocol";
-import type { RoomTranscriptView, TranscriptEntryView, TurnDetailView } from "@ghrah/protocol";
+import type {
+  RoomTranscriptView,
+  TranscriptEntryView,
+  TurnDetailView,
+  TurnNodesPage,
+} from "@ghrah/protocol";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HttpError } from "./http.js";
@@ -35,11 +40,21 @@ function processingEntry(seq = 1): TranscriptEntryView {
   });
 }
 
+function nodePage(detail: TurnDetailView, extra: Partial<TurnNodesPage> = {}): TurnNodesPage {
+  return {
+    ...detail,
+    first_node_index: 0,
+    steps_before: 0,
+    next_before_node_id: null,
+    ...extra,
+  };
+}
+
 function setup() {
   const roomTranscript = vi.fn<TurnApiClient["roomTranscript"]>();
-  const turnDetail = vi.fn<TurnApiClient["turnDetail"]>();
-  reader = createTranscriptReader({ roomTranscript, turnDetail });
-  return { roomTranscript, turnDetail, reader };
+  const turnNodes = vi.fn<TurnApiClient["turnNodes"]>();
+  reader = createTranscriptReader({ roomTranscript, turnNodes });
+  return { roomTranscript, turnNodes, reader };
 }
 
 let reader: TranscriptReader | undefined;
@@ -102,18 +117,18 @@ it("refreshes a single terminal entry after a delivery operation with no new seq
 });
 
 it("makes the initial history available before active turn details arrive", async () => {
-  const { reader, roomTranscript, turnDetail } = setup();
-  const detail = deferred<TurnDetailView>();
+  const { reader, roomTranscript, turnNodes } = setup();
+  const detail = deferred<TurnNodesPage>();
   const turnTarget = { projectId: "p", agentId: "agent", turnId: "t" };
   roomTranscript.mockResolvedValueOnce(page([entry(1)], { turns: [turn()] }));
-  turnDetail.mockReturnValueOnce(detail.promise);
+  turnNodes.mockReturnValueOnce(detail.promise);
   const ready = vi.fn();
   const entering = reader.loadInitial(target).then(ready);
   await vi.advanceTimersByTimeAsync(0);
   expect(ready).toHaveBeenCalledOnce();
   expect(useTranscriptStore().entriesOf(target)[0]?.entry_id).toBe("entry-1");
   expect(useTranscriptStore().turnDetail(turnTarget)).toBeUndefined();
-  detail.resolve({ turn: turn(), nodes: [] });
+  detail.resolve(nodePage({ turn: turn(), nodes: [] }));
   await entering;
   await vi.advanceTimersByTimeAsync(0);
   expect(useTranscriptStore().turnDetail(turnTarget)?.turn.turn_id).toBe("t");
@@ -253,7 +268,7 @@ it.each([
 ])(
   "reads %s delivery and %s turn when the incremental page is empty",
   async (deliveryState, turnStatus) => {
-    const { reader, roomTranscript, turnDetail } = setup();
+    const { reader, roomTranscript, turnNodes } = setup();
     const live = processingEntry();
     const done = entry(1, {
       deliveries: [{ ...live.deliveries[0], state: deliveryState, display_state: deliveryState }],
@@ -262,9 +277,11 @@ it.each([
       .mockResolvedValueOnce(page([live], { turns: [turn()] }))
       .mockResolvedValueOnce(page([], { latest_seq: 1, next_since_seq: 1 }))
       .mockResolvedValueOnce(page([done], { turns: [turn(turnStatus)] }));
-    turnDetail
-      .mockResolvedValueOnce({ turn: turn(), nodes: [] })
-      .mockResolvedValueOnce({ turn: turn(turnStatus, { opener_entry_id: null }), nodes: [] });
+    turnNodes
+      .mockResolvedValueOnce(nodePage({ turn: turn(), nodes: [] }))
+      .mockResolvedValueOnce(
+        nodePage({ turn: turn(turnStatus, { opener_entry_id: null }), nodes: [] }),
+      );
     await reader.loadInitial(target);
     await vi.advanceTimersByTimeAsync(1000);
     expect(roomTranscript).toHaveBeenLastCalledWith(
@@ -311,7 +328,7 @@ it.each(["manual", "timer"])(
 );
 
 it("refetches a cached empty detail once the turn reports recorded nodes", async () => {
-  const { reader, roomTranscript, turnDetail } = setup();
+  const { reader, roomTranscript, turnNodes } = setup();
   const active = turn("open", {
     stats: { ...turn().stats, steps: 2, node_count: 2 },
   });
@@ -322,21 +339,21 @@ it("refetches a cached empty detail once the turn reports recorded nodes", async
     turnId: active.turn_id,
   };
   roomTranscript.mockResolvedValueOnce(page([entry(1)], { turns: [active] }));
-  turnDetail
-    .mockResolvedValueOnce({ turn: active, nodes: [] })
-    .mockResolvedValueOnce({ turn: active, nodes });
+  turnNodes
+    .mockResolvedValueOnce(nodePage({ turn: active, nodes: [] }))
+    .mockResolvedValueOnce(nodePage({ turn: active, nodes }));
 
   await reader.loadInitial(target);
   await vi.advanceTimersByTimeAsync(0);
   expect(useTranscriptStore().turnDetail(scope)?.nodes).toEqual([]);
 
   await reader.loadTurnDetail(target, active.turn_id);
-  expect(turnDetail).toHaveBeenCalledTimes(2);
+  expect(turnNodes).toHaveBeenCalledTimes(2);
   expect(useTranscriptStore().turnDetail(scope)?.nodes).toHaveLength(1);
 });
 
 it("drops only the missing turn when its detail returns 404", async () => {
-  const { reader, roomTranscript, turnDetail } = setup();
+  const { reader, roomTranscript, turnNodes } = setup();
   const active = turn();
   const closed = turn("closed", { turn_id: "keep" });
   const scope = { projectId: target.projectId, agentId: "agent", turnId: active.turn_id };
@@ -344,9 +361,9 @@ it("drops only the missing turn when its detail returns 404", async () => {
   roomTranscript
     .mockResolvedValueOnce(page([entry(1)], { turns: [active, closed] }))
     .mockResolvedValueOnce(page([], { latest_seq: 1, next_since_seq: 1 }));
-  turnDetail
-    .mockResolvedValueOnce({ turn: active, nodes: [] })
-    .mockResolvedValueOnce({ turn: closed, nodes: [] })
+  turnNodes
+    .mockResolvedValueOnce(nodePage({ turn: active, nodes: [] }))
+    .mockResolvedValueOnce(nodePage({ turn: closed, nodes: [] }))
     .mockRejectedValueOnce(
       new HttpError({ status: 404, code: "not_found", message: "turn missing" }),
     );
@@ -496,7 +513,7 @@ it("retries an idle Room after a failed event read and resets from a fresh tail 
 });
 
 it("keeps a reading window until reconnect rebuilds it and fills a gap without moving the live cursor", async () => {
-  const { reader, roomTranscript, turnDetail } = setup();
+  const { reader, roomTranscript, turnNodes } = setup();
   const restoredHistory = deferred<RoomTranscriptView>();
   const pending = processingEntry(2);
   const settled = {
@@ -508,7 +525,7 @@ it("keeps a reading window until reconnect rebuilds it and fills a gap without m
     })),
   };
   const closed = turn("aborted", { recovery_branch_id: "recovered" });
-  turnDetail.mockResolvedValue({ turn: closed, nodes: [] });
+  turnNodes.mockResolvedValue(nodePage({ turn: closed, nodes: [] }));
   roomTranscript
     .mockResolvedValueOnce(page([pending, entry(3)], { next_before_seq: 2, has_more: true }))
     .mockResolvedValueOnce(page([entry(90), entry(91)], { next_before_seq: 90, has_more: true }))
@@ -578,4 +595,42 @@ it("reopens an evicted Room around its remembered history without fetching inter
   ]);
   expect(store.entriesOf(target).map(({ seq }) => seq)).toEqual([1, 2, 80]);
   expect(store.room(target)).toMatchObject({ historyGap: 80, nextSinceSeq: 80 });
+});
+
+it("uses the server node cursor and retries a failed older-page read without losing the tail", async () => {
+  const { reader, roomTranscript, turnNodes } = setup();
+  const card = turn("closed");
+  card.stats.steps = card.stats.node_count = 2;
+  roomTranscript.mockResolvedValue(page([], { turns: [card] }));
+  const tail = ActionNodeSchema.parse({ id: "last" });
+  const earlier = ActionNodeSchema.parse({ id: "earlier" });
+  turnNodes
+    .mockResolvedValueOnce(
+      nodePage(
+        { turn: card, nodes: [tail] },
+        {
+          first_node_index: 1,
+          steps_before: 1,
+          next_before_node_id: "last",
+        },
+      ),
+    )
+    .mockRejectedValueOnce(new Error("temporary"))
+    .mockResolvedValueOnce(nodePage({ turn: card, nodes: [earlier] }));
+  await reader.loadInitial(target);
+  expect(turnNodes).not.toHaveBeenCalled();
+  await reader.loadTurnDetail(target, card.turn_id);
+  await expect(reader.loadTurnDetail(target, card.turn_id, true)).rejects.toThrow("temporary");
+  const store = useTranscriptStore();
+  const scope = { projectId: target.projectId, agentId: card.agent_name, turnId: card.turn_id };
+  expect(store.turnDetail(scope)?.nodes).toEqual([tail]);
+  await reader.loadTurnDetail(target, card.turn_id, true);
+  expect(turnNodes).toHaveBeenLastCalledWith(
+    target.projectId,
+    card.agent_name,
+    card.turn_id,
+    expect.objectContaining({ beforeNodeId: "last" }),
+  );
+  expect(store.turnDetail(scope)?.nodes).toEqual([earlier, tail]);
+  expect(store.turnDetail(scope)?.next_before_node_id).toBeNull();
 });

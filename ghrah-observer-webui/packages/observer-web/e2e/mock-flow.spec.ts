@@ -1,6 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { ObserverClient } from "@ghrah/observer-core";
 import {
+  ActionNodeSchema,
   AgentSnapshotSchema,
   RoomInfoPayloadSchema,
   type RoomTranscriptView,
@@ -519,9 +520,10 @@ test("restores the history viewport after switching tabs and reconnecting across
       },
     );
     await browserSocket!.close({ code: 1001, reason: "restore a nearby message" });
-    await expect(
-      page.getByText("The original message is no longer available. Showing nearby history."),
-    ).toBeVisible();
+    const fallbackNotice = page.getByText(
+      "The original message is no longer available. Showing nearby history.",
+    );
+    await expect(fallbackNotice).toBeVisible();
     await expect(anchorMessage).toHaveCount(0);
     await expect(pane.getByText("Window message 93", { exact: true })).toBeInViewport();
 
@@ -531,6 +533,8 @@ test("restores the history viewport after switching tabs and reconnecting across
     await expect
       .poll(() => pane.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
       .toBeLessThan(2);
+    // 等滚动事件已同步阅读状态，再断开连接。
+    await expect(fallbackNotice).toHaveCount(0);
     beforeReconnect = () => send(261, 261);
     await browserSocket!.close({ code: 1001, reason: "restore live tail" });
     await expect(pane.getByText("Window message 261", { exact: true })).toBeVisible();
@@ -667,6 +671,68 @@ test("pages a long Room history without shifting the reader or losing new messag
     await index.press("ArrowDown");
     await expect(container.locator(`[data-turn-id="${firstTurn}"] .tc-toggle`)).toBeFocused();
     await expect(index).toHaveValue("");
+
+    const card = container.locator(`[data-turn-id="${firstTurn}"]`);
+    const turnUrl = `/api/v1/projects/${projectId}/agents/${agentId}/turns/${firstTurn}`;
+    const detail = await (await page.request.get(`http://127.0.0.1:4114${turnUrl}`)).json();
+    const nodes = Array.from({ length: 102 }, (_, i) =>
+      ActionNodeSchema.parse({
+        id: `long-node-${i}`,
+        turn_id: firstTurn,
+        agent_name: agentId,
+        timestamp: "2026-12-02T00:00:00+00:00",
+        metadata: i < 2 ? { node_kind: i === 0 ? "compact" : "incomplete" } : {},
+      }),
+    );
+    const nodeRequests: (string | null)[] = [];
+    await page.route(
+      (url) => url.pathname === `${turnUrl}/nodes`,
+      async (route) => {
+        const before = new URL(route.request().url()).searchParams.get("before_node_id");
+        nodeRequests.push(before);
+        if (nodeRequests.length === 2) return route.fulfill({ status: 503, body: "{}" });
+        const end = before ? nodes.findIndex((node) => node.id === before) : nodes.length;
+        const start = Math.max(0, end - 50);
+        return route.fulfill({
+          json: {
+            turn: {
+              ...detail.turn,
+              stats: { ...detail.turn.stats, node_count: nodes.length, steps: 100 },
+            },
+            nodes: nodes.slice(start, end),
+            first_node_index: start,
+            steps_before: Math.max(0, start - 2),
+            next_before_node_id: start ? nodes[start].id : null,
+          },
+        });
+      },
+    );
+    const renderedNodes = card.locator("[data-turn-node]");
+    expect(nodeRequests).toEqual([]);
+    await card.locator(".tc-toggle").press("Enter");
+    await expect(renderedNodes).toHaveCount(50);
+    expect(nodeRequests).toEqual([null]);
+    const moreNodes = card.getByRole("button", { name: "Load earlier steps (50)" });
+    await moreNodes.press("Enter");
+    await expect(card.getByRole("alert")).toHaveText("Failed to load steps");
+    await expect(renderedNodes).toHaveCount(50);
+
+    const originalNode = card.locator('[data-turn-node="long-node-52"]');
+    const originalTop = (await originalNode.boundingBox())!.y;
+    await moreNodes.press("Enter");
+    await expect(renderedNodes).toHaveCount(100);
+    expect(Math.abs((await originalNode.boundingBox())!.y - originalTop)).toBeLessThanOrEqual(2);
+    const earlierRecords = card.getByRole("button", { name: "Load earlier records" });
+    await expect(earlierRecords).toBeFocused();
+    await earlierRecords.press("Enter");
+    await expect(renderedNodes).toHaveCount(102);
+    await expect(card.locator("[data-turn-node]:focus")).toHaveCount(1);
+    expect(nodeRequests).toEqual([null, "long-node-52", "long-node-52", "long-node-2"]);
+    expect(
+      await renderedNodes.evaluateAll(
+        (rows) => new Set(rows.map((row) => row.getAttribute("data-turn-node"))).size,
+      ),
+    ).toBe(102);
   } finally {
     releasePage();
     const current = await client.getProject(projectId);

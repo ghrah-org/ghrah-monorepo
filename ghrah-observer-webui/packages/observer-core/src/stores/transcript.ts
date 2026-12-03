@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
+  ActionNode,
   RoomTranscriptView,
   TranscriptEntryView,
   TurnCardView,
   TurnDetailView,
+  TurnNodesPage,
 } from "@ghrah/protocol";
 import { defineStore } from "pinia";
 import { reactive, shallowRef } from "vue";
@@ -37,6 +39,13 @@ export interface TranscriptRoom extends RoomTarget {
 
 export type TranscriptPageMode = "initial" | "older" | "gap" | "incremental";
 
+interface TurnTimeline {
+  target: TurnTarget;
+  view: TurnNodesPage;
+  nodesByIndex: Map<number, ActionNode>;
+  stepsAtPageStart: Map<number, number>;
+}
+
 function turnKey({ projectId, agentId, turnId }: TurnTarget): string {
   return JSON.stringify([projectId, agentId, turnId]);
 }
@@ -62,7 +71,7 @@ function withKnownOpener(incoming: TurnCardView, current?: TurnCardView): TurnCa
 
 export const useTranscriptStore = defineStore("ghrah-transcript", () => {
   const rooms = shallowRef(new Map<string, TranscriptRoom>());
-  const details = shallowRef(new Map<string, { target: TurnTarget; view: TurnDetailView }>());
+  const details = shallowRef(new Map<string, TurnTimeline>());
   const activity = reactive(new Map<string, RoomActivityEvidence>());
   let ignoreBefore = 0;
   const detailRecency = new Set<string>();
@@ -265,19 +274,83 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
     detailRecency.add(key);
   }
 
-  function turnDetail(target: TurnTarget): TurnDetailView | undefined {
+  function turnDetail(target: TurnTarget): TurnNodesPage | undefined {
     const key = turnKey(target);
     const detail = details.value.get(key)?.view;
     if (detail) touchDetail(key);
     return detail;
   }
 
-  function setTurnDetail(state: TranscriptRoom, target: TurnTarget, view: TurnDetailView) {
-    const turn = withKnownOpener(view.turn, state.turns.get(target.turnId));
-    state.turns.set(target.turnId, turn);
+  function setTurnDetail(
+    state: TranscriptRoom,
+    target: TurnTarget,
+    detail: TurnDetailView | TurnNodesPage,
+    beforeNodeId?: string,
+  ) {
+    const page: TurnNodesPage =
+      "first_node_index" in detail
+        ? detail
+        : {
+            ...detail,
+            first_node_index: 0,
+            steps_before: 0,
+            next_before_node_id: null,
+          };
     const key = turnKey(target);
+    const cached = details.value.get(key);
+    if (beforeNodeId && (!cached || cached.view.next_before_node_id !== beforeNodeId)) return;
+    const start = page.first_node_index;
+    const end = start + page.nodes.length;
+    if (beforeNodeId && cached && end !== cached.view.first_node_index) {
+      throw new Error("轮次节点历史已变化");
+    }
+    const keepCached =
+      cached &&
+      (beforeNodeId ||
+        (page.turn.stats.node_count >= cached.view.turn.stats.node_count &&
+          page.nodes.every((node, i) => {
+            const previous = cached.nodesByIndex.get(start + i);
+            return !previous || previous.id === node.id;
+          })));
+    const nodesByIndex = new Map(keepCached ? cached.nodesByIndex : undefined);
+    const stepsAtPageStart = new Map(keepCached ? cached.stepsAtPageStart : undefined);
+    const indicesById = new Map([...nodesByIndex].map(([index, node]) => [node.id, index]));
+    for (const node of page.nodes) {
+      const previousIndex = indicesById.get(node.id);
+      if (previousIndex !== undefined) nodesByIndex.delete(previousIndex);
+    }
+    page.nodes.forEach((node, i) => nodesByIndex.set(start + i, node));
+    stepsAtPageStart.set(start, page.steps_before);
+    const tail =
+      beforeNodeId && cached ? cached.view.first_node_index + cached.view.nodes.length : end;
+    // 活动轮一次增长超过一页时，保留较早缓存，补齐缺口后再把两段接上。
+    let first = tail;
+    while (nodesByIndex.has(first - 1)) first--;
+    const nodes: ActionNode[] = [];
+    for (let i = first; i < tail; i++) nodes.push(nodesByIndex.get(i)!);
+    const turn =
+      beforeNodeId && cached
+        ? cached.view.turn
+        : withKnownOpener(page.turn, state.turns.get(target.turnId));
+    if (!beforeNodeId) state.turns.set(target.turnId, turn);
+    const view: TurnNodesPage = {
+      turn,
+      nodes,
+      first_node_index: first,
+      steps_before:
+        stepsAtPageStart.get(first) ??
+        Math.max(
+          0,
+          turn.stats.steps -
+            nodes.filter(
+              ({ metadata }) =>
+                metadata.node_kind !== "compact" && metadata.node_kind !== "incomplete",
+            ).length,
+        ),
+      next_before_node_id: first > 0 ? (nodes[0]?.id ?? null) : null,
+    };
     const next = new Map(details.value);
-    next.set(key, { target, view: { turn, nodes: view.nodes } });
+    next.set(key, { target, view, nodesByIndex, stepsAtPageStart });
     touchDetail(key);
     if (next.size > MAX_TURN_DETAILS) {
       const evicted = detailRecency.values().next().value;

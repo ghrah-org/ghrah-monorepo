@@ -22,6 +22,7 @@ __all__ = [
     "TranscriptFactsView",
     "TurnCardView",
     "TurnDetailView",
+    "TurnNodesPage",
     "TurnStatsView",
 ]
 
@@ -61,6 +62,18 @@ class TurnDetailView(BaseModel):
 
     turn: TurnCardView
     nodes: list[NodeView]
+
+
+class TurnNodesPage(BaseModel):
+    """按时间与节点 ID 升序返回的一页节点，以及整轮统计。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    turn: TurnCardView
+    nodes: list[NodeView] = Field(max_length=50)
+    first_node_index: int = Field(ge=0)
+    steps_before: int = Field(ge=0)
+    next_before_node_id: str | None
 
 
 class RoomMessageReference(BaseModel):

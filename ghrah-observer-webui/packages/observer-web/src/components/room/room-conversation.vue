@@ -168,6 +168,10 @@ async function expand(turn: TurnCardView) {
   }
 }
 
+async function loadEarlierNodes(turn: TurnCardView) {
+  return loadTurnDetail(props.roomId, turn.turn_id, true);
+}
+
 const waitsByTurn = computed(() => {
   const map = new Map<string, WaitRequest[]>();
   for (const request of hitl.pendingRequests) {
@@ -540,6 +544,7 @@ const turnIndex = computed(() =>
         :detail="item.turn && detailOf(item.turn)"
         :loading="item.turn && details.get(item.turn.turn_id) === 'loading'"
         :error="item.turn && details.get(item.turn.turn_id) === 'error' ? 'load' : null"
+        :load-earlier-nodes="loadEarlierNodes"
         @expand="expand"
       />
     </template>

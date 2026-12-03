@@ -20,11 +20,19 @@ from ghrah.protocol.views.core import (
     TurnListView,
     TurnView,
 )
-from ghrah.protocol.views.observer_room import TurnCardView, TurnDetailView, TurnStatsView
+from ghrah.protocol.views.observer_room import (
+    TurnCardView,
+    TurnDetailView,
+    TurnNodesPage,
+    TurnStatsView,
+)
 from pydantic import ValidationError
 
 from ghrah.context.persistence import deserialize_node, serialize_node
 from ghrah.context.persistence.sqlite_read import SqliteReadDomain
+from ghrah.core.read.queries import InvalidTurnNodeCursorError
+
+_NODE_SCOPE = "turn_id=? AND agent_name=? AND session_id=?"
 
 _TOKEN_FIELDS = {
     "token_input": "input_tokens",
@@ -46,6 +54,10 @@ def _elapsed_ms(start: str | None, end: str | datetime | None) -> int | None:
         return None
 
 
+def _is_step(metadata: dict[str, Any]) -> bool:
+    return metadata.get("node_kind") not in ("compact", "incomplete")
+
+
 def _stats(
     turn: TurnView,
     node_metadata: Sequence[dict[str, Any]],
@@ -55,7 +67,7 @@ def _stats(
     totals = dict.fromkeys(_TOKEN_FIELDS, 0)
     steps = 0
     for metadata in node_metadata:
-        if metadata.get("node_kind") in ("compact", "incomplete"):
+        if not _is_step(metadata):
             continue
         steps += 1
         usage = metadata.get("token_usage")
@@ -219,8 +231,7 @@ class TurnReadStore:
                 return None
             turn = _turn_view(row)
             node_rows = await db.execute_fetchall(
-                "SELECT * FROM nodes WHERE turn_id=? AND agent_name=? AND session_id=? "
-                "ORDER BY timestamp, id",
+                f"SELECT * FROM nodes WHERE {_NODE_SCOPE} ORDER BY timestamp, id",
                 (turn_id, agent_id, turn.session_id),
             )
             nodes = [
@@ -231,6 +242,61 @@ class TurnReadStore:
             ]
             cards = await turn_cards(db, [row], {turn_id: [node.metadata for node in nodes]})
             return TurnDetailView(turn=cards[0], nodes=nodes)
+
+    async def nodes_page(
+        self, *, agent_id: str, turn_id: str, before_node_id: str | None, limit: int
+    ) -> TurnNodesPage | None:
+        """读取同一快照中的轮次统计和一页节点正文。"""
+        async with self._domain.chain_snapshot() as (backend, db):
+            if backend is None or db is None:
+                return None
+            row = await backend.load_turn(agent_id, turn_id)
+            if row is None:
+                return None
+            scope = (turn_id, agent_id, row["session_id"])
+            boundary = ""
+            values = scope
+            if before_node_id is not None:
+                cursor = await db.execute_fetchall(
+                    f"SELECT timestamp, id FROM nodes WHERE {_NODE_SCOPE} AND id=?",
+                    (*scope, before_node_id),
+                )
+                if not cursor:
+                    raise InvalidTurnNodeCursorError("Node cursor does not belong to the turn")
+                boundary = " AND (timestamp, id) < (?, ?)"
+                values = (*scope, cursor[0]["timestamp"], cursor[0]["id"])
+            # 旧版数据库即使尚未换索引，参与排序的也只有节点键。
+            node_rows = await db.execute_fetchall(
+                f"WITH page AS (SELECT id, timestamp FROM nodes WHERE {_NODE_SCOPE}{boundary}"
+                " ORDER BY timestamp DESC, id DESC LIMIT ?) "
+                "SELECT n.* FROM page JOIN nodes n ON n.id=page.id "
+                "ORDER BY page.timestamp DESC, page.id DESC",
+                (*values, limit),
+            )
+            nodes = [
+                NodeView.model_validate(
+                    serialize_node(deserialize_node(backend._row_to_dict(node_row)))
+                )
+                for node_row in reversed(node_rows)
+            ]
+            metadata_rows = await db.execute_fetchall(
+                f"SELECT id, metadata FROM nodes WHERE {_NODE_SCOPE} ORDER BY timestamp, id",
+                scope,
+            )
+            metadata = [json.loads(item["metadata"]) for item in metadata_rows]
+            first = (
+                next(index for index, item in enumerate(metadata_rows) if item["id"] == nodes[0].id)
+                if nodes
+                else 0
+            )
+            cards = await turn_cards(db, [row], {turn_id: metadata})
+            return TurnNodesPage(
+                turn=cards[0],
+                nodes=nodes,
+                first_node_index=first,
+                steps_before=sum(_is_step(item) for item in metadata[:first]),
+                next_before_node_id=nodes[0].id if first else None,
+            )
 
     async def hitl_request(self, *, agent_id: str, promise_id: str) -> HitlRequestView | None:
         """读取所属 Agent 的审批请求及终态。"""

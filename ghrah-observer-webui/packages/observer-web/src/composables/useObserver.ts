@@ -467,9 +467,10 @@ export function useObserver() {
     }
   }
 
-  async function loadTurnDetail(roomId: string, turnId: string) {
+  async function loadTurnDetail(roomId: string, turnId: string, older = false) {
     const room = rooms.activeRooms.get(roomId);
-    if (room) await observer?.reader.loadTurnDetail({ projectId: room.project_id, roomId }, turnId);
+    if (room)
+      await observer?.reader.loadTurnDetail({ projectId: room.project_id, roomId }, turnId, older);
   }
 
   async function loadRecoveryBranch(target: ChainTarget): Promise<boolean> {
