@@ -6,13 +6,13 @@ readme = "README.md"
 requires-python = "==3.15.*"
 dependencies = [
     "ghrah-init", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
-    "ghrah-agent-runtime", "ghrah-room", "ghrah-subject-project",
+    "ghrah-agent-runtime", "ghrah-room", "ghrah-subject-project", "ghrah-agentconf-client",
 ]
 
 [tool.uv.workspace]
 members = [
     "ghrah-init", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
-    "ghrah-agent-runtime", "ghrah-room", "ghrah-subject-project",
+    "ghrah-agent-runtime", "ghrah-room", "ghrah-subject-project", "ghrah-agentconf-client",
 ]
 
 [tool.uv.sources]
@@ -23,6 +23,7 @@ ghrah-core = { workspace = true }
 ghrah-agent-runtime = { workspace = true }
 ghrah-room = { workspace = true }
 ghrah-subject-project = { workspace = true }
+ghrah-agentconf-client = { workspace = true }
 
 [dependency-groups]
 dev = [

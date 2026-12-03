@@ -5,7 +5,8 @@ import TemplateAbilities from "./template-abilities.ts";
 import type { AbilityChoice, AbilityRef, Template, TemplateContent } from "./template-client.ts";
 import { errorMessage, memberKey, templatesApi } from "./template-client.ts";
 
-const manual = "__custom__";
+const manual = "manual";
+const catalogPrefix = "endpoint:";
 
 function draft(template: Template | null) {
   return {
@@ -65,13 +66,13 @@ export default defineComponent({
         if (life.signal.aborted) return;
         endpoints.value = names;
         if (names.includes(form.endpoint_name)) {
-          endpointMode.value = form.endpoint_name;
+          endpointMode.value = catalogPrefix + form.endpoint_name;
         } else if (!props.template && !form.endpoint_name && !dirty.value && endpointMode.value === "") {
           const name = names.find((value) => value.toLowerCase().includes("default")) ?? names[0];
           if (name) {
             baseline.value = JSON.stringify({ ...form, endpoint_name: name });
             form.endpoint_name = name;
-            endpointMode.value = name;
+            endpointMode.value = catalogPrefix + name;
           }
         }
       } catch {
@@ -134,7 +135,7 @@ export default defineComponent({
       const config: TemplateContent = {
         title: form.title.trim(), description: form.description, deprecated: form.deprecated,
         tags: form.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
-        endpoint_name: form.endpoint_name.trim() || null, system_prompt: form.system_prompt,
+        endpoint_name: form.endpoint_name || null, system_prompt: form.system_prompt,
         max_iterations: Number(form.max_iterations), communication_timeout: Number(form.communication_timeout),
         abilities: form.abilities,
       };
@@ -216,12 +217,12 @@ export default defineComponent({
                 onChange: (event: Event) => {
                   if (event.currentTarget instanceof HTMLSelectElement) {
                     endpointMode.value = event.currentTarget.value;
-                    if (endpointMode.value !== manual) form.endpoint_name = endpointMode.value;
+                    if (endpointMode.value !== manual) form.endpoint_name = endpointMode.value.slice(catalogPrefix.length);
                   }
                 },
               }, [
                 h("option", { value: "" }, "选择 Agentconf 模型端点"),
-                ...endpoints.value.map((name) => h("option", { value: name }, name)),
+                ...endpoints.value.map((name) => h("option", { value: catalogPrefix + name }, name)),
                 h("option", { value: manual }, "手动填写"),
               ]),
             ]),

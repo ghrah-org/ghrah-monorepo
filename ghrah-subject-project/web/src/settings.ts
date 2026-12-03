@@ -15,7 +15,7 @@ const pages = [
 ] as const;
 
 function isRoute(value: string): value is SettingsRoute {
-  return value === "agent-templates" || value === "ability";
+  return value === "agent-templates" || value === "ability" || value === "connections";
 }
 
 export default defineComponent({
@@ -31,6 +31,7 @@ export default defineComponent({
     const guards = {
       "agent-templates": { dirty: ref(false), pending: ref(false) },
       ability: { dirty: ref(false), pending: ref(false) },
+      connections: { dirty: ref(false), pending: ref(false) },
     };
     const scopes = Object.fromEntries(Object.entries(guards).map(([id, guard]) => [id, {
       setDirty(value: boolean) { guard.dirty.value = value; },

@@ -21,7 +21,9 @@ test("实例设置在 Core Ability 和 Subject Agent 模板之间切换", async 
     await writeFile(manifest, sample.replaceAll("../ghrah-", `${root}ghrah-`)
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
       .replace('".ghrah-data/abilities"', JSON.stringify(installRoot))
-      .replace('".ghrah-data/core-management"', JSON.stringify(coreData)));
+      .replace('".ghrah-data/core-management"', JSON.stringify(coreData))
+      .replace("[settings.agentconf-client]\n",
+        `[settings.agentconf-client]\nagentconf_db_path = ${JSON.stringify(join(directory, "agentconf.db"))}\n`));
     await install("1.0.0");
     await promisify(execFile)(join(root, ".venv/bin/python"), ["-c", `
 import sys
@@ -36,8 +38,8 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     runtime = await start(manifest, socket);
     await page.goto(runtime.url);
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
-    const [project, navigation, instance, settings, templates, abilities] = catalog.nodes;
-    expect(catalog.nodes).toHaveLength(6);
+    const [project, navigation, instance, settings, templates, abilities, connections] = catalog.nodes;
+    expect(catalog.nodes).toHaveLength(7);
     expect(project).toMatchObject({ id: "project.management", slot: "main" });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },
@@ -54,7 +56,10 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     expect(abilities).toMatchObject({
       id: "core.ability-management", slot: "ability", parent: { id: settings.id, owner: settings.owner },
     });
-    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(6);
+    expect(connections).toMatchObject({
+      id: "agentconf.connections", slot: "connections", parent: { id: settings.id, owner: settings.owner },
+    });
+    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(7);
 
     const subjectChoices = `${runtime.url}/api/subject/project/ability-choices`;
     const coreCatalog = `${runtime.url}/api/core/ability/catalog-groups`;

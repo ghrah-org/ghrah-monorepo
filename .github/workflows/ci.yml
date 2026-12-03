@@ -18,12 +18,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project
-      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project
-      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project
+      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
+      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
+      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
       - name: 内核、启动与组件测试
         timeout-minutes: 10
-        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project -q -W error -o faulthandler_timeout=30
+        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
       - name: 隔离安装与命名服务启动
         run: |
           uv build --package ghrah-kernel --out-dir dist/kernel-check

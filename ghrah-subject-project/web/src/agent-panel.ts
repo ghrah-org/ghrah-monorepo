@@ -1,9 +1,10 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import { AgentCreation } from "./agent-creation.ts";
 import type { ManagementApi, ProjectAgent } from "./api.ts";
 import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
+import { templatesApi } from "./template-client.ts";
 
 interface Detail extends ProjectAgent {
   core: { config_revision: number; model_endpoint: string | null; system_prompt: string } | null;
@@ -29,7 +30,22 @@ export const AgentPanel = defineComponent({
     const selected = ref<string | null>(null);
     const error = ref("");
     const creating = ref(false);
+    const names = shallowRef<string[] | null>(null);
+    const listId = "agent-model-options-" + useId();
     let reading: AbortController | undefined;
+    let catalog: AbortController | undefined;
+
+    function readEndpoints() {
+      catalog?.abort();
+      names.value = null;
+      const request = new AbortController();
+      catalog = request;
+      void templatesApi(props.host).endpoints(request.signal).then((options) => {
+        if (!request.signal.aborted) names.value = options;
+      }, () => {
+        if (!request.signal.aborted) names.value = null;
+      });
+    }
 
     async function readDetail() {
       reading?.abort();
@@ -48,7 +64,7 @@ export const AgentPanel = defineComponent({
     }
 
     onMounted(() => { void list.read(); });
-    onUnmounted(() => { reading?.abort(); });
+    onUnmounted(() => { reading?.abort(); catalog?.abort(); });
     const command = useCommands(props.api, async () => {
       await Promise.all([list.read(), readDetail()]);
     });
@@ -58,6 +74,7 @@ export const AgentPanel = defineComponent({
       detail.value = null;
       creating.value = false;
       void readDetail();
+      readEndpoints();
     }
 
     function detailView(item: Detail) {
@@ -106,7 +123,12 @@ export const AgentPanel = defineComponent({
               system_prompt: fieldValue(data, "prompt"),
             })),
         }, [
-          field("模型端点", "modelEndpoint", core.model_endpoint ?? "", true),
+          h("label", ["模型端点", h("input", {
+            name: "modelEndpoint", value: core.model_endpoint ?? "", list: listId,
+          })]),
+          h("datalist", { id: listId }, (names.value ?? []).map((name) => h("option", { value: name }))),
+          core.model_endpoint && names.value && !names.value.includes(core.model_endpoint) &&
+            h("p", "当前端点不在可选目录中。启动前请核对端点名称和运行时支持的接口格式。"),
           h("label", ["系统提示词", h("textarea", { name: "prompt", value: core.system_prompt })]),
           h("button", { type: "submit", disabled: busy }, "保存下次启动配置"),
         ]),

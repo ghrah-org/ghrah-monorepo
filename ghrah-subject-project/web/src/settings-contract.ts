@@ -1,4 +1,4 @@
-export type SettingsRoute = "agent-templates" | "ability";
+export type SettingsRoute = "agent-templates" | "ability" | "connections";
 
 export interface InstanceSettingsScope {
   readonly open: boolean;

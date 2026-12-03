@@ -19,7 +19,7 @@ from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import TemplateProtocol
+from .template_protocol import TemplateProtocol, model_endpoint_names
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
 
@@ -73,6 +73,21 @@ async def run() -> None:
         if type(template_management) is not bool:
             raise ValueError("template_management 必须是布尔值")
         template_routes = TEMPLATE_ACTIONS if template_management else ()
+        agentconf_catalog = config.get("agentconf_catalog")
+        if agentconf_catalog is not None and (
+            not isinstance(agentconf_catalog, str) or not agentconf_catalog.startswith("/")
+        ):
+            raise ValueError("agentconf_catalog 必须是绝对 Scheme 路径")
+        agentconf_formats = config.get("agentconf_api_formats")
+        if agentconf_formats is not None and (
+            not isinstance(agentconf_formats, list)
+            or not 1 <= len(agentconf_formats) <= 64
+            or any(
+                not isinstance(value, str) or not value.strip() or len(value) > 1024
+                for value in agentconf_formats
+            )
+        ):
+            raise ValueError("agentconf_api_formats 必须是非空接口格式列表")
         agentconf_db = config.get("agentconf_db_path")
         if agentconf_db is not None and (not isinstance(agentconf_db, str) or not agentconf_db):
             raise ValueError("agentconf_db_path 必须是非空路径")
@@ -94,7 +109,9 @@ async def run() -> None:
                 else None,
             )
             templates = TemplateProtocol(
-                Templates(db), Path(agentconf_db) if agentconf_db else None
+                Templates(db),
+                Path(agentconf_db).expanduser() if agentconf_db else None,
+                agentconf_formats,
             )
 
             def open_resource(context: ProviderContext, path: str) -> dict:
@@ -204,7 +221,12 @@ async def run() -> None:
                     if context.provider_object_id == TEMPLATE_RESOURCE or (
                         context.provider_object_id == BROWSER and action in template_routes
                     ):
-                        result = templates.invoke(context.principal, action, arguments)
+                        if action == "template_endpoints" and agentconf_catalog:
+                            result = await model_endpoint_names(
+                                worker.caller, agentconf_catalog, arguments, agentconf_formats
+                            )
+                        else:
+                            result = templates.invoke(context.principal, action, arguments)
                     else:
                         result = await protocol.invoke(
                             context.provider_object_id,

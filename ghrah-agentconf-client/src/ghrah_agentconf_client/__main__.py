@@ -1,0 +1,111 @@
+"""发布实例级模型配置 Scheme、浏览器路由和设置构件。"""
+
+import asyncio
+import os
+from pathlib import Path
+
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
+from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.worker import connect_worker
+
+from .model_config import ACTIONS, BROWSER_ACTIONS, DIRECTORY, ModelConfig
+
+MOUNT = "/scheme/agentconf/default"
+BROWSER = "/browser"
+OBSERVER = Subject("ghrah", "observer", "service").ref
+SCHEMES = [
+    {"name": "agentconf", "contract": "ghrah.agentconf/v1", "actions": list(ACTIONS)},
+    {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
+]
+
+
+async def run() -> None:
+    """装配受信配置源，按句柄分离管理和只读目录。"""
+    async with connect_worker() as worker:
+        configuration = worker.configuration
+        service = configuration["service_id"]
+        identities = StaticIdentityConfig.from_dict(configuration["identities"])
+        database = configuration.get("agentconf_db_path")
+        if database is not None and (not isinstance(database, str) or not database.strip()):
+            raise ValueError("agentconf_db_path 须为非空路径")
+        publish_web = configuration.get("publish_web", False)
+        if type(publish_web) is not bool:
+            raise ValueError("publish_web 须为布尔值")
+        model = ModelConfig(Path(database).expanduser() if database else None)
+
+        def open_resource(context: ProviderContext, path: str) -> dict:
+            if provider.bound[context.scheme_id]["name"] != "agentconf" or path not in (
+                "/",
+                BROWSER,
+            ):
+                raise ProviderFault("NOT_FOUND", "模型配置资源不存在", effect="NO_EFFECT")
+            if path == BROWSER and (not publish_web or context.principal != OBSERVER):
+                raise ProviderFault("ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT")
+            try:
+                grant = identities.grant(context.principal, "system", service)
+            except ValueError as exc:
+                raise ProviderFault(
+                    "ACCESS_DENIED", "未获模型配置许可", effect="NO_EFFECT"
+                ) from exc
+            candidates = BROWSER_ACTIONS if path == BROWSER else ("status", DIRECTORY)
+            actions = sorted(set(candidates) & set(grant["allowed_actions"]))
+            if not actions:
+                raise ProviderFault("ACCESS_DENIED", "未获此资源动作许可", effect="NO_EFFECT")
+            return {
+                "result": "opened",
+                "provider_object_id": path,
+                "actions": actions,
+                "grant": {**grant, "allowed_actions": actions},
+            }
+
+        async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
+            if action == "publish":
+                if context.principal != configuration["administrator"]:
+                    raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                if not publish_web:
+                    return ProviderResult({"published": False}, "NO_EFFECT")
+                handle = await worker.caller.open("/observer", actions=["register"])
+                try:
+                    await worker.caller.call(
+                        handle,
+                        "register",
+                        {
+                            "component": service,
+                            "target": MOUNT + BROWSER,
+                            "node": "agentconf.connections",
+                            "module": "connections.js",
+                            "routes": [
+                                {
+                                    "method": "POST",
+                                    "path": "/api/agentconf/" + name.replace("_", "-"),
+                                    "action": name,
+                                }
+                                for name in BROWSER_ACTIONS
+                            ],
+                        },
+                    )
+                finally:
+                    await worker.caller.close(handle)
+                return ProviderResult({"published": True}, "EFFECT_OCCURRED")
+            initialize = (
+                action == "status"
+                and context.provider_object_id == BROWSER
+                and "provider_create"
+                in identities.grant(context.principal, "system", service)["allowed_actions"]
+            )
+            return await asyncio.to_thread(model.invoke, action, arguments, initialize=initialize)
+
+        provider = Provider(
+            worker.endpoint,
+            worker.enrollment,
+            SCHEMES,
+            open_handler=open_resource,
+            invoke_handler=invoke,
+        )
+        await provider.serve()
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    asyncio.run(run())

@@ -1,0 +1,33 @@
+schema = 1
+id = "ghrah-agentconf-client"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-agentconf-client"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/connections.js"]
+
+[providers.agentconf-client]
+module = "ghrah_agentconf_client"
+provider = "agentconf"
+kind = "agentconf"
+
+[providers.agentconf-client.schemes.agentconf]
+contract = "ghrah.agentconf/v1"
+actions = [
+    "status", "provider_list", "provider_get", "provider_create", "provider_update",
+    "provider_delete", "provider_references", "endpoint_list", "endpoint_get", "endpoint_create",
+    "endpoint_update", "endpoint_delete", "endpoint_resolve", "capability_list", "capability_get",
+    "model_endpoint_names",
+]
+
+[providers.agentconf-client.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[providers.agentconf-client.bindings.agentconf]
+path = "/scheme/agentconf/default"
+scheme = "agentconf"
+scope = "system"
+namespace = "system"

@@ -14,6 +14,16 @@ from pydantic import (
 )
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+ENDPOINT_NAME_LIMIT = 256
+
+
+def is_endpoint_name(name: str) -> bool:
+    """检查能作为 Project Agent 端点引用的原始名称。"""
+    return (
+        bool(name.strip())
+        and len(name) <= ENDPOINT_NAME_LIMIT
+        and not any(char in name for char in "\r\n\0")
+    )
 
 
 class AbilityReference(BaseModel):
@@ -34,11 +44,19 @@ class TemplateContent(BaseModel):
     description: str = Field(default="", max_length=1000)
     tags: list[Label] = Field(default_factory=list, max_length=48)
     deprecated: bool = False
-    endpoint_name: Label | None = None
+    endpoint_name: str | None = None
     system_prompt: str = Field(default="", max_length=24000)
     max_iterations: int = Field(default=-1, ge=-1)
     communication_timeout: float = Field(default=300, ge=-1, allow_inf_nan=False)
     abilities: list[AbilityReference] = Field(default_factory=list, max_length=300)
+
+    @field_validator("endpoint_name")
+    @classmethod
+    def validate_endpoint_name(cls, value: str | None) -> str | None:
+        """保留 Agentconf 的精确名称，供运行时查询。"""
+        if value is not None and not is_endpoint_name(value):
+            raise ValueError("模型端点名须为 1 至 256 个字符的单行文本")
+        return value
 
     @field_validator("tags")
     @classmethod

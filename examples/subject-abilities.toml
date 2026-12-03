@@ -2,7 +2,7 @@ schema = 1
 version = "0.3.0-subject-abilities"
 services = [
     "names", "observer", "subject-project", "subject-navigation", "subject-instance-settings",
-    "subject-settings", "subject-agent-templates", "core-abilities",
+    "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client",
 ]
 components = [
     "../ghrah-kernel/component.toml",
@@ -12,6 +12,7 @@ components = [
     "../ghrah-subject-project/instance-management.toml",
     "../ghrah-agent-runtime/core-management.toml",
     "../ghrah-agent-runtime/project-runtime.toml",
+    "../ghrah-agentconf-client/component.toml",
 ]
 
 [project_agents]
@@ -20,13 +21,19 @@ template = "project-agent-runtime"
 
 [ready_dependencies]
 core-abilities = ["observer"]
+agentconf-client = ["observer"]
 
 [settings.subject-project]
 template_management = true
 data_dir = ".ghrah-data/subject-project"
 workspace_roots = ["."]
-workspace_protected_roots = [".ghrah-data", ".agentconf"]
+workspace_protected_roots = [".ghrah-data", ".agentconf", "~/.agentconf"]
 ability_catalog = "/scheme/ability/default"
+agentconf_catalog = "/scheme/agentconf/default"
+agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthropic.messages"]
+
+[settings.agentconf-client]
+publish_web = true
 
 [settings.core-abilities]
 data_dir = ".ghrah-data/core-management"
@@ -44,6 +51,7 @@ subject-instance-settings = "ghrah-subject-project/web/dist"
 subject-settings = "ghrah-subject-project/web/dist"
 subject-agent-templates = "ghrah-subject-project/web/dist"
 core-abilities = "ghrah-core/web/dist"
+agentconf-client = "ghrah-agentconf-client/web/dist"
 
 [settings.observer.placements.subject-navigation]
 parent = "subject-project"
@@ -64,6 +72,29 @@ slot = "agent-templates"
 [settings.observer.placements.core-abilities]
 parent = "subject-settings"
 slot = "ability"
+
+[settings.observer.placements.agentconf-client]
+parent = "subject-settings"
+slot = "connections"
+
+[[access]]
+subject = "agentconf-client"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "observer"
+resource = "agentconf-client"
+actions = [
+    "status", "provider_list", "provider_get", "provider_create", "provider_update",
+    "provider_delete", "provider_references", "endpoint_list", "endpoint_get", "endpoint_create",
+    "endpoint_update", "endpoint_delete", "endpoint_resolve", "capability_list", "capability_get",
+]
+
+[[access]]
+subject = "subject-project"
+resource = "agentconf-client"
+actions = ["model_endpoint_names"]
 
 [[access]]
 subject = "subject-project"

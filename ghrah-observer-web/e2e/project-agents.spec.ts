@@ -17,6 +17,8 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
       .replace('".ghrah-data/core-management"', JSON.stringify(join(directory, "core")))
       .replace('".ghrah-data/abilities"', JSON.stringify(join(directory, "installed")))
+      .replace("[settings.agentconf-client]\n",
+        `[settings.agentconf-client]\nagentconf_db_path = ${JSON.stringify(join(directory, "agentconf.db"))}\n`)
       .replace('workspace_roots = ["."]', `workspace_roots = [${JSON.stringify(directory)}]`)
       + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n');
     runtime = await start(manifest, socket);

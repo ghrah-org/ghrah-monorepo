@@ -12,7 +12,7 @@ SCHEMES = [
 NODES = {
     "navigation": ("subject.navigation", "navigation.js", ["instance"]),
     "instance": ("subject.instance-management", "instance.js", ["settings"]),
-    "settings": ("subject.settings", "settings.js", ["agent-templates", "ability"]),
+    "settings": ("subject.settings", "settings.js", ["agent-templates", "ability", "connections"]),
     "templates": ("subject.agent-templates", "template-page.js", []),
 }
 

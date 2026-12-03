@@ -82,15 +82,28 @@ def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
 
 def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
     path = tmp_path / "agentconf.sqlite3"
+    alias = " " + "用" * 254 + " "
     with AgentsConfig(path) as config:
         config.create_provider("fixture", "http", "http://127.0.0.1:1", api_key="fixture")
         config.create_model_endpoint("fixture", "default", "llm", "openai")
+        config.create_model_endpoint("fixture", alias, "llm", "openai.chat_completions")
+        config.create_model_endpoint("fixture", "x" * 257, "llm", "openai")
         config.create_model_endpoint(
             "fixture", "vector", "embedding", "openai", model_type="embedding"
         )
     with open_database(tmp_path / "project.sqlite3") as db:
-        conn = TemplateProtocol(Templates(db), path)
+        store = Templates(db)
+        conn = TemplateProtocol(store, path)
         assert conn.invoke("observer", "template_endpoints", {}) == {
-            "items": ["default"],
+            "items": [alias, "default"],
             "next_cursor": None,
         }
+        assert conn.endpoints(cursor=alias) == {"items": ["default"], "next_cursor": None}
+        filtered = TemplateProtocol(store, path, ["openai.chat_completions"])
+        assert filtered.endpoints() == {"items": [alias], "next_cursor": None}
+        saved = store.create(
+            "observer",
+            request_id="alias",
+            config={"namespace": "example", "name": "alias", "endpoint_name": alias},
+        ).value
+        assert store.get(template_id=saved["template_id"])["endpoint_name"] == alias

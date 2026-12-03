@@ -44,7 +44,7 @@ class Workspaces:
             database.with_suffix(".lock"),
             Path(str(database) + "-wal"),
             Path(str(database) + "-shm"),
-            *(Path(root).resolve() for root in protected),
+            *(Path(root).expanduser().resolve() for root in protected),
         )
         if any(not root.is_dir() for root in self._roots):
             raise ValueError("Workspace 根必须是目录")

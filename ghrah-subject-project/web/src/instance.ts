@@ -142,7 +142,8 @@ export default defineComponent({
           enabled: hasSettings && availableRoutes.value.includes("agent-templates") },
         { slot: "ability", label: "能力管理", glyph: "◇",
           enabled: hasSettings && availableRoutes.value.includes("ability") },
-        { slot: "models", label: "模型与 MCP 管理", glyph: "⇄", enabled: false },
+        { slot: "connections", label: "模型与 MCP 管理", glyph: "⇄",
+          enabled: hasSettings && availableRoutes.value.includes("connections") },
         { slot: "system", label: "系统设置", glyph: "⚙", enabled: hasSettings },
       ] as const;
       const menuTrigger = {
@@ -196,7 +197,7 @@ export default defineComponent({
                 onClick: () => {
                   if (slot === "user") editName();
                   else {
-                    settingsRoute.value = slot === "agent-templates" || slot === "ability" ? slot : null;
+                    settingsRoute.value = slot === "system" ? null : slot;
                     settingsOpen.value = true;
                     close();
                   }

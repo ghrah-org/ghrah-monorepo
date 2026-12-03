@@ -78,17 +78,27 @@ Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通�
 uv run --locked ghrah-init --manifest examples/subject-abilities.toml
 ```
 
-在 Project 左下角用头像或齿轮打开实例菜单。选择「能力管理」或「Agent 模板设置」会打开实例设置，并定位到左栏的相应页面。同一区域显示 Observer 目录连接状态和实际地址，点地址可断开或重连。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
+在 Project 左下角用头像或齿轮打开实例菜单。选择「能力管理」、「Agent 模板设置」或「模型与 MCP 管理」会打开实例设置，并定位到左栏的相应页面。同一区域显示 Observer 目录连接状态和实际地址，点地址可断开或重连。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
 
 在清单的 `settings.core-abilities.ability_install_root` 中指定安装目录，示例默认使用 `.ghrah-data/abilities`。在能力目录点「导入能力包」，可选择或拖入最大 256 MiB 的 ZIP。Core 校验归档、安装指定版本并刷新能力目录。同版本同摘要可重复导入，同版本内容不同会报冲突。安装后的定义位于 `<namespace>/<name>/<version>/ability.yaml`，记录位于同级的 `<version>.lock.yaml`。目录若由其他方式改动，可点「重新加载能力包」。
 
 ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` / `Output` 的 Python Operation 和 `origin: mcp` 声明。需要动态生成模型的 Operation 应随包提供构建好的 `ability.yaml`。导入阶段只读取 Python 源码。获得授权的 Operation 在实际调用时通过受信安装目录加载。MCP 声明只引用部署配置中的服务名称，Core 连接该服务读取工具并生成快照。
 
-「Agent 模板」归当前 Subject 实例管理，可以在尚未选择 Project 时新建、编辑、查看历史修订和归档。模板存入 Subject 的 `project.sqlite3`，能力选择读取 Core 的实时目录。可用 `settings.subject-project.agentconf_db_path` 指定 Agentconf 数据库，表单只读取 LLM 端点名称，也支持手动填写。自定义发行版中，`settings.subject-project.template_management = true` 启用模板 Web 路由。
+「Agent 模板」归当前 Subject 实例管理，可以在尚未选择 Project 时新建、编辑、查看历史修订和归档。模板存入 Subject 的 `project.sqlite3`，能力选择读取 Core 的实时目录。模板表单通过 Agentconf 客户端读取 LLM 端点，另有手动填写入口。自定义发行版中，`settings.subject-project.template_management = true` 启用模板 Web 路由。
 
 Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
 
-选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。启动时固定 Workspace 工作目录，停止时释放绑定。要使用现有 Agentconf 数据库，可在清单的 `settings.project-agent-runtime.agentconf_db_path` 指定路径。
+选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。启动时固定 Workspace 工作目录，停止时释放绑定。
+
+### 实例模型设置
+
+从左下角的「模型与 MCP 管理」进入「模型」。在「提供商」保存基础地址和密钥，在「模型端点」选择提供商、接口格式及请求的模型。可以在「能力表」查看本地档案，也可以将档案绑定到端点并查看静态解析结果。模板和 Project Agent 从同一份目录取得 LLM 端点，本示例提供 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种接口格式的候选。已运行的 Agent 会在下次启动时重新读取配置。端点改名后，需更新引用该名称的模板和 Agent。
+
+默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
+
+自定义发行版若使用另一份配置库，请在 `settings.agentconf-client.agentconf_db_path` 与 `settings.project-agent-runtime.agentconf_db_path` 填入相同的绝对路径，并将库的父目录加入 `settings.subject-project.workspace_protected_roots`。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject-project.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject-project.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
+
+### 独立 Core Ability 装配
 
 独立发行版可以使用 `ghrah-agent-runtime/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
 
