@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
@@ -20,6 +21,8 @@ from ghrah.subject.evolution.core.domain.layout import TaskLayout
 from ghrah.subject.evolution.core.domain.models import Patch
 from ghrah.subject.evolution.core.domain.ports import PatchJudge
 from ghrah.subject.evolution.core.tasks.store import TaskStore
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "apply_patch",
@@ -190,12 +193,26 @@ def run_member_synthesis(
     base_files = load_member_files(base_skill) if base_skill.is_dir() else {}
     skill_file = base_skill / "SKILL.md"
     member_text = skill_file.read_text(encoding="utf-8") if skill_file.is_file() else ""
+    logger.info(
+        "[evolution:%s] member %s P10 start records=%s",
+        task_id,
+        member_key,
+        len(records),
+    )
     result = synthesize_member(
         member_key,
         member_text,
         records,
         judge,
         base_files=base_files,
+    )
+    logger.info(
+        "[evolution:%s] member %s P10 done proposed=%s applied=%s rejected=%s",
+        task_id,
+        member_key,
+        result["proposed"],
+        len(result["applied"]),
+        len(result["rejected"]),
     )
     patch_dir = member_dir / "patch" / "files"
     if patch_dir.exists():

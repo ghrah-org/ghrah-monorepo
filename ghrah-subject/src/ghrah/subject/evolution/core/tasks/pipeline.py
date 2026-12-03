@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,8 @@ from ghrah.subject.evolution.core.release.evaluation import evaluate_task, evalu
 from ghrah.subject.evolution.core.tasks.service import run_task
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
+logger = logging.getLogger(__name__)
+
 __all__ = ["run_task_end_to_end"]
 
 
@@ -47,11 +50,24 @@ def run_task_end_to_end(
     """跑完整知识轨；返回每阶段结果与最终 decision。"""
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
+    logger.info("[evolution:%s] stage 1/5 ingest start", task_id)
     ingest = run_task(task_id, out_root=root, judge=goal_judge, now=now)
+    goal_report = ingest.get("goal_report")
+    logger.info(
+        "[evolution:%s] stage 1/5 ingest done status=%s pool=%s included=%s "
+        "excluded=%s needs_review=%s",
+        task_id,
+        ingest.get("status"),
+        goal_report.total if goal_report is not None else None,
+        len(goal_report.included) if goal_report is not None else None,
+        len(goal_report.excluded) if goal_report is not None else None,
+        len(goal_report.needs_review) if goal_report is not None else None,
+    )
     if ingest.get("status") == "rejected":
         return {"task_id": task_id, "status": "rejected", "ingest": ingest}
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
+    logger.info("[evolution:%s] stage 2/5 member analysis start", task_id)
     members = run_pending_subtasks(
         task_id,
         root=root,
@@ -59,11 +75,15 @@ def run_task_end_to_end(
         now=now,
         should_cancel=should_cancel,
     )
+    logger.info("[evolution:%s] stage 2/5 member analysis done members=%s", task_id, len(members))
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
     synthesis: list[dict[str, Any]] = []
     with TaskStore(Path(root) / task_id / "evolution.db") as store:
         subtasks = store.list_subtasks(task_id)
+    logger.info(
+        "[evolution:%s] stage 3/5 patch synthesis start subtasks=%s", task_id, len(subtasks)
+    )
     for subtask in subtasks:
         if subtask.status != "succeeded":
             continue
@@ -75,12 +95,23 @@ def run_task_end_to_end(
                 judge=patch_judge,
             )
         )
+    logger.info(
+        "[evolution:%s] stage 3/5 patch synthesis done patches=%s",
+        task_id,
+        sum(int(item.get("patch_changes", 0)) for item in synthesis),
+    )
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
     layout = TaskLayout(Path(root) / task_id)
     with TaskStore(layout.task_db) as store:
         store.update_task(task_id, status="aggregating")
+    logger.info("[evolution:%s] stage 4/5 aggregate start", task_id)
     aggregated = aggregate_task(task_id, root=root)
+    logger.info(
+        "[evolution:%s] stage 4/5 aggregate done status=%s",
+        task_id,
+        aggregated.get("status"),
+    )
     if aggregated.get("status") == "no_patch":
         return {
             "task_id": task_id,
@@ -92,10 +123,16 @@ def run_task_end_to_end(
         }
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
+    logger.info("[evolution:%s] stage 5/5 evaluation start", task_id)
     if replay is not None:
         evaluation = evaluate_with_replay(task_id, root=root, replay=replay)
     else:
         evaluation = evaluate_task(task_id, root=root)
+    logger.info(
+        "[evolution:%s] stage 5/5 evaluation done decision=%s",
+        task_id,
+        evaluation.get("decision"),
+    )
     decision = str(evaluation.get("decision", "manual_review"))
     adopted: dict[str, Any] | None = None
     if decision == "adopt":

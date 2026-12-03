@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,8 @@ from ghrah.subject.evolution.core.source.sqlite import SqliteSessionSource
 from ghrah.subject.evolution.core.source.trajectory import normalize_session
 from ghrah.subject.evolution.core.tasks.sources import grouped_pool_refs
 from ghrah.subject.evolution.core.tasks.store import TaskStore
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "analyze_member",
@@ -272,6 +275,13 @@ def run_member_subtask(
     try:
         trajectories = _trajectories(layout, snapshot)
         outcomes = _load_outcomes(layout)
+        logger.info(
+            "[evolution:%s] member %s analysis start trajectories=%s outcomes=%s",
+            task_id,
+            member_key,
+            len(trajectories),
+            len(outcomes),
+        )
         skill_path = Path(str(ability["package_root"])) / "skills" / member_key / "SKILL.md"
         member_text = skill_path.read_text(encoding="utf-8") if skill_path.is_file() else ""
         result = analyze_member(
@@ -289,6 +299,12 @@ def run_member_subtask(
         )
         member_dir = layout.member_dir(member_key)
         _write_json(member_dir / "records.json", result)
+        logger.info(
+            "[evolution:%s] member %s analysis done records=%s",
+            task_id,
+            member_key,
+            len(result.get("records", [])),
+        )
         _write_json(
             member_dir / "outcome.json",
             {
@@ -303,6 +319,7 @@ def run_member_subtask(
             store.update_subtask(task_id, member_key, status="succeeded")
         return result
     except Exception as exc:
+        logger.exception("[evolution:%s] member %s analysis failed: %s", task_id, member_key, exc)
         with TaskStore(layout.task_db) as store:
             store.update_subtask(
                 task_id,
@@ -325,6 +342,12 @@ def run_pending_subtasks(
     layout = TaskLayout(Path(root) / task_id)
     with TaskStore(layout.task_db) as store:
         subtasks = store.list_subtasks(task_id)
+    logger.info(
+        "[evolution:%s] member subtasks pending=%s total=%s",
+        task_id,
+        sum(1 for item in subtasks if item.status == "pending"),
+        len(subtasks),
+    )
     results: list[dict[str, Any]] = []
     for subtask in subtasks:
         if should_cancel is not None and should_cancel():

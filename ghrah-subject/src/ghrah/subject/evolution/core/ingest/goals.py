@@ -16,6 +16,7 @@ P0 由 ``GoalJudge`` 端口提供；本模块只做三件事：
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -33,6 +34,8 @@ from ghrah.subject.evolution.core.domain.models import (
     SessionTrajectory,
 )
 from ghrah.subject.evolution.core.domain.ports import GoalJudge
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["EXCLUDE_RATIO_THRESHOLD", "identify_goals"]
 
@@ -192,12 +195,29 @@ def identify_goals(
     if not 0.0 <= exclude_ratio_threshold <= 1.0:
         raise GoalDecisionError("exclude_ratio_threshold 必须在 [0, 1] 内")
     records: list[GoalRecord] = []
-    for trajectory in trajectories:
+    total_trajectories = len(trajectories)
+    for index, trajectory in enumerate(trajectories, start=1):
+        logger.info(
+            "P0 %s/%s start traj=%s session=%s",
+            index,
+            total_trajectories,
+            trajectory.traj_id,
+            trajectory.session_id,
+        )
         decision = _decide(trajectory, judge)
         record = GoalRecord(
             trajectory=trajectory,
             decision=decision,
             filter_status=_filter_status(decision),
+        )
+        logger.info(
+            "P0 %s/%s done traj=%s status=%s relevant=%s confidence=%s",
+            index,
+            total_trajectories,
+            trajectory.traj_id,
+            record.filter_status,
+            decision.relevant,
+            decision.confidence,
         )
         records.append(record)
         if trajectory_root is not None:

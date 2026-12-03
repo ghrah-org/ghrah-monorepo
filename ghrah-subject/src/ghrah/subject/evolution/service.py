@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import shutil
 import threading
 import time
@@ -44,6 +45,8 @@ from ghrah.subject.evolution.core import (
 from ghrah.subject.evolution.core.domain.errors import EvolutionError
 
 __all__ = ["EvolutionConfig", "EvolutionService"]
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "deepseek-v4.1-flash-阿里云"
 
@@ -515,6 +518,7 @@ class EvolutionService:
         layout = TaskLayout(self.config.root / task_id)
         if not layout.task_json.is_file():
             raise TaskNotFoundError(f"任务不存在: {task_id}")
+        logger.info("[evolution:%s] start requested", task_id)
         existing = self._jobs.get(task_id)
         if existing is not None and not existing.done():
             return {"task_id": task_id, "job": "running"}
@@ -542,6 +546,7 @@ class EvolutionService:
                 return {"task_id": task_id, "job": "queued", "status": status}
             return {"task_id": task_id, "job": "not_pending", "status": status}
         asyncio.create_task(self.execute_claim(task_id))
+        logger.info("[evolution:%s] queued for execution", task_id)
         return {"task_id": task_id, "job": "queued"}
 
     async def retry(self, task_id: str) -> dict[str, Any]:
@@ -549,6 +554,7 @@ class EvolutionService:
         layout = TaskLayout(self.config.root / task_id)
         if not layout.task_json.is_file():
             raise TaskNotFoundError(f"任务不存在: {task_id}")
+        logger.info("[evolution:%s] retry requested", task_id)
         existing = self._jobs.get(task_id)
         if existing is not None and not existing.done():
             return {"task_id": task_id, "job": "running"}
@@ -559,6 +565,7 @@ class EvolutionService:
             if not store.reset_failed_task(task_id):
                 return {"task_id": task_id, "job": "not_pending"}
         self._clear_retry_artifacts(layout)
+        logger.info("[evolution:%s] retry reset complete", task_id)
         return await self.start(task_id)
 
     @staticmethod
@@ -712,6 +719,7 @@ class EvolutionService:
         endpoint = str(request.get("model_endpoint") or self.config.default_model)
         mode = str(request.get("mode") or self.config.mode)
         cancel_event = self._cancel_events.get(task_id) or threading.Event()
+        logger.info("[evolution:%s] run start mode=%s endpoint=%s", task_id, mode, endpoint)
         try:
             from agentconf import AgentsConfig
             from ghrah.llm.factory import LLMFactory
@@ -746,11 +754,18 @@ class EvolutionService:
                     "participation": (result.get("participation") or {}).get("summary"),
                     "finished_at": _now(),
                 }
+            logger.info(
+                "[evolution:%s] run finished status=%s decision=%s",
+                task_id,
+                result.get("status"),
+                result.get("decision"),
+            )
             (layout.root / "run_result.json").write_text(
                 json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
         except Exception as exc:  # noqa: BLE001 - 后台任务必须留痕
+            logger.exception("[evolution:%s] run failed: %s", task_id, exc)
             if cancel_event.is_set():
                 (layout.root / "run_cancelled.json").write_text(
                     json.dumps({"cancelled": True, "at": _now()}, ensure_ascii=False, indent=2)
