@@ -74,6 +74,7 @@ import { useProjectsStore } from "./stores/projects.js";
 import { useRoomsStore } from "./stores/rooms.js";
 import { useSessionsStore } from "./stores/sessions.js";
 import { useTasksStore } from "./stores/tasks.js";
+import { useTranscriptStore } from "./stores/transcript.js";
 import type { TranscriptReader } from "./transcript-reader.js";
 import type { TurnApiClient } from "./turn-api.js";
 
@@ -118,6 +119,7 @@ export function connectStores(
   const abilityPackages = useAbilityPackagesStore();
   const batcher = options.batcher ?? createFrameBatcher();
   const transcript = options.transcriptReader;
+  const roomActivity = transcript ? useTranscriptStore() : undefined;
   transcript?.onRoomUnavailable(clearRoomDerived);
   const pendingHitlReads = new Map<string, ReturnType<typeof createHttpAbortController>>();
   const restoredHitlAgents = new Set<string>();
@@ -192,6 +194,7 @@ export function connectStores(
   });
   client.onDisconnected(() => {
     connection.setDisconnected();
+    roomActivity?.resetActivity();
     transcript?.pause();
     cancelHitlRecovery();
   });
@@ -244,6 +247,19 @@ export function connectStores(
     const payload = msg.payload as ActionChainUpdatedPayload;
     const node = payload.node;
     if (!node) return;
+    const context = node.metadata?.delivery_context;
+    const scope =
+      context && typeof context === "object" && "room_id" in context
+        ? (stringField(context.room_id) ?? undefined)
+        : undefined;
+    if (connection.state === "connected" && msg.timestamp != null && node.turn_id) {
+      roomActivity?.noteActivity(
+        { projectId: payload.project_id, agentId: payload.agent_id },
+        node.turn_id,
+        scope,
+        { kind: "node", at: msg.timestamp * 1000, node },
+      );
+    }
     batcher.add(() => {
       // U3b：branch 快照必须与 node 归桶一致——异常事件拒绝推进 Head，
       // 防止把 Head 写到 node 实际不归属的桶。
@@ -292,8 +308,19 @@ export function connectStores(
       client.on(event, (msg: ServerMessage) => {
         if (event === EventType.AGENT_RESPONSE) {
           const payload = msg.payload as AgentResponsePayload;
+          const roomId = stringField(payload.metadata?.room_id) ?? undefined;
+          const turnId = stringField(payload.metadata?.turn_id) ?? undefined;
+          if (connection.state === "connected" && msg.timestamp != null) {
+            roomActivity?.noteActivity(
+              { projectId: payload.project_id, agentId: payload.agent_id },
+              turnId,
+              roomId,
+              { kind: "response", at: msg.timestamp * 1000 },
+            );
+          }
           transcript.invalidateAgent(payload.project_id, payload.agent_id, rooms.activeRooms, {
-            roomId: stringField(payload.metadata?.room_id) ?? undefined,
+            roomId,
+            turnId,
           });
         } else {
           const payload = msg.payload as
@@ -306,14 +333,30 @@ export function connectStores(
     }
   }
 
-  client.on(EventType.CONTEXT_USAGE_UPDATED, (msg: ServerMessage) =>
+  client.on(EventType.CONTEXT_USAGE_UPDATED, (msg: ServerMessage) => {
+    const payload = msg.payload as ContextUsageUpdatedPayload;
+    if (
+      connection.state === "connected" &&
+      msg.timestamp != null &&
+      (payload.phase === "pre_call" || payload.phase === "post_call")
+    ) {
+      roomActivity?.noteActivity(
+        { projectId: payload.project_id, agentId: payload.agent_id },
+        stringField(payload.turn_id) ?? undefined,
+        undefined,
+        {
+          kind: payload.phase === "pre_call" ? "generating" : "model_returned",
+          at: msg.timestamp * 1000,
+        },
+      );
+    }
     batcher.add(() =>
       contextUsage.onContextUsageUpdated(
         msg.payload as ContextUsageUpdatedPayload,
         msg.timestamp ?? null,
       ),
-    ),
-  );
+    );
+  });
 
   client.on(SystemType.COMMAND_RESULT, (msg: ServerMessage) => {
     const payload = msg.payload as CommandResultPayload;
@@ -494,7 +537,13 @@ export function connectStores(
     const payload = msg.payload as RoomLogEventPayload;
     if (!payload.entry) return;
     const room = rooms.activeRooms.get(payload.entry.room_id);
-    if (room) transcript?.invalidate({ projectId: room.project_id, roomId: room.room_id });
+    if (!room) return;
+    const target = { projectId: room.project_id, roomId: room.room_id };
+    const requestId = stringField(payload.entry.data?.request_id);
+    if (requestId && payload.entry.id && payload.entry.author_type === "human") {
+      transcript?.acknowledgeRoomLog(target, payload.entry.id, requestId);
+    }
+    transcript?.invalidate(target);
   });
 
   const ordinaryProjectEvent = (msg: ServerMessage) => {
@@ -821,6 +870,7 @@ export function connectStores(
     client.clearLifecycleCallbacks();
     if (transcript) {
       for (const eventType of transcriptEvents) client.off(eventType);
+      roomActivity?.resetActivity();
       transcript.dispose();
     }
     cancelHitlRecovery();

@@ -1942,11 +1942,20 @@ class SqliteMessageStore(SqliteTurnStore):
         target_branch_id: str | None = None,
     ) -> str:
         routes = dict(target_sessions or {})
+        stored_metadata = dict(metadata or {})
+        # 候选轮次是受理时的约束，不属于持久消息或发送方的幂等参数。
+        allowed_turn_ids = stored_metadata.pop("allowed_injection_turn_ids", None)
+        if allowed_turn_ids is not None and (
+            not isinstance(allowed_turn_ids, list)
+            or not all(isinstance(turn_id, str) for turn_id in allowed_turn_ids)
+        ):
+            raise ValueError("allowed_injection_turn_ids must be a list of strings")
+        allowed_turns_json = json.dumps(allowed_turn_ids) if allowed_turn_ids is not None else None
         parts = [list(recipients), content, kind.value, reply_to]
         if sender_session_id is not None or routes:
             parts.extend([sender_session_id, sorted(routes.items())])
-        if metadata or external_sender:
-            parts.extend([dict(metadata or {}), external_sender])
+        if stored_metadata or external_sender:
+            parts.extend([stored_metadata, external_sender])
         if target_branch_id is not None:
             parts.append({"target_branch_id": target_branch_id})
         if delivery_policy != "queue" or not await_reply:
@@ -1987,7 +1996,7 @@ class SqliteMessageStore(SqliteTurnStore):
                 time.time(),
                 origin_node_id,
                 sender_session_id,
-                json.dumps(dict(metadata or {}), ensure_ascii=False),
+                json.dumps(stored_metadata, ensure_ascii=False),
                 int(external_sender),
             ),
         )
@@ -2034,10 +2043,12 @@ class SqliteMessageStore(SqliteTurnStore):
                     "WHERE agent_name=? AND session_id=? AND status IN ('open','waiting_hitl') "
                     "AND NOT EXISTS (SELECT 1 FROM mm_deliveries opener "
                     "WHERE opener.delivery_id=turns.opener_delivery_id "
-                    "AND opener.target_branch_id IS NOT NULL)) "
+                    "AND opener.target_branch_id IS NOT NULL) "
+                    "AND (? IS NULL OR EXISTS ("
+                    " SELECT 1 FROM json_each(?) WHERE value=turns.turn_id))) "
                     "WHERE delivery_id=? AND state='pending' AND turn_id IS NULL "
                     "AND consumed_node_id IS NULL AND blocked_reason IS NULL AND parked=0",
-                    (target, session, delivery_id),
+                    (target, session, allowed_turns_json, allowed_turns_json, delivery_id),
                 )
         if (metadata or {}).get("room_projection"):
             await db.execute(

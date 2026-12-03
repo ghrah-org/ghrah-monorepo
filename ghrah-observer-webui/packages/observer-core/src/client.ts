@@ -14,6 +14,7 @@ import {
   CommandType,
   type ContentBlock,
   generateRequestId,
+  type RoomSendPayload,
   type RoomSubjectType,
   ServerClient,
   type ServerMessage,
@@ -43,6 +44,11 @@ export interface CreateProjectOptions {
 export interface RoomLifecycleTarget {
   roomId: string;
   expectedVersion: number;
+}
+
+export interface RoomSendOptions {
+  deliveryPolicy?: RoomSendPayload["delivery_policy"];
+  requestId?: string;
 }
 
 export interface ProjectLifecycleTarget {
@@ -925,11 +931,18 @@ export class ObserverClient extends ServerClient {
     data: Record<string, unknown>,
     author = "user",
     authorType: RoomSubjectType = "human",
+    options: RoomSendOptions = {},
   ): Promise<CommandResultPayload> {
     const msg: ServerMessage = {
       type: CommandType.ROOM_SEND,
-      payload: { room_id: roomId, author, author_type: authorType, data },
-      request_id: generateRequestId(),
+      payload: {
+        room_id: roomId,
+        author,
+        author_type: authorType,
+        data,
+        ...(options.deliveryPolicy && { delivery_policy: options.deliveryPolicy }),
+      },
+      request_id: options.requestId ?? generateRequestId(),
       client_type: ClientType.OBSERVER,
     };
     return this.request(msg, 30_000);

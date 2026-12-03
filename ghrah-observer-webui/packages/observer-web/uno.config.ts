@@ -56,7 +56,7 @@ export default defineConfig({
       "box-border rounded-md border border-solid border-chat-input-border bg-chat-input text-chat-body text-chat-font font-inherit w-full px-3 py-2 resize-none placeholder:text-chat-subtle focus:outline-none focus:ring-2 focus:ring-chat-focus min-w-0 min-h-chat-input max-h-40 overflow-y-auto disabled:opacity-50 disabled:cursor-not-allowed",
     "chat-conversation": "box-border mx-auto w-full max-w-conversation min-w-0",
     "chat-composer":
-      "box-border mx-auto w-full max-w-composer min-w-0 shrink-0 my-4 rounded-chat-card bg-[var(--color-surface)] shadow-[var(--shadow-chat-composer)]",
+      "box-border mx-auto w-full max-w-composer min-w-0 shrink-0 my-4 rounded-chat-card bg-[var(--color-surface)]",
     "chat-target-chip-base":
       "px-2 py-0.5 rounded-full text-xs leading-meta border border-solid transition-colors",
     "chat-target-chip":
@@ -66,8 +66,6 @@ export default defineConfig({
     "chat-hint": "text-xs leading-meta text-[color:var(--color-text-subtle)]",
     "chat-mention-list":
       "absolute bottom-full mb-1 left-0 right-0 max-h-40 overflow-y-auto rounded-md border border-solid border-[color:var(--color-border-strong)] bg-[var(--color-surface)] shadow-[var(--ui-panel-shadow)] z-10",
-    "chat-mention-item":
-      "px-3 py-1.5 text-chat-font cursor-pointer hover:bg-[var(--color-surface-3)] text-[color:var(--color-text)]",
     "field-select": "field h-8 w-full appearance-none pl-2 pr-8",
     "field-select-wrap": "relative block min-w-0",
     "field-chevron":

@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 import type { ActionNode } from "@ghrah/protocol";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { abilityClass } from "./ability-class.js";
+import { chainToken, nodeClass, nodeStatus } from "./ability-class.js";
 import type { LayoutNode } from "./layout-graph.js";
 import { DEFAULT_NODE_WIDTH } from "./layout-graph.js";
 
@@ -25,8 +25,20 @@ const CARD_HEIGHT = 48;
 const NODE_WIDTH = DEFAULT_NODE_WIDTH;
 
 const node = computed<ActionNode>(() => props.layoutNode.node);
-const cls = computed(() => abilityClass(node.value.ability_names ?? []));
-const abilitySummary = computed(() => (node.value.ability_names ?? []).join(",") || "—");
+const cls = computed(() => nodeClass(node.value));
+const status = computed(() => nodeStatus(node.value));
+const kindLabel = computed(() => t(`room.verb.${cls.value}`));
+const abilitySummary = computed(() => node.value.ability_names.join(", "));
+const statusLabel = computed(() =>
+  status.value === "running" || status.value === "failed"
+    ? t(`room.node.status.${status.value}`)
+    : "",
+);
+const caption = computed(() => {
+  if (statusLabel.value) return `${kindLabel.value} · ${statusLabel.value}`;
+  if (cls.value === "compact") return kindLabel.value;
+  return abilitySummary.value || kindLabel.value;
+});
 const timeStr = computed(() => {
   const ts = node.value.timestamp;
   if (!ts) return "";
@@ -34,6 +46,11 @@ const timeStr = computed(() => {
   return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString(locale.value);
 });
 const metaLine = computed(() => `${timeStr.value} iter=${node.value.iteration ?? 0}`);
+const accessibleLabel = computed(() =>
+  [kindLabel.value, abilitySummary.value, statusLabel.value, metaLine.value]
+    .filter(Boolean)
+    .join(" · "),
+);
 const topY = computed(() => props.layoutNode.y - CARD_HEIGHT / 2);
 
 function onSelect(): void {
@@ -45,15 +62,18 @@ function onSelect(): void {
 <template>
   <g
     class="ac-node"
-    :class="[`ac-node--${cls}`, { selected: props.selected }]"
+    :class="[`ac-node--${cls}`, status && `ac-node--${status}`, { selected: props.selected }]"
+    :style="{ '--chain-node-color': chainToken(cls) }"
     :transform="`translate(${layoutNode.x}, ${topY})`"
     tabindex="0"
     role="button"
-    :aria-label="`${metaLine} | ${abilitySummary}`"
+    :aria-label="accessibleLabel"
+    :aria-pressed="props.selected"
     @click.stop="onSelect"
     @keydown.enter.prevent="onSelect"
     @keydown.space.prevent="onSelect"
   >
+    <title>{{ accessibleLabel }}</title>
     <rect class="ac-node-box" :width="NODE_WIDTH" :height="CARD_HEIGHT" rx="6" />
     <circle class="ac-node-dot" cx="10" cy="24" r="3.5" />
     <rect
@@ -65,7 +85,7 @@ function onSelect(): void {
       rx="1.5"
     />
     <text class="ac-node-meta" x="20" y="20">{{ metaLine }}</text>
-    <text class="ac-node-abilities" x="20" y="36">{{ abilitySummary }}</text>
+    <text class="ac-node-abilities" x="20" y="36">{{ caption }}</text>
     <text
       v-if="layoutNode.isHead"
       class="ac-node-badge ac-node-badge--head"

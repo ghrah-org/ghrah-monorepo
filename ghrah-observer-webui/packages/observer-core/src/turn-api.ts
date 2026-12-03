@@ -7,6 +7,7 @@ import {
   RoomTranscriptSchema,
   TurnDetailSchema,
   TurnListSchema,
+  TurnNodesPageSchema,
   type TurnRollbackPreviewView,
   TurnRollbackPreviewViewSchema,
 } from "@ghrah/protocol";
@@ -30,6 +31,11 @@ interface ReadOptions {
 export interface TranscriptPageOptions extends ReadOptions {
   beforeSeq?: number;
   sinceSeq?: number;
+  limit?: number;
+}
+
+export interface TurnNodesPageOptions extends ReadOptions {
+  beforeNodeId?: string;
   limit?: number;
 }
 
@@ -88,6 +94,22 @@ export class TurnApiClient {
       TurnDetailSchema,
       `${agentPath(projectId, agentId)}/turns/${encodeURIComponent(turnId)}`,
       options,
+    );
+  }
+
+  turnNodes(
+    projectId: string,
+    agentId: string,
+    turnId: string,
+    options: TurnNodesPageOptions = {},
+  ) {
+    return this.get(
+      TurnNodesPageSchema,
+      `${agentPath(projectId, agentId)}/turns/${encodeURIComponent(turnId)}/nodes`,
+      {
+        query: { before_node_id: options.beforeNodeId, limit: options.limit },
+        signal: options.signal,
+      },
     );
   }
 

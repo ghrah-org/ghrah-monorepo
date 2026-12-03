@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import type { RoomTranscriptView, TurnCardView } from "@ghrah/protocol";
+import type { RoomTranscriptView, TranscriptEntryView, TurnCardView } from "@ghrah/protocol";
 import { watch } from "vue";
 import { createHttpAbortController, HttpError } from "./http.js";
 import { roomKey, type RoomTarget } from "./scope.js";
@@ -22,10 +22,17 @@ const POLL_DELAY = 1000;
 const MAX_INCREMENTAL_PAGES = 5;
 const MAX_SUPPLEMENTAL_READS = 2;
 
+export interface RoomHistoryPosition {
+  firstSeq: number;
+  lastSeq: number;
+}
+
 interface RoomWork {
   state: TranscriptRoom;
   request: ReturnType<typeof createHttpAbortController>;
   tail: Promise<void>;
+  older?: Promise<void>;
+  gap?: Promise<void>;
   turnIds: Set<string>;
   timer?: unknown;
   scheduledAt: number;
@@ -36,10 +43,11 @@ interface RoomWork {
   unavailable: boolean;
 }
 
-export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript" | "turnDetail">) {
+export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript" | "turnNodes">) {
   const store = useTranscriptStore();
   const chat = useChatStore();
   const workByRoom = new Map<string, RoomWork>();
+  const historyPositions = new Map<string, RoomHistoryPosition>();
   const waiting: Array<() => void> = [];
   const timers = globalThis as {
     setTimeout?: (handler: () => void, ms: number) => unknown;
@@ -181,19 +189,82 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     return page;
   }
 
-  function applyPage(work: RoomWork, page: RoomTranscriptView, mode: TranscriptPageMode) {
-    store.applyPage(work.state, page, mode);
+  function applyPage(
+    work: RoomWork,
+    page: RoomTranscriptView,
+    mode: TranscriptPageMode,
+    historyGap: number | null = null,
+  ) {
+    store.applyPage(work.state, page, mode, historyGap);
     for (const entry of page.entries) chat.onTranscriptEntry(work.state, entry);
   }
 
-  async function loadDetail(work: RoomWork, turn: TurnCardView) {
+  async function readHistoryPage(work: RoomWork, cursor: number) {
+    const page = await readPage(work, { beforeSeq: cursor, limit: 50 });
+    const next = page.next_before_seq;
+    if (
+      (next !== null && (next >= cursor || !page.entries.some((entry) => entry.seq < cursor))) ||
+      (next === null && page.has_more)
+    ) {
+      throw new HttpError({
+        code: "cursor_stalled",
+        status: 0,
+        message: "transcript 历史游标未前进",
+      });
+    }
+    return page;
+  }
+
+  async function rebuild(work: RoomWork) {
+    const tail = await readPage(work, { limit: 50 });
+    if (!current(work)) return;
+    const position = historyPositions.get(roomKey(work.state));
+    const tailStart = tail.entries[0]?.seq;
+    if (
+      !position ||
+      tail.next_before_seq === null ||
+      tailStart === undefined ||
+      position.firstSeq >= tailStart
+    ) {
+      applyPage(work, tail, "initial");
+      return;
+    }
+
+    const history = await readHistoryPage(work, position.lastSeq + 1);
+    if (!current(work)) return;
+    const latestPosition = historyPositions.get(roomKey(work.state));
+    if (latestPosition && latestPosition !== position) {
+      work.dirty = work.reset = true;
+      return;
+    }
+    if (!history.entries.length || !latestPosition) {
+      applyPage(work, tail, "initial");
+      return;
+    }
+
+    const historyEnd = history.entries.at(-1)!.seq;
+    applyPage(
+      work,
+      {
+        ...tail,
+        entries: [...tail.entries, ...history.entries],
+        turns: [...tail.turns, ...history.turns],
+        next_before_seq: history.next_before_seq,
+      },
+      "initial",
+      historyEnd + 1 < tailStart ? tail.next_before_seq : null,
+    );
+  }
+
+  async function loadDetail(work: RoomWork, turn: TurnCardView, beforeNodeId?: string) {
     const target: TurnTarget = {
       projectId: work.state.projectId,
       agentId: turn.agent_name,
       turnId: turn.turn_id,
     };
     try {
-      const detail = await api.turnDetail(target.projectId, target.agentId, target.turnId, {
+      const detail = await api.turnNodes(target.projectId, target.agentId, target.turnId, {
+        ...(beforeNodeId === undefined ? {} : { beforeNodeId }),
         signal: work.request.signal,
       });
       if (detail.turn.turn_id !== target.turnId || detail.turn.agent_name !== target.agentId) {
@@ -204,13 +275,27 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         });
       }
       if (current(work) && work.state.turns.get(target.turnId)?.agent_name === target.agentId) {
-        store.setTurnDetail(work.state, target, detail);
+        store.setTurnDetail(work.state, target, detail, beforeNodeId);
       }
     } catch (error) {
       if (!current(work)) return;
       if (error instanceof HttpError && error.status === 404)
         store.removeTurn(work.state, target.turnId);
       else throw error;
+    }
+  }
+
+  async function loadEntry(work: RoomWork, entry: TranscriptEntryView) {
+    const page = await readPage(work, { beforeSeq: entry.seq + 1, limit: 1 }).catch(
+      (error: unknown) => {
+        if (error instanceof HttpError && error.status === 404) return null;
+        throw error;
+      },
+    );
+    const updated = page?.entries[0];
+    if (current(work) && updated?.entry_id === entry.entry_id && updated.seq === entry.seq) {
+      store.replaceEntry(work.state, updated);
+      chat.onTranscriptEntry(work.state, updated);
     }
   }
 
@@ -229,21 +314,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         (!hasActiveDelivery(entry) && !(manual && entry.deliveries.length))
       )
         continue;
-      reads.push(
-        enqueueSupplement(work, async () => {
-          const page = await readPage(work, { beforeSeq: entry.seq + 1, limit: 1 }).catch(
-            (error: unknown) => {
-              if (error instanceof HttpError && error.status === 404) return null;
-              throw error;
-            },
-          );
-          const updated = page?.entries[0];
-          if (current(work) && updated?.entry_id === entry.entry_id && updated.seq === entry.seq) {
-            store.replaceEntry(work.state, updated);
-            chat.onTranscriptEntry(work.state, updated);
-          }
-        }),
-      );
+      reads.push(enqueueSupplement(work, () => loadEntry(work, entry)));
     }
 
     for (const turn of work.state.turns.values()) {
@@ -277,19 +348,29 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     work.unavailable = false;
     const invalidated = new Set(work.turnIds);
     work.turnIds.clear();
+    const rebuilding = work.reset || state.nextSinceSeq === null;
     try {
-      if (work.reset || state.nextSinceSeq === null) {
-        const page = await readPage(work, { limit: 50 });
-        if (!current(work)) return;
-        applyPage(work, page, "initial");
+      if (rebuilding) {
+        const previous = new Map(state.turns);
         work.reset = false;
-        if (page.turns.some(isActiveTurn) || invalidated.size > 0) {
+        await rebuild(work);
+        if (!current(work)) return;
+        if (work.reset) {
+          for (const turnId of invalidated) work.turnIds.add(turnId);
+          return;
+        }
+        if (
+          [...state.turns.values()].some(
+            (turn) => isActiveTurn(turn) || isActiveTurn(previous.get(turn.turn_id) ?? turn),
+          ) ||
+          invalidated.size > 0
+        ) {
           // 首屏历史已可渲染。详情继续排在同一串行队列中。
           void enqueue(work, () =>
             supplement(
               work,
-              new Map(),
-              new Set(page.entries.map((entry) => entry.entry_id)),
+              previous,
+              new Set(state.entries.map((entry) => entry.entry_id)),
               new Set(),
               invalidated,
               false,
@@ -325,6 +406,8 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
       }
       await supplement(work, previous, seenEntries, seenTurns, invalidated, manual);
     } catch (error) {
+      // 失败时保留旧的阅读窗口和游标，重连重试仍走尾页重建。
+      if (rebuilding) work.reset = true;
       recordRefreshFailure(work, error, invalidated);
       throw error;
     }
@@ -350,19 +433,63 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }).finally(() => scheduleNext(work));
   }
 
-  function loadOlder(target: RoomTarget) {
+  function loadHistory(target: RoomTarget, kind: "older" | "gap") {
     const work = workFor(target);
-    return enqueue(work, async () => {
-      const cursor = work.state.nextBeforeSeq;
+    const pending = work[kind];
+    if (pending) return pending;
+    const request = enqueue(work, async () => {
+      if (work.reset) await refresh(work);
+      if (!current(work) || work.reset) return;
+      const state = work.state;
+      const cursor = kind === "gap" ? state.historyGap : state.nextBeforeSeq;
       if (cursor === null) return;
-      const page = await readPage(work, { beforeSeq: cursor, limit: 50 });
-      if (current(work)) applyPage(work, page, "older");
+      const page = await readHistoryPage(work, cursor);
+      if (!current(work)) return;
+      if (kind === "older") {
+        applyPage(work, page, "older");
+        return;
+      }
+      const upperStart = state.entries.findIndex((entry) => entry.seq >= cursor);
+      const lowerEnd = state.entries[upperStart - 1]?.seq;
+      const next = page.next_before_seq;
+      applyPage(
+        work,
+        page,
+        "gap",
+        next !== null && lowerEnd !== undefined && next > lowerEnd + 1 ? next : null,
+      );
+      if (page.entries[0]?.entry_id === state.entries[0]?.entry_id) state.nextBeforeSeq = next;
+    }).finally(() => {
+      work[kind] = undefined;
+      scheduleNext(work);
+    });
+    work[kind] = request;
+    return request;
+  }
+
+  function setHistoryPosition(target: RoomTarget, position: RoomHistoryPosition | null) {
+    const key = roomKey(target);
+    const previous = historyPositions.get(key);
+    if (!position) historyPositions.delete(key);
+    else if (previous?.firstSeq !== position.firstSeq || previous.lastSeq !== position.lastSeq)
+      historyPositions.set(key, position);
+  }
+
+  function refreshRoom(target: RoomTarget, turnId?: string) {
+    const work = workFor(target);
+    return enqueue(work, () => {
+      if (turnId) work.turnIds.add(turnId);
+      return refresh(work, !turnId);
     }).finally(() => scheduleNext(work));
   }
 
-  function refreshRoom(target: RoomTarget) {
-    const work = workFor(target);
-    return enqueue(work, () => refresh(work, true)).finally(() => scheduleNext(work));
+  function refreshEntry(target: RoomTarget, entryId: string): Promise<void> {
+    const work = workByRoom.get(roomKey(target));
+    if (!work) return Promise.resolve();
+    return enqueue(work, async () => {
+      const entry = work.state.entries.find((item) => item.entry_id === entryId);
+      if (entry) await enqueueSupplement(work, () => loadEntry(work, entry));
+    }).finally(() => scheduleNext(work));
   }
 
   function invalidate(target: RoomTarget, turnId?: string) {
@@ -378,6 +505,16 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     const entry = store.entriesOf(target).find((candidate) => candidate.entry_id === entryId);
     chat.attachServerEntryId(target, clientSeq, entryId, entry);
     if (!entry) invalidate(target);
+  }
+
+  function acknowledgeRoomLog(target: RoomTarget, entryId: string, requestId: string) {
+    const item = chat.entries.find(
+      (candidate) =>
+        candidate.projectId === target.projectId &&
+        candidate.roomId === target.roomId &&
+        candidate.roomSend?.requestId === requestId,
+    );
+    if (item) acknowledgeSend(target, item.clientSeq, entryId);
   }
 
   function invalidateAgent(
@@ -437,7 +574,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }
   }
 
-  function loadTurnDetail(target: RoomTarget, turnId: string) {
+  function loadTurnDetail(target: RoomTarget, turnId: string, older = false) {
     const work = workByRoom.get(roomKey(target));
     const turn = work?.state.turns.get(turnId);
     if (!work || !turn) return Promise.resolve();
@@ -447,6 +584,12 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
         agentId: turn.agent_name,
         turnId,
       });
+      if (older) {
+        if (cached?.next_before_node_id) {
+          await enqueueSupplement(work, () => loadDetail(work, turn, cached.next_before_node_id!));
+        }
+        return;
+      }
       // 空缓存可能是轮次刚打开时拉到的 0 节点快照；轮次已有节点时必须重拉，
       // 否则详情会一直停在「没有记录步骤」。
       const stale = cached !== undefined && cached.nodes.length === 0 && turn.stats.node_count > 0;
@@ -464,19 +607,24 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     disposed = true;
     pause();
     stopWatching();
+    historyPositions.clear();
     store.clearAll();
     clearUnavailableRoom = store.clearRoom;
   }
 
   return {
     loadInitial,
-    loadOlder,
+    loadOlder: (target: RoomTarget) => loadHistory(target, "older"),
+    loadHistoryGap: (target: RoomTarget) => loadHistory(target, "gap"),
+    setHistoryPosition,
     refreshRoom,
+    refreshEntry,
     loadTurnDetail,
     onRoomUnavailable,
     invalidate,
     invalidateAgent,
     acknowledgeSend,
+    acknowledgeRoomLog,
     pause,
     resume,
     dispose,

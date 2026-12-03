@@ -13,5 +13,6 @@
   "real_cache_read_tokens": null,
   "real_cache_write_tokens": null,
   "compaction": null,
-  "iteration": null
+  "iteration": null,
+  "turn_id": "turn-1"
 }

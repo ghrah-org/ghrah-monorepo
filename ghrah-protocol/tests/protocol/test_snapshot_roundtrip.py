@@ -64,7 +64,7 @@ from ghrah.protocol.views.core import (
     MessageAcceptanceView,
     SessionCatalogView,
 )
-from ghrah.protocol.views.observer_room import RoomTranscriptView, TurnDetailView
+from ghrah.protocol.views.observer_room import RoomTranscriptView, TurnDetailView, TurnNodesPage
 
 SNAPSHOTS_DIR = (
     Path(__file__).resolve().parents[3]
@@ -87,6 +87,7 @@ S1_SNAPSHOTS: dict[str, type[BaseModel]] = {
     "HistoryView": HistoryView,
     "HitlRequestListView": HitlRequestListView,
     "TurnDetailView": TurnDetailView,
+    "TurnNodesPage": TurnNodesPage,
     "RoomTranscriptView": RoomTranscriptView,
     "MessageAcceptanceView": MessageAcceptanceView,
     "TurnAbortPayload": TurnAbortPayload,

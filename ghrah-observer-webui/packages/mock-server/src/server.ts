@@ -54,7 +54,8 @@ interface CachedRequestOutcome extends CommandOutcome {
   fingerprint: string;
 }
 
-const IDEMPOTENT_LIFECYCLE_COMMANDS = new Set<string>([
+const IDEMPOTENT_COMMANDS = new Set<string>([
+  CommandType.ROOM_SEND,
   CommandType.ROOM_ARCHIVE,
   CommandType.ROOM_RESTORE,
   CommandType.ROOM_DELETE,
@@ -240,7 +241,7 @@ export class MockServer {
       }
       default: {
         const requestId = message.request_id ?? "";
-        const replayable = requestId !== "" && IDEMPOTENT_LIFECYCLE_COMMANDS.has(message.type);
+        const replayable = requestId !== "" && IDEMPOTENT_COMMANDS.has(message.type);
         const fingerprint = JSON.stringify([message.type, message.payload]);
         if (replayable) {
           const cached = this._requestResults.get(requestId);
@@ -251,7 +252,9 @@ export class MockServer {
                 message,
                 false,
                 null,
-                "request_id_conflict",
+                message.type === CommandType.ROOM_SEND
+                  ? "idempotency_conflict"
+                  : "request_id_conflict",
                 "request_id was already used with a different command payload",
               );
               return;
@@ -267,7 +270,7 @@ export class MockServer {
             return;
           }
         }
-        const outcome = this.state.handleCommand(message.type, message.payload);
+        const outcome = this.state.handleCommand(message.type, message.payload, requestId);
         if (replayable) {
           this._requestResults.set(requestId, { ...outcome, fingerprint });
           if (this._requestResults.size > this._options.replayBufferSize) {

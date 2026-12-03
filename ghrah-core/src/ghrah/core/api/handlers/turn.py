@@ -18,7 +18,7 @@ from ghrah.protocol.views.core import (
     TurnRollbackView,
     TurnView,
 )
-from ghrah.protocol.views.observer_room import TurnDetailView
+from ghrah.protocol.views.observer_room import TurnDetailView, TurnNodesPage
 
 from ghrah.core.api.errors import CoreApiError
 from ghrah.core.api.handlers.session_write import resolve_agent_name
@@ -28,10 +28,11 @@ from ghrah.core.api.interfaces import (
     TurnAbortRequest,
     TurnGetRequest,
     TurnListRequest,
+    TurnNodesPageRequest,
     TurnRollbackPreviewRequest,
     TurnRollbackRequest,
 )
-from ghrah.core.read.queries import TurnQueries
+from ghrah.core.read.queries import InvalidTurnNodeCursorError, TurnQueries
 from ghrah.core.units.registry import RuntimeRegistry
 
 _ROLLBACK_CODES = {
@@ -63,6 +64,25 @@ def make_turn_handlers(store: TurnQueries, agents: RuntimeRegistry) -> dict[str,
                 Problem.make(
                     ProblemCode.NOT_FOUND, capability="turns.detail", detail="Turn not found"
                 )
+            )
+        return view
+
+    async def nodes_page(request: TurnNodesPageRequest) -> TurnNodesPage:
+        capability = "turns.nodes_page"
+        try:
+            view = await store.nodes_page(
+                agent_id=request.agent_id,
+                turn_id=request.turn_id,
+                before_node_id=request.before_node_id,
+                limit=request.limit,
+            )
+        except InvalidTurnNodeCursorError as exc:
+            raise CoreApiError(
+                Problem.make(ProblemCode.INVALID_ARGUMENT, capability=capability, detail=str(exc))
+            ) from exc
+        if view is None:
+            raise CoreApiError(
+                Problem.make(ProblemCode.NOT_FOUND, capability=capability, detail="Turn not found")
             )
         return view
 
@@ -142,6 +162,7 @@ def make_turn_handlers(store: TurnQueries, agents: RuntimeRegistry) -> dict[str,
     return {
         "turns.abort": abort,
         "turns.detail": detail,
+        "turns.nodes_page": nodes_page,
         "turns.get": get,
         "turns.list": list_turns,
         "turns.rollback": rollback,

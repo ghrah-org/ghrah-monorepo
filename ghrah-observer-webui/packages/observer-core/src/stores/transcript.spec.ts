@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+import { ActionNodeSchema } from "@ghrah/protocol";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, expect, it } from "vitest";
 import { entry, page, target, turn } from "../test-fixtures/transcript.js";
@@ -128,4 +129,41 @@ it("evicts the least recently used detail without removing the turn card", () =>
   expect(store.turnDetail(scope(0))).toBeDefined();
   expect(store.turnDetail(scope(1))).toBeUndefined();
   expect(store.turnsOf(target)).toHaveLength(MAX_TURN_DETAILS + 1);
+});
+
+it("keeps loaded node pages across a burst of new steps and joins them only after filling the gap", () => {
+  const store = useTranscriptStore();
+  const state = store.enterRoom(target);
+  const scope = { projectId: target.projectId, agentId: "agent", turnId: "t" };
+  const nodePage = (start: number, end: number, count: number, status: "open" | "closed") => {
+    const card = turn(status);
+    return {
+      turn: { ...card, stats: { ...card.stats, steps: count, node_count: count } },
+      nodes: Array.from({ length: end - start }, (_, i) =>
+        ActionNodeSchema.parse({
+          id: `node-${start + i}`,
+          turn_id: "t",
+        }),
+      ),
+      first_node_index: start,
+      steps_before: start,
+      next_before_node_id: start === 0 ? null : `node-${start}`,
+    };
+  };
+  store.setTurnDetail(state, scope, nodePage(50, 100, 100, "open"));
+  store.setTurnDetail(state, scope, nodePage(0, 50, 100, "open"), "node-50");
+  expect(store.turnDetail(scope)?.nodes).toHaveLength(100);
+  store.setTurnDetail(state, scope, nodePage(150, 200, 200, "closed"));
+  expect(store.turnDetail(scope)).toMatchObject({ first_node_index: 150, steps_before: 150 });
+  store.setTurnDetail(state, scope, nodePage(100, 150, 200, "open"), "node-150");
+  const detail = store.turnDetail(scope);
+  expect(detail?.nodes.map(({ id }) => id)).toEqual(
+    Array.from({ length: 200 }, (_, i) => `node-${i}`),
+  );
+  expect(detail).toMatchObject({
+    turn: { status: "closed", stats: { node_count: 200 } },
+    first_node_index: 0,
+    steps_before: 0,
+    next_before_node_id: null,
+  });
 });

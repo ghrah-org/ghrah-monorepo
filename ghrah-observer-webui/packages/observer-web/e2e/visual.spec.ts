@@ -24,12 +24,13 @@ const SCALES = ["1", "1.1"] as const;
 interface PrepareOptions {
   scale?: string;
   sidebar?: "left-collapsed" | "both-collapsed";
+  theme?: "light" | "dark";
 }
 
 async function prepare(page: Page, options: PrepareOptions = {}) {
-  await page.addInitScript(({ scale, sidebar }) => {
+  await page.addInitScript(({ scale, sidebar, theme }) => {
     localStorage.clear();
-    localStorage.setItem("theme", "light");
+    localStorage.setItem("theme", theme ?? "light");
     // 固定中文，避免 runner 的 navigator.language 不同导致截图文本漂移
     localStorage.setItem("ghrah-locale", "zh-CN");
     if (scale) localStorage.setItem("ghrah-font-scale", scale);
@@ -58,7 +59,7 @@ async function shot(page: Page, name: string, extraMask: Locator[] = []) {
   await expect(page).toHaveScreenshot(`${name}.png`, {
     mask: [
       page.locator(
-        ".ac-node-meta, .tc-time, .entry-meta time, [data-status=waiting_hitl] .tc-foot",
+        ".ac-node-meta, .ac-detail-meta, .tc-time, .tc-elapsed, .entry-meta time, [data-status=waiting_hitl] .tc-foot",
       ),
       ...extraMask,
     ],
@@ -130,3 +131,28 @@ test.describe("侧边栏收起状态（1600×900 / 100%）", () => {
     await shot(page, "wide-1-sidebar-both-collapsed");
   });
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`Room：${theme} 等待卡、投递及聚焦输入区`, async ({ page }) => {
+    await prepare(page, { theme });
+    await openProject(page);
+    await page.locator(".room-list-row", { hasText: "backend" }).click();
+    const waiting = page.locator('.turn-card[data-status="waiting_hitl"]');
+    await expect(waiting.locator(".tc-wait")).toBeVisible();
+    await expect(page.locator(".delivery-list").first()).toBeVisible();
+    const input = page.locator(".chat-composer textarea");
+    await input.fill("整理联调结果\n请复核投递和审批状态");
+    await waiting.scrollIntoViewIfNeeded();
+    await shot(page, `${theme}-room-focused`);
+  });
+
+  test(`ActionChain：${theme} 已选节点和详情`, async ({ page }) => {
+    await prepare(page, { theme });
+    await openProject(page);
+    await page.locator(".agent-list li", { hasText: "architect" }).click();
+    await expect(page.locator(".chain-branch-select")).toContainText("retry-2");
+    await page.locator(".ac-node").first().click();
+    await expect(page.locator(".ac-detail-header")).toBeVisible();
+    await shot(page, `${theme}-chain-detail`);
+  });
+}

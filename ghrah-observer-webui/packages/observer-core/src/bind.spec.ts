@@ -451,7 +451,7 @@ describe("connectStores", () => {
           return page([entry(1)], { ...identity, next_since_seq: 1 });
         },
       );
-      const reader = createTranscriptReader({ roomTranscript, turnDetail: vi.fn() });
+      const reader = createTranscriptReader({ roomTranscript, turnNodes: vi.fn() });
       await connectClient({ transcriptReader: reader });
       const rooms = useRoomsStore();
       const member = { subject: "a1", subject_type: "agent" };
@@ -492,7 +492,7 @@ describe("connectStores", () => {
         .mockResolvedValueOnce(page([entry(1)], roomIdentity))
         .mockReturnValueOnce(pending.promise)
         .mockResolvedValueOnce(page([entry(3)], roomIdentity));
-      const reader = createTranscriptReader({ roomTranscript, turnDetail: vi.fn() });
+      const reader = createTranscriptReader({ roomTranscript, turnNodes: vi.fn() });
       await connectClient({ transcriptReader: reader });
       const rooms = useRoomsStore();
       rooms.onRoomCreated({ room: RoomInfoPayloadSchema.parse(makeRoom("r1")) });
@@ -534,7 +534,7 @@ describe("connectStores", () => {
         .fn<TurnApiClient["roomTranscript"]>()
         .mockResolvedValueOnce(page([entry(1)], roomIdentity))
         .mockReturnValueOnce(pending.promise);
-      const reader = createTranscriptReader({ roomTranscript, turnDetail: vi.fn() });
+      const reader = createTranscriptReader({ roomTranscript, turnNodes: vi.fn() });
       const invalidateAgent = vi.spyOn(reader, "invalidateAgent");
       await connectClient({ transcriptReader: reader });
       await reader.loadInitial(roomTarget);
@@ -588,7 +588,7 @@ describe("connectStores", () => {
           read_at: "",
         })
         .mockRejectedValueOnce(failure);
-      const reader = createTranscriptReader({ roomTranscript, turnDetail: vi.fn() });
+      const reader = createTranscriptReader({ roomTranscript, turnNodes: vi.fn() });
       await connectClient({ transcriptReader: reader });
       const rooms = useRoomsStore();
       const chat = useChatStore();

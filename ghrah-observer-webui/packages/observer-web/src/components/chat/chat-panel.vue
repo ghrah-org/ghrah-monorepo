@@ -5,15 +5,26 @@ SPDX-License-Identifier: Apache-2.0
 -->
 
 <script setup lang="ts">
-import type { ChatBlock } from "@ghrah/observer-core";
+import type { ChainTarget, ChatBlock, OptimisticChatEntry } from "@ghrah/observer-core";
+import { generateRequestId, type RoomSendPayload } from "@ghrah/protocol";
 import {
+  roomKey,
   useAgentsStore,
   useChatStore,
   useConnectionStore,
   useRoomsStore,
   useTranscriptStore,
 } from "@ghrah/observer-core";
-import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  onScopeDispose,
+  ref,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import {
   CONVERSATION_WIDTH_DEFAULT_REM,
@@ -26,13 +37,13 @@ import {
 } from "@/composables/useConversationWidth";
 import { useObserver } from "@/composables/useObserver";
 import { useRoomMemberLabel } from "@/composables/useRoomMemberLabel";
-import { useTabScrollRestore } from "@/composables/useTabScrollRestore";
 import { useWorkspaceColumns } from "@/composables/useWorkspaceColumns";
 import RoomConversation from "@/components/room/room-conversation.vue";
 import ConversationResizer from "./conversation-resizer.vue";
 import MessageInput from "./message-input.vue";
 import RoomDetailDrawer, { type DeliveryDiagnostic } from "./room-detail-drawer.vue";
 import UiButton from "@/components/ui/button.vue";
+import UiSelect from "@/components/ui/select.vue";
 
 const props = defineProps<{
   projectId: string;
@@ -41,6 +52,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   roomInvalidated: [target: { projectId: string; roomId: string }];
+  openAgent: [target: ChainTarget];
 }>();
 
 const chat = useChatStore();
@@ -48,7 +60,7 @@ const agents = useAgentsStore();
 const rooms = useRoomsStore();
 const transcript = useTranscriptStore();
 const connection = useConnectionStore();
-const { roomSend, refreshRoom } = useObserver();
+const { roomSend, refreshRoom, loadOlder, loadHistoryGap, rememberRoomHistory } = useObserver();
 const refreshing = ref(false);
 const deliveryError = ref("");
 async function refreshDeliveries() {
@@ -122,11 +134,49 @@ onScopeDispose(() => {
 
 /** 视口距底部在该阈值内视为"贴底"，新消息到达时才自动跟随滚底。 */
 const NEAR_BOTTOM_PX = 40;
+const HISTORY_TRIGGER_PX = 96;
 const sticky = ref(true);
+const viewActive = ref(true);
 
-const room = computed(() => rooms.rooms.get(props.roomId) ?? null);
+const room = computed(() => {
+  const current = rooms.rooms.get(props.roomId);
+  return current?.project_id === props.projectId ? current : null;
+});
 
 const roomEntries = computed(() => transcript.entriesOf(props));
+const historyScope = computed(() => roomKey(props));
+const historyCursor = computed(() => transcript.room(props)?.nextBeforeSeq ?? null);
+const historyGap = computed(() => transcript.room(props)?.historyGap ?? null);
+const historyLoaded = computed(() => transcript.has(props) && roomEntries.value.length > 0);
+type HistoryRead = "older" | "gap";
+const historyRequest = ref<{ scope: string; kind: HistoryRead }>();
+const historyError = ref<HistoryRead>();
+const loadingHistory = computed(() =>
+  historyRequest.value?.scope === historyScope.value ? historyRequest.value.kind : undefined,
+);
+const canLoadHistory = computed(
+  () => viewActive.value && !!room.value && connection.state === "connected",
+);
+watch([historyScope, historyCursor, historyGap], () => {
+  historyError.value = undefined;
+});
+
+async function loadEarlier(kind: HistoryRead) {
+  const cursor = kind === "gap" ? historyGap.value : historyCursor.value;
+  if (cursor === null || !canLoadHistory.value || loadingHistory.value) return;
+  const scope = historyScope.value;
+  historyRequest.value = { scope, kind };
+  historyError.value = undefined;
+  try {
+    const read = kind === "gap" ? loadHistoryGap : loadOlder;
+    await read({ projectId: props.projectId, roomId: props.roomId });
+  } catch {
+    if (historyScope.value === scope && connection.state === "connected") historyError.value = kind;
+  } finally {
+    if (historyRequest.value?.scope === scope) historyRequest.value = undefined;
+  }
+}
+
 const outgoingCount = computed(
   () =>
     chat.entries.filter(
@@ -171,6 +221,14 @@ const roomMeta = computed(() => {
   });
 });
 
+const deliveryPolicy = ref<RoomSendPayload["delivery_policy"]>("queue");
+watch(
+  () => [props.projectId, props.roomId],
+  () => {
+    deliveryPolicy.value = "queue";
+  },
+);
+
 async function handleSend(targets: string[], content: string, blocks: ChatBlock[] = []) {
   const projectId = props.projectId;
   const roomId = props.roomId;
@@ -186,32 +244,69 @@ async function handleSend(targets: string[], content: string, blocks: ChatBlock[
     agentName: "",
     targets,
     blocks,
+    roomSend: { requestId: generateRequestId(), deliveryPolicy: deliveryPolicy.value, blocks },
   });
-  roomSend(target, pending.clientSeq, content, targets, blocks)
-    .then((r) => {
-      if (r === null)
-        chat.markPendingErrorBySeq(target, pending.clientSeq, t("chat.sendFailedDisconnected"));
-      else if (r && !r.success)
-        chat.markPendingErrorBySeq(target, pending.clientSeq, r.error ?? t("agentEntity.failed"));
-    })
-    .catch((e) =>
-      chat.markPendingErrorBySeq(
-        target,
-        pending.clientSeq,
-        t("chat.sendFailed", { msg: String(e ?? "") }),
-      ),
-    );
+  deliveryPolicy.value = "queue";
+  void sendPending(pending);
   sticky.value = true;
   await nextTick(() => scrollToBottom());
+}
+
+async function sendPending(entry: OptimisticChatEntry) {
+  const { projectId, roomId, clientSeq } = entry;
+  if (!entry.roomSend) return;
+  const { requestId, deliveryPolicy, blocks } = entry.roomSend;
+  const target = { projectId, roomId };
+  try {
+    const result = await roomSend(target, clientSeq, entry.content, entry.targets ?? [], blocks, {
+      requestId,
+      deliveryPolicy,
+    });
+    if (result == null) {
+      chat.markPendingErrorBySeq(target, clientSeq, t("chat.sendFailedDisconnected"), true);
+    } else if (!result.success) {
+      chat.markPendingErrorBySeq(target, clientSeq, result.error ?? t("agentEntity.failed"));
+    }
+  } catch (error) {
+    chat.markPendingErrorBySeq(
+      target,
+      clientSeq,
+      t("chat.sendFailed", { msg: String(error ?? "") }),
+      true,
+    );
+  }
+}
+
+function retrySend(clientSeq: number) {
+  if (!canChat.value) return;
+  const pending = chat.retryRoomSend(props, clientSeq);
+  if (pending) void sendPending(pending);
 }
 
 /** 旧核会静默忽略 content_blocks：服务端回读没带回媒体块时给出可见提示。 */
 const blockLossNotice = computed(() => chat.blockLossRooms.has(props.roomId));
 
+let previousScrollTop = 0;
+let readingAnchor: HistoryAnchor | null = null;
+const anchorFallback = ref(false);
+
+function rememberAnchor(anchor: HistoryAnchor | null) {
+  readingAnchor = anchor;
+  rememberRoomHistory(
+    props,
+    anchor?.firstSeq !== undefined
+      ? { firstSeq: anchor.firstSeq, lastSeq: anchor.lastSeq ?? anchor.firstSeq }
+      : null,
+  );
+}
+
 function scrollToBottom() {
-  if (messageContainer.value) {
-    messageContainer.value.scrollTop = messageContainer.value.scrollHeight;
-  }
+  const el = messageContainer.value;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+  previousScrollTop = el.scrollTop;
+  rememberAnchor(null);
+  anchorFallback.value = false;
 }
 
 function isNearBottom(): boolean {
@@ -220,34 +315,142 @@ function isNearBottom(): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
 }
 
-// sticky 用户切回落新底；上翻用户切回回原位置，LRU 补拉瞬态靠 pending 重试
-const { onScroll } = useTabScrollRestore(messageContainer, {
-  contentKey: messageCount,
-  target: () => (sticky.value ? "bottom" : null),
-});
-
 let applyingWidth = false;
 
 function handleScroll(): void {
+  const el = messageContainer.value;
+  if (!el || !viewActive.value || el.scrollTop === previousScrollTop) return;
+  const enteredHistory =
+    previousScrollTop > HISTORY_TRIGGER_PX && el.scrollTop <= HISTORY_TRIGGER_PX;
+  previousScrollTop = el.scrollTop;
   // 调宽引起的滚动是程序式位置校正，不代表用户改变贴底/上翻意图。
-  if (!applyingWidth) sticky.value = isNearBottom();
-  onScroll();
+  if (applyingWidth) return;
+  sticky.value = isNearBottom();
+  rememberAnchor(sticky.value ? null : (firstVisibleEntry(el) ?? readingAnchor));
+  anchorFallback.value = false;
+  if (enteredHistory && !sticky.value && historyError.value !== "older") void loadEarlier("older");
 }
 
-function firstVisibleEntry(el: HTMLElement): { node: HTMLElement; offset: number } | null {
-  const containerTop = el.getBoundingClientRect().top;
-  for (const node of el.querySelectorAll<HTMLElement>("[data-room-item]")) {
+interface HistoryAnchor {
+  scope: string;
+  entryId?: string;
+  turnId?: string;
+  seq?: number;
+  firstSeq?: number;
+  lastSeq?: number;
+  offset: number;
+}
+
+const rowsSelector = "[data-room-item][data-entry-id], [data-room-item][data-turn-id]";
+const entriesById = computed(
+  () => new Map(roomEntries.value.map((entry) => [entry.entry_id, entry])),
+);
+function sequenceOf(node: HTMLElement) {
+  const { entryId, historySeq } = node.dataset;
+  if (entryId) return entriesById.value.get(entryId)?.seq;
+  if (historySeq !== undefined) return Number(historySeq);
+}
+
+function firstVisibleEntry(el: HTMLElement): HistoryAnchor | null {
+  const container = el.getBoundingClientRect();
+  let anchor: HistoryAnchor | null = null;
+  for (const node of el.querySelectorAll<HTMLElement>(rowsSelector)) {
     const rect = node.getBoundingClientRect();
-    if (rect.bottom > containerTop) return { node, offset: rect.top - containerTop };
+    if (rect.top >= container.bottom) break;
+    if (rect.bottom <= container.top) continue;
+    const { entryId, turnId } = node.dataset;
+    const seq = sequenceOf(node);
+    if (!anchor) {
+      const replyTurn = entryId ? entriesById.value.get(entryId)?.turn_id : null;
+      anchor = {
+        scope: historyScope.value,
+        entryId,
+        turnId: turnId ?? replyTurn ?? undefined,
+        seq,
+        offset: rect.top - container.top,
+      };
+    }
+    if (seq !== undefined) {
+      anchor.firstSeq = Math.min(anchor.firstSeq ?? seq, seq);
+      anchor.lastSeq = Math.max(anchor.lastSeq ?? seq, seq);
+    }
   }
-  return null;
+  return anchor;
 }
 
-function restoreEntryAnchor(el: HTMLElement, anchor: { node: HTMLElement; offset: number }) {
+function restoreEntryAnchor(el: HTMLElement, anchor: HistoryAnchor, allowFallback = false) {
+  if (anchor.scope !== historyScope.value) return;
+  const entry = anchor.entryId
+    ? el.querySelector<HTMLElement>(
+        `[data-room-item][data-entry-id="${CSS.escape(anchor.entryId)}"]`,
+      )
+    : null;
+  let node =
+    entry ??
+    (anchor.turnId
+      ? el.querySelector<HTMLElement>(
+          `[data-room-item][data-turn-id="${CSS.escape(anchor.turnId)}"]`,
+        )
+      : null);
+  const anchorSeq = anchor.seq ?? anchor.firstSeq;
+  if (!node && allowFallback && transcript.has(props) && anchorSeq !== undefined) {
+    let distance = Infinity;
+    for (const candidate of el.querySelectorAll<HTMLElement>(rowsSelector)) {
+      const seq = sequenceOf(candidate);
+      if (seq === undefined || Math.abs(seq - anchorSeq) >= distance) continue;
+      node = candidate;
+      distance = Math.abs(seq - anchorSeq);
+    }
+    if (node) anchorFallback.value = true;
+  }
+  if (!node) return;
   const containerTop = el.getBoundingClientRect().top;
-  const delta = anchor.node.getBoundingClientRect().top - containerTop - anchor.offset;
+  const delta = node.getBoundingClientRect().top - containerTop - anchor.offset;
   if (Math.abs(delta) > 0.5) el.scrollTop += delta;
+  previousScrollTop = el.scrollTop;
+  if (!sticky.value) rememberAnchor(firstVisibleEntry(el) ?? anchor);
 }
+
+let roomLayout: {
+  container: HTMLElement;
+  anchor: ReturnType<typeof firstVisibleEntry>;
+  atBottom: boolean;
+} | null = null;
+
+function captureRoomLayout() {
+  const container = messageContainer.value;
+  if (!container || !viewActive.value || applyingWidth) return;
+  const anchor = sticky.value ? null : (readingAnchor ?? firstVisibleEntry(container));
+  roomLayout = { container, atBottom: sticky.value, anchor };
+}
+
+function restoreRoomLayout() {
+  const saved = roomLayout;
+  roomLayout = null;
+  if (!saved || saved.container !== messageContainer.value || !viewActive.value || applyingWidth)
+    return;
+  if (saved.atBottom) scrollToBottom();
+  else if (saved.anchor) restoreEntryAnchor(saved.container, saved.anchor, true);
+}
+
+function activateViewport() {
+  viewActive.value = true;
+  void nextTick(() => {
+    const el = messageContainer.value;
+    if (!viewActive.value || !el) return;
+    if (sticky.value) scrollToBottom();
+    else if (readingAnchor) restoreEntryAnchor(el, readingAnchor, true);
+  });
+}
+onMounted(activateViewport);
+onActivated(activateViewport);
+onDeactivated(() => {
+  viewActive.value = false;
+  roomLayout = null;
+});
+onScopeDispose(() => {
+  rememberRoomHistory(props, null);
+});
 
 /**
  * 调宽期间锁定纵向阅读位置：贴底时保持贴底，否则锚定第一条可见消息，
@@ -265,7 +468,7 @@ function applyConversationWidth(value: number, commit: boolean) {
     // 读一次 scrollHeight 强制回流，再按锚点校正位置。
     void el.scrollHeight;
     if (keepBottom) {
-      el.scrollTop = el.scrollHeight;
+      scrollToBottom();
       return;
     }
     if (anchor) restoreEntryAnchor(el, anchor);
@@ -288,7 +491,11 @@ function resetWidth(): void {
 
 // 贴底时新消息才自动跟随滚底；上翻浏览历史不被打断
 watch([messageCount, turnCount], () => {
-  if (sticky.value) nextTick(() => scrollToBottom());
+  if (viewActive.value && sticky.value) {
+    void nextTick(() => {
+      if (viewActive.value && sticky.value) scrollToBottom();
+    });
+  }
 });
 
 /** 成员 ID → 显示名（subject_name / agents store / room 成员表回退原始值）。 */
@@ -333,10 +540,69 @@ function displayName(id: string): string {
     <div v-else ref="conversationArea" class="relative flex min-h-0 flex-1 flex-col">
       <div
         ref="messageContainer"
+        data-room-scroll
         class="chat-conversation flex-1 overflow-y-auto px-3 py-4"
         @scroll.passive="handleScroll"
       >
-        <RoomConversation :key="room.room_id" :room-id="roomId" :project-id="projectId" />
+        <RoomConversation
+          :key="historyScope"
+          :room-id="roomId"
+          :project-id="projectId"
+          :can-send="canChat"
+          @retry-send="retrySend"
+          @open-agent="emit('openAgent', $event)"
+          @vue:before-update="captureRoomLayout"
+          @vue:updated="restoreRoomLayout"
+        >
+          <template #history>
+            <div v-if="historyLoaded" class="room-history-pager">
+              <UiButton
+                v-if="historyCursor !== null"
+                type="button"
+                variant="ghost"
+                size="xs"
+                :aria-busy="loadingHistory === 'older'"
+                :aria-disabled="!!loadingHistory || !canLoadHistory"
+                @click="loadEarlier('older')"
+              >
+                {{
+                  loadingHistory === "older"
+                    ? t("room.history.loading")
+                    : historyError === "older"
+                      ? t("room.history.retry")
+                      : t("room.history.loadEarlier")
+                }}
+              </UiButton>
+              <span v-else role="status">{{ t("room.history.start") }}</span>
+              <span v-if="historyError === 'older'" role="alert">{{
+                t("room.history.loadFailed")
+              }}</span>
+            </div>
+          </template>
+          <template #history-gap>
+            <div class="room-history-pager">
+              <UiButton
+                type="button"
+                variant="ghost"
+                size="xs"
+                :aria-busy="loadingHistory === 'gap'"
+                :aria-disabled="!!loadingHistory || !canLoadHistory"
+                @click="loadEarlier('gap')"
+              >
+                {{
+                  loadingHistory === "gap"
+                    ? t("room.history.loading")
+                    : historyError === "gap"
+                      ? t("room.history.retry")
+                      : t("room.history.loadGap")
+                }}
+              </UiButton>
+              <span v-if="historyError === 'gap'" role="alert">{{
+                t("room.history.loadFailed")
+              }}</span>
+            </div>
+          </template>
+        </RoomConversation>
       </div>
 
       <!-- 左右各一只手柄；窄屏列宽本就该占满，不放手柄以免诱导用户把自己拖窄。 -->
@@ -364,6 +630,9 @@ function displayName(id: string): string {
       </template>
     </div>
 
+    <p v-if="room && anchorFallback" class="room-history-pager" role="status">
+      {{ t("room.history.positionChanged") }}
+    </p>
     <p v-if="blockLossNotice" class="chat-block-loss" role="status">
       {{ t("chat.sendFailedNoBlocks") }}
     </p>
@@ -374,7 +643,20 @@ function displayName(id: string): string {
       :members="room.members"
       :project-id="projectId"
       @send="handleSend"
-    />
+    >
+      <template #before-send>
+        <UiSelect
+          class="chat-delivery-policy"
+          :model-value="deliveryPolicy"
+          :disabled="!canChat"
+          :aria-label="t('chat.input.deliveryPolicy')"
+          @update:model-value="deliveryPolicy = $event === 'inject' ? 'inject' : 'queue'"
+        >
+          <option value="queue">{{ t("chat.input.deliveryQueue") }}</option>
+          <option value="inject">{{ t("chat.input.deliveryInject") }}</option>
+        </UiSelect>
+      </template>
+    </MessageInput>
 
     <RoomDetailDrawer
       :open="detailOpen"
@@ -397,8 +679,7 @@ function displayName(id: string): string {
  * 既不会顶掉手柄的位置，也不会让手柄被挤出视野。3rem 与 chat-panel 里的
  * RESIZER_GUTTER_REM 对应（两侧各 1.5rem）。
  *
- * overflow-anchor 关掉浏览器自带的滚动锚定：拖宽时由 applyConversationWidth
- * 显式锚定第一条可见消息，避免两套锚定互相打架。
+ * 消息和轮次卡更新时保留第一个可见条目的偏移，调宽时复用同一锚点算法。
  */
 .chat-conversation {
   display: flex;
@@ -409,6 +690,20 @@ function displayName(id: string): string {
   overflow-anchor: none;
   scrollbar-width: thin;
   scrollbar-color: var(--color-border-strong) transparent;
+}
+
+.room-history-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-ui-note);
+}
+
+.room-history-pager [role="alert"] {
+  color: var(--color-danger);
 }
 
 .room-header {
@@ -423,6 +718,10 @@ function displayName(id: string): string {
 
 .room-header-main {
   min-width: 0;
+}
+
+.chat-delivery-policy :deep(select) {
+  color: var(--color-text);
 }
 
 .room-header-title {

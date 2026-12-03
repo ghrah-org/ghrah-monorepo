@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 import type { ActionNode } from "@ghrah/protocol";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { abilityClass } from "./ability-class.js";
+import { chainToken, nodeClass, nodeStatus } from "./ability-class.js";
 import ActionChainPayloadBlock from "./action-chain-payload-block.vue";
 import type { PayloadBlock } from "./render-payload.js";
 import { renderActionResult, renderContentBlock } from "./render-payload.js";
@@ -24,7 +24,8 @@ const props = defineProps<{
   node: ActionNode | null;
 }>();
 
-const cls = computed(() => abilityClass(props.node?.ability_names ?? []));
+const cls = computed(() => (props.node ? nodeClass(props.node) : "unknown"));
+const status = computed(() => (props.node ? nodeStatus(props.node) : undefined));
 const abilitySummary = computed(() => (props.node?.ability_names ?? []).join(", ") || "—");
 const timeStr = computed(() => {
   const ts = props.node?.timestamp;
@@ -36,6 +37,7 @@ const metaLine = computed(() => `${timeStr.value} iter=${props.node?.iteration ?
 
 /** outcome 聚合：action_results 任一 failure 即 failure；否则取首个非空 outcome。 */
 const outcome = computed(() => {
+  if (status.value === "failed") return "failure";
   const results = props.node?.action_results ?? [];
   let first: string | null = null;
   for (const item of results) {
@@ -72,10 +74,18 @@ const resultBlocks = computed(() =>
 <template>
   <section v-if="node" class="ac-detail" :aria-label="t('actionChain.detailTitle')">
     <!-- 摘要头：能力色条 + timestamp/iter + outcome 聚合 -->
-    <header class="ac-detail-header" :class="`ac-detail-header--${cls}`">
-      <span class="ac-detail-colorbar" />
+    <header
+      class="ac-detail-header"
+      :class="`ac-detail-header--${cls}`"
+      :style="{ '--chain-node-color': chainToken(cls) }"
+    >
+      <span class="ac-detail-colorbar" aria-hidden="true" />
+      <span class="ac-detail-kind">{{ t(`room.verb.${cls}`) }}</span>
       <span class="ac-detail-meta">{{ metaLine }}</span>
       <span v-if="abilitySummary !== '—'" class="ac-detail-abilities">{{ abilitySummary }}</span>
+      <span v-if="status === 'running'" class="ac-detail-outcome">
+        {{ t("room.node.status.running") }}
+      </span>
       <span v-if="outcome" class="ac-detail-outcome" :class="outcomeClass">
         {{ t(`actionChain.detailOutcome.${outcome}`) }}
       </span>

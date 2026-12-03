@@ -20,12 +20,15 @@ import {
   resolveProjectApiMode,
   RestProjectObserverClient,
   type RollbackPreviewOptions,
+  type RoomHistoryPosition,
+  type RoomSendOptions,
   type RoomTarget,
   type SessionTarget,
   type TranscriptReader,
   TurnApiClient,
   useActionChainsStore,
   useAgentsStore,
+  useBranchesStore,
   useChangesStore,
   useChatStore,
   useConnectionStore,
@@ -33,12 +36,18 @@ import {
   useManifestsStore,
   useProjectsStore,
   useRoomsStore,
+  useSessionsStore,
+  useTranscriptStore,
 } from "@ghrah/observer-core";
 import {
+  ActionNodeSchema,
   type AbilityDefinitionPayload,
   type AgentConfigPayload,
   type ContentBlock,
+  BranchInfoPayloadSchema,
+  DeliveryViewSchema,
   RoomLogEntryPayloadSchema,
+  SessionInfoPayloadSchema,
   type TurnRollbackPreviewView,
 } from "@ghrah/protocol";
 import { ref, shallowRef, watch } from "vue";
@@ -305,16 +314,23 @@ export function useObserver() {
     content: string,
     targets?: string[],
     blocks?: ContentBlock[],
+    options?: RoomSendOptions,
   ) {
     const current = observer;
     if (!current || connection.state !== "connected" || !isActiveRoom(target)) return null;
     current.reader.invalidate(target);
     try {
-      const result = await current.client.roomSend(target.roomId, {
-        message: content,
-        ...(targets && targets.length > 0 ? { targets } : {}),
-        ...(blocks && blocks.length > 0 ? { content_blocks: blocks } : {}),
-      });
+      const result = await current.client.roomSend(
+        target.roomId,
+        {
+          message: content,
+          ...(targets && targets.length > 0 ? { targets } : {}),
+          ...(blocks && blocks.length > 0 ? { content_blocks: blocks } : {}),
+        },
+        undefined,
+        undefined,
+        options,
+      );
       if (observer !== current) return undefined;
       if (result.success) {
         const data = result.data;
@@ -384,18 +400,113 @@ export function useObserver() {
     if (room) await observer?.reader.loadInitial({ projectId: room.project_id, roomId });
   }
 
-  async function loadOlder(roomId: string) {
-    const room = rooms.activeRooms.get(roomId);
-    if (room) await observer?.reader.loadOlder({ projectId: room.project_id, roomId });
+  async function loadOlder(target: RoomTarget) {
+    if (isActiveRoom(target)) await observer?.reader.loadOlder(target);
   }
 
-  async function refreshRoom(target: RoomTarget) {
-    if (isActiveRoom(target)) await observer?.reader.refreshRoom(target);
+  async function loadHistoryGap(target: RoomTarget) {
+    if (isActiveRoom(target)) await observer?.reader.loadHistoryGap(target);
   }
 
-  async function loadTurnDetail(roomId: string, turnId: string) {
+  function rememberRoomHistory(target: RoomTarget, position: RoomHistoryPosition | null) {
+    observer?.reader.setHistoryPosition(target, position);
+  }
+
+  async function refreshRoom(target: RoomTarget, turnId?: string) {
+    if (isActiveRoom(target)) await observer?.reader.refreshRoom(target, turnId);
+  }
+
+  function roomDelivery(target: RoomTarget, entryId: string, deliveryId: string) {
+    const current = observer;
+    if (!current || connection.state !== "connected" || !isActiveRoom(target))
+      throw new Error("delivery_unavailable");
+    const entry = useTranscriptStore()
+      .entriesOf(target)
+      .find((item) => item.entry_id === entryId);
+    const delivery = entry?.deliveries.find((item) => item.delivery_id === deliveryId);
+    if (!entry?.message_id || !delivery || delivery.message_id !== entry.message_id) {
+      throw new Error("delivery_not_found");
+    }
+    const mailbox = current.client.agent(target.projectId, delivery.recipient_id).mailbox;
+    return { current, delivery, mailbox };
+  }
+
+  async function checkRoomDeliveryRetry(target: RoomTarget, entryId: string, deliveryId: string) {
+    const { current, delivery, mailbox } = roomDelivery(target, entryId, deliveryId);
+    const result = await mailbox.getMessage(delivery.message_id);
+    const view = DeliveryViewSchema.array().safeParse(result.deliveries);
+    if (observer !== current || !view.success) return false;
+    return view.data.some(
+      (item) =>
+        item.delivery_id === deliveryId &&
+        item.message_id === delivery.message_id &&
+        item.recipient_id === delivery.recipient_id &&
+        (item.state === "failed" || item.state === "interrupted") &&
+        !item.consumed_node_id &&
+        !item.blocked_reason &&
+        !item.result_ready,
+    );
+  }
+
+  async function changeRoomDelivery(
+    target: RoomTarget,
+    entryId: string,
+    deliveryId: string,
+    action: "cancel" | "retry",
+  ) {
+    const { current, delivery, mailbox } = roomDelivery(target, entryId, deliveryId);
+    try {
+      if (action === "cancel" && !delivery.cancelable) throw new Error("delivery_not_cancelable");
+      await mailbox[action](deliveryId);
+    } finally {
+      if (observer === current) {
+        await current.reader
+          .refreshEntry(target, entryId)
+          .catch(() => current.reader.invalidate(target));
+      }
+    }
+  }
+
+  async function loadTurnDetail(roomId: string, turnId: string, older = false) {
     const room = rooms.activeRooms.get(roomId);
-    if (room) await observer?.reader.loadTurnDetail({ projectId: room.project_id, roomId }, turnId);
+    if (room)
+      await observer?.reader.loadTurnDetail({ projectId: room.project_id, roomId }, turnId, older);
+  }
+
+  async function loadRecoveryBranch(target: ChainTarget): Promise<boolean> {
+    const current = observer;
+    const sessions = useSessionsStore();
+    const branches = useBranchesStore();
+    const available = () => observer === current && agents.getAgent(target) !== undefined;
+    if (!available()) return false;
+    if (!sessions.getSession(target)) {
+      const result = await current?.client.listSessions(target);
+      const data = result?.data as { sessions?: unknown } | null;
+      const list = SessionInfoPayloadSchema.array().safeParse(data?.sessions);
+      if (!available() || !result?.success || !list.success) return false;
+      sessions.mergePushedAgentSessions(target, list.data);
+      if (!sessions.getSession(target)) return false;
+    }
+    if (!branches.getBranch(target)) {
+      const result = await current?.client.listBranches(target);
+      const data = result?.data as { branches?: unknown } | null;
+      const list = BranchInfoPayloadSchema.array().safeParse(data?.branches);
+      if (!available() || !result?.success || !list.success) return false;
+      branches.mergePushedSessionBranches(target, list.data);
+    }
+    const branch = branches.getBranch(target)?.info;
+    if (!branch || branch.lifecycle === "deleted") return false;
+    if (
+      branch.head_node_id &&
+      !actionChains.nodesForSession(target).some(({ id }) => id === branch.head_node_id)
+    ) {
+      const result = await current?.client.getChainHistory(target);
+      const data = result?.data as { nodes?: unknown } | null;
+      const history = ActionNodeSchema.array().safeParse(data?.nodes);
+      if (!available() || !result?.success || !history.success) return false;
+      actionChains.mergeHistory(target, history.data);
+    }
+    return available() && !!branches.getBranch(target) && !!sessions.getSession(target);
   }
 
   async function listProjects(options: ListProjectsOptions = {}) {
@@ -681,8 +792,13 @@ export function useObserver() {
     leaveRoom,
     loadTranscript,
     loadOlder,
+    loadHistoryGap,
+    rememberRoomHistory,
     refreshRoom,
+    checkRoomDeliveryRetry,
+    changeRoomDelivery,
     loadTurnDetail,
+    loadRecoveryBranch,
     listProjects,
     createProject,
     updateProject,

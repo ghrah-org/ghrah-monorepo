@@ -330,6 +330,7 @@ export const ContextUsageUpdatedPayloadSchema = z.object({
   real_cache_write_tokens: z.number().int().nullable().optional(),
   compaction: z.record(z.unknown()).nullable().optional(),
   iteration: z.number().int().nullable().optional(),
+  turn_id: z.string().nullable().optional(),
 });
 
 export const AgentErrorPayloadSchema = z.object({

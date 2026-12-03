@@ -12,6 +12,8 @@
 // 4. 侧边栏收起可用、面板隐藏、状态持久化。
 
 import { expect, test, type Page } from "@playwright/test";
+import { ObserverClient } from "@ghrah/observer-core";
+import { RoomInfoPayloadSchema } from "@ghrah/protocol";
 
 async function openProject(page: Page) {
   await page.goto("/");
@@ -178,6 +180,17 @@ for (const width of [1600, 1024]) {
       await page.locator(".room-list-row", { hasText: "architecture" }).click();
       const input = page.locator("textarea.field-multiline-chat");
       await expect(input).toBeVisible();
+      const editorHeight = () => input.evaluate((el) => el.getBoundingClientRect().height);
+      expect(await editorHeight()).toBeCloseTo(48 * scale, 0);
+      await input.focus();
+      const focusedHeight = await editorHeight();
+      expect(focusedHeight).toBeGreaterThan(48 * scale);
+      await page.locator(".chat-target-trigger").focus();
+      expect(await editorHeight()).toBe(focusedHeight);
+      await page.locator(".chat-delivery-policy select").focus();
+      expect(await editorHeight()).toBe(focusedHeight);
+      await page.locator(".room-header button").focus();
+      expect(await editorHeight()).toBeCloseTo(48 * scale, 0);
       for (const lines of [1, 2, 6, 12, 1]) {
         await input.fill(Array(lines).fill("聊天输入测试 mixed text 😀").join("\n"));
         await expect
@@ -256,10 +269,22 @@ for (const width of [1600, 1024]) {
           probe.style.color = "var(--color-text)";
           document.body.append(probe);
           const expected = getComputedStyle(probe).color;
+          probe.style.color = "var(--color-text-muted)";
+          const placeholderExpected = getComputedStyle(probe).color;
           probe.remove();
-          return { actual: getComputedStyle(element).color, expected };
+          return {
+            actual: getComputedStyle(element).color,
+            expected,
+            placeholder: getComputedStyle(element, "::placeholder").color,
+            placeholderExpected,
+          };
         });
         expect(colors.actual).toBe(colors.expected);
+        expect(colors.placeholder).toBe(colors.placeholderExpected);
+        await expect(page.locator(".chat-delivery-policy select")).toHaveCSS(
+          "color",
+          colors.expected,
+        );
       }
     });
   }
@@ -357,88 +382,191 @@ test("宽度手柄：左右各一且不压滚动条，拖拽对称调宽", async
 /** 拖宽时锁定纵向阅读位置：上翻时锚定首条可见消息，位置由 scrollTop 主动补偿。 */
 test("拖宽时锁定纵向阅读位置", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
+  // 用无 Agent 的独立 Room 固定消息高度，避免实时活动卡在拖拽期间改变视口。
+  const client = new ObserverClient("ws://127.0.0.1:4113/ws");
+  await client.connect();
+  const name = `resize-${crypto.randomUUID()}`;
+  const created = await client.createProject(name, { projectRootLocator: "/mock/resize" });
+  const { project_id: projectId } = (created.data as { project: { project_id: string } }).project;
+  try {
+    const response = await client.createRoom(projectId, "Resize");
+    const room = RoomInfoPayloadSchema.parse((response.data as { room: unknown }).room);
+    const paragraph = Array(30)
+      .fill("这是一段足够长的聊天内容，用来把会话撑到可以纵向滚动，观察拖宽时的滚动位置。")
+      .join(" ");
+    for (let i = 0; i < 8; i += 1) {
+      expect(
+        (await client.roomSend(room.room_id, { message: `消息 ${i}：${paragraph}` })).success,
+      ).toBe(true);
+    }
+    await page.goto("/");
+    await page.locator(".project-item", { hasText: name }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    await expect(page.locator(".chat-conversation [data-room-item][data-entry-id]")).toHaveCount(8);
+
+    const readState = () =>
+      page.evaluate(() => {
+        const el = document.querySelector(".chat-conversation") as HTMLElement;
+        const containerTop = el.getBoundingClientRect().top;
+        const entries = [...el.querySelectorAll("[data-room-item]")] as HTMLElement[];
+        const firstVisible = entries.find(
+          (entry) => entry.getBoundingClientRect().bottom > containerTop,
+        );
+        return {
+          scrollTop: el.scrollTop,
+          max: el.scrollHeight - el.clientHeight,
+          anchor: firstVisible ? firstVisible.getBoundingClientRect().top - containerTop : null,
+        };
+      });
+
+    // 放到中间位置：既非贴底，锚点之上也有内容，拖窄必然引起回流。
+    await page.evaluate(() => {
+      const el = document.querySelector(".chat-conversation") as HTMLElement;
+      el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2);
+    });
+    await page.waitForTimeout(120);
+    const before = await readState();
+    expect(before.anchor).not.toBeNull();
+
+    const box = await page.locator(".conversation-resizer.is-right").boundingBox();
+    if (!box) throw new Error("missing right handle");
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    for (let step = 1; step <= 6; step += 1) {
+      await page.mouse.move(box.x + box.width / 2 - (36 * step) / 6, y);
+      await page.waitForTimeout(30);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const after = await readState();
+
+    // 首条可见消息停在原视口偏移；scrollTop 主动补偿，而不是内容被卷走。
+    expect(Math.abs((after.anchor ?? 0) - (before.anchor ?? 0))).toBeLessThan(2);
+    expect(after.scrollTop).toBeGreaterThan(before.scrollTop + 10);
+    expect(after.max).toBeGreaterThan(before.max + 10);
+
+    // 贴底时调宽保持贴底：内容高度随宽度变化，视口仍然停在最新消息处。
+    await page.evaluate(() => {
+      const el = document.querySelector(".chat-conversation") as HTMLElement;
+      el.scrollTop = el.scrollHeight;
+    });
+    await page.waitForTimeout(120);
+    const bottomBefore = await readState();
+    expect(bottomBefore.max - bottomBefore.scrollTop).toBeLessThan(2);
+
+    const bottomBox = await page.locator(".conversation-resizer.is-right").boundingBox();
+    if (!bottomBox) throw new Error("missing right handle");
+    const bottomY = bottomBox.y + bottomBox.height / 2;
+    await page.mouse.move(bottomBox.x + bottomBox.width / 2, bottomY);
+    await page.mouse.down();
+    for (let step = 1; step <= 4; step += 1) {
+      await page.mouse.move(bottomBox.x + bottomBox.width / 2 - (24 * step) / 4, bottomY);
+      await page.waitForTimeout(30);
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const bottomAfter = await readState();
+    expect(bottomAfter.max - bottomAfter.scrollTop).toBeLessThan(2);
+  } finally {
+    const current = await client.getProject(projectId);
+    const project = (current.data as { project: { version: number } }).project;
+    await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });
+    await client.disconnect();
+  }
+});
+
+test("ActionChain 与 Room 在亮暗主题共用节点色", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "light"));
+  await openProject(page);
+  await page.locator(".agent-list li", { hasText: "architect" }).click();
+  const graph = page.locator(".ac-canvas");
+  const node = graph.getByRole("button").first();
+  await node.press("Enter");
+  await expect(node).toHaveAttribute("aria-pressed", "true");
+  await expect(node).toHaveCSS("outline-style", "solid");
+
+  const setDark = (dark: boolean) =>
+    page.evaluate((enabled) => document.documentElement.classList.toggle("dark", enabled), dark);
+  const compactColors = new Map<boolean, string>();
+  for (const dark of [false, true]) {
+    await setDark(dark);
+    const compactColor = await graph
+      .locator(".ac-legend-swatch--compact")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    await expect(graph.locator(".ac-legend-swatch--unknown")).not.toHaveCSS(
+      "background-color",
+      compactColor,
+    );
+    compactColors.set(dark, compactColor);
+
+    const nodeColor = await node
+      .locator(".ac-node-dot")
+      .evaluate((el) => getComputedStyle(el).fill);
+    await expect(node.locator(".ac-node-colorbar")).toHaveCSS("fill", nodeColor);
+    await expect(page.locator(".ac-detail-colorbar")).toHaveCSS("background-color", nodeColor);
+
+    for (const width of [1600, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const scale of ["1", "1.1"]) {
+        await page.evaluate(
+          (value) => document.documentElement.style.setProperty("--font-scale", value),
+          scale,
+        );
+        const legendFits = await graph
+          .locator(".ac-legend")
+          .evaluate((legend) => legend.scrollWidth <= legend.clientWidth);
+        expect(legendFits, `${width}px at scale ${scale}, dark=${dark}`).toBe(true);
+      }
+    }
+  }
+  expect(compactColors.get(false)).not.toBe(compactColors.get(true));
+
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(page.locator(".hitl-bar")).toBeVisible();
+  await page.locator(".room-list-row", { hasText: "backend" }).click();
+  const compactCard = page.locator('.turn-card[data-turn-id$=":compact"]');
+  await compactCard.locator(".tc-toggle").click();
+  const compactDot = compactCard.locator(".node--compact .node-dot");
+  for (const [dark, color] of compactColors) {
+    await setDark(dark);
+    await expect(compactDot).toHaveCSS("background-color", color);
+  }
+});
+
+test("Room 紧凑布局共用头像列，键盘可以选择输入补全", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+  await page.setViewportSize({ width: 900, height: 900 });
   await openProject(page);
   await page.locator(".room-list-row", { hasText: "architecture" }).click();
-  const input = page.locator("textarea.field-multiline-chat");
-  await expect(input).toBeVisible();
+  const contextToggle = page.locator('[aria-controls="context-sidebar-panel"]');
+  await expect(contextToggle).toHaveAttribute("aria-expanded", "true");
+  await contextToggle.click();
+  await expect(contextToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#context-sidebar-panel")).toBeHidden();
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("@arch");
+  const candidate = page.getByRole("button", { name: "@architect", exact: true });
+  await input.press("Tab");
+  await expect(candidate).toBeFocused();
+  await candidate.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
 
-  // 演示房间内容不足以滚动：发几条长消息把会话撑到可纵向滚动。
-  for (let i = 0; i < 8; i += 1) {
-    await input.fill(
-      `消息 ${i}：` +
-        Array(30)
-          .fill("这是一段足够长的聊天内容，用来把会话撑到可以纵向滚动，观察拖宽时的滚动位置。")
-          .join(" "),
-    );
-    await input.press("Enter");
-    await page.waitForTimeout(200);
+  const messageAvatar = page.locator(".entry-avatar").first();
+  const turnAvatar = page.locator(".tc-avatar").first();
+  for (const [width, avatarSize] of [
+    [900, 40],
+    [740, 32],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(messageAvatar).toHaveCSS("width", `${avatarSize}px`);
+    await expect(turnAvatar).toHaveCSS("width", `${avatarSize}px`);
+    const fits = await page
+      .locator(".chat-toolbar")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fits, `Room 工具栏宽度 ${width}`).toBe(true);
   }
-  await page.waitForTimeout(400);
-
-  const readState = () =>
-    page.evaluate(() => {
-      const el = document.querySelector(".chat-conversation") as HTMLElement;
-      const containerTop = el.getBoundingClientRect().top;
-      const entries = [...el.querySelectorAll("[data-room-item]")] as HTMLElement[];
-      const firstVisible = entries.find(
-        (entry) => entry.getBoundingClientRect().bottom > containerTop,
-      );
-      return {
-        scrollTop: el.scrollTop,
-        max: el.scrollHeight - el.clientHeight,
-        anchor: firstVisible ? firstVisible.getBoundingClientRect().top - containerTop : null,
-      };
-    });
-
-  // 放到中间位置：既非贴底，锚点之上也有内容，拖窄必然引起回流。
-  await page.evaluate(() => {
-    const el = document.querySelector(".chat-conversation") as HTMLElement;
-    el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) / 2);
-  });
-  await page.waitForTimeout(120);
-  const before = await readState();
-  expect(before.anchor).not.toBeNull();
-
-  const box = await page.locator(".conversation-resizer.is-right").boundingBox();
-  if (!box) throw new Error("missing right handle");
-  const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + box.width / 2, y);
-  await page.mouse.down();
-  for (let step = 1; step <= 6; step += 1) {
-    await page.mouse.move(box.x + box.width / 2 - (36 * step) / 6, y);
-    await page.waitForTimeout(30);
-  }
-  await page.mouse.up();
-  await page.waitForTimeout(120);
-  const after = await readState();
-
-  // 首条可见消息停在原视口偏移；scrollTop 主动补偿，而不是内容被卷走。
-  expect(Math.abs((after.anchor ?? 0) - (before.anchor ?? 0))).toBeLessThan(2);
-  expect(after.scrollTop).toBeGreaterThan(before.scrollTop + 10);
-  expect(after.max).toBeGreaterThan(before.max + 10);
-
-  // 贴底时调宽保持贴底：内容高度随宽度变化，视口仍然停在最新消息处。
-  await page.evaluate(() => {
-    const el = document.querySelector(".chat-conversation") as HTMLElement;
-    el.scrollTop = el.scrollHeight;
-  });
-  await page.waitForTimeout(120);
-  const bottomBefore = await readState();
-  expect(bottomBefore.max - bottomBefore.scrollTop).toBeLessThan(2);
-
-  const bottomBox = await page.locator(".conversation-resizer.is-right").boundingBox();
-  if (!bottomBox) throw new Error("missing right handle");
-  const bottomY = bottomBox.y + bottomBox.height / 2;
-  await page.mouse.move(bottomBox.x + bottomBox.width / 2, bottomY);
-  await page.mouse.down();
-  for (let step = 1; step <= 4; step += 1) {
-    await page.mouse.move(bottomBox.x + bottomBox.width / 2 - (24 * step) / 4, bottomY);
-    await page.waitForTimeout(30);
-  }
-  await page.mouse.up();
-  await page.waitForTimeout(120);
-  const bottomAfter = await readState();
-  expect(bottomAfter.max - bottomAfter.scrollTop).toBeLessThan(2);
 });
 
 test("Room 轮次卡默认密度与展开位置", async ({ page }) => {
@@ -446,6 +574,7 @@ test("Room 轮次卡默认密度与展开位置", async ({ page }) => {
   await page.locator(".room-list-row", { hasText: "backend" }).click();
   const card = page.locator('.turn-card[data-turn-id$=":closed"]');
   await expect(card).toBeVisible();
+  await expect(card).toHaveAccessibleName("backend");
   await expect(card.locator(".tc-foot")).toHaveCount(0);
   const toggle = card.locator(".tc-toggle");
   await toggle.scrollIntoViewIfNeeded();

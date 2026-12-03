@@ -4,33 +4,42 @@ SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 SPDX-License-Identifier: Apache-2.0
 -->
 <script setup lang="ts">
-import type { TurnCardView } from "@ghrah/protocol";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { compactMetrics } from "../action-chain/compact-node.js";
 import { formatDuration, formatClock, phaseText, type Phase } from "./turn-card-model.js";
 
 const props = defineProps<{
-  turn: TurnCardView;
+  titleId: string;
+  openedAt?: string | number;
+  canExpand: boolean;
   phase: Phase;
   trigger: string;
   agentName: string;
   expanded: boolean;
   bodyId: string;
   durationMs: number | null;
+  signalAgeMs?: number;
+  steps?: number;
+  ability?: string;
   compact: ReturnType<typeof compactMetrics> | null;
 }>();
 const emit = defineEmits<{ toggle: [] }>();
 const { t, locale } = useI18n();
-const openedAt = computed(() => formatClock(props.turn.opened_at, locale.value));
+const shownAt = computed(() =>
+  props.openedAt === undefined ? "" : formatClock(props.openedAt, locale.value),
+);
 const phaseLabel = computed(() => phaseText(props.phase, t));
+const announcement = computed(() =>
+  props.phase.kind === "acting" ? t("room.phase.recent_step") : phaseLabel.value,
+);
 </script>
 
 <template>
   <p v-if="trigger" class="tc-trigger">{{ trigger }}</p>
   <header class="tc-head">
     <span class="tc-ident">
-      <span class="tc-name">{{ agentName }}</span>
+      <span :id="titleId" class="tc-name">{{ agentName }}</span>
       <span v-if="compact" class="tc-badge--compact">
         {{
           compact.triggerSource
@@ -39,25 +48,37 @@ const phaseLabel = computed(() => phaseText(props.phase, t));
         }}
       </span>
     </span>
-    <time v-if="openedAt" class="tc-time" :datetime="turn.opened_at">{{ openedAt }}</time>
+    <time
+      v-if="shownAt"
+      class="tc-time"
+      :datetime="typeof openedAt === 'string' ? openedAt : undefined"
+      >{{ shownAt }}</time
+    >
     <span v-if="phaseLabel" class="tc-activity">
       <span class="tc-phase-dot" :class="`tc-phase--${phase.kind}`" aria-hidden="true" />
       <span class="tc-phase-text">{{ phaseLabel }}</span>
-      <span v-if="turn.closed_at && durationMs !== null" class="tc-elapsed">
+      <span v-if="ability">{{ ability }}</span>
+      <span v-if="steps">{{ t("room.activity.steps", { n: steps }) }}</span>
+      <span v-if="durationMs !== null" class="tc-elapsed">
         {{ formatDuration(durationMs) }}
+      </span>
+      <span v-if="signalAgeMs !== undefined" class="tc-elapsed">
+        {{ t("room.activity.signalAge", { duration: formatDuration(signalAgeMs) }) }}
       </span>
     </span>
     <button
+      v-if="canExpand"
       class="tc-toggle"
       type="button"
-      :aria-label="t(expanded ? 'room.card.collapse' : 'room.card.expand')"
+      :aria-label="t(expanded ? 'room.card.collapse' : 'room.card.expand', { name: agentName })"
       :aria-expanded="expanded"
       :aria-controls="bodyId"
       @click="emit('toggle')"
     >
       <span class="tc-chevron" aria-hidden="true" />
     </button>
-    <span class="sr-only tc-live" aria-live="polite" />
+    <slot name="actions" />
+    <span class="sr-only tc-live" aria-live="polite">{{ announcement }}</span>
   </header>
 </template>
 
@@ -77,7 +98,7 @@ const phaseLabel = computed(() => phaseText(props.phase, t));
 }
 
 .tc-name {
-  color: var(--agent-color);
+  color: color-mix(in srgb, var(--room-avatar-ring, var(--color-text)) 95%, var(--color-text));
   font-weight: 600;
 }
 
@@ -119,6 +140,7 @@ const phaseLabel = computed(() => phaseText(props.phase, t));
 }
 .tc-toggle {
   display: grid;
+  flex: none;
   place-items: center;
   inline-size: 1.75rem;
   block-size: 1.75rem;
@@ -144,9 +166,7 @@ const phaseLabel = computed(() => phaseText(props.phase, t));
 }
 .tc-trigger {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
   .tc-time {

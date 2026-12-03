@@ -155,7 +155,7 @@ function truncationLength(block: PayloadBlock): number {
   margin: 0.25rem 0;
   padding: 0.375rem 0.5rem;
   border-radius: 0.25rem;
-  background: var(--ac-lane-guide);
+  background: var(--color-surface-2);
   overflow-x: auto;
 }
 
@@ -165,6 +165,7 @@ function truncationLength(block: PayloadBlock): number {
 }
 
 .ac-markdown :deep(a) {
-  color: var(--ac-read);
+  color: var(--color-selected-line);
+  text-decoration: underline;
 }
 </style>

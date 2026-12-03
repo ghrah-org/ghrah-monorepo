@@ -4,23 +4,31 @@
 
 import type { TranscriptEntryView } from "@ghrah/protocol";
 import type { ChatBlock } from "../block-compat.js";
+import type { RoomSendOptions } from "../client.js";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { type ChatEntry, contentBlocksFromData, withTextContent } from "../projection.js";
-import type { AgentTarget, RoomTarget } from "../scope.js";
+import { roomKey, type AgentTarget, type RoomTarget } from "../scope.js";
 
 export const DEFAULT_HUMAN_AUTHOR = "user";
+
+export interface RoomSendAttempt extends Required<RoomSendOptions> {
+  blocks: ChatBlock[];
+}
 
 export interface OptimisticChatEntry extends ChatEntry {
   projectId: string;
   roomId: string;
   clientSeq: number;
   serverEntryId?: string;
+  roomSend?: RoomSendAttempt;
+  retryableSend?: boolean;
 }
 
 export const useChatStore = defineStore("ghrah-chat", () => {
   const entries = ref<OptimisticChatEntry[]>([]);
   const currentAuthor = ref<string>(DEFAULT_HUMAN_AUTHOR);
+  const localAnchors = ref(new Map<string, { target: RoomTarget; key: string }>());
   /** 服务端回读确认时没带回我们发出的媒体块 → 提示「图片可能被旧核丢弃」。 */
   const blockLossRooms = ref<Set<string>>(new Set());
   // 清空列表后，迟到的回执仍可能携带已经分配过的 clientSeq。
@@ -36,6 +44,7 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     roomId: string;
     targets?: string[];
     blocks?: ChatBlock[];
+    roomSend?: RoomSendAttempt;
   }): OptimisticChatEntry {
     const clientSeq = ++lastClientSeq;
     const blocks = withTextContent(partial.blocks, partial.content);
@@ -55,6 +64,7 @@ export const useChatStore = defineStore("ghrah-chat", () => {
       roomId: partial.roomId,
       targets: partial.targets?.length ? partial.targets : undefined,
       pending: true,
+      ...(partial.roomSend && { roomSend: partial.roomSend }),
     };
     entries.value = [...entries.value, entry];
     return entry;
@@ -83,6 +93,14 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     );
   }
 
+  function canAcknowledge(entry: OptimisticChatEntry, target: RoomTarget): boolean {
+    return (
+      (entry.pending === true || entry.retryableSend === true) &&
+      entry.projectId === target.projectId &&
+      entry.roomId === target.roomId
+    );
+  }
+
   function pendingOf(target: RoomTarget): OptimisticChatEntry[] {
     return entries.value.filter((entry) => pendingForRoom(entry, target));
   }
@@ -98,9 +116,15 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     received?: TranscriptEntryView,
   ): void {
     const index = entries.value.findIndex(
-      (entry) => entry.clientSeq === clientSeq && pendingForRoom(entry, target),
+      (entry) => entry.clientSeq === clientSeq && canAcknowledge(entry, target),
     );
     if (index < 0) return;
+    localAnchors.value.set(JSON.stringify([roomKey(target), entryId]), {
+      target: { projectId: target.projectId, roomId: target.roomId },
+      key: `pending:${clientSeq}`,
+    });
+    if (localAnchors.value.size > 1024)
+      localAnchors.value.delete(localAnchors.value.keys().next().value!);
     if (received?.entry_id === entryId) {
       acknowledgePending(index, { content_blocks: received.content_blocks });
       return;
@@ -108,10 +132,14 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     entries.value[index] = { ...entries.value[index], serverEntryId: entryId };
   }
 
+  function localAnchor(target: RoomTarget, entryId: string): string {
+    return localAnchors.value.get(JSON.stringify([roomKey(target), entryId]))?.key ?? entryId;
+  }
+
   function onTranscriptEntry(target: RoomTarget, received: TranscriptEntryView): void {
     if (received.author_type !== "human") return;
     const index = entries.value.findIndex(
-      (entry) => entry.serverEntryId === received.entry_id && pendingForRoom(entry, target),
+      (entry) => entry.serverEntryId === received.entry_id && canAcknowledge(entry, target),
     );
     if (index >= 0) acknowledgePending(index, { content_blocks: received.content_blocks });
   }
@@ -147,17 +175,44 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     if (index >= 0) failPending(index, error);
   }
 
-  function markPendingErrorBySeq(target: RoomTarget, clientSeq: number, error: string) {
+  function markPendingErrorBySeq(
+    target: RoomTarget,
+    clientSeq: number,
+    error: string,
+    retryableSend = false,
+  ) {
     const index = entries.value.findIndex(
       (entry) => entry.clientSeq === clientSeq && pendingForRoom(entry, target),
     );
-    if (index >= 0) failPending(index, error);
+    if (index >= 0) failPending(index, error, retryableSend);
   }
 
-  function failPending(index: number, error: string) {
+  function failPending(index: number, error: string, retryableSend = false) {
     const next = [...entries.value];
-    next[index] = { ...next[index], pending: false, error };
+    next[index] = {
+      ...next[index],
+      pending: false,
+      error,
+      ...(retryableSend && { retryableSend }),
+    };
     entries.value = next;
+  }
+
+  function retryRoomSend(target: RoomTarget, clientSeq: number): OptimisticChatEntry | undefined {
+    const index = entries.value.findIndex(
+      (entry) =>
+        !entry.pending &&
+        entry.retryableSend &&
+        entry.roomSend &&
+        entry.clientSeq === clientSeq &&
+        entry.projectId === target.projectId &&
+        entry.roomId === target.roomId,
+    );
+    const entry = entries.value[index];
+    if (!entry) return undefined;
+    const retry = { ...entry, pending: true, retryableSend: false, error: undefined };
+    entries.value[index] = retry;
+    return retry;
   }
 
   const allEntries = computed<ChatEntry[]>(() => entries.value);
@@ -173,16 +228,24 @@ export const useChatStore = defineStore("ghrah-chat", () => {
   }
 
   function clearRoom(target: RoomTarget) {
+    for (const [key, anchor] of localAnchors.value) {
+      if (anchor.target.projectId === target.projectId && anchor.target.roomId === target.roomId)
+        localAnchors.value.delete(key);
+    }
     entries.value = entries.value.filter(
       (entry) => entry.projectId !== target.projectId || entry.roomId !== target.roomId,
     );
   }
 
   function clearProject(projectId: string) {
+    for (const [key, anchor] of localAnchors.value) {
+      if (anchor.target.projectId === projectId) localAnchors.value.delete(key);
+    }
     entries.value = entries.value.filter((entry) => entry.projectId !== projectId);
   }
 
   function clearAll() {
+    localAnchors.value.clear();
     entries.value = [];
     pendingChildSeq = 0;
   }
@@ -196,11 +259,13 @@ export const useChatStore = defineStore("ghrah-chat", () => {
     addPendingEntry,
     onTranscriptEntry,
     attachServerEntryId,
+    localAnchor,
     pendingOf,
     hasPending,
     clearBlockLoss,
     markPendingError,
     markPendingErrorBySeq,
+    retryRoomSend,
     clearAgent,
     clearRoom,
     clearProject,

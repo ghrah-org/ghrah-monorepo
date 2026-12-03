@@ -433,7 +433,8 @@ async def test_failed_scheduled_branch_does_not_block_main_chat(tmp_path):
             ]
 
 
-async def test_live_injection_queues_separately_from_scheduled_turn(tmp_path):
+@pytest.mark.parametrize("with_turn_candidate", [False, True])
+async def test_live_injection_queues_separately_from_scheduled_turn(tmp_path, with_turn_candidate):
     path = tmp_path / "scheduled-injection.sqlite"
     async with SqliteBackend(path) as backend:
         agent, model = await agent_for(backend, "a", ["task done", "chat done"])
@@ -456,11 +457,16 @@ async def test_live_injection_queues_separately_from_scheduled_turn(tmp_path):
             )
             try:
                 await asyncio.wait_for(started.wait(), 3)
+                turn_id = cm.active_turn_id
+                assert turn_id is not None
                 chat = await manager.send_external(
                     sender="user",
                     recipient_ids=("a",),
                     content="ordinary chat",
                     idempotency_key="separate-chat",
+                    metadata={"allowed_injection_turn_ids": [turn_id]}
+                    if with_turn_candidate
+                    else None,
                     delivery_policy="inject",
                     await_reply=False,
                 )

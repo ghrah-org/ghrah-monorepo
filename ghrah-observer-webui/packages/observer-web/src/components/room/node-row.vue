@@ -7,27 +7,17 @@ SPDX-License-Identifier: Apache-2.0
 import type { ActionNode } from "@ghrah/protocol";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { chainToken, nodeClass } from "../action-chain/ability-class.js";
+import { chainToken, nodeClass, nodeError, nodeStatus } from "../action-chain/ability-class.js";
 import { compactMetrics, compactWarnings } from "../action-chain/compact-node.js";
 import EntryContent from "./entry-content.vue";
-import { formatClock, formatTokens, nodeError, nodeSummary } from "./turn-card-model.js";
+import { formatClock, formatTokens, nodeSummary } from "./turn-card-model.js";
 
 const props = defineProps<{ node: ActionNode; projectId: string }>();
 const { t, locale } = useI18n();
-const diagnostic = computed(() => props.node.metadata.node_kind === "incomplete");
-const kind = computed(() => (diagnostic.value ? "diagnose" : nodeClass(props.node)));
-const dotColor = computed(() =>
-  kind.value === "diagnose" ? "var(--chain-error)" : chainToken(kind.value),
-);
+const kind = computed(() => nodeClass(props.node));
+const dotColor = computed(() => chainToken(kind.value));
 const error = computed(() => nodeError(props.node));
-const status = computed(() => {
-  const explicit = props.node.metadata.status;
-  if (explicit === "running" || explicit === "completed" || explicit === "failed") return explicit;
-  return error.value ||
-    props.node.action_results.some((result) => result.action_result?.outcome === "failure")
-    ? "failed"
-    : undefined;
-});
+const status = computed(() => nodeStatus(props.node));
 const meta = computed(() => {
   const time = props.node.timestamp ? formatClock(props.node.timestamp, locale.value) : "";
   const usage = props.node.metadata.token_usage;
@@ -37,9 +27,7 @@ const meta = computed(() => {
     typeof total === "number" && Number.isFinite(total)
       ? t("room.node.tokens", { n: formatTokens(total) })
       : "";
-  return [time, tokens, status.value ? t(`room.node.status.${status.value}`) : ""]
-    .filter(Boolean)
-    .join(" · ");
+  return [time, tokens].filter(Boolean).join(" · ");
 });
 const metrics = computed(() => (kind.value === "compact" ? compactMetrics(props.node) : null));
 const compactLabels = computed(() => {
@@ -85,7 +73,12 @@ const detailId = computed(() => `node-detail-${props.node.id}`);
     <div class="node-main">
       <span class="node-verb">{{ t(`room.verb.${kind}`) }}</span>
       <span v-if="title" class="node-title">{{ title }}</span>
-      <span v-if="meta" class="node-meta">{{ meta }}</span>
+      <span v-if="meta || status" class="node-meta">
+        {{ meta }}<template v-if="meta && status"> · </template
+        ><span v-if="status" :class="{ 'node-status--failed': status === 'failed' }">
+          {{ t(`room.node.status.${status}`) }}
+        </span>
+      </span>
       <p v-if="compactLabels.length" class="node-meta">{{ compactLabels.join(" · ") }}</p>
       <p v-if="error" class="node-error">{{ error }}</p>
       <p v-for="(warning, index) in warnings" :key="index" class="node-error">{{ warning }}</p>
@@ -141,7 +134,8 @@ const detailId = computed(() => `node-detail-${props.node.id}`);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
-.node-error {
+.node-error,
+.node-status--failed {
   color: var(--color-danger);
 }
 .node-main p {

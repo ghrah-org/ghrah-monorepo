@@ -2,10 +2,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { humanStateOf } from "@ghrah/observer-core";
-import type { ActionNode, TranscriptEntryView, TurnCardView } from "@ghrah/protocol";
+import { humanStateOf, type RoomActivityPhase } from "@ghrah/observer-core";
+import type {
+  ActionNode,
+  TranscriptDeliveryView,
+  TranscriptEntryView,
+  TurnCardView,
+} from "@ghrah/protocol";
 
-import { nodeClass, type AbilityClass } from "../action-chain/ability-class.js";
+import { nodeClass, nodeError, type NodeClass } from "../action-chain/ability-class.js";
 
 type Translate = (key: string, values: Record<string, number | string>) => string;
 
@@ -14,15 +19,9 @@ export type Phase =
   | { kind: "failed" | "aborted" | "rolled_back"; reason: string | null }
   | { kind: "interrupted" }
   | { kind: "waiting_hitl"; since: string }
-  | { kind: "acting"; abilityClass: AbilityClass; step: number }
+  | { kind: "acting"; abilityClass: NodeClass; step: number }
+  | { kind: RoomActivityPhase }
   | { kind: "idle" };
-
-export function nodeError(node: ActionNode | undefined): string | null {
-  const error = node?.metadata.error;
-  if (typeof error === "string" && error.trim()) return error;
-  const reason = node?.metadata.incomplete_reason;
-  return typeof reason === "string" && reason.trim() ? reason : null;
-}
 
 export function derivePhase(turn: TurnCardView, nodes: readonly ActionNode[], _now: number): Phase {
   switch (turn.status) {
@@ -133,6 +132,53 @@ export function triggerText(
 
 function withReason(label: string, reason: string | null | undefined, t: Translate): string {
   return reason ? t("room.phase.reason", { label, reason }) : label;
+}
+
+export function recipientOrder(entry: TranscriptEntryView, recipientId: (id: string) => string) {
+  const ids = new Set(
+    [...entry.targets, ...entry.deliveries.map(({ recipient_id }) => recipient_id)].map(
+      recipientId,
+    ),
+  );
+  return new Map([...ids].map((id, index) => [id, index]));
+}
+
+const deliveryStates = new Set([
+  "blocked",
+  "cancelled",
+  "completed",
+  "finalizing",
+  "interrupted",
+  "parked",
+  "pending",
+  "processing",
+]);
+
+export function deliveryStateText(delivery: TranscriptDeliveryView, t: Translate): string {
+  const { display_state: state, queue_position: position, injection_step: step } = delivery;
+  switch (state) {
+    case "injected":
+    case "consumed":
+      return step === null
+        ? t("room.humanState.injected", {})
+        : t("room.humanState.injectedStep", { n: step });
+    case "queued":
+      return withReason(
+        position > 0
+          ? t("room.humanState.queuedPosition", { n: position })
+          : t("room.humanState.queued", {}),
+        delivery.queue_reason,
+        t,
+      );
+    case "failed":
+      return withReason(t("room.humanState.failed", {}), delivery.error, t);
+    default: {
+      const label = t(`room.delivery.${deliveryStates.has(state) ? state : "unknown"}`, {});
+      return state === "cancelled"
+        ? label
+        : withReason(label, delivery.blocked_reason ?? delivery.error ?? delivery.queue_reason, t);
+    }
+  }
 }
 
 export function phaseText(phase: Phase, t: Translate): string {
