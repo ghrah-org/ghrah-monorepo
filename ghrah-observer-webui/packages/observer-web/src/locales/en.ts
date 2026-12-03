@@ -2112,6 +2112,9 @@ export default {
       files: "{total} files",
       readOnly: "read-only",
       none: "No artifacts",
+      preview: "Preview (read-only)",
+      loading: "Loading artifact...",
+      loadFailed: "Failed to load artifact: {message}",
     },
     logs: {
       title: "Event log",

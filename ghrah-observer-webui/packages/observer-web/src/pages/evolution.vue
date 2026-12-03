@@ -188,6 +188,13 @@ const catalogError = ref("");
 const catalogSearch = ref("");
 const selectedSessions = ref<Set<string>>(new Set());
 const selectedAbility = ref<string | null>(null);
+const artifactPreview = reactive({
+  open: false,
+  path: "",
+  content: "",
+  loading: false,
+  error: "",
+});
 
 const catalog = reactive<{
   trajectories: TrajectoryItem[];
@@ -780,6 +787,32 @@ function stageModel(task: EvolutionTask) {
 function artifactUrl(task: EvolutionTask, file: string): string {
   const encoded = file.split("/").map(encodeURIComponent).join("/");
   return apiUrl(`/api/v1/evolution/tasks/${encodeURIComponent(task.task_id)}/artifacts/${encoded}`);
+}
+
+async function openArtifactPreview(task: EvolutionTask, file: string): Promise<void> {
+  artifactPreview.open = true;
+  artifactPreview.path = file;
+  artifactPreview.content = "";
+  artifactPreview.error = "";
+  artifactPreview.loading = true;
+  try {
+    const response = await fetch(artifactUrl(task, file), { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = await response.text();
+    try {
+      artifactPreview.content = JSON.stringify(JSON.parse(text), null, 2);
+    } catch {
+      artifactPreview.content = text;
+    }
+  } catch (error) {
+    artifactPreview.error = error instanceof Error ? error.message : String(error);
+  } finally {
+    artifactPreview.loading = false;
+  }
+}
+
+function closeArtifactPreview(): void {
+  artifactPreview.open = false;
 }
 
 function dismissToast(id: number): void {
@@ -1635,14 +1668,14 @@ onUnmounted(() => {
                             :key="file"
                             class="artifact"
                           >
-                            <a
-                              class="file"
-                              :href="artifactUrl(selectedTask, file)"
-                              target="_blank"
-                              rel="noopener"
+                            <button
+                              class="file artifact-open"
+                              type="button"
+                              @click="openArtifactPreview(selectedTask, file)"
                             >
-                              <span style="color: var(--faint)">▤</span><span>{{ file }}</span>
-                            </a>
+                              <span class="artifact-icon" aria-hidden="true">▤</span>
+                              <span class="artifact-path">{{ file }}</span>
+                            </button>
                             <span class="size">{{ $t("evolution.artifacts.readOnly") }}</span>
                           </div>
                         </div>
@@ -1754,20 +1787,16 @@ onUnmounted(() => {
                     </div>
                   </div>
                   <div class="card-body tight">
-                    <div
+                    <button
                       v-for="file in (selectedTask.artifacts || []).slice(0, 6)"
                       :key="file"
-                      class="artifact"
+                      class="artifact artifact-open"
+                      type="button"
+                      @click="openArtifactPreview(selectedTask, file)"
                     >
-                      <a
-                        class="file"
-                        :href="artifactUrl(selectedTask, file)"
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        <span style="color: var(--faint)">▤</span><span>{{ file }}</span>
-                      </a>
-                    </div>
+                      <span class="artifact-icon" aria-hidden="true">▤</span>
+                      <span class="artifact-path">{{ file }}</span>
+                    </button>
                     <div
                       v-if="!(selectedTask.artifacts || []).length"
                       class="faint"
@@ -1781,6 +1810,38 @@ onUnmounted(() => {
             </div>
           </template>
         </main>
+      </div>
+    </div>
+
+    <div v-if="artifactPreview.open" class="overlay open" @click.self="closeArtifactPreview">
+      <div class="modal artifact-preview" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title">{{ $t("evolution.artifacts.preview") }}</div>
+            <div class="modal-sub mono">{{ artifactPreview.path }}</div>
+          </div>
+          <button
+            class="btn icon"
+            type="button"
+            :aria-label="$t('evolution.actions.close')"
+            @click="closeArtifactPreview"
+          >
+            ×
+          </button>
+        </div>
+        <div class="modal-body artifact-preview-body">
+          <div v-if="artifactPreview.loading" class="catalog-empty">
+            {{ $t("evolution.artifacts.loading") }}
+          </div>
+          <div v-else-if="artifactPreview.error" class="catalog-empty">
+            {{
+              $t("evolution.artifacts.loadFailed", {
+                message: artifactPreview.error,
+              })
+            }}
+          </div>
+          <pre v-else class="artifact-preview-code">{{ artifactPreview.content }}</pre>
+        </div>
       </div>
     </div>
 
@@ -2212,5 +2273,239 @@ onUnmounted(() => {
   border-color: var(--color-border);
   background: var(--color-surface-2);
   color: var(--color-text-subtle);
+}
+
+/* Task creation modal: readable scale and theme surfaces. */
+.evolution-page.is-embedded .modal.wide {
+  width: min(70rem, 96vw);
+  font-size: 0.875rem;
+}
+
+.evolution-page.is-embedded .modal {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .modal-head {
+  padding: 1.25rem 1.5rem 1rem;
+  border-color: var(--color-border);
+}
+
+.evolution-page.is-embedded .modal-title {
+  font-size: 1.25rem;
+  font-weight: 650;
+}
+
+.evolution-page.is-embedded .modal-sub {
+  margin-top: 0.375rem;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.evolution-page.is-embedded .modal-body {
+  padding: 1.125rem 1.5rem;
+  gap: 1rem;
+}
+
+.evolution-page.is-embedded .catalog-grid {
+  grid-template-columns: minmax(0, 1fr) 21rem;
+  gap: 1rem;
+}
+
+.evolution-page.is-embedded .catalog-panel {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.evolution-page.is-embedded .catalog-head,
+.evolution-page.is-embedded .catalog-tools {
+  padding: 0.75rem 0.875rem;
+  border-color: var(--color-border);
+}
+
+.evolution-page.is-embedded .catalog-title {
+  color: var(--color-text);
+  font-size: 0.8125rem;
+}
+
+.evolution-page.is-embedded .catalog-count,
+.evolution-page.is-embedded .catalog-group {
+  color: var(--color-text-subtle);
+  font-size: 0.75rem;
+}
+
+.evolution-page.is-embedded .catalog-list {
+  max-height: 27rem;
+  padding: 0.375rem 0.5rem 0.625rem;
+}
+
+.evolution-page.is-embedded .trajectory-row {
+  gap: 0.625rem;
+  padding: 0.625rem 0.5rem;
+}
+
+.evolution-page.is-embedded .trajectory-row:hover,
+.evolution-page.is-embedded .ability-option:hover {
+  background: var(--color-surface-3);
+}
+
+.evolution-page.is-embedded .trajectory-row.checked,
+.evolution-page.is-embedded .ability-option.checked {
+  border-color: var(--color-border-strong);
+  background: var(--color-selected);
+}
+
+.evolution-page.is-embedded .trajectory-title {
+  color: var(--color-text);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.evolution-page.is-embedded .trajectory-meta,
+.evolution-page.is-embedded .trajectory-time {
+  color: var(--color-text-subtle);
+  font-size: 0.75rem;
+}
+
+.evolution-page.is-embedded .ability-list {
+  padding: 0.5rem;
+  gap: 0.375rem;
+}
+
+.evolution-page.is-embedded .ability-option {
+  gap: 0.625rem;
+  padding: 0.6875rem 0.625rem;
+}
+
+.evolution-page.is-embedded .ability-name {
+  color: var(--color-text);
+  font-size: 0.875rem;
+}
+
+.evolution-page.is-embedded .ability-title {
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  margin-top: 0.25rem;
+}
+
+.evolution-page.is-embedded .ability-meta {
+  color: var(--color-text-subtle);
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.evolution-page.is-embedded .field label {
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  margin-bottom: 0.375rem;
+}
+
+.evolution-page.is-embedded .field input,
+.evolution-page.is-embedded .field select {
+  height: 2.25rem;
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.8125rem;
+}
+
+.evolution-page.is-embedded .selection-bar {
+  padding: 0.75rem 0.875rem;
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.evolution-page.is-embedded .selection-bar b {
+  color: var(--color-text);
+  font-size: 0.8125rem;
+}
+
+.evolution-page.is-embedded .modal-foot {
+  padding: 1rem 1.5rem;
+  border-color: var(--color-border);
+}
+
+.evolution-page.is-embedded .btn {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .btn:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-2);
+}
+
+.evolution-page.is-embedded .btn.icon {
+  color: var(--color-text-muted);
+}
+
+.evolution-page.is-embedded .modal-foot .btn {
+  height: 2.25rem;
+  font-size: 0.8125rem;
+}
+
+/* Artifacts are read-only: rows are quiet buttons, never download links. */
+.artifact-open {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: 0.75rem var(--mono);
+  text-align: left;
+}
+
+.artifact .file.artifact-open {
+  width: auto;
+  flex: 1 1 auto;
+}
+
+.artifact-open:hover {
+  color: var(--color-text);
+}
+
+.artifact-icon {
+  color: var(--color-text-subtle);
+}
+
+.artifact-path {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-preview {
+  width: min(60rem, 94vw);
+}
+
+.artifact-preview-body {
+  display: block;
+}
+
+.artifact-preview-code {
+  max-height: 62vh;
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: 0.75rem/1.6 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

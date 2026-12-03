@@ -213,4 +213,18 @@ describe("Evolution page", () => {
       .find((button) => button.text().includes("Create task"))!;
     await vi.waitFor(() => expect(create.attributes("disabled")).toBeUndefined());
   });
+
+  it("opens artifacts as a read-only preview instead of a download link", async () => {
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-test-1"));
+    expect(wrapper.find("a.artifact").exists()).toBe(false);
+
+    await wrapper.find("button.artifact-open").trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Preview (read-only)"));
+    expect(wrapper.find(".artifact-preview").exists()).toBe(true);
+    expect(wrapper.text()).toContain("task.json");
+
+    await wrapper.get(".artifact-preview .btn.icon").trigger("click");
+    expect(wrapper.find(".artifact-preview").exists()).toBe(false);
+  });
 });

@@ -2042,6 +2042,9 @@ export default {
       files: "{total} files",
       readOnly: "read-only",
       none: "暂无产物",
+      preview: "只读预览",
+      loading: "正在加载产物…",
+      loadFailed: "产物加载失败：{message}",
     },
     logs: {
       title: "事件日志",
