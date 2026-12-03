@@ -1,7 +1,9 @@
 """读取同一份 Message 事实，组装信箱和轮次视图。"""
 
+import json
 import sqlite3
 
+from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
     DeliveryRecord,
     DeliveryState,
@@ -14,7 +16,7 @@ from ghrah.errors import CoreError
 
 TURN_VIEW = """
 SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
-       m.client_request_id, m.text, m.kind, m.project_id, m.room_id,
+       m.client_request_id, m.text, m.kind, m.project_id, m.room_id, m.blocks,
        r.message_id AS reply_id, r.text AS reply_text
 FROM deliveries d
 JOIN turns t ON t.delivery_id = d.delivery_id
@@ -35,6 +37,7 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["text"],
         MessageKind(row["kind"]),
         room=room,
+        blocks=content_blocks(json.loads(row["blocks"])),
     )
     delivery = DeliveryRecord(
         row["sequence"],

@@ -142,6 +142,7 @@ def test_v5_room_delivery_upgrade_keeps_reply_and_leaves_unknown_times_empty(tmp
         pass
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("DROP INDEX room_message_scope")
+        db.execute("ALTER TABLE messages DROP COLUMN blocks")
         for column in ("submitted_at", "started_at", "finished_at"):
             db.execute(f"ALTER TABLE deliveries DROP COLUMN {column}")
         db.execute(

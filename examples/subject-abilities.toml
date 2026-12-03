@@ -151,6 +151,8 @@ actions = [
     "project_list", "project_create", "project_get", "project_update",
     "project_archive", "project_restore",
     "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
+    "room_attachment_reserve", "room_attachment_begin", "room_attachment_append",
+    "room_attachment_finish", "room_attachment_abort", "room_attachment_read",
     "room_member_list", "room_member_add", "room_member_remove",
     "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
     "workspace_update", "workspace_detach", "ability_choices",
@@ -171,7 +173,7 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
 [[access]]
 subject = "project-agent-runtime"
 resource = "core-abilities"
-actions = ["project_agent_model"]
+actions = ["project_agent_model", "room_model_attachment"]
 
 [[access]]
 subject = "core-abilities"
@@ -183,7 +185,7 @@ subject = "core-abilities"
 resource = "subject-project"
 actions = [
     "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
-    "workspace_permission_preview", "workspace_shell_execute",
+    "workspace_permission_preview", "workspace_shell_execute", "room_attachment_read",
 ]
 
 [[access]]

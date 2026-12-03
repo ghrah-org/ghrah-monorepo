@@ -21,6 +21,7 @@ export interface ProjectRoomScope extends ProjectRoomAddress {
 }
 
 export interface ProjectComposerScope extends ProjectRoomAddress {
+  readonly attachmentsEnabled?: boolean;
   readonly memberRevision?: number;
   readonly readOnly: boolean;
   readonly seenRequestIds: ReadonlySet<string>;

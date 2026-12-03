@@ -2,6 +2,7 @@
 
 from inspect import signature
 
+from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.records import DeliveryTarget, RoomAddress, TurnRecord
 from ghrah.communication.submission import Submission
 from ghrah.core import Core
@@ -28,6 +29,7 @@ def _turn(turn: TurnRecord) -> dict:
         "message_id": message.message_id,
         "client_request_id": message.client_request_id,
         "text": message.text,
+        "blocks": [block.wire() for block in message.blocks],
         "delivery_id": delivery.delivery_id,
         "agent_id": delivery.agent_id,
         "session_id": delivery.session_id,
@@ -63,16 +65,20 @@ class RoomMessages:
         agent_id: str,
         session_id: str,
         client_request_id: str,
-        text: str,
         allow_new: bool,
+        text: str = "",
+        blocks: list | None = None,
     ) -> ProviderResult:
         """受理已核定的单收件人文本，或回放已提交的回执。"""
         if type(allow_new) is not bool:
             raise CoreError("INVALID_ARGUMENT", "Room 受理模式无效")
+        payload = content_blocks(blocks) if blocks is not None else ()
+        if blocks is not None and (not payload or text):
+            raise CoreError("INVALID_ARGUMENT", "请提交文本或内容块")
         receipt = self._messages.accept_external_many(
             SENDER,
             (DeliveryTarget(agent_id, session_id),),
-            Submission(client_request_id, text),
+            Submission(client_request_id, block_text(payload) if payload else text, payload),
             room=RoomAddress(project_id, room_id),
             allow_new=allow_new,
         )

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ghrah.agents.directory import AgentRun
+from ghrah.chat.actor import Message
+from ghrah.chat.content import ContentBlock
 from ghrah.validation import identifier
 
 
@@ -58,6 +60,12 @@ class MessageRecord:
     kind: MessageKind
     reply_to: str | None = None
     room: RoomAddress | None = None
+    blocks: tuple[ContentBlock, ...] = ()
+
+    def prompt(self) -> Message:
+        """保留 Room 作用域，向当前领取者投影输入。"""
+        address = (self.room.project_id, self.room.room_id) if self.room else None
+        return Message("user", self.text, self.blocks, address)
 
 
 @dataclass(frozen=True, slots=True)

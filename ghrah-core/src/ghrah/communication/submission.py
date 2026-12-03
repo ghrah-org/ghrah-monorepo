@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from ghrah.chat.content import ContentBlock, block_text, content_blocks
 from ghrah.errors import CoreError
 from ghrah.validation import MAX_TEXT_BYTES, encoded_size
 
@@ -17,14 +18,24 @@ class Submission:
 
     client_request_id: str
     text: str
+    blocks: tuple[ContentBlock, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.client_request_id, str) or not re.fullmatch(
             r"[A-Za-z0-9_-]{1,128}", self.client_request_id
         ):
             raise InputError("INVALID_ARGUMENT", "客户端请求编号无效")
-        if not isinstance(self.text, str) or not self.text.strip():
-            raise InputError("INVALID_ARGUMENT", "请输入文本消息")
+        if (
+            not isinstance(self.blocks, tuple)
+            or any(not isinstance(block, ContentBlock) for block in self.blocks)
+            or not isinstance(self.text, str)
+            or (not self.blocks and not self.text.strip())
+        ):
+            raise InputError("INVALID_ARGUMENT", "请输入文本消息或添加附件")
+        if self.blocks:
+            content_blocks([block.wire() for block in self.blocks])
+            if self.text != block_text(self.blocks):
+                raise InputError("INVALID_ARGUMENT", "消息文本和内容块不一致")
         try:
             size = encoded_size(self.text)
         except UnicodeError as exc:

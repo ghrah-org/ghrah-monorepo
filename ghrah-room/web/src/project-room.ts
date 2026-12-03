@@ -2,6 +2,9 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import type { ProjectComposerScope, ProjectRoomAddress, ProjectRoomScope } from "./composer-slot.ts";
+import type { RoomBlock } from "./attachment-data.ts";
+import { isRoomBlock } from "./attachment-data.ts";
+import { AttachmentView } from "./attachment-view.ts";
 import { formatClock } from "./card/model.ts";
 import { useConversationWidth } from "./conversation-width.ts";
 import { projectRoomStyles } from "./project-room-styles.ts";
@@ -23,6 +26,7 @@ interface Turn {
   readonly session_id: string;
   readonly state: State;
   readonly text: string;
+  readonly blocks?: readonly RoomBlock[];
   readonly error: string | null;
   readonly submitted_at: string | null;
   readonly started_at: string | null;
@@ -35,6 +39,7 @@ interface Snapshot {
   readonly room_id: string;
   readonly title: string;
   readonly read_only: boolean;
+  readonly attachments_enabled?: boolean;
   readonly turns: readonly Turn[];
   readonly next_before: string | null;
 }
@@ -65,6 +70,7 @@ function isTurn(input: unknown): input is Turn {
   if (!record(input) || !sequence(input.sequence)
       || typeof input.turn_id !== "string" || typeof input.message_id !== "string"
       || typeof input.agent_name !== "string" || typeof input.session_id !== "string"
+      || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
       || typeof input.text !== "string" || !optionalText(input.client_request_id)
       || !optionalText(input.error) || !optionalText(input.submitted_at)
       || !optionalText(input.started_at) || !optionalText(input.finished_at)
@@ -83,7 +89,7 @@ function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
   }
   return {
     project_id: scope.projectId, room_id: scope.roomId, title: input.title,
-    read_only: input.read_only, turns: input.turns, next_before: input.next_before,
+    read_only: input.read_only, attachments_enabled: input.attachments_enabled === true, turns: input.turns, next_before: input.next_before,
   };
 }
 
@@ -97,7 +103,14 @@ function entry(
   return { entry_id, author, author_type, content, timestamp, targets: [], deliveries: [] };
 }
 
-function turnRow(row: Turn, scope: ProjectRoomAddress, now: number) {
+const attachmentErrors: Readonly<Record<string, string>> = {
+  MODEL_IMAGE_UNSUPPORTED: "当前模型不支持图像输入",
+  MODEL_FILE_UNSUPPORTED: "当前模型只能读取不超过 64 KiB 的 UTF-8 文本附件",
+  MODEL_ATTACHMENT_UNSUPPORTED: "当前模型运行方式不支持附件",
+  MODEL_ATTACHMENT_UNAVAILABLE: "附件读取失败",
+};
+
+function turnRow(row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost) {
   const submitted = Date.parse(row.submitted_at ?? "");
   const started = Date.parse(row.started_at ?? "");
   const finished = Date.parse(row.finished_at ?? "");
@@ -111,7 +124,7 @@ function turnRow(row: Turn, scope: ProjectRoomAddress, now: number) {
   const turn: TurnCardView = {
     turn_id: row.turn_id, agent_name: row.agent_name, session_id: row.session_id,
     status, turn_index: Number(row.sequence), opened_at: row.submitted_at ?? "",
-    abort_reason: row.error, stats: {
+    abort_reason: row.error && (attachmentErrors[row.error] ?? row.error), stats: {
       node_count: 0, steps: 0,
       duration_ms: Number.isFinite(finished - started) ? Math.max(0, finished - started) : null,
       token_input: null, token_output: null, cache_hit_rate: null,
@@ -132,7 +145,11 @@ function turnRow(row: Turn, scope: ProjectRoomAddress, now: number) {
           h("strong", "你"),
           time && h("time", { datetime: row.submitted_at }, time),
         ]),
-        h("p", { class: "project-room-opener-text" }, row.text),
+        row.blocks?.length ? row.blocks.map((block, index) => block.type === "text"
+          ? h("p", { class: "project-room-opener-text", key: index }, block.text)
+          : h(AttachmentView, { host, scope, attachmentId: block.attachment_id,
+              image: block.type === "image", key: index }))
+          : h("p", { class: "project-room-opener-text" }, row.text),
       ]),
     ]),
     h(RoomCard, {
@@ -265,6 +282,7 @@ export default defineComponent({
       const composer: ProjectComposerScope = {
         ...address,
         memberRevision: props.scope.memberRevision,
+        attachmentsEnabled: current?.attachments_enabled === true,
         readOnly: !verified.value || !current || current.read_only,
         seenRequestIds: new Set(turns.value.flatMap((turn) => turn.client_request_id ? [turn.client_request_id] : [])),
         refresh,
@@ -298,7 +316,7 @@ export default defineComponent({
               ]),
               current && !turns.value.length && h("p", { class: "project-room-empty" }, "暂无消息。"),
               h("ol", { class: "project-room-entries", role: "list" },
-                turns.value.map((row) => turnRow(row, address, now.value))),
+                turns.value.map((row) => turnRow(row, address, now.value, host))),
             ]),
           ]),
           column.handle("left", historyId),

@@ -24,6 +24,7 @@ class UploadRoute:
     finish: str
     abort: str
     max_bytes: int
+    requires_upload_token: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,12 +320,13 @@ def _route(item: dict) -> Route:
     upload = None
     if "upload" in item:
         fields = item["upload"]
-        _check(fields, {"append", "finish", "abort", "max_bytes"})
+        _check(fields, {"append", "finish", "abort", "max_bytes"}, {"requires_upload_token"})
         names = [item["action"], *(fields[key] for key in ("append", "finish", "abort"))]
         if (
             item["method"] != "POST"
             or not all(isinstance(name, str) and name for name in names)
             or len(set(names)) != 4
+            or type(fields.get("requires_upload_token", False)) is not bool
             or type(fields["max_bytes"]) is not int
             or not 0 < fields["max_bytes"] <= 256 << 20
         ):

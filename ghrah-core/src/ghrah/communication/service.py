@@ -1,5 +1,6 @@
 """消息受理、定向队列与一次运行实例的轮次结算。"""
 
+import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -115,6 +116,8 @@ class MessageService:
         *,
         allow_new: bool = True,
     ) -> MessageBatchReceipt:
+        if submission.blocks and room is None:
+            raise InputError("INVALID_ARGUMENT", "内容块需要 Room 作用域")
         if not targets or len(set(targets)) != len(targets):
             raise InputError("INVALID_ARGUMENT", "接收会话不能为空或重复")
         previous = self._db.execute(
@@ -137,8 +140,16 @@ class MessageService:
                 message.text,
                 message.kind,
                 message.room,
+                message.blocks,
             )
-            if original != (targets, sender.session_id, submission.text, kind, room):
+            if original != (
+                targets,
+                sender.session_id,
+                submission.text,
+                kind,
+                room,
+                submission.blocks,
+            ):
                 raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
             return MessageBatchReceipt(turns, False)
         if not allow_new:
@@ -149,8 +160,8 @@ class MessageService:
         self._db.execute(
             """
             INSERT INTO messages (message_id, sender_id, sender_is_agent, sender_session_id,
-                                  client_request_id, text, kind, project_id, room_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  client_request_id, text, kind, project_id, room_id, blocks)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 message_id,
@@ -162,6 +173,7 @@ class MessageService:
                 kind,
                 room.project_id if room else None,
                 room.room_id if room else None,
+                json.dumps([block.wire() for block in submission.blocks], ensure_ascii=False),
             ),
         )
         for target in targets:
@@ -263,6 +275,16 @@ class MessageService:
             )
             return DeliveryClaim(run, self.turn(run.agent_id, row["turn_id"]))
 
+    def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
+        """返回本次实例仍在处理的投递。"""
+        require_run(self._db, run)
+        row = self._db.execute(
+            """SELECT t.turn_id FROM deliveries d JOIN turns t USING (delivery_id)
+               WHERE d.agent_id = ? AND d.instance_id = ? AND d.state = 'processing'""",
+            (run.agent_id, run.instance_id),
+        ).fetchone()
+        return DeliveryClaim(run, self.turn(run.agent_id, row[0])) if row else None
+
     def require_claim(self, claim: DeliveryClaim) -> TurnRecord:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""
         require_run(self._db, claim.run)
@@ -289,7 +311,10 @@ class MessageService:
         return tuple(
             message
             for row in reversed(rows)
-            for message in (Message("user", row["text"]), Message("assistant", row["reply_text"]))
+            for message in (
+                turn_record(row).message.prompt(),
+                Message("assistant", row["reply_text"]),
+            )
         )
 
     def complete(self, claim: DeliveryClaim, reply: str | None = None) -> TurnRecord:

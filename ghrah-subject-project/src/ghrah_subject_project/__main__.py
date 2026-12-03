@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from contextlib import ExitStack
 from pathlib import Path
 
 from ghrah_kernel.context import ProviderContext
@@ -9,6 +10,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from . import room_attachments
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
@@ -42,6 +44,7 @@ SCHEMES = [
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
             *ROOM_CHAT_ACTIONS,
+            *room_attachments.ACTIONS,
         ],
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
@@ -105,22 +108,33 @@ async def run() -> None:
         if agentconf_db is not None and (not isinstance(agentconf_db, str) or not agentconf_db):
             raise ValueError("agentconf_db_path 必须是非空路径")
         identities = StaticIdentityConfig.from_dict(config["identities"])
+        try:
+            observer_actions = identities.grant(OBSERVER, "system", service)["allowed_actions"]
+        except ValueError:
+            observer_actions = []
+        attachments_enabled = set(room_attachments.ACTIONS) <= set(observer_actions)
+        attachment_actions = room_attachments.ACTIONS if attachments_enabled else ()
+        attachment_routes = room_attachments.browser_routes() if attachments_enabled else []
         protected = config.get("workspace_protected_roots", [])
         if not isinstance(protected, list):
             raise ValueError("workspace_protected_roots 必须是目录列表")
         protected = [config["data_dir"], *protected]
         if agentconf_db:
             protected.append(agentconf_db)
-        with open_database(Path(config["data_dir"]) / "project.sqlite3") as db:
+        data_dir = Path(config["data_dir"]).expanduser().resolve()
+        with open_database(data_dir / "project.sqlite3") as db, ExitStack() as lifetime:
             protocol = ProjectProtocol(
                 db,
                 config.get("workspace_roots", []),
                 protected,
                 config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
+                data_dir=data_dir,
+                attachments_enabled=attachments_enabled,
                 agent_management=(worker.caller, agent_catalog, agent_routes)
                 if agent_routes
                 else None,
             )
+            lifetime.callback(protocol.attachments.close)
             templates = TemplateProtocol(
                 Templates(db),
                 Path(agentconf_db).expanduser() if agentconf_db else None,
@@ -166,7 +180,7 @@ async def run() -> None:
                         actions = [
                             action
                             for action in grant["allowed_actions"]
-                            if action in (*browser_actions, *template_routes)
+                            if action in (*browser_actions, *template_routes, *attachment_actions)
                         ]
                     else:
                         actions = protocol.open(path, grant["allowed_actions"])
@@ -234,7 +248,8 @@ async def run() -> None:
                                         "action": name,
                                     }
                                     for name in template_routes
-                                ],
+                                ]
+                                + attachment_routes,
                             },
                         )
                     finally:

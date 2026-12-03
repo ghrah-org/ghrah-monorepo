@@ -10,6 +10,7 @@ from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
 from ghrah.chat.actor import Message, ModelError, TextModel
 
+from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 
 CHAT = "openai.chat_completions"
@@ -32,6 +33,7 @@ class EndpointModel:
     def __init__(self, session: ClientSession, endpoint: ResolvedModelEndpoint) -> None:
         self.session = session
         self.model = endpoint.model.model_name
+        self.supports_vision = endpoint.capabilities.supports_vision
         connection = endpoint.connection
         self.format = connection.api_format
         if self.format not in ENDPOINTS:
@@ -105,10 +107,45 @@ class EndpointModel:
 
     async def generate(self, messages: tuple[Message, ...]) -> str:
         """提交一轮文本推理，保留对端错误类别。"""
+        return await self._send(self._request(messages))
+
+    async def generate_with_assets(
+        self, messages: tuple[Message, ...], token: str, read: ReadBlock
+    ) -> str:
+        """读取已授权附件，按已配置的模型接口编码图像和文本文件。"""
+        if self.supports_vision is False and any(
+            block.type == "image" for message in messages for block in message.blocks
+        ):
+            raise ModelError("MODEL_IMAGE_UNSUPPORTED")
+        body = self._request(messages)
+        dialogue = body["input"] if self.format == RESPONSES else body["messages"]
+        selected = [item for item in messages if self.format == CHAT or item.role != "system"]
+        remaining = MAX_MODEL_ASSET_BYTES
+        for target, source in zip(dialogue, selected, strict=True):
+            if not source.blocks:
+                continue
+            blocks, total = await model_content(source, token, read, remaining)
+            remaining -= total
+            target["content"] = [self._wire_content(block) for block in blocks]
+        return await self._send(body)
+
+    def _wire_content(self, block: dict) -> dict:
+        if self.format == CHAT:
+            return block
+        if block["type"] == "text":
+            return {**block, "type": "input_text"} if self.format == RESPONSES else block
+        uri = block["image_url"]["url"]
+        if self.format == RESPONSES:
+            return {"type": "input_image", "image_url": uri}
+        header, data = uri.split(",", 1)
+        mime = header.removeprefix("data:").removesuffix(";base64")
+        return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+
+    async def _send(self, body: dict) -> str:
         try:
             async with self.session.post(
                 self.url,
-                json=self._request(messages),
+                json=body,
                 headers=self.headers,
                 params=self.query,
                 timeout=self.timeout,

@@ -7,8 +7,10 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .projects import Projects
+from .room_attachments import RoomAttachments
 from .room_members import RoomMembers
 from .rooms import Rooms
+from .storage import SubjectError
 
 SEND = "room_chat_send"
 READ = "room_chat_read"
@@ -31,12 +33,17 @@ class RoomChat:
         rooms: Rooms,
         members: RoomMembers,
         agents: AgentStore,
+        attachments: RoomAttachments,
+        *,
+        attachments_enabled: bool,
     ) -> None:
         self._caller = caller
         self._projects = projects
         self._rooms = rooms
         self._members = members
         self._agents = agents
+        self._attachments = attachments
+        self._attachments_enabled = attachments_enabled
 
     async def _call(self, context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
         try:
@@ -69,12 +76,26 @@ class RoomChat:
         room_id: str,
         agent_id: str,
         client_request_id: str,
-        text: str,
+        text: str = "",
+        blocks: list | None = None,
     ) -> ProviderResult:
         """只允许当前有效的 Room 成员接收新消息，保留历史请求的回执。"""
         project = self._projects.get(project_id=project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
         session_id, active = self._members.chat_target(project_id, room_id, agent_id)
+        if blocks is not None:
+            if not isinstance(blocks, list) or not 1 <= len(blocks) <= 8 or text:
+                raise SubjectError("INVALID_ARGUMENT", "请提交文本或内容块")
+            for block in blocks:
+                if not isinstance(block, dict):
+                    raise SubjectError("INVALID_ARGUMENT", "消息内容块无效")
+                if block.get("type") in ("image", "file"):
+                    attachment = self._attachments.describe(
+                        project_id, room_id, block.get("attachment_id")
+                    )
+                    kind = "image" if attachment["mime"].startswith("image/") else "file"
+                    if block["type"] != kind:
+                        raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         return await self._call(
             context,
             "room_message_append",
@@ -85,6 +106,7 @@ class RoomChat:
                 "session_id": session_id,
                 "client_request_id": client_request_id,
                 "text": text,
+                **({"blocks": blocks} if blocks is not None else {}),
                 "allow_new": active and not (project["archived"] or room["archived"]),
             },
         )
@@ -117,6 +139,7 @@ class RoomChat:
                 "room_id": room_id,
                 "title": room["name"],
                 "read_only": project["archived"] or room["archived"],
+                "attachments_enabled": self._attachments_enabled,
                 **data,
                 "turns": [
                     {**turn, "agent_name": names[turn["agent_id"]]} for turn in data["turns"]

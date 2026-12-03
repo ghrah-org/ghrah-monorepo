@@ -10,6 +10,7 @@ CREATE TABLE {messages} (
     sender_session_id TEXT,
     client_request_id TEXT,
     text TEXT NOT NULL,
+    blocks TEXT NOT NULL DEFAULT '[]',
     kind TEXT NOT NULL CHECK (kind IN ('request', 'notification', 'response')),
     reply_to TEXT REFERENCES {messages}(message_id),
     project_id TEXT,

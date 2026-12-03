@@ -4,12 +4,14 @@ import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
 
+from ghrah.chat.actor import ModelError
 from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from . import room_model_assets
 from .models import open_model
 from .project_model import ACTION, CONTRACT, SCHEME, generate_step
 from .settings import AgentSettings, ConfigurationError
@@ -52,7 +54,20 @@ async def run() -> None:
             if action == ACTION and ready is not None and model is not None:
                 if context.provider_object_id != ready["instance_id"]:
                     raise ProviderFault("ACCESS_DENIED", "模型句柄不属于本实例", effect="NO_EFFECT")
-                return await generate_step(model, ready, arguments)
+
+                async def read_asset(token: str, attachment_id: str, offset: int) -> dict:
+                    try:
+                        return await call_provider(
+                            worker.caller,
+                            room_model_assets.MOUNT,
+                            room_model_assets.ACTION,
+                            {"token": token, "attachment_id": attachment_id, "offset": offset},
+                            timeout_ms=2500,
+                        )
+                    except (CoreError, OSError) as exc:
+                        raise ModelError("MODEL_ATTACHMENT_UNAVAILABLE") from exc
+
+                return await generate_step(model, ready, arguments, read_asset)
             if context.principal != config["administrator"] or action != "ready":
                 raise ProviderFault("ACCESS_DENIED", "需要 Init 生命周期权限", effect="NO_EFFECT")
             if arguments.keys() != {"project_id", "agent_id", "instance_id"} or ready is not None:

@@ -108,7 +108,7 @@ class TurnExecutor:
             [Message("system", config.system_prompt)] if config.system_prompt else []
         )
         inputs.extend(self._messages.context(claim))
-        inputs.append(Message("user", claim.turn.message.text))
+        inputs.append(claim.turn.message.prompt())
         seen: set[str] = set()
         previous_text = ""
         while True:

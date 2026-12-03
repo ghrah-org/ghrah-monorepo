@@ -9,7 +9,7 @@ from ghrah.persistence.message_schema import (
     migrate_message_deliveries,
 )
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 PROJECT_AGENT_SOURCES = """
@@ -117,7 +117,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    if owner == APPLICATION_ID and version in (2, 3, 4, 5):
+    if owner == APPLICATION_ID and version in (2, 3, 4, 5, 6):
         with transaction(db):
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
@@ -126,9 +126,11 @@ def initialize_database(db: sqlite3.Connection) -> None:
             if version < 5:
                 migrate_message_deliveries(db)
             else:
-                for field in ("submitted_at", "started_at", "finished_at"):
-                    db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
-                db.execute(ROOM_MESSAGE_INDEX)
+                if version == 5:
+                    for field in ("submitted_at", "started_at", "finished_at"):
+                        db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
+                    db.execute(ROOM_MESSAGE_INDEX)
+                db.execute("ALTER TABLE messages ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(

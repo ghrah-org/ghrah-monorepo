@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./attachment-data": { "types": "./src/attachment-data.ts", "default": "./src/attachment-data.ts" },
+    "./attachment-view": { "types": "./src/attachment-view.ts", "default": "./src/attachment-view.ts" },
     "./composer-slot": { "types": "./src/composer-slot.ts" },
     "./room-card": { "types": "./src/room-card.ts", "import": "./dist/room-card.js" }
   },

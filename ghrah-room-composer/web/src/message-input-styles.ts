@@ -45,7 +45,7 @@ export const messageInputStyles = `
     line-height: 1.5;
   }
 
-  :scope:focus-within textarea:enabled { min-block-size: min(4rem, 25dvh); }
+  :scope[data-editing] textarea:enabled { min-block-size: min(4rem, 25dvh); }
   textarea:focus { outline: none; }
   textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
 
@@ -55,6 +55,27 @@ export const messageInputStyles = `
     flex-wrap: wrap;
     gap: 0.375rem;
     min-inline-size: 0;
+  }
+
+  .room-draft-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    max-block-size: 5.5rem;
+    overflow: auto;
+    padding: 0.125rem;
+  }
+  .room-draft-attachment {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    min-inline-size: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: 0.25rem;
+    background: var(--color-surface-2);
+    overflow-wrap: anywhere;
   }
 
   .room-message-input-tools:empty { display: none; }
@@ -93,7 +114,7 @@ export const messageInputStyles = `
 
   @media (height < 36rem) {
     :scope { padding-block: 0.3125rem; }
-    :scope:focus-within textarea:enabled { min-block-size: min(2.75rem, 25dvh); }
+    :scope[data-editing] textarea:enabled { min-block-size: min(2.75rem, 25dvh); }
   }
 }
 `;

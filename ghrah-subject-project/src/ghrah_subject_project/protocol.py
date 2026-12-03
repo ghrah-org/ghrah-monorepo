@@ -5,11 +5,13 @@ import re
 import sqlite3
 from collections.abc import Callable
 from inspect import Signature, isawaitable, signature
+from pathlib import Path
 
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
+from . import room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
@@ -52,6 +54,7 @@ SCOPES = (
             "room_restore",
             *ROOM_MEMBER_ACTIONS,
             *CHAT_ACTIONS,
+            room_attachments.READ,
         ),
     ),
     (PROJECT + r"/workspaces", ("workspace_list", "workspace_attach", "workspace_set_default")),
@@ -64,7 +67,7 @@ ACTIONS = tuple(
     action
     for _, group in SCOPES
     for action in group
-    if action not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS)
+    if action not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS, room_attachments.READ)
 )
 SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
@@ -92,7 +95,12 @@ ADMISSION_WRITES = frozenset(
 
 def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
     if path == BROWSER:
-        return {}, (*ACTIONS, *PROJECT_AGENT_ACTIONS, *ROOM_MEMBER_ACTIONS)
+        return {}, (
+            *ACTIONS,
+            *PROJECT_AGENT_ACTIONS,
+            *ROOM_MEMBER_ACTIONS,
+            *room_attachments.ACTIONS,
+        )
     for pattern, actions in SCOPES:
         match = re.fullmatch(pattern, path)
         if match:
@@ -110,11 +118,14 @@ class ProjectProtocol:
         protected: list[str] | None = None,
         shell_timeout: float = DEFAULT_TIMEOUT,
         *,
+        data_dir: Path,
+        attachments_enabled: bool = False,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
         self._rooms = Rooms(db)
+        self.attachments = room_attachments.RoomAttachments(db, data_dir)
         self._workspaces = Workspaces(db, roots, protected)
         runs = WorkspaceRuns(db, self._workspaces)
         effects = WorkspaceEffects(runs, shell_timeout)
@@ -122,6 +133,7 @@ class ProjectProtocol:
         self._agents = AgentStore(db)
         self.agent_access = ProjectAgentAccess(self._agents)
         candidates = {
+            **self.attachments.handlers(),
             "project_list": self._projects.list,
             "project_create": self._projects.create,
             "project_get": self._projects.get,
@@ -154,7 +166,15 @@ class ProjectProtocol:
             candidates.update(agents.handlers())
             members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
             candidates.update(members.handlers())
-            chat = RoomChat(caller, self._projects, self._rooms, members, self._agents)
+            chat = RoomChat(
+                caller,
+                self._projects,
+                self._rooms,
+                members,
+                self._agents,
+                self.attachments,
+                attachments_enabled=attachments_enabled,
+            )
             candidates.update({SEND: chat.send, READ: chat.read})
         self._handlers: dict[str, tuple[Callable, Signature]] = {
             action: (handler, signature(handler)) for action, handler in candidates.items()

@@ -1,3 +1,6 @@
+import type { RoomBlock } from "@ghrah/room-web/attachment-data";
+import { attachmentId } from "@ghrah/room-web/attachment-data";
+import { AttachmentView } from "@ghrah/room-web/attachment-view";
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { ProjectComposerScope } from "@ghrah/room-web/composer-slot";
 import type { PropType } from "vue";
@@ -5,12 +8,14 @@ import { defineComponent, h, onMounted, onUnmounted, ref, useId, vModelSelect, w
 import type { Attempt } from "./draft.ts";
 import { decodeDraft } from "./draft.ts";
 import { MessageInput } from "./message-input.ts";
+import { useRoomUploads } from "./room-uploads.ts";
 
 const MEMBERS = "/api/subject/project/room-member-list";
 const SEND = "/api/project-room/messages";
 
 interface SendAttempt extends Attempt {
   readonly recipient: string;
+  readonly attachments: readonly string[];
 }
 
 interface Member {
@@ -31,7 +36,9 @@ function restored(key: string) {
       text: draft.text,
       recipient: record(raw) && typeof raw.recipient === "string" ? raw.recipient : "",
       attempt: draft.attempt && record(pending) && typeof pending.recipient === "string"
-        ? { ...draft.attempt, recipient: pending.recipient } : null,
+        ? { ...draft.attempt, recipient: pending.recipient,
+            attachments: Array.isArray(pending.attachments) ? pending.attachments.filter(attachmentId) : [],
+          } : null,
     };
   } catch {
     return { text: "", recipient: "", attempt: null };
@@ -56,6 +63,7 @@ export default defineComponent({
     const address = { project_id: projectId, room_id: roomId };
     const key = `ghrah.project-room.draft:${JSON.stringify([projectId, roomId])}`;
     const saved = restored(key);
+    const uploads = useRoomUploads(props.host, props.scope, key);
     const draft = ref(saved.text);
     const recipient = ref(saved.recipient);
     const attempt = ref<SendAttempt | null>(saved.attempt);
@@ -83,6 +91,7 @@ export default defineComponent({
       const sent = attempt.value;
       if (sent?.id !== id) return;
       if (draft.value === sent.text && recipient.value === sent.recipient) draft.value = "";
+      uploads.remove(sent.attachments);
       attempt.value = null;
       notice.value = "";
     }
@@ -130,7 +139,10 @@ export default defineComponent({
     watch(() => props.scope.memberRevision, () => { void readMembers(); });
 
     function canSend() {
-      return !props.scope.readOnly && !loading.value && !sending.value && draft.value.trim().length > 0
+      const items = uploads.items.value;
+      return !props.scope.readOnly && !loading.value && !sending.value
+        && (draft.value.trim().length > 0 || items.length > 0)
+        && items.every((item) => item.status === "ready")
         && members.value.some((member) => member.agent_id === recipient.value);
     }
 
@@ -138,15 +150,25 @@ export default defineComponent({
       if (!canSend()) return;
       const text = draft.value;
       const agent_id = recipient.value;
-      if (attempt.value?.text !== text || attempt.value.recipient !== agent_id) {
-        attempt.value = { id: crypto.randomUUID(), text, recipient: agent_id };
+      const ready = uploads.ready();
+      const attachments = ready.map(({ attachment_id }) => attachment_id);
+      if (attempt.value?.text !== text || attempt.value.recipient !== agent_id
+          || JSON.stringify(attempt.value.attachments) !== JSON.stringify(attachments)) {
+        attempt.value = { id: crypto.randomUUID(), text, recipient: agent_id, attachments };
       }
+      const blocks: RoomBlock[] = [
+        ...(text.trim() ? [{ type: "text" as const, text }] : []),
+        ...ready.map(({ attachment_id, mime }) => ({
+          type: mime.startsWith("image/") ? "image" as const : "file" as const, attachment_id,
+        })),
+      ];
       const id = attempt.value.id;
       sending.value = true;
       notice.value = "";
       try {
         const receipt = await props.host.request(SEND, "POST", {
-          body: { ...address, agent_id, text, client_request_id: id }, signal: lifetime.signal,
+          body: { ...address, agent_id, client_request_id: id, ...(ready.length ? { blocks } : { text }) },
+          signal: lifetime.signal,
         });
         if (!record(receipt) || receipt.client_request_id !== id || typeof receipt.message_id !== "string"
             || !Array.isArray(receipt.deliveries) || receipt.deliveries.length !== 1
@@ -176,7 +198,24 @@ export default defineComponent({
     return () => h(MessageInput, {
       text: draft.value, readOnly: props.scope.readOnly, sending: sending.value,
       canSend: canSend(), updateText: (text) => { draft.value = text; }, send,
+      addFiles: props.scope.attachmentsEnabled ? uploads.add : undefined,
     }, {
+      attachments: () => uploads.items.value.length && h("div", {
+        class: "room-draft-attachments", "aria-label": "附件草稿", role: "region",
+      }, uploads.items.value.map((item) => h("div", { class: "room-draft-attachment", key: item.key }, [
+        item.attachment?.mime.startsWith("image/") && h(AttachmentView, {
+          host: props.host, scope: props.scope, attachmentId: item.attachment.attachment_id,
+          metadata: item.attachment, image: true, draft: true,
+        }),
+        h("span", item.filename),
+        item.status === "uploading" && h("progress", { value: item.progress, max: 1, "aria-label": "附件上传进度" }),
+        item.error && h("p", { role: "alert" }, item.error),
+        item.status === "failed" && h("button", {
+          type: "button", disabled: props.scope.readOnly, onClick: () => uploads.upload(item),
+        }, "重试上传"),
+        h("button", { type: "button", onClick: () => uploads.remove([item.key]),
+          "aria-label": `移除附件 ${item.filename}` }, "移除"),
+      ]))),
       tools: () => h("div", { class: "pc-target" }, [
         h("label", { for: `${label}-recipient` }, "收件 Agent"),
         withDirectives(h("select", {
@@ -193,6 +232,7 @@ export default defineComponent({
         !loading.value && !membersIssue.value && !members.value.length && !cursor.value && h("p", "暂无收件成员。"),
       ]),
       status: () => [
+        uploads.issue.value && h("p", { role: "alert" }, uploads.issue.value),
         membersIssue.value && h("p", { role: "alert" }, membersIssue.value),
         notice.value && h("p", { role: "alert" }, notice.value),
       ],

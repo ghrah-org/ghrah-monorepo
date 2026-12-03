@@ -13,6 +13,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from . import room_model_assets
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
 from .ability_settings import ability_ports
@@ -43,7 +44,11 @@ ACTIONS = [
 ]
 SCHEMES = [
     {"name": "ability", "contract": "ghrah.abilities/v1", "actions": ACTIONS},
-    {"name": ROOM_SCHEME, "contract": ROOM_CONTRACT, "actions": list(ROOM_ACTIONS)},
+    {
+        "name": ROOM_SCHEME,
+        "contract": ROOM_CONTRACT,
+        "actions": [*ROOM_ACTIONS, room_model_assets.ACTION],
+    },
     {
         "name": "project-agents",
         "contract": "ghrah.project-core-agents/v1",
@@ -79,7 +84,8 @@ async def run() -> None:
             )
             api = AbilityApi(core, library)
             room_messages = RoomMessages(core)
-            execution = ProjectExecution(core, worker.caller, tasks)
+            assets = room_model_assets.RoomModelAssets(core, worker.caller)
+            execution = ProjectExecution(core, worker.caller, tasks, assets)
             agents = ProjectAgents(core, library, workspace, execution)
             importer = AbilityImport(
                 core,
@@ -167,6 +173,8 @@ async def run() -> None:
                         return await (agents.admit if action == "admit" else agents.withdraw)(
                             arguments
                         )
+                    if action == room_model_assets.ACTION:
+                        return await assets.read(context.caller_domain_id, arguments)
                     if action in ROOM_ACTIONS:
                         return room_messages.invoke(action, arguments)
                     if action in AGENT_ACTIONS:

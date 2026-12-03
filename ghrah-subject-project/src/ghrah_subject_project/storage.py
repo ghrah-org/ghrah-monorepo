@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -104,6 +104,19 @@ CREATE TABLE room_members (
 """
 
 
+ROOM_ATTACHMENTS_SCHEMA = """
+CREATE TABLE room_attachments (
+    attachment_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(project_id),
+    room_id TEXT NOT NULL REFERENCES rooms(room_id),
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL CHECK (size > 0 AND size = length(content)),
+    content BLOB NOT NULL
+);
+"""
+
+
 class SubjectError(ValueError):
     """可投影到 Scheme 和 Web 接口的领域错误。"""
 
@@ -140,15 +153,17 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
             ).fetchone() is None:
                 db.executescript(
                     f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
-                    f"{ROOM_MEMBERS_SCHEMA} "
+                    f"{ROOM_MEMBERS_SCHEMA} {ROOM_ATTACHMENTS_SCHEMA} "
                     f"PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
-            elif owner == APPLICATION_ID and version in (1, 2, 3):
+            elif owner == APPLICATION_ID and version in (1, 2, 3, 4):
                 template_upgrade = TEMPLATE_SCHEMA if version == 1 else ""
                 agent_upgrade = AGENT_SCHEMA if version <= 2 else ""
+                member_upgrade = ROOM_MEMBERS_SCHEMA if version <= 3 else ""
                 db.executescript(
-                    f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {ROOM_MEMBERS_SCHEMA} "
+                    f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {member_upgrade} "
+                    f"{ROOM_ATTACHMENTS_SCHEMA} "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):
