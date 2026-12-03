@@ -37,9 +37,13 @@ def _task(root: Path, task_id: str) -> None:
         )
 
 
-def test_claim_next_scans_task_store(tmp_path: Path) -> None:
+def test_claim_next_only_claims_queued_tasks(tmp_path: Path) -> None:
     _task(tmp_path, "t1")
     service = EvolutionService(_config(tmp_path))
+    assert service.claim_next() is None
+    with TaskStore(tmp_path / "t1" / "evolution.db") as store:
+        assert store.get_task("t1").status == "created"
+        assert store.enqueue_task("t1")
     assert service.claim_next() == "t1"
     with TaskStore(tmp_path / "t1" / "evolution.db") as store:
         assert store.get_task("t1").status == "ingesting"
@@ -53,7 +57,24 @@ def test_recover_orphans_requeues_intermediate_task(tmp_path: Path) -> None:
     service = EvolutionService(_config(tmp_path))
     assert service.recover_orphans() == 1
     with TaskStore(tmp_path / "t1" / "evolution.db") as store:
-        assert store.get_task("t1").status == "created"
+        assert store.get_task("t1").status == "queued"
+
+
+async def test_start_enqueues_and_claims_created_task(tmp_path: Path) -> None:
+    _task(tmp_path, "t1")
+    service = EvolutionService(_config(tmp_path))
+    executed: list[str] = []
+
+    async def fake_execute(task_id: str) -> None:
+        executed.append(task_id)
+
+    service.execute_claim = fake_execute  # type: ignore[method-assign]
+    result = await service.start("t1")
+    assert result["job"] == "queued"
+    await asyncio.sleep(0)
+    assert executed == ["t1"]
+    with TaskStore(tmp_path / "t1" / "evolution.db") as store:
+        assert store.get_task("t1").status == "ingesting"
 
 
 async def test_worker_executes_claimed_task() -> None:

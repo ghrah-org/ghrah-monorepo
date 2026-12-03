@@ -118,6 +118,9 @@ def test_router_contract(tmp_path: Path) -> None:
     assert client.get("/api/v1/evolution/models").status_code == 200
     assert client.get("/api/v1/evolution/tasks").status_code == 200
     assert client.get("/api/v1/evolution/tasks/missing").status_code == 404
+    started = client.post("/api/v1/evolution/tasks/t1/start")
+    assert started.status_code == 202
+    assert started.json()["job"] == "started"
     run = client.post("/api/v1/evolution/tasks/t1/run")
     assert run.status_code == 202
     assert run.json()["job"] == "started"

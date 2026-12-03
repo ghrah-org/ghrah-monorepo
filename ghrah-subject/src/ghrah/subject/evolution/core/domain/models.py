@@ -44,6 +44,7 @@ __all__ = [
 TASK_STATUSES: frozenset[str] = frozenset(
     {
         "created",
+        "queued",
         "ingesting",
         "analyzing",
         "running",

@@ -149,11 +149,20 @@ class TaskStore:
         self._connection.commit()
         return self.get_task(task_id)
 
+    def enqueue_task(self, task_id: str) -> bool:
+        """原子地把 created 任务放入待执行队列；重复入队返回 False。"""
+        cursor = self._connection.execute(
+            "update tasks set status = 'queued' where task_id = ? and status = 'created'",
+            (task_id,),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
     def claim_task(self, task_id: str, *, started_at: str) -> bool:
-        """原子领取 created 任务；并发 worker 只有一个能成功。"""
+        """原子领取 queued 任务；并发 worker 只有一个能成功。"""
         cursor = self._connection.execute(
             "update tasks set status = 'ingesting', started_at = ? "
-            "where task_id = ? and status = 'created'",
+            "where task_id = ? and status = 'queued'",
             (started_at, task_id),
         )
         self._connection.commit()

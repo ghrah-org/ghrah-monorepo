@@ -118,8 +118,9 @@ def create_router(
     async def get_task(task_id: str) -> dict[str, Any]:
         return await _call(resolved.get, task_id)
 
+    @router.post("/tasks/{task_id}/start", status_code=status.HTTP_202_ACCEPTED)
     @router.post("/tasks/{task_id}/run", status_code=status.HTTP_202_ACCEPTED)
-    async def run_task(task_id: str) -> dict[str, Any]:
+    async def start_task(task_id: str) -> dict[str, Any]:
         return await _call(resolved.start, task_id)
 
     @router.post("/tasks/{task_id}/adopt", status_code=status.HTTP_202_ACCEPTED)

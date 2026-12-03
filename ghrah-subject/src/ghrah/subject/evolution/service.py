@@ -517,13 +517,34 @@ class EvolutionService:
         existing = self._jobs.get(task_id)
         if existing is not None and not existing.done():
             return {"task_id": task_id, "job": "running"}
+        with TaskStore(layout.task_db) as store:
+            task = store.get_task(task_id)
+            if task.status == "created":
+                store.enqueue_task(task_id)
+            elif task.status != "queued":
+                return {
+                    "task_id": task_id,
+                    "job": "not_pending",
+                    "status": task.status,
+                }
         if not self.claim_task(task_id):
-            return {"task_id": task_id, "job": "not_pending"}
+            with TaskStore(layout.task_db) as store:
+                status = store.get_task(task_id).status
+            if status in {
+                "queued",
+                "ingesting",
+                "analyzing",
+                "running",
+                "aggregating",
+                "evaluating",
+            }:
+                return {"task_id": task_id, "job": "queued", "status": status}
+            return {"task_id": task_id, "job": "not_pending", "status": status}
         asyncio.create_task(self.execute_claim(task_id))
         return {"task_id": task_id, "job": "queued"}
 
     def claim_task(self, task_id: str) -> bool:
-        """把 created 任务原子地置为 ingesting；worker 与手动触发共用。"""
+        """把 queued 任务原子地置为 ingesting；worker 与启动接口共用。"""
         layout = TaskLayout(self.config.root / task_id)
         if not layout.task_db.is_file():
             return False
@@ -548,10 +569,10 @@ class EvolutionService:
         return None
 
     def recover_orphans(self) -> int:
-        """把上次进程留下的中间状态任务重新放回 created。
+        """把上次进程留下的中间状态任务重新放回 queued。
 
         单进程 worker 启动时没有活动执行者，``ingesting`` 到 ``evaluating``
-        都是孤儿；重跑会从任务快照重新生成产物。
+        都是孤儿；放回队列后由 worker 继续执行。
         """
         if not self.config.root.is_dir():
             return 0
@@ -579,7 +600,7 @@ class EvolutionService:
                     }:
                         store.update_task(
                             directory.name,
-                            status="created",
+                            status="queued",
                             started_at=None,
                             finished_at=None,
                             running_since=None,
