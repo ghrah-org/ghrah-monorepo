@@ -5,3 +5,14 @@ export interface RoomComposerScope {
   readonly snapshot: ChatSnapshot | null;
   refresh(): Promise<void>;
 }
+
+export interface ProjectRoomScope {
+  readonly projectId: string;
+  readonly roomId: string;
+}
+
+export interface ProjectComposerScope extends ProjectRoomScope {
+  readonly readOnly: boolean;
+  readonly seenRequestIds: ReadonlySet<string>;
+  refresh(): Promise<void>;
+}

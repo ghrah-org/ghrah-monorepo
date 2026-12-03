@@ -3,6 +3,7 @@ version = "0.3.0-subject-abilities"
 services = [
     "names", "observer", "subject-project", "subject-navigation", "subject-instance-settings",
     "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client",
+    "project-room", "project-room-composer",
 ]
 components = [
     "../ghrah-kernel/component.toml",
@@ -13,6 +14,8 @@ components = [
     "../ghrah-agent-runtime/core-management.toml",
     "../ghrah-agent-runtime/project-runtime.toml",
     "../ghrah-agentconf-client/component.toml",
+    "../ghrah-room/project-chat.toml",
+    "../ghrah-room-composer/project-chat.toml",
 ]
 
 [project_agents]
@@ -53,6 +56,16 @@ subject-settings = "ghrah-subject-project/web/dist"
 subject-agent-templates = "ghrah-subject-project/web/dist"
 core-abilities = "ghrah-core/web/dist"
 agentconf-client = "ghrah-agentconf-client/web/dist"
+project-room = "ghrah-room/web/dist"
+project-room-composer = "ghrah-room-composer/web/dist"
+
+[settings.observer.placements.project-room]
+parent = "subject-project"
+slot = "room"
+
+[settings.observer.placements.project-room-composer]
+parent = "project-room"
+slot = "composer"
 
 [settings.observer.placements.subject-navigation]
 parent = "subject-project"
@@ -151,7 +164,9 @@ actions = [
 [[access]]
 subject = "subject-project"
 resource = "core-abilities"
-actions = ["catalog_list", "project_agent_create", "project_agent_get", "project_agent_configure", "project_room_session"]
+actions = ["catalog_list", "project_agent_create", "project_agent_get", "project_agent_configure",
+    "project_room_session", "room_message_append", "room_transcript_read",
+]
 
 [[access]]
 subject = "project-agent-runtime"
@@ -179,3 +194,33 @@ actions = [
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
     "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
 ]
+
+[[access]]
+subject = "project-room"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "project-room-composer"
+resource = "observer"
+actions = ["register"]
+
+[[access]]
+subject = "observer"
+resource = "project-room"
+actions = ["room_chat_read"]
+
+[[access]]
+subject = "observer"
+resource = "project-room-composer"
+actions = ["room_chat_send"]
+
+[[access]]
+subject = "project-room"
+resource = "subject-project"
+actions = ["room_chat_read"]
+
+[[access]]
+subject = "project-room-composer"
+resource = "subject-project"
+actions = ["room_chat_send"]

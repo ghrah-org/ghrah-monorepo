@@ -19,6 +19,10 @@ from .ability_settings import ability_ports
 from .project_agents import ACTIONS as AGENT_ACTIONS
 from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
+from .room_messages import ACTIONS as ROOM_ACTIONS
+from .room_messages import CONTRACT as ROOM_CONTRACT
+from .room_messages import SCHEME as ROOM_SCHEME
+from .room_messages import RoomMessages
 from .workspace import workspace_client
 
 MOUNT = "/scheme/ability/default"
@@ -39,6 +43,7 @@ ACTIONS = [
 ]
 SCHEMES = [
     {"name": "ability", "contract": "ghrah.abilities/v1", "actions": ACTIONS},
+    {"name": ROOM_SCHEME, "contract": ROOM_CONTRACT, "actions": list(ROOM_ACTIONS)},
     {
         "name": "project-agents",
         "contract": "ghrah.project-core-agents/v1",
@@ -73,6 +78,7 @@ async def run() -> None:
                 shell=workspace.shell_handler if workspace and workspace.shell_enabled else None,
             )
             api = AbilityApi(core, library)
+            room_messages = RoomMessages(core)
             execution = ProjectExecution(core, worker.caller, tasks)
             agents = ProjectAgents(core, library, workspace, execution)
             importer = AbilityImport(
@@ -161,6 +167,8 @@ async def run() -> None:
                         return await (agents.admit if action == "admit" else agents.withdraw)(
                             arguments
                         )
+                    if action in ROOM_ACTIONS:
+                        return room_messages.invoke(action, arguments)
                     if action in AGENT_ACTIONS:
                         return agents.invoke(action, arguments)
                     if action in IMPORT_ACTIONS:

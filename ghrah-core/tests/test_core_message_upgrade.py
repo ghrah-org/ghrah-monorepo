@@ -3,7 +3,7 @@ from contextlib import closing
 
 import pytest
 from ghrah.agents.directory import AgentTemplate
-from ghrah.communication.records import DeliveryState
+from ghrah.communication.records import DeliveryState, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.persistence.schema import SCHEMA_VERSION
@@ -132,4 +132,41 @@ def test_failed_upgrade_preserves_version_old_rows_and_schema(tmp_path):
         assert db.execute(
             "SELECT delivery_id FROM turns WHERE turn_id = 'old-turn'"
         ).fetchone() == ("old-delivery",)
-        assert db.execute("SELECT name FROM sqlite_schema WHERE name LIKE '%_v5'").fetchall() == []
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name LIKE '%_new'").fetchall() == []
+
+
+def test_v5_room_delivery_upgrade_keeps_reply_and_leaves_unknown_times_empty(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    agent, session = _legacy_database(database, 4)
+    with open_core(database):
+        pass
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DROP INDEX room_message_scope")
+        for column in ("submitted_at", "started_at", "finished_at"):
+            db.execute(f"ALTER TABLE deliveries DROP COLUMN {column}")
+        db.execute(
+            "UPDATE messages SET project_id = 'project', room_id = 'room' WHERE kind = 'request'"
+        )
+        db.execute("PRAGMA user_version = 5")
+
+    room = RoomAddress("project", "room")
+    with open_core(database) as core:
+        pending, completed = core.messages.room_turns(room)
+        assert (pending.turn_id, completed.turn_id) == ("next-turn", "old-turn")
+        assert completed.reply.message_id == "response"
+        assert completed.delivery.submitted_at is None
+        assert completed.delivery.started_at is None
+        assert completed.delivery.finished_at is None
+        assert core.messages.room_turns(room, before=pending.delivery.sequence, limit=1) == (
+            completed,
+        )
+        assert core.messages.room_turns(RoomAddress("different-project", "room")) == ()
+        run = core.agents.attach_run(agent, "room-migration")
+        claim = core.messages.claim(run)
+        assert claim.turn.turn_id == pending.turn_id
+        assert claim.turn.delivery.started_at
+        result = core.messages.complete(claim, "新的回复")
+        assert result.delivery.finished_at
+    with open_core(database) as core:
+        persisted = core.messages.room_turns(room, limit=1)
+        assert persisted == (result,)

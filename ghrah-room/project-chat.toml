@@ -1,0 +1,29 @@
+schema = 1
+id = "ghrah-project-room"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-room"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/project-room.js"]
+
+[providers.project-room]
+module = "ghrah_room"
+provider = "project-room"
+kind = "project-room"
+requires_ready = ["subject-project", "observer"]
+
+[providers.project-room.schemes.project-room]
+contract = "ghrah.project-room/v1"
+actions = ["room_chat_read"]
+
+[providers.project-room.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[providers.project-room.bindings.chat]
+path = "/room/project"
+scheme = "project-room"
+scope = "system"
+namespace = "system"

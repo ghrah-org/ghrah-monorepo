@@ -1,10 +1,12 @@
 """Project Scheme 的资源定位、动作与项目归属校验。"""
 
+import asyncio
 import re
 import sqlite3
 from collections.abc import Callable
 from inspect import Signature, isawaitable, signature
 
+from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
@@ -13,6 +15,8 @@ from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, AgentControl, ProjectAgents
 from .projects import Projects
+from .room_chat import ACTIONS as CHAT_ACTIONS
+from .room_chat import READ, SEND, RoomChat
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .room_members import RoomMembers
 from .rooms import Rooms
@@ -41,7 +45,14 @@ SCOPES = (
     (PROJECT + r"/rooms", ("room_list", "room_create")),
     (
         PROJECT + rf"/rooms/(?P<room_id>{PATH_ID})",
-        ("room_get", "room_update", "room_archive", "room_restore", *ROOM_MEMBER_ACTIONS),
+        (
+            "room_get",
+            "room_update",
+            "room_archive",
+            "room_restore",
+            *ROOM_MEMBER_ACTIONS,
+            *CHAT_ACTIONS,
+        ),
     ),
     (PROJECT + r"/workspaces", ("workspace_list", "workspace_attach", "workspace_set_default")),
     (
@@ -50,7 +61,10 @@ SCOPES = (
     ),
 )
 ACTIONS = tuple(
-    action for _, group in SCOPES for action in group if action not in ROOM_MEMBER_ACTIONS
+    action
+    for _, group in SCOPES
+    for action in group
+    if action not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS)
 )
 SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
@@ -60,6 +74,19 @@ SCOPES += (
 )
 REQUEST_ACTIONS = frozenset(
     {"project_create", "room_create", "workspace_attach", "project_agent_create"}
+)
+
+ADMISSION_WRITES = frozenset(
+    (
+        SEND,
+        "room_member_add",
+        "room_member_remove",
+        "room_archive",
+        "room_restore",
+        "project_archive",
+        "project_restore",
+        "project_agent_archive",
+    )
 )
 
 
@@ -85,6 +112,7 @@ class ProjectProtocol:
         *,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
+        self._admission = asyncio.Lock()
         self._projects = Projects(db)
         self._rooms = Rooms(db)
         self._workspaces = Workspaces(db, roots, protected)
@@ -124,9 +152,10 @@ class ProjectProtocol:
             caller, target, control = agent_management
             agents = ProjectAgents(self._agents, runs, caller, target, AgentControl(control))
             candidates.update(agents.handlers())
-            candidates.update(
-                RoomMembers(db, self._rooms, self._agents, agents.room_session).handlers()
-            )
+            members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
+            candidates.update(members.handlers())
+            chat = RoomChat(caller, self._projects, self._rooms, members, self._agents)
+            candidates.update({SEND: chat.send, READ: chat.read})
         self._handlers: dict[str, tuple[Callable, Signature]] = {
             action: (handler, signature(handler)) for action, handler in candidates.items()
         }
@@ -148,7 +177,7 @@ class ProjectProtocol:
         return allowed
 
     async def invoke(
-        self, path: str, principal: str, action: str, arguments: dict, *, caller_domain: str
+        self, path: str, context: ProviderContext, action: str, arguments: dict
     ) -> dict | Write | ProviderResult:
         """按资源句柄限定输入并交给对应领域服务。"""
         scope, actions = _resource(path)
@@ -160,10 +189,12 @@ class ProjectProtocol:
             raise SubjectError("INVALID_ARGUMENT", "请求与资源句柄的归属不一致")
         parameters = {**arguments, **scope}
         positional = (
-            (principal,)
+            (context.principal,)
             if action in REQUEST_ACTIONS
-            else (caller_domain,)
+            else (context.caller_domain_id or context.session_id,)
             if action in WORKSPACE_RUNTIME
+            else (context,)
+            if action in CHAT_ACTIONS
             else ()
         )
         handler, handler_signature = self._handlers[action]
@@ -171,6 +202,15 @@ class ProjectProtocol:
             handler_signature.bind(*positional, **parameters)
         except TypeError as exc:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
+        if action in ADMISSION_WRITES:
+            async with self._admission:
+                return await self._dispatch(handler, positional, parameters)
+        return await self._dispatch(handler, positional, parameters)
+
+    @staticmethod
+    async def _dispatch(
+        handler: Callable, positional: tuple, parameters: dict
+    ) -> dict | Write | ProviderResult:
         result = handler(*positional, **parameters)
         if isawaitable(result):
             return await result

@@ -71,6 +71,9 @@ class DeliveryRecord:
     state: DeliveryState
     instance_id: str | None
     error: str | None
+    submitted_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

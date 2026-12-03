@@ -171,6 +171,8 @@ export const styles = `
 }
 .subject-project .project-workspace-bar h1 { margin: 0; font-size: 0.875rem; font-weight: 700; }
 .subject-project .project-workspace-content { min-inline-size: 0; overflow: auto; }
+.subject-project .project-workspace-content--chat { overflow: hidden; }
+.subject-project .project-chat-host { block-size: 100%; min-block-size: 0; }
 .subject-project .project-management-views { padding: clamp(0.75rem, 2vw, 1.25rem); }
 .subject-project :where(.project-management-views, .project-create-dialog) :where(h2, h3, h4, p) {
   margin: 0;

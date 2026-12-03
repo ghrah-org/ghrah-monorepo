@@ -1,0 +1,212 @@
+import { expect, test } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { root, start, writeAgentconfManifest } from "./observer-runtime.ts";
+
+const execute = promisify(execFile);
+const conversation = {
+  package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation",
+};
+
+test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行时重启后回读", async ({ page, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-project-chat-"));
+  const socket = join(directory, "control.sock");
+  const database = join(directory, "agentconf.db");
+  const prompts: unknown[] = [];
+  let releaseReply = () => {};
+  const release = new Promise<void>((resolve) => { releaseReply = resolve; });
+  const model = createServer(async (incoming, response) => {
+    if (incoming.method !== "POST" || incoming.url !== "/v1/chat/completions") {
+      response.writeHead(404).end();
+      return;
+    }
+    try {
+      let raw = "";
+      for await (const chunk of incoming) raw += chunk;
+      const input = JSON.parse(raw);
+      prompts.push(input);
+      await release;
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+        choices: [{ message: { content: prompts.length === 1
+          ? "收到项目消息\n\n**已完成实际执行**" : "另一间 Room 的回复" } }],
+      }));
+    } catch {
+      response.writeHead(400).end();
+    }
+  });
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      model.once("error", reject);
+      model.listen(0, "127.0.0.1", resolve);
+    });
+    const address = model.address();
+    if (!address || typeof address === "string") throw new Error("模型测试端点缺少端口");
+    await execute(join(root, ".venv/bin/python"), ["-c", `
+import sys
+from pathlib import Path
+from agentconf import AgentsConfig
+with AgentsConfig(Path(sys.argv[1])) as config:
+    config.create_provider("browser-provider", "openai", sys.argv[2])
+    config.create_model_endpoint("browser-provider", "room-model", "test-model", "openai.chat_completions")
+`, database, `http://127.0.0.1:${address.port}/v1`]);
+
+    const workspace = join(directory, "workspace");
+    await mkdir(workspace);
+    const manifest = await writeAgentconfManifest(directory, database);
+    runtime = await start(manifest, socket);
+
+    function post(path: string, data: object) {
+      return request.post(`${runtime!.url}/api/${path}`, { data });
+    }
+
+    async function call(path: string, data: object) {
+      const response = await post(path, data);
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+
+    const { project_id } = await call("subject/project/project-create", {
+      request_id: "project", name: "正式项目",
+    });
+    const foreign = await call("subject/project/project-create", {
+      request_id: "foreign", name: "另一个项目",
+    });
+    await call("subject/project/workspace-attach", {
+      project_id, request_id: "workspace", name: "工作区", path: workspace, expected_revision: 0,
+    });
+    const template = await call("subject/agent-templates/create", {
+      request_id: "template",
+      config: {
+        namespace: "e2e", name: "room", endpoint_name: "room-model", system_prompt: "项目交谈",
+        abilities: [conversation],
+      },
+    });
+    const agent = await call("subject/project/project-agent-create", {
+      project_id, request_id: "agent", name: "项目协作者", template_id: template.template_id,
+      template_revision: 1, abilities: [conversation],
+    });
+    const { agent_id } = agent;
+    const { room_id } = await call("subject/project/room-create", {
+      project_id, request_id: "room", name: "工作讨论",
+    });
+    const scope = { project_id, room_id };
+    const secondRoom = await call("subject/project/room-create", {
+      project_id, request_id: "second", name: "另室复盘",
+    });
+    const secondMember = await call("subject/project/room-member-add", {
+      project_id, room_id: secondRoom.room_id, agent_id, expected_revision: 0,
+    });
+    const member = await call("subject/project/room-member-add", { ...scope, agent_id, expected_revision: 0 });
+    const started = await call("subject/project/project-agent-start", { project_id, agent_id });
+    expect(started.phase).toBe("ready");
+
+    const external = { ...scope, project_id: foreign.project_id };
+    expect((await post("project-room/transcript", external)).status()).toBe(404);
+    expect((await post("project-room/messages", {
+      ...external, agent_id, client_request_id: "foreign-post", text: "跨项目投递",
+    })).status()).toBe(404);
+    expect((await post("project-room/messages", { ...scope, agent_id, session_id: member.session_id,
+      client_request_id: "forged", text: "由客户端伪造会话" })).status()).toBe(400);
+    expect((await call("project-room/transcript", scope)).turns).toEqual([]);
+
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "正式项目", exact: true }).click();
+    await page.getByRole("button", { name: "Room 管理", exact: true }).click();
+    const openRoom = (name: string) => page.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name, exact: true }),
+    }).getByRole("button", { name: "打开聊天", exact: true }).click();
+    await openRoom("工作讨论");
+    const room = page.getByRole("region", { name: "Project Room 聊天" });
+    await expect(room.getByRole("heading", { name: "工作讨论" })).toBeVisible();
+    await room.getByLabel("收件 Agent").selectOption(agent_id);
+    const text = "请回读这条项目消息";
+    await room.getByLabel("消息", { exact: true }).fill(text);
+    const delivered = page.waitForResponse((response) => response.url().endsWith("/project-room/messages"));
+    await room.getByRole("button", { name: "发送", exact: true }).click();
+    const response = await delivered;
+    expect(response.ok(), await response.text()).toBe(true);
+    const payload = response.request().postDataJSON();
+    const receipt = await response.json();
+    expect(receipt).toMatchObject({
+      created: true, client_request_id: payload.client_request_id,
+      deliveries: [{ agent_id, session_id: member.session_id, state: "pending" }],
+    });
+
+    const card = room.locator(`.turn-card[data-turn-id="${receipt.deliveries[0].turn_id}"]`);
+    await expect(card).toHaveAttribute("data-status", "open");
+    await expect.poll(() => prompts).toMatchObject([
+      { model: "test-model", messages: [{ content: "项目交谈" }, { content: text }] },
+    ]);
+    releaseReply();
+    await expect(card).toHaveAttribute("data-status", "closed");
+    await expect(card.locator(".tc-last")).toHaveText("收到项目消息");
+    await card.locator(".tc-toggle").click();
+    await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
+    const durable = (await call("project-room/transcript", scope)).turns;
+    expect(durable).toMatchObject([{
+      turn_id: receipt.deliveries[0].turn_id, message_id: receipt.message_id,
+      state: "completed", session_id: member.session_id, reply: { text: "收到项目消息\n\n**已完成实际执行**" },
+    }]);
+    expect(Date.parse(durable[0].submitted_at)).toBeGreaterThan(0);
+    expect(Date.parse(durable[0].started_at)).toBeGreaterThanOrEqual(Date.parse(durable[0].submitted_at));
+    expect(Date.parse(durable[0].finished_at)).toBeGreaterThanOrEqual(Date.parse(durable[0].started_at));
+
+    await page.reload();
+    await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
+    await page.getByRole("button", { name: "返回 Room 管理", exact: true }).click();
+    await openRoom("另室复盘");
+    await expect(room.getByRole("heading", { name: "另室复盘" })).toBeVisible();
+    await expect(room.getByText("暂无消息。", { exact: true })).toBeVisible();
+    await room.getByLabel("收件 Agent").selectOption(agent_id);
+    await room.getByLabel("消息", { exact: true }).fill("另一间 Room 的文本");
+    await room.getByLabel("消息", { exact: true }).press("Enter");
+    await expect(room.locator(".tc-last")).toHaveText("另一间 Room 的回复");
+    expect(prompts).toMatchObject([
+      { messages: [{ content: "项目交谈" }, { content: text }] },
+      { messages: [{ content: "项目交谈" }, { content: "另一间 Room 的文本" }] },
+    ]);
+    expect(secondMember.session_id).not.toBe(member.session_id);
+    await page.getByRole("button", { name: "返回 Room 管理", exact: true }).click();
+    await openRoom("工作讨论");
+    await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
+
+    const previous = new URL(page.url());
+    expect(previous.searchParams.get("room")).toBe(room_id);
+    expect(previous.searchParams.get("project")).toBe(project_id);
+
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    await page.goto(new URL(previous.pathname + previous.search, runtime.url).href);
+    await expect(card).toHaveAttribute("data-status", "closed");
+    await expect(card.locator(".tc-last")).toHaveText("收到项目消息");
+    await card.locator(".tc-toggle").click();
+    await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
+    expect((await call("project-room/transcript", scope)).turns).toEqual(durable);
+
+    await call("subject/project/room-member-remove", { ...scope, agent_id, expected_revision: 1 });
+    const replay = await call("project-room/messages", payload);
+    expect(replay).toMatchObject({
+      created: false, message_id: receipt.message_id,
+      deliveries: [{ turn_id: receipt.deliveries[0].turn_id, state: "completed" }],
+    });
+    const refused = await post("project-room/messages", { ...payload, client_request_id: "after-removal" });
+    expect(refused.status()).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: "ROOM_READ_ONLY" });
+    await call("subject/project/room-archive", { ...scope, expected_revision: 2 });
+    await expect(room.getByLabel("消息", { exact: true })).toBeDisabled();
+    await expect(card).toBeVisible();
+    expect(prompts).toHaveLength(2);
+  } finally {
+    releaseReply();
+    await runtime?.stop();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

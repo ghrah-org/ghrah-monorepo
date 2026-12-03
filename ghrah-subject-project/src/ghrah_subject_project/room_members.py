@@ -61,6 +61,14 @@ class RoomMembers:
             "agent_id",
         )
 
+    def chat_target(self, project_id: str, room_id: str, agent_id: str) -> tuple[str, bool]:
+        """定位成员的持久会话和当前投递许可。"""
+        agent = self._agents.get(project_id=project_id, agent_id=agent_id)
+        member = self._member(room_id, agent_id)
+        if member is None:
+            raise SubjectError("ACCESS_DENIED", "该 Agent 不是此 Room 的成员")
+        return member["session_id"], bool(member["active"] and not agent["archived"])
+
     def _writable_room(self, project_id: str, room_id: str, expected: int) -> dict:
         require_project(self._db, project_id, writable=True)
         room = self._rooms.get(project_id=project_id, room_id=room_id)

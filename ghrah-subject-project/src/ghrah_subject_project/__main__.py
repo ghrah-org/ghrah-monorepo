@@ -18,6 +18,7 @@ from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
+from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
@@ -40,6 +41,7 @@ SCHEMES = [
             *WORKSPACE_RUNTIME,
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
+            *ROOM_CHAT_ACTIONS,
         ],
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
@@ -209,7 +211,7 @@ async def run() -> None:
                                 "target": MOUNT + BROWSER,
                                 "node": NODE,
                                 "module": "project.js",
-                                "slots": ["project", "navigation"],
+                                "slots": ["project", "navigation", "room"],
                                 "routes": [
                                     {
                                         "method": "POST",
@@ -261,10 +263,9 @@ async def run() -> None:
                     else:
                         result = await protocol.invoke(
                             context.provider_object_id,
-                            context.principal,
+                            context,
                             action,
                             arguments,
-                            caller_domain=context.caller_domain_id or context.session_id,
                         )
                 except SubjectError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc

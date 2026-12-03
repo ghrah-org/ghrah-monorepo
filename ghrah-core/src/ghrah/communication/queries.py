@@ -44,6 +44,9 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         DeliveryState(row["state"]),
         row["instance_id"],
         row["error"],
+        row["submitted_at"],
+        row["started_at"],
+        row["finished_at"],
     )
     reply = None
     if row["reply_id"] is not None:

@@ -10,6 +10,7 @@ export const RoomPanel = defineComponent({
     projectId: { type: String, required: true },
     archived: { type: Boolean, required: true },
     agentManagement: Boolean,
+    openChat: Function as PropType<(roomId: string) => void>,
   },
   setup(props) {
     const list = usePage((cursor, signal) => props.api.rooms(props.projectId, cursor, signal));
@@ -39,6 +40,9 @@ export const RoomPanel = defineComponent({
         return h("li", { key: room.room_id }, [
           h("h4", room.name),
           room.archived && h("p", "已归档"),
+          props.openChat && h("button", {
+            type: "button", onClick: () => props.openChat?.(room.room_id),
+          }, "打开聊天"),
           !props.archived && !room.archived && h("form", {
             key: room.revision,
             onSubmit: (event: Event) => submit(event, (data) =>

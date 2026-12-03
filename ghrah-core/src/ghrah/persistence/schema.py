@@ -3,9 +3,13 @@
 import sqlite3
 
 from ghrah.persistence.database import APPLICATION_ID, transaction
-from ghrah.persistence.message_schema import MESSAGE_SCHEMA, migrate_message_deliveries
+from ghrah.persistence.message_schema import (
+    MESSAGE_SCHEMA,
+    ROOM_MESSAGE_INDEX,
+    migrate_message_deliveries,
+)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 PROJECT_AGENT_SOURCES = """
@@ -113,13 +117,18 @@ def initialize_database(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    if owner == APPLICATION_ID and version in (2, 3, 4):
+    if owner == APPLICATION_ID and version in (2, 3, 4, 5):
         with transaction(db):
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
             if version <= 3:
                 db.execute(PROJECT_AGENT_SOURCES)
-            migrate_message_deliveries(db)
+            if version < 5:
+                migrate_message_deliveries(db)
+            else:
+                for field in ("submitted_at", "started_at", "finished_at"):
+                    db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
+                db.execute(ROOM_MESSAGE_INDEX)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(

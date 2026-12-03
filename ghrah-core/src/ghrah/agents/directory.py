@@ -109,7 +109,8 @@ def _interrupted(db: sqlite3.Connection, instance_id: str | None = None) -> None
     # 处理中投递都携带领取实例，退出后保留领取事实用于诊断。
     db.execute(
         """
-        UPDATE deliveries SET state = 'interrupted', error = 'TURN_INTERRUPTED'
+        UPDATE deliveries SET state = 'interrupted', error = 'TURN_INTERRUPTED',
+            finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         WHERE state = 'processing' AND (? IS NULL OR instance_id = ?)
     """,
         (instance_id, instance_id),

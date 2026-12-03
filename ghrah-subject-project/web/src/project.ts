@@ -14,13 +14,22 @@ import { RoomPanel } from "./room-panel.ts";
 import { styles } from "./styles.ts";
 import { WorkspacePanel } from "./workspace-panel.ts";
 
+function roomFromUrl(url: URL) {
+  const projectId = url.searchParams.get("project");
+  const roomId = url.searchParams.get("room");
+  return projectId && roomId && [projectId, roomId].every((id) => /^[a-f0-9]{32}$/.test(id))
+    ? { projectId, roomId } : null;
+}
+
 export default defineComponent({
   props: { host: { type: Object as PropType<ObserverHost>, required: true } },
   setup({ host }, { slots }) {
     const api = managementApi(host);
     const list = usePage(api.projects);
-    const selected = ref<string | null>(null);
-    const view = ref<ProjectView>("settings");
+    const initialRoom = slots.room ? roomFromUrl(new URL(window.location.href)) : null;
+    const selected = ref<string | null>(initialRoom?.projectId ?? null);
+    const roomId = ref<string | null>(initialRoom?.roomId ?? null);
+    const view = ref<ProjectView>(initialRoom ? "rooms" : "settings");
     const profileTarget = shallowRef<HTMLElement | null>(null);
     const workspace = ref<HTMLDivElement | null>(null);
     const detail = shallowRef<Project | null>(null);
@@ -50,13 +59,30 @@ export default defineComponent({
       void readDetail();
     });
     onUnmounted(() => { detailRequest?.abort(); });
-    onMounted(() => { void list.read(); });
+    onMounted(() => {
+      void list.read();
+      if (initialRoom) void readDetail();
+    });
     const command = useCommands(api, async () => {
       await Promise.all([list.read(), readDetail()]);
     });
     const creation = useCommands(api, () => list.read());
 
+    function setRoom(next: string | null) {
+      roomId.value = next;
+      const url = new URL(window.location.href);
+      if (next && selected.value) {
+        url.searchParams.set("project", selected.value);
+        url.searchParams.set("room", next);
+      } else if (roomFromUrl(url)) {
+        url.searchParams.delete("project");
+        url.searchParams.delete("room");
+      }
+      if (url.href !== window.location.href) window.history.replaceState(null, "", url);
+    }
+
     function selectView(next: ProjectView) {
+      if (roomId.value) setRoom(null);
       view.value = next;
       if (workspace.value) workspace.value.scrollTop = 0;
     }
@@ -73,6 +99,10 @@ export default defineComponent({
       const scope: ProjectSlotScope = { project: active };
       const navigation: ProjectNavigationScope = { project: active, view: view.value, selectView, profileTarget: profileTarget.value };
       const extensions = slots.project?.(scope);
+      const chat = active && roomId.value && slots.room
+        ? h("div", { key: roomId.value, class: "project-chat-host" },
+            slots.room({ projectId: active.project_id, roomId: roomId.value }))
+        : null;
       const hasNavigation = Boolean(active || slots.navigation);
       return h("section", { class: "subject-project", "aria-label": "Project 管理" }, [
         h("style", styles),
@@ -93,8 +123,15 @@ export default defineComponent({
         ]),
         h("div", { ref: profileTarget, class: "project-profile" }),
         h("div", { class: "project-workspace" }, [
-          h("header", { class: "project-workspace-bar" }, [h("h1", "Project 管理")]),
-          h("div", { ref: workspace, class: "project-workspace-content" }, [
+          h("header", { class: "project-workspace-bar" }, [
+            h("h1", "Project 管理"),
+            roomId.value && h("button", {
+              type: "button", onClick: () => selectView("rooms"),
+            }, "返回 Room 管理"),
+          ]),
+          h("div", {
+            ref: workspace, class: ["project-workspace-content", chat && "project-workspace-content--chat"],
+          }, chat ? [chat] : [
             h("div", { class: "project-management-views" }, [
               notice(list.error.value || detailError.value),
               !active && !selected.value && h("p", { class: "project-empty" }, "选择项目，或新建项目。"),
@@ -110,6 +147,7 @@ export default defineComponent({
               active && withDirectives(h(RoomPanel, {
                 key: active.project_id, api, projectId: active.project_id, archived: active.archived,
                 agentManagement: active.agent_management,
+                openChat: slots.room ? setRoom : undefined,
               }), [[vShow, view.value === "rooms"]]),
               active && withDirectives(h(WorkspacePanel, {
                 key: active.project_id, api, projectId: active.project_id, archived: active.archived,

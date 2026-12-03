@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm typecheck && esbuild src/composer.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outfile=dist/composer.js",
+    "build": "pnpm typecheck && esbuild src/composer.ts src/project-composer.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outdir=dist",
     "typecheck": "tsc",
     "test:unit": "node --test tests/*.test.ts"
   },

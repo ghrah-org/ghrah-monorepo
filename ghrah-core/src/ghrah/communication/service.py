@@ -56,12 +56,18 @@ class MessageService:
         submission: Submission,
         *,
         room: RoomAddress | None = None,
+        allow_new: bool = True,
     ) -> MessageBatchReceipt:
         """原子受理一个外部请求及宿主核定的全部接收会话。"""
         identifier(sender_id, "外部发送者标识")
         with transaction(self._db):
             return self._accept(
-                _Sender(sender_id, None), tuple(targets), submission, MessageKind.REQUEST, room
+                _Sender(sender_id, None),
+                tuple(targets),
+                submission,
+                MessageKind.REQUEST,
+                room,
+                allow_new=allow_new,
             )
 
     def send(
@@ -106,6 +112,8 @@ class MessageService:
         submission: Submission,
         kind: MessageKind,
         room: RoomAddress | None = None,
+        *,
+        allow_new: bool = True,
     ) -> MessageBatchReceipt:
         if not targets or len(set(targets)) != len(targets):
             raise InputError("INVALID_ARGUMENT", "接收会话不能为空或重复")
@@ -133,6 +141,8 @@ class MessageService:
             if original != (targets, sender.session_id, submission.text, kind, room):
                 raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
             return MessageBatchReceipt(turns, False)
+        if not allow_new:
+            raise InputError("ROOM_READ_ONLY", "该接收者当前无法接收 Room 新消息")
         for target in targets:
             require_session(self._db, target.agent_id, target.session_id)
         message_id = uuid4().hex
@@ -158,8 +168,9 @@ class MessageService:
             delivery_id = uuid4().hex
             self._db.execute(
                 """
-                INSERT INTO deliveries (delivery_id, message_id, agent_id, session_id, state)
-                VALUES (?, ?, ?, ?, 'pending')
+                INSERT INTO deliveries
+                    (delivery_id, message_id, agent_id, session_id, state, submitted_at)
+                VALUES (?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                 """,
                 (delivery_id, message_id, target.agent_id, target.session_id),
             )
@@ -168,6 +179,21 @@ class MessageService:
             TURN_VIEW + " WHERE d.message_id = ? ORDER BY d.sequence", (message_id,)
         )
         return MessageBatchReceipt(tuple(turn_record(row) for row in rows), True)
+
+    def room_turns(
+        self, room: RoomAddress, *, before: int | None = None, limit: int = 20
+    ) -> tuple[TurnRecord, ...]:
+        """从最新向前读取 Room 的真实投递，游标排除已见记录。"""
+        validate_page(0 if before is None else before, limit)
+        rows = self._db.execute(
+            TURN_VIEW
+            + """
+            WHERE m.project_id = ? AND m.room_id = ? AND (? IS NULL OR d.sequence < ?)
+            ORDER BY d.sequence DESC LIMIT ?
+            """,
+            (room.project_id, room.room_id, before, before, limit),
+        )
+        return tuple(turn_record(row) for row in rows)
 
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""
@@ -230,7 +256,8 @@ class MessageService:
                 return None
             db.execute(
                 """
-                UPDATE deliveries SET state = 'processing', instance_id = ? WHERE delivery_id = ?
+                UPDATE deliveries SET state = 'processing', instance_id = ?,
+                    started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE delivery_id = ?
             """,
                 (run.instance_id, row["delivery_id"]),
             )
@@ -290,7 +317,8 @@ class MessageService:
             elif reply is not None:
                 raise CoreError("INVALID_ARGUMENT", "通知无需回复")
             db.execute(
-                "UPDATE deliveries SET state = 'completed', reply_message_id = ? "
+                "UPDATE deliveries SET state = 'completed', reply_message_id = ?, "
+                "finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
                 "WHERE delivery_id = ?",
                 (reply_id, turn.delivery.delivery_id),
             )
@@ -303,7 +331,8 @@ class MessageService:
             turn = self.require_claim(claim)
             db.execute(
                 """
-                UPDATE deliveries SET state = 'failed', error = ? WHERE delivery_id = ?
+                UPDATE deliveries SET state = 'failed', error = ?,
+                    finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE delivery_id = ?
             """,
                 (error, turn.delivery.delivery_id),
             )
@@ -315,7 +344,8 @@ class MessageService:
             turn = self.turn(agent_id, turn_id)
             db.execute(
                 """
-                UPDATE deliveries SET state = 'interrupted', error = 'TURN_ABORTED'
+                UPDATE deliveries SET state = 'interrupted', error = 'TURN_ABORTED',
+                    finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE delivery_id = ? AND state IN ('pending', 'processing')
             """,
                 (turn.delivery.delivery_id,),
