@@ -520,6 +520,7 @@
     position: relative;
     display: flex;
     height: 100%;
+    min-height: 0;
     align-items: center;
     flex-direction: column;
     padding: 1rem 0.625rem;
@@ -527,9 +528,29 @@
 
   .project-list {
     width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
     margin: 0;
     padding: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--color-border-strong) transparent;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
     list-style: none;
+  }
+
+  .project-list::-webkit-scrollbar {
+    width: 0.25rem;
+  }
+
+  .project-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .project-list::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--color-border-strong);
   }
 
   .project-item {
@@ -632,6 +653,7 @@
     position: relative;
     display: flex;
     width: 100%;
+    flex: 0 0 auto;
     align-items: center;
     flex-direction: column;
   }
@@ -803,6 +825,14 @@
   .project-item.active:focus-within .project-summary,
   .project-item.active .project-summary:hover {
     display: grid;
+  }
+
+  .project-summary--floating {
+    position: fixed;
+    top: auto;
+    left: auto;
+    display: grid;
+    transform: translateY(-50%);
   }
 
   .project-summary::before {
