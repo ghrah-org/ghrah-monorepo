@@ -155,7 +155,7 @@ async function submitCreate() {
         @focusout="scheduleHideSummary"
       >
         <span class="project-avatar">{{ project.name.slice(0, 2).toUpperCase() }}</span>
-        <span class="project-name-visually-hidden">{{ project.name }}</span>
+        <span class="project-name">{{ project.name }}</span>
       </li>
     </ul>
 
