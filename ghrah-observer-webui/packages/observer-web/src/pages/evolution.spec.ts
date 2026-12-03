@@ -86,6 +86,41 @@ describe("Evolution page", () => {
     expect(wrapper.text()).toContain("Demo ability");
   });
 
+  it("renders the final task report", async () => {
+    const reported = {
+      ...TASK,
+      status: "done",
+      report: {
+        status: "done",
+        decision: "adopt",
+        problems: [{ member_key: "demo-skill", kind: "failure_causes", title: "缺少参数校验" }],
+        changes: [{ member_key: "demo-skill", files: 2, applied: 1 }],
+        verification: { ok: true, checks: [{ id: "manifest", ok: true, detail: "ok" }] },
+        version: {
+          base_version: "0.1.0",
+          candidate_version: "0.1.1",
+          adopted: true,
+          installed_version: "0.1.1",
+        },
+        notices: [],
+      },
+    };
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/evolution/tasks")) return response([reported]);
+      if (url.includes("/catalog/trajectories")) return response([]);
+      if (url.includes("/catalog/abilities")) return response([]);
+      if (url.endsWith("/api/v1/evolution/models")) return response([]);
+      return response({});
+    });
+
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Task report"));
+    expect(wrapper.text()).toContain("缺少参数校验");
+    expect(wrapper.text()).toContain("0.1.1");
+    expect(wrapper.text()).toContain("Auto-adopted");
+  });
+
   it("uses ?api as the debug HTTP base", async () => {
     window.history.replaceState(null, "", "/?api=http://127.0.0.1:4212/");
     mount(Evolution);

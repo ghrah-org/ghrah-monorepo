@@ -99,6 +99,54 @@ interface RunError {
   message?: string;
 }
 
+interface TaskReportProblem {
+  member_key?: string;
+  kind?: string;
+  title?: string;
+  confidence?: string;
+}
+
+interface TaskReportChange {
+  member_key?: string;
+  files?: number;
+  proposed?: number;
+  applied?: number;
+  rejected?: number;
+}
+
+interface TaskReport {
+  status?: string;
+  mode?: string;
+  decision?: string;
+  summary?: {
+    trajectories?: number;
+    included?: number;
+    excluded?: number;
+    needs_review?: number;
+    participating?: number;
+    evolvable?: number;
+    records?: number;
+    changes?: number;
+    verification_ok?: boolean;
+  };
+  problems?: TaskReportProblem[];
+  changes?: TaskReportChange[];
+  verification?: {
+    ok?: boolean;
+    checks?: VerificationCheck[];
+    violations?: string[];
+  };
+  version?: {
+    base_version?: string;
+    candidate_version?: string;
+    candidate_digest?: string;
+    adopted?: boolean;
+    installed_version?: string;
+    installed_root?: string;
+  };
+  notices?: string[];
+}
+
 interface EvolutionLog {
   t: string;
   cls?: string;
@@ -119,6 +167,7 @@ interface EvolutionTask {
   participation?: Participation | null;
   subtasks?: Subtask[];
   run_result?: Record<string, unknown> | null;
+  report?: TaskReport | null;
   run_error?: RunError | null;
   adoption?: { version?: string } | null;
   decision?: string | null;
@@ -425,6 +474,7 @@ function normaliseLiveTask(raw: RawEvolutionTask): EvolutionTask {
     participation: raw.participation || null,
     subtasks: raw.subtasks || [],
     run_result: raw.run_result || null,
+    report: raw.report || null,
     run_error: runError,
     adoption: raw.adoption || null,
     decision: raw.decision || null,
@@ -1221,6 +1271,135 @@ onUnmounted(() => {
                               <span class="v">{{ shortTime(selectedTask.started_at) }}</span>
                             </div>
                           </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div v-if="selectedTask.report" class="card">
+                      <div class="card-head">
+                        <div>
+                          <div class="card-title">
+                            {{ $t("evolution.report.title") }}
+                          </div>
+                          <div class="card-sub">{{ $t("evolution.report.sub") }}</div>
+                        </div>
+                        <span
+                          class="chip"
+                          :class="selectedTask.report.verification?.ok ? 'done' : 'failed'"
+                        >
+                          <span class="dot"></span>
+                          {{
+                            selectedTask.report.version?.adopted
+                              ? $t("evolution.report.adopted")
+                              : selectedTask.report.verification?.ok
+                                ? $t("evolution.report.verified")
+                                : $t("evolution.report.unverified")
+                          }}
+                        </span>
+                      </div>
+                      <div class="card-body">
+                        <div class="report-grid">
+                          <div class="report-section">
+                            <div class="report-label">
+                              {{ $t("evolution.report.problems") }}
+                              <span>{{ selectedTask.report.problems?.length || 0 }}</span>
+                            </div>
+                            <ul v-if="selectedTask.report.problems?.length" class="report-list">
+                              <li
+                                v-for="(item, index) in selectedTask.report.problems"
+                                :key="`problem-${index}`"
+                              >
+                                <b class="mono">{{ item.member_key || "—" }}</b>
+                                <span>{{ item.title || "—" }}</span>
+                              </li>
+                            </ul>
+                            <div v-else class="faint">{{ $t("evolution.report.noProblems") }}</div>
+                          </div>
+                          <div class="report-section">
+                            <div class="report-label">
+                              {{ $t("evolution.report.changes") }}
+                              <span>{{ selectedTask.report.changes?.length || 0 }}</span>
+                            </div>
+                            <ul v-if="selectedTask.report.changes?.length" class="report-list">
+                              <li
+                                v-for="item in selectedTask.report.changes"
+                                :key="`change-${item.member_key}`"
+                              >
+                                <b class="mono">{{ item.member_key || "—" }}</b>
+                                <span>
+                                  {{ $t("evolution.report.files", { n: item.files || 0 }) }}
+                                  · {{ $t("evolution.report.applied", { n: item.applied || 0 }) }}
+                                </span>
+                              </li>
+                            </ul>
+                            <div v-else class="faint">{{ $t("evolution.report.noChanges") }}</div>
+                          </div>
+                        </div>
+
+                        <div class="report-grid" style="margin-top: 10px">
+                          <div class="report-section">
+                            <div class="report-label">
+                              {{ $t("evolution.report.verification") }}
+                            </div>
+                            <div class="kv">
+                              <span class="k">{{ $t("evolution.report.checks") }}</span>
+                              <span class="v">
+                                {{ selectedTask.report.verification?.checks?.length || 0 }}
+                              </span>
+                            </div>
+                            <div class="kv">
+                              <span class="k">{{ $t("evolution.report.result") }}</span>
+                              <span class="v">
+                                {{
+                                  selectedTask.report.verification?.ok
+                                    ? $t("evolution.report.passed")
+                                    : $t("evolution.report.failed")
+                                }}
+                              </span>
+                            </div>
+                            <ul
+                              v-if="selectedTask.report.verification?.violations?.length"
+                              class="report-list"
+                            >
+                              <li
+                                v-for="item in selectedTask.report.verification.violations"
+                                :key="item"
+                              >
+                                {{ item }}
+                              </li>
+                            </ul>
+                          </div>
+                          <div class="report-section">
+                            <div class="report-label">{{ $t("evolution.report.version") }}</div>
+                            <div class="kv">
+                              <span class="k">{{ $t("evolution.report.base") }}</span>
+                              <span class="v">{{
+                                selectedTask.report.version?.base_version || "—"
+                              }}</span>
+                            </div>
+                            <div class="kv">
+                              <span class="k">{{ $t("evolution.report.candidate") }}</span>
+                              <span class="v">
+                                {{ selectedTask.report.version?.candidate_version || "—" }}
+                              </span>
+                            </div>
+                            <div class="kv">
+                              <span class="k">{{ $t("evolution.report.installed") }}</span>
+                              <span class="v">
+                                {{ selectedTask.report.version?.installed_version || "—" }}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div v-if="selectedTask.report.notices?.length" class="report-notices">
+                          <span
+                            v-for="notice in selectedTask.report.notices"
+                            :key="notice"
+                            class="chip"
+                          >
+                            {{ notice }}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -2551,5 +2730,67 @@ onUnmounted(() => {
   font: 0.75rem/1.6 var(--mono);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.report-section {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-surface-2);
+}
+
+.report-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.report-label span {
+  color: var(--color-text-subtle);
+  font-family: var(--mono);
+}
+
+.report-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  padding-left: 1rem;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.report-list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.report-list b {
+  margin-right: 0.4rem;
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.report-notices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 900px) {
+  .report-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
