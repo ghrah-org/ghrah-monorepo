@@ -162,6 +162,39 @@ describe("Evolution page", () => {
     });
   });
 
+  it("retries a failed task from the inspector", async () => {
+    const failed = { ...TASK, task_id: "evo-failed", status: "failed", error_code: "run_error" };
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/evo-failed/retry") && init?.method === "POST") {
+        return response({ task_id: "evo-failed", job: "queued" });
+      }
+      if (url.endsWith("/api/v1/evolution/tasks")) return response([failed]);
+      if (url.includes("/catalog/trajectories")) return response([]);
+      if (url.includes("/catalog/abilities")) return response([]);
+      if (url.endsWith("/api/v1/evolution/models")) return response([]);
+      return response({});
+    });
+
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-failed"));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const retry = wrapper.findAll("button").find((button) => button.text().trim() === "Retry")!;
+    expect(retry.attributes("disabled")).toBeUndefined();
+    await retry.trigger("click");
+
+    await vi.waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(
+          ([url, init]) =>
+            String(url).endsWith("/api/v1/evolution/tasks/evo-failed/retry") &&
+            init?.method === "POST",
+        );
+      expect(call).toBeTruthy();
+    });
+  });
+
   it("creates a task and starts it explicitly", async () => {
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

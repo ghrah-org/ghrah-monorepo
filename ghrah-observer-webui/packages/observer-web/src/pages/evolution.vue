@@ -564,6 +564,29 @@ async function createTask(startAfter = false): Promise<void> {
   }
 }
 
+async function retryTask(): Promise<void> {
+  if (!selectedTask.value) return;
+  if (!window.confirm(t("evolution.inspector.retryConfirm", { id: selectedTask.value.task_id }))) {
+    return;
+  }
+  try {
+    const result = await api<{ job?: string; status?: string }>(
+      `/api/v1/evolution/tasks/${encodeURIComponent(selectedTask.value.task_id)}/retry`,
+      { method: "POST" },
+    );
+    if (result.job === "not_pending") {
+      toast(t("evolution.toast.retryFailed", { message: result.status || result.job }), "err");
+      return;
+    }
+    toast(t("evolution.toast.retried"), "ok");
+    await loadTasks();
+    await refreshSelected();
+    startEvents(selectedTask.value.task_id);
+  } catch (error) {
+    toast(t("evolution.toast.retryFailed", { message: String(error) }), "err");
+  }
+}
+
 async function refreshSelected(): Promise<void> {
   if (!selectedTask.value) return;
   try {
@@ -1724,19 +1747,21 @@ onUnmounted(() => {
                       class="btn primary"
                       type="button"
                       :disabled="
-                        selectedTaskTerminal ||
+                        (selectedTaskTerminal && selectedTask.status !== 'failed') ||
                         (selectedTaskRunning && selectedTask.status !== 'queued')
                       "
-                      @click="startTask"
+                      @click="selectedTask.status === 'failed' ? retryTask() : startTask()"
                     >
                       {{
-                        selectedTask.status === "created" || selectedTask.status === "queued"
-                          ? $t("evolution.actions.start")
-                          : selectedTaskRunning
-                            ? $t("evolution.actions.running")
-                            : selectedTaskTerminal
-                              ? $t("evolution.actions.ended")
-                              : $t("evolution.actions.start")
+                        selectedTask.status === "failed"
+                          ? $t("evolution.actions.retry")
+                          : selectedTask.status === "created" || selectedTask.status === "queued"
+                            ? $t("evolution.actions.start")
+                            : selectedTaskRunning
+                              ? $t("evolution.actions.running")
+                              : selectedTaskTerminal
+                                ? $t("evolution.actions.ended")
+                                : $t("evolution.actions.start")
                       }}
                     </button>
                     <button
