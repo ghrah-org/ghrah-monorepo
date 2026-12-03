@@ -96,6 +96,23 @@ def test_router_contract(tmp_path: Path) -> None:
     assert service.created is not None
     assert service.created["session_ids"] == ["s1"]
 
+    across = client.post(
+        "/api/v1/evolution/tasks",
+        json={
+            "selections": [
+                {"project_id": "p1", "session_id": "s1"},
+                {"project_id": "p2", "session_id": "s2"},
+            ],
+            "ability_full_name": "demo.ability",
+        },
+    )
+    assert across.status_code == 201
+    assert service.created is not None
+    assert service.created["selections"] == [
+        {"project_id": "p1", "session_id": "s1"},
+        {"project_id": "p2", "session_id": "s2"},
+    ]
+
     assert client.get("/api/v1/evolution/catalog/trajectories").status_code == 200
     assert client.get("/api/v1/evolution/catalog/abilities").status_code == 200
     assert client.get("/api/v1/evolution/models").status_code == 200

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -336,3 +337,82 @@ def test_end_to_end_pipeline_reaches_candidate(tmp_path: Path) -> None:
     assert (task_dir / "candidate" / "ability.yaml").is_file()
     assert (task_dir / "delta.yaml").is_file()
     assert (task_dir / "evaluation.yaml").is_file()
+
+
+def test_create_and_run_task_across_projects(tmp_path: Path) -> None:
+    source_one = _create_source(tmp_path)
+    source_two = tmp_path / "two" / "action-chains.sqlite3"
+    source_two.parent.mkdir(parents=True)
+    shutil.copy2(source_one, source_two)
+    connection = sqlite3.connect(source_two)
+    try:
+        connection.execute("update sessions set session_id = 's2', active_branch_id = 'b2'")
+        connection.execute("update branches set branch_id = 'b2', session_id = 's2'")
+        connection.execute("update nodes set session_id = 's2', created_on_branch_id = 'b2'")
+        connection.commit()
+    finally:
+        connection.close()
+
+    ability = _ability(tmp_path)
+    out_root = tmp_path / "tasks"
+    create_task(
+        task_id="multi-task",
+        ability=ability,
+        check_report={
+            "check_id": "check-1",
+            "sha256": "sha256:report",
+            "admissible_for_evolution": True,
+            "verdict": "admit",
+        },
+        out_root=out_root,
+        created_at="2026-11-26T01:00:00+00:00",
+        selections=[
+            {"project_id": "p1", "session_id": "s1", "source_db": str(source_one)},
+            {"project_id": "p2", "session_id": "s2", "source_db": str(source_two)},
+        ],
+    )
+    task_dir = out_root / "multi-task"
+    snapshot = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+    assert snapshot["pool"]["count"] == 2
+    assert {item["project_id"] for item in snapshot["sources"]} == {"p1", "p2"}
+    assert {ref["project_id"] for ref in snapshot["pool"]["refs"]} == {"p1", "p2"}
+
+    traj_one = trajectory_id("s1", "b1", STARTED_AT)
+    traj_two = trajectory_id("s2", "b2", STARTED_AT)
+    judge = StaticGoalJudge(
+        {
+            traj_one: GoalDecision(
+                relevant=True,
+                main_goal="test",
+                task_type="qa",
+                confidence="high",
+            ),
+            traj_two: GoalDecision(
+                relevant=True,
+                main_goal="test",
+                task_type="qa",
+                confidence="high",
+            ),
+        }
+    )
+    result = run_task(
+        "multi-task",
+        out_root=out_root,
+        judge=judge,
+        now="2026-11-26T02:00:00+00:00",
+    )
+    assert result["status"] == "running"
+    assert (task_dir / "trajectories" / traj_one / "goal.json").is_file()
+    assert (task_dir / "trajectories" / traj_two / "goal.json").is_file()
+    member_summary = result["participation"]["members"][0]
+    assert member_summary["participating_trajectories"] == 2
+
+    member = run_member_subtask(
+        "multi-task",
+        root=out_root,
+        member_key="demo-skill",
+        judge=StaticMemberJudge(),
+        now="2026-11-26T03:00:00+00:00",
+    )
+    assert member["run"]["member_key"] == "demo-skill"
+    assert (task_dir / "members" / "demo-skill" / "records.json").is_file()
