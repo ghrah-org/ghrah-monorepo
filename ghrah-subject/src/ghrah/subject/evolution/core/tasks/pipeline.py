@@ -27,6 +27,7 @@ from ghrah.subject.evolution.core.patches.synthesis import run_member_synthesis
 from ghrah.subject.evolution.core.release.adoption import adopt_task
 from ghrah.subject.evolution.core.release.aggregate import aggregate_task
 from ghrah.subject.evolution.core.release.evaluation import evaluate_task, evaluate_with_replay
+from ghrah.subject.evolution.core.tasks.report import write_task_report
 from ghrah.subject.evolution.core.tasks.service import run_task
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
@@ -46,6 +47,7 @@ def run_task_end_to_end(
     replay: ReplayJudge | None = None,
     install_root: str | Path | None = None,
     should_cancel: Callable[[], bool] | None = None,
+    auto_adopt: bool = False,
 ) -> dict[str, Any]:
     """跑完整知识轨；返回每阶段结果与最终 decision。"""
     if should_cancel is not None and should_cancel():
@@ -64,7 +66,19 @@ def run_task_end_to_end(
         len(goal_report.needs_review) if goal_report is not None else None,
     )
     if ingest.get("status") == "rejected":
-        return {"task_id": task_id, "status": "rejected", "ingest": ingest}
+        report = write_task_report(
+            task_id,
+            root=root,
+            mode="full",
+            status="rejected",
+            decision="rejected",
+        )
+        return {
+            "task_id": task_id,
+            "status": "rejected",
+            "ingest": ingest,
+            "report": report,
+        }
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
     logger.info("[evolution:%s] stage 2/5 member analysis start", task_id)
@@ -113,6 +127,13 @@ def run_task_end_to_end(
         aggregated.get("status"),
     )
     if aggregated.get("status") == "no_patch":
+        report = write_task_report(
+            task_id,
+            root=root,
+            mode="full",
+            status="rejected",
+            decision="no_patch",
+        )
         return {
             "task_id": task_id,
             "status": "no_patch",
@@ -120,6 +141,7 @@ def run_task_end_to_end(
             "members": members,
             "synthesis": synthesis,
             "aggregate": aggregated,
+            "report": report,
         }
     if should_cancel is not None and should_cancel():
         raise TaskStateError("任务已取消")
@@ -127,7 +149,7 @@ def run_task_end_to_end(
     if replay is not None:
         evaluation = evaluate_with_replay(task_id, root=root, replay=replay)
     else:
-        evaluation = evaluate_task(task_id, root=root)
+        evaluation = evaluate_task(task_id, root=root, auto_adopt=auto_adopt)
     logger.info(
         "[evolution:%s] stage 5/5 evaluation done decision=%s",
         task_id,
@@ -139,9 +161,22 @@ def run_task_end_to_end(
         if install_root is None:
             raise TaskStateError("评测为 adopt，但未提供 install_root")
         adopted = adopt_task(task_id, root=root, install_root=install_root)
+        final_status = "done"
+    else:
+        final_status = "rejected" if decision == "reject" else "done"
+        with TaskStore(TaskLayout(Path(root) / task_id).task_db) as store:
+            store.update_task(task_id, status=final_status)
+    report = write_task_report(
+        task_id,
+        root=root,
+        mode="full",
+        status=final_status,
+        decision=decision,
+        adoption=adopted,
+    )
     return {
         "task_id": task_id,
-        "status": "done" if adopted is not None else aggregated.get("status", "evaluating"),
+        "status": final_status,
         "ingest": ingest,
         "members": members,
         "synthesis": synthesis,
@@ -149,4 +184,5 @@ def run_task_end_to_end(
         "evaluation": evaluation,
         "adopted": adopted,
         "decision": decision,
+        "report": report,
     }

@@ -119,6 +119,40 @@ async def test_retry_failed_task_resets_state_and_artifacts(tmp_path: Path) -> N
         assert store.list_subtasks("t1") == ()
 
 
+async def test_ingest_mode_marks_task_done_and_writes_report(tmp_path: Path, monkeypatch) -> None:
+    _task(tmp_path, "t1")
+    service = EvolutionService(_config(tmp_path))
+
+    class FakeChatFormat:
+        model = "fake-model"
+
+    class FakeAgentsConfig:
+        def resolve_model_endpoint(self, endpoint: str):
+            return endpoint
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("agentconf.AgentsConfig", FakeAgentsConfig)
+    monkeypatch.setattr("ghrah.llm.factory.LLMFactory.create", lambda resolved: FakeChatFormat())
+
+    def fake_run_task(task_id: str, *, out_root, judge, now=None):
+        return {
+            "task_id": task_id,
+            "status": "running",
+            "goal_report": None,
+            "participation": None,
+        }
+
+    monkeypatch.setattr("ghrah.subject.evolution.service.run_task", fake_run_task)
+    service._run_sync("t1")
+    with TaskStore(tmp_path / "t1" / "evolution.db") as store:
+        assert store.get_task("t1").status == "done"
+    report = (tmp_path / "t1" / "report.json").read_text(encoding="utf-8")
+    assert '"mode": "ingest"' in report
+    assert '"status": "done"' in report
+
+
 async def test_worker_executes_claimed_task() -> None:
     class FakeService:
         def __init__(self) -> None:

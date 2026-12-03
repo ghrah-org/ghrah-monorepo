@@ -35,6 +35,7 @@ def evaluate_task(
     root: str | Path,
     baseline_model: str = "unknown",
     used_model: str = "unknown",
+    auto_adopt: bool = False,
 ) -> dict[str, Any]:
     """写 evaluation.yaml；无重放引擎时不产生回归/修复结论。"""
     layout = TaskLayout(Path(root) / task_id)
@@ -56,7 +57,12 @@ def evaluate_task(
         layout.candidate,
         baseline_root=task.get("ability", {}).get("package_root"),
     )
-    decision = "manual_review" if verification["ok"] else "reject"
+    if not verification["ok"]:
+        decision = "reject"
+    elif auto_adopt:
+        decision = "adopt"
+    else:
+        decision = "manual_review"
     payload = {
         "task_id": task_id,
         "candidate": candidate_version,

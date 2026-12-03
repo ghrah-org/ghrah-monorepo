@@ -332,11 +332,72 @@ def test_end_to_end_pipeline_reaches_candidate(tmp_path: Path) -> None:
         now="2026-11-26T02:00:00+00:00",
     )
     assert result["decision"] == "manual_review"
-    assert result["status"] == "evaluating"
+    assert result["status"] == "done"
     task_dir = out_root / "task-e2e"
     assert (task_dir / "candidate" / "ability.yaml").is_file()
     assert (task_dir / "delta.yaml").is_file()
     assert (task_dir / "evaluation.yaml").is_file()
+    assert (task_dir / "report.json").is_file()
+    report = json.loads((task_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "done"
+    assert report["decision"] == "manual_review"
+    assert report["verification"]["ok"] is True
+    assert report["changes"]
+
+
+def test_end_to_end_auto_adopts_verified_candidate(tmp_path: Path) -> None:
+    source = _create_source(tmp_path)
+    ability = _ability(tmp_path)
+    out_root = tmp_path / "tasks"
+    install_root = tmp_path / "installed"
+    create_task(
+        task_id="task-auto",
+        ability=ability,
+        source=source,
+        check_report={
+            "check_id": "check-1",
+            "sha256": "sha256:report",
+            "admissible_for_evolution": True,
+            "verdict": "admit",
+        },
+        out_root=out_root,
+        created_at="2026-11-26T01:00:00+00:00",
+    )
+    traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
+    goal_judge = StaticGoalJudge(
+        {
+            traj_id: GoalDecision(
+                relevant=True,
+                main_goal="请处理任务",
+                task_type="qa",
+                confidence="high",
+            )
+        }
+    )
+
+    class _PatchJudge:
+        def propose(self, member_key, member_text, records):
+            return (Patch(file="SKILL.md", op="replace", before="- old", after="- new"),)
+
+    result = run_task_end_to_end(
+        "task-auto",
+        root=out_root,
+        goal_judge=goal_judge,
+        member_judge=StaticMemberJudge(),
+        patch_judge=_PatchJudge(),
+        install_root=install_root,
+        auto_adopt=True,
+        now="2026-11-26T02:00:00+00:00",
+    )
+    assert result["decision"] == "adopt"
+    assert result["status"] == "done"
+    task_dir = out_root / "task-auto"
+    adoption = json.loads((task_dir / "adoption.json").read_text(encoding="utf-8"))
+    assert adoption["version"] == "1.0.1"
+    assert Path(adoption["root"]).is_dir()
+    report = json.loads((task_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["version"]["adopted"] is True
+    assert report["version"]["installed_version"] == "1.0.1"
 
 
 def test_create_and_run_task_across_projects(tmp_path: Path) -> None:

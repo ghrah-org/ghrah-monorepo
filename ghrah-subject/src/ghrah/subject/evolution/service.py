@@ -43,6 +43,7 @@ from ghrah.subject.evolution.core import (
     run_task_end_to_end,
 )
 from ghrah.subject.evolution.core.domain.errors import EvolutionError
+from ghrah.subject.evolution.core.tasks.report import write_task_report
 
 __all__ = ["EvolutionConfig", "EvolutionService"]
 
@@ -440,6 +441,7 @@ class EvolutionService:
         eval_split = _read_json(layout.eval_split_json)
         outcomes = len(list(layout.outcomes.glob("*.json"))) if layout.outcomes.is_dir() else 0
         run_result = _read_json(layout.root / "run_result.json")
+        report = _read_json(layout.root / "report.json")
         run_error = _read_json(layout.root / "run_error.json")
         evaluation = _read_yaml(layout.evaluation_yaml)
         goal_records: list[dict[str, Any]] = []
@@ -502,6 +504,7 @@ class EvolutionService:
             ],
             "job": "running" if job is not None and not job.done() else "idle",
             "run_result": run_result,
+            "report": report,
             "run_error": run_error,
             "run_cancelled": _read_json(layout.root / "run_cancelled.json"),
             "adoption": _read_json(layout.root / "adoption.json"),
@@ -736,6 +739,8 @@ class EvolutionService:
                     member_judge=ModelMemberJudge(completion, model=chat_format.model),
                     patch_judge=ModelPatchJudge(completion, model=chat_format.model),
                     should_cancel=cancel_event.is_set,
+                    install_root=self.config.install_root,
+                    auto_adopt=True,
                 )
                 summary = {
                     "mode": "full",
@@ -747,9 +752,22 @@ class EvolutionService:
                 }
             else:
                 result = run_task(task_id, out_root=self.config.root, judge=goal_judge)
+                ingest_status = str(result.get("status") or "rejected")
+                if ingest_status == "running":
+                    with TaskStore(layout.task_db) as store:
+                        store.update_task(task_id, status="done")
+                    ingest_status = "done"
+                    result["status"] = ingest_status
+                write_task_report(
+                    task_id,
+                    root=self.config.root,
+                    mode="ingest",
+                    status=ingest_status,
+                    decision=ingest_status,
+                )
                 summary = {
                     "mode": "ingest",
-                    "status": result.get("status"),
+                    "status": ingest_status,
                     "goal_report": _goal_summary(result.get("goal_report")),
                     "participation": (result.get("participation") or {}).get("summary"),
                     "finished_at": _now(),
@@ -781,6 +799,14 @@ class EvolutionService:
                         )
                 except EvolutionError:
                     pass
+                write_task_report(
+                    task_id,
+                    root=self.config.root,
+                    mode=mode,
+                    status="rejected",
+                    decision="cancelled",
+                    error="任务已取消",
+                )
                 return
             (layout.root / "run_error.json").write_text(
                 json.dumps(
@@ -796,6 +822,14 @@ class EvolutionService:
                     store.update_task(task_id, status="failed", error_code="run_error")
             except EvolutionError:
                 pass
+            write_task_report(
+                task_id,
+                root=self.config.root,
+                mode=mode,
+                status="failed",
+                decision="failed",
+                error=f"{type(exc).__name__}: {exc}",
+            )
 
 
 def _read_json(path: Path) -> Any:
