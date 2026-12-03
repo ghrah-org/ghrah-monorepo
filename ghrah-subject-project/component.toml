@@ -65,3 +65,13 @@ path = "/scheme/project-agent-access/default"
 scheme = "project-agent-access"
 scope = "system"
 namespace = "system"
+
+[providers.subject-project.schemes.project-task-access]
+contract = "ghrah.project-task-access/v1"
+actions = ["authorize_task_operator"]
+
+[providers.subject-project.bindings.project-task-access]
+path = "/scheme/project-task-access/default"
+scheme = "project-task-access"
+scope = "system"
+namespace = "system"

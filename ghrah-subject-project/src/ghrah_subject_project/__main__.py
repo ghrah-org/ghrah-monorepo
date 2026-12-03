@@ -21,6 +21,10 @@ from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTI
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
+from .task_access import AUTHORIZE as AUTHORIZE_TASK_OPERATOR
+from .task_access import CONTRACT as TASK_ACCESS_CONTRACT
+from .task_access import SCHEME as TASK_ACCESS_SCHEME
+from .task_access import task_operators
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
@@ -52,6 +56,11 @@ SCHEMES = [
         "name": AGENT_ACCESS_SCHEME,
         "contract": AGENT_ACCESS_CONTRACT,
         "actions": list(AGENT_ACCESS_ACTIONS),
+    },
+    {
+        "name": TASK_ACCESS_SCHEME,
+        "contract": TASK_ACCESS_CONTRACT,
+        "actions": [AUTHORIZE_TASK_OPERATOR],
     },
     {
         "name": "lifecycle",
@@ -108,6 +117,9 @@ async def run() -> None:
         if agentconf_db is not None and (not isinstance(agentconf_db, str) or not agentconf_db):
             raise ValueError("agentconf_db_path 必须是非空路径")
         identities = StaticIdentityConfig.from_dict(config["identities"])
+        operators = task_operators(
+            config.get("task_operators", {}), {subject.ref for subject in identities.subjects}
+        )
         protected = config.get("workspace_protected_roots", [])
         if not isinstance(protected, list):
             raise ValueError("workspace_protected_roots 必须是目录列表")
@@ -123,6 +135,7 @@ async def run() -> None:
                 agent_management=(worker.caller, agent_catalog, agent_routes)
                 if agent_routes
                 else None,
+                task_operators=operators,
             )
             templates = TemplateProtocol(
                 Templates(db),
@@ -134,7 +147,7 @@ async def run() -> None:
                 scheme = provider.bound[context.scheme_id]["name"]
                 if scheme == "agent-templates" and path == "/":
                     resource = TEMPLATE_RESOURCE
-                elif scheme in ("project", AGENT_ACCESS_SCHEME):
+                elif scheme in ("project", AGENT_ACCESS_SCHEME, TASK_ACCESS_SCHEME):
                     resource = path
                 else:
                     raise ProviderFault("NOT_FOUND", "Subject 管理资源不存在", effect="NO_EFFECT")
@@ -147,11 +160,14 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
-                    if scheme == AGENT_ACCESS_SCHEME:
+                    if scheme in (AGENT_ACCESS_SCHEME, TASK_ACCESS_SCHEME):
+                        candidates = (
+                            AGENT_ACCESS_ACTIONS
+                            if scheme == AGENT_ACCESS_SCHEME
+                            else (AUTHORIZE_TASK_OPERATOR,)
+                        )
                         actions = [
-                            action
-                            for action in AGENT_ACCESS_ACTIONS
-                            if action in grant["allowed_actions"]
+                            action for action in candidates if action in grant["allowed_actions"]
                         ]
                         if actions:
                             resource = project_scope(path)
@@ -252,7 +268,11 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
-                    if action == RESOLVE_AGENT:
+                    if action == AUTHORIZE_TASK_OPERATOR:
+                        result = protocol.task_access.authorize(
+                            context.provider_object_id, arguments
+                        )
+                    elif action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments
                         )

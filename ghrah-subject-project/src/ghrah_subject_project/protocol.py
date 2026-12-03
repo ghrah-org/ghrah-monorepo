@@ -21,6 +21,7 @@ from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .room_members import RoomMembers
 from .rooms import Rooms
 from .storage import SubjectError, Write
+from .task_access import ProjectTaskAccess
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_git import WorkspaceGitEvidence
 from .workspace_runs import WorkspaceRuns
@@ -112,6 +113,7 @@ class ProjectProtocol:
         shell_timeout: float = DEFAULT_TIMEOUT,
         *,
         agent_management: tuple[KernelClient, str, dict] | None = None,
+        task_operators: dict[str, dict[str, list[str]]] | None = None,
     ) -> None:
         self._admission = asyncio.Lock()
         self._projects = Projects(db)
@@ -123,6 +125,7 @@ class ProjectProtocol:
         self._agents = AgentStore(db)
         self.agent_access = ProjectAgentAccess(self._agents)
         self.workspace_git = WorkspaceGitEvidence(self.agent_access, runs)
+        self.task_access = ProjectTaskAccess(db, self._agents, task_operators or {})
         candidates = {
             "project_list": self._projects.list,
             "project_create": self._projects.create,
