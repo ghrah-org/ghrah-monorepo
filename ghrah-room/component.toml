@@ -6,7 +6,7 @@ version = "0.3.0a0"
 backend = "uv"
 member = "ghrah-room"
 depends_on = ["ghrah-kernel"]
-outputs = ["dist/*.whl", "web/dist/room.js"]
+outputs = ["dist/*.whl", "web/dist/room.js", "web/dist/room-card.js"]
 
 [providers.room]
 module = "ghrah_room"

@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./composer-slot": { "types": "./src/composer-slot.ts" }
+    "./composer-slot": { "types": "./src/composer-slot.ts" },
+    "./room-card": { "types": "./src/room-card.ts", "import": "./dist/room-card.js" }
   },
   "scripts": {
-    "build": "pnpm typecheck && esbuild src/room.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outfile=dist/room.js",
+    "build": "pnpm typecheck && esbuild src/room.ts src/room-card.ts --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outdir=dist",
     "typecheck": "tsc",
     "test:unit": "node --test tests/*.test.ts"
   },
