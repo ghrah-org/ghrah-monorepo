@@ -22,6 +22,7 @@ ACTIONS = (
     "project_agent_get",
     "project_agent_configure",
     "project_agent_model",
+    "project_room_session",
 )
 
 
@@ -42,7 +43,11 @@ class ProjectAgents:
         self._workspace = workspace
         self._running: dict[str, tuple[str, AgentRun]] = {}
         self._handlers = dict(
-            zip(ACTIONS, (self.create, self.get, self.configure, self.get), strict=True)
+            zip(
+                ACTIONS,
+                (self.create, self.get, self.configure, self.get, self.room_session),
+                strict=True,
+            )
         )
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
@@ -135,6 +140,21 @@ class ProjectAgents:
         source = self._core.agents.project_agent(_id(project_id), _id(agent_id))
         agent = self._core.agents.get(agent_id)
         return ProviderResult({**asdict(agent), **source}, "NO_EFFECT")
+
+    def room_session(self, *, project_id: str, room_id: str, agent_id: str) -> ProviderResult:
+        """为已归属当前 Project 的 Agent 建立 Room 会话。"""
+        session, created = self._core.agents.ensure_room_session(
+            _id(project_id), _id(agent_id), _id(room_id)
+        )
+        return ProviderResult(
+            {
+                "project_id": project_id,
+                "room_id": room_id,
+                "agent_id": agent_id,
+                "session_id": session.session_id,
+            },
+            "EFFECT_OCCURRED" if created else "NO_EFFECT",
+        )
 
     def configure(
         self,

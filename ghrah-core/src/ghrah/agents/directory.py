@@ -268,6 +268,22 @@ class AgentDirectory:
             raise CoreError("SESSION_NAME_CONFLICT", "Agent 下已有同名会话")
         return session
 
+    def ensure_room_session(
+        self, project_id: str, agent_id: str, room_id: str
+    ) -> tuple[AgentSession, bool]:
+        """为项目中的 Agent 和 Room 建立稳定会话，重试返回同一个会话。"""
+        identifier(room_id, "Room 标识")
+        name = f"room/{project_id}/{room_id}"
+        with transaction(self._db):
+            self.project_agent(project_id, agent_id)
+            existing = self._db.execute(
+                "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? AND name = ?",
+                (agent_id, name),
+            ).fetchone()
+            if existing is not None:
+                return AgentSession(*existing), False
+            return self.create_session(agent_id, name), True
+
     def sessions(self, agent_id: str) -> tuple[AgentSession, ...]:
         """列出指定 Agent 的会话。"""
         require_agent(self._db, agent_id)
