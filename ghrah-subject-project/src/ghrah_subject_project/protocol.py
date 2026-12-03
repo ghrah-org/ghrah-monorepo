@@ -22,6 +22,7 @@ from .room_members import RoomMembers
 from .rooms import Rooms
 from .storage import SubjectError, Write
 from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
+from .workspace_git import WorkspaceGitEvidence
 from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
 
@@ -121,6 +122,7 @@ class ProjectProtocol:
         self.workspace_effects = effects
         self._agents = AgentStore(db)
         self.agent_access = ProjectAgentAccess(self._agents)
+        self.workspace_git = WorkspaceGitEvidence(self.agent_access, runs)
         candidates = {
             "project_list": self._projects.list,
             "project_create": self._projects.create,

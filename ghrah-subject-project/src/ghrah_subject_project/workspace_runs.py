@@ -264,3 +264,26 @@ class WorkspaceRuns:
             if any(Path(path).is_relative_to(root) for root in mounts.values())
             and self._workspaces.available(path)
         )
+
+    def git_roots(
+        self, project_id: str, agent_id: str, instance_id: str, workspace_ids: tuple[str, ...]
+    ) -> tuple[Scope, dict[str, Path]]:
+        """取得活动实例可完整读取的指定 Git 工作树根。"""
+        owner = self.owner_for(project_id, agent_id, instance_id)
+        if owner is None:
+            raise SubjectError("ACCESS_DENIED", "Agent 的 Workspace 运行绑定已失效")
+        try:
+            scope = self.scope(owner, project_id, agent_id, instance_id)
+        except SubjectError as exc:
+            if exc.code in ("STALE_AGENT_RUN", "WORKSPACE_UNAVAILABLE", "NOT_FOUND"):
+                raise SubjectError("ACCESS_DENIED", "Agent 的 Workspace 读取范围已失效") from exc
+            raise
+        with open_workspace(self._db, project_id, writable=True) as db:
+            mounts = self._mounts(db)
+            roots = {key: mounts[key] for key in workspace_ids if key in mounts}
+        if len(roots) != len(workspace_ids) or any(
+            not any(root.is_relative_to(allowed) for allowed in scope.read)
+            for root in roots.values()
+        ):
+            raise SubjectError("ACCESS_DENIED", "Agent 没有指定 Git 工作树的有效读权限")
+        return scope, roots

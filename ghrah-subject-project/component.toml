@@ -58,7 +58,7 @@ namespace = "system"
 
 [providers.subject-project.schemes.project-agent-access]
 contract = "ghrah.project-agent-access/v1"
-actions = ["resolve"]
+actions = ["resolve", "check_git_evidence", "confirm_git_evidence"]
 
 [providers.subject-project.bindings.project-agent-access]
 path = "/scheme/project-agent-access/default"

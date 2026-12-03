@@ -28,6 +28,9 @@ from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
 from .template_protocol import TemplateProtocol, model_endpoint_names
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
+from .workspace_git import CHECK_GIT, CONFIRM_GIT
+
+AGENT_ACCESS_ACTIONS = (RESOLVE_AGENT, CHECK_GIT, CONFIRM_GIT)
 
 SCHEMES = [
     {
@@ -48,7 +51,7 @@ SCHEMES = [
     {
         "name": AGENT_ACCESS_SCHEME,
         "contract": AGENT_ACCESS_CONTRACT,
-        "actions": [RESOLVE_AGENT],
+        "actions": list(AGENT_ACCESS_ACTIONS),
     },
     {
         "name": "lifecycle",
@@ -145,9 +148,11 @@ async def run() -> None:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
                     if scheme == AGENT_ACCESS_SCHEME:
-                        actions = (
-                            [RESOLVE_AGENT] if RESOLVE_AGENT in grant["allowed_actions"] else []
-                        )
+                        actions = [
+                            action
+                            for action in AGENT_ACCESS_ACTIONS
+                            if action in grant["allowed_actions"]
+                        ]
                         if actions:
                             resource = project_scope(path)
                     elif path == ABILITY_RESOURCE and ability_catalog:
@@ -250,6 +255,10 @@ async def run() -> None:
                     if action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments
+                        )
+                    elif action in (CHECK_GIT, CONFIRM_GIT):
+                        result = await protocol.workspace_git.invoke(
+                            context.provider_object_id, action, arguments
                         )
                     elif context.provider_object_id == TEMPLATE_RESOURCE or (
                         context.provider_object_id == BROWSER and action in template_routes

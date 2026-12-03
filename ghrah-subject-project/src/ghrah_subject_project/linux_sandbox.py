@@ -205,6 +205,7 @@ async def execute_linux_shell(
     *,
     timeout: float,
     max_output_bytes: int,
+    private_directories: tuple[Path, ...] = (),
 ) -> ShellExecution:
     """按调用创建 Bubblewrap 沙箱，在其中执行完整 Shell 文本。"""
     bwrap = shutil.which("bwrap", path=os.defpath) if sys.platform == "linux" else None
@@ -261,6 +262,12 @@ async def execute_linux_shell(
                 raise ValueError("Linux sandbox mount root changed before it could be mounted")
             fds.append(fd)
             argv.extend((mount_option, str(fd), str(root)))
+        for directory in private_directories:
+            if directory.resolve(strict=True) != directory or not any(
+                directory.is_relative_to(root) for root in mounts.read
+            ):
+                raise ValueError("Linux sandbox private directory must be inside a read mount")
+            argv.extend(("--tmpfs", str(directory)))
         for key, value in _ENV.items():
             argv.extend(("--setenv", key, value))
         argv.extend(
