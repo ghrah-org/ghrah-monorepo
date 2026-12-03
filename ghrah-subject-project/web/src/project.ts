@@ -109,6 +109,7 @@ export default defineComponent({
               }), [[vShow, view.value === "settings"]]),
               active && withDirectives(h(RoomPanel, {
                 key: active.project_id, api, projectId: active.project_id, archived: active.archived,
+                agentManagement: active.agent_management,
               }), [[vShow, view.value === "rooms"]]),
               active && withDirectives(h(WorkspacePanel, {
                 key: active.project_id, api, projectId: active.project_id, archived: active.archived,

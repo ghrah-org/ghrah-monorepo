@@ -1,0 +1,172 @@
+import { expect, test } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { start, writeAgentconfManifest } from "./observer-runtime.ts";
+
+test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 会话", async ({
+  page,
+  request,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-room-members-"));
+  const socket = join(directory, "control.sock");
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+
+  try {
+    const manifest = await writeAgentconfManifest(
+      directory,
+      join(directory, "agentconf.db"),
+    );
+    runtime = await start(manifest, socket);
+    const post = (path: string, data: object) =>
+      request.post(`${runtime!.url}/api/subject/${path}`, { data });
+    async function call(path: string, data: object) {
+      const response = await post(path, data);
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+
+    const { project_id } = await call("project/project-create", {
+      request_id: "project",
+      name: "甲",
+    });
+    const foreign = await call("project/project-create", {
+      request_id: "other",
+      name: "乙",
+    });
+    const template = await call("agent-templates/create", {
+      request_id: "template",
+      config: { namespace: "test", name: "member" },
+    });
+    const { agent_id } = await call("project/project-agent-create", {
+      request_id: "agent",
+      project_id,
+      name: "成员",
+      template_id: template.template_id,
+      template_revision: 1,
+      abilities: [],
+    });
+    const room = await call("project/room-create", {
+      request_id: "room",
+      project_id,
+      name: "讨论",
+    });
+    const second = await call("project/room-create", {
+      request_id: "second",
+      project_id,
+      name: "复盘",
+    });
+    const otherRoom = await call("project/room-create", {
+      request_id: "other-room",
+      project_id: foreign.project_id,
+      name: "另一项目",
+    });
+    const scope = { project_id, room_id: room.room_id };
+    const member = { ...scope, agent_id };
+    const read = (include_removed = false) =>
+      call("project/room-member-list", { ...scope, include_removed });
+    const add = (expected_revision: number) =>
+      call("project/room-member-add", { ...member, expected_revision });
+
+    expect(
+      (
+        await post("project/room-member-list", {
+          project_id: foreign.project_id,
+          room_id: room.room_id,
+        })
+      ).status(),
+    ).toBe(404);
+    expect(
+      (
+        await post("project/room-member-add", {
+          project_id: foreign.project_id,
+          room_id: otherRoom.room_id,
+          agent_id,
+          expected_revision: 0,
+        })
+      ).status(),
+    ).toBe(404);
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "甲", exact: true }).click();
+    await page.getByRole("button", { name: "Room 管理", exact: true }).click();
+    const roomRow = page
+      .getByRole("region", { name: "Room 管理" })
+      .getByRole("listitem")
+      .filter({
+        has: page.getByRole("heading", { name: "讨论", exact: true }),
+      });
+    await roomRow.getByText("Room 成员", { exact: true }).click();
+    await roomRow.getByLabel("项目内 Agent").selectOption(agent_id);
+    const joined = page.waitForResponse((response) =>
+      response.url().endsWith("/room-member-add"),
+    );
+    await roomRow
+      .getByRole("button", { name: "加入 Room", exact: true })
+      .click();
+    const response = await joined;
+    expect(response.ok(), await response.text()).toBe(true);
+    const first = await response.json();
+    await expect(roomRow.getByRole("list", { name: "当前成员" })).toContainText(
+      "成员",
+    );
+    expect(first).toMatchObject({
+      room_id: room.room_id,
+      agent_id,
+      active: true,
+      revision: 1,
+    });
+    expect(first.session_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(await add(1)).toEqual(first);
+    expect((await read()).items).toEqual([
+      {
+        agent_id,
+        session_id: first.session_id,
+        archived: false,
+        name: "成员",
+        active: true,
+      },
+    ]);
+    const distinct = await call("project/room-member-add", {
+      ...member,
+      room_id: second.room_id,
+      expected_revision: 0,
+    });
+    expect(distinct.session_id).not.toBe(first.session_id);
+
+    const removed = page.waitForResponse((response) =>
+      response.url().endsWith("/room-member-remove"),
+    );
+    await roomRow
+      .getByRole("button", { name: "移除 成员", exact: true })
+      .click();
+    const removal = await removed;
+    expect(removal.ok(), await removal.text()).toBe(true);
+    expect(await removal.json()).toEqual({
+      ...first,
+      active: false,
+      revision: 2,
+    });
+    await expect(roomRow.getByText("暂无成员", { exact: true })).toBeVisible();
+    expect((await read()).items).toEqual([]);
+    expect((await read(true)).items).toMatchObject([
+      { session_id: first.session_id, active: false },
+    ]);
+
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    expect(await add(2)).toEqual({ ...first, revision: 3 });
+    await call("project/room-archive", { ...scope, expected_revision: 3 });
+    const archived = await post("project/room-member-remove", {
+      ...member,
+      expected_revision: 4,
+    });
+    expect(await archived.json()).toMatchObject({ error: "ROOM_ARCHIVED" });
+    expect((await read()).items).toMatchObject([
+      { session_id: first.session_id, active: true },
+    ]);
+  } finally {
+    await runtime?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

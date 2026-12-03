@@ -41,6 +41,12 @@ export interface Room {
   revision: number;
 }
 
+interface RoomMember {
+  agent_id: string;
+  name: string;
+  archived: boolean;
+}
+
 export interface Workspace {
   workspace_id: string;
   project_id: string;
@@ -107,6 +113,11 @@ function room(value: unknown): Room {
   };
 }
 
+function roomMember(value: unknown): RoomMember {
+  const row = record(value);
+  return { agent_id: string(row.agent_id), name: string(row.name), archived: boolean(row.archived) };
+}
+
 function workspace(value: unknown): Workspace {
   const row = record(value);
   return {
@@ -133,6 +144,10 @@ export function managementApi(host: ObserverHost) {
       page(await call("project-list", { cursor, include_archived: true }, signal), project),
     rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("room-list", { project_id, cursor, include_archived: true }, signal), room),
+    room: async (project_id: string, room_id: string, signal: AbortSignal) =>
+      room(await call("room-get", { project_id, room_id }, signal)),
+    roomMembers: async (project_id: string, room_id: string, cursor: string | null, signal: AbortSignal) =>
+      page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
     agents: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
