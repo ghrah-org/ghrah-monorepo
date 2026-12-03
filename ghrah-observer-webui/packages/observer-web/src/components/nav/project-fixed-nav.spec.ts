@@ -29,7 +29,7 @@ describe("ProjectFixedNav", () => {
   it("opens evolution without a project", async () => {
     const wrapper = mount(ProjectFixedNav);
     await wrapper.findAll("button")[0].trigger("click");
-    expect(wrapper.emitted("openEvolution")).toEqual([[]]);
+    expect(wrapper.emitted("openProjectView")).toEqual([[{ kind: "evolution", projectId: "" }]]);
   });
 
   it("opens the quality view without a project so the panel can prompt", async () => {
@@ -48,8 +48,8 @@ describe("ProjectFixedNav", () => {
 
     for (const button of wrapper.findAll("button")) await button.trigger("click");
 
-    expect(wrapper.emitted("openEvolution")).toEqual([[]]);
     expect(wrapper.emitted("openProjectView")).toEqual([
+      [{ kind: "evolution", projectId: "p1" }],
       [{ kind: "quality", projectId: "p1" }],
       [{ kind: "changes", projectId: "p1" }],
       [{ kind: "agents", projectId: "p1" }],

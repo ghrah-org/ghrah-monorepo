@@ -8,28 +8,17 @@ SPDX-License-Identifier: Apache-2.0
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useObserver } from "@/composables/useObserver";
 import Dashboard from "@/pages/dashboard.vue";
-import Evolution from "@/pages/evolution.vue";
 import InstanceSettings from "@/pages/instance-settings.vue";
 
 type SettingsSection =
   "general" | "agents" | "abilities" | "plugins" | "tasks" | "archived" | "connections";
-type AppPage = "workspace" | "evolution";
 const { error, autoConnect, disconnect } = useObserver();
-const page = ref<AppPage>(location.hash === "#/evolution" ? "evolution" : "workspace");
+const initialEvolution = ref(location.hash === "#/evolution");
 const settingsOpen = ref(false);
 const settingsSection = ref<SettingsSection>("general");
 const visibleError = ref<string | null>(null);
 let errorTimer: ReturnType<typeof setTimeout> | undefined;
 let settingsOpener: HTMLElement | null = null;
-
-function syncPage() {
-  page.value = location.hash === "#/evolution" ? "evolution" : "workspace";
-}
-
-function closeEvolution() {
-  location.hash = "";
-  syncPage();
-}
 
 watch(
   error,
@@ -47,12 +36,10 @@ watch(
 );
 
 onMounted(async () => {
-  window.addEventListener("hashchange", syncPage);
   await autoConnect();
 });
 
 onUnmounted(() => {
-  window.removeEventListener("hashchange", syncPage);
   if (errorTimer) clearTimeout(errorTimer);
   disconnect();
 });
@@ -79,10 +66,9 @@ function dismissError() {
 
 <template>
   <div class="app-frame h-screen text-gray-900 dark:text-gray-100">
-    <Evolution v-if="page === 'evolution'" @close="closeEvolution" />
     <Dashboard
-      v-else
       class="app-workspace"
+      :initial-evolution="initialEvolution"
       :aria-hidden="settingsOpen ? 'true' : undefined"
       :inert="settingsOpen"
       @open-settings="openSettings"

@@ -9,6 +9,7 @@ import { useConnectionStore } from "@ghrah/observer-core";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 const emit = defineEmits<{ close: [] }>();
 
 type TaskStatus =
@@ -795,9 +796,41 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="evolution-page">
+  <div class="evolution-page" :class="{ 'is-embedded': props.embedded }">
     <div class="app">
-      <header class="topbar">
+      <header v-if="props.embedded" class="panel-head">
+        <div class="panel-head-main">
+          <span class="panel-eyebrow">{{ $t("evolution.eyebrow") }}</span>
+          <h2 class="panel-title">
+            {{ selectedTask?.task_id || $t("evolution.title") }}
+          </h2>
+          <p v-if="selectedTask" class="panel-meta">
+            <span class="mono">{{ selectedTask.ability?.full_name || "—" }}</span>
+            <span class="sep">·</span>
+            <span>{{ statusLabel(selectedTask.status) }}</span>
+            <span class="sep">·</span>
+            <span>{{ $t("evolution.overview.pool") }} {{ selectedTask.pool?.count ?? 0 }}</span>
+            <span class="sep">·</span>
+            <span>{{ shortDateTime(selectedTask.created_at) }}</span>
+          </p>
+          <p v-else class="panel-meta">{{ apiError || $t("evolution.task.noneText") }}</p>
+        </div>
+        <div class="top-actions">
+          <span class="conn" :class="{ live }">
+            <span class="conn-dot"></span>
+            <span>{{
+              live ? $t("evolution.connection.live") : $t("evolution.connection.demo")
+            }}</span>
+          </span>
+          <button class="btn" type="button" :disabled="loadingTasks" @click="loadTasks(true)">
+            {{ $t("evolution.actions.refresh") }}
+          </button>
+          <button class="btn primary" type="button" @click="openTaskModal">
+            + {{ $t("evolution.actions.newTask") }}
+          </button>
+        </div>
+      </header>
+      <header v-else class="topbar">
         <div class="brand">
           <button class="back-link" type="button" @click="emit('close')">
             ← {{ $t("evolution.back") }}
@@ -1937,3 +1970,212 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.evolution-page.is-embedded {
+  --bg: var(--color-bg);
+  --bg-elevated: var(--color-surface-2);
+  --panel: var(--color-surface);
+  --panel-2: var(--color-surface-2);
+  --panel-3: var(--color-surface-3);
+  --border: var(--color-border);
+  --border-soft: var(--color-border);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --faint: var(--color-text-subtle);
+  --accent: var(--color-selected-line);
+  --accent-soft: var(--color-selected);
+  --green: var(--color-success);
+  --green-soft: var(--color-surface-2);
+  --amber: var(--color-warn);
+  --amber-soft: var(--color-surface-2);
+  --red: var(--color-danger);
+  --red-soft: var(--color-surface-2);
+  --purple: var(--color-selected-line);
+  --purple-soft: var(--color-surface-2);
+  --shadow: none;
+  height: 100%;
+  color-scheme: normal;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-ui-body);
+}
+
+.evolution-page.is-embedded .app {
+  min-width: 0;
+}
+
+.evolution-page.is-embedded .shell {
+  background: var(--color-bg);
+}
+
+.evolution-page.is-embedded .sidebar {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+}
+
+.evolution-page.is-embedded .workspace {
+  padding: var(--spacing-3) var(--spacing-4) var(--spacing-4);
+}
+
+.evolution-page.is-embedded .content-grid {
+  grid-template-columns: minmax(0, 1fr) 18.75rem;
+  gap: var(--spacing-3);
+}
+
+.evolution-page.is-embedded .card {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  box-shadow: none;
+}
+
+.evolution-page.is-embedded .panel-head {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--spacing-4);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--spacing-4) var(--spacing-4) var(--spacing-3);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
+
+.evolution-page.is-embedded .panel-head-main {
+  min-width: 0;
+}
+
+.evolution-page.is-embedded .panel-eyebrow {
+  color: var(--color-text-muted);
+  font-size: var(--font-ui-eyebrow);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.evolution-page.is-embedded .panel-title {
+  margin: 0.25rem 0 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.evolution-page.is-embedded .panel-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.375rem 0 0;
+  color: var(--color-text-subtle);
+  font-size: var(--font-ui-eyebrow);
+}
+
+.evolution-page.is-embedded .panel-head .top-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@media (max-width: 1200px) {
+  .evolution-page.is-embedded .shell {
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+
+  .evolution-page.is-embedded .content-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.evolution-page.is-embedded .conn {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+}
+
+.evolution-page.is-embedded .task-item:hover {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.evolution-page.is-embedded .task-item.selected {
+  border-color: var(--color-border-strong);
+  background: var(--color-selected);
+}
+
+.evolution-page.is-embedded .task-item .id {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .task-head {
+  display: none;
+}
+
+.evolution-page.is-embedded .stage-rail {
+  margin-top: 0;
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.evolution-page.is-embedded .stage-node {
+  background: var(--color-surface);
+}
+
+.evolution-page.is-embedded .metric {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.evolution-page.is-embedded .metric .v {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .run-card {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+}
+
+.evolution-page.is-embedded .run-model {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .log-text b {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .artifact:hover {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .stage-label,
+.evolution-page.is-embedded .stage-note {
+  color: var(--color-text-subtle);
+}
+
+.evolution-page.is-embedded .stage.done .stage-label,
+.evolution-page.is-embedded .stage.active .stage-label {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .stage.danger .stage-label {
+  color: var(--color-danger);
+}
+
+.evolution-page.is-embedded .kv .v {
+  color: var(--color-text);
+}
+
+.evolution-page.is-embedded .task-sub {
+  color: var(--color-text-muted);
+}
+
+.evolution-page.is-embedded .card-sub,
+.evolution-page.is-embedded .run-hint,
+.evolution-page.is-embedded .metric .k {
+  color: var(--color-text-subtle);
+}
+
+.evolution-page.is-embedded .empty {
+  border-color: var(--color-border);
+  background: var(--color-surface-2);
+  color: var(--color-text-subtle);
+}
+</style>

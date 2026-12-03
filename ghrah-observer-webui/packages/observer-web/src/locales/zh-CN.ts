@@ -273,6 +273,7 @@ export default {
     tabAssembly: "{project} · 装配",
     tabArtifacts: "{project} · 产物",
     tabQuality: "{project} · 质量检查",
+    tabEvolution: "自进化",
     tabProject: "{project} · 设置",
   },
   artifacts: {
@@ -1867,6 +1868,8 @@ export default {
     brand: "EVOLUTION",
     brandMark: "E",
     brandSub: "ABILITY WORKBENCH",
+    title: "能力自进化",
+    eyebrow: "离线演化 · 成员级",
     connection: {
       live: "Live API",
       demo: "Demo 数据",

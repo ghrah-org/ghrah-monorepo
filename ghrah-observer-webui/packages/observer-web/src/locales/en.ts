@@ -293,6 +293,7 @@ export default {
     tabAssembly: "{project} · Assembly",
     tabArtifacts: "{project} · Artifacts",
     tabQuality: "{project} · Quality check",
+    tabEvolution: "Ability evolution",
     tabProject: "{project} · Settings",
   },
   artifacts: {
@@ -1936,6 +1937,8 @@ export default {
     brand: "EVOLUTION",
     brandMark: "E",
     brandSub: "ABILITY WORKBENCH",
+    title: "Ability evolution",
+    eyebrow: "Offline evolution · Member level",
     connection: {
       live: "Live API",
       demo: "Demo data",
