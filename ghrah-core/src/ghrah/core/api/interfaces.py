@@ -84,7 +84,12 @@ from ghrah.protocol.views.core import (
     TurnRollbackView,
     TurnView,
 )
-from ghrah.protocol.views.observer_room import RoomFactsQuery, TranscriptFactsView, TurnDetailView
+from ghrah.protocol.views.observer_room import (
+    RoomFactsQuery,
+    TranscriptFactsView,
+    TurnDetailView,
+    TurnNodesPage,
+)
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 __all__ = [
@@ -705,6 +710,13 @@ class TurnGetRequest(BaseModel):
     turn_id: str
 
 
+class TurnNodesPageRequest(TurnGetRequest):
+    """从尾部或指定的节点之前读取一页轮次节点。"""
+
+    before_node_id: str | None = Field(default=None, min_length=1, max_length=256)
+    limit: int = Field(default=50, ge=1, le=50)
+
+
 class TurnListRequest(BaseModel):
     """按 Agent 列出轮次。"""
 
@@ -777,6 +789,7 @@ CORE_INTERFACES = InterfaceRegistry(
         Interface("turns.detail", TurnGetRequest, TurnDetailView),
         Interface("turns.get", TurnGetRequest, TurnView),
         Interface("turns.list", TurnListRequest, TurnListView),
+        Interface("turns.nodes_page", TurnNodesPageRequest, TurnNodesPage),
         Interface("turns.rollback", TurnRollbackRequest, TurnRollbackView),
         Interface("turns.rollback_preview", TurnRollbackPreviewRequest, TurnRollbackPreviewView),
         Interface("hitl.get", HitlGetRequest, HitlRequestView),

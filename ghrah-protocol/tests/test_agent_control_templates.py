@@ -20,6 +20,7 @@ from ghrah.protocol.agent_control import (
     AgentTemplatePermissionRequestView,
     AgentTemplateReferencesView,
     AgentTemplateRevisionsView,
+    AgentTemplateUnarchiveRequest,
     AgentTemplateUpdateRequest,
 )
 
@@ -190,12 +191,14 @@ def test_update_request_patch_semantics() -> None:
         AgentTemplateUpdateRequest.model_validate({"expected_revision": 2, "namespace": "x"})
 
 
-def test_archive_request_requires_revision() -> None:
-    assert (
-        AgentTemplateArchiveRequest.model_validate({"expected_revision": 1}).expected_revision == 1
-    )
-    with pytest.raises(ValidationError):
-        AgentTemplateArchiveRequest.model_validate({"expected_revision": 0})
+@pytest.mark.parametrize("model", [AgentTemplateArchiveRequest, AgentTemplateUnarchiveRequest])
+def test_archive_and_unarchive_require_revision(
+    model: type[AgentTemplateArchiveRequest] | type[AgentTemplateUnarchiveRequest],
+) -> None:
+    assert model.model_validate({"expected_revision": 1}).expected_revision == 1
+    for invalid in ({}, {"expected_revision": 0}, {"expected_revision": 1, "extra": True}):
+        with pytest.raises(ValidationError):
+            model.model_validate(invalid)
 
 
 def test_view_formats_and_detail_shape() -> None:

@@ -74,11 +74,10 @@ async def content(tmp_path):
 
 async def test_catalog_document_attachment_and_context_use_one_grant(content):
     store, provider, cm, _, _ = content
-    # 目录不再由 ContextManager 注入（改由工具面按绑定轴注入）；内容端口仍须
-    # 用同一份授予给出"只有摘要、没有正文"的目录。
-    catalog = await provider.catalog_text()
-    assert "reports/guide" in catalog
-    assert "# 报告编写" not in catalog
+    skills = await provider.skills()
+    assert [item["full_name"] for item in skills] == ["reports/guide"]
+    assert skills[0]["description"] == "使用获准模板和写作指南整理报告。"
+    assert "content" not in skills[0]
     before = await store.view(ADMIN, ALICE)
     loaded = await provider.load_skill("reports/guide")
     assert "# 报告编写" in loaded["content"]
@@ -127,14 +126,69 @@ async def test_load_skill_by_catalog_address(content):
     assert "短段落" in attachment["content"]
 
 
-async def test_load_skill_by_foreign_address_is_denied(content):
-    """地址反查只在已授予的实例里做：不存在/版本不符都按 not_found 拒绝。"""
+async def test_load_skill_distinguishes_stale_and_foreign_catalog_addresses(content):
     _, provider, _, _, _ = content
+    services = make_services(ability_content=provider)
+    for address, reason, name in [
+        ("reporting/reporting/9.9.9/skills/guide/SKILL.md", "version_changed", "reports/guide"),
+        ("other/other/0.1.0/skills/guide/SKILL.md", "not_granted", "other/guide"),
+    ]:
+        with pytest.raises(AccessError) as error:
+            await provider.load_skill(address)
+        assert error.value.code == "not_found"
+        result = await LoadSkillAbility().execute(
+            make_call(arguments={"full_name": address}), services
+        )
+        assert result.outcome == ActionOutcome.FAILURE
+        assert result.data["full_name"] == name
+        assert result.data["reason"] == reason
 
-    with pytest.raises(AccessError):
-        await provider.load_skill("reporting/reporting/9.9.9/skills/guide/SKILL.md")
-    with pytest.raises(AccessError):
-        await provider.load_skill("other/other/0.1.0/skills/guide/SKILL.md")
+
+async def test_unversioned_address_candidates_include_only_granted_skill_bodies(content):
+    store, provider, _, source, _ = content
+    next_source = source.parent / "source-next"
+    shutil.copytree(source, next_source)
+    definition = next_source / "ability.yaml"
+    raw = definition.read_text(encoding="utf-8").replace("0.1.0", "0.2.0")
+    definition.write_text(raw, encoding="utf-8", newline="\n")
+    newer = capture_ability_version(raw, root=next_source)
+    await store.commit_version(ADMIN, newer)
+    await store.select_instance(ADMIN, "reporting-next", newer.digest, source.parent)
+
+    async def grant_newer(*, body: bool) -> None:
+        await store.grant(
+            ADMIN,
+            ALICE,
+            GrantAbilityRequest(
+                alias="reports-next",
+                instance_id="reporting-next",
+                skill=SkillReadScope(key="guide", body=body, assets=["template"]),
+                expected_revision=await store.agent_revision(ADMIN, ALICE),
+            ),
+        )
+
+    address = "reporting/reporting/skills/guide/SKILL.md"
+    await grant_newer(body=False)
+    assert (await provider.load_skill(address))["full_name"] == "reports/guide"
+    assert (await provider.load_skill("guide"))["full_name"] == "reports/guide"
+
+    denied = await LoadSkillAbility().execute(
+        make_call(arguments={"full_name": "reports-next/guide"}),
+        make_services(ability_content=provider),
+    )
+    assert denied.outcome == ActionOutcome.FAILURE
+    assert denied.data["reason"] == "not_granted"
+    assert denied.data["granted_skills"] == ["reports/guide"]
+
+    await grant_newer(body=True)
+    ambiguous = await LoadSkillAbility().execute(
+        make_call(arguments={"full_name": address}), make_services(ability_content=provider)
+    )
+    assert ambiguous.outcome == ActionOutcome.FAILURE
+    assert ambiguous.data["reason"] == "ambiguous_skill"
+    assert ambiguous.data["granted_skills"] == ["reports/guide", "reports-next/guide"]
+    pinned = address.replace("/skills/", "/0.2.0/skills/")
+    assert (await provider.load_skill(pinned))["full_name"] == "reports-next/guide"
 
 
 async def test_source_changes_and_deletion_do_not_change_committed_bytes(content):
@@ -178,8 +232,68 @@ async def test_attachment_scope_and_discovery_are_current(content):
         make_call(arguments={"full_name": "reports/guide", "path": "references/style.md"}), services
     )
     assert denied.outcome == ActionOutcome.FAILURE
+    assert denied.data["full_name"] == "reports/guide"
+    assert denied.data["reason"] == "not_granted"
+    assert denied.data["granted_skills"] == ["reports/guide"]
     with pytest.raises(ValueError):
         await provider.load_skill("ghrah.fs.read_file")
+
+
+async def test_load_skill_denial_logs_safe_name_and_reason(content, caplog):
+    _, provider, _, _, _ = content
+    result = await LoadSkillAbility().execute(
+        make_call(arguments={"full_name": "reports/ghost"}),
+        make_services(ability_content=provider),
+    )
+    assert result.outcome == ActionOutcome.FAILURE
+    assert result.data["full_name"] == "reports/ghost"
+    assert result.data["reason"] == "not_granted"
+    assert result.data["granted_skills"] == ["reports/guide"]
+    assert "reports/ghost" in result.data["error"]
+    assert "full_name=reports/ghost reason=not_granted" in caplog.text
+    assert "报告编写" not in str(result.data) + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("arguments", "name"),
+    [
+        ({"full_name": "/private/secret-token/skills/guide/SKILL.md"}, None),
+        ({"full_name": "reports/guide", "path": "/private/secret-token.txt"}, "reports/guide"),
+        ({"full_name": "reports/guide", "path": {"secret-token": 42}}, "reports/guide"),
+    ],
+)
+async def test_invalid_skill_request_never_echoes_paths_or_validation_values(
+    content, caplog, arguments, name
+):
+    _, provider, _, _, _ = content
+    result = await LoadSkillAbility().execute(
+        make_call(arguments=arguments), make_services(ability_content=provider)
+    )
+    assert result.outcome == ActionOutcome.FAILURE
+    assert result.data["full_name"] == name
+    assert result.data["reason"] == "invalid_request"
+    assert "secret-token" not in str(result.data) + caplog.text
+    assert "/private/" not in str(result.data) + caplog.text
+
+
+@pytest.mark.parametrize("path", [None, "references/style.md"])
+async def test_load_skill_reports_missing_granted_bytes(content, caplog, path):
+    store, provider, _, _, _ = content
+    loaded = await provider.load_skill("reports/guide", path=path)
+    async with store._tx(write=True):
+        await store._db.execute(
+            "DELETE FROM ability_content WHERE scope=? AND digest=?",
+            (store.scope_id, loaded["digest"]),
+        )
+    result = await LoadSkillAbility().execute(
+        make_call(arguments={"full_name": "reports/guide", "path": path}),
+        make_services(ability_content=provider),
+    )
+    assert result.outcome == ActionOutcome.FAILURE
+    assert result.data["full_name"] == "reports/guide"
+    assert result.data["reason"] == "content_missing"
+    assert "full_name=reports/guide reason=content_missing" in caplog.text
+    assert loaded["content"] not in str(result.data) + caplog.text
 
 
 @pytest.mark.parametrize(
@@ -341,7 +455,7 @@ async def test_revocation_during_multichunk_read_never_inserts_partial_text(cont
     with pytest.raises(AccessError):
         await provider.load_into_context(cm, "reports", "skill/guide")
     assert cm.message_store.current_messages == before
-    assert "reports/guide" not in await provider.catalog_text()
+    assert all(item["full_name"] != "reports/guide" for item in await provider.skills())
 
 
 async def test_run_change_permanently_invalidates_old_service_and_context(content):
@@ -361,7 +475,7 @@ async def test_run_change_permanently_invalidates_old_service_and_context(conten
         await replacement.load_skill("reports/guide")
 
 
-async def test_version_switch_invalidates_old_fence(content):
+async def test_version_switch_invalidates_old_fence(content, monkeypatch):
     store, provider, _, source, _ = content
     old = await store.resolve(provider._identity, "reports", "skill/guide")
     body = source / "skills/guide/SKILL.md"
@@ -369,9 +483,29 @@ async def test_version_switch_invalidates_old_fence(content):
     version = capture_ability_version((source / "ability.yaml").read_text(), root=source)
     await store.commit_version(ADMIN, version)
     instance = await store.instance("reporting")
-    await store.select_instance(
-        ADMIN, "reporting", version.digest, source.parent, expected_revision=instance["revision"]
+    original = store.read_chunk
+    store.read_limit = 3
+
+    async def read_then_switch(*args, **kwargs):
+        chunk = await original(*args, **kwargs)
+        await store.select_instance(
+            ADMIN,
+            "reporting",
+            version.digest,
+            source.parent,
+            expected_revision=instance["revision"],
+        )
+        monkeypatch.setattr(store, "read_chunk", original)
+        return chunk
+
+    monkeypatch.setattr(store, "read_chunk", read_then_switch)
+    result = await LoadSkillAbility().execute(
+        make_call(arguments={"full_name": "guide"}), make_services(ability_content=provider)
     )
+    assert result.outcome == ActionOutcome.FAILURE
+    assert result.data["full_name"] == "reports/guide"
+    assert result.data["reason"] == "version_changed"
+    assert "content" not in result.data
     with pytest.raises(AccessError):
         await store.read_content(provider._identity, old, ContentReadRequest())
     with pytest.raises(AccessError):
@@ -428,3 +562,5 @@ async def test_wrong_project_agent_or_run_cannot_use_content_service(content, id
         make_services(ability_content=provider),
     )
     assert result.outcome == ActionOutcome.FAILURE
+    assert result.data["reason"] == "not_granted"
+    assert "granted_skills" not in result.data

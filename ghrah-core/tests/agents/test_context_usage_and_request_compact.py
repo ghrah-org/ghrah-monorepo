@@ -127,11 +127,13 @@ class TestContextUsageEvents:
             cm.add_messages([ChatMessage.user(text_or_blocks=f"seed-{i}")])
             cm.commit_iteration(ability_names=[f"seed-{i}"])
 
+        turn_id = await cm.open_turn()
         await agent._action({})
 
         events = _usage_events(publisher)
         assert len(events) == 2
         pre, post = events
+        assert pre.turn_id == post.turn_id == turn_id
         assert pre.phase == "pre_call"
         assert pre.basis == "anchor"
         assert pre.occupied_tokens is None  # 首次调用无锚点

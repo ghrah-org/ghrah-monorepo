@@ -20,7 +20,12 @@ from ghrah.protocol.views.core import (
     TurnListView,
     TurnView,
 )
-from ghrah.protocol.views.observer_room import RoomFactsQuery, TranscriptFactsView, TurnDetailView
+from ghrah.protocol.views.observer_room import (
+    RoomFactsQuery,
+    TranscriptFactsView,
+    TurnDetailView,
+    TurnNodesPage,
+)
 
 
 class ChainQueries(Protocol):
@@ -46,6 +51,10 @@ class ChainQueries(Protocol):
     ) -> HistoryView | None: ...
 
 
+class InvalidTurnNodeCursorError(ValueError):
+    """给定节点游标不属于该轮次。"""
+
+
 class TurnQueries(Protocol):
     """作用域内的轮次和审批查询。"""
 
@@ -61,6 +70,10 @@ class TurnQueries(Protocol):
     ) -> TurnListView: ...
 
     async def detail(self, *, agent_id: str, turn_id: str) -> TurnDetailView | None: ...
+
+    async def nodes_page(
+        self, *, agent_id: str, turn_id: str, before_node_id: str | None, limit: int
+    ) -> TurnNodesPage | None: ...
 
     async def hitl_request(self, *, agent_id: str, promise_id: str) -> HitlRequestView | None: ...
 

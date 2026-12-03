@@ -98,19 +98,17 @@ async def test_content_tree_bytes_context_and_no_operations(container):
     store, host, client, version, source, _ = container
     view = await client.read("alice")
     node = view.abilities[0]
+    assert node.alias == "reports"
     assert node.skill.key == "guide"
     assert node.skill.title == "reporting-guide"
+    assert node.skill.body_allowed
+    assert node.skill.description == "使用获准模板和写作指南整理报告。"
     assert {item.key for item in node.skill.assets} == {"template", "mark"}
     assert {item.key for item in node.skill.references} == {"style", "mark"}
     provider = GrantedContentProvider(client, "alice")
     cm = ContextManager(
         agent_name="alice", message_factory=ChatMessageFactory(), ability_content=provider
     )
-    # 目录不再由 ContextManager 注入（改由工具面按绑定轴注入）；内容端口仍须
-    # 用同一份授予给出"只有摘要、没有正文"的目录。
-    catalog = await provider.catalog_text()
-    assert "reports/guide" in catalog
-    assert "使用 assets/template" not in catalog
     await provider.load_into_context(cm, "reports", "skill/guide")
     attachment = await provider.read_relative("reports", "guide", "references/style.md")
     assert "短段落" in attachment.content

@@ -791,7 +791,7 @@ onMounted(() => {
   gap: var(--spacing-3);
 }
 .entity-session-form p {
-  color: var(--ac-node-subtext);
+  color: var(--ui-panel-muted);
   font-size: var(--font-ui-note);
 }
 .entity-session-form button {
@@ -820,7 +820,7 @@ label {
 }
 .entity-card,
 fieldset {
-  border: 1px solid var(--ac-node-border);
+  border: 1px solid var(--ui-panel-border);
   border-radius: var(--radius-md);
   padding: var(--spacing-3);
   min-width: 0;
@@ -830,7 +830,7 @@ textarea {
   font: inherit;
   color: inherit;
   background: transparent;
-  border: 1px solid var(--ac-node-border);
+  border: 1px solid var(--ui-panel-border);
   border-radius: var(--radius-md);
   padding: var(--spacing-2);
   min-width: 0;
@@ -857,11 +857,11 @@ pre {
   white-space: pre-wrap;
 }
 .entity-error {
-  color: var(--ac-write);
+  color: var(--color-danger);
   overflow-wrap: anywhere;
 }
 .entity-delivery {
-  border-top: 1px solid var(--ac-node-border);
+  border-top: 1px solid var(--ui-panel-border);
   padding-block: var(--spacing-2);
 }
 button[aria-pressed="true"] {

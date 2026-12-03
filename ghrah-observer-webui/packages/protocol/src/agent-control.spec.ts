@@ -12,6 +12,7 @@ import {
   AgentTemplateMemberViewSchema,
   AgentTemplateMetadataViewSchema,
   AgentTemplatePathRequestViewSchema,
+  AgentTemplateUnarchiveRequestSchema,
   AgentTemplateUpdateRequestSchema,
 } from "./agent-control.js";
 
@@ -79,6 +80,14 @@ describe("agent control contracts", () => {
 describe("agent template contracts", () => {
   const metadata = { namespace: "writing", name: "weekly_report" };
 
+  it("requires a positive expected revision to unarchive a template", () => {
+    const schema = AgentTemplateUnarchiveRequestSchema;
+    expect(schema.parse({ expected_revision: 2 })).toEqual({ expected_revision: 2 });
+    expect(schema.safeParse({}).success).toBe(false);
+    expect(schema.safeParse({ expected_revision: 0 }).success).toBe(false);
+    expect(schema.safeParse({ expected_revision: 2, extra: true }).success).toBe(false);
+  });
+
   it("defaults a sparse template draft", () => {
     const created = AgentTemplateCreateRequestSchema.parse({ metadata });
     expect(created.metadata.title).toBe("");
@@ -111,6 +120,21 @@ describe("agent template contracts", () => {
     expect(detail.archived_at).toBeNull();
     expect(detail.reference_count).toBe(0);
     expect(detail.path_request).toEqual([]);
+  });
+
+  it("keeps the user turn time rule in a template request", () => {
+    const created = AgentTemplateCreateRequestSchema.parse({
+      metadata,
+      context_policy: {
+        overrides: { current_time_at: "user_turn_start", include_turn_number: true },
+      },
+    });
+    expect(created.context_policy?.overrides?.current_time_at).toBe("user_turn_start");
+    expect(created.context_policy?.overrides?.include_turn_number).toBe(true);
+    expect(
+      AgentTemplateCreateRequestSchema.parse({ metadata, context_policy: { overrides: {} } })
+        .context_policy?.overrides?.current_time_at,
+    ).toBeNull();
   });
 
   it("rejects unknown fields on template contracts", () => {

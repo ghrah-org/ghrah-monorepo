@@ -11,6 +11,7 @@ import {
   RoomTranscriptSchema,
   TurnDetailSchema,
   TurnListSchema,
+  TurnNodesPageSchema,
   TurnRollbackPreviewViewSchema,
 } from "@ghrah/protocol";
 
@@ -110,13 +111,17 @@ describe("MockHttpServer", () => {
         "completed",
         "completed",
       ]);
-      expect(
-        TurnDetailSchema.parse(await getJson(`${turnsUrl}/${listing.items[0].turn_id}`)).turn
-          .status,
-      ).toBe("closed");
-      expect((await fetch(`${base}/agents/${peer}/turns/${listing.items[0].turn_id}`)).status).toBe(
-        404,
-      );
+      const turnUrl = `${turnsUrl}/${listing.items[0].turn_id}`;
+      const detail = TurnDetailSchema.parse(await getJson(turnUrl));
+      expect(detail.turn.status).toBe("closed");
+      const tail = TurnNodesPageSchema.parse(await getJson(`${turnUrl}/nodes?limit=1`));
+      expect(tail.nodes).toEqual(detail.nodes.slice(-1));
+      expect(tail.first_node_index).toBe(Math.max(0, detail.nodes.length - 1));
+      expect((await fetch(`${turnUrl}/nodes?before_node_id=unknown`)).status).toBe(400);
+      expect((await fetch(`${turnUrl}/nodes?limit=51`)).status).toBe(400);
+      const otherTurnUrl = `${base}/agents/${peer}/turns/${listing.items[0].turn_id}`;
+      expect((await fetch(otherTurnUrl)).status).toBe(404);
+      expect((await fetch(`${otherTurnUrl}/nodes`)).status).toBe(404);
 
       const remember = {
         exact_key: "shell-key",

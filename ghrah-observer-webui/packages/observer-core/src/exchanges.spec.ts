@@ -56,6 +56,21 @@ it.each(["sent", "queued", "injected", "failed"] as const)(
   },
 );
 
+it("keeps an Agent-to-Agent anchor when the historical recipient is no longer in the Room", () => {
+  const request = entry(2, { author_type: "agent", targets: ["former-member"], turn_id: "parent" });
+  const child = turn("open", {
+    turn_id: "child",
+    parent_turn_id: "parent",
+    opener_entry_id: null,
+    opener_message_id: request.message_id!,
+  });
+  const history = projectExchanges([entry(1), request], [child], [], new Set());
+  expect(history.map(({ anchorId, turnIds }) => [anchorId, turnIds])).toEqual([
+    ["entry-1", []],
+    ["entry-2", ["child"]],
+  ]);
+});
+
 it("uses pending for optimistic entries and null for unavailable human states", () => {
   expect(humanStateOf(entry(1, { human_state: "failed" }), true)).toBe("pending");
   expect(humanStateOf(entry(2))).toBeNull();

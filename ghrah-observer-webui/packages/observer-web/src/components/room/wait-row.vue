@@ -68,7 +68,7 @@ async function jumpToInbox() {
     :data-request-id="request.requestId"
     :data-status="request.status"
   >
-    <div>
+    <div class="tc-wait-content">
       <p v-if="request.prompt">{{ request.prompt }}</p>
       <p v-if="context">{{ context }}</p>
       <span class="tc-wait-reply-hint">{{ hint }}</span>
@@ -98,6 +98,10 @@ async function jumpToInbox() {
 }
 .tc-wait p {
   margin: 0;
+}
+.tc-wait-content {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 .tc-wait-reply-hint {
   color: var(--color-text-muted);

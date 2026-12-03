@@ -64,6 +64,7 @@ import {
   TurnWaitingHitlPayloadSchema,
   TurnClosedPayloadSchema,
   TurnDetailSchema,
+  TurnNodesPageSchema,
   RoomTranscriptSchema,
   HITLResponsePayloadSchema,
   ListAgentsPayloadSchema,
@@ -443,6 +444,15 @@ it("TurnDetailSchema preserves the Python REST snapshot", () => {
   const parsed = TurnDetailSchema.parse(snapshot);
   expect(parsed).toEqual(snapshot);
   expect(parsed.nodes[0]?.turn_id).toBe(parsed.turn.turn_id);
+});
+
+it("TurnNodesPageSchema preserves the Python page and rejects oversized pages", () => {
+  const snapshot = loadSnapshot("TurnNodesPage");
+  const parsed = TurnNodesPageSchema.parse(snapshot);
+  expect(parsed).toEqual(snapshot);
+  expect(
+    TurnNodesPageSchema.safeParse({ ...parsed, nodes: Array(51).fill(parsed.nodes[0]) }).success,
+  ).toBe(false);
 });
 
 it("session, history and pending approval REST views preserve the Python response fields", () => {

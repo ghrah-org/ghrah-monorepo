@@ -68,7 +68,7 @@ class InstalledAbilityProvider:
         return item
 
     def capture(self, package: str, *, version: str | None = None) -> AbilityVersion:
-        """先验证安装记录，再捕获可提交的领域版本；不 import Operation。"""
+        """验证安装记录并捕获版本。显式版本读取不改写默认选择。"""
         item = self._resolve(package, version)
         results = self._installer.verify(package, item.version)
         if not results or not results[0].ok:
@@ -92,8 +92,20 @@ class InstalledAbilityProvider:
         ):
             raise ManifestValidationError(f"安装槽与包身份不一致：{package}@{item.version}")
         self._captured[captured.digest] = (item, captured)
-        self._selected.setdefault(package, item.version)
+        if version is None:
+            self._selected.setdefault(package, item.version)
         return captured
+
+    def capture_for_assembly(self, package: str, *, version: str | None = None) -> AbilityVersion:
+        """按显式版本或最高已安装版本捕获，独立于 Provider 的默认选择。"""
+        versions = self.store.versions_of(package)
+        if version is None:
+            selected = versions[-1] if versions else None
+        else:
+            selected = next((item for item in versions if item.version == version), None)
+        if selected is None:
+            raise ManifestValidationError("installed version not found")
+        return self.capture(selected.full_name, version=selected.version)
 
     def definitions(self) -> dict[str, AbilityDefinition]:
         """只读候选索引；按引用选择时才校验与捕获资源，不加载未选包内容。"""
@@ -119,10 +131,16 @@ class InstalledAbilityProvider:
                 result[package.full_name] = definition
         return result
 
-    def manifest(self, full_name: str) -> AbilityManifest:
+    def manifest(self, full_name: str, *, version: str | None = None) -> AbilityManifest:
         """从已校验索引投影成员声明；此处不加载实现。"""
         package, _, member = full_name.rpartition(".")
-        definition = self.capture(package).definition()
+        definition = self.capture(package, version=version).definition()
+        return self.manifest_from_definition(definition, member)
+
+    @staticmethod
+    def manifest_from_definition(definition: AbilityDefinition, member: str) -> AbilityManifest:
+        """从同一份已校验定义投影成员，保留包身份与真实成员键。"""
+        package = definition.identity.full_name
         operation = definition.operations.get(member)
         if operation is None and member not in definition.skills:
             # skill 键常是 kebab-case，而 ability 名只允许 [a-z0-9_]：反向归一后再查一次
@@ -130,7 +148,7 @@ class InstalledAbilityProvider:
         if operation is None:
             skill = definition.skills.get(member)
             if skill is None:
-                raise ManifestValidationError(f"安装包没有成员：{full_name}")
+                raise ManifestValidationError(f"安装包没有成员：{package}.{member}")
             return AbilityManifest(
                 manifest="ability",
                 version="1",
@@ -175,12 +193,15 @@ class InstalledAbilityProvider:
         Returns:
             成员清单；先 operations 后 skills，各自按成员键排序
         """
-        definition = self.capture(package).definition()
+        return self.manifests_from_definition(self.capture(package).definition())
+
+    @classmethod
+    def manifests_from_definition(cls, definition: AbilityDefinition) -> list[AbilityManifest]:
         members = [
             *sorted(definition.operations),
             *(_ability_safe_name(key) for key in sorted(definition.skills)),
         ]
-        return [self.manifest(f"{package}.{member}") for member in members]
+        return [cls.manifest_from_definition(definition, member) for member in members]
 
     def installed_root(self, package: str, release: str) -> Path | None:
         """定位仍带安装记录的版本目录；不 import 包代码，也不跟随链接。

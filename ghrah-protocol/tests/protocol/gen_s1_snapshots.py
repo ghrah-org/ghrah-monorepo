@@ -77,6 +77,7 @@ from ghrah.protocol.views.observer_room import (
     TranscriptEntryView,
     TurnCardView,
     TurnDetailView,
+    TurnNodesPage,
     TurnStatsView,
 )
 
@@ -543,6 +544,15 @@ SAMPLES["RoomTranscriptView"] = RoomTranscriptView(
     next_since_seq=3,
     has_more=True,
     read_at="2026-11-24T09:00:00+00:00",
+)
+
+
+SAMPLES["TurnNodesPage"] = TurnNodesPage(
+    turn=SAMPLES["TurnDetailView"].turn,  # type: ignore[attr-defined]
+    nodes=[NodeView(id="end", turn_id="turn")],
+    first_node_index=0,
+    steps_before=0,
+    next_before_node_id=None,
 )
 
 

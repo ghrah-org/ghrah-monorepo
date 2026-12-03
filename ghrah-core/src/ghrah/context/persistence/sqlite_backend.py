@@ -208,7 +208,9 @@ CREATE INDEX IF NOT EXISTS idx_turns_session_opened ON turns(
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_turns_active ON turns(agent_name, session_id)
     WHERE status IN ('open','waiting_hitl');
-CREATE INDEX IF NOT EXISTS idx_nodes_turn ON nodes(turn_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_turn ON nodes(
+    turn_id, agent_name, session_id, timestamp, id
+);
 CREATE TABLE IF NOT EXISTS hitl_requests (
     request_id TEXT PRIMARY KEY,
     promise_id TEXT NOT NULL UNIQUE,
@@ -434,6 +436,9 @@ class SqliteBackend(PersistenceBackend):
         columns = await (await db.execute("PRAGMA table_info(nodes)")).fetchall()
         if "turn_id" not in {row[1] for row in columns}:
             await db.execute("ALTER TABLE nodes ADD COLUMN turn_id TEXT")
+        index = await db.execute_fetchall("PRAGMA index_info(idx_nodes_turn)")
+        if len(index) == 1:
+            await db.execute("DROP INDEX idx_nodes_turn")
         for statement in _TURN_SCHEMA_SQL.strip().rstrip(";").split(";"):
             await db.execute(statement)
 

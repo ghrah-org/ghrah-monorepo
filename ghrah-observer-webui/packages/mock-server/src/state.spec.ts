@@ -514,6 +514,14 @@ describe("MockState turn control commands", () => {
   it("aborts active turns, reports terminal ones, and rejects offline agents", () => {
     const { state, projectId, agentId, ids } = controlFixture();
     try {
+      expect(
+        state.handleCommand(CommandType.TURN_ABORT, {
+          project_id: projectId,
+          agent_id: agentId,
+          turn_id: ids.open,
+          session_id: "another-session",
+        }).error,
+      ).toBe("turn_not_found");
       const aborted = state.handleCommand(CommandType.TURN_ABORT, {
         project_id: projectId,
         agent_id: agentId,
@@ -527,10 +535,20 @@ describe("MockState turn control commands", () => {
         closing_kind: "external_abort",
         aborted: true,
         already_terminal: false,
+        recovery_branch_id: expect.any(String),
       });
       expect(state.turnDetail(projectId, agentId, ids.open)!.turn).toMatchObject({
         status: "aborted",
         abort_reason: "stop",
+      });
+      const repeated = state.handleCommand(CommandType.TURN_ABORT, {
+        project_id: projectId,
+        agent_id: agentId,
+        turn_id: ids.open,
+      });
+      expect(repeated.data).toMatchObject({
+        already_terminal: true,
+        recovery_branch_id: state.turnDetail(projectId, agentId, ids.open)!.turn.recovery_branch_id,
       });
 
       const terminal = state.handleCommand(CommandType.TURN_ABORT, {

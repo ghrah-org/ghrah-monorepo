@@ -136,7 +136,67 @@ describe("TurnCard", () => {
     expect(wrapper.get(".insert-note--inline").text()).toBe(
       "↶ injected · step 2 · Check the logs.",
     );
-    expect(wrapper.get(".insert-waiting").text()).toBe("Waiting to be consumed");
+    expect(wrapper.get(".insert-waiting").text()).toContain("Waiting to be consumed");
+    expect(wrapper.get(".insert-waiting .insert-note--inline").text()).toBe("↶ Check the logs.");
+  });
+
+  it("places consumed injections only after their step is loaded and keeps the persistent reply", async () => {
+    const terminal = turn({
+      status: "closed",
+      stats: { ...completed.stats, steps: 2, node_count: 3 },
+    });
+    const inserts = [
+      entry({
+        entry_id: "first-insert",
+        deliveries: [
+          delivery({
+            display_state: "consumed",
+            injection_step: 1,
+          }),
+        ],
+      }),
+      entry({
+        entry_id: "second-insert",
+        deliveries: [
+          delivery({
+            display_state: "consumed",
+            injection_step: 2,
+          }),
+        ],
+      }),
+    ];
+    const compact = ActionNodeSchema.parse({ id: "compact", metadata: { node_kind: "compact" } });
+    const wrapper = mount(TurnCard, {
+      props: {
+        roomId,
+        turn: terminal,
+        entries: inserts,
+        replies: [entry({ author_type: "agent", content: "Durable reply" })],
+        detail: {
+          turn: terminal,
+          nodes: [compact, nodes[1]],
+          steps_before: 1,
+          next_before_node_id: compact.id,
+        },
+      },
+    });
+    await wrapper.get(".tc-toggle").trigger("click");
+    expect(wrapper.findAll(".insert-note--inline").map((note) => note.text())).toEqual([
+      "↶ injected · step 2 · Check the logs.",
+    ]);
+    await wrapper.setProps({
+      detail: {
+        turn: terminal,
+        nodes: [nodes[0], compact, nodes[1]],
+        steps_before: 0,
+        next_before_node_id: null,
+      },
+    });
+    expect(wrapper.findAll(".insert-note--inline").map((note) => note.text())).toEqual([
+      "↶ injected · step 1 · Check the logs.",
+      "↶ injected · step 2 · Check the logs.",
+    ]);
+    expect(wrapper.findAll(".tc-reply").map((reply) => reply.text())).toEqual(["Durable reply"]);
   });
 
   it("shows the compact badge and token change on a compact-only turn", async () => {

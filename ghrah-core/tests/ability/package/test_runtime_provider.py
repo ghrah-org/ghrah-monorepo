@@ -9,9 +9,11 @@ import asyncio
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from _helpers import symlink_or_skip
+from _helpers import make_call, make_services, symlink_or_skip
+from ghrah.protocol.views.core import AgentAssemblySpec
 
 from ghrah.ability.access import (
     AbilityAccessStore,
@@ -22,11 +24,17 @@ from ghrah.ability.access import (
     StartupGrantMaterializer,
 )
 from ghrah.ability.assembly import AbilityAssembly, AbilityAssemblyError
+from ghrah.ability.builtin.core.operations.load_skill import LoadSkillAbility
 from ghrah.ability.execution.execution_services import ExecutionServices
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.package.generate import build
 from ghrah.ability.package.installer import AbilityInstaller
 from ghrah.ability.package.provider import InstalledAbilityProvider
+from ghrah.core.agents import AgentInstanceStore
+from ghrah.core.agents.assembly import AssemblyError, resolve_assembly, resolve_members
+from ghrah.core.agents.bindings import MemberBindingState
+from ghrah.core.read.ability_catalog import build_package_groups
+from ghrah.core.unit import CoreUnit, CoreUnitConfig
 from ghrah.manifest.errors import ManifestValidationError
 from ghrah.manifest.parser import parse_agent_manifest
 from ghrah.types.results import ActionOutcome
@@ -133,7 +141,7 @@ async def test_installed_operation_survives_source_removal_and_uninstall_invalid
     (tmp_path / "memo.txt").write_text("real installed result", encoding="utf-8", newline="\n")
     assembly, materializer, result, tool = await _materialize(store, tmp_path, installer)
     assert tool.member_reference.version_digest.startswith("sha256:")
-    instance = await store.instance("acme-reports")
+    instance = await store.instance(tool.member_reference.instance_id)
     assert instance["root"] == str(tmp_path)
     assert (
         instance["digest"] == installer.store.resolve("acme.reports", "1.0.0").lock.package_digest
@@ -171,7 +179,7 @@ async def test_installed_operation_survives_source_removal_and_uninstall_invalid
         == "unavailable"
     )
     assert await store.grants(ACTOR, AGENT)  # 授予事实和审计保留。
-    with pytest.raises(ManifestValidationError, match="版本不存在"):
+    with pytest.raises(ManifestValidationError, match="version_not_installed"):
         await materializer.materialize(
             agent=AGENT,
             resolved=assembly.source.resolver().resolve(parse_agent_manifest(AGENT_YAML)),
@@ -296,6 +304,271 @@ def test_install_root_is_explicit_and_rejected_in_legacy(tmp_path):
     assert AbilityAssembly.select("builtin").source.packages is None
 
 
+def test_assembly_selects_each_installed_version_and_expands_a_pinned_package(tmp_path):
+    installer, _ = _install(tmp_path, version="0.2.0", helpers={"legacy.py": MODULE})
+    _install(tmp_path, version="0.3.0", helpers={"presentation.py": MODULE})
+    source = AbilityAssembly.select("builtin", install_root=str(installer.root)).source
+
+    for version in ("0.2.0", "0.3.0"):
+        item = {"member": "acme.reports.render", "version": version}
+        assert resolve_members(source, [item])[0].package_version == version
+
+    whole = {"member": "acme.reports", "version": "0.2.0", "whole_container": True}
+    assert {
+        (item.ability_name, item.package_version) for item in resolve_members(source, [whole])
+    } == {("acme.reports.render", "0.2.0"), ("acme.reports.legacy", "0.2.0")}
+
+    item = {"member": "acme.reports.render"}
+    assert resolve_members(source, [item])[0].package_version == "0.3.0"
+
+
+def test_assembly_fallback_is_independent_of_provider_selection(tmp_path):
+    installer, _ = _install(tmp_path, version="0.2.0", helpers={"legacy.py": MODULE})
+    _install(tmp_path, version="0.3.0", helpers={"presentation.py": MODULE})
+    source = AbilityAssembly.select("builtin", install_root=str(installer.root)).source
+    source.packages.select_version("acme.reports", "0.2.0")
+
+    whole = {"member": "acme.reports", "whole_container": True}
+    expected = {("acme.reports.render", "0.3.0"), ("acme.reports.presentation", "0.3.0")}
+    assert {
+        (ability.ability_name, ability.package_version)
+        for ability in resolve_members(source, [whole])
+    } == expected
+
+    manifest = parse_agent_manifest(AGENT_YAML.replace("acme.reports.render", "acme.reports"))
+    resolved = source.resolver().resolve(manifest)
+    assert {
+        (ability.ability_name, ability.package_version)
+        for ability in resolved.abilities
+        if ability.package_version is not None
+    } == expected
+    selected = source.packages.capture("acme.reports").definition()
+    assert selected.identity.version == "0.2.0"
+
+    installer.store.resolve("acme.reports", "0.3.0").lock_path.unlink()
+    with pytest.raises(AssemblyError, match="package_verification_failed"):
+        resolve_members(source, [whole])
+
+
+def test_assembly_reports_expected_and_installed_versions(tmp_path):
+    installer, _ = _install(tmp_path, version="0.2.0")
+    _install(tmp_path, version="0.3.0")
+    source = AbilityAssembly.select("builtin", install_root=str(installer.root)).source
+
+    item = {"member": "acme.reports.render", "version": "1.0.0"}
+    with pytest.raises(AssemblyError) as failed:
+        resolve_members(source, [item])
+    message = str(failed.value)
+    assert "member=acme.reports.render" in message
+    assert "expected_version=1.0.0" in message
+    assert "installed_versions=[0.2.0, 0.3.0]" in message
+    assert str(tmp_path) not in message
+
+
+async def test_core_snapshot_freezes_the_assembly_version_and_reuses_it_on_restore(
+    store, tmp_path, monkeypatch
+):
+    installer, _ = _install(tmp_path, version="0.2.0")
+    assembly = AbilityAssembly.select("builtin", install_root=str(installer.root))
+    unit = CoreUnit(CoreUnitConfig(project_id="project"))
+    instances = AgentInstanceStore(tmp_path / "agents.sqlite3")
+    await instances.start()
+    materializer = StartupGrantMaterializer(
+        store=store,
+        source=assembly.source,
+        actor=ACTOR,
+        policy=GrantPolicy(),
+        workspace_root=str(tmp_path),
+    )
+    observed = []
+
+    async def spawn(resolved):
+        request = resolved.abilities[0].requested_permissions
+        assert request is not None and request.fs_write is False
+        result = await materializer.materialize(agent=resolved.config.agent_id, resolved=resolved)
+        operation = next(item for item in result.abilities if item.name == "render")
+        observed.append(operation.member_reference.version_digest)
+        return {"success": True, "data": {"agent_id": resolved.config.agent_id}}
+
+    monkeypatch.setattr(unit, "_assembly", assembly)
+    monkeypatch.setattr(unit, "_agent_instances", instances)
+    monkeypatch.setattr(unit, "_startup_materializer", materializer)
+    monkeypatch.setattr(unit, "_spawn_resolved", spawn)
+    spec = {
+        "name": "reporter",
+        "config": {
+            "model": {"endpoint_name": "default"},
+            "prompt": {"system_prompt": "Read a report."},
+            "limits": {"max_iterations": 10, "communication_timeout": 300},
+        },
+        "members": [
+            {
+                "member": "acme.reports",
+                "whole_container": True,
+                "permissions": {"fs_write": False},
+                "axes": {"visible": True, "available": True},
+            }
+        ],
+    }
+
+    try:
+        result = await unit.handle_command("create_agent_assembly", {"spec": spec}, None)
+        assert result["success"], result
+        agent = result["data"]["agent_id"]
+        record = await instances.get(agent)
+        (item,) = record.members
+        digest = installer.store.resolve("acme.reports", "0.2.0").lock.package_digest
+        assert item["member"] == "acme.reports.render"
+        assert item["version"] == "0.2.0"
+        assert item["package_digest"] == digest
+        assert item["permissions"] == {"fs_write": False}
+        assert item["axes"] == {"visible": True, "bind": True}
+        assert (await MemberBindingState(lambda: instances).members(agent))[0].version == "0.2.0"
+
+        _install(tmp_path, version="0.3.0")
+        resume = {"spec": {"name": "reporter", "agent_id": agent}}
+        result = await unit.handle_command("create_agent_assembly", resume, None)
+        assert result["success"], result
+        assert observed == [digest, digest]
+
+        stale = {**item, "package_digest": "sha256:" + "0" * 64}
+        await instances.save(
+            agent_id=agent, name=record.name, config=record.config, members=[stale]
+        )
+        result = await unit.handle_command("create_agent_assembly", resume, None)
+        assert not result["success"]
+        assert "snapshot_digest_changed" in result["error"]
+
+        # 存量未钉版记录只有在关系库能证明版本与摘要时才可恢复。
+        old = {
+            key: value
+            for key, value in item.items()
+            if key not in {"version", "package_digest", "data"}
+        }
+        await instances.save(agent_id=agent, name=record.name, config=record.config, members=[old])
+        assert (await unit.handle_command("create_agent_assembly", resume, None))["success"]
+        assert (await instances.get(agent)).members[0]["package_digest"] == digest
+        assert observed == [digest, digest, digest]
+
+        monkeypatch.setattr(unit, "_startup_materializer", None)
+        await instances.save(agent_id=agent, name=record.name, config=record.config, members=[old])
+        result = await unit.handle_command("create_agent_assembly", resume, None)
+        assert not result["success"]
+        assert "snapshot_version_unproven" in result["error"]
+        assert "installed_versions=[0.2.0, 0.3.0]" in result["error"]
+        assert observed == [digest, digest, digest]
+
+        async def list_agents():
+            return []
+
+        monkeypatch.setattr(unit, "_supervisor", SimpleNamespace(list_agents=list_agents))
+        monkeypatch.setattr(unit, "_startup_materializer", materializer)
+        spec["members"][0]["version"] = "0.3.0"
+        result = await unit.handle_command(
+            "update_agent_assembly", {"agent_id": agent, "spec": spec}, None
+        )
+        assert result["success"], result
+        updated = (await instances.get(agent)).members[0]
+        assert updated["version"] == "0.3.0"
+        assert updated["package_digest"] == observed[-1] != digest
+    finally:
+        await instances.close()
+
+
+async def test_pinned_versions_materialize_together_and_survive_another_agent_start(
+    store, tmp_path
+):
+    installer, _ = _install(tmp_path, helpers={"legacy.py": MODULE})
+    _install(
+        tmp_path,
+        MODULE.replace('TITLE = "Read report"', 'TITLE = "New report"'),
+        version="2.0.0",
+        helpers={"presentation.py": MODULE},
+    )
+    source = AbilityAssembly.select("builtin", install_root=str(installer.root)).source
+    materializer = StartupGrantMaterializer(
+        store=store,
+        source=source,
+        actor=ACTOR,
+        policy=GrantPolicy(
+            rules=(GrantRule(package="acme.reports", agent="c" * 32, operation="render"),)
+        ),
+        workspace_root=str(tmp_path),
+    )
+    versions = {
+        item.version: item.lock.package_digest
+        for item in installer.store.versions_of("acme.reports")
+        if item.lock is not None
+    }
+    old = {"member": "acme.reports.legacy", "version": "1.0.0"}
+    new = {"member": "acme.reports.presentation", "version": "2.0.0"}
+
+    async def start(agent, members):
+        spec = AgentAssemblySpec.model_validate(
+            {
+                "name": f"reporter-{agent[0]}",
+                "config": {
+                    "model": {"endpoint_name": "default"},
+                    "prompt": {"system_prompt": "Read a report."},
+                    "limits": {"max_iterations": 10, "communication_timeout": 300},
+                },
+                "members": members,
+            }
+        )
+        resolved = resolve_assembly(spec, source)
+        result = await materializer.materialize(agent=agent, resolved=resolved)
+        return {
+            tool.member: tool.member_reference
+            for tool in result.abilities
+            if getattr(tool, "name", "") in {"legacy", "presentation", "render"}
+        }
+
+    historic = await start(AGENT, [old])
+    latest = await start("b" * 32, [new])
+    assert historic["legacy"].version_digest == versions["1.0.0"]
+    assert latest["presentation"].version_digest == versions["2.0.0"]
+    assert historic["legacy"].instance_id != latest["presentation"].instance_id
+    assert any(grant.alias == "reports" for grant in await store.grants(ACTOR, AGENT))
+
+    common = {"member": "acme.reports.render", "version": "1.0.0"}
+    mixed = await start("c" * 32, [old, new, common])
+    assert mixed["legacy"].version_digest == versions["1.0.0"]
+    assert mixed["presentation"].version_digest == versions["2.0.0"]
+    assert mixed["render"].version_digest == versions["1.0.0"]
+    assert mixed["legacy"].alias != mixed["presentation"].alias
+    assert (await start(AGENT, [old]))["legacy"].instance_id == historic["legacy"].instance_id
+    assert any(grant.alias == "reports" for grant in await store.grants(ACTOR, "b" * 32))
+
+    catalog = await build_package_groups(
+        str(installer.root),
+        store=store,
+        operator=ACTOR,
+        project_id="project",
+        agent_id="c" * 32,
+    )
+    group = next(group for group in catalog.groups if group.full_name == "acme.reports")
+    assert {
+        row.version: row.agent.alias
+        for row in group.versions
+        if row.agent is not None and row.agent.granted
+    } == {
+        "1.0.0": mixed["legacy"].alias,
+        "2.0.0": mixed["presentation"].alias,
+    }
+
+    assert (
+        source.load_ability("acme.reports.render", version="1.0.0").metadata.title == "Read report"
+    )
+    assert (
+        source.load_ability("acme.reports.render", version="2.0.0").metadata.title == "New report"
+    )
+    assert (
+        source.load_ability("acme.reports.render", version="1.0.0").metadata.title == "Read report"
+    )
+    with pytest.raises(ManifestValidationError, match="显式 select_version"):
+        source.load_ability("acme.reports.render")
+
+
 async def test_helper_imports_are_isolated_between_versions(tmp_path):
     module = (
         MODULE.replace(
@@ -363,18 +636,35 @@ async def test_installed_content_only_package_uses_granted_content_service(store
     with pytest.raises(AccessError) as refused:
         await content.read("builder", member)
     assert refused.value.code == "unavailable"
+    for name in (
+        "builder/ability-package-development-guide",
+        "ability-package-development-guide",
+        "fixtures/builder/0.1.0/skills/ability-package-development-guide/SKILL.md",
+    ):
+        failure = await LoadSkillAbility().execute(
+            make_call(
+                project_id="project", agent=AGENT, run="run-one", arguments={"full_name": name}
+            ),
+            make_services(ability_content=content),
+        )
+        assert failure.outcome == ActionOutcome.FAILURE
+        assert failure.data["full_name"] == "builder/ability-package-development-guide"
+        assert failure.data["reason"] == "package_missing"
+        assert str(tmp_path) not in str(failure.data)
+
     assert (await store.view(ACTOR, AGENT)).abilities[0].availability == "unavailable"
 
 
 async def test_missing_lock_rejects_reselection_of_existing_instance(store, tmp_path):
     installer, _ = _install(tmp_path)
-    await _materialize(store, tmp_path, installer)
-    instance = await store.instance("acme-reports")
+    _, _, _, tool = await _materialize(store, tmp_path, installer)
+    instance_id = tool.member_reference.instance_id
+    instance = await store.instance(instance_id)
     installer.store.resolve("acme.reports", "1.0.0").lock_path.unlink()
     with pytest.raises(AccessError) as refused:
         await store.select_instance(
             ACTOR,
-            "acme-reports",
+            instance_id,
             instance["digest"],
             tmp_path,
             expected_revision=instance["revision"],

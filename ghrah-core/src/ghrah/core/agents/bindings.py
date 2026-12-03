@@ -67,5 +67,13 @@ class MemberBindingState:
         if record is None:
             return None
         return [
-            Member.from_wire(item, source=f"agent snapshot {agent_id}") for item in record.members
+            Member.from_wire(
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key not in {"permissions", "package_digest"}
+                },
+                source=f"agent snapshot {agent_id}",
+            )
+            for item in record.members
         ]

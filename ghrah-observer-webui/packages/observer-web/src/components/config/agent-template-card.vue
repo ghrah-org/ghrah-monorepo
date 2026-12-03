@@ -19,7 +19,7 @@ const emit = defineEmits<{
   select: [];
   spawn: [];
   edit: [];
-  archive: [];
+  changeArchiveState: [];
 }>();
 
 const { t } = useI18n();
@@ -48,8 +48,8 @@ const archived = computed(() => props.template.archived_at !== null);
     role="button"
     :aria-pressed="selected"
     @click="emit('select')"
-    @keydown.enter.prevent="emit('select')"
-    @keydown.space.prevent="emit('select')"
+    @keydown.enter.self.prevent="emit('select')"
+    @keydown.space.self.prevent="emit('select')"
   >
     <header class="template-card-head">
       <div class="template-card-titles">
@@ -81,11 +81,22 @@ const archived = computed(() => props.template.archived_at !== null);
       <UiButton variant="primary" size="sm" :disabled="archived" @click="emit('spawn')">
         {{ t("config.template.spawn") }}
       </UiButton>
-      <UiButton variant="secondary" size="sm" :disabled="archived" @click="emit('edit')">
+      <UiButton
+        variant="secondary"
+        size="sm"
+        :disabled="archived || !template.is_latest"
+        @click="emit('edit')"
+      >
         {{ t("config.template.edit") }}
       </UiButton>
-      <UiButton variant="ghost" size="sm" :disabled="archived" @click="emit('archive')">
-        {{ t("config.template.archive") }}
+      <UiButton
+        :variant="archived ? 'secondary' : 'ghost'"
+        size="sm"
+        :disabled="!template.is_latest"
+        :title="template.is_latest ? undefined : t('config.template.archiveActionLatestOnly')"
+        @click="emit('changeArchiveState')"
+      >
+        {{ t(archived ? "config.template.enable" : "config.template.archive") }}
       </UiButton>
     </footer>
   </article>

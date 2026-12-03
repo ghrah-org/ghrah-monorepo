@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
  * 实例设置 → Agent 模板。
  *
  * 卡片网格展示模板（默认每个模板只显示最新版本），点卡片看详情与版本，
- * 卡片上直接可以「创建 Agent / 编辑 / 归档」。
+ * 卡片上直接可以创建 Agent、编辑、归档或启用模板。
  */
 import type {
   AgentTemplateDetailView,
@@ -47,7 +47,8 @@ interface TemplateRef {
   metadata: { namespace: string; name: string };
 }
 const spawnTarget = ref<TemplateRef | null>(null);
-const archiveTarget = ref<{ template_id: string; revision: number } | null>(null);
+const archiveTarget = ref<AgentTemplateSummaryView | null>(null);
+const enablingTemplate = computed(() => archiveTarget.value?.archived_at != null);
 
 function api() {
   return createAgentTemplatesApi(
@@ -76,7 +77,9 @@ async function refresh() {
     templates.value = list.templates;
     if (selected.value) {
       const stillThere = list.templates.some(
-        (row) => row.template_id === selected.value?.template_id,
+        (row) =>
+          row.template_id === selected.value?.template_id &&
+          row.revision === selected.value.revision,
       );
       if (!stillThere) {
         selected.value = null;
@@ -90,14 +93,14 @@ async function refresh() {
   }
 }
 
-async function select(templateId: string) {
-  if (selected.value?.template_id === templateId) {
+async function select(templateId: string, revision: number) {
+  if (selected.value?.template_id === templateId && selected.value.revision === revision) {
     selected.value = null;
     versions.value = [];
     return;
   }
   try {
-    selected.value = await api().get(templateId);
+    selected.value = await api().get(templateId, revision);
     const list = await api().versions(templateId);
     versions.value = list.revisions;
   } catch (cause) {
@@ -133,7 +136,7 @@ function closeDialog() {
 async function onSaved() {
   closeDialog();
   await refresh();
-  if (selected.value) await select(selected.value.template_id);
+  if (selected.value) await select(selected.value.template_id, selected.value.revision);
 }
 
 function openSpawn(template: TemplateRef) {
@@ -146,21 +149,28 @@ function onSpawned(agentName: string, projectName: string) {
   void refresh();
 }
 
-async function confirmArchive() {
+async function confirmArchiveChange() {
   const target = archiveTarget.value;
   archiveTarget.value = null;
   if (!target) return;
+  const enable = target.archived_at !== null;
   loading.value = true;
   error.value = null;
   try {
-    await api().archive(target.template_id, target.revision);
+    const client = api();
+    const updated = enable
+      ? await client.unarchive(target.template_id, target.revision)
+      : await client.archive(target.template_id, target.revision);
     if (selected.value?.template_id === target.template_id) {
-      selected.value = null;
-      versions.value = [];
+      selected.value = enable ? { ...selected.value, archived_at: updated.archived_at } : null;
+      if (!enable) versions.value = [];
     }
     await refresh();
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t("config.template.archiveFailed");
+    error.value =
+      cause instanceof Error
+        ? cause.message
+        : t(enable ? "config.template.enableFailed" : "config.template.archiveFailed");
   } finally {
     loading.value = false;
   }
@@ -224,11 +234,13 @@ onMounted(refresh);
       <li v-for="row in visible" :key="`${row.template_id}-${row.revision}`">
         <AgentTemplateCard
           :template="row"
-          :selected="selected?.template_id === row.template_id"
-          @select="select(row.template_id)"
+          :selected="
+            selected?.template_id === row.template_id && selected.revision === row.revision
+          "
+          @select="select(row.template_id, row.revision)"
           @spawn="openSpawn(row)"
           @edit="openEdit(row)"
-          @archive="archiveTarget = { template_id: row.template_id, revision: row.revision }"
+          @change-archive-state="archiveTarget = row"
         />
       </li>
     </ul>
@@ -254,6 +266,7 @@ onMounted(refresh);
           </UiButton>
           <UiButton
             variant="secondary"
+            :disabled="!selected.is_latest || selected.archived_at !== null"
             @click="
               dialogTarget = selected;
               dialogOpen = true;
@@ -338,12 +351,14 @@ onMounted(refresh);
 
     <ConfirmDialog
       v-if="archiveTarget"
-      :title="t('config.template.archiveTitle')"
-      :message="t('config.template.archiveConfirm')"
-      :confirm-label="t('config.template.archive')"
-      danger
+      :title="t(enablingTemplate ? 'config.template.enableTitle' : 'config.template.archiveTitle')"
+      :message="
+        t(enablingTemplate ? 'config.template.enableConfirm' : 'config.template.archiveConfirm')
+      "
+      :confirm-label="t(enablingTemplate ? 'config.template.enable' : 'config.template.archive')"
+      :danger="!enablingTemplate"
       @cancel="archiveTarget = null"
-      @confirm="confirmArchive"
+      @confirm="confirmArchiveChange"
     />
   </section>
 </template>

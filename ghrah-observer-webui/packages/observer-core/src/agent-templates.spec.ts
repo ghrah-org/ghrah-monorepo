@@ -109,4 +109,25 @@ describe("AgentTemplatesApi", () => {
     ]);
     expect(calls[2]?.body).toEqual({ expected_revision: 3 });
   });
+
+  it("requests a specific historic template revision", async () => {
+    const { http, calls } = fakeHttp();
+    await new AgentTemplatesApi(http).get("a/b", 2);
+    expect(calls).toEqual([
+      { method: "GET", path: "/api/v1/agent-templates/a%2Fb", query: { revision: 2 } },
+    ]);
+  });
+
+  it("unarchives with the expected revision and returns the restored detail", async () => {
+    const { http, calls } = fakeHttp();
+    const restored = await new AgentTemplatesApi(http).unarchive("a/b", 1);
+    expect(calls).toEqual([
+      {
+        method: "POST",
+        path: "/api/v1/agent-templates/a%2Fb/unarchive",
+        body: { expected_revision: 1 },
+      },
+    ]);
+    expect(restored).toMatchObject({ revision: 1, archived_at: null });
+  });
 });

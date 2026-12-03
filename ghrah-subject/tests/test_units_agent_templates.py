@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""Agent 模板 REST unit：七条路由、错误码、鉴权与列表过滤。
+"""Agent 模板 REST unit：路由、错误码、鉴权与列表过滤。
 
 路由行为用 uvicorn 在**同一事件循环**里起服务（store 的 ``asyncio.Lock``
 绑定循环）；鉴权矩阵用 ``TestClient`` + 假 service（403 在触达 service 之前
@@ -58,7 +58,7 @@ def _record(template_id: str = "tpl-1") -> AgentTemplateRecord:
 
 
 class _FakeService:
-    """鉴权测试用最小 service：只回答列表与详情。"""
+    """鉴权测试用最小 service。"""
 
     def __init__(self, record: AgentTemplateRecord | None = None) -> None:
         self.record = record
@@ -71,6 +71,11 @@ class _FakeService:
         if self.record is None:  # pragma: no cover - 鉴权测试总会给记录
             raise AssertionError("record missing")
         return self.record
+
+    async def unarchive(self, template_id: str, expected_revision: int) -> AgentTemplateRecord:
+        record = await self.get(template_id)
+        assert expected_revision == record.revision
+        return record
 
 
 def _app(config: SubjectConfig, service: Any) -> FastAPI:
@@ -181,6 +186,7 @@ async def test_unit_mounts_templates_router_on_observer_app(tmp_path: Path) -> N
             "/api/v1/agent-templates/{template_id}",
             "/api/v1/agent-templates/{template_id}/revisions",
             "/api/v1/agent-templates/{template_id}/archive",
+            "/api/v1/agent-templates/{template_id}/unarchive",
             "/api/v1/agent-templates/{template_id}/references",
         } <= paths
         # store 挂在同一个 db_path 上（独立连接）
@@ -191,7 +197,7 @@ async def test_unit_mounts_templates_router_on_observer_app(tmp_path: Path) -> N
         )
 
 
-# ─── 七条路由 ───
+# ─── 路由行为 ───
 
 
 async def test_create_detail_list_and_defaults(running: Any) -> None:
@@ -324,6 +330,43 @@ async def test_update_archive_and_cas(running: Any) -> None:
     assert [item["template_id"] for item in listing["templates"]] == [template_id]
 
 
+async def test_unarchive_restores_all_revisions_and_allows_updates(running: Any) -> None:
+    base, _, service = running
+    created = await service.create({"metadata": {"namespace": "writing", "name": "weekly_report"}})
+    template_id = created.template_id
+    await service.update(template_id, 1, {"title": "周报助手"})
+    url = f"{base}/api/v1/agent-templates/{template_id}"
+    _, original, _ = await _request(url)
+
+    expected = {"expected_revision": 2}
+    status, _, _ = await _request(f"{url}/archive", method="POST", body=expected)
+    assert status == 200
+
+    for is_archived in (True, False):
+        status, conflict, _ = await _request(
+            f"{url}/unarchive", method="POST", body={"expected_revision": 1}
+        )
+        assert status == 409
+        assert conflict["error"]["code"] == "template_revision_conflict"
+        assert conflict["error"]["detail"] == {"current_revision": 2}
+        _, current, _ = await _request(url)
+        assert (current["archived_at"] is not None) == is_archived
+        status, restored, _ = await _request(f"{url}/unarchive", method="POST", body=expected)
+        assert status == 200
+        assert restored == original
+
+    status, history, _ = await _request(f"{base}/api/v1/agent-templates?include_history=true")
+    assert status == 200
+    assert [
+        (item["revision"], item["archived_at"], item["is_latest"]) for item in history["templates"]
+    ] == [(1, None, False), (2, None, True)]
+
+    status, updated, _ = await _request(url, method="PUT", body={**expected, "title": "月报助手"})
+    assert status == 200
+    assert updated["revision"] == 3
+    assert updated["metadata"]["title"] == "月报助手"
+
+
 async def test_list_filters(running: Any) -> None:
     base, _, _ = running
     bodies = [
@@ -384,6 +427,19 @@ async def test_list_defaults_to_latest_and_can_include_history(running: Any) -> 
     assert status == 200
     assert [item["revision"] for item in listing["templates"]] == [1, 2]
 
+    item_url = f"{base}/api/v1/agent-templates/{template_id}"
+    status, latest, _ = await _request(item_url)
+    assert status == 200
+    assert latest["revision"] == 2
+    status, historical, _ = await _request(f"{item_url}?revision=1")
+    assert status == 200
+    assert historical["revision"] == 1
+    assert historical["is_latest"] is False
+    assert historical["metadata"] == created["metadata"]
+    status, missing, _ = await _request(f"{item_url}?revision=3")
+    assert status == 404
+    assert missing["error"]["code"] == "template_not_found"
+
 
 async def test_error_codes(running: Any) -> None:
     base, _, _ = running
@@ -411,6 +467,7 @@ async def test_error_codes(running: Any) -> None:
         ("/api/v1/agent-templates/missing/references", "GET", None),
         ("/api/v1/agent-templates/missing", "PUT", {"expected_revision": 1, "title": "x"}),
         ("/api/v1/agent-templates/missing/archive", "POST", {"expected_revision": 1}),
+        ("/api/v1/agent-templates/missing/unarchive", "POST", {"expected_revision": 1}),
     ):
         status, error, _ = await _request(f"{base}{path}", method=method, body=body)
         assert status == 404
@@ -501,9 +558,14 @@ async def test_disabled_switch_returns_capability_unavailable(tmp_path: Path) ->
     app = _app(SubjectConfig(observer_http_api_enabled=False), AgentTemplateService(store))
     server, task, port = await _serve(app)
     try:
-        status, error, _ = await _request(f"http://127.0.0.1:{port}/api/v1/agent-templates")
-        assert status == 503
-        assert error["error"]["code"] == "capability_unavailable"
+        base = f"http://127.0.0.1:{port}/api/v1/agent-templates"
+        for url, method, body in (
+            (base, "GET", None),
+            (f"{base}/tpl-1/unarchive", "POST", {"expected_revision": 1}),
+        ):
+            status, error, _ = await _request(url, method=method, body=body)
+            assert status == 503
+            assert error["error"]["code"] == "capability_unavailable"
     finally:
         server.should_exit = True
         await task
@@ -558,3 +620,11 @@ def test_rest_auth_for_non_loopback_clients() -> None:
     )
     assert detail.status_code == 200
     assert detail.json()["metadata"]["name"] == "weekly_report"
+
+    unarchive = "/api/v1/agent-templates/tpl-1/unarchive"
+    assert remote.post(unarchive, json={"expected_revision": 1}).status_code == 403
+    restored = remote.post(
+        unarchive, json={"expected_revision": 1}, headers={"Authorization": f"Bearer {TOKEN}"}
+    )
+    assert restored.status_code == 200
+    assert restored.json() == detail.json()

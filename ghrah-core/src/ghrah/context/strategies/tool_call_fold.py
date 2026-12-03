@@ -83,6 +83,8 @@ class ToolCallFoldStrategy(WindowStrategy):
         message_factory: 消息构造工厂，用于构造折叠后的新消息
     """
 
+    preserves_messages = True
+
     def __init__(
         self,
         max_content_length: int = _DEFAULT_MAX_CONTENT_LENGTH,

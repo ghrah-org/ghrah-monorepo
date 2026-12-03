@@ -23,7 +23,7 @@ from ghrah.protocol.views.core import (
     TurnListView,
     TurnRollbackPreviewView,
 )
-from ghrah.protocol.views.observer_room import TurnDetailView
+from ghrah.protocol.views.observer_room import TurnDetailView, TurnNodesPage
 
 from ghrah.subject.config import SubjectConfig
 from ghrah.subject.runtime.service_keys import CORE_PORT_SERVICE, OBSERVER_ENDPOINT, PROJECT_MANAGER
@@ -108,6 +108,20 @@ def build_turn_control_router(*, config: SubjectConfig, ctx: Any) -> APIRouter:
     @router.get("/turns/{turn_id}")
     async def _turn(agent_id: str, turn_id: str, port: CorePort = Depends(_port)) -> TurnDetailView:
         return await _read(port.turns.detail(agent_id=agent_id, turn_id=turn_id))
+
+    @router.get("/turns/{turn_id}/nodes")
+    async def _turn_nodes(
+        agent_id: str,
+        turn_id: str,
+        port: CorePort = Depends(_port),
+        before_node_id: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
+        limit: Annotated[int, Query(ge=1, le=50)] = 50,
+    ) -> TurnNodesPage:
+        return await _read(
+            port.turns.nodes_page(
+                agent_id=agent_id, turn_id=turn_id, before_node_id=before_node_id, limit=limit
+            )
+        )
 
     @router.get("/turns/{turn_id}/rollback-preview")
     async def _rollback_preview(

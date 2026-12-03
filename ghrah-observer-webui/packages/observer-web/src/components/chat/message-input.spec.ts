@@ -160,7 +160,7 @@ describe("MessageInput", () => {
     await wrapper.find("textarea").setValue("@front");
     const items = wrapper.findAll("ul li");
     expect(items.map((i) => i.text())).toEqual(["@frontend"]);
-    await items[0].trigger("mousedown");
+    await items[0].get("button").trigger("click");
     await wrapper.find("textarea").setValue("go");
     await wrapper.find("form").trigger("submit");
     expect(wrapper.emitted("send")![0]).toEqual([["frontend"], "go", []]);

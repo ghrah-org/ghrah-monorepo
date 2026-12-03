@@ -3,6 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export {
+  pendingDeliveryActivity,
+  projectTurnActivity,
+  type RoomActivity,
+  type RoomActivityPhase,
+} from "./room-activity.js";
+
+export {
   createAbilityTreeClient,
   createRestAbilityTreeTransport,
   type AbilityTreeClient,
@@ -98,6 +105,7 @@ export {
   type ProjectDeleteTarget,
   type ProjectLifecycleTarget,
   type RoomLifecycleTarget,
+  type RoomSendOptions,
 } from "./client.js";
 export { RestProjectObserverClient } from "./client-project-rest.js";
 export {
@@ -125,10 +133,16 @@ export {
   type RollbackPreviewOptions,
   type TranscriptPageOptions,
   type TurnListOptions,
+  type TurnNodesPageOptions,
 } from "./turn-api.js";
-export { createTranscriptReader, type TranscriptReader } from "./transcript-reader.js";
+export {
+  createTranscriptReader,
+  type RoomHistoryPosition,
+  type TranscriptReader,
+} from "./transcript-reader.js";
 export { humanStateOf, isAnchor, projectExchanges, type Exchange } from "./exchanges.js";
 export {
+  isActiveTurn,
   MAX_TURN_DETAILS,
   MAX_CACHED_TRANSCRIPTS,
   type TranscriptPageMode,
@@ -171,6 +185,7 @@ export {
   hasCompleteAgentKey,
   hasCompleteChainTarget,
   type RoomTarget,
+  roomKey,
   type SessionTarget,
   sameAgent,
   sessionKey,
@@ -197,7 +212,12 @@ export {
 export { type AgentInfo, type AgentListItem, useAgentsStore } from "./stores/agents.js";
 export { type BranchProjection, useBranchesStore } from "./stores/branches.js";
 export { useChangesStore } from "./stores/changes.js";
-export { DEFAULT_HUMAN_AUTHOR, type OptimisticChatEntry, useChatStore } from "./stores/chat.js";
+export {
+  DEFAULT_HUMAN_AUTHOR,
+  type OptimisticChatEntry,
+  type RoomSendAttempt,
+  useChatStore,
+} from "./stores/chat.js";
 export { type ConnectionState, useConnectionStore } from "./stores/connection.js";
 export {
   type ContextUsageDisplay,

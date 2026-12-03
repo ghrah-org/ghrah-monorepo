@@ -188,6 +188,18 @@ async def test_template_update_does_not_touch_existing_agent(
     old = await templates.get_version(template.template_id, 1)
     assert old is not None and old.reference_count == 1
 
+    # 最新版已推进后，仍可用 v1 创建，配置和引用计数都归旧版本。
+    result = await manager.create_agent(
+        project_id,
+        _spec(template.template_id, 1, name="weekly_historical"),
+        expected_version=store.record.version,
+    )
+    assert result["success"] is True, result
+    assert handle.specs[-1].config.prompt.system_prompt == "先列事实"
+    assert store.record.agents[-1].origin.revision == 1
+    old = await templates.get_version(template.template_id, 1)
+    assert old is not None and old.reference_count == 2
+
 
 async def test_missing_template_is_refused_without_touching_project(
     wired: tuple[ProjectManager, TemplateStore, _ProjectStore, _Handle],

@@ -18,6 +18,7 @@ import {
   type AttachmentDeps,
   useAttachments,
 } from "@/composables/useAttachments";
+import { fontScale } from "@/composables/useFontScale";
 
 const { t } = useI18n();
 
@@ -34,10 +35,13 @@ const emit = defineEmits<{ send: [targets: string[], content: string, blocks: Ch
 
 const input = ref("");
 const inputEl = ref<{ element: HTMLTextAreaElement | null } | null>(null);
+const inputField = ref<HTMLElement | null>(null);
+let inputWidthObserver: ResizeObserver | undefined;
 /** 目标选择：恒至少一个 agent（无 agent 成员时为空，退回历史广播语义）。 */
 const selectedTargets = ref<Set<string>>(new Set());
 const targetMenuOpen = ref(false);
 const targetRoot = ref<HTMLElement | null>(null);
+const targetTrigger = ref<HTMLButtonElement | null>(null);
 const attachments = useAttachments({
   visualOnly: true,
   projectId: () => props.projectId,
@@ -46,18 +50,17 @@ const attachments = useAttachments({
 const fileInput = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
 
-/** autosize：内容变化时高度自适应；CSS max-h-40 封顶后转滚动。
- *  happy-dom 无真实布局（scrollHeight=0），单测中此函数为无害空转。 */
 function autosize() {
   const el = inputEl.value?.element;
   if (!el) return;
-  el.style.height = "auto";
-  const style = getComputedStyle(el);
-  const borderHeight = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-  el.style.height = `${el.scrollHeight + borderHeight}px`;
+  // 先恢复 CSS 高度。超出可见行时才写高度，短草稿可随焦点自然收起。
+  el.style.removeProperty("height");
+  if (el.scrollHeight > el.clientHeight) {
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }
 }
 
-watch(input, autosize, { flush: "post" });
+watch([input, fontScale], autosize, { flush: "post" });
 
 /** 键位接管：textarea 的 Enter 不再触发 form submit（HTML 规范仅单行输入隐式提交）。
  *  Enter（无 Shift、非 IME 组合期）→ 发送；Shift+Enter → 默认插入换行；
@@ -155,16 +158,34 @@ function onDocumentPointerDown(event: Event) {
 }
 
 function onDocumentKeydown(event: KeyboardEvent) {
-  if (event.key === "Escape" && targetMenuOpen.value) closeTargetMenu();
+  if (event.key !== "Escape" || !targetMenuOpen.value) return;
+  if (targetRoot.value?.contains(document.activeElement)) targetTrigger.value?.focus();
+  closeTargetMenu();
+}
+
+function onTargetFocusout(event: FocusEvent) {
+  if (!(event.relatedTarget instanceof Node) || !targetRoot.value?.contains(event.relatedTarget)) {
+    closeTargetMenu();
+  }
 }
 
 onMounted(() => {
   document.addEventListener("pointerdown", onDocumentPointerDown);
   document.addEventListener("keydown", onDocumentKeydown);
+  if (inputField.value && typeof ResizeObserver === "function") {
+    let width = 0;
+    inputWidthObserver = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      autosize();
+    });
+    inputWidthObserver.observe(inputField.value);
+  }
 });
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocumentPointerDown);
   document.removeEventListener("keydown", onDocumentKeydown);
+  inputWidthObserver?.disconnect();
 });
 
 // @-补全：输入以 @ 开头时弹出过滤列表
@@ -186,6 +207,7 @@ const mentionCandidates = computed(() => {
 function pickMention(id: string) {
   toggleTarget(id);
   input.value = "";
+  inputEl.value?.element?.focus();
 }
 
 // 解析前导 @<name> token（一个或多个，可连写如 @B@C 或以空格/结尾分隔），追加进 targets 并从 content 剥离。
@@ -320,7 +342,7 @@ const placeholder = computed(() =>
 
     <!-- 正文输入：占满整行，左侧与容器内边距对齐 -->
     <div class="chat-input-row">
-      <div class="chat-input-field">
+      <div ref="inputField" class="chat-input-field">
         <UiTextField
           ref="inputEl"
           v-model="input"
@@ -329,19 +351,22 @@ const placeholder = computed(() =>
           rows="1"
           :disabled="props.disabled"
           class="chat-input-text"
+          :aria-label="t('chat.input.message')"
           :placeholder="placeholder"
           @keydown="onKeydown"
           @paste="onPaste"
         />
         <!-- @-补全下拉 -->
-        <ul v-if="mentionCandidates.length > 0" class="chat-mention-list">
-          <li
-            v-for="agent in mentionCandidates"
-            :key="agent.id"
-            class="chat-mention-item"
-            @mousedown.prevent="pickMention(agent.id)"
-          >
-            @{{ agent.name }}
+        <ul v-if="!props.disabled && mentionCandidates.length > 0" class="chat-mention-list">
+          <li v-for="agent in mentionCandidates" :key="agent.id">
+            <button
+              type="button"
+              class="chat-mention-item"
+              @mousedown.prevent
+              @click="pickMention(agent.id)"
+            >
+              @{{ agent.name }}
+            </button>
           </li>
         </ul>
       </div>
@@ -359,8 +384,14 @@ const placeholder = computed(() =>
         @change="onFileChange"
       />
 
-      <div v-if="memberAgents.length > 0" ref="targetRoot" class="chat-target">
+      <div
+        v-if="memberAgents.length > 0"
+        ref="targetRoot"
+        class="chat-target"
+        @focusout="onTargetFocusout"
+      >
         <button
+          ref="targetTrigger"
           type="button"
           class="chat-target-trigger"
           :disabled="props.disabled"
@@ -417,28 +448,25 @@ const placeholder = computed(() =>
         </svg>
       </UiIconButton>
 
-      <div class="chat-toolbar-spacer" />
-
-      <UiButton type="submit" :disabled="!canSend" variant="primary" size="sm">
-        {{ t("chat.input.send") }}
-      </UiButton>
+      <div class="chat-submit-actions">
+        <slot name="before-send" />
+        <UiButton type="submit" :disabled="!canSend" variant="primary" size="sm">
+          {{ t("chat.input.send") }}
+        </UiButton>
+      </div>
     </div>
   </form>
 </template>
 
 <style scoped>
-/* 整框只留一层圆角 surface：去掉 Uno 快捷方式的投影，focus-within 给极轻描边。 */
 .chat-composer {
   border: 1px solid var(--color-border);
-  box-shadow: none;
-  transition:
-    border-color 120ms ease,
-    box-shadow 120ms ease;
 }
 
 .chat-composer:focus-within {
-  border-color: var(--color-border-strong);
-  box-shadow: 0 0 0 1px var(--color-border-strong);
+  --height-chat-input-min: 4rem;
+  border-color: var(--color-selected-line);
+  outline: 1px solid var(--color-selected-line);
 }
 
 /* textarea 去边框/焦点环/背景：焦点提示由外层 focus-within 统一表达。 */
@@ -453,6 +481,10 @@ const placeholder = computed(() =>
 .chat-composer :deep(textarea:focus) {
   outline: none;
   box-shadow: none;
+}
+
+.chat-composer :deep(textarea::placeholder) {
+  color: var(--color-text-muted);
 }
 
 .chat-input-row {
@@ -474,15 +506,39 @@ const placeholder = computed(() =>
   padding-right: 0;
 }
 
-.chat-toolbar {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.375rem;
+.chat-input-field:not(:focus-within) .chat-mention-list {
+  display: none;
 }
 
-.chat-toolbar-spacer {
-  flex: 1;
+.chat-mention-item {
+  display: block;
+  inline-size: 100%;
+  padding: 0.25rem var(--spacing-3);
+  color: var(--color-selected-line);
+  text-align: start;
+  font-size: var(--font-ui-body);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.chat-mention-item:is(:hover, :focus-visible) {
+  background: var(--color-selected);
+  outline-offset: -0.125rem;
+}
+
+.chat-toolbar,
+.chat-submit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.chat-submit-actions {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
 }
 
 .chat-file-input {

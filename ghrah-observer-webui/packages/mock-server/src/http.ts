@@ -28,6 +28,7 @@ import {
   ProjectUpdateRequestSchema,
   RoomTranscriptSchema,
   TurnDetailSchema,
+  TurnNodesPageSchema,
   TurnListSchema,
   TurnRollbackPreviewViewSchema,
   type AbilityPackageGroupsView,
@@ -526,6 +527,7 @@ const AGENT_RESOURCE = /^\/api\/v1\/projects\/([^/]+)\/agents(?:\/([^/]+))?(\/de
 const ROOM_TRANSCRIPT = /^\/api\/v1\/projects\/([^/]+)\/rooms\/([^/]+)\/transcript$/;
 const AGENT_TURN_READ =
   /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)\/(turns|hitl\/pending)(?:\/([^/]+))?$/;
+const TURN_NODES = /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)\/turns\/([^/]+)\/nodes$/;
 const TURN_ROLLBACK_PREVIEW =
   /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)\/turns\/([^/]+)\/rollback-preview$/;
 const CONTENT =
@@ -544,7 +546,8 @@ function handleTurnRead(state: MockState | undefined, url: URL, response: Server
   const roomPath = ROOM_TRANSCRIPT.exec(url.pathname);
   const agentPath = AGENT_TURN_READ.exec(url.pathname);
   const previewPath = TURN_ROLLBACK_PREVIEW.exec(url.pathname);
-  const match = roomPath ?? previewPath ?? agentPath;
+  const nodesPath = TURN_NODES.exec(url.pathname);
+  const match = roomPath ?? previewPath ?? nodesPath ?? agentPath;
   if (!match) return false;
   function error(status: number, code: string, message: string): true {
     json(response, status, { error: { code, message, detail: null } });
@@ -578,6 +581,24 @@ function handleTurnRead(state: MockState | undefined, url: URL, response: Server
   }
   if (!project.agents.some((agent) => agent.agent_id === resourceId)) {
     return error(404, "not_found", "项目内的 Agent 不存在");
+  }
+  if (nodesPath) {
+    const limit = queryInteger(query, "limit", 1, 50);
+    const cursor = query.get("before_node_id");
+    if (limit === null || cursor === "" || (cursor?.length ?? 0) > 256) {
+      return error(400, "invalid_request", "无效的轮次节点分页参数");
+    }
+    const page = state.turnNodes(
+      projectId,
+      resourceId,
+      decodeURIComponent(nodesPath[3]),
+      cursor,
+      limit ?? 50,
+    );
+    if (page === undefined) return error(400, "invalid_request", "节点游标不属于轮次");
+    if (page === null) return error(404, "not_found", "轮次不存在");
+    json(response, 200, TurnNodesPageSchema.parse(page));
+    return true;
   }
   if (previewPath) {
     const target = query.get("target") ?? "base";

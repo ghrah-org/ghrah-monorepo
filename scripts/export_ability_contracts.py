@@ -118,6 +118,7 @@ from ghrah.protocol.agent_control import (
     AgentTemplateRevisionsView,
     AgentTemplateSummaryView,
     AgentTemplateSurfaceView,
+    AgentTemplateUnarchiveRequest,
     AgentTemplateUpdateRequest,
 )
 from ghrah.protocol.agentconf_control import (
@@ -278,6 +279,7 @@ AGENT_MODELS = (
     AgentTemplateCreateRequest,
     AgentTemplateUpdateRequest,
     AgentTemplateArchiveRequest,
+    AgentTemplateUnarchiveRequest,
 )
 
 TREE_TARGET = "ghrah-observer-webui/packages/protocol/src/ability-tree.generated.ts"

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import base64
-import html
 from typing import TYPE_CHECKING, Any
 
 from ghrah.ability.content import ContentReadResult, is_loadable_text, relative_path
@@ -17,22 +16,11 @@ if TYPE_CHECKING:
 
 
 class GrantedContentProvider:
-    """固定请求者；目录每次由关系库重建，正文和附件按需读取。"""
+    """固定请求者，通过受信会话按需读取正文和附件。"""
 
     def __init__(self, client: AbilityTreeSession, agent_id: str) -> None:
         self.client = client
         self.agent_id = agent_id
-
-    async def catalog_text(self) -> str:
-        """为 Context 当前轮生成获准正文目录，不扫描来源或建立许可。"""
-        view = await self.client.read(self.agent_id)
-        entries = [
-            f"- `{node.alias}/{skill.key}`: {html.escape(skill.description)}"
-            for node in view.abilities
-            for skill in node.skills
-            if skill.body_allowed
-        ]
-        return "<available_skills>\n" + "\n".join(entries) + "\n</available_skills>"
 
     async def read(
         self, alias: str, member: str, *, offset: int = 0, limit: int = 65536

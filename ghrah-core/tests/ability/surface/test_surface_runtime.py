@@ -18,6 +18,7 @@ from ghrah.ability.surface.config import SurfaceConfig
 from ghrah.ability.surface.runtime import _cost
 from ghrah.agents.builder import AgentBuilder
 from ghrah.chat.content import ToolCallBlock
+from ghrah.context.assembly.skill import SkillReminder
 from ghrah.core.events import HITLRequestEvent
 from ghrah.core.message import AgentMessage, MessageType
 from ghrah.manifest.parser import parse_agent_manifest
@@ -227,10 +228,11 @@ async def test_receive_search_describe_execute_and_result_roundtrip(environment)
     assert "run_script" in model.tool_history[0]
     # 5 个元工具（发现/描述/执行/绑定/解绑）+ run_script + 1 个常驻成员。
     assert max(map(len, model.tool_history)) <= 8
-    assert all(
+    # 首次开启或工具面变化时发送指引，同一版本的后续请求不再发送。
+    assert [
         any("use search_tools" in item.text.lower() for item in messages)
         for messages in model.calls
-    )
+    ] == [True, False, True, False]
     assert any(
         "56" in getattr(block, "content", "")
         for item in model.calls[3]
@@ -691,7 +693,7 @@ async def test_degenerate_two_segment_skill_names_stay_bound(environment):
     surface._bound = {"research.research.research"}  # noqa: SLF001 - 三段快照名
     surface._catalog = AsyncMock(return_value=catalog)  # noqa: SLF001
 
-    text = await surface.skill_reminder()
+    text = SkillReminder().render(*await surface.read_skill_groups())
     assert text is not None and "research/research" in text
     assert "not bound" not in text
 
@@ -710,13 +712,13 @@ async def test_skills_follow_the_bind_axis_in_the_catalog(environment):
     surface = materializer._surface_services[AGENT][-1]  # noqa: SLF001
     surface._bound = {"acme.tools.guide"}  # noqa: SLF001 - 技能成员直接绑定
 
-    bound_text = await surface.skill_reminder()
+    bound_text = SkillReminder().render(*await surface.read_skill_groups())
     assert bound_text is not None and "tools/guide" in bound_text
     assert "not bound" not in bound_text
 
     ok, error = await surface.set_member_bound("tools/guide", bind=False)
     assert ok, error
-    unbound_text = await surface.skill_reminder()
+    unbound_text = SkillReminder().render(*await surface.read_skill_groups())
     assert unbound_text is not None and "not bound" in unbound_text
     assert "tools/guide" in unbound_text
     # 解绑不应把技能从快照里删掉，只是不再注入正式目录。

@@ -68,6 +68,16 @@ def _tool(content: str = "result", tool_call_id: str = "tc1") -> ChatMessage:
     return ChatMessage.tool(tool_call_id=tool_call_id, content=content)
 
 
+async def test_sliding_window_reserves_space_for_protected_recent_messages() -> None:
+    from ghrah.context.strategies.sliding_window import SlidingWindowStrategy
+
+    system, old, recent, question = _sys(), _human("old"), _ai("recent"), _human("question")
+    messages = [system, old, recent, question]
+    wm = WindowManager(strategies=[SlidingWindowStrategy(window_size=2)], max_tokens=100)
+    assert await wm.apply(messages, protect_from=3) == [system, recent, question]
+    assert await wm.apply(messages, protect_from=2) == [system, recent, question]
+
+
 # ----------------------------------------------------------------
 # Mock WindowableMessage（独立于 ChatMessage 测试）
 # ----------------------------------------------------------------

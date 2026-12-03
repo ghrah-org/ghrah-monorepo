@@ -52,6 +52,31 @@ async def test_acceptance_binds_only_when_no_independent_reply(runtime):
     assert len(await backend.list_turns("agent", None, None, 50)) == 1
 
 
+async def test_injection_candidates_are_checked_on_acceptance_and_can_change_on_replay(runtime):
+    agent, _backend, mm = runtime
+    await mm.unbind("agent")
+    turn_id = await agent._context_manager.open_turn()
+    assert turn_id is not None
+
+    async def send(key, candidates):
+        return await mm.send_external(
+            sender="user",
+            recipient_ids=("agent",),
+            content=key,
+            idempotency_key=key,
+            metadata={"allowed_injection_turn_ids": candidates},
+            delivery_policy="inject",
+            await_reply=False,
+        )
+
+    queued = await send("queued", ["stale"])
+    assert queued.deliveries[0].display_state == "queued"
+    replay = await send("queued", [turn_id])
+    assert replay.message_id == queued.message_id
+    assert replay.deliveries == queued.deliveries
+    assert (await send("injected", [turn_id])).deliveries[0].turn_id == turn_id
+
+
 async def test_queued_cancel_is_visible_and_retryable(runtime):
     agent, backend, mm = runtime
     await mm.unbind("agent")

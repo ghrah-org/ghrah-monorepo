@@ -13,11 +13,12 @@ from ghrah.ability.execution.base import Ability
 from ghrah.ability.loading import ability_catalog
 from ghrah.ability.loading.ability_roots import builtin_root
 from ghrah.ability.loading.ability_schema import AbilityDefinition
+from ghrah.ability.package.installed_store import parse_full_name
 from ghrah.ability.package.provider import InstalledAbilityProvider
 from ghrah.ability.versions import AbilityVersion, capture_ability_version
 from ghrah.manifest.ability import AbilityManifest, AbilityMetadata
 from ghrah.manifest.agent import AgentManifest
-from ghrah.manifest.errors import ManifestNotFoundError, ManifestValidationError
+from ghrah.manifest.errors import ManifestError, ManifestNotFoundError, ManifestValidationError
 from ghrah.manifest.protocols import ManifestStoreProtocol
 from ghrah.manifest.resolver import ManifestResolver
 from ghrah.manifest.types import ImplementationDef, PermissionFlags
@@ -127,7 +128,7 @@ class BuiltinAbilitySource:
             definitions.update(self.packages.definitions())
         return definitions
 
-    def capture_package(self, package: str) -> AbilityVersion:
+    def capture_package(self, package: str, *, version: str | None = None) -> AbilityVersion:
         """按登记表捕获包版本；安装包必须先通过 lock 校验。
 
         登记表没有的第三方包，与 :meth:`load_ability` 一样走已配置的安装提供器。
@@ -136,12 +137,12 @@ class BuiltinAbilitySource:
         origin = self._origins.get(package)
         if origin is None:
             if self.packages is not None and not package.startswith("ghrah."):
-                return self.packages.capture(package)
+                return self.packages.capture(package, version=version)
             raise ManifestValidationError(f"能力包来源不可用：{package}")
         if origin.kind == "installed":
             if self.packages is None:
                 raise ManifestValidationError(f"能力包来源不可用：{package}")
-            return self.packages.capture(package)
+            return self.packages.capture(package, version=version)
         definition = next(
             (
                 item
@@ -199,6 +200,21 @@ class BuiltinAbilitySource:
             version: 能力件版本（安装根下 ``<ns>/<name>/<version>/``）；内核件没有
                 版本层，传 ``None``。同一包多版本并存时必须显式指定，否则会取错。
         """
+        manifest = self._builtin_member(full_name)
+        if manifest is not None:
+            return manifest
+        if self.packages is not None:
+            package, _, _member = full_name.rpartition(".")
+            origin = self._origins.get(package)
+            if origin is not None and origin.kind == "installed":
+                return self.packages.manifest(full_name, version=version)
+            # 非 ghrah 安装包（第三方）仍走 Provider；登记表无条目时也尝试。
+            if origin is None and not package.startswith("ghrah."):
+                return self.packages.manifest(full_name, version=version)
+        raise ManifestNotFoundError(f"Ability manifest not found: {full_name}")
+
+    def _builtin_member(self, full_name: str) -> AbilityManifest | None:
+        """从内置索引查询成员，不访问安装包或 Provider 默认选择。"""
         manifest = self._manifests.get(full_name)
         if manifest is not None:
             return AbilityManifest.model_validate(manifest.model_dump())
@@ -215,30 +231,7 @@ class BuiltinAbilitySource:
         skill_manifest = self._builtin_skill_manifests().get(full_name)
         if skill_manifest is not None:
             return AbilityManifest.model_validate(skill_manifest.model_dump())
-        if self.packages is not None:
-            package, _, _member = full_name.rpartition(".")
-            if version:
-                self._select_package_version(package, version)
-            origin = self._origins.get(package)
-            if origin is not None and origin.kind == "installed":
-                return self.packages.manifest(full_name)
-            # 非 ghrah 安装包（第三方）仍走 Provider；登记表无条目时也尝试。
-            if origin is None and not package.startswith("ghrah."):
-                return self.packages.manifest(full_name)
-        raise ManifestNotFoundError(f"Ability manifest not found: {full_name}")
-
-    def _select_package_version(self, package: str, version: str) -> None:
-        """按成员声明的版本选定安装包版本（幂等；同版本不重复校验）。"""
-        if not package or self.packages is None:
-            return
-        done = getattr(self, "_selected_versions", None)
-        if done is None:
-            done = self._selected_versions = set()
-        key = (package, version)
-        if key in done:
-            return
-        self.packages.select_version(package, version)
-        done.add(key)
+        return None
 
     def _builtin_skill_manifests(self) -> dict[str, AbilityManifest]:
         """内置技能成员 → 能力清单投影（惰性一次，成员键做名字归一）。"""
@@ -293,20 +286,100 @@ class BuiltinAbilitySource:
         members = self._builtin_package_members(full_name)
         if members:
             return members
-        # 内置没有该包时回退到安装包仓库。不能按 ``ghrah.`` 前缀排除：安装包里
-        # 也有 ``ghrah.*`` 名字（例如 ``ghrah.ability-builder``），按前缀排除会让
-        # 这类包永远解析不到。
-        if self.packages is not None:
-            try:
-                # 「整包」没有指定版本：多版本时取已安装的最高版本。模板若显式钉了
-                # 版本，走 select_version 之后的解析（见 ``package_members`` 调用方）。
-                versions = tuple(self.packages.store.versions_of(full_name))
-                if len(versions) > 1:
-                    self.packages.select_version(full_name, versions[-1].version)
-                return self.packages.package_members(full_name)
-            except ManifestNotFoundError:
-                pass
+        if self.packages is not None and self.installed_versions(full_name):
+            capture = self.capture_for_assembly(full_name, full_name, whole=True)
+            return self.packages.manifests_from_definition(capture.definition())
         raise ManifestNotFoundError(f"Ability package not found: {full_name}")
+
+    def installed_versions(self, package: str) -> tuple[str, ...]:
+        """列出安装槽版本，保留校验失败的槽供装配诊断。"""
+        if self.packages is None:
+            return ()
+        origin = self._origins.get(package)
+        if origin is None and package.startswith("ghrah."):
+            return ()
+        if origin is not None and origin.kind == "builtin":
+            return ()
+        return tuple(item.version for item in self.packages.store.versions_of(package))
+
+    def is_builtin_package(self, package: str) -> bool:
+        origin = self._origins.get(package)
+        return origin is not None and origin.kind == "builtin"
+
+    def version_diagnostic(
+        self, package: str, member: str, version: str | None, reason: str, *, whole: bool
+    ) -> str:
+        """只输出受校验的成员身份、版本和固定原因，省略底层异常细节。"""
+        kind = "package" if whole else "member"
+        versions = ", ".join(self.installed_versions(package))
+        return (
+            f"{kind} not resolvable: member={member}, expected_version={version or 'unspecified'}, "
+            f"installed_versions=[{versions}], reason={reason}"
+        )
+
+    def capture_for_assembly(
+        self, package: str, member: str, *, version: str | None = None, whole: bool = False
+    ) -> AbilityVersion:
+        """选定并校验安装版本，同时保留能力源隔离和可公开的错误信息。"""
+        versions = self.installed_versions(package)
+        if (
+            self.packages is None
+            or not versions
+            or (version is not None and version not in versions)
+        ):
+            raise ManifestValidationError(
+                self.version_diagnostic(
+                    package, member, version, "version_not_installed", whole=whole
+                )
+            )
+        try:
+            return self.packages.capture_for_assembly(package, version=version)
+        except ManifestError, OSError, ValueError:
+            raise ManifestValidationError(
+                self.version_diagnostic(
+                    package, member, version, "package_verification_failed", whole=whole
+                )
+            ) from None
+
+    def _resolve_legacy_ref(
+        self, full_name: str
+    ) -> tuple[list[AbilityManifest], AbilityVersion | None]:
+        """旧 Manifest 的成员与整包引用使用同一套安装版本选择规则。"""
+        parts = full_name.split(".")
+        if len(parts) > 3 or any(parse_full_name(part) is None for part in parts):
+            raise ManifestValidationError("member not resolvable: invalid member identity")
+        manifest = self._builtin_member(full_name)
+        if manifest is not None:
+            return [manifest], None
+        package, _, key = full_name.rpartition(".")
+        if self.installed_versions(package):
+            capture = self.capture_for_assembly(package, full_name)
+            try:
+                return [
+                    InstalledAbilityProvider.manifest_from_definition(capture.definition(), key)
+                ], capture
+            except ManifestValidationError:
+                if not self.installed_versions(full_name):
+                    raise ManifestValidationError(
+                        self.version_diagnostic(
+                            package, full_name, None, "member_missing", whole=False
+                        )
+                    ) from None
+        members = self._builtin_package_members(full_name)
+        if members:
+            return members, None
+        if self.installed_versions(full_name):
+            capture = self.capture_for_assembly(full_name, full_name, whole=True)
+            return InstalledAbilityProvider.manifests_from_definition(capture.definition()), capture
+        whole = len(parts) < 3 and package not in self._origins
+        target = full_name if whole else package
+        message = self.version_diagnostic(
+            target, full_name, None, "version_not_installed", whole=whole
+        )
+        origin = self._origins.get(target)
+        if origin is not None and origin.kind == "installed":
+            raise ManifestValidationError(message)
+        raise ManifestNotFoundError(message)
 
     def list_abilities(self, namespace: str | None = None) -> list[str]:
         """列出内置成员全名（工具面 + 技能面），忽略未选用的旧注册表。
@@ -335,7 +408,7 @@ class BuiltinAbilitySource:
 
     def resolver(self) -> ManifestResolver:
         """创建同时对 ref/type 使用本来源的现行版本 2 解析器。"""
-        return ManifestResolver(self)
+        return ManifestResolver(self, resolve_ref=self._resolve_legacy_ref)
 
     def create_operation(self, full_name: str, **params: Any) -> Ability:
         """为受信装配者实例化确定内置成员，不接受模块路径或用户脚本。"""

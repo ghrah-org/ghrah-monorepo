@@ -15,7 +15,8 @@ defineProps<{ projectId: string; entry: TranscriptEntryView }>();
 </template>
 <style scoped>
 .entry-system {
-  color: var(--color-text-subtle);
+  padding-inline: var(--spacing-3);
+  color: var(--color-text-muted);
   text-align: center;
   font-size: var(--font-ui-note);
 }

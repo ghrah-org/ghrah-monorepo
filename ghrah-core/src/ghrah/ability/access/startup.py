@@ -20,8 +20,10 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from importlib import import_module
 from os.path import commonpath
 from pathlib import Path
@@ -51,6 +53,7 @@ from ghrah.ability.execution.invocation import (
     OperationCall,
 )
 from ghrah.ability.loading.ability_roots import builtin_root
+from ghrah.ability.package.provider import InstalledAbilityProvider
 from ghrah.ability.permissions.hitl import HITLRequiredAbility, PermissionDeniedAbility
 from ghrah.ability.permissions.scope import resolve_effective_permission
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
@@ -362,13 +365,16 @@ async def register_package_instance(
     members: set[str],
     workspace_root: str | None,
     source: Any = None,
+    package_version: str | None = None,
+    package_capture: AbilityVersion | None = None,
+    qualify_alias: bool = False,
     filesystem_roots: tuple[str, ...] = (),
     invalidate_grants: bool = True,
 ) -> RegisteredPackage:
     """捕获包版本并登记实例；启动核定与迁移 bootstrap 共用这一条登记路径。
 
-    模板与迁移只提供身份（包名与成员键）；版本、内容与定义以捕获结果为准，
-    之后核定只读这些已提交事实。同一版本重复提交是幂等的。
+    模板可以指定安装版本；迁移沿用既有包身份。捕获后，启动核定读取已提交的
+    版本和定义。同一版本重复提交是幂等的。
 
     Args:
         store: 授权关系库。
@@ -377,6 +383,8 @@ async def register_package_instance(
         package: 包身份全名（``ghrah.fs``）。
         members: 本次需要的成员键集合，用于校验路径资源成员需要授予根。
         workspace_root: 工作区根；未配置 ``filesystem_roots`` 时作为授予根。
+        package_version: 模板指定的安装版本，登记到独立实例。
+        qualify_alias: 同一 Agent 使用包的多个版本时区分别名。
         invalidate_grants: 实例版本/根变化时是否撤销其它 Agent 的既有授予。
             迁移与「无策略存量模式」必须传 False：它们唯一的重建源就是既有
             关系行，撤销后无从重建。
@@ -391,12 +399,23 @@ async def register_package_instance(
         ((key, item) for key, item in catalog.items() if item.identity.full_name == package),
         None,
     )
-    if entry is None:
+    if entry is None and (source is None or package_version is None):
         raise StartupGrantError(f"未找到能力包：{package}")
-    container, container_definition = entry
-    if source is not None:
-        version = source.capture_package(package)
+    if package_capture is not None:
+        identity = package_capture.definition().identity
+        if (
+            identity.full_name != package
+            or identity.version != package_version
+            or source is None
+            or not source.version_available(package_capture)
+        ):
+            raise StartupGrantError(f"已校验的能力包版本不可用：{package}@{package_version}")
+        version = package_capture
+    elif source is not None:
+        version = source.capture_package(package, version=package_version)
     else:
+        assert entry is not None
+        container, _ = entry
         root = builtin_root().path
         if root is None:
             raise StartupGrantError("内置能力树不是可读目录，无法捕获版本")
@@ -404,7 +423,8 @@ async def register_package_instance(
         version = capture_ability_version(
             (package_root / "ability.yaml").read_text(encoding="utf-8"), root=package_root
         )
-    definition = version.definition().model_dump(mode="json")
+    package_definition = version.definition()
+    definition = package_definition.model_dump(mode="json")
     path_members = sorted(member for member in members if file_member_paths(definition, member))
     roots = tuple(sorted({str(Path(p).resolve()) for p in filesystem_roots}))
     if any(not Path(p).is_absolute() for p in filesystem_roots):
@@ -422,7 +442,7 @@ async def register_package_instance(
             f"才能授予：{path_members}"
         )
     await store.commit_version(actor, version)
-    instance_id = _instance_id(package)
+    instance_id = _instance_id(package, package_version)
     expected_revision = 0
     try:
         expected_revision = int((await store.instance(instance_id))["revision"])
@@ -436,7 +456,11 @@ async def register_package_instance(
         expected_revision=expected_revision,
         invalidate_grants=invalidate_grants,
     )
-    alias = TypeAdapter(TreeKey).validate_python(container_definition.container_name)
+    container_name = package_definition.container_name
+    if qualify_alias and package_version is not None:
+        suffix = sha256(package_version.encode()).hexdigest()[:12]
+        container_name = f"{container_name[:49]}-v-{suffix}"
+    alias = TypeAdapter(TreeKey).validate_python(container_name)
     instance = GrantInstance(
         alias=alias,
         package=package,
@@ -613,6 +637,40 @@ class StartupGrantMaterializer:
             abilities, bindings, await self._store.agent_revision(self._actor, agent), (), ()
         )
 
+    async def snapshot_member_versions(self, agent: str) -> dict[tuple[str, str], tuple[str, str]]:
+        """从版本独立实例的已有授予找出能唯一证明的旧快照成员版本。"""
+        try:
+            grants = await self._store.grants(self._actor, agent)
+        except AccessError as error:
+            if error.code != "not_found":
+                raise
+            return {}
+        candidates: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for grant in grants:
+            try:
+                instance = await self._store.instance(grant.instance_id)
+            except AccessError as error:
+                if error.code != "not_found":
+                    raise
+                continue
+            identity = instance["definition"]["identity"]
+            namespace, name, release = (
+                identity["namespace"],
+                identity.get("name"),
+                identity["version"],
+            )
+            package = f"{namespace}.{name}" if name and name != namespace else namespace
+            if grant.instance_id != _instance_id(package, release):
+                continue
+            skills = {
+                parts[1]
+                for address in grant.content
+                if (parts := address.split("/", 2))[0] == "skills" and len(parts) >= 2
+            }
+            for key in (*grant.members, *skills):
+                candidates.setdefault((package, key), set()).add((release, instance["digest"]))
+        return {key: next(iter(values)) for key, values in candidates.items() if len(values) == 1}
+
     async def materialize(self, *, agent: str, resolved: ResolvedAgent) -> StartupMaterialization:
         """执行一次启动物化。
 
@@ -633,12 +691,15 @@ class StartupGrantMaterializer:
         if self._policy is not None:
             # 内容包可以没有 Operation，因而不会出现在模板的工具 ref 中。
             # 只准备部署策略显式引用的包；登记版本本身不产生授予。
+            requested_packages = {package for package, _ in containers}
             for rule in self._policy.for_agent(agent):
+                if rule.package in requested_packages:
+                    continue
                 if rule.package not in {
                     definition.identity.full_name for definition in catalog.values()
                 }:
                     raise StartupGrantError(f"策略引用了未解析的包：{rule.package}")
-                containers.setdefault(rule.package, {})
+                containers.setdefault((rule.package, None), {})
         else:
             # 无启动策略时保留管理员已授予的内置内容包；不从磁盘发现新授予。
             await self._store.ensure_agent(self._actor, agent)
@@ -646,8 +707,10 @@ class StartupGrantMaterializer:
             content_instances = {record.instance_id for record in records if record.content}
             for definition in catalog.values():
                 package = definition.identity.full_name
-                if _instance_id(package) in content_instances:
-                    containers.setdefault(package, {})
+                if _instance_id(package) in content_instances and not any(
+                    name == package for name, _ in containers
+                ):
+                    containers[(package, None)] = {}
         if not containers:
             raise StartupGrantError(
                 f"spawn '{agent}' 的模板没有任何能力包成员——builtin 模式不能只靠"
@@ -658,9 +721,24 @@ class StartupGrantMaterializer:
         # 根变化时不能撤销其它 Agent 的授予，否则它们既无法继续使用，也无法
         # 在下次启动时重建（登记发生在读存量事实之前）。
         invalidate_grants = self._policy is not None
-        for package, members in sorted(containers.items()):
+        package_counts = Counter(package for package, _ in containers)
+        for package, package_version in sorted(containers, key=lambda key: (key[0], key[1] or "")):
+            members = containers[(package, package_version)]
+            captures = {
+                item.package_capture.digest: item.package_capture
+                for item in members.values()
+                if item.package_capture is not None
+            }
+            if len(captures) > 1:
+                raise StartupGrantError(f"装配期间能力包版本发生变化：{package}@{package_version}")
             instance, version = await self._register(
-                catalog, package, set(members), invalidate_grants=invalidate_grants
+                catalog,
+                package,
+                set(members),
+                package_version=package_version,
+                package_capture=next(iter(captures.values()), None),
+                qualify_alias=package_counts[package] > 1,
+                invalidate_grants=invalidate_grants,
             )
             if instance.alias in registered:
                 raise StartupGrantError(f"能力包局部别名冲突：{instance.alias}")
@@ -870,17 +948,21 @@ class StartupGrantMaterializer:
 
     def _split(
         self, catalog: Any, resolved: list[ResolvedAbility]
-    ) -> tuple[list[ResolvedAbility], dict[str, dict[str, ResolvedAbility]]]:
+    ) -> tuple[list[ResolvedAbility], dict[tuple[str, str | None], dict[str, ResolvedAbility]]]:
         """把模板成员分成循环控制与能力包成员（保留模板声明供权限合并）。"""
         control: list[ResolvedAbility] = []
-        containers: dict[str, dict[str, ResolvedAbility]] = {}
+        containers: dict[tuple[str, str | None], dict[str, ResolvedAbility]] = {}
         for item in resolved:
             handler = item.implementation.handler or ""
             if handler in CONTROL_HANDLERS and item.ability_name.startswith("ghrah.core."):
                 control.append(item)
                 continue
-            package = self._package_of(catalog, item)
-            containers.setdefault(package, {})[handler] = item
+            package = (
+                item.ability_name.rpartition(".")[0]
+                if item.package_version is not None
+                else self._package_of(catalog, item)
+            )
+            containers.setdefault((package, item.package_version), {})[handler] = item
         return control, containers
 
     @staticmethod
@@ -898,18 +980,23 @@ class StartupGrantMaterializer:
         package: str,
         members: set[str],
         *,
+        package_version: str | None = None,
+        package_capture: AbilityVersion | None = None,
+        qualify_alias: bool = False,
         invalidate_grants: bool = True,
     ) -> tuple[GrantInstance, AbilityVersion]:
         """捕获并登记包实例，返回启动核定所需的实例事实。
 
-        模板只提供身份；版本、内容与成员定义以捕获结果为准，之后核定只读
-        这些已提交事实。同一版本重复提交是幂等的。登记路径与迁移 bootstrap
+        模板声明的安装版本决定捕获目标，版本内容以捕获结果为准。
+        同一版本重复提交是幂等的。登记路径与迁移 bootstrap
         共用 :func:`register_package_instance`，不存在第二条写版本/实例的路。
 
         Args:
             catalog: 能力定义目录面。
             package: 包身份全名。
             members: 本次需要的成员键集合。
+            package_version: 模板指定的安装版本。
+            qualify_alias: 是否在同一 Agent 内区分包的多个版本。
             invalidate_grants: 版本/根变化时是否撤销其它 Agent 的既有授予；
                 无启动策略的存量模式必须传 False（否则唯一重建源会被删）。
         """
@@ -921,6 +1008,9 @@ class StartupGrantMaterializer:
             members=members,
             workspace_root=self._workspace_root,
             source=self._source,
+            package_version=package_version,
+            package_capture=package_capture,
+            qualify_alias=qualify_alias,
             filesystem_roots=self._filesystem_roots,
             invalidate_grants=invalidate_grants,
         )
@@ -966,15 +1056,20 @@ class StartupGrantMaterializer:
         """
         await self._store.ensure_agent(self._actor, agent)
         records = {record.alias: record for record in await self._store.grants(self._actor, agent)}
-        catalog = {instance.alias for instance in instances}
-        available = {
-            instance.alias: set(instance.definition["operations"]) for instance in instances
-        }
+        catalog = {instance.alias: instance for instance in instances}
         desired: dict[str, GrantFacts] = {}
         for alias, record in records.items():
-            if alias not in catalog:
+            instance = catalog.get(alias)
+            if instance is None:
                 continue
-            members = [member for member in record.members if member in available[alias]]
+            if record.instance_id != instance.instance_id:
+                # 兼容旧版未区分版本的实例，只迁移仍指向同一份定义的授权。
+                previous = await self._store.instance(record.instance_id)
+                if previous["digest"] != instance.version_digest:
+                    continue
+            members = [
+                member for member in record.members if member in instance.definition["operations"]
+            ]
             facts = stored_facts(members, list(record.content), record.axes)
             if not facts.empty:
                 desired[alias] = facts
@@ -1071,7 +1166,9 @@ class StartupGrantMaterializer:
                 continue
             operation = instance.definition["operations"][binding.member]
             template = sources.get(binding.alias, {}).get(binding.member)
-            resolved = self._resolved_operation(instance.package, binding.member)
+            resolved = self._resolved_operation(
+                instance, binding.member, template.package_capture if template is not None else None
+            )
             scope = resolve_effective_permission(
                 resolved.permissions,
                 template.requested_permissions if template is not None else None,
@@ -1208,9 +1305,19 @@ class StartupGrantMaterializer:
 
         return admit
 
-    def _resolved_operation(self, package: str, member: str) -> ResolvedAbility:
-        """按成员全名取回内置视图，构造与模板同形的已解析能力。"""
-        view = self._source.load_ability(f"{package}.{member}")
+    def _resolved_operation(
+        self, instance: GrantInstance, member: str, capture: AbilityVersion | None
+    ) -> ResolvedAbility:
+        """投影登记时校验过的定义；从关系库恢复时核对固定摘要。"""
+        package = instance.package
+        version = instance.definition["identity"]["version"]
+        if self._source.is_builtin_package(package):
+            view = self._source.load_ability(f"{package}.{member}", version=version)
+        else:
+            capture = capture or self._source.capture_package(package, version=version)
+            if capture.digest != instance.version_digest:
+                raise StartupGrantError(f"已登记的能力包摘要发生变化：{package}@{version}")
+            view = InstalledAbilityProvider.manifest_from_definition(capture.definition(), member)
         return ResolvedAbility(
             ability_name=view.full_name,
             tool_schema=view.tool,
@@ -1278,6 +1385,10 @@ def _denial(binding: StartupToolBinding, code: str, reason: str | None = None) -
     return f"Tool '{binding.tool_name}' ({target}) could not be admitted: {code}"
 
 
-def _instance_id(package: str) -> str:
-    """包身份 → 实例标识：点分身份不能直接做关系库实例键。"""
-    return TypeAdapter(TreeId).validate_python(package.replace(".", "-"))
+def _instance_id(package: str, version: str | None = None) -> str:
+    """为显式安装版本分配独立实例键，并兼容旧的无版本实例键。"""
+    name = package.replace(".", "-")
+    if version is not None:
+        digest = sha256(f"{package}@{version}".encode()).hexdigest()
+        name = f"{name[:61]}-v-{digest}"
+    return TypeAdapter(TreeId).validate_python(name)

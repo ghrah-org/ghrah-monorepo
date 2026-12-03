@@ -52,6 +52,7 @@ __all__ = [
     "AgentTemplateRevisionsView",
     "AgentTemplateSummaryView",
     "AgentTemplateSurfaceView",
+    "AgentTemplateUnarchiveRequest",
     "AgentTemplateUpdateRequest",
 ]
 
@@ -249,8 +250,10 @@ class AgentTemplatePersistenceView(TreeModel):
 
 
 class AgentTemplateContextOverridesView(TreeModel):
-    """``context_policy.overrides``：只允许 ``persistence``。"""
+    """``context_policy.overrides``的持久化与模型上下文选项。"""
 
+    current_time_at: Literal["user_turn_start"] | None = None
+    include_turn_number: bool = False
     persistence: AgentTemplatePersistenceView | None = None
 
 
@@ -458,5 +461,11 @@ class AgentTemplateUpdateRequest(TreeModel):
 
 class AgentTemplateArchiveRequest(TreeModel):
     """归档模板（CAS）。"""
+
+    expected_revision: int = Field(ge=1)
+
+
+class AgentTemplateUnarchiveRequest(TreeModel):
+    """按预期版本恢复归档的模板。"""
 
     expected_revision: int = Field(ge=1)

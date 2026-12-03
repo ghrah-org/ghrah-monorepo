@@ -35,6 +35,7 @@ from ghrah.protocol.agent_control import (
     AgentTemplateRevisionSummaryView,
     AgentTemplateRevisionsView,
     AgentTemplateSummaryView,
+    AgentTemplateUnarchiveRequest,
     AgentTemplateUpdateRequest,
 )
 from pydantic import BaseModel, ValidationError
@@ -237,10 +238,15 @@ def build_agent_template_control_router(
     async def _get(
         template_id: str,
         request: Request,
+        revision: int | None = Query(default=None, ge=1),
         _: None = Depends(_ensure_enabled),
     ) -> dict[str, Any]:
         await _authorize(request)
-        record = await _guarded(service.get(template_id))
+        record = await _guarded(
+            service.get(template_id)
+            if revision is None
+            else service.get_version(template_id, revision)
+        )
         return _detail(record).model_dump(mode="json")
 
     router.add_api_route("/agent-templates/{template_id}", _get, methods=["GET"])
@@ -307,6 +313,18 @@ def build_agent_template_control_router(
         return _detail(record).model_dump(mode="json")
 
     router.add_api_route("/agent-templates/{template_id}/archive", _archive, methods=["POST"])
+
+    async def _unarchive(
+        template_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        await _authorize(request)
+        change = _parse(await _body(request), AgentTemplateUnarchiveRequest, "恢复请求不合法")
+        record = await _guarded(service.unarchive(template_id, change.expected_revision))
+        return _detail(record).model_dump(mode="json")
+
+    router.add_api_route("/agent-templates/{template_id}/unarchive", _unarchive, methods=["POST"])
 
     async def _references(
         template_id: str,

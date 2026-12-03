@@ -202,9 +202,18 @@ def _config(template: AgentTemplateConfig) -> AgentAssemblyConfig:
     policy = template.context_policy
     persistence = policy.overrides.persistence if policy.overrides is not None else None
     context = None
-    if policy.window is not None or persistence is not None:
+    current_time_at = policy.overrides.current_time_at if policy.overrides else None
+    include_turn_number = policy.overrides.include_turn_number if policy.overrides else False
+    if (
+        policy.window is not None
+        or persistence is not None
+        or current_time_at
+        or include_turn_number
+    ):
         context = AgentAssemblyContext(
             window=policy.window,
+            current_time_at=current_time_at,
+            include_turn_number=include_turn_number,
             persistence=(
                 {
                     "type": persistence.type,
@@ -284,11 +293,6 @@ def render_assembly(
         grouped.setdefault(item.package, []).append(item)
 
     for package, items in sorted(grouped.items()):
-        first = items[0]
-        # 来源标记：内核件随源码发布、没有版本层；能力件装在 <ns>/<name>/<version>/。
-        # 这里只做标记，装载逻辑对两者是同一套（版本另取）。
-        ability_type = first.ability_type
-        version = first.version
         operations = [item for item in items if item.type != "skill"]
         skills = [item for item in items if item.type == "skill"]
         if granted is None:
@@ -329,8 +333,8 @@ def render_assembly(
                 AgentAssemblyMember(
                     member=member.member,
                     type=_assembly_member_type(package, member),
-                    version=version,
-                    ability_type=ability_type,
+                    version=member.version,
+                    ability_type=member.ability_type,
                     permissions=permissions,
                     axes=AgentMemberAxes(visible=visible, available=bind),
                 )
@@ -349,8 +353,8 @@ def render_assembly(
                 AgentAssemblyMember(
                     member=member.member,
                     type="skill",
-                    version=version,
-                    ability_type=ability_type,
+                    version=member.version,
+                    ability_type=member.ability_type,
                     permissions=permissions,
                     axes=AgentMemberAxes(visible=True, available=skill_bind),
                 )

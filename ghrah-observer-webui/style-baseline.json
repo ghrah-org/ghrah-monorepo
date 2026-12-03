@@ -1,13 +1,13 @@
 {
   "$comment": "样式治理 ratchet 基线：数字是当前允许出现的违规次数，只能降不能升。重写用 node scripts/check-style-governance.mjs --update。",
-  "updated": "2026-11-27",
+  "updated": "2026-12-02",
   "counts": {
-    "color-no-hex": 275,
+    "color-no-hex": 274,
     "px-font-size": 0,
     "important": 0,
-    "dark-variant": 72,
-    "scoped-root-dark": 1,
+    "dark-variant": 34,
+    "scoped-root-dark": 0,
     "arbitrary-utility": 0,
-    "palette-utility": 139
+    "palette-utility": 65
   }
 }

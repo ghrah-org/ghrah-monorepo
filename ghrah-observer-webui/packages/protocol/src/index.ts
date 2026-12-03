@@ -448,6 +448,8 @@ export {
   TurnCardSchema,
   type TurnDetailView,
   TurnDetailSchema,
+  type TurnNodesPage,
+  TurnNodesPageSchema,
   type TurnListView,
   TurnListSchema,
   type TurnStatsView,

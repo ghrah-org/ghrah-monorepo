@@ -10,7 +10,7 @@
 - ``is_latest`` 标记该模板的最新版本，同一 ``template_id`` 有且仅有一行为 1；
 - ``format`` 决定七个 JSON 列按哪套策略解析（见 ``formats`` 子包）；
 - ``reference_count`` 记录"从这一版实例化过多少次"，由实例化路径写；
-- ``archived_at`` 是预留的软删除标记，非空即已归档。
+- ``archived_at`` 是模板级归档标记，归档和恢复会作用于该模板的全部版本。
 
 更新语义：**插入新行 + 翻转旧行**，不改写历史行（历史版本可回放）。
 """
@@ -405,6 +405,38 @@ class TemplateStore:
                 )
                 await db.commit()
             return _row_to_record(await self._require_row(db, template_id, expected_revision))
+
+    async def unarchive(self, template_id: str, expected_revision: int) -> AgentTemplateRecord:
+        """清除模板所有版本的归档标记，保留原 revision。
+
+        已恢复且 revision 匹配时，直接返回最新版本。
+
+        Raises:
+            TemplateNotFoundError: ``template_id`` 不存在。
+            TemplateConflictError: revision 不一致。
+        """
+        async with self._lock:
+            db = self._require_db()
+            try:
+                await db.execute("BEGIN IMMEDIATE")
+                latest = await self._row_latest(db, template_id)
+                if latest is None:
+                    raise TemplateNotFoundError(template_id)
+                revision = int(latest["revision"])
+                if revision != expected_revision:
+                    raise TemplateConflictError(template_id, revision)
+                if latest["archived_at"] is not None:
+                    await db.execute(
+                        "UPDATE agent_templates SET archived_at = NULL WHERE template_id = ?",
+                        (template_id,),
+                    )
+                    latest = await self._require_row(db, template_id, revision)
+                record = _row_to_record(latest)
+                await db.commit()
+            except BaseException:
+                await self._rollback(db)
+                raise
+            return record
 
     async def decrement_reference(self, template_id: str, revision: int) -> None:
         """把 ``(template_id, revision)`` 这一行的 ``reference_count`` 减一。

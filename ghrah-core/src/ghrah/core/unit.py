@@ -32,6 +32,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from ghrah.protocol.types import (
@@ -79,6 +80,7 @@ from ghrah.ability.surface.config import (
     DEFAULT_SEARCH_LIMIT,
 )
 from ghrah.communication.errors import RegistryError
+from ghrah.communication.storage import ScheduledTask
 from ghrah.communication.supervisor import SupervisorActor
 from ghrah.context.manager import ContextManager
 from ghrah.context.turn import RollbackError
@@ -204,6 +206,7 @@ class CoreUnitConfig:
     hitl_consecutive_timeout_limit: int = 0
     hitl_degraded_timeout: float = 30.0
     environment_injection: bool = False
+    prompt_behavior: str = ""
     command_runner: Any = None
     shell_cwd_provider: Callable[[], Awaitable[str | None]] | None = None
     shell_allow_lookup: ShellAllowLookup | None = None
@@ -448,6 +451,7 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
                 "real_cache_write_tokens": event.real_cache_write_tokens,
                 "compaction": event.compaction,
                 "iteration": event.iteration,
+                **({"turn_id": event.turn_id} if event.turn_id is not None else {}),
             }
         )
     elif isinstance(event, SessionCreatedEvent):
@@ -779,6 +783,29 @@ class CoreUnit:
         """启动 Unit（幂等空实现 — 路由注册由 bridge 完成）。"""
         logger.debug("CoreUnit started")
 
+    async def schedule_task(
+        self,
+        *,
+        agent_id: str,
+        run_at: datetime,
+        content: str,
+        session_id: str | None = None,
+        branch_id: str | None = None,
+        interval_seconds: int | None = None,
+    ) -> ScheduledTask:
+        """登记以当前已提交历史为起点的定时任务，供受信宿主调用。"""
+        manager = self._require_supervisor().message_manager
+        if manager is None:
+            raise RuntimeError("Scheduled tasks require a persistent MessageManager")
+        return await manager.schedule_task(
+            agent_id=agent_id,
+            run_at=run_at,
+            content=content,
+            session_id=session_id,
+            branch_id=branch_id,
+            interval_seconds=interval_seconds,
+        )
+
     async def stop(self) -> None:
         """停止 Unit：清理 pending HITL（futures + promises）并终止所有 Agent（幂等）。"""
         if self._stopped:
@@ -1072,12 +1099,13 @@ class CoreUnit:
             resolved.config.effective_agent_id, materialization
         )
         try:
-            resolved_config = resolved.config
+            resolved_config = replace(resolved.config, prompt_behavior=self._config.prompt_behavior)
             if self._config.environment_injection:
                 resolved_config = replace(
                     resolved_config,
                     environment_context_injection=True,
                     environment_info=self._environment_snapshot(ability_instances),
+                    read_environment=lambda: self._environment_snapshot(ability_instances),
                 )
                 self._inject_session_info_snapshot(ability_instances, resolved_config)
             agent_name = await supervisor.spawn_agent(
@@ -1129,7 +1157,7 @@ class CoreUnit:
             config_to_snapshot,
             resolve_assembly,
         )
-        from ghrah.core.agents.members import resolve_member_entities
+        from ghrah.core.agents.members import assembly_snapshot_members
 
         del cmd_ctx
         source = self._require_assembly().source
@@ -1151,11 +1179,7 @@ class CoreUnit:
         agent_id = uuid4().hex
         try:
             resolved = resolve_assembly(spec, source, workspace_root=self._config.workspace_root)
-            # 规格里的成员是引用态；创建时按来源读定义，补成定义态成员再落快照。
-            snapshot_members = resolve_member_entities(
-                [item.model_dump() for item in spec.members],
-                install_root=self._config.ability_install_root,
-            )
+            snapshot_members = assembly_snapshot_members(resolved)
         except AssemblyError as error:
             return self._err(str(error))
         resolved.config = replace(resolved.config, agent_id=agent_id)
@@ -1167,7 +1191,7 @@ class CoreUnit:
             agent_id=agent_id,
             name=resolved.config.name,
             config=config_to_snapshot(resolved.config),
-            members=[member.to_wire() for member in snapshot_members],
+            members=snapshot_members,
             surface=surface,
             mcp_refs=list(spec.config.mcp_refs),
             incarnation_id=(result.get("data") or {}).get("incarnation_id"),
@@ -1191,19 +1215,33 @@ class CoreUnit:
             AssemblyError,
             config_from_snapshot,
             member_axes_from_spec,
-            resolve_members,
             surface_from_snapshot,
         )
+        from ghrah.core.agents.assembly import prepare_member_requests
+        from ghrah.core.agents.members import assembly_snapshot_members
         from ghrah.manifest.resolver import ResolvedAgent
 
         source = self._require_assembly().source
+        frozen = None
+        if self._startup_materializer is not None and any(
+            item.get("version") is None
+            and not source.is_builtin_package(str(item.get("member", "")).rpartition(".")[0])
+            for item in record.members
+        ):
+            frozen = await self._startup_materializer.snapshot_member_versions(record.agent_id)
         try:
+            members, abilities = prepare_member_requests(
+                source, record.members, restoring=True, frozen=frozen
+            )
             resolved = ResolvedAgent(
                 config=config_from_snapshot(record.config),
-                abilities=resolve_members(source, record.members),
+                abilities=abilities,
                 surface=surface_from_snapshot(record.surface),
-                member_axes=member_axes_from_spec(record.members),
+                member_axes=member_axes_from_spec(members),
+                member_requests=members,
             )
+            if any(item.get("whole_container") for item in record.members):
+                members = assembly_snapshot_members(resolved)
         except AssemblyError as error:
             return self._err(str(error))
         result = await self._spawn_resolved(resolved)
@@ -1214,7 +1252,7 @@ class CoreUnit:
             agent_id=record.agent_id,
             name=record.name,
             config=record.config,
-            members=record.members,
+            members=members,
             surface=record.surface,
             mcp_refs=record.mcp_refs,
             incarnation_id=(result.get("data") or {}).get("incarnation_id"),
@@ -1287,9 +1325,9 @@ class CoreUnit:
         from ghrah.core.agents import (
             AssemblyError,
             config_to_snapshot,
-            normalize_snapshot_members,
             resolve_assembly,
         )
+        from ghrah.core.agents.members import assembly_snapshot_members
 
         del cmd_ctx
         agent_id = str(payload.get("agent_id") or "").strip()
@@ -1306,15 +1344,14 @@ class CoreUnit:
             spec = AgentAssemblySpec.model_validate(payload.get("spec") or {})
         except ValidationError as error:
             return self._err(f"invalid assembly spec: {error}")
-        spec = spec.model_copy(update={"agent_id": agent_id})
         source = self._require_assembly().source
         try:
             resolved = resolve_assembly(spec, source, workspace_root=self._config.workspace_root)
+            members = assembly_snapshot_members(resolved)
         except AssemblyError as error:
             return self._err(str(error))
         resolved.config = replace(resolved.config, agent_id=agent_id)
         surface = spec.config.surface.model_dump() if spec.config.surface is not None else None
-        members = normalize_snapshot_members([item.model_dump() for item in spec.members])
         await store.save(
             agent_id=agent_id,
             name=resolved.config.name,

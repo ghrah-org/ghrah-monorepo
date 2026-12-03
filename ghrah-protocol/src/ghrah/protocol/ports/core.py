@@ -71,7 +71,12 @@ from ghrah.protocol.views.core import (
     TurnRollbackView,
     TurnView,
 )
-from ghrah.protocol.views.observer_room import RoomFactsQuery, TranscriptFactsView, TurnDetailView
+from ghrah.protocol.views.observer_room import (
+    RoomFactsQuery,
+    TranscriptFactsView,
+    TurnDetailView,
+    TurnNodesPage,
+)
 
 __all__ = [
     "AbilityOperations",
@@ -588,6 +593,12 @@ class TurnOperations(Protocol):
         node_id: str | None = None,
     ) -> TurnRollbackView:
         """从指定轮次节点创建并激活回滚分支。"""
+        ...
+
+    async def nodes_page(
+        self, *, agent_id: AgentId, turn_id: str, before_node_id: str | None = None, limit: int = 50
+    ) -> TurnNodesPage:
+        """从尾部向前读取所属轮次的一页节点。"""
         ...
 
     async def rollback_preview(

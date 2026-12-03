@@ -215,7 +215,10 @@ pre {
   border: 1px solid var(--color-border-strong);
   padding: 0.25rem 0.5rem;
 }
-:global(:root.dark) .markdown-body :deep(th),
+.markdown-body :deep(th) {
+  background: var(--color-surface-2);
+}
+
 .block-video-fallback {
   display: flex;
   flex-direction: column;

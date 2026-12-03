@@ -126,6 +126,31 @@ def test_mcp_member_type_is_normalized_from_legacy_operation_templates() -> None
     assert member.type == "mcp"
 
 
+def test_preserves_each_operation_and_skill_version_within_one_package() -> None:
+    versions = {"workbench_identity": "0.2.0", "workbench_presentation_state": "0.3.0"}
+    rendered = render_assembly(
+        _template(
+            available_members=[
+                {
+                    "namespace": "acme",
+                    "name": "workbench",
+                    "member": f"acme.workbench.{key}",
+                    "version": version,
+                    "ability_type": "external",
+                    "type": "skill" if key == "workbench_identity" else "operation",
+                }
+                for key, version in versions.items()
+            ],
+        ),
+        agent_name="weekly",
+        workspaces=_WORKSPACES,
+        granted=None,
+    )
+    assert {
+        member.member.rsplit(".", 1)[-1]: member.version for member in rendered.spec.members
+    } == (versions)
+
+
 def test_initial_bindings_mark_only_the_selected_members() -> None:
     """创建时选中的初始绑定写进成员轴：未选中的成员仍可见、只是不常驻。"""
     rendered = render_assembly(
@@ -326,3 +351,20 @@ def test_packages_payload_is_no_longer_a_storage_shape() -> None:
     """落库只认成员数组：旧的包级入参在模型层被拒。"""
     with pytest.raises(ValidationError):
         _template(available_members={"packages": [{"package": "ghrah.fs"}]})
+
+
+def test_user_turn_time_policy_enters_assembly_without_other_context_settings() -> None:
+    rendered = render_assembly(
+        _template(
+            context_policy={
+                "overrides": {"current_time_at": "user_turn_start", "include_turn_number": True}
+            }
+        ),
+        agent_name="weekly",
+        workspaces=_WORKSPACES,
+        granted=[_granted()],
+    )
+    assert rendered.spec.config is not None
+    assert rendered.spec.config.context is not None
+    assert rendered.spec.config.context.current_time_at == "user_turn_start"
+    assert rendered.spec.config.context.include_turn_number is True

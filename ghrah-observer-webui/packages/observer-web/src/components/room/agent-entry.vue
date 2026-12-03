@@ -22,7 +22,7 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const style = computed(() => ({
-  "--entry-color": `var(--agent-a${agentColorIndex(props.agentId)})`,
+  "--room-avatar-ring": `var(--agent-a${agentColorIndex(props.agentId)})`,
 }));
 const blocks = computed(() =>
   withTextContent(contentBlocksFromData(props.entry), props.entry.content),
@@ -44,5 +44,6 @@ const blocks = computed(() =>
       <span v-if="targets?.length">{{ targets.map((name) => `@${name}`).join(" ") }}</span>
     </template>
     <EntryContent :project-id="projectId" :content="entry.content" :blocks="blocks" />
+    <slot />
   </EntryRow>
 </template>
