@@ -1,8 +1,16 @@
 """Core 标识和文本输入的基本约束。"""
 
+import json
 import re
 
 from .errors import CoreError
+
+MAX_TEXT_BYTES = 4096
+
+
+def encoded_size(text: str) -> int:
+    """计算文本 JSON 值在 IPC 载荷中的 UTF-8 字节数。"""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
 
 
 def identifier(value: str, label: str) -> None:

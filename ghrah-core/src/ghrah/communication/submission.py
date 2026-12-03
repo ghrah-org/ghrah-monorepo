@@ -3,8 +3,8 @@
 import re
 from dataclasses import dataclass
 
-from ghrah.chat.actor import MAX_TEXT_BYTES, encoded_size
 from ghrah.errors import CoreError
+from ghrah.validation import MAX_TEXT_BYTES, encoded_size
 
 
 class InputError(CoreError):

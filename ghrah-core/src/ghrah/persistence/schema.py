@@ -3,8 +3,9 @@
 import sqlite3
 
 from ghrah.persistence.database import APPLICATION_ID, transaction
+from ghrah.persistence.message_schema import MESSAGE_SCHEMA, migrate_message_deliveries
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 PROJECT_AGENT_SOURCES = """
@@ -48,48 +49,7 @@ SCHEMA = (
     )
     """,
     "CREATE UNIQUE INDEX active_agent_run ON agent_runs (agent_id) WHERE active = 1",
-    """
-    CREATE TABLE messages (
-        message_id TEXT PRIMARY KEY,
-        sender_id TEXT NOT NULL,
-        sender_is_agent INTEGER NOT NULL CHECK (sender_is_agent IN (0, 1)),
-        sender_session_id TEXT,
-        client_request_id TEXT,
-        text TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('request', 'notification', 'response')),
-        reply_to TEXT UNIQUE REFERENCES messages(message_id),
-        FOREIGN KEY (sender_id, sender_session_id) REFERENCES sessions(agent_id, session_id),
-        CHECK ((kind = 'response') = (reply_to IS NOT NULL)),
-        CHECK (sender_is_agent = (sender_session_id IS NOT NULL)),
-        UNIQUE (sender_is_agent, sender_id, client_request_id)
-    )
-    """,
-    """
-    CREATE TABLE deliveries (
-        sequence INTEGER PRIMARY KEY,
-        delivery_id TEXT NOT NULL UNIQUE,
-        message_id TEXT NOT NULL UNIQUE REFERENCES messages(message_id),
-        agent_id TEXT NOT NULL,
-        session_id TEXT NOT NULL,
-        state TEXT NOT NULL CHECK (
-            state IN ('pending', 'processing', 'completed', 'failed', 'interrupted')
-        ),
-        instance_id TEXT,
-        error TEXT,
-        FOREIGN KEY (agent_id, session_id) REFERENCES sessions(agent_id, session_id),
-        FOREIGN KEY (agent_id, instance_id) REFERENCES agent_runs(agent_id, instance_id),
-        CHECK (state <> 'processing' OR instance_id IS NOT NULL)
-    )
-    """,
-    "CREATE INDEX agent_delivery_queue ON deliveries (agent_id, state, sequence)",
-    "CREATE INDEX session_delivery_order ON deliveries (agent_id, session_id, sequence)",
-    "CREATE UNIQUE INDEX processing_delivery ON deliveries (agent_id) WHERE state = 'processing'",
-    """
-    CREATE TABLE turns (
-        turn_id TEXT PRIMARY KEY,
-        delivery_id TEXT NOT NULL UNIQUE REFERENCES deliveries(delivery_id)
-    )
-    """,
+    *MESSAGE_SCHEMA,
     """
     CREATE TABLE ability_packages (
         package TEXT NOT NULL,
@@ -148,16 +108,18 @@ SCHEMA = (
 
 
 def initialize_database(db: sqlite3.Connection) -> None:
-    """打开当前 Core 数据，或原子升级本分支的固定聊天库。"""
+    """打开当前 Core 数据，或原子升级本分支的旧库。"""
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    if owner == APPLICATION_ID and version in (2, 3):
+    if owner == APPLICATION_ID and version in (2, 3, 4):
         with transaction(db):
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
-            db.execute(PROJECT_AGENT_SOURCES)
+            if version <= 3:
+                db.execute(PROJECT_AGENT_SOURCES)
+            migrate_message_deliveries(db)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(
@@ -201,11 +163,11 @@ def _import_fixed_chat(db: sqlite3.Connection) -> None:
     db.execute(
         """
         INSERT INTO deliveries (sequence, delivery_id, message_id, agent_id, session_id, state,
-                                error)
+                                error, reply_message_id)
         SELECT sequence, lower(hex(randomblob(16))), message_id, ?, ?,
                CASE state WHEN 'queued' THEN 'pending' WHEN 'running' THEN 'interrupted'
                     ELSE state END,
-               CASE state WHEN 'running' THEN 'TURN_INTERRUPTED' ELSE error END
+               CASE state WHEN 'running' THEN 'TURN_INTERRUPTED' ELSE error END, reply_id
         FROM fixed_chat_turns
     """,
         (DEFAULT_AGENT_ID, DEFAULT_SESSION_ID),

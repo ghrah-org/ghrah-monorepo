@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ghrah.agents.directory import AgentRun
+from ghrah.validation import identifier
 
 
 class MessageKind(StrEnum):
@@ -25,6 +26,26 @@ class DeliveryState(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class RoomAddress:
+    """宿主确认的项目与 Room 作用域。"""
+
+    project_id: str
+    room_id: str
+
+    def __post_init__(self) -> None:
+        identifier(self.project_id, "项目标识")
+        identifier(self.room_id, "Room 标识")
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryTarget:
+    """一条投递的接收 Agent 与会话。"""
+
+    agent_id: str
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRecord:
     """消息的来源、原始文本和可选的回复引用。"""
 
@@ -36,6 +57,7 @@ class MessageRecord:
     text: str
     kind: MessageKind
     reply_to: str | None = None
+    room: RoomAddress | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +88,14 @@ class MessageReceipt:
     """持久受理结果与是否创建了新消息。"""
 
     turn: TurnRecord
+    created: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MessageBatchReceipt:
+    """同一消息各收件者的轮次，顺序与首次受理时一致。"""
+
+    turns: tuple[TurnRecord, ...]
     created: bool
 
 

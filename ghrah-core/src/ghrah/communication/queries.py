@@ -7,22 +7,25 @@ from ghrah.communication.records import (
     DeliveryState,
     MessageKind,
     MessageRecord,
+    RoomAddress,
     TurnRecord,
 )
 from ghrah.errors import CoreError
 
 TURN_VIEW = """
 SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
-       m.client_request_id, m.text, m.kind, r.message_id AS reply_id, r.text AS reply_text
+       m.client_request_id, m.text, m.kind, m.project_id, m.room_id,
+       r.message_id AS reply_id, r.text AS reply_text
 FROM deliveries d
 JOIN turns t ON t.delivery_id = d.delivery_id
 JOIN messages m ON m.message_id = d.message_id
-LEFT JOIN messages r ON r.reply_to = d.message_id
+LEFT JOIN messages r ON r.message_id = d.reply_message_id
 """
 
 
 def turn_record(row: sqlite3.Row) -> TurnRecord:
     """从一次一致性读取构造不可变轮次。"""
+    room = RoomAddress(row["project_id"], row["room_id"]) if row["room_id"] is not None else None
     message = MessageRecord(
         row["message_id"],
         row["sender_id"],
@@ -31,6 +34,7 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["client_request_id"],
         row["text"],
         MessageKind(row["kind"]),
+        room=room,
     )
     delivery = DeliveryRecord(
         row["sequence"],
@@ -52,6 +56,7 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
             row["reply_text"],
             MessageKind.RESPONSE,
             message.message_id,
+            room,
         )
     return TurnRecord(row["turn_id"], message, delivery, reply)
 

@@ -1,0 +1,124 @@
+import sqlite3
+from contextlib import closing
+
+import pytest
+from ghrah.agents.directory import AgentTemplate
+from ghrah.communication.records import DeliveryState, DeliveryTarget, MessageKind, RoomAddress
+from ghrah.communication.submission import Submission
+from ghrah.core import Core, open_core
+from ghrah.errors import CoreError
+
+
+def _target(core: Core, name: str) -> DeliveryTarget:
+    agent = core.agents.create(name, "worker")
+    (session,) = core.agents.sessions(agent.agent_id)
+    return DeliveryTarget(agent.agent_id, session.session_id)
+
+
+def test_shared_input_keeps_independent_reply_and_context_after_restart(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    submission = Submission("shared", "同一条输入")
+    room = RoomAddress("project", "room")
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        a, b = targets = (_target(core, "甲"), _target(core, "乙"))
+        receipt = core.messages.accept_external_many("viewer", targets, submission, room=room)
+        left, right = receipt.turns
+        assert receipt.created and left.message == right.message
+        assert left.message.room == room
+        assert left.delivery.delivery_id != right.delivery.delivery_id
+        assert left.turn_id != right.turn_id
+        with closing(sqlite3.connect(database)) as reader:
+            assert reader.execute("SELECT count(*) FROM messages").fetchone() == (1,)
+        run_a = core.agents.attach_run(a.agent_id, "run-a")
+        run_b = core.agents.attach_run(b.agent_id, "run-b")
+        claim_a, claim_b = core.messages.claim(run_a), core.messages.claim(run_b)
+        assert claim_a.turn == core.messages.turn(a.agent_id, left.turn_id)
+        assert claim_b.turn == core.messages.turn(b.agent_id, right.turn_id)
+        settled_b = core.messages.complete(claim_b, "乙的回复")
+        assert core.messages.turn(a.agent_id, left.turn_id).reply is None
+        settled_a = core.messages.complete(claim_a, "甲的回复")
+        assert settled_a.reply.message_id != settled_b.reply.message_id
+        assert settled_a.reply.reply_to == settled_b.reply.reply_to == left.message.message_id
+        with pytest.raises(CoreError, match="轮次不存在"):
+            core.messages.turn(a.agent_id, right.turn_id)
+        core.messages.accept_external_many("viewer", targets, Submission("next", "继续"), room=room)
+    with open_core(database) as core:
+        replay = core.messages.accept_external_many("viewer", targets, submission, room=room)
+        assert not replay.created and replay.turns == (settled_a, settled_b)
+        for target, expected in ((a, "甲的回复"), (b, "乙的回复")):
+            run = core.agents.attach_run(target.agent_id, f"restored-{target.agent_id}")
+            claim = core.messages.claim(run)
+            assert claim.turn.message.client_request_id == "next"
+            assert [message.text for message in core.messages.context(claim)] == [
+                "同一条输入",
+                expected,
+            ]
+
+
+def test_replay_conflicts_for_changed_scope_recipients_order_or_text(tmp_path):
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
+        a = _target(core, "甲")
+        b = _target(core, "乙")
+        c = _target(core, "丙")
+        room = RoomAddress("project", "room")
+        payload = Submission("same-key", "问题")
+        first = core.messages.accept_external_many("viewer", (a, b), payload, room=room)
+        for targets, request, scope in (
+            ((b, a), payload, room),
+            ((a,), payload, room),
+            ((a, c), payload, room),
+            ((a, b), Submission("same-key", "不同文本"), room),
+            ((a, b), payload, RoomAddress("project", "other")),
+            ((a, b), payload, None),
+        ):
+            with pytest.raises(CoreError) as conflict:
+                core.messages.accept_external_many("viewer", targets, request, room=scope)
+            assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+        for invalid in ((), (a, a)):
+            with pytest.raises(CoreError) as error:
+                core.messages.accept_external_many("viewer", invalid, payload, room=room)
+            assert error.value.code == "INVALID_ARGUMENT"
+        replay = core.messages.accept_external_many("viewer", [a, b], payload, room=room)
+        assert not replay.created and replay.turns == first.turns
+
+
+def test_failed_second_delivery_rolls_back_message_and_first_turn(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        targets = (_target(core, "甲"), _target(core, "乙"))
+        request = Submission("atomic", "全部受理")
+        with closing(sqlite3.connect(database)) as writer:
+            writer.execute("""
+                CREATE TRIGGER reject_second_delivery BEFORE INSERT ON deliveries
+                WHEN EXISTS (SELECT 1 FROM deliveries WHERE message_id = NEW.message_id)
+                BEGIN SELECT RAISE(ABORT, 'second delivery rejected'); END
+            """)
+            with pytest.raises(sqlite3.IntegrityError, match="second delivery rejected"):
+                core.messages.accept_external_many("viewer", targets, request)
+            for table in ("messages", "deliveries", "turns"):
+                assert writer.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+            writer.execute("DROP TRIGGER reject_second_delivery")
+        receipt = core.messages.accept_external_many("viewer", targets, request)
+        assert receipt.created and len(receipt.turns) == 2
+
+
+def test_agent_batch_notifications_appear_in_sent_order_without_replies(tmp_path):
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
+        source, a, b = (_target(core, name) for name in ("发送者", "甲", "乙"))
+        run = core.agents.attach_run(source.agent_id, "sender-run")
+        request = Submission("notice", "通知")
+        batch = core.messages.send_many(
+            run, source.session_id, (a, b), request, kind=MessageKind.NOTIFICATION
+        )
+        replay = core.messages.send_many(
+            run, source.session_id, (a, b), request, kind=MessageKind.NOTIFICATION
+        )
+        assert not replay.created and replay.turns == batch.turns
+        for receiver in (a, b):
+            active = core.agents.attach_run(receiver.agent_id, f"run-{receiver.agent_id}")
+            completed = core.messages.complete(core.messages.claim(active))
+            assert completed.delivery.state == DeliveryState.COMPLETED
+            assert completed.reply is None
+        sent = core.messages.sent(source.agent_id, source.session_id)
+        assert [turn.delivery.agent_id for turn in sent] == [a.agent_id, b.agent_id]
+        assert len({turn.message.message_id for turn in sent}) == 1

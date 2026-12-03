@@ -1,23 +1,27 @@
 """消息受理、定向队列与一次运行实例的轮次结算。"""
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
 from ghrah.agents.directory import AgentRun, require_run, require_session
-from ghrah.chat.actor import MAX_REPLY_BYTES, Message, encoded_size
+from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.queries import TURN_VIEW, turn_record, validate_page
 from ghrah.communication.records import (
     DeliveryClaim,
     DeliveryState,
+    DeliveryTarget,
+    MessageBatchReceipt,
     MessageKind,
     MessageReceipt,
+    RoomAddress,
     TurnRecord,
 )
 from ghrah.communication.submission import InputError, Submission
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
-from ghrah.validation import identifier
+from ghrah.validation import encoded_size, identifier
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,10 +44,24 @@ class MessageService:
         self, sender_id: str, agent_id: str, session_id: str, submission: Submission
     ) -> MessageReceipt:
         """受理来自宿主已验证身份的外部请求。"""
+        receipt = self.accept_external_many(
+            sender_id, (DeliveryTarget(agent_id, session_id),), submission
+        )
+        return MessageReceipt(receipt.turns[0], receipt.created)
+
+    def accept_external_many(
+        self,
+        sender_id: str,
+        targets: Sequence[DeliveryTarget],
+        submission: Submission,
+        *,
+        room: RoomAddress | None = None,
+    ) -> MessageBatchReceipt:
+        """原子受理一个外部请求及宿主核定的全部接收会话。"""
         identifier(sender_id, "外部发送者标识")
         with transaction(self._db):
             return self._accept(
-                _Sender(sender_id, None), agent_id, session_id, submission, MessageKind.REQUEST
+                _Sender(sender_id, None), tuple(targets), submission, MessageKind.REQUEST, room
             )
 
     def send(
@@ -57,50 +75,73 @@ class MessageService:
         kind: MessageKind = MessageKind.REQUEST,
     ) -> MessageReceipt:
         """由当前 Agent 实例向另一会话发送请求或通知。"""
+        receipt = self.send_many(
+            run, sender_session, (DeliveryTarget(agent_id, session_id),), submission, kind=kind
+        )
+        return MessageReceipt(receipt.turns[0], receipt.created)
+
+    def send_many(
+        self,
+        run: AgentRun,
+        sender_session: str,
+        targets: Sequence[DeliveryTarget],
+        submission: Submission,
+        *,
+        kind: MessageKind = MessageKind.REQUEST,
+    ) -> MessageBatchReceipt:
+        """由当前 Agent 原子地向多个会话发送同一请求或通知。"""
         if kind not in (MessageKind.REQUEST, MessageKind.NOTIFICATION):
             raise CoreError("INVALID_ARGUMENT", "只可发送请求或通知")
         with transaction(self._db) as db:
             require_run(db, run)
             require_session(db, run.agent_id, sender_session)
             return self._accept(
-                _Sender(run.agent_id, sender_session), agent_id, session_id, submission, kind
+                _Sender(run.agent_id, sender_session), tuple(targets), submission, kind
             )
 
     def _accept(
         self,
         sender: _Sender,
-        agent_id: str,
-        session_id: str,
+        targets: tuple[DeliveryTarget, ...],
         submission: Submission,
         kind: MessageKind,
-    ) -> MessageReceipt:
-        require_session(self._db, agent_id, session_id)
+        room: RoomAddress | None = None,
+    ) -> MessageBatchReceipt:
+        if not targets or len(set(targets)) != len(targets):
+            raise InputError("INVALID_ARGUMENT", "接收会话不能为空或重复")
         previous = self._db.execute(
             TURN_VIEW
             + """
             WHERE m.sender_is_agent = ? AND m.sender_id = ? AND m.client_request_id = ?
-        """,
+            ORDER BY d.sequence
+            """,
             (sender.is_agent, sender.sender_id, submission.client_request_id),
-        ).fetchone()
-        if previous is not None:
-            turn = turn_record(previous)
-            original = (
-                turn.delivery.agent_id,
-                turn.delivery.session_id,
-                turn.message.sender_session_id,
-                turn.message.text,
-                turn.message.kind,
+        ).fetchall()
+        if previous:
+            turns = tuple(turn_record(row) for row in previous)
+            message = turns[0].message
+            accepted_targets = tuple(
+                DeliveryTarget(turn.delivery.agent_id, turn.delivery.session_id) for turn in turns
             )
-            if original != (agent_id, session_id, sender.session_id, submission.text, kind):
+            original = (
+                accepted_targets,
+                message.sender_session_id,
+                message.text,
+                message.kind,
+                message.room,
+            )
+            if original != (targets, sender.session_id, submission.text, kind, room):
                 raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
-            return MessageReceipt(turn, False)
-        message_id, delivery_id, turn_id = uuid4().hex, uuid4().hex, uuid4().hex
+            return MessageBatchReceipt(turns, False)
+        for target in targets:
+            require_session(self._db, target.agent_id, target.session_id)
+        message_id = uuid4().hex
         self._db.execute(
             """
             INSERT INTO messages (message_id, sender_id, sender_is_agent, sender_session_id,
-                                  client_request_id, text, kind)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
+                                  client_request_id, text, kind, project_id, room_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
             (
                 message_id,
                 sender.sender_id,
@@ -109,17 +150,24 @@ class MessageService:
                 submission.client_request_id,
                 submission.text,
                 kind,
+                room.project_id if room else None,
+                room.room_id if room else None,
             ),
         )
-        self._db.execute(
-            """
-            INSERT INTO deliveries (delivery_id, message_id, agent_id, session_id, state)
-            VALUES (?, ?, ?, ?, 'pending')
-        """,
-            (delivery_id, message_id, agent_id, session_id),
+        for target in targets:
+            delivery_id = uuid4().hex
+            self._db.execute(
+                """
+                INSERT INTO deliveries (delivery_id, message_id, agent_id, session_id, state)
+                VALUES (?, ?, ?, ?, 'pending')
+                """,
+                (delivery_id, message_id, target.agent_id, target.session_id),
+            )
+            self._db.execute("INSERT INTO turns VALUES (?, ?)", (uuid4().hex, delivery_id))
+        rows = self._db.execute(
+            TURN_VIEW + " WHERE d.message_id = ? ORDER BY d.sequence", (message_id,)
         )
-        self._db.execute("INSERT INTO turns VALUES (?, ?)", (turn_id, delivery_id))
-        return MessageReceipt(self.turn(agent_id, turn_id), True)
+        return MessageBatchReceipt(tuple(turn_record(row) for row in rows), True)
 
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""
@@ -221,8 +269,10 @@ class MessageService:
         """原子提交请求回复和完成状态，通知只提交完成状态。"""
         with transaction(self._db) as db:
             turn = self.require_claim(claim)
+            reply_id = None
             if turn.message.kind == MessageKind.REQUEST:
                 _validate_reply(reply)
+                reply_id = uuid4().hex
                 db.execute(
                     """
                     INSERT INTO messages (message_id, sender_id, sender_is_agent, sender_session_id,
@@ -230,7 +280,7 @@ class MessageService:
                     VALUES (?, ?, 1, ?, ?, 'response', ?)
                 """,
                     (
-                        uuid4().hex,
+                        reply_id,
                         claim.run.agent_id,
                         turn.delivery.session_id,
                         reply,
@@ -240,8 +290,9 @@ class MessageService:
             elif reply is not None:
                 raise CoreError("INVALID_ARGUMENT", "通知无需回复")
             db.execute(
-                "UPDATE deliveries SET state = 'completed' WHERE delivery_id = ?",
-                (turn.delivery.delivery_id,),
+                "UPDATE deliveries SET state = 'completed', reply_message_id = ? "
+                "WHERE delivery_id = ?",
+                (reply_id, turn.delivery.delivery_id),
             )
             return self.turn(claim.run.agent_id, turn.turn_id)
 

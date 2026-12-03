@@ -1,0 +1,135 @@
+import sqlite3
+from contextlib import closing
+
+import pytest
+from ghrah.agents.directory import AgentTemplate
+from ghrah.communication.records import DeliveryState
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+from ghrah.persistence.schema import SCHEMA_VERSION
+
+_V4_MESSAGES = """
+    CREATE TABLE messages (
+        message_id TEXT PRIMARY KEY,
+        sender_id TEXT NOT NULL,
+        sender_is_agent INTEGER NOT NULL CHECK (sender_is_agent IN (0, 1)),
+        sender_session_id TEXT,
+        client_request_id TEXT,
+        text TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('request', 'notification', 'response')),
+        reply_to TEXT UNIQUE REFERENCES messages(message_id),
+        FOREIGN KEY (sender_id, sender_session_id) REFERENCES sessions(agent_id, session_id),
+        CHECK ((kind = 'response') = (reply_to IS NOT NULL)),
+        CHECK (sender_is_agent = (sender_session_id IS NOT NULL)),
+        UNIQUE (sender_is_agent, sender_id, client_request_id)
+    )
+;
+    CREATE TABLE deliveries (
+        sequence INTEGER PRIMARY KEY,
+        delivery_id TEXT NOT NULL UNIQUE,
+        message_id TEXT NOT NULL UNIQUE REFERENCES messages(message_id),
+        agent_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (
+            state IN ('pending', 'processing', 'completed', 'failed', 'interrupted')
+        ),
+        instance_id TEXT,
+        error TEXT,
+        FOREIGN KEY (agent_id, session_id) REFERENCES sessions(agent_id, session_id),
+        FOREIGN KEY (agent_id, instance_id) REFERENCES agent_runs(agent_id, instance_id),
+        CHECK (state <> 'processing' OR instance_id IS NOT NULL)
+    )
+;
+    CREATE TABLE turns (
+        turn_id TEXT PRIMARY KEY,
+        delivery_id TEXT NOT NULL UNIQUE REFERENCES deliveries(delivery_id)
+    );
+"""
+
+
+def _legacy_database(path, version: int, *, wrong_reply_session: bool = False):
+    with open_core(path, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("旧 Agent", "worker")
+        (session,) = core.agents.sessions(agent.agent_id)
+        other = core.agents.create_session(agent.agent_id, "另一会话")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.executescript("DROP TABLE turns; DROP TABLE deliveries; DROP TABLE messages;")
+        db.executescript(_V4_MESSAGES)
+        if version < 4:
+            db.execute("DROP TABLE project_agent_sources")
+        if version < 3:
+            db.execute("ALTER TABLE ability_packages DROP COLUMN definition_digest")
+        db.execute(f"PRAGMA user_version = {version}")
+        for key, message, text in (("first", "input", "旧请求"), ("pending", "next", "待执行")):
+            db.execute(
+                """INSERT INTO messages
+                    (message_id, sender_id, sender_is_agent, client_request_id, text, kind)
+                    VALUES (?, 'viewer', 0, ?, ?, 'request')""",
+                (message, key, text),
+            )
+        db.execute(
+            """INSERT INTO messages
+                (message_id, sender_id, sender_is_agent, sender_session_id, text, kind, reply_to)
+                VALUES ('response', ?, 1, ?, '旧回复', 'response', 'input')""",
+            (agent.agent_id, (other if wrong_reply_session else session).session_id),
+        )
+        for seq, delivery, turn, message, state in (
+            (8, "old-delivery", "old-turn", "input", "completed"),
+            (17, "old-pending", "next-turn", "next", "pending"),
+        ):
+            db.execute(
+                """INSERT INTO deliveries
+                    (sequence, delivery_id, message_id, agent_id, session_id, state)
+                    VALUES (?, ?, ?, ?, ?, ?)""",
+                (seq, delivery, message, agent.agent_id, session.session_id, state),
+            )
+            db.execute("INSERT INTO turns VALUES (?, ?)", (turn, delivery))
+    return agent.agent_id, session.session_id
+
+
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_upgrade_shared_message_schema_preserves_legacy_receipts_and_order(tmp_path, version):
+    database = tmp_path / "core.sqlite3"
+    agent, session = _legacy_database(database, version)
+    with open_core(database) as core:
+        first, pending = core.messages.mailbox(agent, session)
+        assert (first.turn_id, first.message.message_id, first.delivery.delivery_id) == (
+            "old-turn",
+            "input",
+            "old-delivery",
+        )
+        assert (first.delivery.sequence, pending.delivery.sequence) == (8, 17)
+        assert first.reply.message_id == "response"
+        assert first.reply.reply_to == "input"
+        assert pending.delivery.state == DeliveryState.PENDING
+        seen = core.messages.accept_external(
+            "viewer", agent, session, Submission("first", "旧请求")
+        )
+        assert not seen.created and seen.turn == first
+        run = core.agents.attach_run(agent, "migration-run")
+        assert core.messages.claim(run).turn.turn_id == pending.turn_id
+    with open_core(database) as core:
+        assert core.messages.mailbox(agent, session)[0] == first
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute(
+            "SELECT reply_message_id FROM deliveries WHERE sequence = 8"
+        ).fetchone() == ("response",)
+
+
+def test_failed_upgrade_preserves_version_old_rows_and_schema(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    _legacy_database(database, 4, wrong_reply_session=True)
+    with pytest.raises(sqlite3.IntegrityError), open_core(database):
+        pytest.fail("旧回复无法关联到投递所属会话")
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute(
+            "SELECT reply_to FROM messages WHERE message_id = 'response'"
+        ).fetchone() == ("input",)
+        assert db.execute(
+            "SELECT delivery_id FROM turns WHERE turn_id = 'old-turn'"
+        ).fetchone() == ("old-delivery",)
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name LIKE '%_v5'").fetchall() == []

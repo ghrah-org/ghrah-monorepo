@@ -1,12 +1,12 @@
 """固定文本 Agent 的可注入模型与串行接收入口。"""
 
-import json
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from ghrah.chat.runner import AgentRunner
+from ghrah.validation import MAX_TEXT_BYTES as MAX_TEXT_BYTES
+from ghrah.validation import encoded_size as encoded_size
 
-MAX_TEXT_BYTES = 4096
 MAX_REPLY_BYTES = 16384
 
 
@@ -32,11 +32,6 @@ class ModelError(ValueError):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
-
-
-def encoded_size(text: str) -> int:
-    """计算文本 JSON 值在 IPC 载荷中的 UTF-8 字节数。"""
-    return len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
 
 
 class ActorAgent:
