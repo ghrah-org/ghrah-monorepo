@@ -38,11 +38,37 @@ def _run_in_thread(coroutine: Any) -> Any:
     return result["value"]
 
 
+_LOOP: asyncio.AbstractEventLoop | None = None
+_LOOP_THREAD: threading.Thread | None = None
+_LOOP_LOCK = threading.Lock()
+
+
+def _shared_loop() -> asyncio.AbstractEventLoop:
+    """返回长期存活的同步调用事件循环。
+
+    不能每次 ``asyncio.run``：ChatFormat 内部的 async HTTP client 会绑定到
+    第一次使用的事件循环，循环关闭后下一次调用报 ``Event loop is closed``。
+    """
+    global _LOOP, _LOOP_THREAD
+    with _LOOP_LOCK:
+        if _LOOP is None or _LOOP.is_closed() or not _LOOP.is_running():
+            loop = asyncio.new_event_loop()
+            thread = threading.Thread(
+                target=loop.run_forever,
+                name="ghrah-evolution-completion-loop",
+                daemon=True,
+            )
+            thread.start()
+            _LOOP = loop
+            _LOOP_THREAD = thread
+        return _LOOP
+
+
 def _run(coroutine: Any) -> Any:
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(coroutine)
+        return asyncio.run_coroutine_threadsafe(coroutine, _shared_loop()).result()
     return _run_in_thread(coroutine)
 
 
