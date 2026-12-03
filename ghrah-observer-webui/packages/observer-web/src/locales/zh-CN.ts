@@ -1881,15 +1881,17 @@ export default {
       close: "关闭",
       copyId: "复制 ID",
       create: "创建任务",
+      createAndStart: "创建并启动",
       creating: "创建中…",
       ended: "已结束",
       newTask: "新建任务",
-      queued: "已入队（worker 自动执行）",
+      queued: "已排队",
       refresh: "刷新",
       rollback: "回退已采纳版本",
       run: "运行",
       running: "运行中…",
       selectVisible: "全选可见",
+      start: "启动",
     },
     sidebar: {
       tasks: "Tasks",
@@ -1907,6 +1909,7 @@ export default {
     },
     status: {
       created: "已创建",
+      queued: "已排队",
       ingesting: "采集中",
       analyzing: "分析中",
       running: "运行中",
@@ -2070,7 +2073,7 @@ export default {
     },
     modal: {
       title: "新建 Evolution 任务",
-      sub: "从当前发行版的会话轨迹与已安装 ability 中选择；创建后 worker 自动执行。",
+      sub: "从当前发行版的会话轨迹与已安装 ability 中选择；创建后可手动启动。",
       trajectories: "会话轨迹",
       selected: "{n} selected",
       search: "搜索标题 / project / ability",
@@ -2101,6 +2104,7 @@ export default {
     },
     toast: {
       created: "任务已创建：{id}",
+      createdAndStarted: "任务已创建并启动：{id}",
       refreshed: "已刷新",
       refreshFailed: "刷新失败：{message}",
       apiFailed: "API 连接失败：{message}",

@@ -14,6 +14,7 @@ const emit = defineEmits<{ close: [] }>();
 
 type TaskStatus =
   | "created"
+  | "queued"
   | "ingesting"
   | "analyzing"
   | "running"
@@ -218,6 +219,7 @@ const selectedTask = computed(
 );
 const selectedAbilityName = computed(() => selectedAbility.value);
 const activeStatuses = new Set<TaskStatus>([
+  "queued",
   "ingesting",
   "analyzing",
   "running",
@@ -346,6 +348,7 @@ function statusLabel(status: string): string {
 function statusColor(status: string): string {
   const map: Record<string, string> = {
     created: "created",
+    queued: "running",
     ingesting: "ingesting",
     analyzing: "analyzing",
     running: "running",
@@ -518,7 +521,7 @@ function selectVisible(): void {
   selectedSessions.value = new Set(filteredTrajectories.value.map((item) => trajectoryKey(item)));
 }
 
-async function createTask(): Promise<void> {
+async function createTask(startAfter = false): Promise<void> {
   formError.value = "";
   if (!canCreate.value) {
     formError.value = t("evolution.modal.createError");
@@ -541,8 +544,19 @@ async function createTask(): Promise<void> {
     closeTaskModal();
     await loadTasks();
     selectedId.value = created.task_id;
-    startEvents(created.task_id);
-    toast(t("evolution.toast.created", { id: created.task_id }), "ok");
+    if (startAfter) {
+      try {
+        await api(`/api/v1/evolution/tasks/${encodeURIComponent(created.task_id)}/start`, {
+          method: "POST",
+        });
+        startEvents(created.task_id);
+        toast(t("evolution.toast.createdAndStarted", { id: created.task_id }), "ok");
+      } catch (error) {
+        toast(t("evolution.toast.startFailed", { message: String(error) }), "err");
+      }
+    } else {
+      toast(t("evolution.toast.created", { id: created.task_id }), "ok");
+    }
   } catch (error) {
     formError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -573,10 +587,16 @@ function selectTask(id: string): void {
 async function startTask(): Promise<void> {
   if (!selectedTask.value) return;
   try {
-    await api(`/api/v1/evolution/tasks/${encodeURIComponent(selectedTask.value.task_id)}/run`, {
-      method: "POST",
-    });
+    const result = await api<{ job?: string; status?: string }>(
+      `/api/v1/evolution/tasks/${encodeURIComponent(selectedTask.value.task_id)}/start`,
+      { method: "POST" },
+    );
+    if (result.job === "not_pending") {
+      toast(t("evolution.toast.startFailed", { message: result.status || result.job }), "err");
+      return;
+    }
     toast(t("evolution.toast.started"), "ok");
+    await loadTasks();
     await refreshSelected();
     startEvents(selectedTask.value.task_id);
   } catch (error) {
@@ -728,6 +748,9 @@ function stageModel(task: EvolutionTask) {
   let danger = -1;
   let done = 0;
   if (task.status === "created") {
+    active = 0;
+    done = 0;
+  } else if (task.status === "queued") {
     active = 0;
     done = 0;
   } else if (task.status === "ingesting") {
@@ -1701,20 +1724,19 @@ onUnmounted(() => {
                       class="btn primary"
                       type="button"
                       :disabled="
-                        selectedTaskRunning ||
                         selectedTaskTerminal ||
-                        selectedTask.status === 'created'
+                        (selectedTaskRunning && selectedTask.status !== 'queued')
                       "
                       @click="startTask"
                     >
                       {{
-                        selectedTaskRunning
-                          ? $t("evolution.actions.running")
-                          : selectedTask.status === "created"
-                            ? $t("evolution.actions.queued")
+                        selectedTask.status === "created" || selectedTask.status === "queued"
+                          ? $t("evolution.actions.start")
+                          : selectedTaskRunning
+                            ? $t("evolution.actions.running")
                             : selectedTaskTerminal
                               ? $t("evolution.actions.ended")
-                              : $t("evolution.actions.run")
+                              : $t("evolution.actions.start")
                       }}
                     </button>
                     <button
@@ -2029,12 +2051,22 @@ onUnmounted(() => {
             {{ $t("evolution.actions.cancel") }}
           </button>
           <button
+            class="btn"
+            type="button"
+            :disabled="!canCreate || submitting"
+            @click="createTask()"
+          >
+            {{ submitting ? $t("evolution.actions.creating") : $t("evolution.actions.create") }}
+          </button>
+          <button
             class="btn primary"
             type="button"
             :disabled="!canCreate || submitting"
-            @click="createTask"
+            @click="createTask(true)"
           >
-            {{ submitting ? $t("evolution.actions.creating") : $t("evolution.actions.create") }}
+            {{
+              submitting ? $t("evolution.actions.creating") : $t("evolution.actions.createAndStart")
+            }}
           </button>
         </div>
       </div>

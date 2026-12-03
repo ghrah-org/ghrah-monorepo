@@ -130,6 +130,106 @@ describe("Evolution page", () => {
     });
   });
 
+  it("starts a paused task from the inspector", async () => {
+    const paused = { ...TASK, task_id: "evo-paused", status: "created" };
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/evo-paused/start") && init?.method === "POST") {
+        return response({ task_id: "evo-paused", job: "queued" });
+      }
+      if (url.endsWith("/api/v1/evolution/tasks")) return response([paused]);
+      if (url.includes("/catalog/trajectories")) return response([]);
+      if (url.includes("/catalog/abilities")) return response([]);
+      if (url.endsWith("/api/v1/evolution/models")) return response([]);
+      return response({});
+    });
+
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-paused"));
+    const start = wrapper.findAll("button").find((button) => button.text().trim() === "Start")!;
+    expect(start.attributes("disabled")).toBeUndefined();
+    await start.trigger("click");
+
+    await vi.waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(
+          ([url, init]) =>
+            String(url).endsWith("/api/v1/evolution/tasks/evo-paused/start") &&
+            init?.method === "POST",
+        );
+      expect(call).toBeTruthy();
+    });
+  });
+
+  it("creates a task and starts it explicitly", async () => {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/evolution/tasks") && init?.method === "POST") {
+        return response({ ...TASK, task_id: "evo-create-start", status: "created" });
+      }
+      if (url.endsWith("/api/v1/evolution/tasks")) return response([TASK]);
+      if (url.endsWith("/evo-create-start/start") && init?.method === "POST") {
+        return response({ task_id: "evo-create-start", job: "queued" });
+      }
+      if (url.includes("/catalog/trajectories")) {
+        return response([
+          {
+            session_id: "s1",
+            project_id: "p1",
+            project_name: "Project One",
+            branch_id: "b1",
+            title: "Demo trajectory",
+            node_count: 2,
+            updated_at: "2026-11-30T00:00:00Z",
+            ability_names: ["tool-a"],
+          },
+        ]);
+      }
+      if (url.includes("/catalog/abilities")) {
+        return response([
+          {
+            full_name: "demo.cutter",
+            version: "0.1.0",
+            title: "Demo ability",
+            member_count: 1,
+            skill_count: 1,
+          },
+        ]);
+      }
+      if (url.endsWith("/api/v1/evolution/models")) {
+        return response([{ name: "demo-model", model_name: "demo-model" }]);
+      }
+      return response({});
+    });
+
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-test-1"));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("New task"))!
+      .trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("Demo trajectory"));
+    await wrapper.find('input[type="checkbox"]').setValue(true);
+    await wrapper.find('input[type="radio"]').setValue(true);
+    const createAndStart = wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Create & start"))!;
+    await vi.waitFor(() => expect(createAndStart.attributes("disabled")).toBeUndefined());
+    await createAndStart.trigger("click");
+
+    await vi.waitFor(() => {
+      const call = vi
+        .mocked(fetch)
+        .mock.calls.find(
+          ([url, init]) =>
+            String(url).endsWith("/api/v1/evolution/tasks/evo-create-start/start") &&
+            init?.method === "POST",
+        );
+      expect(call).toBeTruthy();
+    });
+  });
+
   it("allows selecting trajectories across projects with the same name", async () => {
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
