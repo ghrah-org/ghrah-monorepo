@@ -1958,7 +1958,7 @@ export default {
       rollback: "Roll back adopted version",
       run: "Run",
       running: "Running...",
-      selectVisible: "Select visible",
+      selectVisible: "Select project",
     },
     sidebar: {
       tasks: "Tasks",

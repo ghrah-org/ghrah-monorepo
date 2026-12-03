@@ -1889,7 +1889,7 @@ export default {
       rollback: "回退已采纳版本",
       run: "运行",
       running: "运行中…",
-      selectVisible: "全选可见",
+      selectVisible: "全选当前项目",
     },
     sidebar: {
       tasks: "Tasks",

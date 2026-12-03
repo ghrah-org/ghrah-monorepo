@@ -245,12 +245,31 @@ const filteredTrajectories = computed(() => {
 const trajectoryGroups = computed(() => {
   const groups = new Map<string, TrajectoryItem[]>();
   for (const item of filteredTrajectories.value) {
-    const key = item.project_name || item.project_id;
+    const key = item.project_id || item.project_name || "unknown";
     const list = groups.get(key) ?? [];
     list.push(item);
     groups.set(key, list);
   }
-  return [...groups.entries()];
+  const nameCounts = new Map<string, number>();
+  for (const items of groups.values()) {
+    const name = items[0]?.project_name || items[0]?.project_id || "unknown";
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  return [...groups.entries()].map(([projectId, items]) => {
+    const name = items[0]?.project_name || projectId;
+    return {
+      projectId,
+      name,
+      // 同名 project 很常见（例如多个“客户”），附加短 id 便于区分。
+      label: (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${projectId.slice(0, 8)}` : name,
+      items,
+    };
+  });
+});
+
+const selectedProjectId = computed(() => {
+  const first = catalog.trajectories.find((item) => selectedSessions.value.has(item.session_id));
+  return first?.project_id ?? null;
 });
 
 const selectedProjectCount = computed(() => {
@@ -478,9 +497,16 @@ function closeTaskModal(): void {
 }
 
 function toggleSession(sessionId: string): void {
+  const item = catalog.trajectories.find((trajectory) => trajectory.session_id === sessionId);
   const next = new Set(selectedSessions.value);
-  if (next.has(sessionId)) next.delete(sessionId);
-  else next.add(sessionId);
+  if (next.has(sessionId)) {
+    next.delete(sessionId);
+  } else {
+    const scope = selectedProjectId.value;
+    // 第一切片只允许同一 project；切到另一个 project 时改为只选这一条。
+    if (scope && item?.project_id && item.project_id !== scope) next.clear();
+    next.add(sessionId);
+  }
   selectedSessions.value = next;
 }
 
@@ -489,8 +515,12 @@ function selectAbility(fullName: string): void {
 }
 
 function selectVisible(): void {
-  const next = new Set(selectedSessions.value);
-  for (const item of filteredTrajectories.value) next.add(item.session_id);
+  const scope = selectedProjectId.value ?? filteredTrajectories.value[0]?.project_id;
+  if (!scope) return;
+  const next = new Set<string>();
+  for (const item of filteredTrajectories.value) {
+    if (item.project_id === scope) next.add(item.session_id);
+  }
   selectedSessions.value = next;
 }
 
@@ -1808,12 +1838,17 @@ onUnmounted(() => {
                   {{ $t("evolution.modal.noMatch") }}
                 </div>
                 <template v-else>
-                  <template v-for="[project, items] in trajectoryGroups" :key="project">
+                  <template v-for="group in trajectoryGroups" :key="group.projectId">
                     <div class="catalog-group">
-                      {{ $t("evolution.modal.projectGroup", { project, n: items.length }) }}
+                      {{
+                        $t("evolution.modal.projectGroup", {
+                          project: group.label,
+                          n: group.items.length,
+                        })
+                      }}
                     </div>
                     <label
-                      v-for="item in items"
+                      v-for="item in group.items"
                       :key="item.session_id"
                       class="trajectory-row"
                       :class="{ checked: selectedSessions.has(item.session_id) }"

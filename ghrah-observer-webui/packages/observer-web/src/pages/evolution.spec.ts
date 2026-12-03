@@ -129,4 +129,88 @@ describe("Evolution page", () => {
       });
     });
   });
+
+  it("keeps select-project scoped when projects share a name", async () => {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/evolution/tasks")) return response([TASK]);
+      if (url.includes("/catalog/trajectories")) {
+        return response([
+          {
+            session_id: "s1",
+            project_id: "p1",
+            project_name: "Customer",
+            branch_id: "b1",
+            title: "First project",
+            node_count: 2,
+            updated_at: "2026-11-30T00:00:00Z",
+            ability_names: ["tool-a"],
+          },
+          {
+            session_id: "s2",
+            project_id: "p1",
+            project_name: "Customer",
+            branch_id: "b2",
+            title: "First project 2",
+            node_count: 2,
+            updated_at: "2026-11-30T00:00:00Z",
+            ability_names: ["tool-a"],
+          },
+          {
+            session_id: "s3",
+            project_id: "p2",
+            project_name: "Customer",
+            branch_id: "b3",
+            title: "Second project",
+            node_count: 2,
+            updated_at: "2026-11-30T00:00:00Z",
+            ability_names: ["tool-a"],
+          },
+        ]);
+      }
+      if (url.includes("/catalog/abilities")) {
+        return response([
+          {
+            full_name: "demo.cutter",
+            version: "0.1.0",
+            title: "Demo ability",
+            member_count: 1,
+            skill_count: 1,
+          },
+        ]);
+      }
+      if (url.endsWith("/api/v1/evolution/models")) {
+        return response([{ name: "demo-model", model_name: "demo-model" }]);
+      }
+      return response({});
+    });
+
+    const wrapper = mount(Evolution);
+    await vi.waitFor(() => expect(wrapper.text()).toContain("evo-test-1"));
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("New task"))!
+      .trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("First project"));
+
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Select project"))!
+      .trigger("click");
+    expect(wrapper.text()).toContain("2 selected");
+    expect(wrapper.text()).toContain("First project 2");
+    const checkboxes = wrapper.findAll('input[type="checkbox"]');
+    expect(checkboxes).toHaveLength(3);
+    expect(checkboxes.map((item) => (item.element as HTMLInputElement).checked)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+
+    await wrapper.find('input[type="radio"]').setValue(true);
+    const create = wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Create task"))!;
+    await vi.waitFor(() => expect(create.attributes("disabled")).toBeUndefined());
+  });
 });
