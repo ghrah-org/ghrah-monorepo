@@ -12,8 +12,12 @@
   },
   "devDependencies": {
     "@ghrah/observer-web": "workspace:*",
+    "@types/markdown-it": "14.2.0",
     "esbuild": "0.25.12",
     "typescript": "5.9.3",
     "vue": "3.5.42"
+  },
+  "dependencies": {
+    "markdown-it": "14.3.1"
   }
 }
