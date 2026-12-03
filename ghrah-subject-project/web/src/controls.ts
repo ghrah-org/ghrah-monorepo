@@ -19,7 +19,7 @@ const ERRORS: Record<string, string> = {
   IDEMPOTENCY_CONFLICT: "请求编号与已有记录冲突。",
 };
 
-function errorText(error: unknown, fallback: string): string {
+export function errorText(error: unknown, fallback: string): string {
   const code = error instanceof Error && "code" in error ? error.code : null;
   return typeof code === "string" && Object.hasOwn(ERRORS, code) ? ERRORS[code] ?? fallback : fallback;
 }

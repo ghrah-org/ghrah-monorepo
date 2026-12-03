@@ -1,7 +1,7 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef } from "vue";
-import type { ProjectComposerScope, ProjectRoomScope } from "./composer-slot.ts";
+import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import type { ProjectComposerScope, ProjectRoomAddress, ProjectRoomScope } from "./composer-slot.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
 import type { RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
 
@@ -34,13 +34,38 @@ interface Snapshot {
   readonly next_before: string | null;
 }
 
+interface ViewportPosition {
+  readonly bottom: boolean;
+  readonly turnId?: string;
+  readonly offset: number;
+}
+
+interface RoomView {
+  readonly snapshot: Snapshot;
+  readonly turns: readonly Turn[];
+  readonly before: string | null;
+  readonly loadedEarlier: boolean;
+  readonly position: ViewportPosition;
+}
+
+const savedViews = new WeakMap<object, RoomView>();
+
 const styles = `
-.project-room { display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:12px;
-  box-sizing:border-box; block-size:100%; max-inline-size:68rem; margin-inline:auto;
-  padding:clamp(8px,2dvh,20px) clamp(8px,3vw,24px); }
+.project-room { display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  box-sizing:border-box; block-size:100%; min-block-size:0; }
 .project-room h2,.project-room .project-room-notice { margin:0 }
-.project-room-history { min-block-size:0; overflow-y:auto; overscroll-behavior-y:contain; }
-.project-room-history ol { list-style:none; margin:0; padding:0; }
+.project-room-header {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  min-block-size:3rem; padding:0.375rem 0.75rem; box-sizing:border-box;
+  border-block-end:1px solid var(--color-border); }
+.project-room-header h2 { overflow-wrap:anywhere; font-size:1rem; }
+.project-room-header p { color:var(--color-text-muted); font-size:0.8125rem; }
+.project-room-header button { flex:none; padding:0.25rem 0.625rem; }
+.project-room-history { min-block-size:0; overflow-y:auto; overscroll-behavior-y:contain;
+  scrollbar-width:thin; overflow-anchor:none; }
+.project-room-history > ol,.project-room-composer { max-inline-size:68rem; margin-inline:auto; }
+.project-room-composer { inline-size:100%; box-sizing:border-box; padding:0.375rem clamp(8px,3vw,24px); }
+.project-room-history ol { list-style:none; margin-block:0; padding:0.5rem clamp(4px,2vw,20px); }
 .project-room-history li + li { margin-block-start:12px; }
 .project-room-opener { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; }
 .project-room-history .project-room-more { display:block; margin:0 auto 12px; }
@@ -71,7 +96,7 @@ function isTurn(input: unknown): input is Turn {
     : input.reply === null;
 }
 
-function decode(input: unknown, scope: ProjectRoomScope): Snapshot {
+function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
   if (!record(input) || input.project_id !== scope.projectId || input.room_id !== scope.roomId
       || typeof input.title !== "string" || typeof input.read_only !== "boolean"
       || !Array.isArray(input.turns) || !input.turns.every(isTurn)
@@ -94,7 +119,7 @@ function entry(
   return { entry_id, author, author_type, content, timestamp, targets: [], deliveries: [] };
 }
 
-function turnRow(row: Turn, scope: ProjectRoomScope, now: number) {
+function turnRow(row: Turn, scope: ProjectRoomAddress, now: number) {
   const submitted = Date.parse(row.submitted_at ?? "");
   const started = Date.parse(row.started_at ?? "");
   const finished = Date.parse(row.finished_at ?? "");
@@ -117,7 +142,7 @@ function turnRow(row: Turn, scope: ProjectRoomScope, now: number) {
     phase: row.state === "pending" ? "queued" : "generating",
     startedAt: Number.isFinite(started) ? started : submitted, steps: 0,
   } : undefined;
-  return h("li", { key: turn.turn_id }, [
+  return h("li", { key: turn.turn_id, "data-room-turn": turn.turn_id }, [
     h("div", { class: "room-message-row", "data-message-id": row.message_id }, [
       h("span", { class: "room-message-avatar" }, "你"),
       h("p", { class: "project-room-opener" }, row.text),
@@ -134,10 +159,15 @@ export default defineComponent({
     host: { type: Object as PropType<ObserverHost>, required: true },
     scope: { type: Object as PropType<ProjectRoomScope>, required: true },
   },
-  setup({ host, scope }, { slots }) {
-    const snapshot = shallowRef<Snapshot | null>(null);
-    const turns = shallowRef<readonly Turn[]>([]);
-    const before = ref<string | null>(null);
+  setup(props, { slots }) {
+    const { host, scope } = props;
+    const address = { projectId: scope.projectId, roomId: scope.roomId };
+    const viewport = scope.viewportKey;
+    const cached = viewport && savedViews.get(viewport);
+    const snapshot = shallowRef<Snapshot | null>(cached?.snapshot ?? null);
+    const turns = shallowRef<readonly Turn[]>(cached?.turns ?? []);
+    const before = ref<string | null>(cached?.before ?? null);
+    const verified = ref(false);
     const history = ref<HTMLElement | null>(null);
     const issue = ref("");
     const olderIssue = ref("");
@@ -146,7 +176,36 @@ export default defineComponent({
     const lifetime = new AbortController();
     let timer: number | undefined;
     let pending: Promise<void> | undefined;
-    let loadedEarlier = false;
+    let loadedEarlier = cached?.loadedEarlier ?? false;
+
+    function position(): ViewportPosition {
+      const scroller = history.value;
+      if (!scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48) {
+        return { bottom: true, offset: 0 };
+      }
+      const top = scroller.getBoundingClientRect().top;
+      for (const row of scroller.querySelectorAll<HTMLElement>("[data-room-turn]")) {
+        const bounds = row.getBoundingClientRect();
+        if (bounds.bottom > top) {
+          return { bottom: false, turnId: row.dataset.roomTurn, offset: bounds.top - top };
+        }
+      }
+      return { bottom: false, offset: scroller.scrollTop };
+    }
+
+    function restore(saved: ViewportPosition) {
+      const scroller = history.value;
+      if (!scroller) return;
+      if (saved.bottom) {
+        scroller.scrollTop = scroller.scrollHeight;
+        return;
+      }
+      const row = saved.turnId && scroller.querySelector<HTMLElement>(
+        `[data-room-turn="${CSS.escape(saved.turnId)}"]`,
+      );
+      if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - saved.offset;
+      else if (!saved.turnId) scroller.scrollTop = saved.offset;
+    }
 
     async function read(cursor?: string) {
       return decode(await host.request(TRANSCRIPT, "POST", {
@@ -165,16 +224,14 @@ export default defineComponent({
       try {
         const page = await read();
         if (lifetime.signal.aborted) return;
-        const scroller = history.value;
-        const atBottom = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+        const saved = position();
         if (!loadedEarlier) before.value = page.next_before;
         snapshot.value = page;
+        verified.value = true;
         merge(page.turns);
         issue.value = "";
-        if (atBottom) {
-          await nextTick();
-          if (scroller) scroller.scrollTop = scroller.scrollHeight;
-        }
+        await nextTick();
+        restore(saved);
       } catch (error) {
         if (lifetime.signal.aborted) return;
         const code = error instanceof Error && "code" in error ? error.code : undefined;
@@ -220,9 +277,18 @@ export default defineComponent({
 
     let unsubscribe: (() => void) | undefined;
     onMounted(() => {
+      if (cached) restore(cached.position);
       unsubscribe = host.connection.subscribe((state) => { if (state === "connected") void refresh(); });
       window.addEventListener("focus", refresh);
       void refresh();
+    });
+    onBeforeUnmount(() => {
+      if (viewport && snapshot.value) {
+        savedViews.set(viewport, {
+          snapshot: snapshot.value, turns: turns.value, before: before.value,
+          loadedEarlier, position: position(),
+        });
+      }
     });
     onUnmounted(() => {
       window.removeEventListener("focus", refresh);
@@ -234,17 +300,25 @@ export default defineComponent({
     return () => {
       const current = snapshot.value;
       const composer: ProjectComposerScope = {
-        ...scope,
-        readOnly: !current || current.read_only,
+        ...address,
+        memberRevision: props.scope.memberRevision,
+        readOnly: !verified.value || !current || current.read_only,
         seenRequestIds: new Set(turns.value.flatMap((turn) => turn.client_request_id ? [turn.client_request_id] : [])),
         refresh,
       };
       return h("section", { class: "project-room room-card-surface", "aria-label": "Project Room 聊天" }, [
         h("style", styles + roomCardStyles),
-        h("header", [
-          h("h2", current?.title ?? "Room 聊天"),
-          current?.read_only && h("p", { class: "project-room-notice" }, "此 Room 只读。"),
-          issue.value && h("p", { class: "project-room-notice", role: "status" }, issue.value),
+        h("header", { class: "project-room-header" }, [
+          h("div", [
+            h("h2", current?.title ?? "Room 聊天"),
+            props.scope.memberCount !== undefined && h("p", { class: "project-room-notice" }, `${props.scope.memberCount} 位成员`),
+            current?.read_only && h("p", { class: "project-room-notice" }, "此 Room 只读。"),
+            issue.value && h("p", { class: "project-room-notice", role: "status" }, issue.value),
+          ]),
+          current && props.scope.openDetails && h("button", {
+            type: "button", "aria-haspopup": "dialog", "aria-controls": props.scope.detailsId,
+            "aria-expanded": props.scope.detailsOpen, onClick: props.scope.openDetails,
+          }, "详情"),
         ]),
         h("div", { class: "project-room-history", ref: history, "data-room-scroll": "",
           role: "region", "aria-label": "聊天记录", tabindex: 0 }, [
@@ -252,9 +326,9 @@ export default defineComponent({
             disabled: loadingOlder.value, onClick: earlier }, "读取更早的轮次"),
           olderIssue.value && h("p", { role: "alert" }, olderIssue.value),
           current && !turns.value.length && h("p", "暂无消息。"),
-          h("ol", turns.value.map((row) => turnRow(row, scope, now.value))),
+          h("ol", turns.value.map((row) => turnRow(row, address, now.value))),
         ]),
-        current && slots.composer?.(composer),
+        current && slots.composer && h("div", { class: "project-room-composer" }, slots.composer(composer)),
       ]);
     };
   },

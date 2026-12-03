@@ -1,164 +1,291 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, renderSlot, shallowRef, vShow, watch, withDirectives } from "vue";
-import type { Project, ProjectNavigationScope, ProjectSlotScope } from "./api.ts";
-import { managementApi, project } from "./api.ts";
+import {
+  defineComponent, h, nextTick, onMounted, onUnmounted, ref, renderSlot,
+  shallowReactive, shallowRef, useId, watch,
+} from "vue";
+import type { Project, ProjectNavigationScope, Room, ProjectSlotScope } from "./api.ts";
+import { managementApi, project, room } from "./api.ts";
 import { AgentPanel } from "./agent-panel.ts";
 import Instance from "./instance.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
 import type { ProjectView } from "./project-navigation.ts";
-import { projectNavigation } from "./project-navigation.ts";
+import { projectViews } from "./project-navigation.ts";
 import { ProjectSelector } from "./project-selector.ts";
 import { ProjectSettings } from "./project-settings.ts";
+import { RoomDetails } from "./room-details.ts";
+import { useRoomDirectory } from "./room-directory.ts";
+import { RoomNavigation } from "./room-navigation.ts";
 import { RoomPanel } from "./room-panel.ts";
 import { styles } from "./styles.ts";
+import { roomWorkspaceStyles } from "./room-workspace-styles.ts";
 import { WorkspacePanel } from "./workspace-panel.ts";
-
-function roomFromUrl(url: URL) {
-  const projectId = url.searchParams.get("project");
-  const roomId = url.searchParams.get("room");
-  return projectId && roomId && [projectId, roomId].every((id) => /^[a-f0-9]{32}$/.test(id))
-    ? { projectId, roomId } : null;
-}
+import { WorkspaceTabStrip } from "./workspace-tab-strip.ts";
+import type { WorkspaceTab } from "./workspace-tabs.ts";
+import { roomTabFromUrl, tabKey, useWorkspaceTabs, writeRoomUrl } from "./workspace-tabs.ts";
 
 export default defineComponent({
   props: { host: { type: Object as PropType<ObserverHost>, required: true } },
   setup({ host }, { slots }) {
     const api = managementApi(host);
-    const list = usePage(api.projects);
-    const initialRoom = slots.room ? roomFromUrl(new URL(window.location.href)) : null;
+    const projects = usePage(api.projects);
+    const rooms = useRoomDirectory(api);
+    const initialRoom = roomTabFromUrl(new URL(window.location.href));
+    const tabs = useWorkspaceTabs(initialRoom);
     const selected = ref<string | null>(initialRoom?.projectId ?? null);
-    const roomId = ref<string | null>(initialRoom?.roomId ?? null);
-    const view = ref<ProjectView>(initialRoom ? "rooms" : "settings");
+    let selectionVersion = 0;
     const profileTarget = shallowRef<HTMLElement | null>(null);
     const workspace = ref<HTMLDivElement | null>(null);
-    const detail = shallowRef<Project | null>(null);
-    const detailError = ref("");
-    let detailRequest: AbortController | undefined;
+    const roomArchive = shallowRef<Room | null>(null);
+    const roomDetails = shallowRef<{ projectId: string; roomId: string } | null>(null);
+    let detailsTrigger: HTMLElement | null = null;
+    const archiveDialog = ref<HTMLDialogElement | null>(null);
+    const changedRoomProject = ref<string | null>(null);
+    const details = shallowReactive(new Map<string, Project>());
+    const detailErrors = shallowReactive(new Map<string, string>());
+    const detailRequests = new Map<string, AbortController>();
+    const panelId = useId();
+    const drawerId = useId();
 
-    async function readDetail() {
-      detailRequest?.abort();
-      const project_id = selected.value;
-      detailError.value = "";
-      if (!project_id) return;
+    async function readProject(project_id: string) {
+      detailRequests.get(project_id)?.abort();
       const request = new AbortController();
-      detailRequest = request;
+      detailRequests.set(project_id, request);
+      detailErrors.delete(project_id);
       try {
         const result = project(await api.call("project-get", { project_id }, request.signal));
-        if (!request.signal.aborted && selected.value === project_id) detail.value = result;
+        if (!request.signal.aborted && result.project_id === project_id) details.set(project_id, result);
       } catch {
-        if (!request.signal.aborted && selected.value === project_id) {
-          detailError.value = "无法读取项目详情。";
-        }
+        if (!request.signal.aborted) detailErrors.set(project_id, "无法读取项目详情。");
+      } finally {
+        if (detailRequests.get(project_id) === request) detailRequests.delete(project_id);
       }
     }
 
-    watch(selected, () => {
-      detail.value = null;
-      selectView("settings");
-      void readDetail();
-    });
-    onUnmounted(() => { detailRequest?.abort(); });
-    onMounted(() => {
-      void list.read();
-      if (initialRoom) void readDetail();
-    });
-    const command = useCommands(api, async () => {
-      await Promise.all([list.read(), readDetail()]);
-    });
-    const creation = useCommands(api, () => list.read());
-
-    function setRoom(next: string | null) {
-      roomId.value = next;
-      const url = new URL(window.location.href);
-      if (next && selected.value) {
-        url.searchParams.set("project", selected.value);
-        url.searchParams.set("room", next);
-      } else if (roomFromUrl(url)) {
-        url.searchParams.delete("project");
-        url.searchParams.delete("room");
-      }
-      if (url.href !== window.location.href) window.history.replaceState(null, "", url);
-    }
-
-    function selectView(next: ProjectView) {
-      if (roomId.value) setRoom(null);
-      view.value = next;
+    watch(selected, (projectId) => {
+      selectionVersion += 1;
+      if (!projectId) return;
+      void readProject(projectId);
+      void rooms.read(projectId);
+    }, { immediate: true });
+    watch(tabs.active, (tab, _, onCleanup) => {
+      writeRoomUrl(tab);
       if (workspace.value) workspace.value.scrollTop = 0;
+      if (tab?.kind !== "room") return;
+      const request = new AbortController();
+      onCleanup(() => request.abort());
+      void rooms.refreshRoom(tab.projectId, tab.roomId, request.signal).catch(() => {});
+    }, { immediate: true });
+    onUnmounted(() => {
+      for (const request of detailRequests.values()) request.abort();
+    });
+    onMounted(() => { void projects.read(); });
+
+    const command = useCommands(api, async () => {
+      await projects.read();
+      if (tabs.active.value) await readProject(tabs.active.value.projectId);
+    });
+    const creation = useCommands(api, () => projects.read());
+    const roomWrite = useCommands(api, async () => {
+      if (changedRoomProject.value) await rooms.read(changedRoomProject.value);
+    });
+
+    function selectProject(projectId: string) {
+      if (selected.value === projectId) {
+        void readProject(projectId);
+        void rooms.read(projectId);
+      }
+      selected.value = projectId;
+      if (!tabs.active.value) tabs.open({ kind: "settings", projectId });
+    }
+
+    function activate(tab: WorkspaceTab) {
+      selected.value = tab.projectId;
+      tabs.activate(tab);
+    }
+
+    function close(tab: WorkspaceTab) {
+      if (tabs.close(tab) && tabs.active.value) selected.value = tabs.active.value.projectId;
+    }
+
+    function selectView(kind: ProjectView) {
+      if (selected.value) tabs.open({ kind, projectId: selected.value });
+    }
+
+    function openRoom(record: Room) {
+      rooms.accept(record);
+      selected.value = record.project_id;
+      tabs.open(slots.room
+        ? { kind: "room", projectId: record.project_id, roomId: record.room_id }
+        : { kind: "rooms", projectId: record.project_id });
+    }
+
+    function openDetails(projectId: string, roomId: string) {
+      detailsTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      roomDetails.value = { projectId, roomId };
+      void rooms.refreshRoom(projectId, roomId).catch(() => {});
+    }
+
+    function closeDetails() {
+      roomDetails.value = null;
+      const trigger = detailsTrigger;
+      detailsTrigger = null;
+      void nextTick(() => {
+        if (trigger?.isConnected) trigger.focus();
+      });
+    }
+
+    function manageRoom(record: Room) {
+      openRoom(record);
+      openDetails(record.project_id, record.room_id);
+    }
+
+    function createRoom(name: string, done: () => void) {
+      const project_id = selected.value;
+      if (!project_id || roomWrite.busy.value) return;
+      const version = selectionVersion;
+      changedRoomProject.value = project_id;
+      void roomWrite.run("room-create", { project_id, name }, (result) => {
+        const created = room(result);
+        if (created.project_id !== project_id) return;
+        rooms.accept(created, true);
+        if (selected.value === project_id && selectionVersion === version) {
+          openRoom(created);
+          done();
+        }
+      }, true);
+    }
+
+    function applyRoom(record: Room) {
+      rooms.accept(record, true);
+      if (!record.archived) return;
+      if (roomDetails.value?.projectId === record.project_id && roomDetails.value.roomId === record.room_id) closeDetails();
+      close({ kind: "room", projectId: record.project_id, roomId: record.room_id });
+    }
+
+    function askArchive(record: Room) {
+      roomArchive.value = record;
+      void nextTick(() => archiveDialog.value?.showModal());
+    }
+
+    function archiveRoom() {
+      const record = roomArchive.value;
+      if (!record || roomWrite.busy.value) return;
+      archiveDialog.value?.close();
+      changedRoomProject.value = record.project_id;
+      void roomWrite.run("room-archive", {
+        project_id: record.project_id, room_id: record.room_id, expected_revision: record.revision,
+      }, (result) => applyRoom(room(result)));
     }
 
     function create(name: string, description: string, accepted: () => void) {
       return creation.run("project-create", { name, description }, (result) => {
-        selected.value = project(result).project_id;
+        const created = project(result);
+        selectProject(created.project_id);
+        tabs.open({ kind: "settings", projectId: created.project_id });
         accepted();
       }, true);
     }
 
+    function tabLabel(tab: WorkspaceTab) {
+      const label = tab.kind === "room" ? rooms.get(tab.projectId, tab.roomId)?.name ?? "Room"
+        : projectViews.find((view) => view.id === tab.kind)?.title ?? "Project";
+      const project = details.get(tab.projectId)?.name
+        ?? projects.data.value.items.find((item) => item.project_id === tab.projectId)?.name ?? "Project";
+      return { title: label, project };
+    }
+
     return () => {
-      const active = detail.value?.project_id === selected.value ? detail.value : null;
-      const scope: ProjectSlotScope = { project: active };
-      const navigation: ProjectNavigationScope = { project: active, view: view.value, selectView, profileTarget: profileTarget.value };
-      const extensions = slots.project?.(scope);
-      const chat = active && roomId.value && slots.room
-        ? h("div", { key: roomId.value, class: "project-chat-host" },
-            slots.room({ projectId: active.project_id, roomId: roomId.value }))
+      const project = selected.value ? details.get(selected.value) ?? null : null;
+      const tab = tabs.active.value;
+      const viewed = tab ? details.get(tab.projectId) : undefined;
+      const roomInDrawer = roomDetails.value && rooms.get(roomDetails.value.projectId, roomDetails.value.roomId);
+      const projectInDrawer = roomDetails.value && details.get(roomDetails.value.projectId);
+      const shownRoom = tab?.kind === "room" ? rooms.get(tab.projectId, tab.roomId) : undefined;
+      const scope: ProjectSlotScope = { project };
+      const navigation: ProjectNavigationScope = {
+        project, view: tab?.projectId === selected.value && tab.kind !== "room" ? tab.kind : null,
+        rooms, profileTarget: profileTarget.value, selectView, openRoom, manageRoom,
+        archiveRoom: askArchive, createRoom,
+        creatingRoom: roomWrite.busy.value,
+        creationError: changedRoomProject.value === selected.value ? roomWrite.error.value : "",
+        activeRoomId: tab?.kind === "room" && tab.projectId === selected.value ? tab.roomId : null,
+      };
+      const chat = tab?.kind === "room" && slots.room
+        ? h("div", { key: tabKey(tab), class: "project-chat-host" },
+            slots.room({
+              projectId: tab.projectId, roomId: tab.roomId, viewportKey: tab,
+              memberRevision: shownRoom?.revision, memberCount: shownRoom?.member_summary?.count,
+              detailsId: drawerId, detailsOpen: Boolean(roomInDrawer && projectInDrawer),
+              openDetails: () => openDetails(tab.projectId, tab.roomId),
+            }))
         : null;
-      const hasNavigation = Boolean(active || slots.navigation);
       return h("section", { class: "subject-project", "aria-label": "Project 管理" }, [
-        h("style", styles),
+        h("style", styles + roomWorkspaceStyles),
         h(ProjectSelector, {
-          projects: list.data.value.items, selected: selected.value ?? undefined, error: creation.error.value,
-          busy: creation.busy.value, loading: list.loading.value, hasMore: list.data.value.next !== null, create,
-          onMore: () => list.read(true),
-          onSelect: (id: string) => {
-            if (selected.value === id) void readDetail();
-            else selected.value = id;
-          },
+          projects: projects.data.value.items, selected: selected.value ?? undefined, error: creation.error.value,
+          busy: creation.busy.value, loading: projects.loading.value, hasMore: projects.data.value.next !== null, create,
+          onMore: () => projects.read(true), onSelect: selectProject,
         }),
-        h("div", { class: "project-navigation", hidden: !hasNavigation }, [
+        h("aside", { class: "project-navigation" }, [
           renderSlot(slots, "navigation", { ...navigation }, () => [
-            active && projectNavigation(active.name, view.value, selectView, active.agent_management),
+            h(RoomNavigation, { key: project?.project_id, scope: navigation }),
             h(Instance, { host, scope: { target: profileTarget.value } }),
           ]),
         ]),
         h("div", { ref: profileTarget, class: "project-profile" }),
         h("div", { class: "project-workspace" }, [
           h("header", { class: "project-workspace-bar" }, [
-            h("h1", "Project 管理"),
-            roomId.value && h("button", {
-              type: "button", onClick: () => selectView("rooms"),
-            }, "返回 Room 管理"),
+            tabs.tabs.value.length ? h(WorkspaceTabStrip, {
+              tabs: tabs.tabs.value, active: tabs.activeKey.value, panelId, tabLabel, activate, close,
+            }) : h("h1", "Project 管理"),
           ]),
           h("div", {
-            ref: workspace, class: ["project-workspace-content", chat && "project-workspace-content--chat"],
+            ref: workspace, id: panelId, role: tab ? "tabpanel" : undefined, tabindex: -1,
+            "aria-labelledby": tab ? `${panelId}-${tabKey(tab)}` : undefined,
+            class: ["project-workspace-content", chat && "project-workspace-content--chat"],
           }, chat ? [chat] : [
             h("div", { class: "project-management-views" }, [
-              notice(list.error.value || detailError.value),
-              !active && !selected.value && h("p", { class: "project-empty" }, "选择项目，或新建项目。"),
-              active && withDirectives(h(ProjectSettings, {
-                project: active, busy: command.busy.value,
+              notice(projects.error.value || detailErrors.get(tab?.projectId ?? "") || ""),
+              !tab && h("p", { class: "project-empty" }, selected.value ? "从侧栏打开一个 Room 或管理视图。" : "选择项目，或新建项目。"),
+              tab?.kind === "room" && h("p", "Room 构件暂不可用。"),
+              viewed && tab?.kind === "settings" && h(ProjectSettings, {
+                key: viewed.project_id, project: viewed, busy: command.busy.value,
                 onSave: (name: string, description: string) => command.run("project-update", {
-                  project_id: active.project_id, expected_revision: active.revision, name, description,
+                  project_id: viewed.project_id, expected_revision: viewed.revision, name, description,
                 }),
-                onChangeArchive: () => command.run(active.archived ? "project-restore" : "project-archive", {
-                  project_id: active.project_id, expected_revision: active.revision,
+                onChangeArchive: () => command.run(viewed.archived ? "project-restore" : "project-archive", {
+                  project_id: viewed.project_id, expected_revision: viewed.revision,
                 }),
-              }), [[vShow, view.value === "settings"]]),
-              active && withDirectives(h(RoomPanel, {
-                key: active.project_id, api, projectId: active.project_id, archived: active.archived,
-                agentManagement: active.agent_management,
-                openChat: slots.room ? setRoom : undefined,
-              }), [[vShow, view.value === "rooms"]]),
-              active && withDirectives(h(WorkspacePanel, {
-                key: active.project_id, api, projectId: active.project_id, archived: active.archived,
-              }), [[vShow, view.value === "workspaces"]]),
-              active?.agent_management && view.value === "agents" && h(AgentPanel, {
-                key: active.project_id, host, api, projectId: active.project_id, archived: active.archived,
+              }),
+              viewed && tab?.kind === "rooms" && h(RoomPanel, {
+                key: viewed.project_id, api, projectId: viewed.project_id, archived: viewed.archived,
+                agentManagement: viewed.agent_management, directory: rooms, onRoomChange: applyRoom,
+                openChat: slots.room ? openRoom : undefined,
+              }),
+              viewed && tab?.kind === "workspaces" && h(WorkspacePanel, {
+                key: viewed.project_id, api, projectId: viewed.project_id, archived: viewed.archived,
+              }),
+              viewed?.agent_management && tab?.kind === "agents" && h(AgentPanel, {
+                key: viewed.project_id, host, api, projectId: viewed.project_id, archived: viewed.archived,
               }),
               notice(command.error.value),
             ]),
-            extensions,
+            slots.project?.(scope),
           ]),
+        ]),
+        roomInDrawer && projectInDrawer && h(RoomDetails, {
+          key: roomInDrawer.room_id, dialogId: drawerId, api, room: roomInDrawer, project: projectInDrawer,
+          directory: rooms, onRoomChange: applyRoom, onArchive: askArchive, onClosed: closeDetails,
+          error: changedRoomProject.value === roomInDrawer.project_id ? roomWrite.error.value : "",
+        }),
+        roomArchive.value && h("dialog", {
+          ref: archiveDialog, class: "project-create-dialog", "aria-label": "归档 Room",
+          onClose: () => { roomArchive.value = null; },
+        }, [
+          h("p", `归档「${roomArchive.value.name}」？会话历史仍可查看。`),
+          h("button", { type: "button", autofocus: true, onClick: () => archiveDialog.value?.close() }, "取消"),
+          h("button", { type: "button", onClick: archiveRoom }, "确认归档"),
         ]),
       ]);
     };

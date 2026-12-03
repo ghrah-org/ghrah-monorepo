@@ -34,10 +34,13 @@ class Rooms:
         cursor: str | None = None,
         limit: int = PAGE_SIZE,
         include_archived: bool = False,
+        include_member_summary: bool = False,
     ) -> dict:
         """按项目分页列出 Room。"""
         require_project(self._db, project_id)
         after, count = page_args(cursor, limit, include_archived)
+        if type(include_member_summary) is not bool:
+            raise SubjectError("INVALID_ARGUMENT", "成员摘要选项无效")
         rows = self._db.execute(
             """
             SELECT * FROM rooms WHERE project_id = ? AND room_id > ? AND (? OR NOT archived)
@@ -45,11 +48,43 @@ class Rooms:
         """,
             (project_id, after, include_archived, count),
         )
-        return page([_room(row) for row in rows], limit, "room_id")
+        items = [_room(row) for row in rows]
+        if include_member_summary and items:
+            self._add_member_summaries(project_id, items)
+        return page(items, limit, "room_id")
 
-    def get(self, *, project_id: str, room_id: str) -> dict:
+    def _add_member_summaries(self, project_id: str, rooms: list[dict]) -> None:
+        room_ids = [room["room_id"] for room in rooms]
+        placeholders = ",".join("?" for _ in room_ids)
+        summaries = {room_id: {"count": 0, "preview": []} for room_id in room_ids}
+        rows = self._db.execute(
+            f"""
+            WITH members AS (
+                SELECT m.room_id, m.agent_id, a.name,
+                       COUNT(*) OVER (PARTITION BY m.room_id) AS member_count,
+                       ROW_NUMBER() OVER (PARTITION BY m.room_id ORDER BY m.agent_id) AS position
+                FROM room_members m JOIN project_agents a USING (agent_id)
+                WHERE m.active AND a.project_id = ? AND m.room_id IN ({placeholders})
+            )
+            SELECT * FROM members WHERE position <= 4 ORDER BY room_id, position
+            """,
+            (project_id, *room_ids),
+        )
+        for row in rows:
+            summary = summaries[row["room_id"]]
+            summary["count"] = row["member_count"]
+            summary["preview"].append({"agent_id": row["agent_id"], "name": row["name"]})
+        for room in rooms:
+            room["member_summary"] = summaries[room["room_id"]]
+
+    def get(self, *, project_id: str, room_id: str, include_member_summary: bool = False) -> dict:
         """通过项目与 Room 的组合身份读取记录。"""
-        return _room(self._require(project_id, room_id))
+        if type(include_member_summary) is not bool:
+            raise SubjectError("INVALID_ARGUMENT", "成员摘要选项无效")
+        room = _room(self._require(project_id, room_id))
+        if include_member_summary:
+            self._add_member_summaries(project_id, [room])
+        return room
 
     def create(self, principal: str, /, *, request_id: str, project_id: str, name: str) -> Write:
         """在有效项目下幂等创建 Room。"""

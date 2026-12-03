@@ -126,6 +126,19 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
         active: true,
       },
     ]);
+    const catalog = await call("project/room-list", {
+      project_id, include_member_summary: true, limit: 1,
+    });
+    expect(catalog.items).toHaveLength(1);
+    const nextPage = await call("project/room-list", {
+      project_id, include_member_summary: true, cursor: catalog.next_cursor, limit: 1,
+    });
+    const summaries = [...catalog.items, ...nextPage.items];
+    expect(summaries.find((record) => record.room_id === room.room_id)?.member_summary).toEqual({
+      count: 1, preview: [{ agent_id, name: "成员" }],
+    });
+    expect(summaries.find((record) => record.room_id === second.room_id)?.member_summary)
+      .toEqual({ count: 0, preview: [] });
     const distinct = await call("project/room-member-add", {
       ...member,
       room_id: second.room_id,

@@ -6,12 +6,22 @@ export interface RoomComposerScope {
   refresh(): Promise<void>;
 }
 
-export interface ProjectRoomScope {
+export interface ProjectRoomAddress {
   readonly projectId: string;
   readonly roomId: string;
 }
 
-export interface ProjectComposerScope extends ProjectRoomScope {
+export interface ProjectRoomScope extends ProjectRoomAddress {
+  readonly viewportKey?: object;
+  readonly memberRevision?: number;
+  readonly memberCount?: number;
+  readonly detailsId?: string;
+  readonly detailsOpen?: boolean;
+  openDetails?(): void;
+}
+
+export interface ProjectComposerScope extends ProjectRoomAddress {
+  readonly memberRevision?: number;
   readonly readOnly: boolean;
   readonly seenRequestIds: ReadonlySet<string>;
   refresh(): Promise<void>;

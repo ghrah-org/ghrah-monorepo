@@ -77,6 +77,7 @@ export default defineComponent({
     const notice = ref("");
     const lifetime = new AbortController();
     const label = useId();
+    let memberRequest: AbortController | undefined;
 
     watch([draft, recipient, attempt], () => {
       try {
@@ -102,12 +103,15 @@ export default defineComponent({
     }, { immediate: true });
 
     async function readMembers(earlier = false) {
-      if (loading.value || lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted || (earlier && loading.value)) return;
+      memberRequest?.abort();
+      const request = new AbortController();
+      memberRequest = request;
       loading.value = true;
       membersIssue.value = "";
       try {
         const input = await props.host.request(MEMBERS, "POST", {
-          body: { ...address, cursor: earlier ? cursor.value : null }, signal: lifetime.signal,
+          body: { ...address, cursor: earlier ? cursor.value : null }, signal: request.signal,
         });
         if (!record(input) || !Array.isArray(input.items)
             || (input.next_cursor !== null && typeof input.next_cursor !== "string")) {
@@ -123,18 +127,20 @@ export default defineComponent({
             current.set(member.agent_id, { agent_id: member.agent_id, name: member.name });
           }
         }
-        if (lifetime.signal.aborted) return;
+        if (request.signal.aborted) return;
         members.value = [...current.values()];
         cursor.value = input.next_cursor;
       } catch {
-        if (!lifetime.signal.aborted) membersIssue.value = "暂时无法读取收件 Agent。";
+        if (!request.signal.aborted) membersIssue.value = "暂时无法读取收件 Agent。";
       } finally {
-        loading.value = false;
+        if (memberRequest === request) loading.value = false;
       }
     }
 
+    watch(() => props.scope.memberRevision, () => { void readMembers(); });
+
     function canSend() {
-      return !props.scope.readOnly && !sending.value && draft.value.trim().length > 0
+      return !props.scope.readOnly && !loading.value && !sending.value && draft.value.trim().length > 0
         && members.value.some((member) => member.agent_id === recipient.value);
     }
 
@@ -173,7 +179,10 @@ export default defineComponent({
     }
 
     onMounted(() => { void readMembers(); });
-    onUnmounted(() => lifetime.abort());
+    onUnmounted(() => {
+      lifetime.abort();
+      memberRequest?.abort();
+    });
 
     return () => h("form", { class: "project-composer", onSubmit: send }, [
       h("style", styles),

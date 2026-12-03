@@ -1,4 +1,5 @@
 import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
+import type { RoomDirectory } from "./room-directory.ts";
 import type { ProjectView } from "./project-navigation.ts";
 
 export type Arguments = Record<string, ObserverJson>;
@@ -28,7 +29,15 @@ export interface ProjectSlotScope {
 }
 
 export interface ProjectNavigationScope extends ProjectSlotScope {
-  readonly view: ProjectView;
+  readonly view: ProjectView | null;
+  readonly rooms: RoomDirectory;
+  readonly activeRoomId: string | null;
+  openRoom(room: Room): void;
+  manageRoom(room: Room): void;
+  archiveRoom(room: Room): void;
+  createRoom(name: string, done: () => void): void;
+  readonly creatingRoom: boolean;
+  readonly creationError: string;
   readonly profileTarget: HTMLElement | null;
   selectView(view: ProjectView): void;
 }
@@ -39,6 +48,12 @@ export interface Room {
   name: string;
   archived: boolean;
   revision: number;
+  member_summary?: RoomMemberSummary;
+}
+
+interface RoomMemberSummary {
+  count: number;
+  preview: { agent_id: string; name: string }[];
 }
 
 interface RoomMember {
@@ -105,11 +120,24 @@ function agent(value: unknown): ProjectAgent {
   };
 }
 
-function room(value: unknown): Room {
+function memberSummary(value: unknown): RoomMemberSummary {
+  const summary = record(value);
+  if (!Array.isArray(summary.preview)) throw new TypeError("房间成员摘要无效");
+  return {
+    count: revision(summary.count),
+    preview: summary.preview.map((value: unknown) => {
+      const member = record(value);
+      return { agent_id: string(member.agent_id), name: string(member.name) };
+    }),
+  };
+}
+
+export function room(value: unknown): Room {
   const row = record(value);
   return {
     room_id: string(row.room_id), project_id: string(row.project_id), name: string(row.name),
     archived: boolean(row.archived), revision: revision(row.revision),
+    ...(row.member_summary === undefined ? {} : { member_summary: memberSummary(row.member_summary) }),
   };
 }
 
@@ -143,9 +171,11 @@ export function managementApi(host: ObserverHost) {
     projects: async (cursor: string | null, signal: AbortSignal) =>
       page(await call("project-list", { cursor, include_archived: true }, signal), project),
     rooms: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
-      page(await call("room-list", { project_id, cursor, include_archived: true }, signal), room),
+      page(await call("room-list", {
+        project_id, cursor, include_archived: true, include_member_summary: true,
+      }, signal), room),
     room: async (project_id: string, room_id: string, signal: AbortSignal) =>
-      room(await call("room-get", { project_id, room_id }, signal)),
+      room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal)),
     roomMembers: async (project_id: string, room_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>

@@ -17,6 +17,9 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
   const socket = join(directory, "control.sock");
   const database = join(directory, "agentconf.db");
   const prompts: unknown[] = [];
+  const firstReply = ["收到项目消息", "**已完成实际执行**",
+    ...Array.from({ length: 24 }, (_, index) => `用于验证阅读位置的回复段落 ${index + 1}`),
+  ].join("\n\n");
   let releaseReply = () => {};
   const release = new Promise<void>((resolve) => { releaseReply = resolve; });
   const model = createServer(async (incoming, response) => {
@@ -32,7 +35,7 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
       await release;
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
         choices: [{ message: { content: prompts.length === 1
-          ? "收到项目消息\n\n**已完成实际执行**" : "另一间 Room 的回复" } }],
+          ? firstReply : "另一间 Room 的回复" } }],
       }));
     } catch {
       response.writeHead(400).end();
@@ -117,14 +120,42 @@ with AgentsConfig(Path(sys.argv[1])) as config:
 
     await page.goto(runtime.url);
     await page.getByRole("button", { name: "正式项目", exact: true }).click();
-    await page.getByRole("button", { name: "Room 管理", exact: true }).click();
-    const openRoom = (name: string) => page.getByRole("listitem").filter({
-      has: page.getByRole("heading", { name, exact: true }),
-    }).getByRole("button", { name: "打开聊天", exact: true }).click();
+    const sidebar = page.getByRole("region", { name: "Room 导航" });
+    const openRoom = (name: string) => sidebar.locator(".room-list-row").filter({ hasText: name }).click();
     await openRoom("工作讨论");
     const room = page.getByRole("region", { name: "Project Room 聊天" });
     await expect(room.getByRole("heading", { name: "工作讨论" })).toBeVisible();
-    await room.getByLabel("收件 Agent").selectOption(agent_id);
+    const recipient = room.getByLabel("收件 Agent");
+    await recipient.selectOption(agent_id);
+    const openDetails = room.getByRole("button", { name: "详情", exact: true });
+    await openDetails.click();
+    const drawer = page.getByRole("dialog", { name: "Room 详情" });
+    await expect(drawer.getByRole("button", { name: "关闭 Room 详情" })).toBeFocused();
+    const nameInput = drawer.getByRole("textbox", { name: "Room 名称" });
+    const save = drawer.getByRole("button", { name: "保存 Room" });
+    await nameInput.fill("工作讨论更新");
+    await call("subject/project/room-update", { ...scope, expected_revision: 1, name: "并发改名" });
+    await save.click();
+    await expect(drawer.getByRole("alert")).toContainText("记录已变化");
+    await expect(nameInput).toHaveValue("工作讨论更新");
+    await save.click();
+    await expect(room.getByRole("heading", { name: "工作讨论更新" })).toBeVisible();
+
+    await drawer.getByText("Room 成员", { exact: true }).click();
+    await drawer.getByRole("button", { name: "移除 项目协作者", exact: true }).click();
+    await expect(drawer.getByText("暂无成员", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(openDetails).toBeFocused();
+    await expect(recipient.getByRole("option", { name: "项目协作者" })).toHaveCount(0);
+    await openDetails.click();
+    await drawer.getByText("Room 成员", { exact: true }).click();
+    await drawer.getByLabel("项目内 Agent").selectOption(agent_id);
+    await drawer.getByRole("button", { name: "加入 Room", exact: true }).click();
+    await expect(drawer.getByRole("list", { name: "当前成员" })).toContainText("项目协作者");
+    await drawer.getByRole("button", { name: "关闭 Room 详情" }).click();
+    await expect(recipient.getByRole("option", { name: "项目协作者" })).toHaveCount(1);
+    await recipient.selectOption(agent_id);
     const text = "请回读这条项目消息";
     await room.getByLabel("消息", { exact: true }).fill(text);
     const delivered = page.waitForResponse((response) => response.url().endsWith("/project-room/messages"));
@@ -151,7 +182,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const durable = (await call("project-room/transcript", scope)).turns;
     expect(durable).toMatchObject([{
       turn_id: receipt.deliveries[0].turn_id, message_id: receipt.message_id,
-      state: "completed", session_id: member.session_id, reply: { text: "收到项目消息\n\n**已完成实际执行**" },
+      state: "completed", session_id: member.session_id, reply: { text: firstReply },
     }]);
     expect(Date.parse(durable[0].submitted_at)).toBeGreaterThan(0);
     expect(Date.parse(durable[0].started_at)).toBeGreaterThanOrEqual(Date.parse(durable[0].submitted_at));
@@ -159,7 +190,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
 
     await page.reload();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
-    await page.getByRole("button", { name: "返回 Room 管理", exact: true }).click();
+    await room.getByLabel("消息", { exact: true }).fill("保留在工作讨论的草稿");
+    const history = room.getByRole("region", { name: "聊天记录" });
+    await history.evaluate((element) => { element.scrollTop = 108; });
+    expect(await history.evaluate((element) => element.scrollTop)).toBe(108);
     await openRoom("另室复盘");
     await expect(room.getByRole("heading", { name: "另室复盘" })).toBeVisible();
     await expect(room.getByText("暂无消息。", { exact: true })).toBeVisible();
@@ -172,9 +206,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       { messages: [{ content: "项目交谈" }, { content: "另一间 Room 的文本" }] },
     ]);
     expect(secondMember.session_id).not.toBe(member.session_id);
-    await page.getByRole("button", { name: "返回 Room 管理", exact: true }).click();
-    await openRoom("工作讨论");
+    await page.getByRole("tab", { name: "工作讨论更新", exact: true }).click();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
+    await expect(room.getByLabel("消息", { exact: true })).toHaveValue("保留在工作讨论的草稿");
+    await expect(room.getByLabel("收件 Agent")).toHaveValue(agent_id);
+    await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(108);
 
     const previous = new URL(page.url());
     expect(previous.searchParams.get("room")).toBe(room_id);
@@ -190,7 +226,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
     expect((await call("project-room/transcript", scope)).turns).toEqual(durable);
 
-    await call("subject/project/room-member-remove", { ...scope, agent_id, expected_revision: 1 });
+    const latest = await call("subject/project/room-get", scope);
+    const removed = await call("subject/project/room-member-remove", { ...scope, agent_id, expected_revision: latest.revision });
     const replay = await call("project-room/messages", payload);
     expect(replay).toMatchObject({
       created: false, message_id: receipt.message_id,
@@ -199,7 +236,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const refused = await post("project-room/messages", { ...payload, client_request_id: "after-removal" });
     expect(refused.status()).toBe(409);
     expect(await refused.json()).toMatchObject({ error: "ROOM_READ_ONLY" });
-    await call("subject/project/room-archive", { ...scope, expected_revision: 2 });
+    await call("subject/project/room-archive", { ...scope, expected_revision: removed.revision });
     await expect(room.getByLabel("消息", { exact: true })).toBeDisabled();
     await expect(card).toBeVisible();
     expect(prompts).toHaveLength(2);

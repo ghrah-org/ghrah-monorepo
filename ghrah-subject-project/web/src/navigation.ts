@@ -3,7 +3,7 @@ import type { PropType } from "vue";
 import { defineComponent, h, renderSlot } from "vue";
 import type { ProjectNavigationScope } from "./api.ts";
 import Instance from "./instance.ts";
-import { projectNavigation } from "./project-navigation.ts";
+import { RoomNavigation } from "./room-navigation.ts";
 
 export default defineComponent({
   inheritAttrs: false,
@@ -13,10 +13,9 @@ export default defineComponent({
   },
   setup(props, { slots }) {
     return () => {
-      const { project, view, selectView, profileTarget } = props.scope;
-      const scope = { target: profileTarget };
+      const scope = { target: props.scope.profileTarget };
       return h("div", { class: "subject-navigation-contents" }, [
-        project && projectNavigation(project.name, view, selectView, project.agent_management),
+        h(RoomNavigation, { key: props.scope.project?.project_id, scope: props.scope }),
         renderSlot(slots, "instance", scope, () => [h(Instance, { host: props.host, scope })]),
       ]);
     };
