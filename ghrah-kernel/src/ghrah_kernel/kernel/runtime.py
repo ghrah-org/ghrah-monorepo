@@ -223,7 +223,7 @@ class Kernel:
                     if invocation.owner is session:
                         invocation.observed = False
                         if invocation.task.done():
-                            self.invocations.pop(invocation.invocation_id, None)
+                            self.calls.remove_record(invocation.invocation_id)
             await endpoint.aclose()
 
     def _new_session(
@@ -521,7 +521,7 @@ class Kernel:
         if invocation is not None and invocation.owner is session and invocation.observed:
             invocation.observed = False
             if invocation.task.done():
-                self.invocations.pop(reference, None)
+                self.calls.remove_record(reference)
             return {"closed": True}
         raise KernelFault("INVALID_HANDLE", "引用不属于当前会话或已经关闭")
 

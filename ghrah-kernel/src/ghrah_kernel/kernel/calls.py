@@ -20,6 +20,12 @@ class Calls:
         self.kernel = kernel
         self.late_replies = 0
 
+    def remove_record(self, reference: str) -> None:
+        """仅在调用记录实际移除时释放会话名额，允许收尾路径重复清理。"""
+        invocation = self.kernel.invocations.pop(reference, None)
+        if invocation is not None:
+            invocation.owner.invocation_records -= 1
+
     def invoke(self, session, request):
         meta = request.meta
         handle, obj, scheme = self.kernel._target(session, meta["handle"])
@@ -30,7 +36,7 @@ class Calls:
             type(deadline) not in (int, float) or not math.isfinite(deadline)
         ):
             raise KernelFault("INVALID_ARGUMENT", "deadline 必须为有限单调时钟值")
-        if sum(x.owner is session for x in self.kernel.invocations.values()) >= 64:
+        if session.invocation_records >= 64:
             raise KernelFault("QUOTA_EXCEEDED", "调用观察记录已满")
         invocation = Invocation(
             self.kernel.new_id("invocation"),
@@ -51,7 +57,9 @@ class Calls:
                 "status": "reserved",
             }
         obj.pins += 1
+        # 与记录一同登记，等待取回结果和调用结算不改变配额。
         self.kernel.invocations[invocation.invocation_id] = invocation
+        session.invocation_records += 1
         invocation.task = asyncio.create_task(self.run(invocation, obj, scheme))
         return {"invocation_id": invocation.invocation_id}
 
@@ -252,7 +260,7 @@ class Calls:
             obj.pins -= 1
             await self.kernel._release(obj)
             if not invocation.observed or not invocation.owner.active:
-                self.kernel.invocations.pop(invocation.invocation_id, None)
+                self.remove_record(invocation.invocation_id)
             self.kernel.changed.set()
 
     async def wait(self, session, meta):
