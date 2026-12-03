@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import shutil
 import threading
 import time
 import uuid
@@ -542,6 +543,51 @@ class EvolutionService:
             return {"task_id": task_id, "job": "not_pending", "status": status}
         asyncio.create_task(self.execute_claim(task_id))
         return {"task_id": task_id, "job": "queued"}
+
+    async def retry(self, task_id: str) -> dict[str, Any]:
+        """原地重置 failed 任务并重新启动。"""
+        layout = TaskLayout(self.config.root / task_id)
+        if not layout.task_json.is_file():
+            raise TaskNotFoundError(f"任务不存在: {task_id}")
+        existing = self._jobs.get(task_id)
+        if existing is not None and not existing.done():
+            return {"task_id": task_id, "job": "running"}
+        with TaskStore(layout.task_db) as store:
+            task = store.get_task(task_id)
+            if task.status != "failed":
+                return {"task_id": task_id, "job": "not_pending", "status": task.status}
+            if not store.reset_failed_task(task_id):
+                return {"task_id": task_id, "job": "not_pending"}
+        self._clear_retry_artifacts(layout)
+        return await self.start(task_id)
+
+    @staticmethod
+    def _clear_retry_artifacts(layout: TaskLayout) -> None:
+        """删除上次失败留下的阶段产物，保留 task.json / api_request.json / db。"""
+        paths = (
+            layout.outcomes,
+            layout.relevance_jsonl,
+            layout.excluded_jsonl,
+            layout.goal_report,
+            layout.participation_json,
+            layout.eval_split_json,
+            layout.trajectories,
+            layout.members,
+            layout.pending,
+            layout.candidate,
+            layout.delta_yaml,
+            layout.evaluation_yaml,
+            layout.root / "adoption.json",
+            layout.root / "run_result.json",
+            layout.root / "run_error.json",
+            layout.root / "run_cancelled.json",
+        )
+        for path in paths:
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
+        layout.ensure()
 
     def claim_task(self, task_id: str) -> bool:
         """把 queued 任务原子地置为 ingesting；worker 与启动接口共用。"""

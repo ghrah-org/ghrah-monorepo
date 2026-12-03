@@ -168,6 +168,21 @@ class TaskStore:
         self._connection.commit()
         return cursor.rowcount == 1
 
+    def reset_failed_task(self, task_id: str) -> bool:
+        """把 failed 任务清回 created；同时清空旧子任务，供原地重试。"""
+        cursor = self._connection.execute(
+            "update tasks set status = 'created', started_at = null, finished_at = null, "
+            "running_since = null, result_version = null, error_code = null "
+            "where task_id = ? and status = 'failed'",
+            (task_id,),
+        )
+        if cursor.rowcount != 1:
+            self._connection.commit()
+            return False
+        self._connection.execute("delete from subtasks where task_id = ?", (task_id,))
+        self._connection.commit()
+        return True
+
     def create_subtask(self, record: SubtaskRecord) -> SubtaskRecord:
         """写入成员子任务；同一任务同一成员只允许一行。"""
         self._check_subtask_status(record.status)

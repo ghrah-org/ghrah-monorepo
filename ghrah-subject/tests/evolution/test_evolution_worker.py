@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from ghrah.subject.evolution.core.domain.models import TaskRecord
+from ghrah.subject.evolution.core.domain.models import SubtaskRecord, TaskRecord
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
 from ghrah.subject.evolution.worker import EvolutionWorker
@@ -75,6 +75,48 @@ async def test_start_enqueues_and_claims_created_task(tmp_path: Path) -> None:
     assert executed == ["t1"]
     with TaskStore(tmp_path / "t1" / "evolution.db") as store:
         assert store.get_task("t1").status == "ingesting"
+
+
+async def test_retry_failed_task_resets_state_and_artifacts(tmp_path: Path) -> None:
+    _task(tmp_path, "t1")
+    task_dir = tmp_path / "t1"
+    (task_dir / "ingest").mkdir()
+    (task_dir / "ingest" / "label_snapshot.json").write_text("{}", encoding="utf-8")
+    (task_dir / "ingest" / "goal_report.json").write_text("{}", encoding="utf-8")
+    (task_dir / "trajectories").mkdir()
+    (task_dir / "trajectories" / "stale.json").write_text("{}", encoding="utf-8")
+    (task_dir / "run_error.json").write_text("{}", encoding="utf-8")
+    with TaskStore(task_dir / "evolution.db") as store:
+        store.update_task("t1", status="failed", error_code="run_error")
+        store.create_subtask(
+            SubtaskRecord(
+                task_id="t1",
+                member_key="demo-skill",
+                member_type="skill",
+                member_sha256="sha256:skill",
+                status="succeeded",
+                run_dir=str(task_dir / "members" / "demo-skill"),
+                attempts=1,
+            )
+        )
+    service = EvolutionService(_config(tmp_path))
+    executed: list[str] = []
+
+    async def fake_execute(task_id: str) -> None:
+        executed.append(task_id)
+
+    service.execute_claim = fake_execute  # type: ignore[method-assign]
+    result = await service.retry("t1")
+    assert result["job"] == "queued"
+    await asyncio.sleep(0)
+    assert executed == ["t1"]
+    assert (task_dir / "ingest" / "label_snapshot.json").is_file()
+    assert not (task_dir / "ingest" / "goal_report.json").exists()
+    assert not any(path.is_file() for path in (task_dir / "trajectories").rglob("*"))
+    assert not (task_dir / "run_error.json").exists()
+    with TaskStore(task_dir / "evolution.db") as store:
+        assert store.get_task("t1").status == "ingesting"
+        assert store.list_subtasks("t1") == ()
 
 
 async def test_worker_executes_claimed_task() -> None:

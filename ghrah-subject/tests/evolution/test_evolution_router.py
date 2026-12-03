@@ -37,6 +37,9 @@ class _FakeService:
     async def start(self, task_id: str) -> dict[str, Any]:
         return {"task_id": task_id, "job": "started"}
 
+    async def retry(self, task_id: str) -> dict[str, Any]:
+        return {"task_id": task_id, "job": "started"}
+
     async def list_trajectories(self, **kwargs: Any) -> list[dict[str, Any]]:
         return [{"session_id": "s1", "project_id": "p1", "title": "demo"}]
 
@@ -121,6 +124,9 @@ def test_router_contract(tmp_path: Path) -> None:
     started = client.post("/api/v1/evolution/tasks/t1/start")
     assert started.status_code == 202
     assert started.json()["job"] == "started"
+    retried = client.post("/api/v1/evolution/tasks/t1/retry")
+    assert retried.status_code == 202
+    assert retried.json()["job"] == "started"
     run = client.post("/api/v1/evolution/tasks/t1/run")
     assert run.status_code == 202
     assert run.json()["job"] == "started"

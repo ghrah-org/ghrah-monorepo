@@ -123,6 +123,10 @@ def create_router(
     async def start_task(task_id: str) -> dict[str, Any]:
         return await _call(resolved.start, task_id)
 
+    @router.post("/tasks/{task_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+    async def retry_task(task_id: str) -> dict[str, Any]:
+        return await _call(resolved.retry, task_id)
+
     @router.post("/tasks/{task_id}/adopt", status_code=status.HTTP_202_ACCEPTED)
     async def adopt_task(task_id: str) -> dict[str, Any]:
         return await _call(resolved.adopt, task_id)
