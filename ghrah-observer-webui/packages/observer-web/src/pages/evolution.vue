@@ -447,7 +447,10 @@ interface FetchOptions {
 async function api<T>(path: string, options: FetchOptions = {}): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...options,
-    headers: { "content-type": "application/json", ...options.headers },
+    headers: {
+      ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+      ...options.headers,
+    },
   });
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
