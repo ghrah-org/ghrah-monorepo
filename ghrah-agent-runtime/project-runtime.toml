@@ -17,3 +17,7 @@ requires_ready = ["subject-project", "core-abilities"]
 [providers.project-agent-runtime.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
 actions = ["ready"]
+
+[providers.project-agent-runtime.schemes.project-agent-model]
+contract = "ghrah.project-agent-model/v1"
+actions = ["step"]

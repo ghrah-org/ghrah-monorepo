@@ -18,6 +18,7 @@ from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
 from .ability_settings import ability_ports
 from .project_agents import ACTIONS as AGENT_ACTIONS
 from .project_agents import ProjectAgents
+from .project_execution import ProjectExecution
 from .workspace import workspace_client
 
 MOUNT = "/scheme/ability/default"
@@ -53,7 +54,7 @@ SCHEMES = [
 
 async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
-    async with connect_worker() as worker:
+    async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
         config = worker.configuration
         service = config["service_id"]
         identities = StaticIdentityConfig.from_dict(config["identities"])
@@ -72,7 +73,8 @@ async def run() -> None:
                 shell=workspace.shell_handler if workspace and workspace.shell_enabled else None,
             )
             api = AbilityApi(core, library)
-            agents = ProjectAgents(core, library, workspace)
+            execution = ProjectExecution(core, worker.caller, tasks)
+            agents = ProjectAgents(core, library, workspace, execution)
             importer = AbilityImport(
                 core,
                 library,
@@ -179,6 +181,7 @@ async def run() -> None:
             try:
                 await provider.serve()
             finally:
+                await execution.close()
                 importer.close()
                 library.close()
 

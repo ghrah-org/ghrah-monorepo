@@ -15,6 +15,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
+from .project_execution import ProjectExecution
 from .workspace import WorkspaceClient
 
 ACTIONS = (
@@ -36,11 +37,16 @@ class ProjectAgents:
     """将 Core 持久身份与 Init 的进程回执和 Workspace 生效绑定衔接。"""
 
     def __init__(
-        self, core: Core, library: AbilityLibrary, workspace: WorkspaceClient | None
+        self,
+        core: Core,
+        library: AbilityLibrary,
+        workspace: WorkspaceClient | None,
+        execution: ProjectExecution | None = None,
     ) -> None:
         self._core = core
         self._library = library
         self._workspace = workspace
+        self._execution = execution
         self._running: dict[str, tuple[str, AgentRun]] = {}
         self._handlers = dict(
             zip(
@@ -185,6 +191,9 @@ class ProjectAgents:
             _id(arguments.get(key)) for key in ("project_id", "agent_id", "instance_id")
         )
         domain = arguments["domain_id"]
+        model_path = arguments.get("model_path")
+        if model_path is not None and model_path != f"/scheme/agent-model/{instance}":
+            raise CoreError("INVALID_ARGUMENT", "模型入口与 Agent 运行实例不一致")
         self._core.agents.project_agent(project, agent)
         if self._core.agents.get(agent).config_revision != arguments.get("config_revision"):
             raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 启动期间模型配置已改变，请重试")
@@ -197,6 +206,8 @@ class ProjectAgents:
                 await self._workspace.stop(run, project=project)
             raise
         self._running[domain] = (project, run)
+        if model_path is not None and self._execution is not None:
+            self._execution.start(run, domain, model_path)
         return ProviderResult({"instance_id": run.instance_id}, "EFFECT_OCCURRED")
 
     async def withdraw(self, arguments: dict) -> ProviderResult:
@@ -206,6 +217,8 @@ class ProjectAgents:
             return ProviderResult({}, "NO_EFFECT")
         project, run = target
         self._core.agents.detach_run(run)
+        if self._execution is not None:
+            await self._execution.stop(run)
         try:
             await self._workspace.stop(run, project=project)
         except CoreError as exc:

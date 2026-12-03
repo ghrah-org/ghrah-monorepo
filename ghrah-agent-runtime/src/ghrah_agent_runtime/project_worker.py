@@ -6,15 +6,18 @@ from pathlib import Path
 
 from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from .models import open_model
+from .project_model import ACTION, CONTRACT, SCHEME, generate_step
 from .settings import AgentSettings, ConfigurationError
 from .workspace import call_provider
 
 SCHEMES = [
     {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["ready"]},
+    {"name": SCHEME, "contract": CONTRACT, "actions": [ACTION]},
 ]
 
 
@@ -23,14 +26,33 @@ async def run() -> None:
     async with connect_worker() as worker, AsyncExitStack() as stack:
         config = worker.configuration
         ready = None
+        model = None
+        identities = StaticIdentityConfig.from_dict(config["identities"])
 
-        def open_resource(_context: ProviderContext, _path: str) -> dict:
-            raise ProviderFault(
-                "ACCESS_DENIED", "Project Agent 仅通过受管入口装配", effect="NO_EFFECT"
-            )
+        def open_resource(context: ProviderContext, path: str) -> dict:
+            if ready is None or path != "/" or provider.bound[context.scheme_id]["name"] != SCHEME:
+                raise ProviderFault("NOT_FOUND", "Project Agent 模型入口不可用", effect="NO_EFFECT")
+            try:
+                grant = identities.grant(context.principal, "system", config["service_id"])
+            except ValueError as exc:
+                raise ProviderFault(
+                    "ACCESS_DENIED", "模型步骤未获许可", effect="NO_EFFECT"
+                ) from exc
+            if ACTION not in grant["allowed_actions"]:
+                raise ProviderFault("ACCESS_DENIED", "模型步骤未获许可", effect="NO_EFFECT")
+            return {
+                "result": "opened",
+                "provider_object_id": ready["instance_id"],
+                "actions": [ACTION],
+                "grant": {**grant, "allowed_actions": [ACTION]},
+            }
 
         async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
-            nonlocal ready
+            nonlocal ready, model
+            if action == ACTION and ready is not None and model is not None:
+                if context.provider_object_id != ready["instance_id"]:
+                    raise ProviderFault("ACCESS_DENIED", "模型句柄不属于本实例", effect="NO_EFFECT")
+                return await generate_step(model, ready, arguments)
             if context.principal != config["administrator"] or action != "ready":
                 raise ProviderFault("ACCESS_DENIED", "需要 Init 生命周期权限", effect="NO_EFFECT")
             if arguments.keys() != {"project_id", "agent_id", "instance_id"} or ready is not None:
@@ -53,7 +75,7 @@ async def run() -> None:
                     endpoint or "",
                     Path(database).expanduser() if database else None,
                 )
-                await stack.enter_async_context(open_model(settings, config))
+                model = await stack.enter_async_context(open_model(settings, config))
             except (ConfigurationError, CoreError, OSError, TypeError, KeyError) as exc:
                 raise ProviderFault("AGENT_STARTUP_FAILED", str(exc), effect="NO_EFFECT") from exc
             ready = {
@@ -63,13 +85,14 @@ async def run() -> None:
             }
             return ProviderResult(ready, "EFFECT_OCCURRED")
 
-        await Provider(
+        provider = Provider(
             worker.endpoint,
             worker.enrollment,
             SCHEMES,
             open_handler=open_resource,
             invoke_handler=invoke,
-        ).serve()
+        )
+        await provider.serve()
 
 
 if __name__ == "__main__":

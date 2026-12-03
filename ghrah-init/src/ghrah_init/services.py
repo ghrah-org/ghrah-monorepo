@@ -11,7 +11,10 @@ from dataclasses import dataclass, field
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 
-from .manifest import NAMESPACE_CONTRACT, Service
+from .manifest import NAMESPACE_CONTRACT, SCOPE, Service
+
+PROJECT_MODEL_CONTRACT = "ghrah.project-agent-model/v1"
+PROJECT_CORE_AGENTS_CONTRACT = "ghrah.project-core-agents/v1"
 
 
 @dataclass(slots=True)
@@ -58,6 +61,12 @@ class ServiceManager:
         if not isinstance(result, dict):
             raise ValueError(f"服务生命周期回执不是对象：{key}/{action}")
         return result
+
+    async def _bind(self, instance: Instance, path: str, scope: str, target: dict) -> None:
+        instance.bound.append((path, scope))
+        await self.client.call(
+            self.namespace, "bind", {"path": path, "target": target, "scope": scope}
+        )
 
     def _check_agent(self, key: str, identity: dict | None) -> None:
         if identity is None:
@@ -134,19 +143,36 @@ class ServiceManager:
                         self.namespace = instance.handles[scheme["name"]]
                 for item in service.bindings:
                     target = {**record["scheme_refs"][item.scheme], "namespace_id": item.namespace}
-                    instance.bound.append((item.path, item.scope))
-                    await self.client.call(
-                        self.namespace,
-                        "bind",
-                        {"path": item.path, "target": target, "scope": item.scope},
-                    )
+                    await self._bind(instance, item.path, item.scope, target)
                 identity = {**agent, "instance_id": secrets.token_hex(16)} if agent else {}
                 instance.ready = await self._hook(key, "ready", identity)
                 if agent and any(
                     instance.ready.get(field) != value for field, value in identity.items()
                 ):
                     raise RuntimeError("Agent 就绪回执与启动身份不一致")
+                model_binding = {}
+                if agent:
+                    model_scheme = next(
+                        (
+                            spec["name"]
+                            for spec in service.schemes
+                            if spec["contract"] == PROJECT_MODEL_CONTRACT
+                        ),
+                        None,
+                    )
+                    if model_scheme is not None:
+                        path = f"/scheme/agent-model/{identity['instance_id']}"
+                        target = {
+                            **record["scheme_refs"][model_scheme],
+                            "namespace_id": SCOPE,
+                        }
+                        await self._bind(instance, path, SCOPE, target)
+                        model_binding = {"model_path": path}
                 for dependency in service.dependencies:
+                    core_agents = any(
+                        spec["contract"] == PROJECT_CORE_AGENTS_CONTRACT
+                        for spec in self.services[dependency].schemes
+                    )
                     await self._hook(
                         dependency,
                         "admit",
@@ -154,6 +180,7 @@ class ServiceManager:
                             "service": key,
                             "domain_id": instance.domain_id,
                             **identity,
+                            **(model_binding if core_agents else {}),
                             **(
                                 {"config_revision": instance.ready.get("config_revision")}
                                 if agent

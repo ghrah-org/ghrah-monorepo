@@ -160,6 +160,11 @@ actions = ["project_agent_model"]
 
 [[access]]
 subject = "core-abilities"
+resource = "project-agent-runtime"
+actions = ["step"]
+
+[[access]]
+subject = "core-abilities"
 resource = "subject-project"
 actions = [
     "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
