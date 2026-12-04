@@ -19,7 +19,7 @@ import {
   useRoomsStore,
   useSessionsStore,
 } from "@ghrah/observer-core";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import AssemblyPanel from "@/components/ability/assembly-panel.vue";
 import ArtifactsPanel from "@/components/artifacts/artifacts-panel.vue";
@@ -30,15 +30,19 @@ import ChatPanel from "@/components/chat/chat-panel.vue";
 import HitlBar from "@/components/hitl/hitl-bar.vue";
 import InstanceProfileControl from "@/components/instance-profile-control.vue";
 import ProjectFixedNav from "@/components/nav/project-fixed-nav.vue";
+import Evolution from "@/pages/evolution.vue";
 import ProjectSelector from "@/components/nav/project-selector.vue";
 import RoomSelector from "@/components/nav/room-selector.vue";
 import ProjectChangesPanel from "@/components/project-changes-panel.vue";
 import ProjectSettingsPanel from "@/components/project-settings-panel.vue";
+import QualityPanel from "@/components/quality/quality-panel.vue";
 import UiIconButton from "@/components/ui/icon-button.vue";
 import SidebarToggle from "@/components/ui/sidebar-toggle.vue";
 import { useObserver } from "@/composables/useObserver";
 import { useSidebarLayout } from "@/composables/useSidebarLayout";
 import { useWorkspaceColumns } from "@/composables/useWorkspaceColumns";
+
+const props = defineProps<{ initialEvolution?: boolean }>();
 
 type RoomTab = {
   id: string;
@@ -54,7 +58,7 @@ type AgentTab = {
 };
 type ProjectTab = {
   id: string;
-  kind: "changes" | "project" | "agents" | "assembly" | "artifacts";
+  kind: "changes" | "project" | "agents" | "assembly" | "artifacts" | "quality" | "evolution";
   target: { projectId: string };
   fallbackLabel: string;
 };
@@ -160,6 +164,8 @@ function tabLabel(tab: WorkspaceTab): string {
   if (tab.kind === "agents") return t("dashboard.tabAgents", { project: projectName });
   if (tab.kind === "assembly") return t("dashboard.tabAssembly", { project: projectName });
   if (tab.kind === "artifacts") return t("dashboard.tabArtifacts", { project: projectName });
+  if (tab.kind === "quality") return t("dashboard.tabQuality", { project: projectName });
+  if (tab.kind === "evolution") return t("dashboard.tabEvolution", { project: projectName });
   return t("dashboard.tabProject", { project: projectName });
 }
 
@@ -171,6 +177,8 @@ function tabIcon(kind: WorkspaceTab["kind"]): string {
     agents: "◆",
     assembly: "◇",
     artifacts: "▤",
+    quality: "✓",
+    evolution: "◈",
     project: "▣",
   }[kind];
 }
@@ -237,6 +245,14 @@ function openAgent(target: AgentTarget | ChainTarget) {
   void activateTab(tab);
 }
 
+function openEvolutionTab() {
+  openProjectView({ kind: "evolution", projectId: projects.activeProjectId ?? "" });
+}
+
+onMounted(() => {
+  if (props.initialEvolution) openEvolutionTab();
+});
+
 function openProjectView(view: { kind: ProjectViewKind; projectId: string }) {
   const id = `${view.kind}:${view.projectId}`;
   let tab = tabs.value.find((item) => item.id === id);
@@ -253,6 +269,10 @@ function openProjectView(view: { kind: ProjectViewKind; projectId: string }) {
 }
 
 async function activateTab(tab: WorkspaceTab) {
+  if (tab.kind === "evolution") {
+    activeTabId.value = tab.id;
+    return;
+  }
   const projectId = projectIdOf(tab);
   if (projects.activeProjectId !== projectId) await switchProject(projectId);
   activeTabId.value = tab.id;
@@ -333,6 +353,7 @@ watch(
     const validSessions = new Set(sessionKeys);
     const validBranches = new Set(branchKeys);
     void removeTabs((tab) => {
+      if (tab.kind === "evolution") return false;
       if (!validProjects.has(projectIdOf(tab))) return true;
       if (tab.kind === "room") {
         return !validRooms.has(`${tab.target.projectId}:${tab.target.roomId}`);
@@ -450,6 +471,12 @@ watch(
             :key="activeTab.id"
             :project-id="activeTab.target.projectId"
           />
+          <QualityPanel
+            v-else-if="activeTab?.kind === 'quality'"
+            :key="activeTab.id"
+            :project-id="activeTab.target.projectId"
+          />
+          <Evolution v-else-if="activeTab?.kind === 'evolution'" :key="activeTab.id" embedded />
         </KeepAlive>
         <div v-if="!activeTab" class="workspace-empty">
           <div class="empty-mark">⌘</div>

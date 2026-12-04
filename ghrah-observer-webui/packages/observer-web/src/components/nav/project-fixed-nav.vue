@@ -10,7 +10,8 @@ import { useI18n } from "vue-i18n";
 import SidebarList from "@/components/ui/sidebar-list.vue";
 import SidebarRow from "@/components/ui/sidebar-row.vue";
 
-type ProjectViewKind = "changes" | "agents" | "assembly" | "artifacts" | "project";
+type ProjectViewKind =
+  "changes" | "agents" | "assembly" | "artifacts" | "project" | "quality" | "evolution";
 const emit = defineEmits<{
   openProjectView: [view: { kind: ProjectViewKind; projectId: string }];
 }>();
@@ -21,11 +22,28 @@ function open(kind: ProjectViewKind) {
   const projectId = projects.activeProjectId;
   if (projectId) emit("openProjectView", { kind, projectId });
 }
+
+function openQuality() {
+  emit("openProjectView", { kind: "quality", projectId: projects.activeProjectId ?? "" });
+}
+
+function openEvolution() {
+  emit("openProjectView", {
+    kind: "evolution",
+    projectId: projects.activeProjectId ?? "",
+  });
+}
 </script>
 
 <template>
   <nav class="project-fixed-nav" :aria-label="t('projectNav.label')">
     <SidebarList>
+      <SidebarRow @select="openEvolution">
+        <template #leading>◈</template>{{ t("projectNav.evolution") }}
+      </SidebarRow>
+      <SidebarRow @select="openQuality">
+        <template #leading>✓</template>{{ t("projectNav.quality") }}
+      </SidebarRow>
       <SidebarRow :disabled="!projects.activeProjectId" @select="open('changes')">
         <template #leading>△</template>{{ t("projectNav.changes") }}
       </SidebarRow>

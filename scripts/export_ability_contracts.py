@@ -156,6 +156,23 @@ from ghrah.protocol.agentconf_control import (
     McpProviderReferenceView,
 )
 from ghrah.protocol.payloads.agent import ShellRememberOptions
+from ghrah.protocol.quality_control import (
+    QualityCheckHandleView,
+    QualityCheckReportView,
+    QualityCheckStatusView,
+    QualityCheckSummaryView,
+    QualityCoverageView,
+    QualityEngineInfoView,
+    QualityEngineProgressView,
+    QualityErrorInfoView,
+    QualityGroupCountsView,
+    QualityOperationGroupView,
+    QualityProgressView,
+    QualityReservedItemView,
+    QualitySkillGroupView,
+    QualityStaticItemView,
+    QualityStaticReportView,
+)
 from pydantic import BaseModel
 
 TREE_MODELS = (
@@ -269,6 +286,26 @@ TREE_TARGET = "ghrah-observer-webui/packages/protocol/src/ability-tree.generated
 CONTROL_TARGET = "ghrah-observer-webui/packages/protocol/src/ability-control.generated.ts"
 AGENT_TARGET = "ghrah-observer-webui/packages/protocol/src/agent-control.generated.ts"
 AGENTCONF_TARGET = "ghrah-observer-webui/packages/protocol/src/agentconf-control.generated.ts"
+QUALITY_TARGET = "ghrah-observer-webui/packages/protocol/src/quality-control.generated.ts"
+
+QUALITY_MODELS = (
+    QualityCheckHandleView,
+    QualityProgressView,
+    QualityEngineProgressView,
+    QualityErrorInfoView,
+    QualityStaticItemView,
+    QualityGroupCountsView,
+    QualityReservedItemView,
+    QualitySkillGroupView,
+    QualityOperationGroupView,
+    QualityStaticReportView,
+    QualityEngineInfoView,
+    QualityCoverageView,
+    QualityCheckStatusView,
+    QualityCheckReportView,
+    QualityCheckSummaryView,
+)
+"""质量检查的 wire 视图：观察端质量检查页面直接消费这一组 zod 校验器。"""
 
 AGENTCONF_MODELS = (
     AgentconfStatusView,
@@ -466,6 +503,10 @@ def _targets() -> list[tuple[Path, str]]:
             root / "ghrah-observer-webui/packages/protocol/src/hitl.generated.ts",
             _generate((ShellRememberOptions,)),
         ),
+        (
+            root / "ghrah-observer-webui/packages/protocol/src/quality-control.generated.ts",
+            _generate(QUALITY_MODELS),
+        ),
     ]
 
 
@@ -476,13 +517,14 @@ def main() -> None:
     args = parser.parse_args()
     stale: list[str] = []
     for target, text in _targets():
-        current = target.read_text() if target.exists() else ""
-        if current == text:
+        # 按字节比较：``read_text`` 会把 CRLF 归一成 LF，行尾漂移就查不出来。
+        current = target.read_bytes() if target.exists() else b""
+        if current == text.encode():
             continue
         if args.check:
             stale.append(str(target))
             continue
-        target.write_text(text)
+        target.write_text(text, newline="\n")
     if stale:
         raise SystemExit("Ability contracts are stale: " + ", ".join(stale))
 

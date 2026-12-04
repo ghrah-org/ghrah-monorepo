@@ -13,6 +13,7 @@ import InstanceSettings from "@/pages/instance-settings.vue";
 type SettingsSection =
   "general" | "agents" | "abilities" | "plugins" | "tasks" | "archived" | "connections";
 const { error, autoConnect, disconnect } = useObserver();
+const initialEvolution = ref(location.hash === "#/evolution");
 const settingsOpen = ref(false);
 const settingsSection = ref<SettingsSection>("general");
 const visibleError = ref<string | null>(null);
@@ -67,6 +68,7 @@ function dismissError() {
   <div class="app-frame h-screen text-gray-900 dark:text-gray-100">
     <Dashboard
       class="app-workspace"
+      :initial-evolution="initialEvolution"
       :aria-hidden="settingsOpen ? 'true' : undefined"
       :inert="settingsOpen"
       @open-settings="openSettings"

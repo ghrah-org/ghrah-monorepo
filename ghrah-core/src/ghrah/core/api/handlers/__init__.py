@@ -77,4 +77,7 @@ def build_catalog_handlers(abilities: AbilityReadStore) -> dict[str, Handler]:
     Returns:
         能力名到处理器的映射
     """
-    return {**make_catalog_handlers(abilities), **make_shell_handlers()}
+    return {
+        **make_catalog_handlers(abilities),
+        **make_shell_handlers(),
+    }

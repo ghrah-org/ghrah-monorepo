@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 <script setup lang="ts">
 import { useProjectsStore } from "@ghrah/observer-core";
-import { nextTick, ref } from "vue";
+import type { ProjectInfoPayload } from "@ghrah/protocol";
+import { nextTick, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useObserver } from "@/composables/useObserver";
 import UiButton from "@/components/ui/button.vue";
@@ -24,6 +25,43 @@ const newShellCwd = ref("");
 const newWorkspaces = ref<Array<{ locator: string; name: string }>>([]);
 const busy = ref(false);
 const nameInput = ref<HTMLInputElement | null>(null);
+const summaryProject = ref<ProjectInfoPayload | null>(null);
+const summaryStyle = ref<Record<string, string>>({});
+let summaryHideTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showSummary(event: Event, project: ProjectInfoPayload) {
+  if (projects.activeProjectId !== project.project_id) return;
+  if (summaryHideTimer) clearTimeout(summaryHideTimer);
+  const item = event.currentTarget as HTMLElement;
+  const rect = item.getBoundingClientRect();
+  const center = rect.top + rect.height / 2;
+  const top = Math.min(Math.max(center, 90), window.innerHeight - 90);
+  summaryStyle.value = {
+    top: `${top}px`,
+    left: `${rect.right + 12}px`,
+  };
+  summaryProject.value = project;
+}
+
+function keepSummary() {
+  if (summaryHideTimer) clearTimeout(summaryHideTimer);
+}
+
+function scheduleHideSummary() {
+  if (summaryHideTimer) clearTimeout(summaryHideTimer);
+  summaryHideTimer = setTimeout(() => {
+    summaryProject.value = null;
+  }, 120);
+}
+
+function hideSummary() {
+  if (summaryHideTimer) clearTimeout(summaryHideTimer);
+  summaryProject.value = null;
+}
+
+onBeforeUnmount(() => {
+  if (summaryHideTimer) clearTimeout(summaryHideTimer);
+});
 
 function startCreate() {
   creating.value = true;
@@ -93,7 +131,7 @@ async function submitCreate() {
       <h3>{{ t("nav.project.title") }}</h3>
     </div>
 
-    <ul v-if="projects.projectList.length > 0" class="project-list">
+    <ul v-if="projects.projectList.length > 0" class="project-list" @scroll.passive="hideSummary">
       <li
         v-for="project in projects.projectList"
         :key="project.project_id"
@@ -111,27 +149,13 @@ async function submitCreate() {
         @click="switchProject(project.project_id)"
         @keydown.enter="switchProject(project.project_id)"
         @keydown.space.prevent="switchProject(project.project_id)"
+        @mouseenter="showSummary($event, project)"
+        @mouseleave="scheduleHideSummary"
+        @focusin="showSummary($event, project)"
+        @focusout="scheduleHideSummary"
       >
         <span class="project-avatar">{{ project.name.slice(0, 2).toUpperCase() }}</span>
-        <span class="project-name-visually-hidden">{{ project.name }}</span>
-        <div
-          v-if="projects.activeProjectId === project.project_id"
-          class="project-summary"
-          role="note"
-        >
-          <strong>{{ project.name }}</strong>
-          <p v-if="project.description">{{ project.description }}</p>
-          <span>{{ t("nav.project.internalRoot") }}</span>
-          <code :title="project.project_root_locator">
-            {{ project.project_root_locator || t("nav.project.legacyRoot") }}
-          </code>
-          <small v-if="project.project_root_locator">
-            {{ t("nav.project.stores") }}
-          </small>
-          <small>{{
-            t("nav.project.summaryWorkspaces", { count: project.workspaces?.length ?? 0 })
-          }}</small>
-        </div>
+        <span class="project-name">{{ project.name }}</span>
       </li>
     </ul>
 
@@ -262,5 +286,31 @@ async function submitCreate() {
         </div>
       </form>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="summaryProject"
+        class="project-summary project-summary--floating"
+        :style="summaryStyle"
+        role="note"
+        @mouseenter="keepSummary"
+        @mouseleave="scheduleHideSummary"
+      >
+        <strong>{{ summaryProject.name }}</strong>
+        <p v-if="summaryProject.description">{{ summaryProject.description }}</p>
+        <span>{{ t("nav.project.internalRoot") }}</span>
+        <code :title="summaryProject.project_root_locator">
+          {{ summaryProject.project_root_locator || t("nav.project.legacyRoot") }}
+        </code>
+        <small v-if="summaryProject.project_root_locator">
+          {{ t("nav.project.stores") }}
+        </small>
+        <small>{{
+          t("nav.project.summaryWorkspaces", {
+            count: summaryProject.workspaces?.length ?? 0,
+          })
+        }}</small>
+      </div>
+    </Teleport>
   </div>
 </template>

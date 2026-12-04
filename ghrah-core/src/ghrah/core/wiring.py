@@ -175,7 +175,7 @@ def build_core_catalog(
 
     Args:
         install_root: 能力包安装根
-        agentconf_db_path: MCP 探测使用的受信配置库路径
+        agentconf_db_path: MCP 探测与质量检查使用的受信配置库路径
         grant_policy: 部署显式配置的启动授权策略
 
     Returns:
@@ -189,4 +189,7 @@ def build_core_catalog(
         grant_policy=grant_policy,
     )
     runtime = CoreCatalogRuntime(build_catalog_handlers(abilities))
-    return CoreCatalog(runtime=runtime, closer=abilities.aclose)
+    return CoreCatalog(
+        runtime=runtime,
+        closer=lambda: _close_all(abilities.aclose),
+    )

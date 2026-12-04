@@ -7,13 +7,20 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
 from ghrah.protocol.types import CommandType, EventType, Message
 
 from ghrah.subject.config import SubjectConfig
+from ghrah.subject.evolution.router import create_router
+from ghrah.subject.quality import QualityCheckService, QualityCheckSettings
+from ghrah.subject.quality.config import QualityHttpConfig
+from ghrah.subject.quality.router import create_router as create_quality_router
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command
 from ghrah.subject.runtime.service_keys import (
     OBSERVER_ENDPOINT,
@@ -166,7 +173,20 @@ class WebSocketObserverEndpointUnit(SubjectUnit):
         self._observer_event_bus_adapter = _ObserverEventBusAdapter(observer_event_bus)
         self._router = router
         self._server = server
-        self._app = _create_observer_app(config, server, connection_manager)
+        ability_roots: tuple[Any, ...] = ()
+        install_root = self._config.ability.install_root
+        roots: list[Any] = []
+        if install_root:
+            roots.append(install_root)
+        roots.extend(self._config.ability.filesystem_roots)
+        ability_roots = tuple(Path(root) for root in roots)
+        self._app = _create_observer_app(
+            config,
+            server,
+            connection_manager,
+            ctx=ctx,
+            ability_roots=ability_roots,
+        )
 
         ctx.provide(OBSERVER_ENDPOINT.name, self)
         ctx.provide(OBSERVER_EVENT_BUS.name, self._observer_event_bus_adapter)
@@ -214,6 +234,9 @@ def _create_observer_app(
     config: ObserverServerConfig,
     server: ObserverServer,
     connection_manager: ConnectionManager,
+    *,
+    ctx: Any | None = None,
+    ability_roots: tuple[Any, ...] = (),
 ) -> FastAPI:
     app = FastAPI(
         title="ghrah-subject-observer",
@@ -244,6 +267,105 @@ def _create_observer_app(
     app.websocket(config.ws_path)(websocket_endpoint)
     app.get("/api/v1/health")(health)
     app.get("/api/v1/meta")(meta)
+    from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
+
+    base = EvolutionConfig.from_env()
+    instance_roots = tuple(Path(root) for root in ability_roots)
+    # 全部字段都要显式带上：``from_env`` 还给 mode / install_root / api_token，
+    # 漏传会让实例里「采纳/回退」报未配置安装根、token 校验静默失效。
+    # 安装根以实例能力根为准（装配层注入的首项就是 <实例>/ability）；
+    # env 默认值指向 workbench，跨实例采纳会把候选装到别的实例目录。
+    service_config = EvolutionConfig(
+        root=base.root,
+        default_model=base.default_model,
+        projects_root=base.projects_root,
+        ability_roots=instance_roots or base.ability_roots,
+        install_root=instance_roots[0] if instance_roots else base.install_root,
+        mode=base.mode,
+        api_token=base.api_token,
+    )
+
+    def _lookup(name: str) -> Any | None:
+        """在上下文里取服务；观测端先于 Core/Project 单元装配，取值可能为空。"""
+
+        if ctx is None:
+            return None
+        try:
+            return ctx.get(name, strict=False)
+        except Exception:
+            return None
+
+    project_store = _lookup(PROJECT_STORE.name)
+    service = EvolutionService(
+        service_config,
+        project_store=project_store,
+        # 装配时还没有 Project 时留 provider，请求时再回查一次。
+        project_store_provider=lambda: _lookup(PROJECT_STORE.name),
+    )
+    from ghrah.subject.evolution.worker import EvolutionWorker
+
+    worker = EvolutionWorker(service)
+
+    @asynccontextmanager
+    async def evolution_lifespan(_: FastAPI) -> AsyncIterator[None]:
+        import os
+
+        if os.environ.get("GHRAH_EVOLUTION_WORKER_MODE", "inline") != "external":
+            worker.start()
+        try:
+            yield
+        finally:
+            await worker.stop()
+
+    app.include_router(create_router(service))
+    # ── 质量检查（evolution 之后装配；任务库与执行器生命周期归本 app）──
+    quality_config = QualityHttpConfig.from_env()
+    quality_service = QualityCheckService(
+        settings=QualityCheckSettings(
+            default_model_endpoint=quality_config.model_endpoint,
+            agentconf_db_path=quality_config.agentconf_db_path,
+            max_attempts=quality_config.max_attempts,
+        )
+    )
+
+    @asynccontextmanager
+    async def observer_lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # 先启动 evolution 的后台 worker；退出时先关质量检查、再停 worker。
+        async with evolution_lifespan(_):
+            try:
+                yield
+            finally:
+                await quality_service.aclose()
+
+    app.router.lifespan_context = observer_lifespan
+    # 质量检查按 Ability 身份创建任务时复用实例能力根；未装配时退回 workbench 默认安装根。
+    quality_ability_roots = instance_roots or (Path("~/.ghrah/workbench/ability").expanduser(),)
+    app.include_router(
+        create_quality_router(
+            quality_service,
+            config=quality_config,
+            project_store=project_store,
+            ability_roots=quality_ability_roots,
+        )
+    )
+    # 本地 web dev server 跨端口访问管理面；生产同源部署不需要 CORS。
+    import os
+
+    configured = os.environ.get("GHRAH_OBSERVER_CORS_ORIGINS", "")
+    origins = [origin.strip() for origin in configured.split(",") if origin.strip()] or [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:5180",
+        "http://127.0.0.1:5180",
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["content-type"],
+    )
     # 过渡别名：ghrah-toolchain 的 dev/生命周期仍探测无前缀 /health。
     # 待工具链切到 /api/v1/health 后删除（基线切换阶段，见 T0 任务书）。
     app.get("/health", deprecated=True, include_in_schema=False)(health)

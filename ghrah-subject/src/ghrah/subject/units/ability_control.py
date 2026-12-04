@@ -692,6 +692,7 @@ class AbilityControlUnit(SubjectUnit):
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(self._config.observer_cors_origins),
+            allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             # X-Filename（附件上传文件名）、Range（分段读取）会触发预检；

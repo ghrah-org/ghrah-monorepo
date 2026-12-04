@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from ghrah.protocol.config_types import ModelOverrides
+
 DEFAULT_WINDOW_MAX_TOKENS = 1_000_000
 
 
@@ -68,17 +70,6 @@ class WindowConfig:
             raise ValueError(
                 f"compact_method must be {DEFAULT_COMPACT_METHOD!r}, got {self.compact_method!r}"
             )
-
-
-@dataclass
-class ModelOverrides:
-    """调用者持有的请求参数；None 表示未指定，0/False 保留原值。"""
-
-    temperature: float | None = None
-    max_tokens: int | None = None
-    top_p: float | None = None
-    top_k: int | None = None
-    extra_params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
