@@ -152,6 +152,7 @@ POST /api/v1/evolution/tasks/{id}/retry
 | 失败任务原地重试 | 保留 task_id 与快照，清理旧阶段产物后重跑 |
 | Worker 只领取 queued | 避免创建即执行，支持显式启动与崩溃恢复 |
 | 零补丁不聚合 | `patch_changes=0` 的成员即使有基础文件快照也不进入候选，避免自动安装 no-op 版本 |
+| 端口显式继承 | 包内实现使用 `ABC + @abstractmethod`，读者可直接看到端口与实现关系；跨包/第三方适配仍可按需使用 Protocol |
 
 ## Evidence
 
