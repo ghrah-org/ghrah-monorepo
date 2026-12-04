@@ -1156,6 +1156,26 @@ class SqliteMessageStore(SqliteTurnStore):
                     )
             message = await self._read_message(db, row["message_id"])
             if message.kind == MessageKind.REQUEST:
+                # 从已提交节点读回生成关联；恢复收尾仍可重建，不依赖进程内预览。
+                generation_id = None
+                if row["result_node_id"] is not None:
+                    # 路由/恢复收尾节点可能不调用模型；只在本轮祖先中找最近生成。
+                    nodes = await db.execute_fetchall(
+                        "WITH RECURSIVE lineage(id, parent_id, turn_id, metadata, depth) AS ("
+                        " SELECT id, parent_id, turn_id, metadata, 0 FROM nodes WHERE id=?"
+                        " UNION ALL"
+                        " SELECT n.id, n.parent_id, n.turn_id, n.metadata, l.depth + 1"
+                        " FROM nodes n JOIN lineage l ON n.id=l.parent_id"
+                        " WHERE n.turn_id=l.turn_id"
+                        ") SELECT metadata FROM lineage ORDER BY depth",
+                        (row["result_node_id"],),
+                    )
+                    for node in nodes:
+                        generation_id = (json.loads(node[0]).get("response_metadata") or {}).get(
+                            "generation_id"
+                        )
+                        if isinstance(generation_id, str) and generation_id:
+                            break
                 reply_id = await self.insert_message(
                     db,
                     row["recipient_id"],
@@ -1173,6 +1193,11 @@ class SqliteMessageStore(SqliteTurnStore):
                     ),
                     target_branch_id=await self._scheduled_reply_branch(db, message),
                     metadata={
+                        **(
+                            {"room_data": {"generation_id": generation_id}}
+                            if isinstance(generation_id, str) and generation_id
+                            else {}
+                        ),
                         **(
                             {"content_blocks": json.loads(row["content_blocks"])}
                             if row["content_blocks"]

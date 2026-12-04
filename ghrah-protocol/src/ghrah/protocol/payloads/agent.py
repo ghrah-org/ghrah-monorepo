@@ -228,6 +228,25 @@ class ActionChainUpdatedPayload(BaseModel):
     branch: dict[str, Any] | None = None
 
 
+class GenerationPreviewPayload(BaseModel):
+    """一次模型生成的正文和推理快照。
+
+    这不是对话事实。观察端只把它当作临时气泡；权威正文仍由房间日志承载。
+    ``cursor`` 在同一次 ``generation_id`` 内单调递增，慢客户端可以丢掉较旧的帧。
+    """
+
+    project_id: str = ""
+    agent_id: str = ""
+    cluster_id: str = ""
+    agent_name: str
+    generation_id: str
+    room_id: str = ""
+    cursor: int
+    text: str = ""
+    reasoning: str = ""
+    status: Literal["open", "completed", "cancelled", "failed"]
+
+
 class AgentErrorPayload(BaseModel):
     """agent_error 事件载荷。"""
 

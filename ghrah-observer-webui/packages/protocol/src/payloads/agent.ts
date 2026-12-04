@@ -305,6 +305,19 @@ export const AgentResponsePayloadSchema = z.object({
   metadata: z.record(z.unknown()).optional().default({}),
 });
 
+export const GenerationPreviewPayloadSchema = z.object({
+  project_id: z.string().optional().default(""),
+  agent_id: z.string().optional().default(""),
+  cluster_id: z.string().optional().default(""),
+  agent_name: z.string(),
+  generation_id: z.string(),
+  room_id: z.string().optional().default(""),
+  cursor: z.number().int(),
+  text: z.string().optional().default(""),
+  reasoning: z.string().optional().default(""),
+  status: z.enum(["open", "completed", "cancelled", "failed"]),
+});
+
 export const ActionChainUpdatedPayloadSchema = z.object({
   project_id: z.string().optional().default(""),
   agent_id: z.string().optional().default(""),
@@ -393,6 +406,7 @@ export type HITLResponsePayload = z.infer<typeof HITLResponsePayloadSchema>;
 export type AgentSpawnedPayload = z.infer<typeof AgentSpawnedPayloadSchema>;
 export type AgentTerminatedPayload = z.infer<typeof AgentTerminatedPayloadSchema>;
 export type AgentResponsePayload = z.infer<typeof AgentResponsePayloadSchema>;
+export type GenerationPreviewPayload = z.infer<typeof GenerationPreviewPayloadSchema>;
 export type ActionChainUpdatedPayload = z.infer<typeof ActionChainUpdatedPayloadSchema>;
 export type ContextUsageUpdatedPayload = z.infer<typeof ContextUsageUpdatedPayloadSchema>;
 export type AgentErrorPayload = z.infer<typeof AgentErrorPayloadSchema>;

@@ -38,6 +38,9 @@ __all__ = ["WebSocketObserverEndpointUnit"]
 
 logger = logging.getLogger(__name__)
 
+# 高流量生成预览不进 EventStore。只转发 core 域，不登记 event/ 前缀。
+_EPHEMERAL_CORE_EVENTS = frozenset({EventType.GENERATION_PREVIEW.value})
+
 
 class _ObserverEventBusAdapter:
     """Service adapter exposing the Observer event bus as a typed bridge."""
@@ -194,6 +197,12 @@ class WebSocketObserverEndpointUnit(SubjectUnit):
         # core 域（CoreUnit ``core:{type}``）与 subject 域（``event/{type}``），
         # 转发直接以订阅闭包事件名构造 WS Message（无信封解包）。
         for event_type in EventType:
+            if event_type.value in _EPHEMERAL_CORE_EVENTS:
+                ctx.on(
+                    f"core:{event_type.value}",
+                    self._make_ephemeral_forwarder(event_type.value),
+                )
+                continue
             ctx.on(f"core:{event_type.value}", self._make_forwarder(event_type.value))
             ctx.on(f"event/{event_type.value}", self._make_forwarder(event_type.value))
 
@@ -205,6 +214,18 @@ class WebSocketObserverEndpointUnit(SubjectUnit):
                 # Project 归属的权威变了（增删 agent / 改 project），整体失效缓存。
                 self._agent_project_cache.clear()
             await self.observer_event_bus.emit_core_event(
+                Message(type=wire_type, payload=_payload_as_dict(payload))
+            )
+
+        return forward
+
+    def _make_ephemeral_forwarder(
+        self, wire_type: str
+    ) -> Callable[[dict[str, Any]], Awaitable[None]]:
+        """生成预览走不落库的广播。"""
+
+        async def forward(payload: Any) -> None:
+            await self.observer_event_bus.broadcast_ephemeral(
                 Message(type=wire_type, payload=_payload_as_dict(payload))
             )
 

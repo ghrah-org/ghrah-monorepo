@@ -253,3 +253,58 @@ async def test_observer_app_http_routes_live_under_api_v1() -> None:
         assert client.get("/docs").status_code == 404
         # 过渡别名仍可用（带 deprecation 标记），供工具链就绪探测
         assert client.get("/health").json()["status"] == "ok"
+
+
+async def test_generation_preview_is_broadcast_without_entering_event_store() -> None:
+    config = SubjectConfig()
+    unit = WebSocketObserverEndpointUnit(config)
+
+    async with Context() as ctx:
+        fiber = ctx.plugin(mount_unit(unit))
+        await wait_active(fiber)
+        bus = unit.observer_event_bus
+        ctx.emit(
+            "core:generation_preview",
+            {
+                "agent_name": "writer",
+                "project_id": "p1",
+                "agent_id": "a1",
+                "generation_id": "g1",
+                "room_id": "r1",
+                "cursor": 1,
+                "text": "hello",
+                "status": "open",
+            },
+        )
+        frames: list[dict[str, Any]] = []
+        for _ in range(200):
+            frames = bus.generation_preview_frames()
+            if frames:
+                break
+            await asyncio.sleep(0.01)
+
+        assert bus.event_store.replay_since(0) == []
+        assert frames[0]["type"] == EventType.GENERATION_PREVIEW.value
+        assert frames[0]["payload"]["text"] == "hello"
+        assert "seq_id" not in frames[0]
+
+        ctx.emit(
+            "core:generation_preview",
+            {
+                "agent_name": "writer",
+                "project_id": "p1",
+                "agent_id": "a1",
+                "generation_id": "g1",
+                "room_id": "r1",
+                "cursor": 2,
+                "text": "hello",
+                "status": "completed",
+            },
+        )
+        for _ in range(200):
+            if not bus.generation_preview_frames():
+                break
+            await asyncio.sleep(0.01)
+
+        assert bus.generation_preview_frames() == []
+        assert bus.event_store.replay_since(0) == []

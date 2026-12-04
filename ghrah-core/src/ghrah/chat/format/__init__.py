@@ -154,7 +154,7 @@ class ChatFormat(ABC):
         params = dict(self._extra_params if extra_params is None else extra_params)
         params.update(explicit)
         if params.get("stream"):
-            raise ValueError("stream=True is unsupported by this adapter; use Responses.stream")
+            raise ValueError("stream=True is unsupported in extra_params; call stream()")
         accepted = inspect.signature(create).parameters
         # 接受任意关键字参数的包装调用方自行处理字段；显式 SDK 签名按字段分流。
         if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in accepted.values()):

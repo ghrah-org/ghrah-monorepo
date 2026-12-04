@@ -149,6 +149,7 @@ export enum EventType {
   TURN_WAITING_HITL = "turn_waiting_hitl",
   TURN_CLOSED = "turn_closed",
   CONTEXT_USAGE_UPDATED = "context_usage_updated",
+  GENERATION_PREVIEW = "generation_preview",
   WORKSPACE_CREATED = "workspace_created",
   WORKSPACE_DESTROYED = "workspace_destroyed",
   WORKSPACE_SNAPSHOT_CREATED = "workspace_snapshot_created",
