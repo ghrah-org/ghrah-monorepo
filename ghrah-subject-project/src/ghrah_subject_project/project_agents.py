@@ -10,7 +10,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .storage import SubjectError, Write
-from .validation import resource_id
+from .validation import PAGE_SIZE, resource_id
 from .workspace_runs import WorkspaceRuns
 
 COLLECTION = ("project_agent_list", "project_agent_create")
@@ -34,6 +34,13 @@ class AgentControl:
 
     async def request(self, action: str, project_id: str, agent_id: str) -> dict:
         """读取实际启动、停止或状态的管理回执。"""
+        return await self._request(action, project_id, agent_id=agent_id)
+
+    async def statuses(self, project_id: str, agent_ids: list[str]) -> dict:
+        """向 Init 一次读取一页已确认归属的 Agent 摘要。"""
+        return await self._request("statuses", project_id, agent_ids=agent_ids)
+
+    async def _request(self, action: str, project_id: str, **scope: str | list[str]) -> dict:
         try:
             async with asyncio.timeout(10):
                 reader, writer = await asyncio.open_unix_connection(self._path)
@@ -43,8 +50,8 @@ class AgentControl:
                             {
                                 "action": action,
                                 "project_id": project_id,
-                                "agent_id": agent_id,
                                 "token": self._token,
+                                **scope,
                             }
                         ).encode()
                         + b"\n"
@@ -79,7 +86,7 @@ class ProjectAgents:
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
         methods = (
-            self._store.list,
+            self.list,
             self.create,
             self.get,
             self._store.update,
@@ -161,6 +168,32 @@ class ProjectAgents:
             raise ProviderFault("CREATION_PENDING", "创建回执待核对，请用同一请求重试")
         return self._store.finish(payload["request_id"], receipt["agent_id"])
 
+    async def list(
+        self,
+        *,
+        project_id: str,
+        cursor: str | None = None,
+        limit: int = PAGE_SIZE,
+        include_archived: bool = False,
+        include_runtime: bool = False,
+    ) -> dict:
+        """分页读取本地记录，按需附带 Init 的有界状态摘要。"""
+        if type(include_runtime) is not bool:
+            raise SubjectError("INVALID_ARGUMENT", "运行状态筛选参数无效")
+        result = self._store.list(
+            project_id=project_id, cursor=cursor, limit=limit, include_archived=include_archived
+        )
+        if include_runtime and result["items"]:
+            try:
+                statuses = await self._control.statuses(
+                    project_id, [row["agent_id"] for row in result["items"]]
+                )
+            except ProviderFault:
+                statuses = {}
+            for row in result["items"]:
+                row["runtime"] = statuses.get(row["agent_id"], {"phase": "unavailable"})
+        return result
+
     async def get(self, *, project_id: str, agent_id: str) -> dict:
         """聚合项目记录、Core 配置、实际进程状态及 Workspace。"""
         row = self._store.get(project_id=project_id, agent_id=agent_id)
@@ -169,10 +202,19 @@ class ProjectAgents:
             self._control.request("status", project_id, agent_id),
             return_exceptions=True,
         )
+        core = core if isinstance(core, dict) else None
+        runtime = runtime if isinstance(runtime, dict) else {"phase": "unavailable"}
+        matching = (
+            core is not None
+            and "turn_id" in core
+            and runtime.get("phase") in ("ready", "disabled")
+            and core["instance_id"] == runtime.get("instance_id")
+        )
+        turn = core["turn_id"] if matching else None
         return {
             **row,
-            "core": core if isinstance(core, dict) else None,
-            "runtime": runtime if isinstance(runtime, dict) else {"phase": "unavailable"},
+            "core": core,
+            "runtime": {**runtime, "busy": turn is not None if matching else None, "turn_id": turn},
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
 

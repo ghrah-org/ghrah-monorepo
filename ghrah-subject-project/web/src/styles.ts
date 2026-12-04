@@ -252,6 +252,32 @@ export const styles = `
   padding-block: 0.625rem;
   border-block-start: 1px solid var(--project-border);
 }
+.subject-project .project-agent-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 1rem;
+}
+.subject-project .project-agent-directory { flex: 1 1 13rem; min-inline-size: 0; }
+.subject-project .project-agent-detail {
+  display: grid;
+  flex: 3 1 23rem;
+  min-inline-size: 0;
+  gap: 0.625rem;
+  padding: 0.875rem;
+  border: 1px solid var(--project-border);
+  border-radius: 0.625rem;
+  overflow-wrap: anywhere;
+}
+.subject-project :where(.project-agent-status, .project-agent-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.subject-project .project-agent-directory button[aria-pressed=true] {
+  border-color: var(--project-accent);
+  background: var(--project-hover);
+}
 .subject-project .project-path { max-inline-size: 100%; color: var(--project-muted); }
 .subject-project :where(.project-management-views, .project-create-dialog) .project-error {
   margin-block: 0.5rem;

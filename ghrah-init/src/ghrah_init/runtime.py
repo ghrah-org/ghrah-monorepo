@@ -7,6 +7,7 @@
 import asyncio
 import json
 import secrets
+import sqlite3
 import sys
 from contextlib import AsyncExitStack, ExitStack
 from dataclasses import asdict
@@ -22,6 +23,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 
 from .agent_control import configure, serve_agents
+from .agent_intents import open_agent_intents
 from .control import serve_control
 from .manifest import Distribution
 from .services import ServiceManager
@@ -92,8 +94,11 @@ async def run_system(
             root = Path(resources.enter_context(TemporaryDirectory(prefix="ghrah-init-")))
             agent_socket = root / "agents.sock"
             agent_token = None
-            if distribution.project_agents:
+            agent_policy = distribution.project_agents
+            agent_intents = None
+            if agent_policy is not None:
                 distribution, agent_token = configure(distribution, agent_socket)
+                agent_intents = resources.enter_context(open_agent_intents(agent_policy.data_dir))
             configuration = root / "host.json"
             configuration.write_text(json.dumps(distribution.host), encoding="utf-8")
             credential = secrets.token_hex(16)
@@ -138,7 +143,8 @@ async def run_system(
                     manager = ServiceManager(
                         client,
                         distribution.services,
-                        distribution.project_agents[1] if distribution.project_agents else None,
+                        agent_policy.template if agent_policy else None,
+                        agent_intents,
                     )
                     async with AsyncExitStack() as stack:
                         if agent_token:
@@ -149,6 +155,8 @@ async def run_system(
                             if stop.is_set():
                                 break
                             await manager.enable(key)
+                        if agent_policy is not None:
+                            await manager.restore_agents(agent_policy.subject, stop)
                         if control_socket is not None:
                             await stack.enter_async_context(serve_control(control_socket, manager))
                         monitor = (
@@ -190,7 +198,7 @@ async def run_system(
                 **details,
             )
             return 0
-        except (OSError, RuntimeError, KeyError) as exc:
+        except (OSError, RuntimeError, KeyError, sqlite3.Error) as exc:
             error = str(exc) or type(exc).__name__
             if process is not None:
                 try:

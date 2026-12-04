@@ -145,7 +145,12 @@ class ProjectAgents:
         """按 Project 归属返回 Core 的配置及运行实例。"""
         source = self._core.agents.project_agent(_id(project_id), _id(agent_id))
         agent = self._core.agents.get(agent_id)
-        return ProviderResult({**asdict(agent), **source}, "NO_EFFECT")
+        turn_id = (
+            self._core.messages.processing_turn_id(AgentRun(agent_id, agent.instance_id))
+            if agent.instance_id is not None
+            else None
+        )
+        return ProviderResult({**asdict(agent), **source, "turn_id": turn_id}, "NO_EFFECT")
 
     def room_session(self, *, project_id: str, room_id: str, agent_id: str) -> ProviderResult:
         """为已归属当前 Project 的 Agent 建立 Room 会话。"""

@@ -33,6 +33,9 @@ def test_active_agent_resolution_rechecks_membership_and_withdraws_exact_instanc
             "domain_id": "domain:101",
         }
         access = ProjectAgentAccess(agents)
+        identity = {"project_id": a, "agent_id": agent_id}
+        assert access.check_start(identity) == {"allowed": True}
+        assert access.check_start({**identity, "project_id": b}) == {"allowed": False}
         assert not access.admit({"service": "ordinary", "domain_id": "other"})
         assert access.admit(current)
         assert not access.admit(current)
@@ -45,16 +48,27 @@ def test_active_agent_resolution_rechecks_membership_and_withdraws_exact_instanc
             access.admit({**current, "domain_id": "different"})
 
         agents.archive(project_id=a, agent_id=agent_id, expected_revision=0, archived=True)
+        assert access.check_start(identity) == {"allowed": False}
         with pytest.raises(SubjectError) as archived:
             access.resolve(a, lookup)
         assert archived.value.code == "ACCESS_DENIED"
         agents.archive(project_id=a, agent_id=agent_id, expected_revision=1, archived=False)
         assert access.resolve(a, lookup)["instance_id"] == current["instance_id"]
         projects.archive(project_id=a, expected_revision=0)
+        assert access.check_start(identity) == {"allowed": False}
         with pytest.raises(SubjectError) as archived_project:
             access.resolve(a, lookup)
         assert archived_project.value.code == "ACCESS_DENIED"
         projects.restore(project_id=a, expected_revision=1)
+        assert access.check_start(identity) == {"allowed": True}
+        args = {"project_id": a, "name": "甲", "description": ""}
+        for rev, policy in enumerate(("pause", "drop"), start=2):
+            changed = projects.update(**args, expected_revision=rev, on_restart=policy)
+            assert changed.value["on_restart"] == policy
+            assert access.check_start(identity) == {"allowed": False, "recovery": policy}
+        assert not projects.update(**args, expected_revision=4).changed
+        with pytest.raises(SubjectError, match="重启恢复策略无效"):
+            projects.update(**args, expected_revision=4, on_restart="unknown")
 
         assert access.withdraw(current)
         replacement = {**current, "domain_id": "domain:102", "instance_id": "2" * 32}

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 
+from .agent_intents import AgentIntents
 from .manifest import NAMESPACE_CONTRACT, SCOPE, Service
 
 PROJECT_MODEL_CONTRACT = "ghrah.project-agent-model/v1"
@@ -37,11 +38,18 @@ class ServiceManager:
     """串行变更本地服务图，并使用 Kernel 事实确认执行结果。"""
 
     def __init__(
-        self, client: KernelClient, services: dict[str, Service], agent_template: str | None = None
+        self,
+        client: KernelClient,
+        services: dict[str, Service],
+        agent_template: str | None = None,
+        agent_intents: AgentIntents | None = None,
     ) -> None:
         self.client = client
         self.services = services.copy()
         self.agent_template = agent_template
+        self.agent_intents = agent_intents
+        self.agent_commands = asyncio.Lock()
+        self.agent_recovery: dict[str, str] = {}
         self.agents: dict[str, dict] = {}
         self.running: dict[str, Instance] = {}
         self.failed: dict[str, str] = {}
@@ -76,22 +84,76 @@ class ServiceManager:
             raise ValueError("Agent 已登记到其他 Project")
 
     async def project_agent(self, action: str, identity: dict) -> dict:
-        """使用唯一预置入口管理 project_id 与 agent_id 指定的实例。"""
-        if self.agent_template is None:
+        """串行处理期望状态和实际进程变更。"""
+        if self.agent_template is None or self.agent_intents is None:
             raise ValueError("发行版没有声明 Project Agent 启动模板")
         key = "project-agent:" + identity["agent_id"]
-        if action == "start":
-            return await self.enable(key, agent=identity)
-        if action == "stop":
-            return await self.disable(key, agent=identity)
-        async with self.lock:
+        if action == "status":
+            return self._agent_status(key, identity)
+        async with self.agent_commands:
             self._check_agent(key, identity)
-            return self._status(key)
+            if self.closing:
+                raise ValueError("系统正在关闭")
+            running = action == "start"
+            changed = self.agent_intents.set_running(identity, running)
+            self.agent_recovery.pop(key, None)
+            result = await (self.enable if running else self.disable)(key, agent=identity)
+            return {
+                **result,
+                "desired_state": "running" if running else "stopped",
+                "changed": changed or result["changed"],
+            }
+
+    def _agent_status(self, key: str, identity: dict) -> dict:
+        self._check_agent(key, identity)
+        running = self.agent_intents.is_running(identity)
+        return {
+            **self._status(key),
+            "desired_state": "running" if running else "stopped",
+            "recovery": self.agent_recovery.get(key),
+        }
+
+    def project_agent_statuses(self, project: str, agent_ids: list[str]) -> dict:
+        """在同一次读取中返回项目内一页 Agent 的简要状态。"""
+        if self.agent_intents is None:
+            raise ValueError("发行版没有声明 Project Agent 启动模板")
+        result = {}
+        for agent_id in agent_ids:
+            status = self._agent_status(
+                "project-agent:" + agent_id, {"project_id": project, "agent_id": agent_id}
+            )
+            result[agent_id] = {
+                field: status[field] for field in ("phase", "desired_state", "recovery")
+            }
+        return result
+
+    async def restore_agents(self, subject: str, stop: asyncio.Event) -> None:
+        """恢复期望运行且仍允许启动的 Agent，保留每个失败的启动诊断。"""
+        if self.agent_intents is None:
+            return
+        for identity in self.agent_intents.running():
+            if stop.is_set():
+                return
+            async with self.agent_commands:
+                if not self.agent_intents.is_running(identity):
+                    continue
+                key = "project-agent:" + identity["agent_id"]
+                try:
+                    permission = await self._hook(subject, "check_agent_start", identity)
+                    if permission.get("allowed") is True:
+                        await self.enable(key, agent=identity)
+                    elif permission.get("recovery") in ("pause", "drop"):
+                        self.agent_recovery[key] = permission["recovery"]
+                except (ValueError, RuntimeError, OSError) as exc:
+                    self.failed.setdefault(key, str(exc) or type(exc).__name__)
 
     def _status(self, key: str, *, changed: bool | None = None) -> dict:
         instance = self.running.get(key)
+        phase = instance.phase if instance else "disabled"
+        if key in self.failed and not (self.lock.locked() and phase in ("starting", "stopping")):
+            phase = "failed"
         return {
-            "phase": "failed" if key in self.failed else instance.phase if instance else "disabled",
+            "phase": phase,
             "instance_id": (
                 instance.ready.get("instance_id", instance.domain_id) if instance else None
             ),
@@ -212,7 +274,7 @@ class ServiceManager:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
             if agent is not None and key not in self.agents:
-                return self._status(key, changed=False)
+                return self._status(key, changed=self.failed.pop(key, None) is not None)
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
             dependents = [name for name in self.running if key in self.services[name].dependencies]

@@ -41,6 +41,20 @@ class ProjectAgentAccess:
         self._agents = agents
         self._active: dict[str, ActiveAgent] = {}
 
+    def check_start(self, arguments: dict) -> dict[str, bool | str]:
+        """按当前 Project 与 Agent 记录判断是否允许开机恢复。"""
+        if arguments.keys() != {"project_id", "agent_id"}:
+            raise SubjectError("INVALID_ARGUMENT", "恢复检查须指定 Project 和 Agent")
+        try:
+            policy = self._agents.startup_policy(arguments["project_id"], arguments["agent_id"])
+        except SubjectError as exc:
+            if exc.code in {"NOT_FOUND", "PROJECT_ARCHIVED", "AGENT_ARCHIVED"}:
+                return {"allowed": False}
+            raise
+        if policy == "resume":
+            return {"allowed": True}
+        return {"allowed": False, "recovery": policy}
+
     @staticmethod
     def _identity(arguments: dict) -> tuple[str, ActiveAgent] | None:
         if not isinstance(arguments, dict):

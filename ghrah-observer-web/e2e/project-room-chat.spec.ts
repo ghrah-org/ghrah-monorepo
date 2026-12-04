@@ -207,7 +207,21 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect.poll(() => prompts).toMatchObject([
       { model: "test-model", messages: [{ content: "项目交谈" }, { content: text }] },
     ]);
-    releaseReply();
+    const management = await page.context().newPage();
+    try {
+      await management.goto(runtime.url);
+      await management.getByRole("button", { name: "正式项目", exact: true }).click();
+      await management.getByRole("button", { name: "Agent 管理", exact: true }).click();
+      await management.getByRole("button", { name: "项目协作者", exact: true }).click();
+      const detail = management.getByRole("region", { name: "Agent 详情" });
+      await expect(detail.getByRole("status").filter({ hasText: "处理中" })).toBeVisible();
+      expect((await call("subject/project/project-agent-get", { project_id, agent_id })).runtime)
+        .toMatchObject({ busy: true, turn_id: receipt.deliveries[0].turn_id, instance_id: started.instance_id });
+      releaseReply();
+      await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
+    } finally {
+      await management.close();
+    }
     await expect(card).toHaveAttribute("data-status", "closed");
     await expect(card.locator(".tc-last")).toHaveText("收到项目消息");
     await card.locator(".tc-toggle").click();

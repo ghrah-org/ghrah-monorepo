@@ -49,6 +49,15 @@ class Service:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectAgentPolicy:
+    """发行版内部的 Project 管理入口、启动模板和状态目录。"""
+
+    subject: str
+    template: str
+    data_dir: Path
+
+
+@dataclass(frozen=True, slots=True)
 class Distribution:
     """固定启动许可、初始期望状态与静态调用者绑定。"""
 
@@ -56,7 +65,7 @@ class Distribution:
     initial: tuple[str, ...]
     services: dict[str, Service]
     host: dict
-    project_agents: tuple[str, str] | None = None
+    project_agents: ProjectAgentPolicy | None = None
 
 
 def _identity(key: str) -> Subject:
@@ -247,7 +256,14 @@ def load_manifest(path: Path) -> Distribution:
             or any(template in service.dependencies for service in services.values())
         ):
             raise ValueError("Project Agent 启动模板须独立声明、提供 ready 且不含固定命名绑定")
-        project_agents = (subject, template)
+        data_dir = settings.get(subject, {}).get("data_dir")
+        if not isinstance(data_dir, str) or not data_dir.strip() or "\0" in data_dir:
+            raise ValueError("Project Agent 管理服务须配置持久 data_dir")
+        if services[subject].lifecycle_scheme("check_agent_start") is None:
+            raise ValueError("Project Agent 管理服务须提供 check_agent_start")
+        project_agents = ProjectAgentPolicy(
+            subject, template, Path(data_dir).expanduser().resolve()
+        )
     names = [
         key
         for key, service in services.items()

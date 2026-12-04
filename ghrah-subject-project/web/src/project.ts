@@ -4,7 +4,7 @@ import {
   defineComponent, h, nextTick, onMounted, onUnmounted, ref, renderSlot,
   shallowReactive, shallowRef, useId, watch,
 } from "vue";
-import type { Project, ProjectNavigationScope, Room, ProjectSlotScope } from "./api.ts";
+import type { Project, ProjectNavigationScope, RestartPolicy, Room, ProjectSlotScope } from "./api.ts";
 import { managementApi, project, room } from "./api.ts";
 import { AgentPanel } from "./agent-panel.ts";
 import Instance from "./instance.ts";
@@ -251,8 +251,9 @@ export default defineComponent({
               tab?.kind === "room" && h("p", "Room 构件暂不可用。"),
               viewed && tab?.kind === "settings" && h(ProjectSettings, {
                 key: viewed.project_id, project: viewed, busy: command.busy.value,
-                onSave: (name: string, description: string) => command.run("project-update", {
+                onSave: (name: string, description: string, on_restart?: RestartPolicy) => command.run("project-update", {
                   project_id: viewed.project_id, expected_revision: viewed.revision, name, description,
+                  ...(on_restart === undefined ? {} : { on_restart }),
                 }),
                 onChangeArchive: () => command.run(viewed.archived ? "project-restore" : "project-archive", {
                   project_id: viewed.project_id, expected_revision: viewed.revision,

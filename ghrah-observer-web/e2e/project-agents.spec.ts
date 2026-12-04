@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { root, start } from "./observer-runtime.ts";
 
 test("按指定模板修订创建 Project Agent，受管启停同步 Workspace", async ({ page, request }) => {
+  test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "ghrah-project-agents-"));
   const manifest = join(directory, "test.toml");
   const socket = join(directory, "control.sock");
@@ -75,6 +76,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     const blank = { project_id, request_id: "blank", name: "空能力", template_id: template.template_id,
       template_revision: 2, abilities: [] };
     const second = await project("project-agent-create", blank);
+    const secondScope = { project_id, agent_id: second.agent_id };
     expect(await project("project-agent-create", blank)).toEqual(second);
     expect((await inspect(converse, second.agent_id)).allowed).toBe(false);
     expect((await inspect(end, second.agent_id)).allowed).toBe(false);
@@ -84,14 +86,24 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     });
     expect(forbidden.status()).toBe(404);
 
+    await expect(page.getByText("期望状态 · 保持停止")).toBeVisible();
     await page.getByRole("button", { name: "启动 Agent" }).click();
     await expect(page.getByRole("status").filter({ hasText: "运行中" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
+    await expect(page.getByText("期望状态 · 保持运行")).toBeVisible();
     const detail = () => project("project-agent-get", scope);
     const first = await detail();
+    expect(first.runtime).toMatchObject({ busy: false, turn_id: null });
+    const withStatus = await project("project-agent-list", { project_id, include_runtime: true });
+    expect(withStatus.items).toEqual(expect.arrayContaining([expect.objectContaining({
+      agent_id, runtime: { phase: "ready", desired_state: "running", recovery: null },
+    })]));
     expect(first.runtime.pid).toBeGreaterThan(0);
     expect(first.runtime.instance_id).toBe(first.core.instance_id);
     expect(first.workspace).toMatchObject({ current: workspace, instance_id: first.core.instance_id });
-    expect((await project("project-agent-start", scope)).instance_id).toBe(first.core.instance_id);
+    expect(await project("project-agent-start", scope)).toMatchObject({
+      instance_id: first.core.instance_id, desired_state: "running", changed: false,
+    });
     await page.getByLabel("展示名称").fill("重新命名的实例");
     await page.getByRole("button", { name: "保存展示" }).click();
     await expect(page.getByRole("button", { name: "重新命名的实例" })).toBeVisible();
@@ -99,6 +111,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
 
     await page.getByRole("button", { name: "停止 Agent" }).click();
     await expect(page.getByRole("status").filter({ hasText: "已停止" })).toBeVisible();
+    await expect(page.getByText("期望状态 · 保持停止")).toBeVisible();
     expect((await detail()).workspace.current).toBeNull();
     await page.getByLabel("系统提示词").fill("下次启动使用");
     await page.getByRole("button", { name: "保存下次启动配置" }).click();
@@ -110,8 +123,13 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await expect(page.getByRole("button", { name: "启动 Agent" })).toBeVisible();
     const restarted = await project("project-agent-start", scope);
     expect(restarted.instance_id).not.toBe(first.core.instance_id);
+    await expect(page.getByRole("status").filter({ hasText: "运行中" })).toBeVisible();
+    await page.getByLabel("系统提示词").fill("尚未保存的草稿");
     process.kill(restarted.pid, "SIGKILL");
+    await expect(page.getByRole("status").filter({ hasText: "启动或运行失败" })).toBeVisible();
+    await expect(page.getByLabel("系统提示词")).toHaveValue("尚未保存的草稿");
     await expect.poll(async () => (await detail()).runtime.phase).toBe("failed");
+    expect((await detail()).runtime.desired_state).toBe("running");
     expect((await detail()).workspace.instance_id).toBeNull();
     expect((await detail()).core.instance_id).toBeNull();
 
@@ -121,15 +139,77 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     expect(corePid).toBeGreaterThan(0);
     process.kill(corePid!, "SIGKILL");
     await expect.poll(async () => (await detail()).runtime.phase).toBe("failed");
-    expect((await detail()).workspace.instance_id).toBeNull();
+    const unavailable = await detail();
+    expect(unavailable.runtime).toMatchObject({ desired_state: "running", busy: null });
+    expect(unavailable.core).toBeNull();
+    expect(unavailable.workspace.instance_id).toBeNull();
+    const failedStart = await request.post(`${runtime.url}/api/subject/project/project-agent-start`, {
+      data: secondScope,
+    });
+    expect(failedStart.ok()).toBe(false);
+    expect((await project("project-agent-get", secondScope)).runtime).toMatchObject({
+      phase: "failed", desired_state: "running", instance_id: null,
+    });
     await runtime.control("enable", "core-abilities");
+    const beforeShutdown = await project("project-agent-start", scope);
+    expect(beforeShutdown.phase).toBe("ready");
+    expect((await project("project-agent-start", secondScope)).phase).toBe("ready");
+    await project("project-agent-archive", { ...secondScope, expected_revision: second.revision, archived: true });
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    const restored = await detail();
+    expect(restored.runtime).toMatchObject({ phase: "ready", desired_state: "running" });
+    expect(restored.runtime.instance_id).not.toBe(beforeShutdown.instance_id);
+    expect(restored.core).toMatchObject({
+      instance_id: restored.runtime.instance_id, system_prompt: "下次启动使用",
+    });
+    expect(restored.workspace).toMatchObject({ current: workspace, instance_id: restored.runtime.instance_id });
+    const archived = await project("project-agent-get", secondScope);
+    expect(archived.runtime).toMatchObject({ phase: "disabled", desired_state: "running", instance_id: null });
+    expect(archived.core.instance_id).toBeNull();
+    expect((await project("project-agent-create", blank)).agent_id).toBe(second.agent_id);
+
+    process.kill(restored.runtime.pid, "SIGKILL");
+    await expect.poll(async () => (await detail()).runtime.phase).toBe("failed");
+    expect(await project("project-agent-stop", scope)).toMatchObject({ desired_state: "stopped", changed: true });
+    expect(await project("project-agent-stop", scope)).toMatchObject({ desired_state: "stopped", changed: false });
+    expect(await project("project-agent-stop", secondScope)).toMatchObject({ desired_state: "stopped", changed: true });
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    const stopped = await detail();
+    expect(stopped.runtime).toMatchObject({ phase: "disabled", desired_state: "stopped", instance_id: null });
+    expect(stopped.core.instance_id).toBeNull();
+    expect(stopped.workspace.current).toBeNull();
+
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "迁移项目", exact: true }).click();
+    await page.getByRole("button", { name: "项目设置", exact: true }).click();
+    const policy = page.getByLabel("重启时 Agent 恢复策略");
+    await expect(policy).toHaveValue("resume");
+    await policy.selectOption("pause");
+    await page.getByRole("button", { name: "保存项目", exact: true }).click();
+    await expect.poll(async () => (await project("project-get", { project_id })).on_restart).toBe("pause");
     expect((await project("project-agent-start", scope)).phase).toBe("ready");
     await runtime.stop();
     runtime = undefined;
     runtime = await start(manifest, socket);
-    expect((await detail()).workspace.current).toBeNull();
-    expect((await detail()).core.instance_id).toBeNull();
-    expect(await project("project-agent-create", blank)).toEqual(second);
+    expect((await detail()).runtime).toMatchObject({
+      phase: "disabled", desired_state: "running", recovery: "pause",
+    });
+    const currentProject = await project("project-get", { project_id });
+    await project("project-update", {
+      project_id, expected_revision: currentProject.revision, name: currentProject.name,
+      description: currentProject.description, on_restart: "drop",
+    });
+    expect((await project("project-agent-start", scope)).phase).toBe("ready");
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    expect((await detail()).runtime).toMatchObject({
+      phase: "disabled", desired_state: "running", recovery: "drop",
+    });
   } finally {
     if (runtime) await runtime.stop();
     await rm(directory, { recursive: true, force: true });

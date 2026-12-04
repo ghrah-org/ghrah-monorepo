@@ -60,6 +60,11 @@ class AgentStore:
             raise SubjectError("AGENT_ARCHIVED", "请先恢复 Agent")
         return row
 
+    def startup_policy(self, project: str, agent: str) -> str:
+        """读取当前 Agent 归属所允许的项目开机恢复策略。"""
+        self.writable(project, agent)
+        return require_project(self._db, project)["on_restart"]
+
     def prepare(
         self,
         principal: str,

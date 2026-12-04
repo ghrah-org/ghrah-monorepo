@@ -6,6 +6,9 @@ from uuid import uuid4
 from .storage import SubjectError, Write, once, transaction
 from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, revision, text
 
+DEFAULT_ON_RESTART = "resume"
+RESTART_POLICIES = (DEFAULT_ON_RESTART, "pause", "drop")
+
 
 def require_project(
     db: sqlite3.Connection, project_id: str, *, writable: bool = False
@@ -66,7 +69,7 @@ class Projects:
             )
             return self.get(project_id=project_id)
 
-        return once(
+        receipt = once(
             self._db,
             principal,
             "project_create",
@@ -74,23 +77,33 @@ class Projects:
             {"name": name, "description": description},
             insert,
         )
+        return Write({"on_restart": DEFAULT_ON_RESTART, **receipt.value}, receipt.changed)
 
     def update(
-        self, *, project_id: str, expected_revision: int, name: str, description: str
+        self,
+        *,
+        project_id: str,
+        expected_revision: int,
+        name: str,
+        description: str,
+        on_restart: str | None = None,
     ) -> Write:
-        """按修订更新项目显示字段。"""
+        """按修订更新项目展示与重启恢复策略。"""
         name, description = text(name, 160), text(description, 1600, empty=True)
+        if on_restart is not None and on_restart not in RESTART_POLICIES:
+            raise SubjectError("INVALID_ARGUMENT", "项目重启恢复策略无效")
         with transaction(self._db):
             old = require_project(self._db, project_id, writable=True)
             revision(expected_revision, old["revision"])
-            if (old["name"], old["description"]) == (name, description):
+            policy = old["on_restart"] if on_restart is None else on_restart
+            if (old["name"], old["description"], old["on_restart"]) == (name, description, policy):
                 return Write(_project(old), False)
             self._db.execute(
                 """
-                UPDATE projects SET name = ?, description = ?, revision = revision + 1
-                WHERE project_id = ?
+                UPDATE projects SET name = ?, description = ?, on_restart = ?,
+                    revision = revision + 1 WHERE project_id = ?
             """,
-                (name, description, project_id),
+                (name, description, policy, project_id),
             )
             return Write(self.get(project_id=project_id), True)
 

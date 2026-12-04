@@ -28,6 +28,7 @@ def test_v1_upgrade_preserves_resources_and_template_revisions(tmp_path):
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("SELECT COUNT(*) FROM room_members").fetchone()[0] == 0
         assert db.execute("SELECT name FROM projects").fetchone()[0] == "项目"
+        assert db.execute("SELECT on_restart FROM projects").fetchone()[0] == "resume"
         assert db.execute("SELECT name FROM rooms").fetchone()[0] == "房间"
         assert db.execute("SELECT name FROM project_workspaces").fetchone()[0] == "工作区"
         store = Templates(db)

@@ -277,13 +277,18 @@ class MessageService:
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
         """返回本次实例仍在处理的投递。"""
+        turn_id = self.processing_turn_id(run)
+        return DeliveryClaim(run, self.turn(run.agent_id, turn_id)) if turn_id else None
+
+    def processing_turn_id(self, run: AgentRun) -> str | None:
+        """读取当前实例正在处理的轮次标识。"""
         require_run(self._db, run)
         row = self._db.execute(
             """SELECT t.turn_id FROM deliveries d JOIN turns t USING (delivery_id)
                WHERE d.agent_id = ? AND d.instance_id = ? AND d.state = 'processing'""",
             (run.agent_id, run.instance_id),
         ).fetchone()
-        return DeliveryClaim(run, self.turn(run.agent_id, row[0])) if row else None
+        return row[0] if row else None
 
     def require_claim(self, claim: DeliveryClaim) -> TurnRecord:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""

@@ -56,7 +56,7 @@ SCHEMES = [
     {
         "name": "lifecycle",
         "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "admit", "withdraw"],
+        "actions": ["publish", "admit", "withdraw", "check_agent_start"],
     },
 ]
 NODE = "project.management"
@@ -198,10 +198,14 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
-                if action in ("admit", "withdraw"):
+                if action in ("admit", "withdraw", "check_agent_start"):
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
                     try:
+                        if action == "check_agent_start":
+                            return ProviderResult(
+                                protocol.agent_access.check_start(arguments), "NO_EFFECT"
+                            )
                         if action == "admit":
                             changed = protocol.agent_access.admit(arguments)
                             return ProviderResult({}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

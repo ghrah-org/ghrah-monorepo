@@ -37,7 +37,7 @@ actions = [
 
 [providers.subject-project.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish", "admit", "withdraw"]
+actions = ["publish", "admit", "withdraw", "check_agent_start"]
 
 [providers.subject-project.bindings.project]
 path = "/scheme/project/default"

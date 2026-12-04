@@ -3,6 +3,7 @@ import type { RoomDirectory } from "./room-directory.ts";
 import type { ProjectView } from "./project-navigation.ts";
 
 export type Arguments = Record<string, ObserverJson>;
+export type RestartPolicy = "resume" | "pause" | "drop";
 
 export interface Project {
   project_id: string;
@@ -10,7 +11,14 @@ export interface Project {
   description: string;
   archived: boolean;
   revision: number;
+  on_restart: RestartPolicy;
   agent_management?: boolean;
+}
+
+export interface AgentRuntimeSummary {
+  phase: string;
+  desired_state?: "running" | "stopped";
+  recovery?: "pause" | "drop" | null;
 }
 
 export interface ProjectAgent {
@@ -21,6 +29,7 @@ export interface ProjectAgent {
   description: string;
   archived: boolean;
   revision: number;
+  runtime?: AgentRuntimeSummary;
 }
 
 /** Project 根构件交给直属 Observer NodeTree 子构件的选中项。 */
@@ -106,6 +115,7 @@ export function project(value: unknown): Project {
   return {
     project_id: string(row.project_id), name: string(row.name), description: string(row.description),
     archived: boolean(row.archived), revision: revision(row.revision),
+    on_restart: row.on_restart === "pause" || row.on_restart === "drop" ? row.on_restart : "resume",
     agent_management: row.agent_management === true,
   };
 }
@@ -117,6 +127,7 @@ function agent(value: unknown): ProjectAgent {
     template_revision: revision(row.template_revision), name: string(row.name),
     description: string(row.description), revision: revision(row.revision),
     archived: boolean(row.archived),
+    ...(row.runtime === undefined ? {} : { runtime: { phase: string(record(row.runtime).phase) } }),
   };
 }
 
@@ -181,7 +192,9 @@ export function managementApi(host: ObserverHost) {
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
     agents: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
-      page(await call("project-agent-list", { project_id, cursor, include_archived: true }, signal), agent),
+      page(await call("project-agent-list", {
+        project_id, cursor, include_archived: true, include_runtime: true,
+      }, signal), agent),
   };
 }
 
