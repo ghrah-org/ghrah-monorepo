@@ -34,6 +34,14 @@ def _member_changes(layout: TaskLayout) -> tuple[dict[str, str], list[dict[str, 
         patch_files = member_dir / "patch" / "files"
         if not patch_files.is_dir():
             continue
+        changes_path = member_dir / "patch" / "changes.json"
+        if changes_path.is_file():
+            try:
+                changes_payload = json.loads(changes_path.read_text(encoding="utf-8"))
+            except OSError, json.JSONDecodeError:
+                changes_payload = {}
+            if int(changes_payload.get("patch_changes") or 0) == 0:
+                continue
         files = sorted(path for path in patch_files.rglob("*") if path.is_file())
         if not files:
             continue
