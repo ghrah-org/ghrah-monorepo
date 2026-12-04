@@ -25,7 +25,7 @@ from ghrah.subject.evolution.core.domain.models import (
     RubricVerdict,
     SessionTrajectory,
 )
-from ghrah.subject.evolution.core.domain.ports import Completion
+from ghrah.subject.evolution.core.domain.ports import Completion, GoalJudge, MemberJudge, PatchJudge
 
 __all__ = [
     "P0_SYSTEM_PROMPT",
@@ -465,7 +465,7 @@ def parse_patch_proposals(raw: str) -> tuple[Patch, ...]:
     return tuple(result)
 
 
-class ModelMemberJudge:
+class ModelMemberJudge(MemberJudge):
     """用注入的 ``Completion`` 实现 P2/P3 的同步适配器。"""
 
     def __init__(
@@ -518,7 +518,7 @@ class ModelMemberJudge:
         return self._analyze(trajectory, member_text, outcome, "success")
 
 
-class ModelPatchJudge:
+class ModelPatchJudge(PatchJudge):
     """用注入的 ``Completion`` 实现 P10 的同步适配器。"""
 
     def __init__(self, completion: Completion, *, model: str | None = None) -> None:
@@ -864,7 +864,7 @@ def parse_p0_decision(
     )
 
 
-class P0Judge:
+class P0Judge(GoalJudge):
     """用注入的 ``Completion`` 调用 P0 的同步适配器。"""
 
     def __init__(

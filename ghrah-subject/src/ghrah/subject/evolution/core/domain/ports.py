@@ -1,19 +1,21 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""演化流程的模型与重放端口。
+"""演化流程的模型与重放接口。
 
 ``GoalJudge`` / ``MemberJudge`` / ``PatchJudge`` / ``ReplayJudge`` 是各阶段的
-注入点；真实实现负责组装提示词、调用模型、解析 JSON，本包只定义契约与确定性
-替身。调用失败必须抛端口异常，输出不符合契约必须抛对应 ``*Error``；目标识别
-会把单条失败降级为 ``needs_review``。
+注入点；真实实现负责组装提示词、调用模型、解析 JSON，本包只定义抽象契约与
+确定性替身。调用失败必须抛端口异常，输出不符合契约必须抛对应 ``*Error``；
+目标识别会把单条失败降级为 ``needs_review``。
+
+所有实现都显式继承对应抽象基类，便于阅读时直接看到类型关系。
 """
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol, runtime_checkable
 
 from ghrah.subject.evolution.core.domain.errors import GoalJudgeError
 from ghrah.subject.evolution.core.domain.models import (
@@ -38,16 +40,15 @@ __all__ = [
 ]
 
 
-@runtime_checkable
-class Completion(Protocol):
-    """同步文本完成端口；真实实现可在内部封装异步 SDK。"""
+class Completion(ABC):
+    """同步文本完成端点；真实实现可在内部封装异步 SDK。"""
 
+    @abstractmethod
     def complete(self, system: str, user: str) -> str:
         """返回模型原始文本；失败时抛 ``GoalJudgeError``。"""
-        ...
 
 
-class CallableCompletion:
+class CallableCompletion(Completion):
     """把普通函数包成 ``Completion``，用于测试或轻量适配。"""
 
     def __init__(self, function: Callable[[str, str], str]) -> None:
@@ -58,16 +59,15 @@ class CallableCompletion:
         return self._function(system, user)
 
 
-@runtime_checkable
-class GoalJudge(Protocol):
+class GoalJudge(ABC):
     """P0 端口：输入一条会话轨迹，输出目标与相关性判定。"""
 
+    @abstractmethod
     def judge(self, trajectory: SessionTrajectory) -> GoalDecision:
         """返回 P0 决策；失败时抛 ``GoalJudgeError``。"""
-        ...
 
 
-class StaticGoalJudge:
+class StaticGoalJudge(GoalJudge):
     """按 ``traj_id`` 返回预置决策的确定性替身，用于测试与本地回放。"""
 
     def __init__(self, decisions: Mapping[str, GoalDecision]) -> None:
@@ -81,7 +81,7 @@ class StaticGoalJudge:
         return decision
 
 
-class CallableGoalJudge:
+class CallableGoalJudge(GoalJudge):
     """把普通函数包成 ``GoalJudge``，便于注入轻量实现。"""
 
     def __init__(self, function: Callable[[SessionTrajectory], GoalDecision]) -> None:
@@ -92,10 +92,10 @@ class CallableGoalJudge:
         return self._function(trajectory)
 
 
-@runtime_checkable
-class MemberJudge(Protocol):
+class MemberJudge(ABC):
     """成员级 P2/P3 端口；失败与成功分别调用。"""
 
+    @abstractmethod
     def analyze_failure(
         self,
         trajectory: SessionTrajectory,
@@ -105,8 +105,8 @@ class MemberJudge(Protocol):
         member_text: str = "",
     ) -> MemberExtraction:
         """返回失败提取；无模型时返回空提取。"""
-        ...
 
+    @abstractmethod
     def analyze_success(
         self,
         trajectory: SessionTrajectory,
@@ -116,10 +116,9 @@ class MemberJudge(Protocol):
         member_text: str = "",
     ) -> MemberExtraction:
         """返回成功提取；无模型时返回空提取。"""
-        ...
 
 
-class StaticMemberJudge:
+class StaticMemberJudge(MemberJudge):
     """确定性空分析器；用于流水线打通与回放，不伪造教训。"""
 
     def analyze_failure(
@@ -145,10 +144,10 @@ class StaticMemberJudge:
         return MemberExtraction(role="success")
 
 
-@runtime_checkable
-class PatchJudge(Protocol):
+class PatchJudge(ABC):
     """P10/P11 补丁提案端口；只提案，不落盘。"""
 
+    @abstractmethod
     def propose(
         self,
         member_key: str,
@@ -156,10 +155,9 @@ class PatchJudge(Protocol):
         records: tuple[dict[str, object], ...] | list[dict[str, object]],
     ) -> tuple[Patch, ...]:
         """返回补丁列表；无可用锚点时返回空。"""
-        ...
 
 
-class StaticPatchJudge:
+class StaticPatchJudge(PatchJudge):
     """确定性空补丁器；无模型时明确返回 no_patch。"""
 
     def propose(
@@ -172,10 +170,10 @@ class StaticPatchJudge:
         return ()
 
 
-@runtime_checkable
-class ReplayJudge(Protocol):
+class ReplayJudge(ABC):
     """版本级重放端口；由执行器实现，演化模块只消费结果。"""
 
+    @abstractmethod
     def replay(
         self,
         trajectory: SessionTrajectory,
@@ -184,4 +182,3 @@ class ReplayJudge(Protocol):
         candidate_root: Path,
     ) -> dict[str, object]:
         """返回 ``{baseline_ok, candidate_ok, steps, output}``。"""
-        ...

@@ -17,6 +17,7 @@ from ghrah.chat.format import ChatFormat
 from ghrah.chat.message import ChatMessage
 
 from ghrah.subject.evolution.core.domain.errors import GoalJudgeError
+from ghrah.subject.evolution.core.domain.ports import Completion
 
 __all__ = ["ChatFormatCompletion"]
 
@@ -72,7 +73,7 @@ def _run(coroutine: Any) -> Any:
     return _run_in_thread(coroutine)
 
 
-class ChatFormatCompletion:
+class ChatFormatCompletion(Completion):
     """``Completion`` 的宿主实现；每次调用一次非流式 generate。"""
 
     def __init__(self, chat_format: ChatFormat) -> None:
