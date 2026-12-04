@@ -32,6 +32,7 @@ from agentconf.exceptions import (
     ResourceInUseError,
     RevisionConflictError,
 )
+from agentconf.models import ModelEndpoint, Provider
 from agentconf.models.mcp_provider import ExternalAuth, ProviderAuth
 from agentconf.models.mcp_server import (
     GenericMCPConnection,
@@ -53,6 +54,7 @@ from ghrah.protocol.agentconf_control import (
     AgentconfEndpointCreateRequest,
     AgentconfEndpointListView,
     AgentconfEndpointPatchRequest,
+    AgentconfEndpointProbeView,
     AgentconfEndpointResolveView,
     AgentconfEndpointView,
     AgentconfMcpProviderCreateRequest,
@@ -81,6 +83,7 @@ from ghrah.subject.config import SubjectConfig
 from ghrah.subject.runtime.service_keys import OBSERVER_ENDPOINT
 from ghrah.subject.unit.base import RouteSpec, SubjectUnit, UnitMeta
 from ghrah.subject.units.ability_control import AbilityApiError, _authorized
+from ghrah.subject.units.agentconf_endpoint_probe import probe_saved_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -593,6 +596,17 @@ def _resolve_endpoint(config: SubjectConfig, resource_id: str) -> AgentconfEndpo
             capabilities=dumped,
             capability_sources=dict(resolved.capability_sources),
         )
+
+
+def _load_probe_endpoint(config: SubjectConfig, endpoint_id: str) -> tuple[ModelEndpoint, Provider]:
+    with _open(config) as cfg:
+        try:
+            endpoint = cfg.get_model_endpoint_by_id(endpoint_id)
+            return endpoint, cfg.get_provider_by_id(endpoint.provider_id)
+        except ValidationError:
+            raise AbilityApiError(
+                "invalid_request", "保存的端点或服务商配置无效", status=400
+            ) from None
 
 
 def _list_mcp_providers(config: SubjectConfig) -> AgentconfMcpProviderListView:
@@ -1142,6 +1156,12 @@ def build_agentconf_control_router(*, config: SubjectConfig) -> APIRouter:
     async def resolve_endpoint(resource_id: str, request: Request) -> AgentconfEndpointResolveView:
         await _guard(request)
         return await _run(lambda: _resolve_endpoint(config, resource_id))
+
+    @router.post("/endpoints/{endpoint_id}/probe", response_model=AgentconfEndpointProbeView)
+    async def probe_endpoint(endpoint_id: str, request: Request) -> AgentconfEndpointProbeView:
+        await _guard(request)
+        endpoint, provider = await _run(lambda: _load_probe_endpoint(config, endpoint_id))
+        return await probe_saved_endpoint(endpoint, provider)
 
     @router.get("/mcp-providers", response_model=AgentconfMcpProviderListView)
     async def list_mcp_providers(request: Request) -> AgentconfMcpProviderListView:

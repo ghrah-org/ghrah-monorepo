@@ -28,6 +28,8 @@ __all__ = [
     "AgentconfEndpointCreateRequest",
     "AgentconfEndpointListView",
     "AgentconfEndpointPatchRequest",
+    "AgentconfEndpointProbeStep",
+    "AgentconfEndpointProbeView",
     "AgentconfEndpointResolveView",
     "AgentconfEndpointView",
     "AgentconfMcpProviderCreateRequest",
@@ -205,6 +207,28 @@ class AgentconfEndpointResolveView(TreeModel):
     metadata_model_key: str | None = None
     capabilities: dict[str, Any]
     capability_sources: dict[str, str]
+
+
+class AgentconfEndpointProbeStep(TreeModel):
+    """一项端点探测结果。未执行的步骤耗时为零。"""
+
+    status: Literal["pass", "fail", "skip"]
+    detail: str
+    ms: int = Field(ge=0)
+    code: str | None = None
+
+
+class AgentconfEndpointProbeView(TreeModel):
+    """Subject 对保存的端点发起探测后的诊断。"""
+
+    format: Literal["ghrah.agentconf-control.endpoint-probe.v1"] = (
+        "ghrah.agentconf-control.endpoint-probe.v1"
+    )
+    net: AgentconfEndpointProbeStep
+    auth: AgentconfEndpointProbeStep
+    models: AgentconfEndpointProbeStep
+    infer: AgentconfEndpointProbeStep
+    total_ms: int = Field(ge=0)
 
 
 class AgentconfMcpProviderView(TreeModel):

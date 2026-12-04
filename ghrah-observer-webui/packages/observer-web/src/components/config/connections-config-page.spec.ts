@@ -99,6 +99,73 @@ describe("ConnectionsConfigPage", () => {
     wrapper.unmount();
   });
 
+  it("tests a saved endpoint without sending form data and displays all four checks", async () => {
+    const endpoint = {
+      format: "ghrah.agentconf-control.endpoint.v1",
+      id: "e1",
+      name: "chat-main",
+      provider_id: provider.id,
+      provider_name: provider.name,
+      model_name: "stored-model",
+      model_type: "llm",
+      api_format: "openai.responses",
+      revision: 1,
+      created_at: provider.created_at,
+      updated_at: provider.updated_at,
+    };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/status")) return json({ schema_version: 6 });
+      if (path.endsWith("/providers")) return json({ providers: [provider] });
+      if (path.endsWith("/endpoints")) return json({ endpoints: [endpoint] });
+      if (path.endsWith("/endpoints/e1")) return json(endpoint);
+      if (path.endsWith("/endpoints/e1/probe")) {
+        return json({
+          net: { status: "pass", detail: "HTTP response received", ms: 3 },
+          auth: { status: "pass", detail: "Accepted", ms: 3 },
+          models: { status: "skip", detail: "List unavailable", ms: 3 },
+          infer: { status: "fail", detail: "Model not found", ms: 4 },
+          total_ms: 7,
+        });
+      }
+      return json({ capabilities: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ConnectionsConfigPage);
+    await flushPromises();
+    await wrapper
+      .findAll("[role=tab]")
+      .find((tab) => tab.text() === "Model endpoints")!
+      .trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid=connection-list] button").trigger("click");
+    await flushPromises();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Test endpoint")!
+      .trigger("click");
+    await flushPromises();
+
+    const probe = fetchMock.mock.calls.find(([url]) => url.endsWith("/endpoints/e1/probe"));
+    expect(probe?.[1]?.method).toBe("POST");
+    expect(probe?.[1]?.body).toBeUndefined();
+    const result = wrapper.get("[data-testid=endpoint-probe-result]");
+    expect(result.findAll("dt").map((item) => item.text())).toEqual([
+      "Network",
+      "Authentication",
+      "Model list",
+      "Inference",
+    ]);
+    expect(result.findAll("dd").map((item) => item.text())).toEqual([
+      "Passed · 3 ms · HTTP response received",
+      "Passed · 3 ms · Accepted",
+      "Skipped · 3 ms · List unavailable",
+      "Failed · 4 ms · Model not found",
+    ]);
+    expect(result.text()).toContain("7 ms total");
+    wrapper.unmount();
+  });
+
   it("clears the previous list when the newly selected page fails to load", async () => {
     vi.stubGlobal(
       "fetch",
