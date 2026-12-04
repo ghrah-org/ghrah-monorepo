@@ -109,26 +109,32 @@ export default defineComponent({
       loading.value = true;
       membersIssue.value = "";
       try {
-        const input = await props.host.request(MEMBERS, "POST", {
-          body: { ...address, cursor: earlier ? cursor.value : null }, signal: request.signal,
-        });
-        if (!record(input) || !Array.isArray(input.items)
-            || (input.next_cursor !== null && typeof input.next_cursor !== "string")) {
-          throw new TypeError("无法读取 Room 成员");
-        }
         const current = earlier ? new Map(members.value.map((member) => [member.agent_id, member])) : new Map<string, Member>();
-        for (const member of input.items as unknown[]) {
-          if (!record(member) || typeof member.agent_id !== "string" || typeof member.name !== "string"
-              || typeof member.active !== "boolean" || typeof member.archived !== "boolean") {
+        let nextCursor = earlier ? cursor.value : null;
+        do {
+          const input = await props.host.request(MEMBERS, "POST", {
+            body: { ...address, cursor: nextCursor }, signal: request.signal,
+          });
+          if (request.signal.aborted) return;
+          if (!record(input) || !Array.isArray(input.items)
+              || (input.next_cursor !== null && typeof input.next_cursor !== "string")) {
             throw new TypeError("无法读取 Room 成员");
           }
-          if (member.active && !member.archived) {
-            current.set(member.agent_id, { agent_id: member.agent_id, name: member.name });
+          for (const member of input.items as unknown[]) {
+            if (!record(member) || typeof member.agent_id !== "string" || typeof member.name !== "string"
+                || typeof member.active !== "boolean" || typeof member.archived !== "boolean") {
+              throw new TypeError("无法读取 Room 成员");
+            }
+            if (member.active && !member.archived) {
+              current.set(member.agent_id, { agent_id: member.agent_id, name: member.name });
+            }
           }
-        }
-        if (request.signal.aborted) return;
+          nextCursor = input.next_cursor;
+        } while (nextCursor && !current.size);
         members.value = [...current.values()];
-        cursor.value = input.next_cursor;
+        cursor.value = nextCursor;
+        const first = members.value[0];
+        if (!recipient.value && first) recipient.value = first.agent_id;
       } catch {
         if (!request.signal.aborted) membersIssue.value = "暂时无法读取收件 Agent。";
       } finally {
@@ -200,7 +206,7 @@ export default defineComponent({
       canSend: canSend(), updateText: (text) => { draft.value = text; }, send,
       addFiles: props.scope.attachmentsEnabled ? uploads.add : undefined,
     }, {
-      attachments: () => uploads.items.value.length && h("div", {
+      attachments: () => uploads.items.value.length === 0 ? null : h("div", {
         class: "room-draft-attachments", "aria-label": "附件草稿", role: "region",
       }, uploads.items.value.map((item) => h("div", { class: "room-draft-attachment", key: item.key }, [
         item.attachment?.mime.startsWith("image/") && h(AttachmentView, {
@@ -213,8 +219,8 @@ export default defineComponent({
         item.status === "failed" && h("button", {
           type: "button", disabled: props.scope.readOnly, onClick: () => uploads.upload(item),
         }, "重试上传"),
-        h("button", { type: "button", onClick: () => uploads.remove([item.key]),
-          "aria-label": `移除附件 ${item.filename}` }, "移除"),
+        h("button", { type: "button", class: "room-message-input-icon", onClick: () => uploads.remove([item.key]),
+          "aria-label": `移除附件 ${item.filename}`, title: `移除附件 ${item.filename}` }, "×"),
       ]))),
       tools: () => h("div", { class: "pc-target" }, [
         h("label", { for: `${label}-recipient` }, "收件 Agent"),

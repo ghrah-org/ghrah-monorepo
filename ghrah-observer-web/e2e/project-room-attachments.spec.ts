@@ -99,7 +99,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const room = page.getByRole("region", { name: "Project Room 聊天" });
     const composer = room.locator(".room-message-input");
     const editor = room.getByLabel("消息", { exact: true });
-    await room.getByLabel("收件 Agent").selectOption(agent_id);
+    const recipient = room.getByLabel("收件 Agent");
+    await expect(recipient).toHaveValue(agent_id);
     const png = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
       canvas.width = 16;
@@ -111,7 +112,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const uploads = room.getByRole("region", { name: "附件草稿" });
     const input = composer.locator('input[type="file"]');
-    await input.setInputFiles({ name: "色块.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    const attach = composer.getByRole("button", { name: "添加附件", exact: true });
+    await expect(attach).toHaveText("+");
+    expect((await attach.boundingBox())!.x).toBeLessThan((await recipient.boundingBox())!.x);
+    const [fileChooser] = await Promise.all([page.waitForEvent("filechooser"), attach.click()]);
+    await fileChooser.setFiles({ name: "色块.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
 
     const draftImage = uploads.getByRole("img", { name: "色块.png" });
     async function copyImage(image: typeof draftImage) {
@@ -141,7 +146,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await copyImage(draftImage);
     await editor.press("Control+v");
     await expect(uploads.getByRole("img")).toHaveCount(2);
-    await uploads.getByRole("button", { name: /移除附件(?! 色块)/ }).click();
+    const removePasted = uploads.getByRole("button", { name: /移除附件(?! 色块)/ });
+    await expect(removePasted).toHaveText("×");
+    await removePasted.click();
     await expect(uploads.getByRole("img")).toHaveCount(1);
 
     await page.route("**/attachment-upload?**", (route) => route.fulfill({ status: 503 }), { times: 1 });

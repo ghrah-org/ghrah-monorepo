@@ -133,7 +133,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const room = page.getByRole("region", { name: "Project Room 聊天" });
     await expect(room.getByRole("heading", { name: "工作讨论" })).toBeVisible();
     const recipient = room.getByLabel("收件 Agent");
-    await recipient.selectOption(agent_id);
+    await expect(recipient).toHaveValue(agent_id);
     const openDetails = room.getByRole("button", { name: "详情", exact: true });
     await openDetails.click();
     const drawer = page.getByRole("dialog", { name: "Room 详情" });
@@ -165,6 +165,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await recipient.selectOption(agent_id);
     const editor = room.getByLabel("消息", { exact: true });
     const inputPanel = room.locator(".room-message-input");
+    expect(await inputPanel.evaluate((form) => Array.from(form.childNodes).some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === "0",
+    ))).toBe(false);
+    await expect(inputPanel.getByRole("button", { name: "发送", exact: true })).toHaveText("↑");
     const messageColumn = room.locator(".project-room-column");
     const handle = room.getByRole("separator", { name: "从右侧调节消息列宽度" });
     await expect(handle).toHaveAttribute("aria-valuenow", "56");
@@ -176,6 +180,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect((await inputPanel.boundingBox())?.width).toBeCloseTo(58 * 16, 0);
     await handle.dblclick({ position: { x: 5, y: 20 } });
     await expect(handle).toHaveAttribute("aria-valuenow", "56");
+
+    const unfocusedPanel = await inputPanel.boundingBox();
+    const unfocusedEditor = await editor.boundingBox();
+    await editor.click();
+    await expect(editor).toBeFocused();
+    expect(await inputPanel.boundingBox()).toEqual(unfocusedPanel);
+    expect(await editor.boundingBox()).toEqual(unfocusedEditor);
 
     await editor.fill("输入法候选");
     await editor.dispatchEvent("keydown", { key: "Enter", isComposing: true });
@@ -258,7 +269,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await openRoom("另室复盘");
     await expect(room.getByRole("heading", { name: "另室复盘" })).toBeVisible();
     await expect(room.getByText("暂无消息。", { exact: true })).toBeVisible();
-    await room.getByLabel("收件 Agent").selectOption(agent_id);
+    await expect(recipient).toHaveValue(agent_id);
     await room.getByLabel("消息", { exact: true }).fill("另一间 Room 的文本");
     await room.getByLabel("消息", { exact: true }).press("Enter");
     await expect(room.locator(".tc-last")).toHaveText("另一间 Room 的回复");

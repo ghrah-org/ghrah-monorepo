@@ -19,7 +19,6 @@ export const MessageInput = defineComponent({
     const form = ref<HTMLFormElement | null>(null);
     const editor = ref<HTMLTextAreaElement | null>(null);
     const files = ref<HTMLInputElement | null>(null);
-    const editing = ref(false);
     let observer: ResizeObserver | undefined;
     let width = 0;
 
@@ -59,12 +58,6 @@ export const MessageInput = defineComponent({
 
     return () => h("form", {
       ref: form, class: "room-message-input", "aria-busy": props.sending, onSubmit: submit,
-      "data-editing": editing.value ? "" : undefined,
-      onFocusout: (event: FocusEvent) => {
-        if (!(event.relatedTarget instanceof Node) || !form.value?.contains(event.relatedTarget)) {
-          editing.value = false;
-        }
-      },
       onDragover: (event: DragEvent) => {
         if (!props.readOnly && props.addFiles && event.dataTransfer?.types.includes("Files")) event.preventDefault();
       },
@@ -85,7 +78,6 @@ export const MessageInput = defineComponent({
         disabled: props.readOnly,
         "onUpdate:modelValue": props.updateText,
         onKeydown,
-        onFocus: () => { editing.value = true; },
         onPaste: (event: ClipboardEvent) => {
           if (props.readOnly || !props.addFiles || event.clipboardData?.getData("text/plain")) return;
           const images = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
@@ -94,7 +86,10 @@ export const MessageInput = defineComponent({
       }), [[vModelText, props.text]]),
       h("div", { class: "room-message-input-toolbar" }, [
         h("div", { class: "room-message-input-tools" }, [
-          slots.tools?.(),
+          props.addFiles && h("button", {
+            type: "button", class: "room-message-input-icon", disabled: props.readOnly,
+            "aria-label": "添加附件", title: "添加附件", onClick: () => files.value?.click(),
+          }, "+"),
           props.addFiles && h("input", {
             type: "file", hidden: true, multiple: true, ref: files, "aria-label": "选择附件",
             onChange: (event: Event) => {
@@ -104,11 +99,12 @@ export const MessageInput = defineComponent({
               field.value = "";
             },
           }),
-          props.addFiles && h("button", {
-            type: "button", disabled: props.readOnly, onClick: () => files.value?.click(),
-          }, "添加附件"),
+          slots.tools?.(),
         ]),
-        h("button", { type: "submit", disabled: !props.canSend }, props.sending ? "发送中" : "发送"),
+        h("button", {
+          type: "submit", class: "room-message-input-icon", disabled: !props.canSend,
+          "aria-label": props.sending ? "发送中" : "发送", title: props.sending ? "发送中" : "发送",
+        }, "↑"),
       ]),
     ]);
   },

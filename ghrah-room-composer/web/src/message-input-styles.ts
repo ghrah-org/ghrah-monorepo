@@ -45,7 +45,6 @@ export const messageInputStyles = `
     line-height: 1.5;
   }
 
-  :scope[data-editing] textarea:enabled { min-block-size: min(4rem, 25dvh); }
   textarea:focus { outline: none; }
   textarea::placeholder { color: var(--color-text-muted); opacity: 1; }
 
@@ -98,11 +97,27 @@ export const messageInputStyles = `
   button:hover:enabled { background: var(--color-surface-3); }
   :is(select, button):disabled { opacity: 0.55; cursor: default; }
 
-  button[type="submit"] {
+  button.room-message-input-icon {
+    display: inline-grid;
+    place-items: center;
     flex: none;
+    inline-size: 2rem;
+    block-size: 2rem;
+    border-radius: 50%;
+    padding: 0;
+    font-size: 1.25rem;
+    line-height: 1;
+  }
+
+  .room-draft-attachment button.room-message-input-icon {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    font-size: 1rem;
+  }
+
+  button[type="submit"] {
     margin-inline-start: auto;
     border-color: transparent;
-    padding-inline: 0.875rem;
     background: var(--color-action);
     color: var(--color-on-action);
     font-weight: 600;
@@ -114,7 +129,6 @@ export const messageInputStyles = `
 
   @media (height < 36rem) {
     :scope { padding-block: 0.3125rem; }
-    :scope[data-editing] textarea:enabled { min-block-size: min(2.75rem, 25dvh); }
   }
 }
 `;
