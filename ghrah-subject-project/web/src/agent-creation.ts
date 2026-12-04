@@ -2,7 +2,7 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import type { Arguments } from "./api.ts";
-import { field, fieldValue, notice, submit } from "./controls.ts";
+import { fieldValue, notice, submit } from "./controls.ts";
 import type { Template, TemplateCursor, TemplateSummary } from "./template-client.ts";
 import { identity, memberKey, templatesApi } from "./template-client.ts";
 
@@ -22,6 +22,8 @@ export const AgentCreation = defineComponent({
     const version = ref("");
     const snapshot = shallowRef<Template | null>(null);
     const chosen = shallowRef(new Set<string>());
+    const name = ref("");
+    const description = ref("");
     const error = ref("");
     const loading = ref(true);
 
@@ -70,7 +72,11 @@ export const AgentCreation = defineComponent({
       selection = request;
       try {
         const record = await api.get({ template_id: selected.value, revision: Number(revision) }, request.signal);
-        if (!request.signal.aborted) snapshot.value = record;
+        if (!request.signal.aborted) {
+          name.value = record.title || record.name;
+          description.value = record.description;
+          snapshot.value = record;
+        }
       } catch {
         if (!request.signal.aborted) error.value = "无法读取指定模板修订。";
       }
@@ -98,8 +104,14 @@ export const AgentCreation = defineComponent({
             abilities: config.abilities.filter((item) => chosen.value.has(memberKey(item))),
           })),
         }, [
-          field("Agent 名称", "name", config.title || config.name),
-          field("Agent 说明", "description", config.description, true),
+          h("label", ["Agent 名称", h("input", {
+            name: "name", required: true, value: name.value,
+            onInput: (event: Event) => { name.value = (event.currentTarget as HTMLInputElement).value; },
+          })]),
+          h("label", ["Agent 说明", h("input", {
+            name: "description", value: description.value,
+            onInput: (event: Event) => { description.value = (event.currentTarget as HTMLInputElement).value; },
+          })]),
           h("fieldset", { disabled: props.busy }, [
             h("legend", "启用能力"),
             !config.abilities.length && h("span", "此修订未配置能力。"),

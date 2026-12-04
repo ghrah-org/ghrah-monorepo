@@ -22,6 +22,7 @@ class AgentStore:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+        db.create_function("ghrah_casefold", 1, str.casefold, deterministic=True)
         self._templates = Templates(db)
 
     def get(self, *, project_id: str, agent_id: str) -> dict:
@@ -41,14 +42,31 @@ class AgentStore:
         cursor: str | None = None,
         limit: int = PAGE_SIZE,
         include_archived: bool = False,
+        archive_state: str | None = None,
+        query: str = "",
     ) -> dict:
         """分页读取属于当前 Project 的 Agent。"""
         require_project(self._db, project_id)
         after, count = page_args(cursor, limit, include_archived)
+        if archive_state not in (None, "active", "archived", "all"):
+            raise SubjectError("INVALID_ARGUMENT", "归档筛选无效")
+        archive = int(archive_state == "archived")
+        all_states = archive_state == "all" or (archive_state is None and include_archived)
+        needle = text(query, 320, empty=True).casefold()
         rows = self._db.execute(
-            """SELECT * FROM project_agents WHERE project_id = ? AND agent_id > ?
-            AND (? OR NOT archived) ORDER BY agent_id LIMIT ?""",
-            (project_id, after, include_archived, count),
+            """SELECT * FROM project_agents WHERE project_id = :project AND agent_id > :after
+            AND (:all_states OR archived = :archive)
+            AND (:needle = '' OR instr(ghrah_casefold(name), :needle)
+                 OR instr(ghrah_casefold(description), :needle) OR instr(agent_id, :needle))
+            ORDER BY agent_id LIMIT :count""",
+            {
+                "project": project_id,
+                "after": after,
+                "all_states": all_states,
+                "archive": archive,
+                "needle": needle,
+                "count": count,
+            },
         )
         return page([_view(row) for row in rows], limit, "agent_id")
 

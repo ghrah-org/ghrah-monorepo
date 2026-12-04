@@ -10,7 +10,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .storage import SubjectError, Write
-from .validation import PAGE_SIZE, resource_id
+from .validation import PAGE_SIZE, page, page_args, resource_id
 from .workspace_runs import WorkspaceRuns
 
 COLLECTION = ("project_agent_list", "project_agent_create")
@@ -23,6 +23,8 @@ MEMBER = (
     "project_agent_stop",
 )
 ACTIONS = (*COLLECTION, *MEMBER)
+RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
+STATUS_SCAN_PAGES = 5
 
 
 class AgentControl:
@@ -176,23 +178,55 @@ class ProjectAgents:
         limit: int = PAGE_SIZE,
         include_archived: bool = False,
         include_runtime: bool = False,
+        archive_state: str | None = None,
+        query: str = "",
+        phase: str | None = None,
     ) -> dict:
-        """分页读取本地记录，按需附带 Init 的有界状态摘要。"""
-        if type(include_runtime) is not bool:
+        """分页读取搜索结果，按需附带或筛选 Init 的状态摘要。"""
+        page_args(cursor, limit, include_archived)
+        if type(include_runtime) is not bool or (phase is not None and phase not in RUNTIME_PHASES):
             raise SubjectError("INVALID_ARGUMENT", "运行状态筛选参数无效")
-        result = self._store.list(
-            project_id=project_id, cursor=cursor, limit=limit, include_archived=include_archived
+        filters = dict(
+            project_id=project_id,
+            query=query,
+            include_archived=include_archived,
+            archive_state=archive_state,
         )
-        if include_runtime and result["items"]:
+        if phase is None:
+            result = self._store.list(cursor=cursor, limit=limit, **filters)
+            if include_runtime:
+                await self._add_statuses(project_id, result["items"])
+            return result
+
+        matches = []
+        available = True
+        for _ in range(STATUS_SCAN_PAGES):
+            batch = self._store.list(cursor=cursor, **filters)
+            available = await self._add_statuses(project_id, batch["items"], available=available)
+            matches.extend(row for row in batch["items"] if row["runtime"]["phase"] == phase)
+            cursor = batch["next_cursor"]
+            if cursor is None or len(matches) > limit:
+                break
+        result = page(matches, limit, "agent_id")
+        # 扫描到本次预算时，从最后一条已检查的候选继续。
+        if result["next_cursor"] is None:
+            result["next_cursor"] = cursor
+        return result
+
+    async def _add_statuses(
+        self, project_id: str, rows: list[dict], *, available: bool = True
+    ) -> bool:
+        statuses = {}
+        if rows and available:
             try:
                 statuses = await self._control.statuses(
-                    project_id, [row["agent_id"] for row in result["items"]]
+                    project_id, [row["agent_id"] for row in rows]
                 )
             except ProviderFault:
-                statuses = {}
-            for row in result["items"]:
-                row["runtime"] = statuses.get(row["agent_id"], {"phase": "unavailable"})
-        return result
+                available = False
+        for row in rows:
+            row["runtime"] = statuses.get(row["agent_id"], {"phase": "unavailable"})
+        return available
 
     async def get(self, *, project_id: str, agent_id: str) -> dict:
         """聚合项目记录、Core 配置、实际进程状态及 Workspace。"""

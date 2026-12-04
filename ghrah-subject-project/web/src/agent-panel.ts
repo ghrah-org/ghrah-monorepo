@@ -1,8 +1,9 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
+import { defineComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import { AgentCreation } from "./agent-creation.ts";
-import type { AgentRuntimeSummary, ManagementApi, ProjectAgent } from "./api.ts";
+import { agentCard, agentFilters, agentPhaseLabel } from "./agent-directory.ts";
+import type { AgentFilters, AgentRuntimeSummary, ManagementApi, ProjectAgent } from "./api.ts";
 import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
 import { templatesApi } from "./template-client.ts";
 
@@ -16,11 +17,6 @@ interface Detail extends ProjectAgent {
   };
   workspace: { current: string | null; next_start: string | null; problem: { message: string } | null };
 }
-
-const phases: Record<string, string> = {
-  disabled: "已停止", ready: "运行中", failed: "启动或运行失败", unavailable: "运行状态暂不可用",
-  starting: "启动中", stopping: "正在停止",
-};
 
 const STATUS_INTERVAL = 2000;
 
@@ -81,7 +77,12 @@ export const AgentPanel = defineComponent({
     archived: { type: Boolean, required: true },
   },
   setup(props) {
-    const list = usePage((cursor, signal) => props.api.agents(props.projectId, cursor, signal));
+    const panelId = useId();
+    const detailId = `${panelId}-agent-detail`;
+    const searchId = `${panelId}-agent-search`;
+    const cardId = (agentId: string) => `${panelId}-agent-card-${agentId}`;
+    const filters = shallowRef<AgentFilters>({ query: "", phase: null, archive_state: "active" });
+    const list = usePage((cursor, signal) => props.api.agents(props.projectId, cursor, signal, filters.value));
     const detail = shallowRef<Detail | null>(null);
     const live = shallowRef<Detail | null>(null);
     const selected = ref<string | null>(null);
@@ -91,6 +92,15 @@ export const AgentPanel = defineComponent({
     let reading: AbortController | undefined;
     let catalog: AbortController | undefined;
     let timer: number | undefined;
+
+    function updateFilters(next: AgentFilters) {
+      const previous = filters.value;
+      if (next.query === previous.query && next.phase === previous.phase &&
+          next.archive_state === previous.archive_state) return;
+      filters.value = next;
+      list.data.value = { items: [], next: null, revision: null };
+      void list.read();
+    }
 
     function readEndpoints() {
       catalog?.abort();
@@ -116,16 +126,22 @@ export const AgentPanel = defineComponent({
         }, load.signal);
         if (load.signal.aborted) return;
         const next = value as Detail;
+        const previous = live.value;
         live.value = next;
         if (!statusOnly || !detail.value) detail.value = next;
         const page = list.data.value;
         const row = page.items.find((item) => item.agent_id === next.agent_id);
-        if (row && (row.name !== next.name || row.archived !== next.archived ||
-                    row.runtime?.phase !== next.runtime.phase)) {
+        const changedSummary = previous && (previous.name !== next.name ||
+          previous.description !== next.description || previous.archived !== next.archived);
+        const changedFilterMatch = previous && filters.value.phase &&
+          previous.runtime.phase !== next.runtime.phase;
+        if (statusOnly && (changedSummary || changedFilterMatch)) {
+          void list.read();
+        } else if (statusOnly && row && row.runtime?.phase !== next.runtime.phase) {
           list.data.value = {
             ...page,
             items: page.items.map((item) => item === row
-              ? { ...item, name: next.name, archived: next.archived, runtime: { phase: next.runtime.phase } }
+              ? { ...item, runtime: { phase: next.runtime.phase } }
               : item),
           };
         }
@@ -165,6 +181,23 @@ export const AgentPanel = defineComponent({
       creating.value = false;
       void readDetail();
       readEndpoints();
+      void nextTick(() => {
+        if (selected.value === agent_id) document.getElementById(detailId)?.focus();
+      });
+    }
+
+    function closeDetail() {
+      const previous = selected.value;
+      selected.value = null;
+      reading?.abort();
+      catalog?.abort();
+      detail.value = null;
+      live.value = null;
+      error.value = "";
+      void nextTick(() => {
+        if (selected.value !== null || !previous) return;
+        (document.getElementById(cardId(previous)) ?? document.getElementById(searchId))?.focus();
+      });
     }
 
     async function changeLifecycle(action: "start" | "stop", item: ProjectAgent) {
@@ -180,11 +213,12 @@ export const AgentPanel = defineComponent({
       const state = current.runtime;
       const busy = command.busy.value;
       const configRevision = state.phase === "ready" ? state.details?.config_revision : undefined;
-      return h("section", { class: "project-agent-detail", "aria-label": "Agent 详情" }, [
+      return [
         h("h4", current.name),
+        h("code", { class: "project-agent-identity" }, current.agent_id),
         h("p", "模板修订 v" + item.template_revision),
         h("div", { class: "project-agent-status" }, [
-          h("span", { role: "status", class: "project-status-chip" }, phases[state.phase] ?? state.phase),
+          h("span", { role: "status", class: "project-status-chip" }, agentPhaseLabel(state.phase)),
           h("span", { class: "project-status-chip" }, "期望状态 · " + (
             state.desired_state === "running" ? "保持运行" :
             state.desired_state === "stopped" ? "保持停止" : "暂不可用"
@@ -218,39 +252,48 @@ export const AgentPanel = defineComponent({
           }, current.archived ? "恢复 Agent" : "归档 Agent"),
         ]),
         editable && h(AgentForms, { item, busy, modelNames: names.value, run: command.run }),
-      ]);
+      ];
     }
 
-    return () => h("section", { class: "project-panel", "aria-label": "Agent 管理" }, [
-      h("h3", "Agent 管理"),
-      notice(list.error.value || command.error.value || error.value),
-      !props.archived && h("button", { type: "button", disabled: command.busy.value,
-        onClick: () => { creating.value = !creating.value; },
-      }, creating.value ? "关闭创建表单" : "新建 Agent"),
+    return () => h("section", { class: "project-panel project-agent-panel", "aria-label": "Agent 管理" }, [
+      h("header", { class: "project-agent-panel-head" }, [
+        h("h3", "Agent 管理"),
+        !props.archived && h("button", { type: "button", disabled: command.busy.value,
+          "aria-expanded": creating.value, onClick: () => { creating.value = !creating.value; },
+        }, creating.value ? "关闭创建表单" : "新建 Agent"),
+      ]),
+      notice(command.error.value),
       creating.value && h(AgentCreation, {
         host: props.host, busy: command.busy.value,
         create: (input) => command.run("project-agent-create", { project_id: props.projectId, ...input },
           (result) => select((result as ProjectAgent).agent_id), true),
       }),
-      h("div", { class: "project-agent-layout" }, [
+      h("div", { class: ["project-agent-layout", { "is-detail-open": selected.value !== null }] }, [
         h("div", { class: "project-agent-directory" }, [
-          h("ul", { class: "project-records", "aria-label": "项目 Agent" },
-            list.data.value.items.map((item) => {
-              const current = live.value?.agent_id === item.agent_id ? live.value : item;
-              return h("li", { key: item.agent_id }, [
-                h("button", { type: "button", "aria-pressed": selected.value === item.agent_id,
-                  onClick: () => select(item.agent_id),
-                }, current.name),
-                current.archived && h("span", { class: "project-status-chip" }, "已归档"),
-                current.runtime && h("span", { class: "project-status-chip" },
-                  phases[current.runtime.phase] ?? current.runtime.phase),
-              ]);
-            }),
-          ),
-          !list.loading.value && !list.error.value && !list.data.value.items.length && h("p", "暂无 Agent"),
+          agentFilters(searchId, filters.value, updateFilters),
+          notice(list.error.value),
+          list.error.value && h("button", { type: "button", onClick: () => list.read() }, "重新读取目录"),
+          h("ul", { class: "project-agent-cards", "aria-label": "项目 Agent", "aria-busy": list.loading.value },
+            list.data.value.items.map((item) => agentCard(
+              item, cardId(item.agent_id), detailId, selected.value === item.agent_id,
+              () => selected.value === item.agent_id ? closeDetail() : select(item.agent_id),
+            ))),
+          !list.loading.value && !list.error.value && !list.data.value.items.length && h("p", {
+            class: "project-agent-empty",
+          }, list.data.value.next !== null ? "当前批次没有匹配结果，可继续加载。" : "暂无符合条件的 Agent"),
           more(list.data.value.next !== null, list.loading.value, () => list.read(true)),
         ]),
-        detail.value && live.value && detailView(detail.value, live.value),
+        selected.value && h("section", {
+          id: detailId, class: "project-agent-detail", "aria-label": "Agent 详情", tabindex: -1,
+        }, [
+          h("div", { class: "project-agent-detail-head" }, [
+            h("button", { type: "button", onClick: closeDetail }, "返回 Agent 目录"),
+          ]),
+          notice(error.value),
+          detail.value && live.value ? detailView(detail.value, live.value) : error.value
+            ? h("button", { type: "button", onClick: () => readDetail() }, "重新读取详情")
+            : h("p", { role: "status" }, "正在读取 Agent 详情…"),
+        ]),
       ]),
     ]);
   },

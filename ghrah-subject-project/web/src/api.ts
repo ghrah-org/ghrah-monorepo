@@ -32,6 +32,12 @@ export interface ProjectAgent {
   runtime?: AgentRuntimeSummary;
 }
 
+export interface AgentFilters {
+  query: string;
+  archive_state: "active" | "archived" | "all";
+  phase: string | null;
+}
+
 /** Project 根构件交给直属 Observer NodeTree 子构件的选中项。 */
 export interface ProjectSlotScope {
   readonly project: Readonly<Project> | null;
@@ -191,9 +197,9 @@ export function managementApi(host: ObserverHost) {
       page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
     workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
-    agents: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
+    agents: async (project_id: string, cursor: string | null, signal: AbortSignal, filters?: AgentFilters) =>
       page(await call("project-agent-list", {
-        project_id, cursor, include_archived: true, include_runtime: true,
+        project_id, cursor, include_archived: true, include_runtime: true, ...filters,
       }, signal), agent),
   };
 }

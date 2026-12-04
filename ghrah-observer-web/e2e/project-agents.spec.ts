@@ -58,6 +58,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await expect(page.getByRole("checkbox", { name: /conversation/ })).not.toBeChecked();
     await expect(page.getByRole("checkbox", { name: /end_task/ })).not.toBeChecked();
     await page.getByRole("checkbox", { name: /conversation/ }).check();
+    await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
     await expect(page.getByLabel("系统提示词")).toHaveValue("历史提示词");
     await expect(page.getByText("模板修订 v1")).toBeVisible();
@@ -80,6 +81,31 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     expect(await project("project-agent-create", blank)).toEqual(second);
     expect((await inspect(converse, second.agent_id)).allowed).toBe(false);
     expect((await inspect(end, second.agent_id)).allowed).toBe(false);
+
+    const search = page.getByRole("searchbox", { name: "搜索 Agent" });
+    const catalog = page.getByRole("list", { name: "项目 Agent" });
+    await search.fill(second.agent_id);
+    const secondCard = catalog.getByRole("button", { name: "空能力" });
+    await expect(secondCard).toBeVisible();
+    await expect(catalog.getByRole("button", { name: "历史实例" })).toHaveCount(0);
+    await page.getByLabel("运行状态").selectOption("ready");
+    await expect(secondCard).toHaveCount(0);
+    await page.getByLabel("运行状态").selectOption("disabled");
+    await secondCard.press("Enter");
+    const detailPanel = page.getByRole("region", { name: "Agent 详情" });
+    await expect(detailPanel.getByRole("heading", { name: "空能力" })).toBeVisible();
+    await expect(secondCard).toHaveAttribute("aria-expanded", "true");
+    await page.setViewportSize({ width: 410, height: 760 });
+    const detailBox = await detailPanel.boundingBox();
+    const searchBox = await search.boundingBox();
+    expect(detailBox!.y).toBeLessThan(searchBox!.y);
+    await detailPanel.getByRole("button", { name: "返回 Agent 目录" }).click();
+    await expect(secondCard).toBeFocused();
+    await expect(search).toHaveValue(second.agent_id);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await search.clear();
+    await page.getByLabel("运行状态").selectOption("");
+    await catalog.getByRole("button", { name: "历史实例" }).click();
 
     const forbidden = await request.post(`${runtime.url}/api/subject/project/project-agent-start`, {
       data: { project_id: foreign.project_id, agent_id },
@@ -119,8 +145,12 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await page.getByRole("button", { name: "归档 Agent" }).click();
     await expect(page.getByRole("button", { name: "恢复 Agent" })).toBeVisible();
     await expect(page.getByRole("button", { name: "启动 Agent" })).toBeHidden();
+    await expect(catalog.getByRole("button", { name: "重新命名的实例" })).toHaveCount(0);
+    await page.getByLabel("归档状态").selectOption("archived");
+    await expect(catalog.getByRole("button", { name: "重新命名的实例" })).toBeVisible();
     await page.getByRole("button", { name: "恢复 Agent" }).click();
     await expect(page.getByRole("button", { name: "启动 Agent" })).toBeVisible();
+    await page.getByLabel("归档状态").selectOption("active");
     const restarted = await project("project-agent-start", scope);
     expect(restarted.instance_id).not.toBe(first.core.instance_id);
     await expect(page.getByRole("status").filter({ hasText: "运行中" })).toBeVisible();
