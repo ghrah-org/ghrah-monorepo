@@ -289,6 +289,17 @@ class RuntimeRegistry:
         read = getattr(handle.unit, "working_directory_for", None)
         return read(agent_id, run) if callable(read) else None
 
+    def online_query_failure_for(self, agent_id: str) -> tuple[str, int, int, str] | None:
+        """读取当前 Agent 的查询工具装配失败观测。"""
+        handle = self._handle
+        if handle is None:
+            return None
+        method = getattr(handle.unit, "get_entity_runtime", None)
+        if method is None:
+            return None
+        data = method(handle.scope_id, agent_id)
+        return data.get("online_query_failure") if isinstance(data, dict) else None
+
     def run_id_for(self, agent_id: str) -> str | None:
         """同步解析某 Agent 当前的生命周期 run（离线返回 ``None``）。
 

@@ -333,6 +333,10 @@ class ActorAgent:
                 names.append(name)
         return tuple(sorted(names))
 
+    def online_query_failure(self) -> tuple[str, int, int, str] | None:
+        """读取最近一次查询工具装配失败的运行、关系修订和诊断。"""
+        return getattr(self._tool_surface, "online_query_failure", None)
+
     @property
     def busy(self) -> bool:
         """公开运行忙闲状态，供实体管理端口在安全边界执行操作。"""
@@ -1052,6 +1056,14 @@ class ActorAgent:
                 trigger_source = "manual" if cm.compact_requested else "threshold"
                 await self._run_compact_round(trigger_source)
                 continue
+
+            if self._tool_surface is not None:
+                try:
+                    await self._tool_surface.sync_online_query(
+                        self.register_ability, self.unregister_ability
+                    )
+                except Exception:  # noqa: BLE001 — 单个新工具的装配失败不终止当前轮次
+                    logger.warning("Unable to apply the online query binding", exc_info=True)
 
             # 1. BEFORE_ACTION hook（drive_loop 级）
             before_call, before_services = self._build_hook_call(accumulated_data)

@@ -327,6 +327,74 @@ async def test_merge_policy_revokes_a_requested_member(store, tmp_path):
     assert _without_system(await projector()) == ("read_file",)
 
 
+@pytest.mark.parametrize(
+    ("policy", "requested", "expected"),
+    [
+        (None, "", ("list_directory", "read_file")),
+        (
+            GrantPolicy(
+                rules=(GrantRule(package="ghrah.fs", operation="list_directory", effect="revoke"),)
+            ),
+            "  - ref: ghrah.fs.list_directory\n",
+            ("read_file",),
+        ),
+        (
+            GrantPolicy(rules=(GrantRule(package="ghrah.fs", effect="revoke"),)),
+            "",
+            (),
+        ),
+        (
+            GrantPolicy(
+                mode="replace",
+                rules=(GrantRule(package="ghrah.core", operation="session_info"),),
+            ),
+            "",
+            (),
+        ),
+    ],
+)
+async def test_admin_only_package_respects_startup_policy(
+    store, tmp_path, policy, requested, expected
+):
+    _, seed = _resolved(AGENT_YAML)
+    assembly, initial_resolved = _resolved(AGENT_CORE_YAML)
+    _, resolved = _resolved(AGENT_CORE_YAML + requested)
+    initial = _materializer(store, assembly, tmp_path)
+    agent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    await initial.materialize(agent="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resolved=seed)
+    started = await initial.materialize(agent=agent, resolved=initial_resolved)
+    root = tmp_path / "narrow"
+    root.mkdir()
+    admin = AccessIdentity("project", "deployment", "control", True, "admin")
+    await store.write_grant(
+        admin,
+        agent,
+        GrantAbilityRequest(
+            alias="fs",
+            instance_id="ghrah-fs",
+            expected_revision=started.revision,
+            members=["list_directory", "read_file"],
+            allowed_roots=[str(root)],
+        ),
+    )
+
+    materializer = _materializer(store, assembly, tmp_path, policy)
+    first = await materializer.materialize(agent=agent, resolved=resolved)
+    second = await materializer.materialize(agent=agent, resolved=resolved)
+    assert first.revision == second.revision
+    assert tuple(item.member for item in _business_tools(second) if item.alias == "fs") == expected
+    assert {item.name for item in second.abilities}.intersection(
+        {"list_directory", "read_file"}
+    ) == set(expected)
+    grants = {record.alias: record for record in await store.grants(DEPLOY, agent)}
+    if expected:
+        assert grants["fs"].members == expected
+        assert grants["fs"].roots == (str(root),)
+        assert grants["fs"].source == "admin"
+    else:
+        assert "fs" not in grants
+
+
 async def test_materialize_is_idempotent(store, tmp_path):
     """重复启动物化不产生新历史，工具映射保持稳定。"""
     assembly, resolved = _resolved(AGENT_YAML)
@@ -810,6 +878,68 @@ async def test_restored_member_without_execution_object_stays_out_of_projection(
     assert _without_system(await projector()) == ("list_directory",)
 
 
+async def test_online_query_discards_executor_when_binding_changes_during_assembly(store, tmp_path):
+    """撤销后在相同名称重授时，旧装配结果仍属于旧关系修订。"""
+    agent = "a" * 32
+    assembly, resolved = _resolved(AGENT_YAML)
+    _, seed = _resolved(AGENT_YAML.replace("ghrah.fs.read_file", "ghrah.cluster.query_agents"))
+    materializer = _materializer(store, assembly, tmp_path)
+    await materializer.materialize(agent="b" * 32, resolved=seed)
+    target = await materializer.materialize(agent=agent, resolved=resolved)
+    surface = target.abilities.tool_surface
+    build = surface._build_online_query
+
+    async def grant_and_bind(revision: int) -> None:
+        revision = await store.write_grant(
+            DEPLOY,
+            agent,
+            GrantAbilityRequest(
+                alias="cluster",
+                instance_id="ghrah-cluster",
+                members=["query_agents"],
+                expected_revision=revision,
+            ),
+        )
+        await store.write_bind_tool(
+            DEPLOY,
+            agent,
+            BindToolRequest(
+                alias="cluster",
+                member="query_agents",
+                tool_name="query_agents",
+                expected_revision=revision,
+            ),
+        )
+
+    async def build_then_replace(fence):
+        ability = await build(fence)
+        revision = await store.write_revoke(
+            DEPLOY,
+            agent,
+            RevokeAbilityRequest(
+                alias="cluster", expected_revision=await store.agent_revision(DEPLOY, agent)
+            ),
+        )
+        await grant_and_bind(revision)
+        return ability
+
+    await grant_and_bind(target.revision)
+    registered = {}
+
+    def register(ability):
+        registered[ability.name] = ability
+        return ability.name
+
+    surface._build_online_query = build_then_replace
+    await surface.sync_online_query(register, registered.__delitem__)
+    assert not registered
+    assert all(ability.name != "query_agents" for ability in target.abilities)
+
+    surface._build_online_query = build
+    await surface.sync_online_query(register, registered.__delitem__)
+    assert list(registered) == ["query_agents"]
+
+
 @pytest.mark.parametrize("auto_approve", [(), ("write_file",)])
 async def test_readonly_template_blocks_write_at_effect_boundary(store, tmp_path, auto_approve):
     from ghrah.ability.execution.executor import LocalAbilityExecutor
@@ -1158,7 +1288,6 @@ async def test_no_policy_rebuild_filters_members_removed_in_new_version(store, t
     agent = "d" * 32
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    assembly, resolved = _shell_manifest()
     await migrate_agent(
         store,
         agent,
@@ -1166,7 +1295,6 @@ async def test_no_policy_rebuild_filters_members_removed_in_new_version(store, t
         workspace_root=str(workspace),
         filesystem_roots=(str(workspace),),
     )
-    materializer = _materializer(store, assembly, workspace, policy=None)
     # 构造「新版本已删除该成员」的实例事实：operations 为空。
     new_version = GrantInstance(
         alias="shell",
@@ -1176,7 +1304,8 @@ async def test_no_policy_rebuild_filters_members_removed_in_new_version(store, t
         definition={"operations": {}},
         allowed_roots=(str(workspace),),
     )
-    desired = await materializer._existing_desired(agent, [new_version])
+    records = await store.grants(DEPLOY, agent)
+    desired = StartupGrantMaterializer._existing_desired(records, [new_version])
     assert desired == {}
 
 

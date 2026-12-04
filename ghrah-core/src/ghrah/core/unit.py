@@ -1709,12 +1709,16 @@ class CoreUnit:
                 "busy": None,
                 "loaded_abilities": None,
             }
-        return {
+        data = {
             "availability": "online",
             "incarnation_id": info.incarnation_id,
             "busy": info.actor_handle.busy,
             "loaded_abilities": info.actor_handle.get_abilities(),
         }
+        read_failure = getattr(info.actor_handle, "online_query_failure", None)
+        if callable(read_failure) and (failure := read_failure()) is not None:
+            data["online_query_failure"] = failure
+        return data
 
     async def entity_context(
         self, project_id: str, agent_id: str, operation: dict[str, Any]

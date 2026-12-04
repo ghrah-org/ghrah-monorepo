@@ -1731,6 +1731,17 @@ class AbilityAccessStore:
                 actor, alias, member, tool=tool, global_instance=global_instance
             )
 
+    async def resolve_bound_tool(self, actor: AccessIdentity, tool_name: str) -> MemberFence | None:
+        """在同一授权快照中读取当前运行选择的工具和成员。"""
+        async with self._tx():
+            await self._agent(actor, actor.subject_id)
+            tool = await self._row(
+                "ability_tools", "agent=? AND name=?", actor.subject_id, tool_name
+            )
+            if tool is None:
+                return None
+            return await self._resolve(actor, tool["alias"], tool["member"], tool=tool_name)
+
     async def resolve_address(self, actor: AccessIdentity, address: str) -> MemberFence:
         """按技能正文地址（ability 根相对路径）解析到当前 Agent 的授予成员。
 

@@ -33,6 +33,7 @@ from ghrah.protocol.ability_tree import AbilityTreeView, MemberAxes
 from ghrah.protocol.views.core import ContentReadResult
 
 from ghrah.ability.access import AbilityAccessStore, AccessError, AccessIdentity, GrantPolicy
+from ghrah.ability.access.startup import ONLINE_QUERY_INSTANCE, ONLINE_QUERY_TOOL
 from ghrah.ability.content import ContentReadRequest
 from ghrah.ability.surface.projection import project_grants
 
@@ -151,6 +152,7 @@ async def build_admin_view(
     *,
     runtime_tools: tuple[str, ...] | None,
     grant_policy: GrantPolicy | AbilityGrantPolicyView | None,
+    online_query_failure: tuple[str, int, int, str] | None = None,
 ) -> AbilityAdminView:
     """装配一个 Agent 的能力管理总览。
 
@@ -216,6 +218,25 @@ async def build_admin_view(
             pending_reasons.append("Agent 未运行；启动后按关系库重新装配工具表")
 
     surface = _surface_view(view, runtime_tools)
+    if view is not None and ONLINE_QUERY_TOOL in surface.pending_respawn.added:
+        cluster_aliases = {
+            node.alias for node in view.abilities if node.instance_id == ONLINE_QUERY_INSTANCE
+        }
+        for tool in view.bound_tools:
+            if tool.name == tool.member == ONLINE_QUERY_TOOL and tool.alias in cluster_aliases:
+                surface.pending_respawn.added.remove(ONLINE_QUERY_TOOL)
+                if online_query_failure is not None and online_query_failure[:3] == (
+                    view.run_id,
+                    tool.grant_revision,
+                    tool.revision,
+                ):
+                    pending_reasons.append(
+                        f"query_agents 在线装配失败（{online_query_failure[3]}）"
+                        "，将在下一次迭代重试"
+                    )
+                else:
+                    pending_reasons.append("query_agents 将在下一次迭代装配")
+                break
     if state == "running" and surface.pending_respawn.added:
         requires_respawn = True
         pending_reasons.append("新增授权/放宽可见面需下次启动生效")

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""启动核定：把模板与显式策略算成目标事实，再以 CAS 写进关系库。
+"""启动核定：把模板、管理员新增包与显式策略算成目标事实，再以 CAS 写进关系库。
 
 启动时只做一件事：把“这个 Agent 想要什么（模板）经部署方显式策略变换后应该
 得到什么”算成确定的成员集合，与关系库现有事实比较，只写实际变化。运行期
@@ -11,7 +11,7 @@
 
 - **单一写方**：只经 ``AbilityStore.write_grant`` / ``write_revoke`` 落库；
 - **幂等**：相同模板、相同策略、相同库状态重复执行不产生新历史；
-- **CAS 重试**：并发写入以 ``expected_revision`` 冲突即重读重算，不盲目覆盖；
+- **CAS 核对**：目标依赖存量授权时固定修订，冲突要求重新核定整个启动目标；
 - **失败即失败**：策略引用本次启动未解析的包、目标成员不存在时直接报错，
   不降级成“模板自动授予”。
 """
@@ -103,6 +103,7 @@ def desired_grants(
     template: Mapping[str, Collection[str]],
     policy: GrantPolicy | None,
     agent: str,
+    admin_facts: Mapping[str, GrantFacts] | None = None,
 ) -> dict[str, GrantFacts]:
     """计算本次启动的目标获授事实。
 
@@ -112,6 +113,7 @@ def desired_grants(
             的 ref/type 解析得到。
         policy: 部署方的启动策略；None 表示不配置（目标只由模板模式决定）。
         agent: 正在启动的 Agent 标识。
+        admin_facts: merge 模式下管理员新增包的既有授权，受显式策略规则约束。
 
     Returns:
         ``alias -> 授予事实``；空事实不出现在结果里。
@@ -123,7 +125,11 @@ def desired_grants(
     if policy is None:
         # 未配置策略 = 不授予：模板只表达申请，不自行生效。
         return {}
-    desired = {} if policy.mode == "replace" else _template_facts(catalog, template)
+    desired = (
+        {}
+        if policy.mode == "replace"
+        else {**_template_facts(catalog, template), **(admin_facts or {})}
+    )
     for rule in policy.for_agent(agent):
         instance = _instance_for_package(catalog, rule.package)
         target = rule.member
@@ -151,11 +157,13 @@ async def apply_grants(
     policy_digest: str | None = None,
     max_attempts: int = DEFAULT_CAS_ATTEMPTS,
     retain_existing_roots: bool = False,
+    expected_revision: int | None = None,
+    admin_facts: Mapping[str, GrantFacts] | None = None,
 ) -> ReconciliationResult:
     """把目标事实幂等地写进关系库。
 
     只有与当前事实不同的 alias 才会产生写入；不在目标集合里的现有获授关系会被
-    撤销。写入冲突时重读当前事实并重试，不盲目覆盖并发写入。
+    撤销。传入期望修订时，冲突交由调用方重新核定目标；其余情况重读后重试。
 
     Args:
         store: 关系库写入口。
@@ -164,7 +172,10 @@ async def apply_grants(
         desired: :func:`desired_grants` 的结果。
         instances: 与 ``desired`` 对齐的实例集合。
         policy_digest: 本次核定依据的策略摘要，写入变更历史。
+        retain_existing_roots: 同一包实例保留已有授权根。
         max_attempts: CAS 冲突后的最大尝试次数。
+        expected_revision: 目标依赖存量事实时，核定所读取的关系修订。
+        admin_facts: 启动前的管理员授权。策略裁剪成员时保留其来源与剩余工具绑定。
 
     Returns:
         核定结果摘要。
@@ -175,8 +186,10 @@ async def apply_grants(
     catalog = _instance_catalog(instances)
     await store.ensure_agent(actor, agent)
     for attempt in range(1, max_attempts + 1):
-        records = {record.alias: record for record in await store.grants(actor, agent)}
         revision = await store.agent_revision(actor, agent)
+        if expected_revision is not None and revision != expected_revision:
+            raise AccessError("conflict")
+        records = {record.alias: record for record in await store.grants(actor, agent)}
         granted: list[str] = []
         revoked: list[str] = []
         try:
@@ -192,6 +205,18 @@ async def apply_grants(
                     instance = replace(instance, allowed_roots=previous.roots)
                 if previous is not None and _matches(previous, desired[alias], instance):
                     continue
+                if admin_facts is not None and alias in admin_facts:
+                    removed = admin_facts[alias].addresses() - desired[alias].addresses()
+                    if removed:
+                        revision = await store.write_revoke(
+                            actor,
+                            agent,
+                            RevokeAbilityRequest(
+                                alias=alias, members=sorted(removed), expected_revision=revision
+                            ),
+                        )
+                        revoked.append(alias)
+                        continue
                 revision = await store.write_grant(
                     actor,
                     agent,
@@ -213,7 +238,7 @@ async def apply_grants(
                 revoked.append(alias)
             return ReconciliationResult(revision, tuple(granted), tuple(revoked), dict(desired))
         except AccessError as error:
-            if error.code != "conflict" or attempt == max_attempts:
+            if error.code != "conflict" or expected_revision is not None or attempt == max_attempts:
                 raise
             logger.warning(
                 "启动核定遇到并发修订冲突，重读后重试（%d/%d）：agent=%s",

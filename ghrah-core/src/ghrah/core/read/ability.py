@@ -129,6 +129,8 @@ class AbilityReadStore:
         scope_id: str | None = None,
         resolve_run: Callable[[str], str | None] | None = None,
         resolve_tools: Callable[[str], tuple[str, ...] | None] | None = None,
+        resolve_online_query_failure: Callable[[str], tuple[str, int, int, str] | None]
+        | None = None,
         grant_policy: Any = None,
         install_root: str | None = None,
         agentconf_db_path: str | None = None,
@@ -140,6 +142,7 @@ class AbilityReadStore:
         self._scope_id = scope_id
         self._resolve_run = resolve_run
         self._resolve_tools = resolve_tools
+        self._resolve_online_query_failure = resolve_online_query_failure
         self._grant_policy = grant_policy
         self._install_root = install_root
         self._agentconf_db_path = agentconf_db_path
@@ -253,6 +256,11 @@ class AbilityReadStore:
                 operator,
                 agent_id,
                 runtime_tools=runtime_tools,
+                online_query_failure=(
+                    self._resolve_online_query_failure(agent_id)
+                    if self._resolve_online_query_failure is not None
+                    else None
+                ),
                 grant_policy=grant_policy if grant_policy is not None else self._grant_policy,
             )
 

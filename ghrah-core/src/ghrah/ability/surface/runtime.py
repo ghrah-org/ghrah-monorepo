@@ -13,16 +13,27 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ghrah.ability.access.errors import AccessError
-from ghrah.ability.access.store import AccessIdentity
+from ghrah.ability.access.startup import (
+    ONLINE_QUERY_INSTANCE,
+    ONLINE_QUERY_PACKAGE,
+    ONLINE_QUERY_TOOL,
+)
+from ghrah.ability.access.store import AccessIdentity, MemberFence
 from ghrah.ability.execution.base import Ability
 from ghrah.ability.execution.directory import WorkingDirectory
 from ghrah.ability.execution.invocation import OperationCall
 from ghrah.ability.scripts.runner import execute_run_script
-from ghrah.ability.surface.assembly import SurfaceThresholds, assemble_surface
-from ghrah.ability.surface.catalog import SurfaceTool, read_agent_catalog
-from ghrah.ability.surface.config import DEFAULT_LOADED_LIMIT, DEFAULT_SEARCH_LIMIT, SurfaceConfig
+from ghrah.ability.surface.assembly import SurfaceAssemblyError, SurfaceThresholds, assemble_surface
+from ghrah.ability.surface.catalog import SurfaceCatalog, SurfaceTool, read_agent_catalog
+from ghrah.ability.surface.config import (
+    DEFAULT_LOADED_LIMIT,
+    DEFAULT_SEARCH_LIMIT,
+    STATIC_ABS_LIMIT,
+    SurfaceConfig,
+)
 from ghrah.ability.surface.naming import META_TOOL_NAMES, RESERVED_TOOL_NAMES
 from ghrah.context.token_estimator import effective_length
+from ghrah.core.ability_protocol import AbilityProtocol
 from ghrah.types.results import ActionOutcome, ActionResult
 
 logger = logging.getLogger(__name__)
@@ -93,6 +104,7 @@ class ToolSurfaceRuntime:
         scripts_enabled: bool = True,
         directory: WorkingDirectory | None = None,
         ceiling: tuple[str, ...] = (),
+        build_online_query: Callable[[MemberFence], Awaitable[AbilityProtocol]] | None = None,
     ) -> None:
         if type(loaded_limit) is not int or loaded_limit < 0:
             raise ValueError("loaded_limit 必须是非负整数")
@@ -118,6 +130,9 @@ class ToolSurfaceRuntime:
         self.scripts_enabled = scripts_enabled
         self._directory = directory
         self._ceiling = ceiling
+        self._build_online_query = build_online_query
+        self._online_query: tuple[MemberFence, AbilityProtocol] | None = None
+        self.online_query_failure: tuple[str, int, int, str] | None = None
 
     def bind_run(self, run: str) -> None:
         """由生命周期边界固定 run，不允许旧对象绑定新代次。"""
@@ -159,6 +174,82 @@ class ToolSurfaceRuntime:
             ):
                 return ability
         return None
+
+    async def sync_online_query(
+        self,
+        register: Callable[[AbilityProtocol], str],
+        unregister: Callable[[str], None],
+    ) -> None:
+        """在 Actor 的迭代边界应用已授予且显式绑定的内置只读查询。"""
+        build = self._build_online_query
+        if build is None or self.closed or not self.run:
+            return
+        previous = self._online_query
+        if previous is None and any(ability.name == ONLINE_QUERY_TOOL for ability in self.table):
+            return
+        actor = AccessIdentity(self.store.scope_id, self.agent, self.run)
+        try:
+            fence = await self.store.resolve_bound_tool(actor, ONLINE_QUERY_TOOL)
+        except AccessError:
+            fence = None
+        if previous is not None:
+            old_fence, old_ability = previous
+            if old_fence == fence:
+                return
+            unregister(old_ability.name)
+            self.table.remove(old_ability)
+            self._online_query = None
+        if (
+            fence is None
+            or fence.instance_id != ONLINE_QUERY_INSTANCE
+            or fence.member != ONLINE_QUERY_TOOL
+        ):
+            self.online_query_failure = None
+            return
+        try:
+            catalog = await read_agent_catalog(self.agent, self.run, store=self.store)
+            self._check_online_query_capacity(catalog)
+            ability = await build(fence)
+        except Exception as error:  # noqa: BLE001 — 单个工具装配失败不应阻断 Agent
+            reason = str(error) if isinstance(error, SurfaceAssemblyError) else "执行器暂不可用"
+            self.online_query_failure = (
+                fence.run_id,
+                fence.grant_revision,
+                fence.tool_revision,
+                reason,
+            )
+            logger.warning("Unable to build online agent query tool", exc_info=True)
+            return
+        try:
+            await self.store.authorize(actor, fence)
+        except AccessError:
+            return
+        if self.closed or self.run != self.store.current_run(self.agent):
+            return
+        register(ability)
+        self.table.append(ability)
+        self._online_query = (fence, ability)
+        self.online_query_failure = None
+
+    def _check_online_query_capacity(self, catalog: SurfaceCatalog) -> None:
+        """给新查询保留常驻工具位，满载时保留当前工具面。"""
+        ready = {
+            tool.entry.tool_name: tool
+            for tool in catalog.tools
+            if tool.entry.available and self._ability(tool) is not None
+        }
+        regular = [
+            tool.full_name for name, tool in ready.items() if name not in RESERVED_TOOL_NAMES
+        ]
+        if f"{ONLINE_QUERY_PACKAGE}.{ONLINE_QUERY_TOOL}" in regular:
+            raise SurfaceAssemblyError("查询成员已通过其他工具名装配")
+        if META_TOOL_NAMES - ready.keys() or (self._bound is None and self.config.mode == "static"):
+            occupied = len(regular)
+        else:
+            configured = self.config.static if self._bound is None else self._bound
+            occupied = len(set(regular).intersection(configured))
+        if occupied >= STATIC_ABS_LIMIT:
+            raise SurfaceAssemblyError("当前工具面已达到常驻工具上限")
 
     @staticmethod
     def _generation(tool: SurfaceTool) -> tuple:
@@ -239,6 +330,8 @@ class ToolSurfaceRuntime:
             [RunScriptTool(self).bind_tool()] if self.scripts_enabled and scripts else []
         )
         config = self.config
+        online_query = ready.get(ONLINE_QUERY_TOOL) if self._online_query is not None else None
+        online_static = {online_query.full_name} if online_query is not None else set()
         if self._bound is not None:
             # 绑定集合决定常驻集：bound 的成员进静态装配，其余可见成员留给
             # reset 发现（progressive）。成员消失（撤销/卸载）时自然掉出；
@@ -262,10 +355,17 @@ class ToolSurfaceRuntime:
             discoverable = [
                 name
                 for name, tool in ready.items()
-                if tool.full_name not in self._bound and name not in RESERVED_TOOL_NAMES
+                if tool.full_name not in self._bound | online_static
+                and name not in RESERVED_TOOL_NAMES
             ]
             mode = "progressive" if discoverable else "static"
-            config = config.model_copy(update={"mode": mode, "static": sorted(bound_full)})
+            config = config.model_copy(
+                update={"mode": mode, "static": sorted(bound_full | online_static)}
+            )
+        elif online_static:
+            config = config.model_copy(
+                update={"static": sorted(set(config.static) | online_static)}
+            )
         if len(meta) != len(META_TOOL_NAMES):
             # 显式撤销元工具后退回全量静态；仍受固定 64 项上限约束。
             config = config.model_copy(update={"mode": "static", "static": []})

@@ -15,6 +15,7 @@ from test_grant_facts import write_package
 
 from ghrah.ability.access import (
     AbilityAccessStore,
+    AccessError,
     AccessIdentity,
     GrantInstance,
     GrantPolicy,
@@ -82,6 +83,31 @@ async def test_template_grants_only_requested_operations(store):
     assert record.source == "deployment"
     changes = await db.changes(ADMIN)
     assert changes[-1]["reason"] == "grant" and changes[-1]["source"] == "deployment"
+
+
+async def test_reconcile_rejects_a_stale_grant_snapshot(store):
+    db, version, root = store
+    instance = _instance(version, root)
+    agent = "a" * 32
+    observed_revision = await db.ensure_agent(DEPLOY, agent)
+    await db.write_grant(
+        ADMIN,
+        agent,
+        instance.facts.to_request(
+            alias=instance.alias,
+            instance_id=instance.instance_id,
+            expected_revision=observed_revision,
+            allowed_roots=instance.allowed_roots,
+        ),
+    )
+
+    with pytest.raises(AccessError, match="conflict"):
+        await apply_grants(
+            db, DEPLOY, agent, {}, instances=[instance], expected_revision=observed_revision
+        )
+    assert [(grant.alias, grant.source) for grant in await db.grants(DEPLOY, agent)] == [
+        (instance.alias, "admin")
+    ]
 
 
 async def test_merge_policy_revokes_and_adds_script_visibility(store):

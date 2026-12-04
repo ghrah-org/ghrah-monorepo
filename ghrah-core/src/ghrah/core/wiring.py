@@ -155,6 +155,7 @@ def build_core_port(
         scope_id=scope_id,
         resolve_run=registry.run_id_for,
         resolve_tools=registry.tools_for,
+        resolve_online_query_failure=registry.online_query_failure_for,
         install_root=install_root,
         agentconf_db_path=agentconf_db_path,
         grant_policy=grant_policy,
