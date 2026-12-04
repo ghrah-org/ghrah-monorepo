@@ -1,26 +1,31 @@
-import type { ObserverSettingsPageScope } from "@ghrah/observer-web/host";
+import type { ObserverHost, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { Comment, Teleport, defineComponent, h, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { InstanceSettingsScope, SettingsRoute } from "./settings-contract.ts";
 import { settingsStyles } from "./settings-styles.ts";
+import { StorageSettingsPage } from "./storage-settings.ts";
 
 const pages = [
   { id: "general", title: "通用", mark: "G" },
   { id: "agent-templates", title: "Agent 模板", mark: "A" },
   { id: "ability", title: "Ability 配置", mark: "A" },
   { id: "connections", title: "模型与 MCP", mark: "C" },
+  { id: "storage", title: "目录与存储", mark: "D" },
   { id: "plugins", title: "插件", mark: "P" },
   { id: "tasks", title: "任务归因", mark: "T" },
   { id: "archived", title: "已归档资源", mark: "A" },
 ] as const;
 
 function isRoute(value: string): value is SettingsRoute {
-  return value === "agent-templates" || value === "ability" || value === "connections";
+  return value === "agent-templates" || value === "ability" || value === "connections" || value === "storage";
 }
 
 export default defineComponent({
   inheritAttrs: false,
-  props: { scope: { type: Object as PropType<InstanceSettingsScope>, required: true } },
+  props: {
+    host: { type: Object as PropType<ObserverHost>, required: true },
+    scope: { type: Object as PropType<InstanceSettingsScope>, required: true },
+  },
   setup(props, { slots }) {
     const dialog = ref<HTMLDialogElement | null>(null);
     const closeButton = ref<HTMLButtonElement | null>(null);
@@ -32,6 +37,7 @@ export default defineComponent({
       "agent-templates": { dirty: ref(false), pending: ref(false) },
       ability: { dirty: ref(false), pending: ref(false) },
       connections: { dirty: ref(false), pending: ref(false) },
+      storage: { dirty: ref(false), pending: ref(false) },
     };
     const scopes = Object.fromEntries(Object.entries(guards).map(([id, guard]) => [id, {
       setDirty(value: boolean) { guard.dirty.value = value; },
@@ -86,7 +92,7 @@ export default defineComponent({
     return () => {
       const views = pages.flatMap(({ id }) => {
         if (!isRoute(id)) return [];
-        const view = slots[id]?.(scopes[id]);
+        const view = id === "storage" ? [h(StorageSettingsPage, { host: props.host })] : slots[id]?.(scopes[id]);
         return view?.some((vnode) => vnode.type !== Comment) ? [{ id, view }] : [];
       });
       const available = views.map(({ id }) => id);

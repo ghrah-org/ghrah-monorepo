@@ -128,8 +128,8 @@ class ProjectProtocol:
         self._projects = Projects(db)
         self._rooms = Rooms(db)
         self.attachments = room_attachments.RoomAttachments(db, data_dir)
-        self._workspaces = Workspaces(db, roots, protected, project_data_root=project_data_root)
-        runs = WorkspaceRuns(self._workspaces)
+        self.workspaces = Workspaces(db, roots, protected, project_data_root=project_data_root)
+        runs = WorkspaceRuns(self.workspaces)
         effects = WorkspaceEffects(runs, shell_timeout)
         self.workspace_effects = effects
         self._agents = AgentStore(db)
@@ -148,12 +148,12 @@ class ProjectProtocol:
             "room_update": self._rooms.update,
             "room_archive": self._rooms.archive,
             "room_restore": self._rooms.restore,
-            "workspace_list": self._workspaces.list,
-            "workspace_get": self._workspaces.get,
-            "workspace_attach": self._workspaces.attach,
-            "workspace_update": self._workspaces.update,
-            "workspace_set_default": self._workspaces.set_default,
-            "workspace_detach": self._workspaces.detach,
+            "workspace_list": self.workspaces.list,
+            "workspace_get": self.workspaces.get,
+            "workspace_attach": self.workspaces.attach,
+            "workspace_update": self.workspaces.update,
+            "workspace_set_default": self.workspaces.set_default,
+            "workspace_detach": self.workspaces.detach,
             "workspace_agent_get": runs.get,
             "workspace_agent_configure": runs.configure,
             "workspace_run_start": runs.start,
@@ -191,7 +191,7 @@ class ProjectProtocol:
         if "room_id" in scope:
             self._rooms.get(**scope)
         elif "workspace_id" in scope:
-            self._workspaces.get(**scope)
+            self.workspaces.get(**scope)
         elif "agent_id" in scope and path.endswith(scope["agent_id"]):
             self._agents.get(**scope)
         elif "project_id" in scope:

@@ -25,7 +25,6 @@ from ghrah_kernel.launch import LaunchRecord
 from ghrah_kernel.supervisor import ServiceBinding
 
 from . import subject_environment
-from .agent_intents import protected_paths as agent_intent_paths
 from .agent_intents import resolve_data_dir as resolve_intent_dir
 
 NAMESPACE_CONTRACT = "ghrah.namespace/v1"
@@ -236,33 +235,34 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
         or any(not isinstance(value, dict) for value in settings.values())
     ):
         raise ValueError("设置必须对应已声明服务")
-    launch_env, subject_databases = subject_environment.configure(
-        providers, settings, os.environ if environment is None else environment
-    )
-    project_agents = None
+    policy = raw.get("project_agents")
+    agent_template = None
     if "project_agents" in raw:
-        policy = raw["project_agents"]
         _fields(policy, {"subject", "template"}, {"data_dir"})
         subject, template = _name(policy["subject"]), _name(policy["template"])
         if subject not in initial:
             raise ValueError("Project Agent 管理服务须在初始服务中")
+        agent_template = (subject, template)
+    launch_env, subject_databases = subject_environment.configure(
+        providers,
+        settings,
+        os.environ if environment is None else environment,
+        manifest=path,
+        initial=initial,
+        agent_template=agent_template,
+    )
+    project_agents = None
+    if agent_template is not None:
+        subject, template = agent_template
         database = subject_databases.get(subject)
-        default_dir = (
-            str(database.parent)
-            if database is not None
-            else settings.get(subject, {}).get("data_dir")
-        )
-        intent_dir = resolve_intent_dir(
-            policy.get("data_dir", default_dir), database.parent if database is not None else None
-        )
+        subject_dir = database.parent if database is not None else None
+        default_dir = str(subject_dir) if subject_dir else settings.get(subject, {}).get("data_dir")
+        intent_dir = resolve_intent_dir(policy.get("data_dir", default_dir), subject_dir)
         project_agents = ProjectAgentPolicy(subject, template, intent_dir)
-        if database is not None:
-            config = settings.setdefault(subject, {})
-            roots = config.get("workspace_protected_roots", [])
-            config["workspace_protected_roots"] = [
-                *roots,
-                *agent_intent_paths(intent_dir, database.parent),
-            ]
+        if subject_dir is not None:
+            subject_environment.record_intents(
+                providers[subject], intent_dir, subject_dir, "data_dir" in policy
+            )
     principal = _identity("init").ref
     identity = StaticIdentityConfig(
         (_identity("init"), *(_identity(key) for key in providers)),
@@ -340,7 +340,7 @@ def _service(
         "entry_grants",
         "agent_control",
     }
-    if (reserved | {"component_config"}) & settings.keys():
+    if (reserved | {"component_config", "instance_storage"}) & settings.keys():
         raise ValueError("服务设置不能覆盖装配器持有的身份与入口字段")
     schemes = []
     if not isinstance(raw["schemes"], dict) or not isinstance(raw.get("bindings", {}), dict):
@@ -372,8 +372,9 @@ def _service(
         "service_id": key,
         "administrator": administrator,
     }
-    if "component_config" in raw:
-        configuration["component_config"] = raw["component_config"]
+    for field in ("component_config", "instance_storage"):
+        if field in raw:
+            configuration[field] = raw[field]
     direct = raw["launch"]["module"] is None
     if direct:
         principals = {

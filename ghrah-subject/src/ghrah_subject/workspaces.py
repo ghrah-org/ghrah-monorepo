@@ -56,6 +56,11 @@ class Workspaces:
         if any(not root.is_dir() for root in self._roots):
             raise ValueError("Workspace 根必须是目录")
 
+    @property
+    def allowed_roots(self) -> tuple[Path, ...]:
+        """返回启动时经校验的允许目录根。"""
+        return self._roots
+
     def open(
         self, project_id: str, *, writable: bool = False
     ) -> AbstractContextManager[sqlite3.Connection]:

@@ -102,8 +102,10 @@ async def _edition(manifest: Path, environment: dict[str, str]):
 
         async with ClientSession() as session:
 
-            async def call(action: str, args: dict):
-                async with session.post(f"{base}/api/subject/{action}", json=args) as response:
+            async def call(action: str, args: dict | None = None):
+                url = f"{base}/api/subject/{action}"
+                request = session.get(url) if args is None else session.post(url, json=args)
+                async with request as response:
                     result = await response.json()
                     assert response.ok, (action, response.status, result)
                     return result
@@ -252,6 +254,35 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             manifest.write_text(source)
         workspace.mkdir(parents=True)
         async with _edition(manifest, environment) as call:
+            storage = await call("instance-storage")
+            assert storage["manifest"] == str(manifest)
+            paths = {(row["label"], row["owner"]): row for row in storage["paths"]}
+            subject_db = paths["Subject 数据库", "subject"]
+            assert subject_db["path"] == environment.get(
+                "GHRAH_SUBJECT_DB_PATH", str(tmp_path / "subject/project.sqlite3")
+            )
+            assert subject_db["sources"] == [
+                "环境变量 · GHRAH_SUBJECT_DB_PATH"
+                if legacy_environment
+                else "发行版清单 · settings.subject.data_dir"
+            ]
+            init_db = paths["Agent 运行意图库", "init"]
+            init_dir = tmp_path / ("init" if legacy_environment else "subject")
+            assert init_db["path"] == str(init_dir / "project-agent-desired.sqlite3")
+            assert paths["Core 数据库", "core-abilities"]["path"] == str(
+                tmp_path / "core/core.sqlite3"
+            )
+            if legacy_environment:
+                assert storage["workspace"]["allowed"] == [
+                    {"path": str(workspace), "sources": ["环境变量 · GHRAH_SUBJECT_WORKSPACE_ROOT"]}
+                ]
+                assert paths["Agentconf 数据库", "agentconf-client"]["sources"] == [
+                    "环境变量 · GHRAH_SUBJECT_AGENTCONF_DB_PATH"
+                ]
+                assert paths["能力包安装根", "core-abilities"]["sources"] == [
+                    "环境变量 · GHRAH_SUBJECT_ABILITY_INSTALL_ROOT"
+                ]
+            assert "test-provider" not in json.dumps(storage, ensure_ascii=False)
             scope, rooms = await _create_agent(call, workspace)
             if legacy_environment:
                 detail = await call("project/project-agent-get", scope)
@@ -282,6 +313,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                 turns[text] = receipt.turns[0].turn_id
 
         async with _edition(manifest, environment) as call:
+            assert await call("instance-storage") == storage
             first = await call("project/project-agent-start", scope)
             await asyncio.wait_for(started.wait(), 10)
             assert first["phase"] == "ready"

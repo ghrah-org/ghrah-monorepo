@@ -11,7 +11,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
-from . import room_attachments, room_chat
+from . import room_attachments, room_chat, storage_settings
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
@@ -47,6 +47,7 @@ SCHEMES = [
             *ROOM_MEMBER_ACTIONS,
             *ROOM_CHAT_ACTIONS,
             *room_attachments.ACTIONS,
+            storage_settings.ACTION,
         ],
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
@@ -125,12 +126,24 @@ async def run() -> None:
         attachments_enabled = set(room_attachments.ACTIONS) <= set(observer_actions)
         attachment_actions = room_attachments.ACTIONS if attachments_enabled else ()
         attachment_routes = room_attachments.browser_routes() if attachments_enabled else []
-        published_actions = (*browser_actions, *template_routes, *attachment_actions, *chat_actions)
+        storage_enabled = storage_settings.ACTION in observer_actions
+        storage_actions = (storage_settings.ACTION,) if storage_enabled else ()
+        published_actions = (
+            *browser_actions,
+            *template_routes,
+            *attachment_actions,
+            *chat_actions,
+            *storage_actions,
+        )
+        instance_storage = config.get("instance_storage", {})
         with open_database(subject_config.database) as db, ExitStack() as lifetime:
             protocol = ProjectProtocol(
                 db,
                 list(map(str, subject_config.workspace_roots)),
-                list(map(str, subject_config.workspace_protected_roots)),
+                [
+                    *map(str, subject_config.workspace_protected_roots),
+                    *instance_storage.get("init_protected", []),
+                ],
                 config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
@@ -140,6 +153,11 @@ async def run() -> None:
                 else None,
             )
             lifetime.callback(protocol.attachments.close)
+            storage_report = (
+                storage_settings.report(subject_config, config, os.environ, protocol.workspaces)
+                if storage_enabled
+                else None
+            )
             templates = TemplateProtocol(
                 Templates(db),
                 subject_config.agentconf_db_path,
@@ -259,7 +277,15 @@ async def run() -> None:
                                     for name in template_routes
                                 ]
                                 + attachment_routes
-                                + chat_routes,
+                                + chat_routes
+                                + [
+                                    {
+                                        "method": "GET",
+                                        "path": storage_settings.ROUTE,
+                                        "action": storage_settings.ACTION,
+                                    }
+                                    for _ in storage_actions
+                                ],
                             },
                         )
                     finally:
@@ -269,6 +295,16 @@ async def run() -> None:
                     raise ProviderFault(
                         "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
                     )
+                if action == storage_settings.ACTION:
+                    if context.provider_object_id != BROWSER or storage_report is None:
+                        raise ProviderFault(
+                            "ACCESS_DENIED", "需要实例目录读取权限", effect="NO_EFFECT"
+                        )
+                    if arguments:
+                        raise ProviderFault(
+                            "INVALID_ARGUMENT", "实例目录读取不接受参数", effect="NO_EFFECT"
+                        )
+                    return ProviderResult(storage_report, "NO_EFFECT")
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:

@@ -53,6 +53,7 @@ actions = ["read"]
     const rooms = manager.getByRole("region", { name: "Room 管理" });
     const workspaces = manager.getByRole("region", { name: "Workspace 管理" });
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
+    expect((await request.get(`${runtime.url}/api/subject/instance-storage`)).status()).toBe(404);
     expect(catalog.nodes).toEqual([{
       id: "project.management", owner: expect.any(String), slot: "main",
       module: "/components/subject/project.js",

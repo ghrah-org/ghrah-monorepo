@@ -92,6 +92,12 @@ Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版�
 
 选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。启动时固定 Workspace 工作目录，停止时释放绑定。
 
+### 实例目录与存储
+
+在实例管理菜单打开「目录与存储」，查看本次启动使用的发行版清单、有效数据路径和来源，以及 Workspace 允许关联的目录根和受保护位置。配置来源会标明清单字段、兼容环境变量或默认值。Project 持久化根下的 Workspace 配置库以项目 ID 模板显示。Agent 的读写授权可在项目的 Agent 详情中查看。
+
+该页面读取启动快照，修改清单或环境变量后需要重启。自定义发行版可以给 Observer 授予 `instance_storage_read` 来开放此页面的数据入口。
+
 ### 实例模型设置
 
 从左下角的「模型与 MCP 管理」进入「模型」。在「提供商」保存基础地址和密钥，在「模型端点」选择提供商、接口格式及请求的模型。可以在「能力表」查看本地档案，也可以将档案绑定到端点并查看静态解析结果。模板和 Project Agent 从同一份目录取得 LLM 端点，本示例提供 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种接口格式的候选。已运行的 Agent 会在下次启动时重新读取配置。端点改名后，需更新引用该名称的模板和 Agent。

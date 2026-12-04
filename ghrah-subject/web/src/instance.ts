@@ -144,6 +144,8 @@ export default defineComponent({
           enabled: hasSettings && availableRoutes.value.includes("ability") },
         { slot: "connections", label: "模型与 MCP 管理", glyph: "⇄",
           enabled: hasSettings && availableRoutes.value.includes("connections") },
+        { slot: "storage", label: "目录与存储", glyph: "▤",
+          enabled: hasSettings && availableRoutes.value.includes("storage") },
         { slot: "system", label: "系统设置", glyph: "⚙", enabled: hasSettings },
       ] as const;
       const menuTrigger = {

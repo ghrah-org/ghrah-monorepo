@@ -47,6 +47,20 @@ export const settingsStyles = `
 .instance-settings-toolbar button small { font-size: 0.55rem; color: var(--settings-muted); }
 .instance-settings-content { min-inline-size: 0; overflow: auto; padding: clamp(0.75rem, 2.25vw, 2.25rem); }
 .instance-settings-content.is-ability { padding: 0; }
+.instance-storage { display: grid; gap: 0.75rem; max-inline-size: 65rem; }
+.instance-storage :where(h2, h3, p, ul) { margin: 0; }
+.instance-storage h2 { font-size: 1rem; }
+.instance-storage h3 { font-size: 0.9rem; }
+.instance-storage code { overflow-wrap: anywhere; }
+.instance-storage-group { display: grid; gap: 0.5rem; margin-block-start: 0.5rem; }
+.instance-storage-list, .instance-storage-sources { list-style: none; padding: 0; }
+.instance-storage-list > li {
+  display: grid; gap: 0.25rem; padding: 0.625rem 0;
+  border-block-end: 1px solid var(--settings-border);
+}
+.instance-storage-owner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.75rem; }
+.instance-storage-sources, .instance-storage-owner span { font-size: 0.8rem; overflow-wrap: anywhere; }
+
 .instance-settings-dialog :focus-visible { outline: 2px solid var(--settings-focus); outline-offset: 2px; }
 .instance-settings-scrim { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1rem; background: rgb(0 0 0 / 54%); }
 .instance-settings-scrim section { box-sizing: border-box; inline-size: min(24rem, 100%); padding: 1.25rem; border: 1px solid var(--settings-border); border-radius: 0.75rem; background: var(--settings-card); }
