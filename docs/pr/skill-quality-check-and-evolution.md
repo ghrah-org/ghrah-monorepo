@@ -156,7 +156,7 @@ POST /api/v1/evolution/tasks/{id}/retry
 
 | 项 | 命令 | 结果 |
 |---|---|---|
-| Python Evolution/Subject 全量 | `uv run pytest ghrah-subject -q` | **1038 passed, 23 skipped** |
+| Python Evolution/Subject 全量 | `uv run pytest ghrah-subject -q` | **1043 passed, 23 skipped** |
 | Evolution 前端 | `pnpm --filter @ghrah/observer-web exec vitest run src/pages/evolution.spec.ts` | **9 passed** |
 | Web 类型 | `pnpm --filter @ghrah/observer-web type-check` | exit 0 |
 | Web lint | `pnpm --filter @ghrah/observer-web lint` | exit 0（仅既有 warning） |
@@ -208,6 +208,7 @@ report.version.installed_version = 1.0.1
   - 跨 project 创建受限；5173 前端访问 4212 时 POST 预检被 CORS 拒绝。
 - **After**：
   - 创建/启动/重试状态完整写回；ingest、manual_review、no_patch、exception 都有明确终态。
+  - 零补丁成员不再被聚合为候选，避免自动安装没有实际修改的 no-op 版本。
   - full 模式验证通过自动采纳并安装新 ability 版本。
   - `report.json` + overview 报告卡片展示问题、修改、验证、版本。
   - 跨 project 创建、失败重试、阶段日志、5173↔4212 CORS 均可用。
