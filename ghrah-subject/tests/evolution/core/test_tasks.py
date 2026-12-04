@@ -19,6 +19,7 @@ from ghrah.subject.evolution.core import (
     StaticMemberJudge,
     StaticPatchJudge,
     TaskStore,
+    aggregate_task,
     create_task,
     run_member_subtask,
     run_member_synthesis,
@@ -343,6 +344,57 @@ def test_end_to_end_pipeline_reaches_candidate(tmp_path: Path) -> None:
     assert report["decision"] == "manual_review"
     assert report["verification"]["ok"] is True
     assert report["changes"]
+
+
+def test_zero_patch_member_is_not_aggregated(tmp_path: Path) -> None:
+    source = _create_source(tmp_path)
+    ability = _ability(tmp_path)
+    out_root = tmp_path / "tasks"
+    create_task(
+        task_id="task-zero",
+        ability=ability,
+        source=source,
+        check_report={
+            "check_id": "check-1",
+            "sha256": "sha256:report",
+            "admissible_for_evolution": True,
+            "verdict": "admit",
+        },
+        out_root=out_root,
+        created_at="2026-11-26T01:00:00+00:00",
+    )
+    traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
+    run_task(
+        "task-zero",
+        out_root=out_root,
+        judge=StaticGoalJudge(
+            {
+                traj_id: GoalDecision(
+                    relevant=True,
+                    main_goal="请处理任务",
+                    task_type="qa",
+                    confidence="high",
+                )
+            }
+        ),
+    )
+    run_member_subtask(
+        "task-zero",
+        root=out_root,
+        member_key="demo-skill",
+        judge=StaticMemberJudge(),
+    )
+    run_member_synthesis(
+        "task-zero",
+        root=out_root,
+        member_key="demo-skill",
+        judge=StaticPatchJudge(),
+    )
+    result = aggregate_task("task-zero", root=out_root)
+    assert result["status"] == "no_patch"
+    assert not (out_root / "task-zero" / "candidate").exists()
+    with TaskStore(out_root / "task-zero" / "evolution.db") as store:
+        assert store.get_task("task-zero").status == "rejected"
 
 
 def test_end_to_end_auto_adopts_verified_candidate(tmp_path: Path) -> None:
