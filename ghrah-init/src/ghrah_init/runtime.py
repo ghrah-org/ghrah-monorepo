@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import os
 import secrets
 import sqlite3
 import sys
@@ -27,6 +28,7 @@ from .agent_intents import open_agent_intents
 from .control import serve_control
 from .manifest import Distribution
 from .services import ServiceManager
+from .subject_environment import PREFIX
 
 
 def emit(event: str, **details: object) -> None:
@@ -119,6 +121,11 @@ async def run_system(
                     str(root / "kernel.json"),
                     f"--distribution-version={version}",
                     pass_fds=(kernel_control.fileno(),),
+                    env={
+                        key: value
+                        for key, value in os.environ.items()
+                        if not key.startswith(PREFIX)
+                    },
                     start_new_session=True,
                 )
                 kernel_control.close()

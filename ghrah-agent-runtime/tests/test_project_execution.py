@@ -1,11 +1,13 @@
 import asyncio
 import json
+import os
 import re
 import sqlite3
 import sys
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
+import pytest
 from agentconf import AgentsConfig
 from aiohttp import ClientSession, web
 from ghrah.communication.records import DeliveryState, DeliveryTarget, RoomAddress
@@ -68,14 +70,22 @@ def _manifest(root: Path, port: int) -> Path:
 
 
 @asynccontextmanager
-async def _edition(manifest: Path):
+async def _edition(manifest: Path, environment: dict[str, str]):
     process = await asyncio.create_subprocess_exec(
         str(Path(sys.executable).with_name("ghrah-init")),
         "--manifest",
         str(manifest),
         "--control-socket",
         str(manifest.with_name("control.sock")),
-        cwd=ROOT,
+        cwd=manifest.parent if environment else ROOT,
+        env={
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("GHRAH_SUBJECT_")
+            },
+            **environment,
+        },
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -84,6 +94,13 @@ async def _edition(manifest: Path):
         ready = json.loads(line) if line else {}
         assert ready.get("event") == "ready", ready
         base = ready["services"]["observer"]["details"]["observer_url"]
+        if environment and sys.platform == "linux":
+            for key in ("observer", "core-abilities", "subject-project"):
+                pid = ready["services"][key]["pid"]
+                values = (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0")
+                assert any(value.startswith(b"GHRAH_SUBJECT_DB_PATH=") for value in values) == (
+                    key == "subject-project"
+                )
 
         async with ClientSession() as session:
 
@@ -180,7 +197,10 @@ async def _wait_state(database: Path, turn_id: str, expected: str) -> None:
                 await asyncio.sleep(0.025)
 
 
-async def test_managed_project_agent_calls_http_model_and_settles_room_deliveries(tmp_path):
+@pytest.mark.parametrize("legacy_environment", [False, True], ids=["toml", "subject-env"])
+async def test_managed_project_agent_calls_http_model_and_settles_room_deliveries(
+    tmp_path, legacy_environment
+):
     requests: list[list[dict]] = []
     started = asyncio.Event()
     release = asyncio.Event()
@@ -206,9 +226,44 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         manifest = _manifest(tmp_path, runner.addresses[0][1])
         workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        async with _edition(manifest) as call:
+        environment = {}
+        if legacy_environment:
+            data_root = tmp_path / "legacy-layout"
+            workspace = data_root / "workspace"
+            environment = {
+                "GHRAH_SUBJECT_DB_PATH": str(data_root / "subject.db"),
+                "GHRAH_SUBJECT_PROJECT_DEFAULT_ROOT_LOCATOR_TEMPLATE": (
+                    tmp_path / "projects" / "{project_id}"
+                ).as_uri(),
+                "GHRAH_SUBJECT_WORKSPACE_ROOT": str(workspace),
+                "GHRAH_SUBJECT_ABILITY_INSTALL_ROOT": str(tmp_path / "abilities"),
+                "GHRAH_SUBJECT_AGENTCONF_DB_PATH": str(tmp_path / "agentconf.db"),
+                "GHRAH_SUBJECT_LOG_LEVEL": "WARNING",
+            }
+            source = re.sub(
+                r"^(?:agentconf_db_path|ability_install_root|workspace_roots) = .*\n",
+                "",
+                manifest.read_text(),
+                flags=re.M,
+            )
+            source = source.replace(f"data_dir = {json.dumps(str(tmp_path / 'subject'))}\n", "")
+            source = source.replace(
+                "[project_agents]\n",
+                f"[project_agents]\ndata_dir = {json.dumps(str(tmp_path / 'init'))}\n",
+            )
+            manifest.write_text(source)
+        workspace.mkdir(parents=True)
+        async with _edition(manifest, environment) as call:
             scope, rooms = await _create_agent(call, workspace)
+            if legacy_environment:
+                detail = await call("project/project-agent-get", scope)
+                assert detail["workspace"]["next_start"] == str(workspace)
+        if legacy_environment:
+            assert Path(environment["GHRAH_SUBJECT_DB_PATH"]).is_file()
+            assert (tmp_path / "init/project-agent-desired.sqlite3").is_file()
+            assert (
+                tmp_path / "projects" / scope["project_id"] / ".ghrah-workspaces.sqlite3"
+            ).is_file()
         db = tmp_path / "core/core.sqlite3"
         turns = {}
         with open_core(db) as core:
@@ -228,7 +283,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                 )
                 turns[text] = receipt.turns[0].turn_id
 
-        async with _edition(manifest) as call:
+        async with _edition(manifest, environment) as call:
             first = await call("project/project-agent-start", scope)
             await asyncio.wait_for(started.wait(), 10)
             assert first["phase"] == "ready"

@@ -35,11 +35,10 @@ def project_data_base(db: sqlite3.Connection) -> Path:
 
 @contextmanager
 def open_workspace(
-    db: sqlite3.Connection, project_id: str, *, writable: bool = False
+    db: sqlite3.Connection, project_id: str, *, base: Path, writable: bool = False
 ) -> Iterator[sqlite3.Connection]:
     """打开项目自己的 Workspace 数据库，提交后才切换到项目级记录。"""
     project = require_project(db, project_id, writable=writable)
-    base = project_data_base(db)
     root = base / project_id
     path = root / FILE
     if any(item.is_symlink() for item in (base, root, path)):

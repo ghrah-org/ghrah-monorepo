@@ -1,6 +1,7 @@
 """本地 Workspace 的位置解析与 Project 挂载管理。"""
 
 import sqlite3
+from contextlib import AbstractContextManager
 from pathlib import Path
 from uuid import uuid4
 
@@ -28,7 +29,12 @@ class Workspaces:
     """持久化项目挂载，目录内容由用户管理。"""
 
     def __init__(
-        self, db: sqlite3.Connection, roots: list[str], protected: list[str] | None = None
+        self,
+        db: sqlite3.Connection,
+        roots: list[str],
+        protected: list[str] | None = None,
+        *,
+        project_data_root: Path | None = None,
     ) -> None:
         if not isinstance(roots, list) or any(not isinstance(root, str) for root in roots):
             raise ValueError("workspace_roots 必须是目录列表")
@@ -36,10 +42,11 @@ class Workspaces:
         if not isinstance(protected, list) or any(not isinstance(root, str) for root in protected):
             raise ValueError("workspace_protected_roots 必须是目录列表")
         self._db = db
+        self._project_data_root = project_data_root or project_data_base(db)
         self._roots = tuple(Path(root).resolve(strict=True) for root in roots)
         database = Path(db.execute("PRAGMA database_list").fetchone()["file"])
         self.protected = (
-            project_data_base(db),
+            self._project_data_root,
             database,
             database.with_suffix(".lock"),
             Path(str(database) + "-wal"),
@@ -48,6 +55,12 @@ class Workspaces:
         )
         if any(not root.is_dir() for root in self._roots):
             raise ValueError("Workspace 根必须是目录")
+
+    def open(
+        self, project_id: str, *, writable: bool = False
+    ) -> AbstractContextManager[sqlite3.Connection]:
+        """打开 Project 对应的 Workspace 存储。"""
+        return open_workspace(self._db, project_id, base=self._project_data_root, writable=writable)
 
     def location(self, path: str) -> Path:
         """取得部署允许的本地目录，并排除组件内部数据。"""
@@ -102,7 +115,7 @@ class Workspaces:
     def list(self, *, project_id: str, cursor: str | None = None, limit: int = PAGE_SIZE) -> dict:
         """分页读取项目的 Workspace 及当前挂载修订。"""
         after, count = page_args(cursor, limit)
-        with open_workspace(self._db, project_id) as db:
+        with self.open(project_id) as db:
             number = current_revision(db)
             rows = db.execute(
                 "SELECT * FROM mounts WHERE workspace_id > ? ORDER BY workspace_id LIMIT ?",
@@ -115,7 +128,7 @@ class Workspaces:
 
     def get(self, *, project_id: str, workspace_id: str) -> dict:
         """读取一条项目挂载和用于条件写的项目挂载修订。"""
-        with open_workspace(self._db, project_id) as db:
+        with self.open(project_id) as db:
             return self._view(project_id, self._require(db, workspace_id), current_revision(db))
 
     def private_paths(self, project_id: str, mounted: set[Path]) -> tuple[Path, ...]:
@@ -125,8 +138,8 @@ class Workspaces:
             "SELECT project_id FROM projects WHERE project_id != ?", (project_id,)
         ):
             other = project["project_id"]
-            if (project_data_base(self._db) / other / FILE).exists():
-                with open_workspace(self._db, other) as db:
+            if (self._project_data_root / other / FILE).exists():
+                with self.open(other) as db:
                     private.update(
                         Path(row["path"]) for row in db.execute("SELECT path FROM mounts")
                     )
@@ -156,7 +169,7 @@ class Workspaces:
         revision_number(expected_revision)
         if not isinstance(path, str):
             raise SubjectError("INVALID_ARGUMENT", "Workspace 路径无效")
-        with open_workspace(self._db, project_id, writable=True) as db:
+        with self.open(project_id, writable=True) as db:
 
             def insert() -> dict:
                 revision(expected_revision, current_revision(db))
@@ -196,7 +209,7 @@ class Workspaces:
     ) -> Write:
         """修改该项目内的 Workspace 名称。"""
         name = text(name, 160)
-        with open_workspace(self._db, project_id, writable=True) as db, transaction(db):
+        with self.open(project_id, writable=True) as db, transaction(db):
             number = current_revision(db)
             revision(expected_revision, number)
             old = self._require(db, workspace_id)
@@ -224,7 +237,7 @@ class Workspaces:
         self, *, project_id: str, workspace_id: str | None, expected_revision: int
     ) -> Write:
         """显式设置或清除项目的默认挂载。"""
-        with open_workspace(self._db, project_id, writable=True) as db, transaction(db):
+        with self.open(project_id, writable=True) as db, transaction(db):
             number = current_revision(db)
             revision(expected_revision, number)
             changed = self._choose_default(db, workspace_id)
@@ -245,7 +258,7 @@ class Workspaces:
         expected_revision: int,
     ) -> Write:
         """解除项目挂载，在同一事务内处理默认项。"""
-        with open_workspace(self._db, project_id, writable=True) as db, transaction(db):
+        with self.open(project_id, writable=True) as db, transaction(db):
             revision(expected_revision, current_revision(db))
             old = self._require(db, workspace_id)
             if replacement_id is not None and (

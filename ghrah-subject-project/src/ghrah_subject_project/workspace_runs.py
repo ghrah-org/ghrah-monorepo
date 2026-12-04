@@ -7,7 +7,7 @@ from pathlib import Path, PureWindowsPath
 
 from .storage import SubjectError, Write, transaction
 from .validation import request_key, resource_id, revision
-from .workspace_store import bump_revision, current_revision, open_workspace
+from .workspace_store import bump_revision, current_revision
 from .workspaces import Workspaces
 
 MAX_ROOTS = 8
@@ -45,8 +45,7 @@ class Scope:
 class WorkspaceRuns:
     """管理每个 Agent 的配置意图及当前有效运行目录。"""
 
-    def __init__(self, db: sqlite3.Connection, workspaces: Workspaces) -> None:
-        self._db = db
+    def __init__(self, workspaces: Workspaces) -> None:
         self._workspaces = workspaces
         self._runs: dict[tuple[str, str], Running] = {}
 
@@ -80,7 +79,7 @@ class WorkspaceRuns:
     def get(self, *, project_id: str, agent_id: str) -> dict:
         """返回已保存的工作目录意图、下次启动路径和当前实例。"""
         agent_id = request_key(agent_id)
-        with open_workspace(self._db, project_id) as db:
+        with self._workspaces.open(project_id) as db:
             return self._view(db, project_id, agent_id)
 
     def _view(self, db: sqlite3.Connection, project_id: str, agent_id: str) -> dict:
@@ -123,7 +122,7 @@ class WorkspaceRuns:
     ) -> Write:
         """按项目修订设置启动目录和显式读写根。"""
         request_key(agent_id)
-        with open_workspace(self._db, project_id, writable=True) as db, transaction(db):
+        with self._workspaces.open(project_id, writable=True) as db, transaction(db):
             previous = self._view(db, project_id, agent_id)
             revision(expected_revision, previous["revision"])
             if override is not None:
@@ -177,7 +176,7 @@ class WorkspaceRuns:
         """在受信宿主的就绪阶段固定本次运行的工作目录。"""
         request_key(agent_id)
         request_key(instance_id)
-        with open_workspace(self._db, project_id, writable=True) as db:
+        with self._workspaces.open(project_id, writable=True) as db:
             view = self._view(db, project_id, agent_id)
             old = self._runs.get((project_id, agent_id))
             if old is not None:
@@ -219,7 +218,7 @@ class WorkspaceRuns:
     ) -> Scope:
         """在固定 cwd 下重新核对挂载与当前授予范围。"""
         running = self.require(owner, project_id, agent_id, instance_id)
-        with open_workspace(self._db, project_id, writable=True) as db:
+        with self._workspaces.open(project_id, writable=True) as db:
             mounts = self._mounts(db)
             if (
                 not running.location

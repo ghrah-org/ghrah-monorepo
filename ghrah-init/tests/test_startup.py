@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from ghrah_init.agent_intents import open_agent_intents, resolve_data_dir
 
 
 @pytest.fixture
@@ -18,6 +19,16 @@ def manifest(tmp_path):
     path = tmp_path / "empty.toml"
     path.write_text('schema = 1\nversion = "0.3.0-test"\nservices = []\n', encoding="utf-8")
     return path
+
+
+def test_init_intent_store_requires_exclusive_owner(tmp_path):
+    with open_agent_intents(tmp_path), pytest.raises(ValueError, match="目录已有运行实例"):
+        with open_agent_intents(tmp_path):
+            pytest.fail("第二个 Init 不应取得同一个运行意图库")
+    with open_agent_intents(tmp_path) as restarted:
+        assert restarted.running() == []
+    with pytest.raises(ValueError, match="切换 Init 数据目录前须显式迁移"):
+        resolve_data_dir(str(tmp_path / "new"), tmp_path)
 
 
 @asynccontextmanager

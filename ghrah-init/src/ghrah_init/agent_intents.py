@@ -9,6 +9,27 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+FILE = "project-agent-desired.sqlite3"
+LOCK_FILE = "project-agent-desired.lock"
+
+
+def resolve_data_dir(value: object, subject_dir: Path | None) -> Path:
+    """在打开状态库之前确认预期位置，显式拒绝切到空目录。"""
+    if not isinstance(value, str) or not value.strip() or "\0" in value:
+        raise ValueError("Project Agent 管理服务须配置持久 data_dir")
+    directory = Path(value).expanduser().resolve()
+    if subject_dir is not None and directory != subject_dir and (subject_dir / FILE).exists():
+        raise ValueError("存在旧位置的运行意图库，切换 Init 数据目录前须显式迁移")
+    return directory
+
+
+def protected_paths(data_dir: Path, subject_dir: Path) -> list[str]:
+    """独立目录整根保护，共用数据盘时只保护 Init 的持久化文件。"""
+    if data_dir != subject_dir:
+        return [str(data_dir)]
+    files = (LOCK_FILE, *(FILE + suffix for suffix in ("", "-journal", "-wal", "-shm")))
+    return [str(data_dir / name) for name in files]
+
 
 class AgentIntents:
     """保存期望运行的 Agent。其他 Agent 默认期望停止。"""
@@ -58,8 +79,13 @@ class AgentIntents:
 @contextmanager
 def open_agent_intents(data_dir: Path) -> Iterator[AgentIntents]:
     """打开当前安装实例的 Init 状态库。"""
+    import fcntl
+
     data_dir.mkdir(parents=True, exist_ok=True)
-    with closing(
-        sqlite3.connect(data_dir / "project-agent-desired.sqlite3", autocommit=True)
-    ) as db:
-        yield AgentIntents(db)
+    with (data_dir / LOCK_FILE).open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Init 运行意图库目录已有运行实例") from exc
+        with closing(sqlite3.connect(data_dir / FILE, autocommit=True)) as db:
+            yield AgentIntents(db)

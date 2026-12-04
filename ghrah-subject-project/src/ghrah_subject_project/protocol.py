@@ -119,6 +119,7 @@ class ProjectProtocol:
         shell_timeout: float = DEFAULT_TIMEOUT,
         *,
         data_dir: Path,
+        project_data_root: Path | None = None,
         attachments_enabled: bool = False,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
@@ -126,8 +127,8 @@ class ProjectProtocol:
         self._projects = Projects(db)
         self._rooms = Rooms(db)
         self.attachments = room_attachments.RoomAttachments(db, data_dir)
-        self._workspaces = Workspaces(db, roots, protected)
-        runs = WorkspaceRuns(db, self._workspaces)
+        self._workspaces = Workspaces(db, roots, protected, project_data_root=project_data_root)
+        runs = WorkspaceRuns(self._workspaces)
         effects = WorkspaceEffects(runs, shell_timeout)
         self.workspace_effects = effects
         self._agents = AgentStore(db)

@@ -5,9 +5,11 @@
 """将受信组件声明和发行版配置装配成固定启动许可。"""
 
 import json
+import os
 import re
 import shutil
 import tomllib
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -21,6 +23,10 @@ from ghrah_kernel.integration.identity import (
 )
 from ghrah_kernel.launch import LaunchRecord
 from ghrah_kernel.supervisor import ServiceBinding
+
+from . import subject_environment
+from .agent_intents import protected_paths as agent_intent_paths
+from .agent_intents import resolve_data_dir as resolve_intent_dir
 
 NAMESPACE_CONTRACT = "ghrah.namespace/v1"
 LIFECYCLE_CONTRACT = "ghrah.service-lifecycle/v1"
@@ -199,7 +205,7 @@ def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str,
     return tuple(key for key in order if key in initial)
 
 
-def load_manifest(path: Path) -> Distribution:
+def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -> Distribution:
     """读取组件及发行版清单，校验依赖并生成内核配置。"""
     with path.open("rb") as stream:
         raw = tomllib.load(stream)
@@ -224,8 +230,39 @@ def load_manifest(path: Path) -> Distribution:
         providers[key]["requires_ready"] = list(dict.fromkeys((*current, *_strings(requirements))))
     initial = _ordered(_strings(raw["services"]), providers)
     settings = raw.get("settings", {})
-    if not isinstance(settings, dict) or not settings.keys() <= providers.keys():
+    if (
+        not isinstance(settings, dict)
+        or not settings.keys() <= providers.keys()
+        or any(not isinstance(value, dict) for value in settings.values())
+    ):
         raise ValueError("设置必须对应已声明服务")
+    launch_env, subject_databases = subject_environment.configure(
+        providers, settings, os.environ if environment is None else environment
+    )
+    project_agents = None
+    if "project_agents" in raw:
+        policy = raw["project_agents"]
+        _fields(policy, {"subject", "template"}, {"data_dir"})
+        subject, template = _name(policy["subject"]), _name(policy["template"])
+        if subject not in initial:
+            raise ValueError("Project Agent 管理服务须在初始服务中")
+        database = subject_databases.get(subject)
+        default_dir = (
+            str(database.parent)
+            if database is not None
+            else settings.get(subject, {}).get("data_dir")
+        )
+        intent_dir = resolve_intent_dir(
+            policy.get("data_dir", default_dir), database.parent if database is not None else None
+        )
+        project_agents = ProjectAgentPolicy(subject, template, intent_dir)
+        if database is not None:
+            config = settings.setdefault(subject, {})
+            roots = config.get("workspace_protected_roots", [])
+            config["workspace_protected_roots"] = [
+                *roots,
+                *agent_intent_paths(intent_dir, database.parent),
+            ]
     principal = _identity("init").ref
     identity = StaticIdentityConfig(
         (_identity("init"), *(_identity(key) for key in providers)),
@@ -238,32 +275,24 @@ def load_manifest(path: Path) -> Distribution:
         tuple(_access(raw.get("access", []), providers)),
     )
     services = {
-        key: _service(key, value, settings.get(key, {}), identity, principal)
+        key: _service(
+            key, value, settings.get(key, {}), identity, principal, launch_env.get(key, ())
+        )
         for key, value in providers.items()
     }
-    project_agents = None
-    if "project_agents" in raw:
-        policy = raw["project_agents"]
-        _fields(policy, {"subject", "template"})
-        subject, template = _name(policy["subject"]), _name(policy["template"])
+    if project_agents is not None:
+        subject, template = project_agents.subject, project_agents.template
         entry = services.get(template)
         if (
-            subject not in initial
-            or entry is None
+            entry is None
             or template in initial
             or entry.bindings
             or entry.lifecycle_scheme("ready") is None
             or any(template in service.dependencies for service in services.values())
         ):
             raise ValueError("Project Agent 启动模板须独立声明、提供 ready 且不含固定命名绑定")
-        data_dir = settings.get(subject, {}).get("data_dir")
-        if not isinstance(data_dir, str) or not data_dir.strip() or "\0" in data_dir:
-            raise ValueError("Project Agent 管理服务须配置持久 data_dir")
         if services[subject].lifecycle_scheme("check_agent_start") is None:
             raise ValueError("Project Agent 管理服务须提供 check_agent_start")
-        project_agents = ProjectAgentPolicy(
-            subject, template, Path(data_dir).expanduser().resolve()
-        )
     names = [
         key
         for key, service in services.items()
@@ -296,10 +325,13 @@ def _access(rules: list, providers: dict[str, dict]):
 
 
 def _service(
-    key: str, raw: dict, settings: dict, identity: StaticIdentityConfig, administrator: str
+    key: str,
+    raw: dict,
+    settings: dict,
+    identity: StaticIdentityConfig,
+    administrator: str,
+    environment: tuple[tuple[str, str], ...],
 ) -> Service:
-    if not isinstance(settings, dict):
-        raise ValueError("服务设置须为表")
     reserved = {
         "service_id",
         "provider",
@@ -357,6 +389,7 @@ def _service(
         kind=_name(raw["kind"]),
         binding=identity.bind(_identity(key).ref, SCOPE),
         configuration=json.dumps(configuration, allow_nan=not direct),
+        environment=environment,
         **raw["launch"],
     )
     return Service(launch, _strings(raw.get("requires_ready", [])), schemes, tuple(bindings))

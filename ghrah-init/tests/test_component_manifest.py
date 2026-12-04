@@ -50,6 +50,26 @@ def test_component_catalog_is_separate_from_initial_services(manifests):
     assert distribution.services["probe"].dependencies == ("names", "observer")
 
 
+def test_manifest_without_subject_ignores_legacy_subject_environment(manifests):
+    env = {"GHRAH_SUBJECT_DB_PATH": ""}
+    distribution = load_manifest(manifests, environment=env)
+    assert not any(record["environment"] for record in distribution.host["launches"])
+
+
+def test_subject_config_rejects_conflicts_and_redacts_unused_values(tmp_path, caplog):
+    manifest = WORKSPACE / "examples/subject-project.toml"
+    retired = {"GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN": "unused-fixture-token"}
+    distribution = load_manifest(manifest, environment=retired)
+    assert not distribution.services["subject-project"].launch.environment
+    assert "GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN" in caplog.text
+    assert retired["GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN"] not in caplog.text
+
+    path = tmp_path / "subject.sqlite3"
+    with pytest.raises(ValueError, match="data_dir 与 GHRAH_SUBJECT_DB_PATH 冲突"):
+        load_manifest(manifest, environment={"GHRAH_SUBJECT_DB_PATH": str(path)})
+    assert not path.exists()
+
+
 def test_manifest_rejects_missing_initial_dependency(manifests):
     data = manifests.read_text(encoding="utf-8").replace(
         'services = ["names", "observer"]', 'services = ["names", "probe"]'

@@ -1,9 +1,10 @@
 """启动 Subject Project Provider 并登记 Project 管理根构件。"""
 
 import asyncio
+import logging
+import os
 import sqlite3
 from contextlib import ExitStack
-from pathlib import Path
 
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
@@ -18,6 +19,7 @@ from .agent_access import ACTION as RESOLVE_AGENT
 from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
+from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
@@ -68,6 +70,8 @@ async def run() -> None:
     """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
     async with connect_worker() as worker:
         config = worker.configuration
+        subject_config = SubjectConfig.from_env(config, os.environ)
+        logging.basicConfig(level=subject_config.log_level)
         service = config["service_id"]
         ability_catalog = config.get("ability_catalog")
         if ability_catalog is not None and (
@@ -104,9 +108,6 @@ async def run() -> None:
             )
         ):
             raise ValueError("agentconf_api_formats 必须是非空接口格式列表")
-        agentconf_db = config.get("agentconf_db_path")
-        if agentconf_db is not None and (not isinstance(agentconf_db, str) or not agentconf_db):
-            raise ValueError("agentconf_db_path 必须是非空路径")
         identities = StaticIdentityConfig.from_dict(config["identities"])
         try:
             observer_actions = identities.grant(OBSERVER, "system", service)["allowed_actions"]
@@ -115,20 +116,14 @@ async def run() -> None:
         attachments_enabled = set(room_attachments.ACTIONS) <= set(observer_actions)
         attachment_actions = room_attachments.ACTIONS if attachments_enabled else ()
         attachment_routes = room_attachments.browser_routes() if attachments_enabled else []
-        protected = config.get("workspace_protected_roots", [])
-        if not isinstance(protected, list):
-            raise ValueError("workspace_protected_roots 必须是目录列表")
-        protected = [config["data_dir"], *protected]
-        if agentconf_db:
-            protected.append(agentconf_db)
-        data_dir = Path(config["data_dir"]).expanduser().resolve()
-        with open_database(data_dir / "project.sqlite3") as db, ExitStack() as lifetime:
+        with open_database(subject_config.database) as db, ExitStack() as lifetime:
             protocol = ProjectProtocol(
                 db,
-                config.get("workspace_roots", []),
-                protected,
+                list(map(str, subject_config.workspace_roots)),
+                list(map(str, subject_config.workspace_protected_roots)),
                 config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
-                data_dir=data_dir,
+                data_dir=subject_config.database.parent,
+                project_data_root=subject_config.project_data_root,
                 attachments_enabled=attachments_enabled,
                 agent_management=(worker.caller, agent_catalog, agent_routes)
                 if agent_routes
@@ -137,7 +132,7 @@ async def run() -> None:
             lifetime.callback(protocol.attachments.close)
             templates = TemplateProtocol(
                 Templates(db),
-                Path(agentconf_db).expanduser() if agentconf_db else None,
+                subject_config.agentconf_db_path,
                 agentconf_formats,
             )
 
