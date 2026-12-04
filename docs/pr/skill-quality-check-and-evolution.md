@@ -9,6 +9,8 @@
 
 分支还补齐了后半段的生产可用性：跨 project 轨迹聚合、创建与启动分离、失败重试、任务结束报告、终态写回、自动落版本、阶段日志，以及本地前端跨域修复。
 
+另外在仓库外做了独立算法验证项目 `D:\codeWorkSpace\evolution-standalone`：把 Evolution 核心算法复制成 `evolution_algo`，用独立模型客户端和启动脚本基于现有九夏数据跑完整流水线。该目录不属于本 PR diff，只作为可重复的本地实验/调试入口。
+
 ### 落位
 
 ```text
@@ -149,6 +151,7 @@ POST /api/v1/evolution/tasks/{id}/retry
 | `report.json` 作为结束视图 | 问题、修改、验证、版本同源可审计 |
 | 失败任务原地重试 | 保留 task_id 与快照，清理旧阶段产物后重跑 |
 | Worker 只领取 queued | 避免创建即执行，支持显式启动与崩溃恢复 |
+| 零补丁不聚合 | `patch_changes=0` 的成员即使有基础文件快照也不进入候选，避免自动安装 no-op 版本 |
 
 ## Evidence
 
@@ -189,6 +192,19 @@ Origin: http://127.0.0.1:5173
 access-control-allow-origin: http://127.0.0.1:5173
 ```
 
+### 独立算法验证
+
+仓库外项目 `D:\codeWorkSpace\evolution-standalone` 复用现有 debug_v3 数据，不依赖 Subject 服务：
+
+```text
+metadata.json: 9 条 selection / 8 个 project
+ability: cutting_tool.cutter-agent 0.4.1
+model: deepseek-v4.1-flash（4 次 P10 调用，HTTP 200）
+result: status=no_patch, records=0, changes=0
+```
+
+这批导入轨迹的 outcome 都是 `unknown`，所以 P10 没有提案，这是数据信号不足，不是流水线中断。独立运行同时发现并修复了一个真实问题：零补丁成员原本会被 `patch/files` 的基础文件快照误判为修改，聚合出一个 no-op 候选并自动安装；现在 `aggregate_task` 会读取 `patch_changes`，零补丁成员不进入候选。
+
 **自动落版本**（core 测试，Static judge）：
 
 ```text
@@ -226,5 +242,6 @@ report.version.installed_version = 1.0.1
 - **Subject 启动路径**：quality/evolution 两个 router 与后台 worker 挂在 Observer FastAPI app 的 lifespan 上；多实例部署需显式设置外部 Worker。
 - **任务目录默认值**：Evolution 默认 `~/.ghrah/evolution`，多实例需显式设 `GHRAH_EVOLUTION_ROOT`；debug_v3 联调使用独立数据根。
 - **UI 可见性**：Evolution 工作区页签与任务报告卡片；旧任务无 `report.json` 时不显示报告。
-- **运行行为**：full 任务验证通过会自动采纳并安装候选版本，这是本 PR 最大的行为变化。
+- **运行行为**：full 任务验证通过会自动采纳并安装候选版本，这是本 PR 最大的行为变化；零补丁已被聚合守卫拦截，但真实补丁仍会写入实例 ability 根目录。
+- **独立验证入口**：`D:\codeWorkSpace\evolution-standalone` 是仓库外本地项目，不参与构建、测试和部署；仅用于算法调试，不能当作生产发布物。
 - **部署生效**：已安装实例需执行 `ghrah update` / `ghrah dev run` 重新构建；仅 `ghrah restart` 仍会运行旧 generation。debug_v3 的 `distro.ref` 应指向新分支。
