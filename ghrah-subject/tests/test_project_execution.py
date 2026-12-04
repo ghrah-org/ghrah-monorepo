@@ -1,0 +1,314 @@
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import sys
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
+
+import pytest
+from agentconf import AgentsConfig
+from aiohttp import ClientSession, web
+from ghrah.communication.records import DeliveryState, DeliveryTarget, RoomAddress
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+
+ROOT = Path(__file__).resolve().parents[2]
+CONVERSATION = {
+    "package": "ghrah.core",
+    "version": "0.1.0",
+    "member": "conversation",
+    "kind": "operation",
+}
+
+
+def _manifest(root: Path, port: int) -> Path:
+    assets = root / "assets"
+    assets.mkdir()
+    for name in (
+        "index.html",
+        "app.js",
+        "style.css",
+        "vue.js",
+        "project.js",
+        "navigation.js",
+        "instance.js",
+        "settings.js",
+        "template-page.js",
+        "ability.js",
+        "connections.js",
+    ):
+        (assets / name).touch()
+    config_path = root / "agentconf.db"
+    with AgentsConfig(config_path) as config:
+        config.create_provider("test-provider", "openai", f"http://127.0.0.1:{port}/v1")
+        config.create_model_endpoint(
+            "test-provider", "fixture-model", "test-model", "openai.chat_completions"
+        )
+    sample = (ROOT / "examples/subject-abilities.toml").read_text()
+    source = sample.replace("../ghrah-", f"{ROOT}/ghrah-")
+    source = re.sub(r'"ghrah-[^"]+/dist"', lambda _: json.dumps(str(assets)), source)
+    source = source.replace(
+        'workspace_roots = ["."]', f"workspace_roots = [{json.dumps(str(root))}]"
+    )
+    for original, path in (
+        (".ghrah-data/subject-project", root / "subject"),
+        (".ghrah-data/core-management", root / "core"),
+        (".ghrah-data/abilities", root / "abilities"),
+    ):
+        source = source.replace(json.dumps(original), json.dumps(str(path)))
+    setting = f"agentconf_db_path = {json.dumps(str(config_path))}\n"
+    for service in ("core-abilities", "agentconf-client"):
+        source = source.replace(f"[settings.{service}]\n", f"[settings.{service}]\n" + setting)
+    source += "\n[settings.project-agent-runtime]\n" + setting
+    manifest = root / "edition.toml"
+    manifest.write_text(source)
+    return manifest
+
+
+@asynccontextmanager
+async def _edition(manifest: Path, environment: dict[str, str]):
+    process = await asyncio.create_subprocess_exec(
+        str(Path(sys.executable).with_name("ghrah-init")),
+        "--manifest",
+        str(manifest),
+        "--control-socket",
+        str(manifest.with_name("control.sock")),
+        cwd=manifest.parent if environment else ROOT,
+        env={
+            **{
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("GHRAH_SUBJECT_")
+            },
+            **environment,
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        line = await asyncio.wait_for(process.stdout.readline(), 10)
+        ready = json.loads(line) if line else {}
+        assert ready.get("event") == "ready", ready
+        base = ready["services"]["observer"]["details"]["observer_url"]
+        if environment and sys.platform == "linux":
+            for key in ("observer", "core-abilities", "subject"):
+                pid = ready["services"][key]["pid"]
+                values = (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0")
+                assert any(value.startswith(b"GHRAH_SUBJECT_DB_PATH=") for value in values) == (
+                    key == "subject"
+                )
+
+        async with ClientSession() as session:
+
+            async def call(action: str, args: dict):
+                async with session.post(f"{base}/api/subject/{action}", json=args) as response:
+                    result = await response.json()
+                    assert response.ok, (action, response.status, result)
+                    return result
+
+            yield call
+    finally:
+        if process.returncode is None:
+            process.terminate()
+        stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
+        assert process.returncode == 0, (stdout, stderr)
+
+
+async def _create_agent(call, workspace: Path):
+    project = await call("project/project-create", {"name": "项目", "request_id": "project"})
+    project_id = project["project_id"]
+    await call(
+        "project/workspace-attach",
+        {
+            "project_id": project_id,
+            "path": str(workspace),
+            "name": "工作区",
+            "expected_revision": 0,
+            "request_id": "workspace",
+        },
+    )
+    template = await call(
+        "agent-templates/create",
+        {
+            "request_id": "template",
+            "config": {
+                "namespace": "test",
+                "name": "model",
+                "endpoint_name": "fixture-model",
+                "system_prompt": "采用项目模型",
+                "abilities": [CONVERSATION],
+            },
+        },
+    )
+    agent = await call(
+        "project/project-agent-create",
+        {
+            "project_id": project_id,
+            "name": "受管 Agent",
+            "request_id": "agent",
+            "template_id": template["template_id"],
+            "template_revision": 1,
+            "abilities": [CONVERSATION],
+        },
+    )
+    scope = {"project_id": project_id, "agent_id": agent["agent_id"]}
+    rooms = []
+    for key, name in (("a", "甲室"), ("b", "乙室")):
+        room = await call(
+            "project/room-create",
+            {
+                "project_id": project_id,
+                "name": name,
+                "request_id": key,
+            },
+        )
+        room_id = room["room_id"]
+        member = await call(
+            "project/room-member-add",
+            {
+                **scope,
+                "room_id": room_id,
+                "expected_revision": 0,
+            },
+        )
+        rooms.append(
+            (
+                RoomAddress(project_id, room_id),
+                DeliveryTarget(agent["agent_id"], member["session_id"]),
+            )
+        )
+    return scope, rooms
+
+
+async def _wait_state(database: Path, turn_id: str, expected: str) -> None:
+    async with asyncio.timeout(6):
+        with closing(sqlite3.connect(database, isolation_level=None, timeout=0.25)) as reader:
+            while True:
+                row = reader.execute(
+                    "SELECT state FROM deliveries JOIN turns USING(delivery_id) WHERE turn_id = ?",
+                    (turn_id,),
+                ).fetchone()
+                if row == (expected,):
+                    return
+                await asyncio.sleep(0.025)
+
+
+@pytest.mark.parametrize("legacy_environment", [False, True], ids=["toml", "subject-env"])
+async def test_managed_project_agent_calls_http_model_and_settles_room_deliveries(
+    tmp_path, legacy_environment
+):
+    requests: list[list[dict]] = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def infer(request):
+        payload = await request.json()
+        assert payload["model"] == "test-model"
+        messages = payload["messages"]
+        requests.append(messages)
+        prompt = messages[-1]["content"]
+        if prompt == "等待停止":
+            started.set()
+            await release.wait()
+        if prompt == "失败":
+            return web.json_response({}, status=429)
+        return web.json_response({"choices": [{"message": {"content": f"模型回复：{prompt}"}}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = _manifest(tmp_path, runner.addresses[0][1])
+        workspace = tmp_path / "workspace"
+        environment = {}
+        if legacy_environment:
+            data_root = tmp_path / "legacy-layout"
+            workspace = data_root / "workspace"
+            environment = {
+                "GHRAH_SUBJECT_DB_PATH": str(data_root / "subject.db"),
+                "GHRAH_SUBJECT_PROJECT_DEFAULT_ROOT_LOCATOR_TEMPLATE": (
+                    tmp_path / "projects" / "{project_id}"
+                ).as_uri(),
+                "GHRAH_SUBJECT_WORKSPACE_ROOT": str(workspace),
+                "GHRAH_SUBJECT_ABILITY_INSTALL_ROOT": str(tmp_path / "abilities"),
+                "GHRAH_SUBJECT_AGENTCONF_DB_PATH": str(tmp_path / "agentconf.db"),
+                "GHRAH_SUBJECT_LOG_LEVEL": "WARNING",
+            }
+            source = re.sub(
+                r"^(?:agentconf_db_path|ability_install_root|workspace_roots) = .*\n",
+                "",
+                manifest.read_text(),
+                flags=re.M,
+            )
+            source = source.replace(f"data_dir = {json.dumps(str(tmp_path / 'subject'))}\n", "")
+            source = source.replace(
+                "[project_agents]\n",
+                f"[project_agents]\ndata_dir = {json.dumps(str(tmp_path / 'init'))}\n",
+            )
+            manifest.write_text(source)
+        workspace.mkdir(parents=True)
+        async with _edition(manifest, environment) as call:
+            scope, rooms = await _create_agent(call, workspace)
+            if legacy_environment:
+                detail = await call("project/project-agent-get", scope)
+                assert detail["workspace"]["next_start"] == str(workspace)
+        if legacy_environment:
+            assert Path(environment["GHRAH_SUBJECT_DB_PATH"]).is_file()
+            assert (tmp_path / "init/project-agent-desired.sqlite3").is_file()
+            assert (
+                tmp_path / "projects" / scope["project_id"] / ".ghrah-workspaces.sqlite3"
+            ).is_file()
+        db = tmp_path / "core/core.sqlite3"
+        turns = {}
+        with open_core(db) as core:
+            for count, (room_index, text) in enumerate(
+                (
+                    (0, "甲一"),
+                    (1, "乙一"),
+                    (0, "甲二"),
+                    (1, "失败"),
+                    (0, "等待停止"),
+                    (1, "重启继续"),
+                )
+            ):
+                room, target = rooms[room_index]
+                receipt = core.messages.accept_external_many(
+                    "viewer", (target,), Submission(f"request-{count}", text), room=room
+                )
+                turns[text] = receipt.turns[0].turn_id
+
+        async with _edition(manifest, environment) as call:
+            first = await call("project/project-agent-start", scope)
+            await asyncio.wait_for(started.wait(), 10)
+            assert first["phase"] == "ready"
+            await call("project/project-agent-stop", scope)
+            await _wait_state(db, turns["等待停止"], "interrupted")
+            await _wait_state(db, turns["重启继续"], "pending")
+            release.set()
+            replacement = await call("project/project-agent-start", scope)
+            assert replacement["instance_id"] != first["instance_id"]
+            await _wait_state(db, turns["重启继续"], "completed")
+
+        assert [[message["content"] for message in step] for step in requests[:3]] == [
+            ["采用项目模型", "甲一"],
+            ["采用项目模型", "乙一"],
+            ["采用项目模型", "甲一", "模型回复：甲一", "甲二"],
+        ]
+        with open_core(db) as core:
+            outcomes = {
+                prompt: core.messages.turn(scope["agent_id"], turn_id)
+                for prompt, turn_id in turns.items()
+            }
+            assert outcomes["甲二"].reply.text == "模型回复：甲二"
+            assert outcomes["失败"].delivery.error == "MODEL_RATE_LIMITED"
+            assert outcomes["等待停止"].reply is None
+            assert outcomes["等待停止"].delivery.state == DeliveryState.INTERRUPTED
+            assert outcomes["重启继续"].delivery.instance_id == replacement["instance_id"]
+            assert outcomes["重启继续"].reply.text == "模型回复：重启继续"
+    finally:
+        release.set()
+        await runner.cleanup()

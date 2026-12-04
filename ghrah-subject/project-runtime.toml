@@ -1,0 +1,23 @@
+schema = 1
+id = "ghrah-project-agent-runtime"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-subject"
+depends_on = ["ghrah-core", "ghrah-kernel"]
+outputs = ["dist/*.whl"]
+
+[providers.project-agent-runtime]
+module = "ghrah_subject.agent_runtime.project_worker"
+provider = "project-agent"
+kind = "agent"
+requires_ready = ["subject", "core-abilities"]
+
+[providers.project-agent-runtime.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready"]
+
+[providers.project-agent-runtime.schemes.project-agent-model]
+contract = "ghrah.project-agent-model/v1"
+actions = ["step"]

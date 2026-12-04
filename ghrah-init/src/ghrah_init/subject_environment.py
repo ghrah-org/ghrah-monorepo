@@ -5,12 +5,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 PREFIX = "GHRAH_SUBJECT_"
-SUBJECT_MODULE = "ghrah_subject_project"
-CORE_MODULE = "ghrah_agent_runtime.core_management"
+SUBJECT_MODULE = "ghrah_subject"
+CORE_MODULE = "ghrah_subject.agent_runtime.core_management"
 AGENTCONF_MODULES = {
     CORE_MODULE,
     "ghrah_agentconf_client",
-    "ghrah_agent_runtime.project_worker",
+    "ghrah_subject.agent_runtime.project_worker",
 }
 
 
@@ -37,7 +37,7 @@ def configure(
         return {}, {}
 
     try:
-        from ghrah_subject_project.config import ABILITY_ROOT, AGENTCONF_DB, ENV_KEYS, SubjectConfig
+        from ghrah_subject.config import ABILITY_ROOT, AGENTCONF_DB, ENV_KEYS, SubjectConfig
     except ModuleNotFoundError as exc:
         if exc.name != SUBJECT_MODULE:
             raise

@@ -38,9 +38,11 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     runtime = await start(manifest, socket);
     await page.goto(runtime.url);
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
-    const [project, navigation, instance, settings, templates, abilities, connections, room, composer] = catalog.nodes;
-    expect(catalog.nodes).toHaveLength(9);
-    expect(project).toMatchObject({ id: "project.management", slot: "main" });
+    const [project, navigation, instance, settings, templates, abilities, connections] = catalog.nodes;
+    expect(catalog.nodes).toHaveLength(7);
+    expect(project).toMatchObject({
+      id: "project.management", slot: "main", module: "/components/subject/project.js",
+    });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },
     });
@@ -59,13 +61,7 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     expect(connections).toMatchObject({
       id: "agentconf.connections", slot: "connections", parent: { id: settings.id, owner: settings.owner },
     });
-    expect(room).toMatchObject({
-      id: "room.project", slot: "room", parent: { id: project.id, owner: project.owner },
-    });
-    expect(composer).toMatchObject({
-      id: "room.project.composer", slot: "composer", parent: { id: room.id, owner: room.owner },
-    });
-    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(9);
+    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(7);
 
     const subjectChoices = `${runtime.url}/api/subject/project/ability-choices`;
     const coreCatalog = `${runtime.url}/api/core/ability/catalog-groups`;
@@ -317,7 +313,7 @@ components = [
     "${root}ghrah-kernel/component.toml",
     "${root}ghrah-observer-backend/component.toml",
     "${root}ghrah-observer-web/component.toml",
-    "${root}ghrah-agent-runtime/core-management.toml",
+    "${root}ghrah-subject/core-management.toml",
 ]
 
 [ready_dependencies]

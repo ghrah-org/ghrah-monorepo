@@ -4,8 +4,8 @@
 - [ghrah-init](ghrah-init/README.md) 提供系统启动和关闭入口。
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
-- `ghrah-core/` 持有 Agent 与消息事实，`ghrah-agent-runtime/` 装配固定 Agent，`ghrah-room/` 提供聊天构件和路由。
-- `ghrah-subject-project/` 提供 Project、Room 和 Workspace 管理，以及对应的 Observer 根构件。
+- `ghrah-core/` 持有 Agent 与消息事实。
+- `ghrah-subject/` 持有 Subject 配置，提供 Project、Room、Workspace、Agent 模板管理，以及项目 Agent 工作者和固定 Room 装配。
 - `ghrah-agentconf-client/` 提供实例模型配置、只读 LLM 端点目录和设置构件。
 
 ## 开发与验收
@@ -20,14 +20,14 @@
 
 ```sh
 uv sync --locked
-uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
 uv build --all-packages
 pnpm install --frozen-lockfile
 pnpm -r build
-pnpm --filter @ghrah/observer-web --filter @ghrah/room-web --filter @ghrah/room-composer-web test:unit
+pnpm --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
 pnpm --filter @ghrah/kernel-node test
 pnpm --filter @ghrah/observer-web exec playwright test
 ```

@@ -4,15 +4,13 @@ requires-python = "==3.15.*"
 
 [manifest]
 members = [
-    "ghrah-agent-runtime",
     "ghrah-agentconf-client",
     "ghrah-core",
     "ghrah-init",
     "ghrah-kernel",
     "ghrah-monorepo",
     "ghrah-observer-backend",
-    "ghrah-room",
-    "ghrah-subject-project",
+    "ghrah-subject",
 ]
 
 [[package]]
@@ -275,25 +273,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ghrah-agent-runtime"
-version = "0.3.0a0"
-source = { editable = "ghrah-agent-runtime" }
-dependencies = [
-    { name = "agentconf" },
-    { name = "aiohttp" },
-    { name = "ghrah-core" },
-    { name = "ghrah-kernel" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "agentconf", specifier = ">=0.4.0,<0.5" },
-    { name = "aiohttp", specifier = ">=3.14" },
-    { name = "ghrah-core", editable = "ghrah-core" },
-    { name = "ghrah-kernel", editable = "ghrah-kernel" },
-]
-
-[[package]]
 name = "ghrah-agentconf-client"
 version = "0.3.0a0"
 source = { editable = "ghrah-agentconf-client" }
@@ -360,14 +339,12 @@ name = "ghrah-monorepo"
 version = "0.3.0.dev0"
 source = { virtual = "." }
 dependencies = [
-    { name = "ghrah-agent-runtime" },
     { name = "ghrah-agentconf-client" },
     { name = "ghrah-core" },
     { name = "ghrah-init" },
     { name = "ghrah-kernel" },
     { name = "ghrah-observer-backend" },
-    { name = "ghrah-room" },
-    { name = "ghrah-subject-project" },
+    { name = "ghrah-subject" },
 ]
 
 [package.dev-dependencies]
@@ -379,14 +356,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ghrah-agent-runtime", editable = "ghrah-agent-runtime" },
     { name = "ghrah-agentconf-client", editable = "ghrah-agentconf-client" },
     { name = "ghrah-core", editable = "ghrah-core" },
     { name = "ghrah-init", editable = "ghrah-init" },
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "ghrah-observer-backend", editable = "ghrah-observer-backend" },
-    { name = "ghrah-room", editable = "ghrah-room" },
-    { name = "ghrah-subject-project", editable = "ghrah-subject-project" },
+    { name = "ghrah-subject", editable = "ghrah-subject" },
 ]
 
 [package.metadata.requires-dev]
@@ -412,22 +387,13 @@ requires-dist = [
 ]
 
 [[package]]
-name = "ghrah-room"
+name = "ghrah-subject"
 version = "0.3.0a0"
-source = { editable = "ghrah-room" }
-dependencies = [
-    { name = "ghrah-kernel" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "ghrah-kernel", editable = "ghrah-kernel" }]
-
-[[package]]
-name = "ghrah-subject-project"
-version = "0.3.0a0"
-source = { editable = "ghrah-subject-project" }
+source = { editable = "ghrah-subject" }
 dependencies = [
     { name = "agentconf" },
+    { name = "aiohttp" },
+    { name = "ghrah-core" },
     { name = "ghrah-kernel" },
     { name = "pydantic" },
 ]
@@ -435,6 +401,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "agentconf", specifier = ">=0.4.0,<0.5" },
+    { name = "aiohttp", specifier = ">=3.14" },
+    { name = "ghrah-core", editable = "ghrah-core" },
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "pydantic", specifier = ">=2.14,<3" },
 ]

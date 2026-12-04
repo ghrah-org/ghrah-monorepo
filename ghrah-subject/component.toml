@@ -1,0 +1,69 @@
+schema = 1
+id = "ghrah-subject"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-subject"
+depends_on = ["ghrah-core", "ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/project.js"]
+
+[providers.subject]
+module = "ghrah_subject"
+provider = "project"
+kind = "project"
+requires_ready = ["observer"]
+
+[providers.subject.schemes.project]
+contract = "ghrah.projects/v1"
+actions = [
+    "project_list", "project_create", "project_get", "project_update",
+    "project_archive", "project_restore",
+    "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
+    "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
+    "workspace_update", "workspace_detach", "ability_choices",
+    "template_list", "template_get", "template_revisions", "template_create",
+    "template_update", "template_archive", "template_endpoints",
+    "workspace_agent_get", "workspace_agent_configure",
+    "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
+    "workspace_permission_preview", "workspace_shell_execute",
+    "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
+    "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
+    "room_member_list", "room_member_add", "room_member_remove",
+    "room_chat_send", "room_chat_read",
+    "room_attachment_reserve", "room_attachment_begin", "room_attachment_append",
+    "room_attachment_finish", "room_attachment_abort", "room_attachment_read",
+]
+
+[providers.subject.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish", "admit", "withdraw", "check_agent_start"]
+
+[providers.subject.bindings.project]
+path = "/scheme/project/default"
+scheme = "project"
+scope = "system"
+namespace = "system"
+
+[providers.subject.schemes.agent-templates]
+contract = "ghrah.agent-templates/v1"
+actions = [
+    "template_list", "template_get", "template_revisions", "template_create",
+    "template_update", "template_archive", "template_endpoints",
+]
+
+[providers.subject.bindings.agent-templates]
+path = "/scheme/agent-template/default"
+scheme = "agent-templates"
+scope = "system"
+namespace = "system"
+
+[providers.subject.schemes.project-agent-access]
+contract = "ghrah.project-agent-access/v1"
+actions = ["resolve"]
+
+[providers.subject.bindings.project-agent-access]
+path = "/scheme/project-agent-access/default"
+scheme = "project-agent-access"
+scope = "system"
+namespace = "system"

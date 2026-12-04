@@ -24,13 +24,13 @@ test("Project 根节点管理直属 Room 与 Workspace，切换项目和重启�
     const configured = sample.replaceAll("../ghrah-", `${root}ghrah-`)
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject-data")))
       .replace('workspace_roots = ["."]', `workspace_roots = ${JSON.stringify([directory])}`)
-      .replace(`"${root}ghrah-subject-project/component.toml",`,
-        `"${root}ghrah-subject-project/component.toml", ${JSON.stringify(join(probe, "component.toml"))},`)
-      .replace('subject-project = "ghrah-subject-project/web/dist"',
-        `subject-project = "ghrah-subject-project/web/dist"\nprobe = ${JSON.stringify(probe)}
+      .replace(`"${root}ghrah-subject/component.toml",`,
+        `"${root}ghrah-subject/component.toml", ${JSON.stringify(join(probe, "component.toml"))},`)
+      .replace('subject = "ghrah-subject/web/dist"',
+        `subject = "ghrah-subject/web/dist"\nprobe = ${JSON.stringify(probe)}
 
 [settings.observer.placements.probe]
-parent = "subject-project"
+parent = "subject"
 slot = "project"`);
     await writeFile(manifest, configured + `
 [[access]]
@@ -55,7 +55,7 @@ actions = ["read"]
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
     expect(catalog.nodes).toEqual([{
       id: "project.management", owner: expect.any(String), slot: "main",
-      module: "/components/subject-project/project.js",
+      module: "/components/subject/project.js",
     }]);
     await navigation.getByRole("button", { name: "新建项目" }).click();
     await expect(create.getByRole("textbox", { name: "新项目名称" })).toBeFocused();
@@ -127,11 +127,11 @@ actions = ["read"]
     await rooms.getByRole("button", { name: "恢复 Room" }).click();
     await expect(rooms.getByText("已归档", { exact: true })).toHaveCount(0);
 
-    await runtime.control("disable", "subject-project");
+    await runtime.control("disable", "subject");
     await expect(manager).toHaveCount(0);
     expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).status())
       .toBe(404);
-    await runtime.control("enable", "subject-project");
+    await runtime.control("enable", "subject");
     await expect(navigation.getByRole("button", { name: "甲项目", exact: true })).toBeVisible();
     await expect(manager.getByText("未选中项目")).toBeVisible();
 

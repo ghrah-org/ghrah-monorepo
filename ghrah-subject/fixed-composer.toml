@@ -1,0 +1,29 @@
+schema = 1
+id = "ghrah-subject-fixed-composer"
+version = "0.3.0a0"
+
+[build]
+backend = "pnpm"
+member = "@ghrah/subject-web"
+depends_on = ["ghrah-subject-fixed-room"]
+outputs = ["web/dist/composer.js"]
+
+[providers.room-composer]
+module = "ghrah_subject.room"
+provider = "room-composer"
+kind = "room-composer"
+requires_ready = ["room", "observer"]
+
+[providers.room-composer.schemes.composer]
+contract = "ghrah.room-composer/v1"
+actions = ["append"]
+
+[providers.room-composer.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[providers.room-composer.bindings.composer]
+path = "/room/composer"
+scheme = "composer"
+scope = "system"
+namespace = "system"

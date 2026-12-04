@@ -1,0 +1,29 @@
+schema = 1
+id = "ghrah-subject-fixed-room"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-subject"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/room.js", "web/dist/room-card.js"]
+
+[providers.room]
+module = "ghrah_subject.room"
+provider = "room"
+kind = "room"
+requires_ready = ["agent-runtime", "observer"]
+
+[providers.room.schemes.room]
+contract = "ghrah.room-chat/v1"
+actions = ["list"]
+
+[providers.room.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[providers.room.bindings.chat]
+path = "/room/default"
+scheme = "room"
+scope = "system"
+namespace = "system"

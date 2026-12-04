@@ -18,12 +18,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
+      - run: uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+      - run: uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+      - run: uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
       - name: 内核、启动与组件测试
         timeout-minutes: 10
-        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
+        run: uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
       - name: 隔离安装与命名服务启动
         run: |
           uv build --package ghrah-kernel --out-dir dist/kernel-check
@@ -43,7 +43,7 @@ jobs:
       - run: uv sync --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
-      - run: pnpm --filter @ghrah/observer-web --filter @ghrah/room-web --filter @ghrah/room-composer-web test:unit
+      - run: pnpm --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
       - run: pnpm --filter @ghrah/kernel-node test
       - run: pnpm --filter @ghrah/observer-web exec playwright install --with-deps chromium
       - run: pnpm --filter @ghrah/observer-web exec playwright test

@@ -60,7 +60,7 @@ def test_subject_config_rejects_conflicts_and_redacts_unused_values(tmp_path, ca
     manifest = WORKSPACE / "examples/subject-project.toml"
     retired = {"GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN": "unused-fixture-token"}
     distribution = load_manifest(manifest, environment=retired)
-    assert not distribution.services["subject-project"].launch.environment
+    assert not distribution.services["subject"].launch.environment
     assert "GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN" in caplog.text
     assert retired["GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN"] not in caplog.text
 

@@ -204,12 +204,12 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     const component = join(directory, "agent-component.toml");
     const agentConfig = join(directory, "agent.toml");
     const roomSource = await readFile(join(root, "examples/agent-room.toml"), "utf8");
-    const agentSource = await readFile(join(root, "ghrah-agent-runtime/component.toml"), "utf8");
+    const agentSource = await readFile(join(root, "ghrah-subject/fixed-agent.toml"), "utf8");
     await writeFile(agentConfig,
       `[agent]\nname = "模型接线 Agent"\n[model]\nendpoint_name = ${JSON.stringify(endpointName)}\n${dbSetting}\n`);
     await writeFile(component, agentSource);
     await writeFile(roomManifest, roomSource
-      .replace('"../ghrah-agent-runtime/component.toml"', JSON.stringify(component))
+      .replace('"../ghrah-subject/fixed-agent.toml"', JSON.stringify(component))
       .replaceAll("../ghrah-", root + "ghrah-")
       .replace('".ghrah-data/agent-room"', JSON.stringify(join(directory, "chat"))));
     runtime = await start(roomManifest, socket);
