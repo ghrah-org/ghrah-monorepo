@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { root, start } from "./observer-runtime.ts";
+import { root, start, writeAgentconfManifest } from "./observer-runtime.ts";
 
 test("按指定模板修订创建 Project Agent，受管启停同步 Workspace", async ({ page, request }) => {
   test.setTimeout(60_000);
@@ -74,6 +74,37 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
 
     expect((await inspect(converse)).allowed).toBe(true);
     expect((await inspect(end)).allowed).toBe(false);
+    await page.getByText("能力管理", { exact: true }).click();
+    const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
+    const endMember = managerAbilities.locator(".agent-ability-members > li").filter({
+      has: page.getByRole("heading", { name: /ghrah\.core\.end_task/ }),
+    });
+    async function findEndTask() {
+      await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
+      for (let index = 0; index < 5 && !await endMember.isVisible(); index += 1) {
+        await managerAbilities.getByRole("button", { name: "加载更多" }).click();
+        await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
+      }
+      await expect(endMember).toBeVisible();
+    }
+    await findEndTask();
+    await endMember.getByRole("button", { name: "授予", exact: true }).click();
+    await expect.poll(async () => (await inspect(end)).allowed).toBe(true);
+    await findEndTask();
+    await endMember.getByLabel("工具名").fill("finish_now");
+    await endMember.getByRole("button", { name: "绑定工具", exact: true }).click();
+    await expect.poll(async () => (await inspect(end)).bindings).toEqual(["finish_now"]);
+    await findEndTask();
+    await endMember.getByRole("button", { name: "解绑 finish_now" }).click();
+    await expect.poll(async () => (await inspect(end)).bindings).toEqual([]);
+    await findEndTask();
+    await endMember.getByRole("button", { name: "撤销授权" }).click();
+    await expect.poll(async () => (await inspect(end)).allowed).toBe(false);
+    const { kind: _, ...endRef } = end;
+    const foreignGrant = await request.post(`${runtime.url}/api/subject/project/project-agent-ability-grant`, {
+      data: { ...scope, project_id: foreign.project_id, ref: endRef },
+    });
+    expect(foreignGrant.status()).toBe(404);
     const blank = { project_id, request_id: "blank", name: "空能力", template_id: template.template_id,
       template_revision: 2, abilities: [] };
     const second = await project("project-agent-create", blank);
@@ -198,6 +229,10 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     const archived = await project("project-agent-get", secondScope);
     expect(archived.runtime).toMatchObject({ phase: "disabled", desired_state: "running", instance_id: null });
     expect(archived.core.instance_id).toBeNull();
+    const archivedGrant = await request.post(`${runtime.url}/api/subject/project/project-agent-ability-grant`, {
+      data: { ...secondScope, ref: endRef },
+    });
+    expect(archivedGrant.status()).toBe(409);
     expect((await project("project-agent-create", blank)).agent_id).toBe(second.agent_id);
 
     process.kill(restored.runtime.pid, "SIGKILL");
@@ -240,6 +275,63 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     expect((await detail()).runtime).toMatchObject({
       phase: "disabled", desired_state: "running", recovery: "drop",
     });
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "迁移项目", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Agent 管理", exact: true })).toBeVisible();
+    await runtime.control("disable", "subject-agent-manager");
+    await expect(page.getByText("AgentManager 暂不可用。")).toBeVisible();
+    await runtime.control("enable", "subject-agent-manager");
+    await expect(page.getByRole("region", { name: "Agent 管理", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "重新命名的实例" })).toBeVisible();
+  } finally {
+    if (runtime) await runtime.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留只读能力目录", async ({ page, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-agent-manager-grants-"));
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
+    const source = await readFile(manifest, "utf8");
+    await writeFile(manifest, source.replace('"project_agent_chain_node",', '')
+      .replace('"project_agent_ability_bind",', ''));
+    runtime = await start(manifest, join(directory, "control.sock"));
+    const post = (path: string, data: object) => request.post(`${runtime!.url}/api/subject/${path}`, { data });
+    async function call(path: string, data: object) {
+      const result = await post(path, data);
+      expect(result.ok(), await result.text()).toBe(true);
+      return result.json();
+    }
+    const { project_id } = await call("project/project-create", { request_id: "project", name: "只读授权项目" });
+    const { template_id } = await call("agent-templates/create", {
+      request_id: "template", config: { namespace: "test", name: "agent", abilities: [] },
+    });
+    const { agent_id } = await call("project/project-agent-create", {
+      project_id, request_id: "agent", template_id, template_revision: 1, name: "只读 Agent", abilities: [],
+    });
+    const scope = { project_id, agent_id };
+    expect(await call("project/project-get", { project_id })).toMatchObject({
+      agent_sessions: true, agent_action_chain: false, agent_abilities: "read",
+    });
+    const { items: [session] } = await call("project/project-agent-sessions", scope);
+    expect((await post("project/project-agent-chain-branches", { ...scope, session_id: session.session_id })).status()).toBe(404);
+    expect((await post("project/project-agent-ability-grant", { ...scope })).status()).toBe(404);
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "只读授权项目", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    await page.getByRole("button", { name: "只读 Agent", exact: true }).click();
+    await page.getByText("能力管理", { exact: true }).click();
+    const abilities = page.getByRole("region", { name: "Agent 能力管理" });
+    await expect(abilities.getByRole("heading").first()).toBeVisible();
+    await expect(abilities.getByRole("button", { name: /授予|绑定/ })).toHaveCount(0);
+    await page.getByText("Session 会话", { exact: true }).click();
+    const sessions = page.getByRole("region", { name: "Session 浏览" });
+    await sessions.getByLabel("查看会话").selectOption(session.session_id);
+    await expect(sessions.getByRole("region", { name: "会话历史" })).toBeVisible();
+    await expect(sessions.getByText("ActionChain", { exact: true })).toHaveCount(0);
   } finally {
     if (runtime) await runtime.stop();
     await rm(directory, { recursive: true, force: true });

@@ -1,7 +1,7 @@
 schema = 1
 version = "0.3.0-subject-abilities"
 services = [
-    "names", "observer", "subject", "subject-navigation", "subject-instance-settings",
+    "names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings",
     "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client",
 ]
 components = [
@@ -9,6 +9,7 @@ components = [
     "../ghrah-observer-backend/component.toml",
     "../ghrah-observer-web/component.toml",
     "../ghrah-subject/component.toml",
+    "../ghrah-subject/agent-management.toml",
     "../ghrah-subject/instance-management.toml",
     "../ghrah-subject/core-management.toml",
     "../ghrah-subject/project-runtime.toml",
@@ -48,6 +49,7 @@ web_root = "ghrah-observer-web/dist"
 
 [settings.observer.asset_roots]
 subject = "ghrah-subject/web/dist"
+subject-agent-manager = "ghrah-subject/web/dist"
 subject-navigation = "ghrah-subject/web/dist"
 subject-instance-settings = "ghrah-subject/web/dist"
 subject-settings = "ghrah-subject/web/dist"
@@ -58,6 +60,10 @@ agentconf-client = "ghrah-agentconf-client/web/dist"
 [settings.observer.placements.subject-navigation]
 parent = "subject"
 slot = "navigation"
+
+[settings.observer.placements.subject-agent-manager]
+parent = "subject"
+slot = "agent-manager"
 
 [settings.observer.placements.subject-instance-settings]
 parent = "subject-navigation"
@@ -78,6 +84,11 @@ slot = "ability"
 [settings.observer.placements.agentconf-client]
 parent = "subject-settings"
 slot = "connections"
+
+[[access]]
+subject = "subject-agent-manager"
+resource = "observer"
+actions = ["register"]
 
 [[access]]
 subject = "agentconf-client"
@@ -150,6 +161,9 @@ actions = [
     "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
     "project_agent_usage",
     "project_agent_sessions", "project_agent_session_history",
+    "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
+    "project_agent_ability_bind", "project_agent_ability_unbind",
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
 ]
@@ -160,6 +174,9 @@ resource = "core-abilities"
 actions = ["catalog_list", "project_agent_create", "project_agent_get", "project_agent_configure",
     "project_room_session", "room_message_append", "room_transcript_read", "project_agent_usage",
     "project_agent_sessions", "project_agent_session_history",
+    "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
+    "project_agent_ability_bind", "project_agent_ability_unbind",
 ]
 
 [[access]]

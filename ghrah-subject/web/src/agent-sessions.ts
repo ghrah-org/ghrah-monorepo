@@ -1,6 +1,7 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, ref } from "vue";
+import { AgentActionChain } from "./agent-action-chain.ts";
 import type { AgentSession, ManagementApi } from "./api.ts";
 import { notice, usePage } from "./controls.ts";
 import { AttachmentView } from "./room/attachment-view.ts";
@@ -73,6 +74,7 @@ export const AgentSessions = defineComponent({
     ...sessionProps,
     executingSessionId: { type: String as PropType<string | null>, default: null },
     executionKnown: { type: Boolean, required: true },
+    actionChainEnabled: Boolean,
   },
   setup(props) {
     const expanded = ref(false);
@@ -113,6 +115,10 @@ export const AgentSessions = defineComponent({
           session && h(SessionHistory, {
             key: session.session_id, host: props.host, api: props.api,
             projectId: props.projectId, agentId: props.agentId, session,
+          }),
+          session && props.actionChainEnabled && h(AgentActionChain, {
+            key: session.session_id, api: props.api,
+            scope: { project_id: props.projectId, agent_id: props.agentId, session_id: session.session_id },
           }),
         ]),
       ]);

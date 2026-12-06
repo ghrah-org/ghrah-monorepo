@@ -16,11 +16,14 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
+from ..agent_manager_contract import MANAGER_ACTIONS
+from .ability_api import AbilityApi
+from .agent_manager import AgentManager, session_room
 from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_page
 from .workspace import WorkspaceClient
 
-ACTIONS = (
+_AGENT_ACTIONS = (
     "project_agent_create",
     "project_agent_get",
     "project_agent_configure",
@@ -30,6 +33,7 @@ ACTIONS = (
     "project_agent_sessions",
     "project_agent_session_history",
 )
+ACTIONS = (*_AGENT_ACTIONS, *MANAGER_ACTIONS)
 
 
 def _id(value: str) -> str:
@@ -47,6 +51,8 @@ class ProjectAgents:
         library: AbilityLibrary,
         workspace: WorkspaceClient | None,
         execution: ProjectExecution | None = None,
+        *,
+        abilities: AbilityApi | None = None,
     ) -> None:
         self._core = core
         self._library = library
@@ -55,7 +61,7 @@ class ProjectAgents:
         self._running: dict[str, tuple[str, AgentRun]] = {}
         self._handlers = dict(
             zip(
-                ACTIONS,
+                _AGENT_ACTIONS,
                 (
                     self.create,
                     self.get,
@@ -69,6 +75,7 @@ class ProjectAgents:
                 strict=True,
             )
         )
+        self._handlers.update(AgentManager(core, abilities or AbilityApi(core, library)).handlers())
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """严格分发受信 Agent 请求。"""
@@ -207,11 +214,13 @@ class ProjectAgents:
         before: str | None = None,
     ) -> ProviderResult:
         """按已核定的 Agent、会话与来源读取持久轮次。"""
-        self._core.agents.project_agent(_id(project_id), _id(agent_id))
-        session = self._core.agents.session(agent_id, _id(session_id))
-        scope = (project_id, _id(room_id)) if room_id is not None else None
-        if session.room_scope != scope:
-            raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
+        scope = session_room(
+            self._core,
+            _id(project_id),
+            _id(agent_id),
+            _id(session_id),
+            _id(room_id) if room_id is not None else None,
+        )
         return turn_page(
             self._core.messages.session_turns(
                 DeliveryTarget(agent_id, session_id),

@@ -17,6 +17,8 @@ export interface Project {
   agent_management?: boolean;
   agent_usage?: boolean;
   agent_sessions?: boolean;
+  agent_action_chain?: boolean;
+  agent_abilities?: "read" | "write";
   room_chat?: boolean;
   agent_workspace?: "read" | "write";
 }
@@ -155,6 +157,8 @@ export function project(value: unknown): Project {
     agent_management: row.agent_management === true,
     agent_usage: row.agent_usage === true,
     agent_sessions: row.agent_sessions === true,
+    agent_action_chain: row.agent_action_chain === true,
+    agent_abilities: row.agent_abilities === "read" || row.agent_abilities === "write" ? row.agent_abilities : undefined,
     room_chat: row.room_chat === true,
     agent_workspace: row.agent_workspace === "read" || row.agent_workspace === "write" ? row.agent_workspace : undefined,
   };

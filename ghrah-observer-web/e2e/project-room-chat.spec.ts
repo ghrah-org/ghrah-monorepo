@@ -121,6 +121,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const readSession = (session_id: string) => call("subject/project/project-agent-session-history", {
       ...sessionScope, session_id,
     });
+    const chainPath = (action: string) => `subject/project/project-agent-chain-${action}`;
+    const firstChain = { ...sessionScope, session_id: member.session_id };
+    const secondChain = { ...sessionScope, session_id: secondMember.session_id };
+    expect(await call(chainPath("branches"), firstChain)).toEqual({ items: [] });
+    expect((await post(chainPath("branches"), { ...firstChain, project_id: foreign.project_id })).status()).toBe(404);
+    expect((await post(chainPath("branches"), { ...firstChain, room_id: room_id })).status()).toBe(400);
     expect((await readSessions()).items).toEqual(expect.arrayContaining([
       expect.objectContaining({ session_id: member.session_id, room: { room_id, name: "工作讨论", archived: false } }),
       expect.objectContaining({ session_id: secondMember.session_id, room: {
@@ -296,6 +302,23 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
       await expect(sessions.getByRole("status")).toHaveText("当前没有执行中的会话。");
       await expect(picker).toHaveValue(secondMember.session_id);
+      await sessions.getByText("ActionChain", { exact: true }).click();
+      const chain = sessions.getByRole("region", { name: "ActionChain" });
+      await expect(chain.getByText("此会话尚无已记录的执行链。")).toBeVisible();
+      await picker.selectOption(member.session_id);
+      await management.route("**/project-agent-chain-history", (route) => route.continue({
+        postData: JSON.stringify({ ...route.request().postDataJSON(), limit: 2 }),
+      }));
+      await sessions.getByText("ActionChain", { exact: true }).click();
+      await expect(chain.getByLabel("分支").locator("option:checked")).toHaveText("main");
+      await chain.getByRole("button", { name: "轮次完成", exact: true }).click();
+      const nodeDetail = chain.getByRole("region", { name: "节点详情" });
+      await expect(nodeDetail.getByText(receipt.deliveries[0].turn_id, { exact: true })).toBeVisible();
+      await expect(nodeDetail.getByText(started.instance_id, { exact: true })).toBeVisible();
+      await chain.getByRole("button", { name: "加载更早节点" }).click();
+      await expect(chain.getByRole("button", { name: "请求模型", exact: true })).toBeVisible();
+      await picker.selectOption(secondMember.session_id);
+      await expect(nodeDetail).toHaveCount(0);
       await detail.locator("summary").filter({ hasText: "Token 用量" }).click();
       const usage = detail.getByRole("region", { name: "Token 用量" });
       await expect(usage.getByText("已计量 1 次模型回执。")).toBeVisible();
@@ -377,6 +400,20 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect((await readSession(secondMember.session_id)).turns).toMatchObject([{
       session_id: secondMember.session_id, text: "另一间 Room 的文本", reply: { text: "另一间 Room 的回复" },
     }]);
+    const [branch] = (await call(chainPath("branches"), firstChain)).items;
+    const nodeScope = { ...firstChain, node_id: branch.head_node_id };
+    const chainHead = await call(chainPath("node"), nodeScope);
+    expect(chainHead).toMatchObject({
+      branch_id: branch.branch_id, kind: "turn_completed", turn_id: receipt.deliveries[0].turn_id,
+    });
+    const slice = { ...firstChain, branch_id: branch.branch_id, limit: 1 };
+    const latestChain = await call(chainPath("history"), slice);
+    expect(latestChain.items).toEqual([chainHead]);
+    const previousNodes = await call(chainPath("history"), { ...slice, before: latestChain.next_cursor });
+    expect(previousNodes.items[0].node_id).toBe(chainHead.parent_node_id);
+    expect((await post(chainPath("history"), { ...slice, ...secondChain })).status()).toBe(404);
+    expect((await post(chainPath("node"), { ...nodeScope, ...secondChain })).status()).toBe(404);
+    expect((await post(chainPath("history"), { ...slice, limit: 21 })).status()).toBe(400);
     const usage = await call("subject/project/project-agent-usage", { project_id, agent_id, window: "all" });
     expect(usage.totals).toMatchObject({ calls: 2, measured_calls: 1, input_tokens: 20, output_tokens: 6 });
     expect(usage.rooms).toEqual(expect.arrayContaining([

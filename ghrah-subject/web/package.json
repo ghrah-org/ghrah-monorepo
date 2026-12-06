@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "build": "pnpm typecheck && esbuild src/project.ts src/navigation.ts src/instance.ts src/settings.ts src/template-page.ts src/room/room.ts src/room/room-card.ts src/composer/composer.ts --entry-names=[name] --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outdir=dist",
+    "build": "pnpm typecheck && esbuild src/project.ts src/agent-manager.ts src/navigation.ts src/instance.ts src/settings.ts src/template-page.ts src/room/room.ts src/room/room-card.ts src/composer/composer.ts --entry-names=[name] --bundle --format=esm --target=es2022 --alias:vue=/shell/vue.js --external:/shell/vue.js --outdir=dist",
     "typecheck": "tsc",
     "test:unit": "node --test tests/room/*.test.ts tests/composer/*.test.ts"
   },

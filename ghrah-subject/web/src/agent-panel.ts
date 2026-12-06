@@ -2,6 +2,7 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import { AgentCreation } from "./agent-creation.ts";
+import { AgentAbilities } from "./agent-abilities.ts";
 import { agentCard, agentFilters, agentPhaseLabel } from "./agent-directory.ts";
 import { AgentSessions } from "./agent-sessions.ts";
 import { AgentUsage } from "./agent-usage.ts";
@@ -81,6 +82,8 @@ export const AgentPanel = defineComponent({
     archived: { type: Boolean, required: true },
     usageEnabled: Boolean,
     sessionsEnabled: Boolean,
+    actionChainEnabled: Boolean,
+    abilityAccess: { type: String as PropType<"read" | "write"> },
     workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
   setup(props) {
@@ -256,10 +259,15 @@ export const AgentPanel = defineComponent({
           }, current.archived ? "恢复 Agent" : "归档 Agent"),
         ]),
         editable && h(AgentForms, { item, busy, modelNames: names.value, run: command.run }),
+        props.abilityAccess && h(AgentAbilities, {
+          key: item.agent_id, api: props.api, scope,
+          editable: editable && props.abilityAccess === "write",
+        }),
         props.sessionsEnabled && h(AgentSessions, {
           key: item.agent_id, host: props.host, api: props.api, projectId: item.project_id, agentId: item.agent_id,
           executingSessionId: state.executing_session_id,
           executionKnown: !error.value && (state.busy === false || !!state.executing_session_id),
+          actionChainEnabled: props.actionChainEnabled,
         }),
         props.usageEnabled && h(AgentUsage, {
           key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,

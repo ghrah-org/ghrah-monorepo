@@ -120,11 +120,13 @@ class AbilityApi:
         """读取该 Agent 对指定成员的权限与工具名。"""
         access, tool = self._core.abilities, _ref(ref)
         identifier(agent_id, "Agent 标识")
+        status = self._library.member_status(tool, agent_id)
         return _result(
             {
                 **asdict(access.explain(agent_id, tool)),
                 "bindings": list(access.bindings(agent_id, tool)),
-                "grantable": self._library.member_status(tool, agent_id) is not None,
+                "grantable": status is not None,
+                "bindable": status in ("operation", "mcp"),
             }
         )
 

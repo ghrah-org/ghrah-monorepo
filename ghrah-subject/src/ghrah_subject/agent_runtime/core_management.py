@@ -86,7 +86,7 @@ async def run() -> None:
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
             execution = ProjectExecution(core, worker.caller, tasks, assets)
-            agents = ProjectAgents(core, library, workspace, execution)
+            agents = ProjectAgents(core, library, workspace, execution, abilities=api)
             importer = AbilityImport(
                 core,
                 library,

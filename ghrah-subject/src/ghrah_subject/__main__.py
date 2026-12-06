@@ -19,9 +19,10 @@ from .agent_access import ACTION as RESOLVE_AGENT
 from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
+from .agent_manager_contract import manager_browser_grants
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import SESSION_READS
+from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
@@ -92,16 +93,7 @@ async def run() -> None:
                 or not agent_catalog.startswith("/")
             ):
                 raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
-            browser_actions.extend(
-                (
-                    *(
-                        action
-                        for action in PROJECT_AGENT_ACTIONS
-                        if action not in (AGENT_USAGE, *SESSION_READS)
-                    ),
-                    *ROOM_MEMBER_ACTIONS,
-                )
-            )
+            browser_actions.extend((*BASE_BROWSER_ACTIONS, *ROOM_MEMBER_ACTIONS))
         template_management = config.get("template_management", False)
         if type(template_management) is not bool:
             raise ValueError("template_management 必须是布尔值")
@@ -132,6 +124,10 @@ async def run() -> None:
         sessions_enabled = bool(agent_routes) and set(SESSION_READS) <= set(observer_actions)
         if sessions_enabled:
             browser_actions.extend(SESSION_READS)
+        manager_actions, manager_flags = manager_browser_grants(
+            bool(agent_routes), set(observer_actions)
+        )
+        browser_actions.extend(manager_actions)
         workspace_read, workspace_write = WORKSPACE_CONFIG
         workspace_access = None
         if agent_routes and workspace_read in observer_actions:
@@ -278,7 +274,7 @@ async def run() -> None:
                                 "target": MOUNT + BROWSER,
                                 "node": NODE,
                                 "module": "project.js",
-                                "slots": ["project", "navigation", "room"],
+                                "slots": ["project", "navigation", "room", "agent-manager"],
                                 "routes": [
                                     {
                                         "method": "POST",
@@ -378,6 +374,7 @@ async def run() -> None:
                         "agent_workspace": workspace_access,
                         "agent_usage": usage_enabled,
                         "agent_sessions": sessions_enabled,
+                        **manager_flags,
                         "room_chat": room_chat_enabled,
                     }
                 return ProviderResult(result, "NO_EFFECT")

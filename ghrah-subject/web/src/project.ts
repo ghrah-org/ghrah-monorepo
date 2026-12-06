@@ -6,7 +6,6 @@ import {
 } from "vue";
 import type { Project, ProjectNavigationScope, RestartPolicy, Room, ProjectSlotScope } from "./api.ts";
 import { managementApi, project, room } from "./api.ts";
-import { AgentPanel } from "./agent-panel.ts";
 import ProjectComposer from "./composer/project-composer.ts";
 import Instance from "./instance.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
@@ -274,11 +273,9 @@ export default defineComponent({
               viewed && tab?.kind === "workspaces" && h(WorkspacePanel, {
                 key: viewed.project_id, api, projectId: viewed.project_id, archived: viewed.archived,
               }),
-              viewed?.agent_management && tab?.kind === "agents" && h(AgentPanel, {
-                key: viewed.project_id, host, api, projectId: viewed.project_id, archived: viewed.archived,
-                workspaceAccess: viewed.agent_workspace, usageEnabled: viewed.agent_usage,
-                sessionsEnabled: viewed.agent_sessions,
-              }),
+              viewed?.agent_management && tab?.kind === "agents" && renderSlot(
+                slots, "agent-manager", { project: viewed }, () => [h("p", "AgentManager 暂不可用。")],
+              ),
               notice(command.error.value),
             ]),
             slots.project?.(scope),

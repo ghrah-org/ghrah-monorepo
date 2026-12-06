@@ -1,0 +1,19 @@
+schema = 1
+id = "ghrah-subject-agent-management"
+version = "0.3.0a0"
+
+[build]
+backend = "pnpm"
+member = "@ghrah/subject-web"
+depends_on = ["ghrah-subject"]
+outputs = ["web/dist/agent-manager.js"]
+
+[providers.subject-agent-manager]
+module = "ghrah_subject.navigation_nodes"
+provider = "agent-manager"
+kind = "agent-manager"
+requires_ready = ["observer", "subject"]
+
+[providers.subject-agent-manager.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]

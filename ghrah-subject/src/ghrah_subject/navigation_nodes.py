@@ -1,4 +1,4 @@
-"""发布 Subject 的导航栏与实例管理入口。"""
+"""发布 Subject 的导航栏、实例设置与 AgentManager 构件。"""
 
 import asyncio
 
@@ -14,6 +14,7 @@ NODES = {
     "instance": ("subject.instance-management", "instance.js", ["settings"]),
     "settings": ("subject.settings", "settings.js", ["agent-templates", "ability", "connections"]),
     "templates": ("subject.agent-templates", "template-page.js", []),
+    "agent-manager": ("subject.agent-manager", "agent-manager.js", []),
 }
 
 

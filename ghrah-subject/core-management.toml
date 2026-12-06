@@ -40,6 +40,9 @@ contract = "ghrah.project-core-agents/v1"
 actions = [
     "project_agent_create", "project_agent_get", "project_agent_configure", "project_agent_model",
     "project_room_session", "project_agent_usage", "project_agent_sessions", "project_agent_session_history",
+    "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
+    "project_agent_ability_bind", "project_agent_ability_unbind",
 ]
 
 [providers.core-abilities.bindings.project-agents]

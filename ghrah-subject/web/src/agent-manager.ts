@@ -1,0 +1,26 @@
+import type { ObserverHost } from "@ghrah/observer-web/host";
+import type { PropType } from "vue";
+import { defineComponent, h } from "vue";
+import { AgentPanel } from "./agent-panel.ts";
+import type { ProjectSlotScope } from "./api.ts";
+import { managementApi } from "./api.ts";
+
+export default defineComponent({
+  name: "AgentManager",
+  props: {
+    host: { type: Object as PropType<ObserverHost>, required: true },
+    scope: { type: Object as PropType<ProjectSlotScope>, required: true },
+  },
+  setup(props) {
+    const api = managementApi(props.host);
+    return () => {
+      const project = props.scope.project;
+      return project?.agent_management ? h(AgentPanel, {
+        key: project.project_id, host: props.host, api, projectId: project.project_id, archived: project.archived,
+        workspaceAccess: project.agent_workspace, usageEnabled: project.agent_usage,
+        sessionsEnabled: project.agent_sessions, actionChainEnabled: project.agent_action_chain,
+        abilityAccess: project.agent_abilities,
+      }) : null;
+    };
+  },
+});

@@ -38,10 +38,16 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     runtime = await start(manifest, socket);
     await page.goto(runtime.url);
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
-    const [project, navigation, instance, settings, templates, abilities, connections] = catalog.nodes;
-    expect(catalog.nodes).toHaveLength(7);
+    const manager = catalog.nodes.find((node: { id: string }) => node.id === "subject.agent-manager");
+    const [project, navigation, instance, settings, templates, abilities, connections] =
+      catalog.nodes.filter((node: { id: string }) => node.id !== "subject.agent-manager");
+    expect(catalog.nodes).toHaveLength(8);
     expect(project).toMatchObject({
       id: "project.management", slot: "main", module: "/components/subject/project.js",
+    });
+    expect(manager).toMatchObject({
+      slot: "agent-manager", parent: { id: project.id, owner: project.owner },
+      module: "/components/subject-agent-manager/agent-manager.js",
     });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },
@@ -61,7 +67,7 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     expect(connections).toMatchObject({
       id: "agentconf.connections", slot: "connections", parent: { id: settings.id, owner: settings.owner },
     });
-    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(7);
+    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(8);
 
     const subjectChoices = `${runtime.url}/api/subject/project/ability-choices`;
     const coreCatalog = `${runtime.url}/api/core/ability/catalog-groups`;

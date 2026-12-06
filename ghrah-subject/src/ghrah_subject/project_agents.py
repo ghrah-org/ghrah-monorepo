@@ -8,6 +8,8 @@ from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from .agent_manager import AgentManager
+from .agent_manager_contract import MANAGER_ACTIONS
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -27,7 +29,8 @@ USAGE = "project_agent_usage"
 SESSION_LIST = "project_agent_sessions"
 SESSION_HISTORY = "project_agent_session_history"
 SESSION_READS = (SESSION_LIST, SESSION_HISTORY)
-ACTIONS = (*COLLECTION, *MEMBER, USAGE, *SESSION_READS)
+BASE_BROWSER_ACTIONS = (*COLLECTION, *MEMBER)
+ACTIONS = (*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS, *MANAGER_ACTIONS)
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
 
@@ -90,6 +93,7 @@ class ProjectAgents:
     ) -> None:
         self._store, self._workspace, self._caller = store, workspace, caller
         self._target, self._control, self._rooms = target, control, rooms
+        self._manager = AgentManager(store, rooms, self._core)
 
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
@@ -106,7 +110,10 @@ class ProjectAgents:
             self.sessions,
             self.session_history,
         )
-        return dict(zip(ACTIONS, methods, strict=True))
+        return {
+            **dict(zip((*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS), methods, strict=True)),
+            **self._manager.handlers(),
+        }
 
     async def _core(self, action: str, arguments: dict) -> dict:
         try:
@@ -118,6 +125,8 @@ class ProjectAgents:
         except RemoteError as exc:
             if exc.code == "SESSION_NOT_FOUND":
                 raise SubjectError("NOT_FOUND", "Agent 的会话不存在") from exc
+            if exc.code in ("BRANCH_NOT_FOUND", "NODE_NOT_FOUND"):
+                raise SubjectError("NOT_FOUND", str(exc)) from exc
             if exc.code in {
                 "INVALID_ARGUMENT",
                 "NOT_FOUND",
@@ -125,6 +134,10 @@ class ProjectAgents:
                 "ABILITY_UNAVAILABLE",
                 "IDEMPOTENCY_CONFLICT",
                 "AGENT_CONFIG_CONFLICT",
+                "ABILITY_DENIED",
+                "TOOL_UNAVAILABLE",
+                "ABILITY_MEMBER_NOT_FOUND",
+                "TOOL_NAME_CONFLICT",
             }:
                 raise SubjectError(exc.code, str(exc)) from exc
             raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果未确认") from exc
@@ -297,17 +310,12 @@ class ProjectAgents:
         self, *, project_id: str, agent_id: str, session_id: str, before: str | None = None
     ) -> dict:
         """按持久 Room 绑定转发会话历史，查询过程只读取数据。"""
-        self._store.get(project_id=project_id, agent_id=agent_id)
-        room = self._rooms.agent_session_room(project_id, agent_id, resource_id(session_id))
-        return await self._core(
+        return await self._manager.session_read(
             SESSION_HISTORY,
-            {
-                "project_id": project_id,
-                "agent_id": agent_id,
-                "session_id": session_id,
-                "room_id": room["room_id"] if room else None,
-                "before": before,
-            },
+            project_id=project_id,
+            agent_id=agent_id,
+            session_id=session_id,
+            before=before,
         )
 
     async def usage(

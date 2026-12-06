@@ -13,6 +13,7 @@ from ghrah_kernel.provider import ProviderResult
 
 from . import room_attachments
 from .agent_access import ProjectAgentAccess
+from .agent_manager_contract import ABILITY_WRITES, MANAGER_ACTIONS
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
@@ -73,7 +74,10 @@ SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
     (BINDING + "/shell", (SHELL,)),
     (PROJECT + r"/agents", COLLECTION),
-    (PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})", (*MEMBER, USAGE, *SESSION_READS)),
+    (
+        PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
+        (*MEMBER, USAGE, *SESSION_READS, *MANAGER_ACTIONS),
+    ),
 )
 REQUEST_ACTIONS = frozenset(
     {"project_create", "room_create", "workspace_attach", "project_agent_create"}
@@ -89,6 +93,7 @@ ADMISSION_WRITES = frozenset(
         "project_archive",
         "project_restore",
         "project_agent_archive",
+        *ABILITY_WRITES,
     )
 )
 

@@ -32,6 +32,7 @@ def _manifest(root: Path, port: int) -> Path:
         "style.css",
         "vue.js",
         "project.js",
+        "agent-manager.js",
         "navigation.js",
         "instance.js",
         "settings.js",
