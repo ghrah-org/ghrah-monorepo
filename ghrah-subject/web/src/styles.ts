@@ -277,9 +277,7 @@ export const styles = `
 .subject-project .project-agent-session-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .subject-project :where(.agent-chain, .agent-abilities) { padding-block: 0.5rem; }
 .subject-project :where(.agent-chain, .agent-abilities) summary { cursor: pointer; font-weight: 650; }
-.subject-project :where(.agent-chain-nodes, .agent-ability-members) { list-style: none; margin: 0; padding: 0; }
-.subject-project .agent-chain-nodes li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.25rem; }
-.subject-project .agent-chain-nodes [aria-pressed="true"] { outline: 2px solid currentColor; }
+.subject-project .agent-ability-members { list-style: none; margin: 0; padding: 0; }
 .subject-project .agent-chain-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.75rem; }
 .subject-project .agent-chain-detail dd { margin: 0; overflow-wrap: anywhere; }
 .subject-project .agent-ability-members > li { border-block-start: 1px solid var(--project-border); padding-block: 0.65rem; }

@@ -112,14 +112,15 @@ export const AgentSessions = defineComponent({
               type: "button", disabled: directory.loading.value, onClick: () => directory.read(true),
             }, "加载更多会话"),
           ]),
-          session && h(SessionHistory, {
-            key: session.session_id, host: props.host, api: props.api,
-            projectId: props.projectId, agentId: props.agentId, session,
-          }),
-          session && props.actionChainEnabled && h(AgentActionChain, {
-            key: session.session_id, api: props.api,
-            scope: { project_id: props.projectId, agent_id: props.agentId, session_id: session.session_id },
-          }),
+          session && h("section", { key: session.session_id, "aria-label": "Session 详情" }, [
+            h(SessionHistory, {
+              host: props.host, api: props.api, projectId: props.projectId, agentId: props.agentId, session,
+            }),
+            props.actionChainEnabled && h(AgentActionChain, {
+              api: props.api,
+              scope: { project_id: props.projectId, agent_id: props.agentId, session_id: session.session_id },
+            }),
+          ]),
         ]),
       ]);
     };

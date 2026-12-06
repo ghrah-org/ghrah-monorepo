@@ -309,16 +309,43 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await management.route("**/project-agent-chain-history", (route) => route.continue({
         postData: JSON.stringify({ ...route.request().postDataJSON(), limit: 2 }),
       }));
-      await sessions.getByText("ActionChain", { exact: true }).click();
+      await management.setViewportSize({ width: 430, height: 800 });
+      const sessionDetail = sessions.getByRole("region", { name: "Session 详情" });
+      await sessionDetail.getByText("ActionChain", { exact: true }).click();
       await expect(chain.getByLabel("分支").locator("option:checked")).toHaveText("main");
-      await chain.getByRole("button", { name: "轮次完成", exact: true }).click();
+      const canvas = chain.getByRole("group", { name: "ActionChain 画布" });
+      const viewport = chain.locator(".ac-canvas-viewport");
+      const headNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
+      await expect(canvas.getByRole("button")).toHaveCount(2);
+      await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(1);
+      await management.emulateMedia({ colorScheme: "light" });
+      await expect(headNode.locator(".ac-node-box")).toHaveCSS("fill", "rgb(255, 255, 255)");
+      await management.emulateMedia({ colorScheme: "dark" });
+      await expect(headNode.locator(".ac-node-box")).toHaveCSS("fill", "rgb(23, 26, 24)");
+      expect(await viewport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+      await expect.poll(() => viewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      await headNode.focus();
+      await headNode.press("Enter");
+      await expect(headNode).toHaveAttribute("aria-pressed", "true");
       const nodeDetail = chain.getByRole("region", { name: "节点详情" });
       await expect(nodeDetail.getByText(receipt.deliveries[0].turn_id, { exact: true })).toBeVisible();
       await expect(nodeDetail.getByText(started.instance_id, { exact: true })).toBeVisible();
+      const offset = () => headNode.evaluate((element) => element.getBoundingClientRect().x
+        - element.closest(".ac-canvas-viewport")!.getBoundingClientRect().x);
+      const originalOffset = await offset();
       await chain.getByRole("button", { name: "加载更早节点" }).click();
-      await expect(chain.getByRole("button", { name: "请求模型", exact: true })).toBeVisible();
+      await expect(canvas.getByRole("button", { name: "请求模型", exact: true })).toBeAttached();
+      await expect.poll(async () => Math.abs(await offset() - originalOffset)).toBeLessThanOrEqual(1);
+      await expect(headNode).toHaveAttribute("aria-pressed", "true");
+      await chain.getByRole("button", { name: "加载更早节点" }).click();
+      await expect(canvas.getByRole("button", { name: "会话起点", exact: true })).toBeAttached();
+      await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(0);
+      await viewport.click({ position: { x: 8, y: 8 } });
+      await expect(nodeDetail).toHaveCount(0);
       await picker.selectOption(secondMember.session_id);
       await expect(nodeDetail).toHaveCount(0);
+      await expect(canvas).toHaveCount(0);
+      await management.setViewportSize({ width: 1280, height: 800 });
       await detail.locator("summary").filter({ hasText: "Token 用量" }).click();
       const usage = detail.getByRole("region", { name: "Token 用量" });
       await expect(usage.getByText("已计量 1 次模型回执。")).toBeVisible();

@@ -1,5 +1,6 @@
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
 import type { ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
 import { agentManagerApi, nodeLabels } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
@@ -61,15 +62,12 @@ const BranchHistory = defineComponent({
     return () => h("section", { "aria-label": "分支节点", "aria-busy": page.loading.value }, [
       notice(page.error.value),
       page.error.value && h("button", { type: "button", onClick: () => page.read() }, "重试读取节点"),
+      page.loading.value && !page.data.value.items.length && h("p", { role: "status" }, "正在读取分支节点…"),
       !page.loading.value && !page.error.value && !page.data.value.items.length && h("p", "此分支暂无节点。"),
-      h("ol", { class: "agent-chain-nodes" }, page.data.value.items.map((node) => h("li", { key: node.node_id }, [
-        h("button", {
-          type: "button", "aria-pressed": node.node_id === selected.value,
-          onClick: () => { selected.value = node.node_id; },
-        }, `${nodeLabels[node.kind] ?? node.kind}${node.tool_name ? ` · ${node.tool_name}` : ""}`),
-        h("time", { datetime: node.recorded_at }, new Date(node.recorded_at).toLocaleString("zh-CN")),
-        node.node_id === page.data.value.items[0]?.node_id && h("span", "分支头"),
-      ]))),
+      page.data.value.items.length > 0 && h(ActionChainCanvas, {
+        nodes: page.data.value.items, selected: selected.value,
+        onSelect: (nodeId) => { selected.value = nodeId; },
+      }),
       page.data.value.next !== null && h("button", {
         type: "button", disabled: page.loading.value, onClick: () => page.read(true),
       }, "加载更早节点"),
