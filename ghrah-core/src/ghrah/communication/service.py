@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
-from ghrah.communication.queries import TURN_VIEW, turn_record, validate_page
+from ghrah.communication.queries import TURN_VIEW, recent_turns, turn_record, validate_page
 from ghrah.communication.records import (
     DeliveryClaim,
     DeliveryState,
@@ -196,16 +196,7 @@ class MessageService:
         self, room: RoomAddress, *, before: int | None = None, limit: int = 20
     ) -> tuple[TurnRecord, ...]:
         """从最新向前读取 Room 的真实投递，游标排除已见记录。"""
-        validate_page(0 if before is None else before, limit)
-        rows = self._db.execute(
-            TURN_VIEW
-            + """
-            WHERE m.project_id = ? AND m.room_id = ? AND (? IS NULL OR d.sequence < ?)
-            ORDER BY d.sequence DESC LIMIT ?
-            """,
-            (room.project_id, room.room_id, before, before, limit),
-        )
-        return tuple(turn_record(row) for row in rows)
+        return recent_turns(self._db, room, before, limit)
 
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""
@@ -215,6 +206,13 @@ class MessageService:
         if row is None:
             raise CoreError("TURN_NOT_FOUND", "Agent 的消息轮次不存在")
         return turn_record(row)
+
+    def session_turns(
+        self, target: DeliveryTarget, room: RoomAddress | None, *, before: int | None, limit: int
+    ) -> tuple[TurnRecord, ...]:
+        """按持久顺序读取会话的一页，限定在指定 Room 或独立会话内。"""
+        require_session(self._db, target.agent_id, target.session_id)
+        return recent_turns(self._db, room, before, limit, target=target)
 
     def mailbox(
         self, agent_id: str, session_id: str, *, after: int = 0, limit: int = 30
@@ -282,13 +280,18 @@ class MessageService:
 
     def processing_turn_id(self, run: AgentRun) -> str | None:
         """读取当前实例正在处理的轮次标识。"""
+        scope = self.processing_turn_scope(run)
+        return scope[0] if scope else None
+
+    def processing_turn_scope(self, run: AgentRun) -> tuple[str, str] | None:
+        """从同一个投递读取当前实例的轮次和会话标识。"""
         require_run(self._db, run)
         row = self._db.execute(
-            """SELECT t.turn_id FROM deliveries d JOIN turns t USING (delivery_id)
+            """SELECT t.turn_id, d.session_id FROM deliveries d JOIN turns t USING (delivery_id)
                WHERE d.agent_id = ? AND d.instance_id = ? AND d.state = 'processing'""",
             (run.agent_id, run.instance_id),
         ).fetchone()
-        return row[0] if row else None
+        return (row[0], row[1]) if row else None
 
     def require_claim(self, claim: DeliveryClaim) -> TurnRecord:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""

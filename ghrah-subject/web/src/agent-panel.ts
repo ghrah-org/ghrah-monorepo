@@ -3,6 +3,7 @@ import type { PropType } from "vue";
 import { defineComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import { AgentCreation } from "./agent-creation.ts";
 import { agentCard, agentFilters, agentPhaseLabel } from "./agent-directory.ts";
+import { AgentSessions } from "./agent-sessions.ts";
 import { AgentUsage } from "./agent-usage.ts";
 import { AgentWorkspace } from "./agent-workspace.ts";
 import type { AgentFilters, AgentRuntimeSummary, AgentWorkspaceStatus, ManagementApi, ProjectAgent } from "./api.ts";
@@ -15,6 +16,7 @@ interface Detail extends ProjectAgent {
     instance_id?: string | null;
     error?: string | null;
     busy: boolean | null;
+    executing_session_id?: string | null;
     details?: { config_revision?: number };
   };
   workspace: AgentWorkspaceStatus;
@@ -78,6 +80,7 @@ export const AgentPanel = defineComponent({
     projectId: { type: String, required: true },
     archived: { type: Boolean, required: true },
     usageEnabled: Boolean,
+    sessionsEnabled: Boolean,
     workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
   setup(props) {
@@ -253,6 +256,11 @@ export const AgentPanel = defineComponent({
           }, current.archived ? "恢复 Agent" : "归档 Agent"),
         ]),
         editable && h(AgentForms, { item, busy, modelNames: names.value, run: command.run }),
+        props.sessionsEnabled && h(AgentSessions, {
+          key: item.agent_id, host: props.host, api: props.api, projectId: item.project_id, agentId: item.agent_id,
+          executingSessionId: state.executing_session_id,
+          executionKnown: !error.value && (state.busy === false || !!state.executing_session_id),
+        }),
         props.usageEnabled && h(AgentUsage, {
           key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,
         }),

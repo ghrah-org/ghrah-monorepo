@@ -7,6 +7,7 @@ from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
     DeliveryRecord,
     DeliveryState,
+    DeliveryTarget,
     MessageKind,
     MessageRecord,
     RoomAddress,
@@ -73,3 +74,28 @@ def validate_page(after: int, limit: int) -> None:
         raise CoreError("INVALID_ARGUMENT", "信箱游标无效")
     if type(limit) is not int or not 1 <= limit <= 100:
         raise CoreError("INVALID_ARGUMENT", "信箱分页条数无效")
+
+
+def recent_turns(
+    db: sqlite3.Connection,
+    room: RoomAddress | None,
+    before: int | None,
+    limit: int,
+    *,
+    target: DeliveryTarget | None = None,
+) -> tuple[TurnRecord, ...]:
+    """从持久投递倒序读取 Room 或单一会话的轮次。"""
+    validate_page(0 if before is None else before, limit)
+    project_id, room_id = (room.project_id, room.room_id) if room else (None, None)
+    query = (
+        TURN_VIEW
+        + """
+        WHERE m.project_id IS ? AND m.room_id IS ? AND (? IS NULL OR d.sequence < ?)
+    """
+    )
+    arguments = (project_id, room_id, before, before)
+    if target is not None:
+        query += " AND d.agent_id = ? AND d.session_id = ?"
+        arguments += (target.agent_id, target.session_id)
+    rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
+    return tuple(turn_record(row) for row in rows)

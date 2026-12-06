@@ -116,6 +116,29 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const external = { ...scope, project_id: foreign.project_id };
     expect((await post("project-room/transcript", external)).status()).toBe(404);
     expect((await post("subject/project/project-agent-usage", { ...external, agent_id })).status()).toBe(404);
+    const sessionScope = { project_id, agent_id };
+    const readSessions = () => call("subject/project/project-agent-sessions", sessionScope);
+    const readSession = (session_id: string) => call("subject/project/project-agent-session-history", {
+      ...sessionScope, session_id,
+    });
+    expect((await readSessions()).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ session_id: member.session_id, room: { room_id, name: "工作讨论", archived: false } }),
+      expect.objectContaining({ session_id: secondMember.session_id, room: {
+        room_id: secondRoom.room_id, name: "另室复盘", archived: false,
+      } }),
+    ]));
+    expect((await post("subject/project/project-agent-sessions", {
+      ...sessionScope, project_id: foreign.project_id,
+    })).status()).toBe(404);
+    expect((await post("subject/project/project-agent-session-history", {
+      ...sessionScope, project_id: foreign.project_id, session_id: member.session_id,
+    })).status()).toBe(404);
+    expect((await post("subject/project/project-agent-session-history", {
+      ...sessionScope, session_id: "f".repeat(32),
+    })).status()).toBe(404);
+    expect((await post("subject/project/project-agent-session-history", {
+      ...sessionScope, session_id: member.session_id, room_id: secondRoom.room_id,
+    })).status()).toBe(400);
     expect((await post("project-room/messages", {
       ...external, agent_id, client_request_id: "foreign-post", text: "跨项目投递",
     })).status()).toBe(404);
@@ -230,10 +253,49 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await management.getByRole("button", { name: "项目协作者", exact: true }).click();
       const detail = management.getByRole("region", { name: "Agent 详情" });
       await expect(detail.getByRole("status").filter({ hasText: "处理中" })).toBeVisible();
-      expect((await call("subject/project/project-agent-get", { project_id, agent_id })).runtime)
-        .toMatchObject({ busy: true, turn_id: receipt.deliveries[0].turn_id, instance_id: started.instance_id });
+      const executing = {
+        busy: true, turn_id: receipt.deliveries[0].turn_id, instance_id: started.instance_id,
+        executing_session_id: member.session_id,
+      };
+      await detail.getByText("Session 会话", { exact: true }).click();
+      const sessions = detail.getByRole("region", { name: "Session 浏览" });
+      const picker = sessions.getByLabel("查看会话");
+      const sessionHistory = sessions.getByRole("region", { name: "会话历史" });
+      await expect(sessions.getByRole("status")).toHaveText("当前执行会话 工作讨论更新");
+      await picker.selectOption(member.session_id);
+      await expect(sessionHistory.getByText(text, { exact: true })).toBeVisible();
+      const lateHistory = Promise.withResolvers<void>();
+      const historyHeld = Promise.withResolvers<void>();
+      const historyReleased = Promise.withResolvers<void>();
+      await management.route("**/project-agent-session-history", async (route) => {
+        const held = await route.fetch();
+        historyHeld.resolve();
+        await lateHistory.promise;
+        try {
+          await route.fulfill({ response: held });
+        } catch {
+          // 切换会话时浏览器可以直接撤销旧请求。
+        } finally {
+          historyReleased.resolve();
+        }
+      }, { times: 1 });
+      try {
+        await sessionHistory.getByRole("button", { name: "刷新历史" }).click();
+        await historyHeld.promise;
+        await picker.selectOption(secondMember.session_id);
+        await expect(sessionHistory.getByRole("heading")).toHaveText("正在查看 另室复盘");
+        await expect(sessionHistory.getByText("此会话暂无轮次。")).toBeVisible();
+      } finally {
+        lateHistory.resolve();
+      }
+      await historyReleased.promise;
+      await expect(sessionHistory.getByText(text, { exact: true })).toHaveCount(0);
+      await expect(sessions.getByRole("status")).toHaveText("当前执行会话 工作讨论更新");
+      expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
       releaseReply();
       await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
+      await expect(sessions.getByRole("status")).toHaveText("当前没有执行中的会话。");
+      await expect(picker).toHaveValue(secondMember.session_id);
       await detail.locator("summary").filter({ hasText: "Token 用量" }).click();
       const usage = detail.getByRole("region", { name: "Token 用量" });
       await expect(usage.getByText("已计量 1 次模型回执。")).toBeVisible();
@@ -309,6 +371,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await card.locator(".tc-toggle").click();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
     expect((await call("project-room/transcript", scope)).turns).toEqual(durable);
+    expect((await readSession(member.session_id)).turns).toMatchObject([{
+      turn_id: receipt.deliveries[0].turn_id, text, reply: { text: firstReply },
+    }]);
+    expect((await readSession(secondMember.session_id)).turns).toMatchObject([{
+      session_id: secondMember.session_id, text: "另一间 Room 的文本", reply: { text: "另一间 Room 的回复" },
+    }]);
     const usage = await call("subject/project/project-agent-usage", { project_id, agent_id, window: "all" });
     expect(usage.totals).toMatchObject({ calls: 2, measured_calls: 1, input_tokens: 20, output_tokens: 6 });
     expect(usage.rooms).toEqual(expect.arrayContaining([
@@ -329,6 +397,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await call("subject/project/room-archive", { ...scope, expected_revision: removed.revision });
     await expect(room.getByLabel("消息", { exact: true })).toBeDisabled();
     await expect(card).toBeVisible();
+    await call("subject/project/project-agent-stop", sessionScope);
+    expect((await readSessions()).items).toContainEqual(expect.objectContaining({
+      session_id: member.session_id, room: { room_id, name: "工作讨论更新", archived: true },
+    }));
+    expect((await readSession(member.session_id)).turns).toMatchObject([{
+      turn_id: receipt.deliveries[0].turn_id, reply: { text: firstReply },
+    }]);
     expect(prompts).toHaveLength(2);
     expect(submittedTexts).toEqual([text, "另一间 Room 的文本"]);
 

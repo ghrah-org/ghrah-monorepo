@@ -2,8 +2,7 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import type { ProjectComposerScope, ProjectRoomAddress, ProjectRoomScope } from "./composer-slot.ts";
-import type { RoomBlock } from "./attachment-data.ts";
-import { isRoomBlock } from "./attachment-data.ts";
+import { object } from "./attachment-data.ts";
 import { AttachmentView } from "./attachment-view.ts";
 import { formatClock } from "./card/model.ts";
 import { useConversationWidth } from "./conversation-width.ts";
@@ -12,26 +11,12 @@ import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
 import type { RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
+import type { TurnData } from "./turn-data.ts";
+import { isTurnData, turnSequence } from "./turn-data.ts";
 
 const TRANSCRIPT = "/api/project-room/transcript";
-const states = ["pending", "processing", "completed", "failed", "interrupted"] as const;
-type State = (typeof states)[number];
-
-interface Turn {
-  readonly sequence: string;
-  readonly turn_id: string;
-  readonly message_id: string;
-  readonly client_request_id: string | null;
+interface Turn extends TurnData {
   readonly agent_name: string;
-  readonly session_id: string;
-  readonly state: State;
-  readonly text: string;
-  readonly blocks?: readonly RoomBlock[];
-  readonly error: string | null;
-  readonly submitted_at: string | null;
-  readonly started_at: string | null;
-  readonly finished_at: string | null;
-  readonly reply: { readonly message_id: string; readonly text: string } | null;
 }
 
 interface Snapshot {
@@ -54,37 +39,16 @@ interface RoomView {
 
 const savedViews = new WeakMap<object, RoomView>();
 
-function record(input: unknown): input is Record<string, unknown> {
-  return typeof input === "object" && input !== null && !Array.isArray(input);
-}
-
-function optionalText(input: unknown): input is string | null {
-  return input === null || typeof input === "string";
-}
-
-function sequence(input: unknown): input is string {
-  return typeof input === "string" && /^[1-9][0-9]{0,18}$/.test(input);
-}
-
 function isTurn(input: unknown): input is Turn {
-  if (!record(input) || !sequence(input.sequence)
-      || typeof input.turn_id !== "string" || typeof input.message_id !== "string"
-      || typeof input.agent_name !== "string" || typeof input.session_id !== "string"
-      || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
-      || typeof input.text !== "string" || !optionalText(input.client_request_id)
-      || !optionalText(input.error) || !optionalText(input.submitted_at)
-      || !optionalText(input.started_at) || !optionalText(input.finished_at)
-      || !states.some((state) => state === input.state)) return false;
-  return input.state === "completed"
-    ? record(input.reply) && typeof input.reply.message_id === "string" && typeof input.reply.text === "string"
-    : input.reply === null;
+  return object(input) && typeof input.agent_name === "string" && isTurnData(input)
+    && (input.state !== "completed" || input.reply !== null);
 }
 
 function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
-  if (!record(input) || input.project_id !== scope.projectId || input.room_id !== scope.roomId
+  if (!object(input) || input.project_id !== scope.projectId || input.room_id !== scope.roomId
       || typeof input.title !== "string" || typeof input.read_only !== "boolean"
       || !Array.isArray(input.turns) || !input.turns.every(isTurn)
-      || (input.next_before !== null && !sequence(input.next_before))) {
+      || (input.next_before !== null && !turnSequence(input.next_before))) {
     throw new TypeError("无法读取 Project Room 轮次");
   }
   return {

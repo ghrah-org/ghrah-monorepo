@@ -1,6 +1,8 @@
 import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
 import type { RoomDirectory } from "./room-directory.ts";
 import type { ProjectView } from "./project-navigation.ts";
+import type { TurnData } from "./room/turn-data.ts";
+import { isTurnData, turnSequence } from "./room/turn-data.ts";
 
 export type Arguments = Record<string, ObserverJson>;
 export type RestartPolicy = "resume" | "pause" | "drop";
@@ -14,6 +16,7 @@ export interface Project {
   on_restart: RestartPolicy;
   agent_management?: boolean;
   agent_usage?: boolean;
+  agent_sessions?: boolean;
   room_chat?: boolean;
   agent_workspace?: "read" | "write";
 }
@@ -39,6 +42,12 @@ export interface AgentFilters {
   query: string;
   archive_state: "active" | "archived" | "all";
   phase: string | null;
+}
+
+export interface AgentSession {
+  session_id: string;
+  name: string;
+  room: { room_id: string; archived: boolean } | null;
 }
 
 /** Project 根构件交给直属 Observer NodeTree 子构件的选中项。 */
@@ -145,6 +154,7 @@ export function project(value: unknown): Project {
     on_restart: row.on_restart === "pause" || row.on_restart === "drop" ? row.on_restart : "resume",
     agent_management: row.agent_management === true,
     agent_usage: row.agent_usage === true,
+    agent_sessions: row.agent_sessions === true,
     room_chat: row.room_chat === true,
     agent_workspace: row.agent_workspace === "read" || row.agent_workspace === "write" ? row.agent_workspace : undefined,
   };
@@ -158,6 +168,15 @@ function agent(value: unknown): ProjectAgent {
     description: string(row.description), revision: revision(row.revision),
     archived: boolean(row.archived),
     ...(row.runtime === undefined ? {} : { runtime: { phase: string(record(row.runtime).phase) } }),
+  };
+}
+
+function agentSession(value: unknown): AgentSession {
+  const row = record(value);
+  const room = row.room === null ? null : record(row.room);
+  return {
+    session_id: string(row.session_id), name: string(row.name),
+    room: room && { room_id: string(room.room_id), archived: boolean(room.archived) },
   };
 }
 
@@ -251,6 +270,21 @@ export function managementApi(host: ObserverHost) {
       page(await call("project-agent-list", {
         project_id, cursor, include_archived: true, include_runtime: true, ...filters,
       }, signal), agent),
+    agentSessions: async (project_id: string, agent_id: string, cursor: string | null, signal: AbortSignal) =>
+      page(await call("project-agent-sessions", { project_id, agent_id, cursor }, signal), agentSession),
+    agentSessionHistory: async (
+      project_id: string, agent_id: string, session_id: string, before: string | null, signal: AbortSignal,
+    ): Promise<Page<TurnData>> => {
+      const data = record(await call("project-agent-session-history", {
+        project_id, agent_id, session_id, before,
+      }, signal));
+      const { turns, next_before } = data;
+      if (!Array.isArray(turns) || !turns.every(isTurnData) || turns.some((turn) => turn.session_id !== session_id)
+          || (next_before !== null && !turnSequence(next_before))) {
+        throw new TypeError("会话历史回执无效");
+      }
+      return { items: [...turns].reverse(), next: next_before, revision: null };
+    },
   };
 }
 

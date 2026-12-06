@@ -21,6 +21,7 @@ from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
+from .project_agents import SESSION_READS
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
@@ -93,7 +94,11 @@ async def run() -> None:
                 raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
             browser_actions.extend(
                 (
-                    *(action for action in PROJECT_AGENT_ACTIONS if action != AGENT_USAGE),
+                    *(
+                        action
+                        for action in PROJECT_AGENT_ACTIONS
+                        if action not in (AGENT_USAGE, *SESSION_READS)
+                    ),
                     *ROOM_MEMBER_ACTIONS,
                 )
             )
@@ -124,6 +129,9 @@ async def run() -> None:
         usage_enabled = bool(agent_routes) and AGENT_USAGE in observer_actions
         if usage_enabled:
             browser_actions.append(AGENT_USAGE)
+        sessions_enabled = bool(agent_routes) and set(SESSION_READS) <= set(observer_actions)
+        if sessions_enabled:
+            browser_actions.extend(SESSION_READS)
         workspace_read, workspace_write = WORKSPACE_CONFIG
         workspace_access = None
         if agent_routes and workspace_read in observer_actions:
@@ -369,6 +377,7 @@ async def run() -> None:
                         "agent_management": True,
                         "agent_workspace": workspace_access,
                         "agent_usage": usage_enabled,
+                        "agent_sessions": sessions_enabled,
                         "room_chat": room_chat_enabled,
                     }
                 return ProviderResult(result, "NO_EFFECT")

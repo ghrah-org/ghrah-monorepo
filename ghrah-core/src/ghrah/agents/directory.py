@@ -1,5 +1,6 @@
 """Agent 的持久身份、配置、会话与受信运行回执。"""
 
+import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -48,6 +49,12 @@ class AgentSession:
     agent_id: str
     session_id: str
     name: str
+
+    @property
+    def room_scope(self) -> tuple[str, str] | None:
+        """识别 Project Room 绑定使用的持久会话名称。"""
+        match = re.fullmatch(r"room/([0-9a-f]{32})/([0-9a-f]{32})", self.name)
+        return (match[1], match[2]) if match else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +300,27 @@ class AgentDirectory:
             for row in self._db.execute(
                 "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? ORDER BY name",
                 (agent_id,),
+            )
+        )
+
+    def session(self, agent_id: str, session_id: str) -> AgentSession:
+        """读取指定 Agent 下的持久会话。"""
+        row = self._db.execute(
+            "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? AND session_id = ?",
+            (agent_id, session_id),
+        ).fetchone()
+        if row is None:
+            raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
+        return AgentSession(*row)
+
+    def session_page(self, agent_id: str, *, after: str, limit: int) -> tuple[AgentSession, ...]:
+        """按稳定会话标识读取 Agent 会话目录的一页。"""
+        return tuple(
+            AgentSession(*row)
+            for row in self._db.execute(
+                """SELECT agent_id, session_id, name FROM sessions
+                   WHERE agent_id = ? AND session_id > ? ORDER BY session_id LIMIT ?""",
+                (agent_id, after, limit),
             )
         )
 

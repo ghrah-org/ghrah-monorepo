@@ -15,7 +15,7 @@ from . import room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
+from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
 from .room_chat import READ, SEND, RoomChat
@@ -73,7 +73,7 @@ SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
     (BINDING + "/shell", (SHELL,)),
     (PROJECT + r"/agents", COLLECTION),
-    (PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})", (*MEMBER, USAGE)),
+    (PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})", (*MEMBER, USAGE, *SESSION_READS)),
 )
 REQUEST_ACTIONS = frozenset(
     {"project_create", "room_create", "workspace_attach", "project_agent_create"}

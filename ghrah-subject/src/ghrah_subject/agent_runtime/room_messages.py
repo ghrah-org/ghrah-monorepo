@@ -42,6 +42,42 @@ def _turn(turn: TurnRecord) -> dict:
     }
 
 
+def history_before(before: str | None) -> int | None:
+    """把线上的十进制游标转换为持久轮次顺序。"""
+    if before is None:
+        return None
+    if (
+        not isinstance(before, str)
+        or not before.isascii()
+        or not before.isdecimal()
+        or not 1 <= len(before) <= 19
+    ):
+        raise CoreError("INVALID_ARGUMENT", "轮次历史游标无效")
+    return int(before)
+
+
+def turn_page(rows: tuple[TurnRecord, ...]) -> ProviderResult:
+    """返回按时间正序的一页轮次，并限制返回体积。"""
+    page = []
+    remaining = PAGE_BYTES
+    for row in rows:
+        item = _turn(row)
+        size = len(encode_payload(item))
+        if len(page) == PAGE_SIZE or size > remaining:
+            break
+        page.append(item)
+        remaining -= size
+    if rows and not page:
+        raise CoreError("RECORD_TOO_LARGE", "单条轮次超过读面预算")
+    return ProviderResult(
+        {
+            "turns": page[::-1],
+            "next_before": page[-1]["sequence"] if len(rows) > len(page) else None,
+        },
+        "NO_EFFECT",
+    )
+
+
 class RoomMessages:
     """将已授权的 Room 操作交给 Core Message 权威。"""
 
@@ -103,33 +139,8 @@ class RoomMessages:
 
     def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:
         """按持久顺序读最近一页或更早一页，限制返回体积。"""
-        if before is not None and (
-            not isinstance(before, str)
-            or not before.isascii()
-            or not before.isdecimal()
-            or not 1 <= len(before) <= 19
-        ):
-            raise CoreError("INVALID_ARGUMENT", "Room 历史游标无效")
-        rows = self._messages.room_turns(
-            RoomAddress(project_id, room_id),
-            before=int(before) if before is not None else None,
-            limit=PAGE_SIZE + 1,
-        )
-        page = []
-        remaining = PAGE_BYTES
-        for row in rows:
-            item = _turn(row)
-            size = len(encode_payload(item))
-            if len(page) == PAGE_SIZE or size > remaining:
-                break
-            page.append(item)
-            remaining -= size
-        if rows and not page:
-            raise CoreError("RECORD_TOO_LARGE", "单条 Room 轮次超过读面预算")
-        return ProviderResult(
-            {
-                "turns": page[::-1],
-                "next_before": page[-1]["sequence"] if len(rows) > len(page) else None,
-            },
-            "NO_EFFECT",
+        return turn_page(
+            self._messages.room_turns(
+                RoomAddress(project_id, room_id), before=history_before(before), limit=PAGE_SIZE + 1
+            )
         )

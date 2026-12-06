@@ -37,7 +37,10 @@ actions = ["publish", "admit", "withdraw"]
 
 [providers.core-abilities.schemes.project-agents]
 contract = "ghrah.project-core-agents/v1"
-actions = ["project_agent_create", "project_agent_get", "project_agent_configure", "project_agent_model", "project_room_session", "project_agent_usage"]
+actions = [
+    "project_agent_create", "project_agent_get", "project_agent_configure", "project_agent_model",
+    "project_room_session", "project_agent_usage", "project_agent_sessions", "project_agent_session_history",
+]
 
 [providers.core-abilities.bindings.project-agents]
 path = "/scheme/agent/project"

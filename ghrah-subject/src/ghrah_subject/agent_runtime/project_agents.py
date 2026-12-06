@@ -11,11 +11,13 @@ from inspect import signature
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentRun, AgentTemplate, ProjectAgentSource
+from ghrah.communication.records import DeliveryTarget, RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
 from .project_execution import ProjectExecution
+from .room_messages import PAGE_SIZE, history_before, turn_page
 from .workspace import WorkspaceClient
 
 ACTIONS = (
@@ -25,6 +27,8 @@ ACTIONS = (
     "project_agent_model",
     "project_room_session",
     "project_agent_usage",
+    "project_agent_sessions",
+    "project_agent_session_history",
 )
 
 
@@ -52,7 +56,16 @@ class ProjectAgents:
         self._handlers = dict(
             zip(
                 ACTIONS,
-                (self.create, self.get, self.configure, self.get, self.room_session, self.usage),
+                (
+                    self.create,
+                    self.get,
+                    self.configure,
+                    self.get,
+                    self.room_session,
+                    self.usage,
+                    self.sessions,
+                    self.session_history,
+                ),
                 strict=True,
             )
         )
@@ -146,12 +159,67 @@ class ProjectAgents:
         """按 Project 归属返回 Core 的配置及运行实例。"""
         source = self._core.agents.project_agent(_id(project_id), _id(agent_id))
         agent = self._core.agents.get(agent_id)
-        turn_id = (
-            self._core.messages.processing_turn_id(AgentRun(agent_id, agent.instance_id))
+        executing = (
+            self._core.messages.processing_turn_scope(AgentRun(agent_id, agent.instance_id))
             if agent.instance_id is not None
             else None
         )
-        return ProviderResult({**asdict(agent), **source, "turn_id": turn_id}, "NO_EFFECT")
+        turn_id, session_id = executing if executing else (None, None)
+        return ProviderResult(
+            {**asdict(agent), **source, "turn_id": turn_id, "executing_session_id": session_id},
+            "NO_EFFECT",
+        )
+
+    def sessions(
+        self, *, project_id: str, agent_id: str, cursor: str | None = None
+    ) -> ProviderResult:
+        """为已核定 Project 的 Agent 分页读取会话目录。"""
+        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        rows = self._core.agents.session_page(
+            agent_id, after=_id(cursor) if cursor is not None else "", limit=PAGE_SIZE + 1
+        )
+        items = []
+        for session in rows[:PAGE_SIZE]:
+            scope = session.room_scope
+            if scope is None or scope[0] == project_id:
+                items.append(
+                    {
+                        "session_id": session.session_id,
+                        "name": session.name,
+                        "room_id": scope[1] if scope else None,
+                    }
+                )
+        return ProviderResult(
+            {
+                "items": items,
+                "next_cursor": rows[PAGE_SIZE - 1].session_id if len(rows) > PAGE_SIZE else None,
+            },
+            "NO_EFFECT",
+        )
+
+    def session_history(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None = None,
+        before: str | None = None,
+    ) -> ProviderResult:
+        """按已核定的 Agent、会话与来源读取持久轮次。"""
+        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        session = self._core.agents.session(agent_id, _id(session_id))
+        scope = (project_id, _id(room_id)) if room_id is not None else None
+        if session.room_scope != scope:
+            raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
+        return turn_page(
+            self._core.messages.session_turns(
+                DeliveryTarget(agent_id, session_id),
+                RoomAddress(*scope) if scope else None,
+                before=history_before(before),
+                limit=PAGE_SIZE + 1,
+            )
+        )
 
     def usage(
         self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None

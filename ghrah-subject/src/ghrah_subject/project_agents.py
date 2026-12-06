@@ -24,7 +24,10 @@ MEMBER = (
     "project_agent_stop",
 )
 USAGE = "project_agent_usage"
-ACTIONS = (*COLLECTION, *MEMBER, USAGE)
+SESSION_LIST = "project_agent_sessions"
+SESSION_HISTORY = "project_agent_session_history"
+SESSION_READS = (SESSION_LIST, SESSION_HISTORY)
+ACTIONS = (*COLLECTION, *MEMBER, USAGE, *SESSION_READS)
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
 
@@ -100,6 +103,8 @@ class ProjectAgents:
             self.start,
             self.stop,
             self.usage,
+            self.sessions,
+            self.session_history,
         )
         return dict(zip(ACTIONS, methods, strict=True))
 
@@ -111,6 +116,8 @@ class ProjectAgents:
             finally:
                 await self._caller.close(handle)
         except RemoteError as exc:
+            if exc.code == "SESSION_NOT_FOUND":
+                raise SubjectError("NOT_FOUND", "Agent 的会话不存在") from exc
             if exc.code in {
                 "INVALID_ARGUMENT",
                 "NOT_FOUND",
@@ -252,9 +259,56 @@ class ProjectAgents:
         return {
             **row,
             "core": core,
-            "runtime": {**runtime, "busy": turn is not None if matching else None, "turn_id": turn},
+            "runtime": {
+                **runtime,
+                "busy": turn is not None if matching else None,
+                "turn_id": turn,
+                "executing_session_id": core.get("executing_session_id") if matching else None,
+            },
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
+
+    async def sessions(self, *, project_id: str, agent_id: str, cursor: str | None = None) -> dict:
+        """列出已确认 Project 归属的会话，按持久绑定取得 Room 名称。"""
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        result = await self._core(
+            SESSION_LIST,
+            {
+                "project_id": project_id,
+                "agent_id": agent_id,
+                "cursor": cursor,
+            },
+        )
+        items = []
+        for item in result["items"]:
+            session_id, room_id = item["session_id"], item["room_id"]
+            room = self._rooms.agent_session_room(project_id, agent_id, session_id)
+            if room_id == (room["room_id"] if room else None):
+                items.append(
+                    {
+                        "session_id": session_id,
+                        "name": room["name"] if room else item["name"],
+                        "room": room,
+                    }
+                )
+        return {"items": items, "next_cursor": result["next_cursor"]}
+
+    async def session_history(
+        self, *, project_id: str, agent_id: str, session_id: str, before: str | None = None
+    ) -> dict:
+        """按持久 Room 绑定转发会话历史，查询过程只读取数据。"""
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        room = self._rooms.agent_session_room(project_id, agent_id, resource_id(session_id))
+        return await self._core(
+            SESSION_HISTORY,
+            {
+                "project_id": project_id,
+                "agent_id": agent_id,
+                "session_id": session_id,
+                "room_id": room["room_id"] if room else None,
+                "before": before,
+            },
+        )
 
     async def usage(
         self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None

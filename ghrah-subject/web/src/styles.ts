@@ -261,6 +261,20 @@ export const styles = `
   gap: 0.75rem;
 }
 .subject-project .project-agent-detail-head { justify-content: end; }
+.subject-project .project-agent-sessions { padding-block: 0.5rem; }
+.subject-project .project-agent-sessions summary { cursor: pointer; font-weight: 650; }
+.subject-project .project-agent-session-controls {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; margin-block: 0.5rem;
+}
+.subject-project .project-agent-session-controls label { min-inline-size: 0; }
+.subject-project .project-agent-session-controls select { max-inline-size: 100%; }
+.subject-project .project-agent-session-controls h5 { margin: 0; align-self: center; }
+.subject-project .project-agent-session-history ol { list-style: none; margin: 0; padding: 0; }
+.subject-project .project-agent-session-turn { border-block-start: 1px solid var(--project-border); padding: 0.75rem 0; }
+.subject-project .project-agent-session-meta {
+  display: flex; flex-wrap: wrap; gap: 0.5rem; color: var(--project-muted); overflow-wrap: anywhere;
+}
+.subject-project .project-agent-session-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .subject-project .project-agent-usage { padding-block: 0.5rem; }
 .subject-project .project-agent-usage summary { cursor: pointer; font-weight: 650; }
 .subject-project .project-agent-usage-body { display: grid; gap: 0.5rem; }
