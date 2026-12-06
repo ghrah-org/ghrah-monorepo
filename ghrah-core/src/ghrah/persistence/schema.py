@@ -9,7 +9,7 @@ from ghrah.persistence.message_schema import (
     migrate_message_deliveries,
 )
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 PROJECT_AGENT_SOURCES = """
@@ -23,6 +23,30 @@ CREATE TABLE project_agent_sources (
     communication_timeout REAL NOT NULL
 )
 """
+
+MODEL_USAGE_SCHEMA = (
+    """
+    CREATE TABLE model_usage (
+        call_id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL REFERENCES turns(turn_id),
+        room_id TEXT,
+        endpoint TEXT,
+        model TEXT,
+        purpose TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        FOREIGN KEY (agent_id, session_id) REFERENCES sessions(agent_id, session_id)
+    )
+    """,
+    "CREATE INDEX model_usage_by_agent ON model_usage (agent_id, recorded_at)",
+    "CREATE INDEX model_usage_by_room ON model_usage (agent_id, room_id, recorded_at)",
+)
+
 
 SCHEMA = (
     """
@@ -108,6 +132,7 @@ SCHEMA = (
     )
     """,
     PROJECT_AGENT_SOURCES,
+    *MODEL_USAGE_SCHEMA,
 )
 
 
@@ -117,7 +142,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    if owner == APPLICATION_ID and version in (2, 3, 4, 5, 6):
+    if owner == APPLICATION_ID and version in (2, 3, 4, 5, 6, 7):
         with transaction(db):
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
@@ -125,12 +150,14 @@ def initialize_database(db: sqlite3.Connection) -> None:
                 db.execute(PROJECT_AGENT_SOURCES)
             if version < 5:
                 migrate_message_deliveries(db)
-            else:
+            elif version < 7:
                 if version == 5:
                     for field in ("submitted_at", "started_at", "finished_at"):
                         db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
                     db.execute(ROOM_MESSAGE_INDEX)
                 db.execute("ALTER TABLE messages ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'")
+            for statement in MODEL_USAGE_SCHEMA:
+                db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return
     empty = (owner, version) == (0, 0) and db.execute(

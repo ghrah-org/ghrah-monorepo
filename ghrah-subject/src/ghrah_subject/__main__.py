@@ -21,6 +21,7 @@ from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
+from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
@@ -32,6 +33,7 @@ from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
 from .template_protocol import TemplateProtocol, model_endpoint_names
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
+from .workspaces import WorkspacePathError
 
 SCHEMES = [
     {
@@ -89,7 +91,12 @@ async def run() -> None:
                 or not agent_catalog.startswith("/")
             ):
                 raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
-            browser_actions.extend((*PROJECT_AGENT_ACTIONS, *ROOM_MEMBER_ACTIONS))
+            browser_actions.extend(
+                (
+                    *(action for action in PROJECT_AGENT_ACTIONS if action != AGENT_USAGE),
+                    *ROOM_MEMBER_ACTIONS,
+                )
+            )
         template_management = config.get("template_management", False)
         if type(template_management) is not bool:
             raise ValueError("template_management 必须是布尔值")
@@ -114,6 +121,17 @@ async def run() -> None:
             observer_actions = identities.grant(OBSERVER, "system", service)["allowed_actions"]
         except ValueError:
             observer_actions = []
+        usage_enabled = bool(agent_routes) and AGENT_USAGE in observer_actions
+        if usage_enabled:
+            browser_actions.append(AGENT_USAGE)
+        workspace_read, workspace_write = WORKSPACE_CONFIG
+        workspace_access = None
+        if agent_routes and workspace_read in observer_actions:
+            browser_actions.append(workspace_read)
+            workspace_access = "read"
+            if workspace_write in observer_actions:
+                browser_actions.append(workspace_write)
+                workspace_access = "write"
         room_chat_enabled = config.get("room_chat", False)
         if type(room_chat_enabled) is not bool:
             raise ValueError("room_chat 必须是布尔值")
@@ -328,6 +346,13 @@ async def run() -> None:
                             action,
                             arguments,
                         )
+                except WorkspacePathError as exc:
+                    code = (
+                        exc.reason
+                        if context.provider_object_id == BROWSER and action == "workspace_attach"
+                        else exc.code
+                    )
+                    raise ProviderFault(code, str(exc), effect="NO_EFFECT") from exc
                 except SubjectError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except sqlite3.Error as exc:
@@ -342,6 +367,8 @@ async def run() -> None:
                     result = {
                         **result,
                         "agent_management": True,
+                        "agent_workspace": workspace_access,
+                        "agent_usage": usage_enabled,
                         "room_chat": room_chat_enabled,
                     }
                 return ProviderResult(result, "NO_EFFECT")

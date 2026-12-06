@@ -7,6 +7,8 @@ from ghrah_kernel.kernel_client import KernelClient
 INPUT_ERRORS = {
     "INVALID_ARGUMENT": 400,
     "ACCESS_DENIED": 403,
+    "WORKSPACE_PATH_OUTSIDE_ROOTS": 403,
+    "WORKSPACE_PATH_PROTECTED": 403,
     "NOT_FOUND": 404,
     "ROUTE_UNAVAILABLE": 404,
     "CONFLICT": 409,

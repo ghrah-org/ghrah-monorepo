@@ -261,6 +261,15 @@ export const styles = `
   gap: 0.75rem;
 }
 .subject-project .project-agent-detail-head { justify-content: end; }
+.subject-project .project-agent-usage { padding-block: 0.5rem; }
+.subject-project .project-agent-usage summary { cursor: pointer; font-weight: 650; }
+.subject-project .project-agent-usage-body { display: grid; gap: 0.5rem; }
+.subject-project .project-agent-usage-options { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; }
+.subject-project .project-agent-usage-counts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0.5rem;
+  margin: 0; padding: 0.5rem 0; overflow-wrap: anywhere;
+}
+.subject-project .project-agent-usage-counts dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .subject-project .project-agent-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -340,6 +349,24 @@ export const styles = `
   flex-wrap: wrap;
   gap: 0.375rem;
 }
+.subject-project .project-agent-workspace {
+  border: 1px solid var(--project-border);
+  border-radius: 0.5rem;
+}
+.subject-project .project-agent-workspace summary {
+  padding: 0.625rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.subject-project .project-agent-workspace-body {
+  display: grid;
+  justify-items: start;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-block-start: 1px solid var(--project-border);
+}
+.subject-project .project-agent-workspace-body h5 { font-size: 0.875rem; }
+.subject-project .project-agent-workspace-body li { grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 45rem) {
   .subject-project .project-agent-layout.is-detail-open {
     grid-template-columns: minmax(16rem, 2fr) minmax(0, 3fr);
@@ -347,6 +374,13 @@ export const styles = `
   .subject-project .project-agent-detail { grid-column: 2; }
 }
 .subject-project .project-path { max-inline-size: 100%; color: var(--project-muted); }
+.subject-project .project-workspace-roots {
+  display: grid;
+  gap: 0.375rem;
+  overflow-wrap: anywhere;
+  color: var(--project-muted);
+}
+.subject-project .project-workspace-roots ul { margin: 0; padding-inline-start: 1.25rem; }
 .subject-project :where(.project-management-views, .project-create-dialog) .project-error {
   margin-block: 0.5rem;
   color: var(--project-danger);

@@ -13,7 +13,9 @@ export interface Project {
   revision: number;
   on_restart: RestartPolicy;
   agent_management?: boolean;
+  agent_usage?: boolean;
   room_chat?: boolean;
+  agent_workspace?: "read" | "write";
 }
 
 export interface AgentRuntimeSummary {
@@ -87,6 +89,24 @@ export interface Workspace {
   available: boolean;
 }
 
+export interface WorkspaceLocation {
+  workspace_id: string;
+  subpath: string;
+}
+
+export interface AgentWorkspaceStatus {
+  current: string | null;
+  next_start: string | null;
+  problem: { message: string } | null;
+}
+
+export interface AgentWorkspaceConfig extends AgentWorkspaceStatus {
+  revision: number;
+  override: WorkspaceLocation | null;
+  read_roots: string[];
+  write_roots: string[];
+}
+
 export interface Page<T> {
   items: T[];
   next: string | null;
@@ -124,7 +144,9 @@ export function project(value: unknown): Project {
     archived: boolean(row.archived), revision: revision(row.revision),
     on_restart: row.on_restart === "pause" || row.on_restart === "drop" ? row.on_restart : "resume",
     agent_management: row.agent_management === true,
+    agent_usage: row.agent_usage === true,
     room_chat: row.room_chat === true,
+    agent_workspace: row.agent_workspace === "read" || row.agent_workspace === "write" ? row.agent_workspace : undefined,
   };
 }
 
@@ -173,6 +195,23 @@ function workspace(value: unknown): Workspace {
   };
 }
 
+function workspaceConfig(value: unknown): AgentWorkspaceConfig {
+  const data = record(value);
+  const location = data.override === null ? null : record(data.override);
+  if (!Array.isArray(data.read_roots) || !Array.isArray(data.write_roots)) {
+    throw new TypeError("Agent 的路径授权格式无效");
+  }
+  return {
+    revision: revision(data.revision),
+    current: data.current === null ? null : string(data.current),
+    next_start: data.next_start === null ? null : string(data.next_start),
+    problem: data.problem === null ? null : { message: string(record(data.problem).message) },
+    override: location && { workspace_id: string(location.workspace_id), subpath: string(location.subpath) },
+    read_roots: data.read_roots.map(string),
+    write_roots: data.write_roots.map(string),
+  };
+}
+
 function page<T>(value: unknown, decode: (value: unknown) => T, revisioned = false): Page<T> {
   const data = record(value);
   if (!Array.isArray(data.items)) throw new TypeError("管理列表格式无效");
@@ -197,8 +236,17 @@ export function managementApi(host: ObserverHost) {
       room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal)),
     roomMembers: async (project_id: string, room_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
-    workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
-      page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
+    workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal, include_roots = false) => {
+      const data = record(await call("workspace-list", {
+        project_id, cursor, ...(include_roots ? { include_roots } : {}),
+      }, signal));
+      return {
+        ...page(data, workspace, true),
+        allowedRoots: Array.isArray(data.allowed_roots) ? data.allowed_roots.map(string) : null,
+      };
+    },
+    agentWorkspace: async (project_id: string, agent_id: string, signal: AbortSignal) =>
+      workspaceConfig(await call("workspace-agent-get", { project_id, agent_id }, signal)),
     agents: async (project_id: string, cursor: string | null, signal: AbortSignal, filters?: AgentFilters) =>
       page(await call("project-agent-list", {
         project_id, cursor, include_archived: true, include_runtime: true, ...filters,

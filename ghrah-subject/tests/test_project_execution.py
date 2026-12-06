@@ -216,7 +216,21 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             await release.wait()
         if prompt == "失败":
             return web.json_response({}, status=429)
-        return web.json_response({"choices": [{"message": {"content": f"模型回复：{prompt}"}}]})
+        usage = {
+            "甲一": {
+                "prompt_tokens": 30,
+                "completion_tokens": 5,
+                "prompt_tokens_details": {"cached_tokens": 4},
+            },
+            "甲二": {"prompt_tokens": 0, "completion_tokens": 0},
+            "重启继续": {"prompt_tokens": 8, "completion_tokens": 3},
+        }.get(prompt)
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": f"模型回复：{prompt}"}}],
+                **({"usage": usage} if usage is not None else {}),
+            }
+        )
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", infer)
@@ -324,6 +338,31 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             replacement = await call("project/project-agent-start", scope)
             assert replacement["instance_id"] != first["instance_id"]
             await _wait_state(db, turns["重启继续"], "completed")
+            usage = await call("project/project-agent-usage", {**scope, "window": "all"})
+            assert usage["totals"] == {
+                "calls": 4,
+                "measured_calls": 3,
+                "input_tokens": 38,
+                "output_tokens": 8,
+                "cache_read_tokens": 4,
+                "cache_write_tokens": None,
+                "cache_read_calls": 1,
+                "cache_write_calls": 0,
+            }
+            assert usage["models"][0]["endpoint"] == "fixture-model"
+            assert usage["models"][0]["model"] == "test-model"
+            assert len(usage["rooms"]) == 2
+            filtered = await call(
+                "project/project-agent-usage",
+                {
+                    **scope,
+                    "window": "24h",
+                    "room_id": rooms[1][0].room_id,
+                },
+            )
+            assert filtered["totals"]["calls"] == 2
+            assert filtered["totals"]["measured_calls"] == 1
+            assert filtered["totals"]["input_tokens"] == 8
 
         assert [[message["content"] for message in step] for step in requests[:3]] == [
             ["采用项目模型", "甲一"],

@@ -1,0 +1,129 @@
+"""持久化模型回执的用量，在 Core 内按 Agent 和 Room 汇总。"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from time import time
+
+from ghrah.communication.records import DeliveryClaim
+from ghrah.errors import CoreError
+
+MAX_TOKEN_COUNT = 2**31 - 1
+WINDOW_SECONDS = {"24h": 86_400, "7d": 7 * 86_400, "all": 0}
+TOTALS = """
+    COUNT(*) AS calls, COUNT(input_tokens) AS measured_calls,
+    SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+    SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_tokens) AS cache_write_tokens,
+    COUNT(cache_read_tokens) AS cache_read_calls, COUNT(cache_write_tokens) AS cache_write_calls
+"""
+
+
+def token_count(value: object) -> int | None:
+    """只接受有界的非负整数计量，保留显式零值。"""
+    return value if type(value) is int and 0 <= value <= MAX_TOKEN_COUNT else None
+
+
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    """单次调用的计量，缓存字段为输入的拆分。"""
+
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+
+    @classmethod
+    def from_wire(cls, value: object) -> TokenUsage | None:
+        """校验工作进程返回的计量字段，缺项时保留无计量的回执。"""
+        if not isinstance(value, dict):
+            return None
+        input_tokens = token_count(value.get("input_tokens"))
+        output_tokens = token_count(value.get("output_tokens"))
+        if input_tokens is None or output_tokens is None:
+            return None
+        return cls(
+            input_tokens,
+            output_tokens,
+            token_count(value.get("cache_read_tokens")),
+            token_count(value.get("cache_write_tokens")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MeteredReply:
+    """受信模型端口回执，可同时携带计量和输出失败原因。"""
+
+    call_id: str
+    endpoint: str | None
+    model: str | None
+    text: str | None
+    error: str | None
+    usage: TokenUsage | None
+
+
+class ModelUsage:
+    """用稳定调用 ID 保存已收到的回执，缺少计量的回执也保留。"""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+
+    def record(self, claim: DeliveryClaim, reply: MeteredReply) -> None:
+        """在轮次提交前记录已经收到的模型回执。"""
+        usage = reply.usage
+        turn = claim.turn
+        self._db.execute(
+            """
+            INSERT INTO model_usage (
+                call_id, agent_id, session_id, turn_id, room_id, endpoint, model, purpose,
+                recorded_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'dialogue', ?, ?, ?, ?, ?)
+            ON CONFLICT(call_id) DO NOTHING
+            """,
+            (
+                reply.call_id,
+                claim.run.agent_id,
+                turn.delivery.session_id,
+                turn.turn_id,
+                turn.message.room.room_id if turn.message.room else None,
+                reply.endpoint,
+                reply.model,
+                int(time()),
+                usage.input_tokens if usage else None,
+                usage.output_tokens if usage else None,
+                usage.cache_read_tokens if usage else None,
+                usage.cache_write_tokens if usage else None,
+            ),
+        )
+
+    def summary(self, agent_id: str, window: str, room_id: str | None) -> dict:
+        """汇总选定 Agent 与 Room 的回执，并返回最多二十个端点分组。"""
+        if not isinstance(window, str) or window not in WINDOW_SECONDS:
+            raise CoreError("INVALID_ARGUMENT", "未知 Token 统计窗口")
+        now = int(time())
+        cutoff = now - WINDOW_SECONDS[window] if window != "all" else 0
+        where = "WHERE agent_id = ? AND recorded_at >= ?"
+        values = (agent_id, cutoff)
+        if room_id is not None:
+            where += " AND room_id = ?"
+            values += (room_id,)
+        totals = self._db.execute(f"SELECT {TOTALS} FROM model_usage {where}", values).fetchone()
+        groups = self._db.execute(
+            f"""SELECT endpoint, model, {TOTALS} FROM model_usage {where}
+                GROUP BY endpoint, model ORDER BY calls DESC, endpoint, model LIMIT 21""",
+            values,
+        ).fetchall()
+        rooms = self._db.execute(
+            """SELECT room_id FROM model_usage WHERE agent_id = ? AND room_id IS NOT NULL
+               GROUP BY room_id ORDER BY MAX(recorded_at) DESC, room_id LIMIT 51""",
+            (agent_id,),
+        ).fetchall()
+        return {
+            "window": window,
+            "room_id": room_id,
+            "totals": dict(totals),
+            "models": [dict(row) for row in groups[:20]],
+            "models_truncated": len(groups) > 20,
+            "rooms": [row["room_id"] for row in rooms[:50]],
+            "rooms_truncated": len(rooms) > 50,
+        }

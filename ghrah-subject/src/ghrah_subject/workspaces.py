@@ -25,6 +25,14 @@ from .workspace_store import (
 )
 
 
+class WorkspacePathError(SubjectError):
+    """路径策略拒绝及供 Workspace 表单显示的具体原因。"""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__("ACCESS_DENIED", message)
+        self.reason = reason
+
+
 class Workspaces:
     """持久化项目挂载，目录内容由用户管理。"""
 
@@ -85,12 +93,14 @@ class Workspaces:
         if not exists:
             raise SubjectError("WORKSPACE_UNAVAILABLE", "Workspace 路径必须是目录")
         if not any(location.is_relative_to(root) for root in self._roots):
-            raise SubjectError("ACCESS_DENIED", "目录不在发行版允许的 Workspace 根内")
+            raise WorkspacePathError(
+                "WORKSPACE_PATH_OUTSIDE_ROOTS", "目录不在发行版允许的 Workspace 根内"
+            )
         if any(
             location.is_relative_to(root) or root.is_relative_to(location)
             for root in self.protected
         ):
-            raise SubjectError("ACCESS_DENIED", "目录与受保护的组件数据重叠")
+            raise WorkspacePathError("WORKSPACE_PATH_PROTECTED", "目录与受保护的组件数据重叠")
         return location
 
     def available(self, path: str) -> bool:
@@ -117,9 +127,18 @@ class Workspaces:
             raise SubjectError("NOT_FOUND", "项目下没有该 Workspace 挂载")
         return row
 
-    def list(self, *, project_id: str, cursor: str | None = None, limit: int = PAGE_SIZE) -> dict:
-        """分页读取项目的 Workspace 及当前挂载修订。"""
+    def list(
+        self,
+        *,
+        project_id: str,
+        cursor: str | None = None,
+        limit: int = PAGE_SIZE,
+        include_roots: bool = False,
+    ) -> dict:
+        """分页读取项目挂载及修订，按需报告允许关联的目录根。"""
         after, count = page_args(cursor, limit)
+        if type(include_roots) is not bool:
+            raise SubjectError("INVALID_ARGUMENT", "目录范围选项无效")
         with self.open(project_id) as db:
             number = current_revision(db)
             rows = db.execute(
@@ -129,7 +148,10 @@ class Workspaces:
             items = [self._view(project_id, row, number) for row in rows]
             for item in items:
                 del item["revision"]
-            return {**page(items, limit, "workspace_id"), "revision": number}
+            result = {**page(items, limit, "workspace_id"), "revision": number}
+            if include_roots:
+                result["allowed_roots"] = list(dict.fromkeys(map(str, self._roots)))
+            return result
 
     def get(self, *, project_id: str, workspace_id: str) -> dict:
         """读取一条项目挂载和用于条件写的项目挂载修订。"""

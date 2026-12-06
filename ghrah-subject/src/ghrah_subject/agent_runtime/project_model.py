@@ -2,9 +2,12 @@
 
 import asyncio
 from contextlib import suppress
+from dataclasses import asdict
+from uuid import uuid4
 
 from ghrah.ability.records import BoundTool
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.agents.turn_executor import ModelInput
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError, TextModel
 from ghrah.chat.content import content_blocks
@@ -16,6 +19,7 @@ from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .model_assets import ReadBlock
+from .models import EndpointModel
 from .room_model_assets import RoomModelAssets
 
 SCHEME = "project-agent-model"
@@ -36,7 +40,9 @@ class ProjectTextModel:
         self._caller, self._path, self._domain, self._run = caller, path, domain, run
         self._assets = assets
 
-    async def step(self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...]) -> str:
+    async def step(
+        self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...]
+    ) -> MeteredReply:
         """通过受信 Provider 执行纯文本推理。"""
         if tools or any(not isinstance(item, Message) for item in inputs):
             raise ModelError("MODEL_TOOLS_UNSUPPORTED")
@@ -55,6 +61,7 @@ class ProjectTextModel:
         }
         if len(encode_payload(request)) > MAX_INPUT_BYTES:
             raise ModelError("MODEL_INPUT_TOO_LARGE")
+        call_id = uuid4().hex
         try:
             receipt = await self._caller.open_receipt(self._path, actions=[ACTION])
             handle = receipt["handle_id"]
@@ -76,9 +83,26 @@ class ProjectTextModel:
             raise ModelError("MODEL_TIMEOUT") from exc
         except (RemoteError, OSError) as exc:
             raise ModelError("MODEL_UNAVAILABLE") from exc
-        if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+        if not isinstance(result, dict):
             raise ModelError("INVALID_MODEL_OUTPUT")
-        return result["text"]
+        text, error = result.get("text"), result.get("error")
+        if error is not None:
+            text = None
+        elif not isinstance(text, str):
+            error, text = "INVALID_MODEL_OUTPUT", None
+        endpoint, model_name = result.get("endpoint"), result.get("model")
+        return MeteredReply(
+            call_id,
+            endpoint if isinstance(endpoint, str) and len(endpoint) <= 128 else None,
+            model_name if isinstance(model_name, str) and len(model_name) <= 256 else None,
+            text,
+            error
+            if isinstance(error, str)
+            else "INVALID_MODEL_OUTPUT"
+            if error is not None
+            else None,
+            TokenUsage.from_wire(result.get("usage")),
+        )
 
     async def _infer(self, handle: str, request: dict) -> object:
         invocation = await self._caller.invoke(handle, ACTION, request, timeout_ms=TIMEOUT_MS)
@@ -144,23 +168,43 @@ async def generate_step(
         if blocks and item["role"] != "user":
             raise ProviderFault("INVALID_ARGUMENT", "附件只属于用户消息", effect="NO_EFFECT")
         messages.append(Message(item["role"], item["text"], blocks))
+    usage = None
+    model_name = model.model if isinstance(model, EndpointModel) else None
     try:
         token = arguments.get("attachment_token")
-        if any(message.blocks for message in messages):
+        if isinstance(model, EndpointModel):
+            received = await model.generate_measured(
+                tuple(messages), token if isinstance(token, str) else None, read_asset
+            )
+            result, usage, error = received.text, received.usage, received.error
+        elif any(message.blocks for message in messages):
             generate_with_assets = getattr(model, "generate_with_assets", None)
             if generate_with_assets is None or not isinstance(token, str):
                 raise ModelError("MODEL_ATTACHMENT_UNSUPPORTED")
-            result = await generate_with_assets(tuple(messages), token, read_asset)
+            result, error = await generate_with_assets(tuple(messages), token, read_asset), None
         else:
-            result = await model.generate(tuple(messages))
+            result, error = await model.generate(tuple(messages)), None
     except ModelError as exc:
         raise ProviderFault(exc.code, "模型执行失败", effect="NO_EFFECT") from exc
+    if error is None:
+        error = _reply_error(result)
+    return ProviderResult(
+        {
+            "text": result if error is None else None,
+            "error": error,
+            "endpoint": identity.get("model_endpoint") or None,
+            "model": model_name,
+            "usage": asdict(usage) if usage is not None else None,
+        },
+        "NO_EFFECT",
+    )
+
+
+def _reply_error(result: object) -> str | None:
     if not isinstance(result, str):
-        raise ProviderFault("INVALID_MODEL_OUTPUT", "模型没有返回文本", effect="NO_EFFECT")
+        return "INVALID_MODEL_OUTPUT"
     try:
         size = encoded_size(result)
-    except UnicodeError as exc:
-        raise ProviderFault("INVALID_REPLY", "模型文本编码无效", effect="NO_EFFECT") from exc
-    if size > MAX_REPLY_BYTES:
-        raise ProviderFault("REPLY_TOO_LARGE", "模型回复超过允许大小", effect="NO_EFFECT")
-    return ProviderResult({"text": result}, "NO_EFFECT")
+    except UnicodeError:
+        return "INVALID_REPLY"
+    return "REPLY_TOO_LARGE" if size > MAX_REPLY_BYTES else None

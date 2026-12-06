@@ -14,16 +14,20 @@ test("Project 根节点管理直属 Room 与 Workspace，切换项目和重启�
   const socket = join(directory, "control.sock");
   let runtime;
   try {
-    const original = join(directory, "original");
-    const shared = join(directory, "shared");
-    await Promise.all([mkdir(original), mkdir(shared)]);
+    const allowed = join(directory, "allowed");
+    const original = join(allowed, "original");
+    const shared = join(allowed, "shared");
+    const protectedDir = join(allowed, "protected");
+    const outside = join(directory, "outside");
+    await Promise.all([original, shared, protectedDir, outside].map((path) => mkdir(path, { recursive: true })));
     const note = join(shared, "keep.txt");
     await writeFile(note, "保留目录内容");
     const sample = await readFile(join(root, "examples/subject-project.toml"), "utf8");
     const manifest = join(directory, "test.toml");
     const configured = sample.replaceAll("../ghrah-", `${root}ghrah-`)
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject-data")))
-      .replace('workspace_roots = ["."]', `workspace_roots = ${JSON.stringify([directory])}`)
+      .replace('workspace_roots = ["."]',
+        `workspace_roots = ${JSON.stringify([allowed])}\nworkspace_protected_roots = ${JSON.stringify([protectedDir])}`)
       .replace(`"${root}ghrah-subject/component.toml",`,
         `"${root}ghrah-subject/component.toml", ${JSON.stringify(join(probe, "component.toml"))},`)
       .replace('subject = "ghrah-subject/web/dist"',
@@ -89,6 +93,20 @@ actions = ["read"]
     await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
 
     await views.getByRole("button", { name: "Workspace 管理" }).click();
+    const limits = workspaces.getByRole("region", { name: "允许的目录根" });
+    await expect(limits.getByText(allowed, { exact: true })).toBeVisible();
+    const pathField = workspaces.getByRole("textbox", { name: "本地目录的绝对路径" });
+    await workspaces.getByRole("textbox", { name: "新 Workspace 名称" }).fill("待关联");
+    for (const [path, message] of [
+      [outside, "目录不在发行版允许的范围内"],
+      [allowed, "目录与受保护的组件数据重叠"],
+    ]) {
+      await pathField.fill(path);
+      await workspaces.getByRole("button", { name: "关联目录" }).click();
+      await expect(workspaces.getByRole("alert")).toContainText(message);
+      await expect(pathField).toHaveValue(path);
+      await expect(workspaces.getByRole("textbox", { name: "新 Workspace 名称" })).toHaveValue("待关联");
+    }
     for (const [name, path] of [["原目录", original], ["共享目录", shared]]) {
       await workspaces.getByRole("textbox", { name: "新 Workspace 名称" }).fill(name);
       await workspaces.getByRole("textbox", { name: "本地目录的绝对路径" }).fill(path);

@@ -15,7 +15,7 @@ from . import room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import COLLECTION, MEMBER, AgentControl, ProjectAgents
+from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
 from .room_chat import READ, SEND, RoomChat
@@ -73,7 +73,7 @@ SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
     (BINDING + "/shell", (SHELL,)),
     (PROJECT + r"/agents", COLLECTION),
-    (PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})", MEMBER),
+    (PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})", (*MEMBER, USAGE)),
 )
 REQUEST_ACTIONS = frozenset(
     {"project_create", "room_create", "workspace_attach", "project_agent_create"}
@@ -100,6 +100,7 @@ def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
             *room_attachments.ACTIONS,
+            *WORKSPACE_CONFIG,
             *CHAT_ACTIONS,
         )
     for pattern, actions in SCOPES:
@@ -164,7 +165,9 @@ class ProjectProtocol:
         }
         if agent_management:
             caller, target, control = agent_management
-            agents = ProjectAgents(self._agents, runs, caller, target, AgentControl(control))
+            agents = ProjectAgents(
+                self._agents, runs, caller, target, AgentControl(control), self._rooms
+            )
             candidates.update(agents.handlers())
             members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
             candidates.update(members.handlers())
@@ -224,6 +227,12 @@ class ProjectProtocol:
             handler_signature.bind(*positional, **parameters)
         except TypeError as exc:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
+        if path == BROWSER and action in WORKSPACE_CONFIG:
+            project_id, agent_id = parameters["project_id"], parameters["agent_id"]
+            if action == "workspace_agent_configure":
+                self._agents.writable(project_id, agent_id)
+            else:
+                self._agents.get(project_id=project_id, agent_id=agent_id)
         if action in ADMISSION_WRITES:
             async with self._admission:
                 return await self._dispatch(handler, positional, parameters)

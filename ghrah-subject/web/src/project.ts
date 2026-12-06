@@ -276,6 +276,7 @@ export default defineComponent({
               }),
               viewed?.agent_management && tab?.kind === "agents" && h(AgentPanel, {
                 key: viewed.project_id, host, api, projectId: viewed.project_id, archived: viewed.archived,
+                workspaceAccess: viewed.agent_workspace, usageEnabled: viewed.agent_usage,
               }),
               notice(command.error.value),
             ]),

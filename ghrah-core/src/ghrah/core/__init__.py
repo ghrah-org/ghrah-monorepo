@@ -9,6 +9,7 @@ from pathlib import Path
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
+from ghrah.agents.model_usage import ModelUsage
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor
 from ghrah.communication.records import TurnRecord
 from ghrah.communication.service import MessageService
@@ -23,6 +24,7 @@ class Core:
     agents: AgentDirectory
     messages: MessageService
     abilities: AbilityAccess
+    usage: ModelUsage
     _executor: TurnExecutor
 
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
@@ -59,12 +61,14 @@ def open_core(
         retire_runs(db)
         messages = MessageService(db)
         abilities = AbilityAccess(db, tools or {})
+        usage = ModelUsage(db)
         try:
             yield Core(
                 agents,
                 messages,
                 abilities,
-                TurnExecutor(agents, messages, abilities),
+                usage,
+                TurnExecutor(agents, messages, abilities, usage),
             )
         finally:
             retire_runs(db)

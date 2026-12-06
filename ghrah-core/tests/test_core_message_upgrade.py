@@ -54,7 +54,9 @@ def _legacy_database(path, version: int, *, wrong_reply_session: bool = False):
         other = core.agents.create_session(agent.agent_id, "另一会话")
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA foreign_keys = ON")
-        db.executescript("DROP TABLE turns; DROP TABLE deliveries; DROP TABLE messages;")
+        db.executescript(
+            "DROP TABLE model_usage; DROP TABLE turns; DROP TABLE deliveries; DROP TABLE messages;"
+        )
         db.executescript(_V4_MESSAGES)
         if version < 4:
             db.execute("DROP TABLE project_agent_sources")
@@ -141,6 +143,7 @@ def test_v5_room_delivery_upgrade_keeps_reply_and_leaves_unknown_times_empty(tmp
     with open_core(database):
         pass
     with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DROP TABLE model_usage")
         db.execute("DROP INDEX room_message_scope")
         db.execute("ALTER TABLE messages DROP COLUMN blocks")
         for column in ("submitted_at", "started_at", "finished_at"):

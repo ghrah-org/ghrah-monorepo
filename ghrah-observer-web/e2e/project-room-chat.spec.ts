@@ -37,6 +37,9 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
         choices: [{ message: { content: prompts.length === 1
           ? firstReply : "另一间 Room 的回复" } }],
+        usage: prompts.length === 1 ? {
+          prompt_tokens: 20, completion_tokens: 6, prompt_tokens_details: { cached_tokens: 3 },
+        } : undefined,
       }));
     } catch {
       response.writeHead(400).end();
@@ -112,6 +115,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
 
     const external = { ...scope, project_id: foreign.project_id };
     expect((await post("project-room/transcript", external)).status()).toBe(404);
+    expect((await post("subject/project/project-agent-usage", { ...external, agent_id })).status()).toBe(404);
     expect((await post("project-room/messages", {
       ...external, agent_id, client_request_id: "foreign-post", text: "跨项目投递",
     })).status()).toBe(404);
@@ -230,6 +234,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
         .toMatchObject({ busy: true, turn_id: receipt.deliveries[0].turn_id, instance_id: started.instance_id });
       releaseReply();
       await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
+      await detail.locator("summary").filter({ hasText: "Token 用量" }).click();
+      const usage = detail.getByRole("region", { name: "Token 用量" });
+      await expect(usage.getByText("已计量 1 次模型回执。")).toBeVisible();
+      await expect(usage.locator("dl").first().getByText("26", { exact: true })).toBeVisible();
+      await expect(usage.getByLabel("Room 会话")).toHaveValue("");
+      await usage.getByLabel("Room 会话").selectOption(room_id);
+      await expect(usage.locator("dl").first().getByText("20", { exact: true })).toBeVisible();
     } finally {
       await management.close();
     }
@@ -298,6 +309,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await card.locator(".tc-toggle").click();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
     expect((await call("project-room/transcript", scope)).turns).toEqual(durable);
+    const usage = await call("subject/project/project-agent-usage", { project_id, agent_id, window: "all" });
+    expect(usage.totals).toMatchObject({ calls: 2, measured_calls: 1, input_tokens: 20, output_tokens: 6 });
+    expect(usage.rooms).toEqual(expect.arrayContaining([
+      { room_id, name: "工作讨论更新" }, { room_id: secondRoom.room_id, name: "另室复盘" },
+    ]));
+
 
     const latest = await call("subject/project/room-get", scope);
     const removed = await call("subject/project/room-member-remove", { ...scope, agent_id, expected_revision: latest.revision });

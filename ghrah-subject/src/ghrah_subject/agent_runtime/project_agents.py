@@ -24,6 +24,7 @@ ACTIONS = (
     "project_agent_configure",
     "project_agent_model",
     "project_room_session",
+    "project_agent_usage",
 )
 
 
@@ -51,7 +52,7 @@ class ProjectAgents:
         self._handlers = dict(
             zip(
                 ACTIONS,
-                (self.create, self.get, self.configure, self.get, self.room_session),
+                (self.create, self.get, self.configure, self.get, self.room_session, self.usage),
                 strict=True,
             )
         )
@@ -151,6 +152,14 @@ class ProjectAgents:
             else None
         )
         return ProviderResult({**asdict(agent), **source, "turn_id": turn_id}, "NO_EFFECT")
+
+    def usage(
+        self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None
+    ) -> ProviderResult:
+        """汇总指定项目 Agent 的模型用量。"""
+        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        room = _id(room_id) if room_id is not None else None
+        return ProviderResult(self._core.usage.summary(agent_id, window, room), "NO_EFFECT")
 
     def room_session(self, *, project_id: str, room_id: str, agent_id: str) -> ProviderResult:
         """为已归属当前 Project 的 Agent 建立 Room 会话。"""

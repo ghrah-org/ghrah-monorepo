@@ -3,7 +3,9 @@ import type { PropType } from "vue";
 import { defineComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
 import { AgentCreation } from "./agent-creation.ts";
 import { agentCard, agentFilters, agentPhaseLabel } from "./agent-directory.ts";
-import type { AgentFilters, AgentRuntimeSummary, ManagementApi, ProjectAgent } from "./api.ts";
+import { AgentUsage } from "./agent-usage.ts";
+import { AgentWorkspace } from "./agent-workspace.ts";
+import type { AgentFilters, AgentRuntimeSummary, AgentWorkspaceStatus, ManagementApi, ProjectAgent } from "./api.ts";
 import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
 import { templatesApi } from "./template-client.ts";
 
@@ -15,7 +17,7 @@ interface Detail extends ProjectAgent {
     busy: boolean | null;
     details?: { config_revision?: number };
   };
-  workspace: { current: string | null; next_start: string | null; problem: { message: string } | null };
+  workspace: AgentWorkspaceStatus;
 }
 
 const STATUS_INTERVAL = 2000;
@@ -75,6 +77,8 @@ export const AgentPanel = defineComponent({
     api: { type: Object as PropType<ManagementApi>, required: true },
     projectId: { type: String, required: true },
     archived: { type: Boolean, required: true },
+    usageEnabled: Boolean,
+    workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
   setup(props) {
     const panelId = useId();
@@ -233,9 +237,6 @@ export const AgentPanel = defineComponent({
         current.core === null && h("p", "Core 配置暂不可用。"),
         current.core && configRevision !== undefined && configRevision !== current.core.config_revision &&
           h("p", "已保存的新配置将在下次启动时生效。"),
-        h("p", "当前工作目录 " + (current.workspace.current ?? "未绑定")),
-        h("p", "下次启动工作目录 " + (current.workspace.next_start ?? "未配置")),
-        current.workspace.problem && notice(current.workspace.problem.message),
         h("div", { class: "project-agent-actions" }, [
           editable && (state.phase === "disabled" || state.phase === "failed") && h("button", {
             type: "button", disabled: busy || !!error.value, onClick: () => changeLifecycle("start", item),
@@ -252,6 +253,18 @@ export const AgentPanel = defineComponent({
           }, current.archived ? "恢复 Agent" : "归档 Agent"),
         ]),
         editable && h(AgentForms, { item, busy, modelNames: names.value, run: command.run }),
+        props.usageEnabled && h(AgentUsage, {
+          key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,
+        }),
+        props.workspaceAccess ? h(AgentWorkspace, {
+          key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,
+          runtime: current.workspace, editable: editable && props.workspaceAccess === "write",
+          refreshAgent: () => readDetail(true),
+        }) : [
+          h("p", `当前工作目录 ${current.workspace.current ?? "未绑定"}`),
+          h("p", `下次启动工作目录 ${current.workspace.next_start ?? "未配置"}`),
+          current.workspace.problem && notice(current.workspace.problem.message),
+        ],
       ];
     }
 

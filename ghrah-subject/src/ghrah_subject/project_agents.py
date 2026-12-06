@@ -9,6 +9,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
+from .rooms import Rooms
 from .storage import SubjectError, Write
 from .validation import PAGE_SIZE, page, page_args, resource_id
 from .workspace_runs import WorkspaceRuns
@@ -22,7 +23,8 @@ MEMBER = (
     "project_agent_start",
     "project_agent_stop",
 )
-ACTIONS = (*COLLECTION, *MEMBER)
+USAGE = "project_agent_usage"
+ACTIONS = (*COLLECTION, *MEMBER, USAGE)
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
 
@@ -81,9 +83,10 @@ class ProjectAgents:
         caller: KernelClient,
         target: str,
         control: AgentControl,
+        rooms: Rooms,
     ) -> None:
         self._store, self._workspace, self._caller = store, workspace, caller
-        self._target, self._control = target, control
+        self._target, self._control, self._rooms = target, control, rooms
 
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
@@ -96,6 +99,7 @@ class ProjectAgents:
             self.configure,
             self.start,
             self.stop,
+            self.usage,
         )
         return dict(zip(ACTIONS, methods, strict=True))
 
@@ -251,6 +255,23 @@ class ProjectAgents:
             "runtime": {**runtime, "busy": turn is not None if matching else None, "turn_id": turn},
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
+
+    async def usage(
+        self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None
+    ) -> dict:
+        """读回 Agent 用量，并按项目归属显示已有模型回执的 Room。"""
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        if room_id is not None:
+            self._rooms.get(project_id=project_id, room_id=room_id)
+        usage = await self._core(
+            USAGE,
+            {"project_id": project_id, "agent_id": agent_id, "window": window, "room_id": room_id},
+        )
+        usage["rooms"] = [
+            {"room_id": key, "name": self._rooms.get(project_id=project_id, room_id=key)["name"]}
+            for key in usage["rooms"]
+        ]
+        return usage
 
     async def configure(
         self,

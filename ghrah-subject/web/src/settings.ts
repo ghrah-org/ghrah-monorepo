@@ -6,19 +6,11 @@ import { settingsStyles } from "./settings-styles.ts";
 import { StorageSettingsPage } from "./storage-settings.ts";
 
 const pages = [
-  { id: "general", title: "通用", mark: "G" },
   { id: "agent-templates", title: "Agent 模板", mark: "A" },
   { id: "ability", title: "Ability 配置", mark: "A" },
   { id: "connections", title: "模型与 MCP", mark: "C" },
   { id: "storage", title: "目录与存储", mark: "D" },
-  { id: "plugins", title: "插件", mark: "P" },
-  { id: "tasks", title: "任务归因", mark: "T" },
-  { id: "archived", title: "已归档资源", mark: "A" },
 ] as const;
-
-function isRoute(value: string): value is SettingsRoute {
-  return value === "agent-templates" || value === "ability" || value === "connections" || value === "storage";
-}
 
 export default defineComponent({
   inheritAttrs: false,
@@ -91,7 +83,6 @@ export default defineComponent({
 
     return () => {
       const views = pages.flatMap(({ id }) => {
-        if (!isRoute(id)) return [];
         const view = id === "storage" ? [h(StorageSettingsPage, { host: props.host })] : slots[id]?.(scopes[id]);
         return view?.some((vnode) => vnode.type !== Comment) ? [{ id, view }] : [];
       });
@@ -139,8 +130,8 @@ export default defineComponent({
             h("nav", { class: "instance-settings-nav", "aria-label": "实例设置导航" }, pages.map(({ id, title, mark }) =>
               h("button", {
                 key: id, type: "button", "aria-current": id === active ? "page" : undefined,
-                disabled: !isRoute(id) || !available.includes(id) || pending,
-                onClick: () => { if (isRoute(id)) request(id); },
+                disabled: !available.includes(id) || pending,
+                onClick: () => request(id),
               }, [h("span", { "aria-hidden": "true" }, mark), title]))),
           ]),
           h("div", { class: "instance-settings-main" }, [

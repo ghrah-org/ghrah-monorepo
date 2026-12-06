@@ -65,11 +65,16 @@ class WorkspaceRuns:
             if self._workspaces.available(row["path"])
         }
 
-    def _roots(self, paths: list[str], mounts: dict[str, Path]) -> tuple[Path, ...]:
+    def _roots(
+        self, paths: list[str], mounts: dict[str, Path], saved: list[str]
+    ) -> tuple[Path, ...]:
         if not isinstance(paths, list) or len(paths) > MAX_ROOTS:
             raise SubjectError("INVALID_ARGUMENT", "Workspace 授权目录列表过长或无效")
         resolved = set()
         for path in paths:
+            if isinstance(path, str) and path in saved:
+                resolved.add(Path(path))
+                continue
             location = self._workspaces.location(path)
             if not any(location.is_relative_to(root) for root in mounts.values()):
                 raise SubjectError("ACCESS_DENIED", "授权目录超出项目挂载")
@@ -125,6 +130,8 @@ class WorkspaceRuns:
         with self._workspaces.open(project_id, writable=True) as db, transaction(db):
             previous = self._view(db, project_id, agent_id)
             revision(expected_revision, previous["revision"])
+            mounts = self._mounts(db)
+            cwd = None
             if override is not None:
                 if not isinstance(override, dict) or not {"workspace_id"} <= override.keys() <= {
                     "workspace_id",
@@ -145,11 +152,23 @@ class WorkspaceRuns:
                     "workspace_id": resource_id(override["workspace_id"]),
                     "subpath": str(Path(subpath)),
                 }
-                self._resolve(self._mounts(db), Location(**override))
-            mounts = self._mounts(db)
-            reads, writes = self._roots(read_roots, mounts), self._roots(write_roots, mounts)
+                if override != previous["override"]:
+                    cwd = Path(self._resolve(mounts, Location(**override)))
+            reads = self._roots(read_roots, mounts, previous["read_roots"])
+            writes = self._roots(write_roots, mounts, previous["write_roots"])
             if any(not any(write.is_relative_to(read) for read in reads) for write in writes):
                 raise SubjectError("ACCESS_DENIED", "写根必须位于同一 Agent 已获授的读根之内")
+            added = (set(reads) - set(map(Path, previous["read_roots"]))) | (
+                set(writes) - set(map(Path, previous["write_roots"]))
+            )
+            if added or cwd is not None:
+                private = self._workspaces.private_paths(project_id, set(mounts.values()))
+                if any(
+                    root.is_relative_to(path) or path.is_relative_to(root)
+                    for root in added
+                    for path in private
+                ) or (cwd is not None and any(cwd.is_relative_to(path) for path in private)):
+                    raise SubjectError("ACCESS_DENIED", "授权目录或工作目录涉及其他项目的独占路径")
             read, write = list(map(str, reads)), list(map(str, writes))
             if (override, read, write) == (
                 previous["override"],

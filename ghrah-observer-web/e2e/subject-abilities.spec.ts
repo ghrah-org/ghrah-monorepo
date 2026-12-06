@@ -102,6 +102,8 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(abilityEntry).toBeHidden();
     await openAbility();
     await expect(dialog).toBeVisible();
+    await expect(nav.getByRole("button")).toHaveCount(4);
+    await expect(nav.getByRole("button", { name: "模型与 MCP", exact: true })).toBeEnabled();
     expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
     for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 570 }]) {
       await page.setViewportSize(size);

@@ -8,6 +8,7 @@ from typing import Protocol
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.directory import AgentDirectory, AgentRun
+from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
@@ -53,7 +54,7 @@ class ToolModel(Protocol):
 
     async def step(
         self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...]
-    ) -> str | ToolCall:
+    ) -> str | ToolCall | MeteredReply:
         """返回本轮回复或请求执行一个可见工具。"""
         ...
 
@@ -62,11 +63,16 @@ class TurnExecutor:
     """在明确的投递领取范围内推进一个模型轮次。"""
 
     def __init__(
-        self, agents: AgentDirectory, messages: MessageService, abilities: AbilityAccess
+        self,
+        agents: AgentDirectory,
+        messages: MessageService,
+        abilities: AbilityAccess,
+        usage: ModelUsage,
     ) -> None:
         self._agents = agents
         self._messages = messages
         self._abilities = abilities
+        self._usage = usage
         self._current: ContextVar[_ActiveCall | None] = ContextVar("ability_call", default=None)
 
     def active_session(self, run: AgentRun) -> str | None:
@@ -115,6 +121,11 @@ class TurnExecutor:
             self._messages.require_claim(claim)
             tools = self._abilities.tools(claim.run)
             answer = await _model_step(model, tuple(inputs), tools)
+            if isinstance(answer, MeteredReply):
+                self._usage.record(claim, answer)
+                if answer.error is not None:
+                    raise ModelError(answer.error)
+                answer = answer.text
             if isinstance(answer, str):
                 self._messages.require_claim(claim)
                 if getattr(
@@ -146,7 +157,7 @@ class TurnExecutor:
 
 async def _model_step(
     model: ToolModel, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...]
-) -> str | ToolCall:
+) -> str | ToolCall | MeteredReply:
     try:
         return await model.step(inputs, tools)
     except ModelError:

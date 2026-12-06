@@ -8,6 +8,7 @@ from ghrah_kernel.provider import ProviderFault
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.project_agents import AgentControl, ProjectAgents
 from ghrah_subject.projects import Projects
+from ghrah_subject.rooms import Rooms
 from ghrah_subject.storage import open_database
 from ghrah_subject.template_store import Templates
 from ghrah_subject.workspace_runs import WorkspaceRuns
@@ -55,6 +56,7 @@ async def test_agent_search_and_live_filter_scan_past_the_first_page(tmp_path):
             Mock(spec=KernelClient),
             "",
             control,
+            Rooms(db),
         )
         filters = {"project_id": project, "query": "STRASSE", "phase": "ready", "limit": 1}
         first = await directory.list(**filters)

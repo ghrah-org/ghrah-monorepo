@@ -11,6 +11,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from ghrah.chat.actor import Message, ModelError, TextModel
 
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
+from .model_receipts import EndpointReply, read_usage
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 
 CHAT = "openai.chat_completions"
@@ -107,12 +108,22 @@ class EndpointModel:
 
     async def generate(self, messages: tuple[Message, ...]) -> str:
         """提交一轮文本推理，保留对端错误类别。"""
-        return await self._send(self._request(messages))
+        return (await self.generate_measured(messages)).require_text()
 
     async def generate_with_assets(
         self, messages: tuple[Message, ...], token: str, read: ReadBlock
     ) -> str:
         """读取已授权附件，按已配置的模型接口编码图像和文本文件。"""
+        return (await self.generate_measured(messages, token, read)).require_text()
+
+    async def generate_measured(
+        self, messages: tuple[Message, ...], token: str | None = None, read: ReadBlock | None = None
+    ) -> EndpointReply:
+        """调用模型并保留计量，即使收到的输出无法用于当前轮次。"""
+        if not any(message.blocks for message in messages):
+            return await self._send(self._request(messages))
+        if token is None or read is None:
+            raise ModelError("MODEL_ATTACHMENT_UNSUPPORTED")
         if self.supports_vision is False and any(
             block.type == "image" for message in messages for block in message.blocks
         ):
@@ -141,7 +152,7 @@ class EndpointModel:
         mime = header.removeprefix("data:").removesuffix(";base64")
         return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
 
-    async def _send(self, body: dict) -> str:
+    async def _send(self, body: dict) -> EndpointReply:
         try:
             async with self.session.post(
                 self.url,
@@ -157,13 +168,20 @@ class EndpointModel:
                     raise ModelError("MODEL_ACCESS_DENIED")
                 if response.status != 200:
                     raise ModelError("MODEL_REQUEST_FAILED")
-                return self._response(await response.json())
+                result = await response.json()
         except TimeoutError as exc:
             raise ModelError("MODEL_TIMEOUT") from exc
         except (ClientError, KeyError, IndexError, ValueError, TypeError) as exc:
             if isinstance(exc, ModelError):
                 raise
             raise ModelError("MODEL_UNAVAILABLE") from exc
+        usage = read_usage(self.format, result.get("usage")) if isinstance(result, dict) else None
+        try:
+            return EndpointReply(self._response(result), usage)
+        except ModelError as exc:
+            return EndpointReply(None, usage, exc.code)
+        except KeyError, IndexError, ValueError, TypeError, AttributeError:
+            return EndpointReply(None, usage, "MODEL_UNAVAILABLE")
 
 
 class OfflineModel:

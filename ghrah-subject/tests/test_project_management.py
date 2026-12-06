@@ -5,6 +5,7 @@ import pytest
 from ghrah_subject.projects import Projects
 from ghrah_subject.rooms import Rooms
 from ghrah_subject.storage import SubjectError, once, open_database
+from ghrah_subject.workspace_runs import WorkspaceRuns
 from ghrah_subject.workspace_store import FILE
 from ghrah_subject.workspaces import Workspaces
 
@@ -54,6 +55,48 @@ def test_project_room_archive_scope_revision_and_reopen(tmp_path):
             project_id=first, room_id=room_id, expected_revision=restored["revision"], name="会议"
         ).value
         assert updated["room_id"] == room_id and updated["name"] == "会议"
+
+
+def test_workspace_grant_removal_survives_an_unavailable_saved_directory(tmp_path):
+    workspace = tmp_path / "workspace"
+    missing, output = workspace / "missing", workspace / "out"
+    missing.mkdir(parents=True)
+    output.mkdir()
+    with open_database(tmp_path / "project.sqlite3") as db:
+        workspaces = Workspaces(db, [str(workspace)])
+        runs = WorkspaceRuns(workspaces)
+        project_id = (
+            Projects(db).create("admin", request_id="project", name="项目").value["project_id"]
+        )
+        mount = workspaces.attach(
+            "admin",
+            request_id="workspace",
+            project_id=project_id,
+            expected_revision=0,
+            name="工作区",
+            path=str(workspace),
+        ).value
+        scope = {"project_id": project_id, "agent_id": "agent"}
+        override = {"workspace_id": mount["workspace_id"], "subpath": missing.name}
+        initial = runs.configure(
+            **scope,
+            expected_revision=mount["revision"],
+            override=override,
+            read_roots=[str(missing), str(output)],
+            write_roots=[str(output)],
+        ).value
+
+        missing.rmdir()
+        revoked = runs.configure(
+            **scope,
+            expected_revision=initial["revision"],
+            override=override,
+            read_roots=[str(missing)],
+            write_roots=[],
+        ).value
+        assert revoked["read_roots"] == [str(missing)] and revoked["write_roots"] == []
+        assert revoked["override"] == override and revoked["next_start"] is None
+        assert revoked["problem"]["code"] == "WORKSPACE_UNAVAILABLE"
 
 
 def test_workspace_scope_default_and_atomic_detach(tmp_path):
