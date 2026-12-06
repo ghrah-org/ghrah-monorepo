@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolHandler, ToolRef
+from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.model_usage import ModelUsage
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor
@@ -26,6 +27,11 @@ class Core:
     abilities: AbilityAccess
     usage: ModelUsage
     _executor: TurnExecutor
+
+    @property
+    def action_chains(self) -> ActionChains:
+        """读取 Core 持久化的 Agent 会话执行链。"""
+        return self.messages.action_chains
 
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """用宿主提供的模型和获授工具推进该 Agent 的下一个轮次。"""

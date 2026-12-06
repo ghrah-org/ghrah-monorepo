@@ -71,6 +71,7 @@ class TurnExecutor:
     ) -> None:
         self._agents = agents
         self._messages = messages
+        self._chains = messages.action_chains
         self._abilities = abilities
         self._usage = usage
         self._current: ContextVar[_ActiveCall | None] = ContextVar("ability_call", default=None)
@@ -120,12 +121,16 @@ class TurnExecutor:
         while True:
             self._messages.require_claim(claim)
             tools = self._abilities.tools(claim.run)
+            self._chains.step(claim, "model_requested")
             answer = await _model_step(model, tuple(inputs), tools)
-            if isinstance(answer, MeteredReply):
-                self._usage.record(claim, answer)
-                if answer.error is not None:
-                    raise ModelError(answer.error)
-                answer = answer.text
+            receipt = answer if isinstance(answer, MeteredReply) else None
+            if receipt:
+                self._usage.record(claim, receipt)
+            self._chains.step(claim, "model_replied", call_id=receipt.call_id if receipt else None)
+            if receipt:
+                if receipt.error is not None:
+                    raise ModelError(receipt.error)
+                answer = receipt.text
             if isinstance(answer, str):
                 self._messages.require_claim(claim)
                 if getattr(
@@ -142,11 +147,15 @@ class TurnExecutor:
             if tool is None:
                 raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
             self._messages.require_claim(claim)
+            self._chains.step(
+                claim, "tool_requested", call_id=answer.call_id, tool_name=answer.name
+            )
             token = self._current.set(_ActiveCall(claim, answer.visible_text, previous_text))
             try:
                 result = await self._abilities.execute(claim.run, tool, answer.arguments)
             finally:
                 self._current.reset(token)
+            self._chains.step(claim, "tool_returned", call_id=answer.call_id, tool_name=answer.name)
             if isinstance(result, TurnCompletion):
                 return result.text
             if answer.visible_text.strip():

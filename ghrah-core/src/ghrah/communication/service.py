@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import uuid4
 
+from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.queries import TURN_VIEW, recent_turns, turn_record, validate_page
@@ -39,7 +40,7 @@ class MessageService:
     """由 Core 独占写入消息、接收进度与回复。"""
 
     def __init__(self, db: sqlite3.Connection) -> None:
-        self._db = db
+        self._db, self.action_chains = db, ActionChains(db)
 
     def accept_external(
         self, sender_id: str, agent_id: str, session_id: str, submission: Submission
@@ -271,7 +272,9 @@ class MessageService:
             """,
                 (run.instance_id, row["delivery_id"]),
             )
-            return DeliveryClaim(run, self.turn(run.agent_id, row["turn_id"]))
+            claim = DeliveryClaim(run, self.turn(run.agent_id, row["turn_id"]))
+            self.action_chains.begin(claim)
+            return claim
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
         """返回本次实例仍在处理的投递。"""

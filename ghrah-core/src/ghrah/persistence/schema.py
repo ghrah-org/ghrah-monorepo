@@ -2,6 +2,7 @@
 
 import sqlite3
 
+from ghrah.persistence.action_chain_schema import ACTION_CHAIN_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
 from ghrah.persistence.message_schema import (
     MESSAGE_SCHEMA,
@@ -9,7 +10,7 @@ from ghrah.persistence.message_schema import (
     migrate_message_deliveries,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 PROJECT_AGENT_SOURCES = """
@@ -133,6 +134,7 @@ SCHEMA = (
     """,
     PROJECT_AGENT_SOURCES,
     *MODEL_USAGE_SCHEMA,
+    *ACTION_CHAIN_SCHEMA,
 )
 
 
@@ -142,7 +144,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
-    if owner == APPLICATION_ID and version in (2, 3, 4, 5, 6, 7):
+    if owner == APPLICATION_ID and 2 <= version < SCHEMA_VERSION:
         with transaction(db):
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
@@ -156,7 +158,10 @@ def initialize_database(db: sqlite3.Connection) -> None:
                         db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
                     db.execute(ROOM_MESSAGE_INDEX)
                 db.execute("ALTER TABLE messages ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'")
-            for statement in MODEL_USAGE_SCHEMA:
+            if version < 8:
+                for statement in MODEL_USAGE_SCHEMA:
+                    db.execute(statement)
+            for statement in ACTION_CHAIN_SCHEMA:
                 db.execute(statement)
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         return

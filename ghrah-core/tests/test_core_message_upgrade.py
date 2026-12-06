@@ -54,6 +54,7 @@ def _legacy_database(path, version: int, *, wrong_reply_session: bool = False):
         other = core.agents.create_session(agent.agent_id, "另一会话")
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA foreign_keys = ON")
+        _remove_action_chains(db)
         db.executescript(
             "DROP TABLE model_usage; DROP TABLE turns; DROP TABLE deliveries; DROP TABLE messages;"
         )
@@ -88,6 +89,14 @@ def _legacy_database(path, version: int, *, wrong_reply_session: bool = False):
             )
             db.execute("INSERT INTO turns VALUES (?, ?)", (turn, delivery))
     return agent.agent_id, session.session_id
+
+
+def _remove_action_chains(db: sqlite3.Connection) -> None:
+    db.executescript("""
+        DROP TRIGGER action_chain_settle_turn;
+        DROP TABLE action_chain_nodes;
+        DROP TABLE action_chain_branches;
+    """)
 
 
 @pytest.mark.parametrize("version", [2, 3, 4])
@@ -143,6 +152,7 @@ def test_v5_room_delivery_upgrade_keeps_reply_and_leaves_unknown_times_empty(tmp
     with open_core(database):
         pass
     with closing(sqlite3.connect(database)) as db, db:
+        _remove_action_chains(db)
         db.execute("DROP TABLE model_usage")
         db.execute("DROP INDEX room_message_scope")
         db.execute("ALTER TABLE messages DROP COLUMN blocks")
@@ -174,3 +184,32 @@ def test_v5_room_delivery_upgrade_keeps_reply_and_leaves_unknown_times_empty(tmp
     with open_core(database) as core:
         persisted = core.messages.room_turns(room, limit=1)
         assert persisted == (result,)
+
+
+def test_v8_upgrade_preserves_turn_history_and_starts_chain_on_new_execution(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("已有 Agent", "worker")
+        (session,) = core.agents.sessions(agent.agent_id)
+        run = core.agents.attach_run(agent.agent_id, "old-run")
+        core.messages.accept_external(
+            "viewer", agent.agent_id, session.session_id, Submission("old", "旧请求")
+        )
+        old_turn = core.messages.complete(core.messages.claim(run), "旧回复")
+    with closing(sqlite3.connect(database)) as db, db:
+        _remove_action_chains(db)
+        db.execute("PRAGMA user_version = 8")
+
+    with open_core(database) as core:
+        assert core.messages.mailbox(agent.agent_id, session.session_id) == (old_turn,)
+        assert core.action_chains.branches(agent.agent_id, session.session_id) == ()
+        run = core.agents.attach_run(agent.agent_id, "new-run")
+        core.messages.accept_external(
+            "viewer", agent.agent_id, session.session_id, Submission("new", "新请求")
+        )
+        claim = core.messages.claim(run)
+        failed = core.messages.fail(claim, "MODEL_FAILED")
+        (branch,) = core.action_chains.branches(agent.agent_id, session.session_id)
+        nodes = core.action_chains.history(agent.agent_id, session.session_id, branch.branch_id)
+        assert [node.kind for node in nodes] == ["turn_failed", "turn_started", "root"]
+        assert nodes[0].turn_id == failed.turn_id and nodes[0].error_code == "MODEL_FAILED"

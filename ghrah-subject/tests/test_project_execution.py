@@ -380,6 +380,35 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             assert outcomes["等待停止"].delivery.state == DeliveryState.INTERRUPTED
             assert outcomes["重启继续"].delivery.instance_id == replacement["instance_id"]
             assert outcomes["重启继续"].reply.text == "模型回复：重启继续"
+            terminal_nodes = {}
+            for _, target in rooms:
+                (branch,) = core.action_chains.branches(target.agent_id, target.session_id)
+                nodes = core.action_chains.history(
+                    target.agent_id, target.session_id, branch.branch_id
+                )
+                assert nodes[0].node_id == branch.head_node_id
+                assert nodes[-1].kind == "root"
+                assert [node.parent_node_id for node in nodes[:-1]] == [
+                    node.node_id for node in nodes[1:]
+                ]
+                assert any(node.call_id for node in nodes if node.kind == "model_replied")
+                terminal_nodes.update(
+                    {
+                        node.turn_id: node
+                        for node in nodes
+                        if node.kind
+                        in (
+                            "turn_completed",
+                            "turn_failed",
+                            "turn_interrupted",
+                        )
+                    }
+                )
+            for outcome in outcomes.values():
+                node = terminal_nodes[outcome.turn_id]
+                assert node.kind == f"turn_{outcome.delivery.state}"
+                assert node.instance_id == outcome.delivery.instance_id
+                assert node.error_code == outcome.delivery.error
     finally:
         release.set()
         await runner.cleanup()
