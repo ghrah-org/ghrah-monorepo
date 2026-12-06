@@ -75,7 +75,9 @@ class ProjectAgents:
                 strict=True,
             )
         )
-        self._handlers.update(AgentManager(core, abilities or AbilityApi(core, library)).handlers())
+        self._handlers.update(
+            AgentManager(core, abilities or AbilityApi(core, library), execution).handlers()
+        )
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """严格分发受信 Agent 请求。"""

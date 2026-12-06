@@ -93,6 +93,8 @@ def _legacy_database(path, version: int, *, wrong_reply_session: bool = False):
 
 def _remove_action_chains(db: sqlite3.Connection) -> None:
     db.executescript("""
+        DROP TABLE context_checkpoints;
+        DROP TABLE context_requests;
         DROP TRIGGER action_chain_settle_turn;
         DROP TABLE action_chain_nodes;
         DROP TABLE action_chain_branches;
@@ -213,3 +215,30 @@ def test_v8_upgrade_preserves_turn_history_and_starts_chain_on_new_execution(tmp
         nodes = core.action_chains.history(agent.agent_id, session.session_id, branch.branch_id)
         assert [node.kind for node in nodes] == ["turn_failed", "turn_started", "root"]
         assert nodes[0].turn_id == failed.turn_id and nodes[0].error_code == "MODEL_FAILED"
+
+
+def test_v9_upgrade_preserves_chain_identity_and_enables_context_writes(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("已有链的 Agent", "worker").agent_id
+        (session,) = core.agents.sessions(agent)
+        run = core.agents.attach_run(agent, "old-run")
+        core.messages.accept_external(
+            "viewer", agent, session.session_id, Submission("old", "旧请求")
+        )
+        core.messages.complete(core.messages.claim(run), "旧回复")
+        branches = core.action_chains.branches(agent, session.session_id)
+        history = core.action_chains.history(agent, session.session_id, branches[0].branch_id)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.executescript("DROP TABLE context_checkpoints; DROP TABLE context_requests;")
+        db.execute("PRAGMA user_version = 9")
+
+    with open_core(database) as core:
+        assert core.action_chains.branches(agent, session.session_id) == branches
+        assert (
+            core.action_chains.history(agent, session.session_id, branches[0].branch_id) == history
+        )
+        context, changed = core.contexts.create(agent, "独立上下文", "new-context")
+        assert changed and context["session_id"] != session.session_id
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -68,7 +68,9 @@ class ModelUsage:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
-    def record(self, claim: DeliveryClaim, reply: MeteredReply) -> None:
+    def record(
+        self, claim: DeliveryClaim, reply: MeteredReply, *, purpose: str = "dialogue"
+    ) -> None:
         """在轮次提交前记录已经收到的模型回执。"""
         usage = reply.usage
         turn = claim.turn
@@ -77,7 +79,7 @@ class ModelUsage:
             INSERT INTO model_usage (
                 call_id, agent_id, session_id, turn_id, room_id, endpoint, model, purpose,
                 recorded_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'dialogue', ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(call_id) DO NOTHING
             """,
             (
@@ -88,6 +90,7 @@ class ModelUsage:
                 turn.message.room.room_id if turn.message.room else None,
                 reply.endpoint,
                 reply.model,
+                purpose,
                 int(time()),
                 usage.input_tokens if usage else None,
                 usage.output_tokens if usage else None,

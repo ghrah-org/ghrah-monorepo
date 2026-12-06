@@ -1,4 +1,4 @@
-import type { ManagementApi, Page } from "./api.ts";
+import type { AgentSession, ManagementApi, Page } from "./api.ts";
 
 export interface AgentScope {
   project_id: string;
@@ -81,11 +81,11 @@ function branch(value: unknown, scope: SessionScope): ChainBranch {
   };
 }
 
-function node(value: unknown, scope: SessionScope, branchId: string): ChainNode {
+function node(value: unknown, scope: SessionScope): ChainNode {
   const data = record(value);
-  if (data.session_id !== scope.session_id || data.branch_id !== branchId) throw new TypeError("节点归属不匹配");
+  if (data.session_id !== scope.session_id) throw new TypeError("节点归属不匹配");
   return {
-    node_id: text(data.node_id), session_id: data.session_id, branch_id: data.branch_id,
+    node_id: text(data.node_id), session_id: data.session_id, branch_id: text(data.branch_id),
     sequence: text(data.sequence), kind: text(data.kind), recorded_at: text(data.recorded_at),
     parent_node_id: nullable(data.parent_node_id), turn_id: nullable(data.turn_id),
     instance_id: nullable(data.instance_id), call_id: nullable(data.call_id),
@@ -118,12 +118,17 @@ export function agentManagerApi(api: ManagementApi) {
     },
     async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode>> {
       const result = record(await api.call("project-agent-chain-history", { ...scope, branch_id, before }, signal));
-      return { items: rows(result.items, (item) => node(item, scope, branch_id)), next: nullable(result.next_cursor), revision: null };
+      return { items: rows(result.items, (item) => node(item, scope)), next: nullable(result.next_cursor), revision: null };
     },
-    async node(scope: SessionScope, branchId: string, node_id: string, signal: AbortSignal) {
-      const result = node(await api.call("project-agent-chain-node", { ...scope, node_id }, signal), scope, branchId);
+    async node(scope: SessionScope, node_id: string, signal: AbortSignal) {
+      const result = node(await api.call("project-agent-chain-node", { ...scope, node_id }, signal), scope);
       if (result.node_id !== node_id) throw new TypeError("节点标识不匹配");
       return result;
+    },
+    async compactionStatus(scope: SessionScope, request_id: string, signal: AbortSignal) {
+      const value = compaction(await api.call("project-agent-context-status", { ...scope, request_id }, signal), scope);
+      if (value.requestId !== request_id) throw new TypeError("压缩请求标识不匹配");
+      return value;
     },
     async abilities(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<AgentAbility>> {
       const after = cursor === null ? null : abilityRef(JSON.parse(cursor));
@@ -132,4 +137,33 @@ export function agentManagerApi(api: ManagementApi) {
       return { items: rows(result.items, ability), next, revision: null };
     },
   };
+}
+
+export function createdContext(value: unknown): AgentSession {
+  const data = record(value);
+  if (data.room !== null) throw new TypeError("新建上下文必须是独立会话");
+  return { session_id: text(data.session_id), name: text(data.name), room: null };
+}
+
+export function forkedBranch(value: unknown, scope: SessionScope, nodeId: string): ChainBranch {
+  const result = branch(value, scope);
+  if (result.head_node_id !== nodeId) throw new TypeError("分支起点不匹配");
+  return result;
+}
+
+export type CompactionReceipt =
+  | { requestId: string; state: "running" }
+  | { requestId: string; state: "done"; outcome: "compacted" | "unchanged" }
+  | { requestId: string; state: "failed"; error: string };
+
+export function compaction(value: unknown, scope: SessionScope): CompactionReceipt {
+  const data = record(value);
+  if (data.session_id !== scope.session_id) throw new TypeError("压缩回执会话不匹配");
+  const requestId = text(data.request_id);
+  if (data.state === "running") return { requestId, state: data.state };
+  if (data.state === "done" && (data.outcome === "compacted" || data.outcome === "unchanged")) {
+    return { requestId, state: data.state, outcome: data.outcome };
+  }
+  if (data.state === "failed") return { requestId, state: data.state, error: text(data.error) };
+  throw new TypeError("压缩状态无效");
 }

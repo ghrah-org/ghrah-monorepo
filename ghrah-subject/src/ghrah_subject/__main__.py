@@ -125,7 +125,7 @@ async def run() -> None:
         if sessions_enabled:
             browser_actions.extend(SESSION_READS)
         manager_actions, manager_flags = manager_browser_grants(
-            bool(agent_routes), set(observer_actions)
+            bool(agent_routes), set(observer_actions), sessions_enabled
         )
         browser_actions.extend(manager_actions)
         workspace_read, workspace_write = WORKSPACE_CONFIG

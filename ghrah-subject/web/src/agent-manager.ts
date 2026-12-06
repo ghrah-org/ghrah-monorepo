@@ -19,6 +19,7 @@ export default defineComponent({
         key: project.project_id, host: props.host, api, projectId: project.project_id, archived: project.archived,
         workspaceAccess: project.agent_workspace, usageEnabled: project.agent_usage,
         sessionsEnabled: project.agent_sessions, actionChainEnabled: project.agent_action_chain,
+        contextWriteEnabled: project.agent_context_write,
         abilityAccess: project.agent_abilities,
       }) : null;
     };

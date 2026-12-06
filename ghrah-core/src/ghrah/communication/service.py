@@ -9,7 +9,13 @@ from uuid import uuid4
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
-from ghrah.communication.queries import TURN_VIEW, recent_turns, turn_record, validate_page
+from ghrah.communication.queries import (
+    TURN_VIEW,
+    recent_turns,
+    turn_context,
+    turn_record,
+    validate_page,
+)
 from ghrah.communication.records import (
     DeliveryClaim,
     DeliveryState,
@@ -258,10 +264,12 @@ class MessageService:
                 JOIN turns t ON t.delivery_id = d.delivery_id
                 WHERE d.agent_id = ? AND d.state = 'pending' AND NOT EXISTS (
                     SELECT 1 FROM deliveries WHERE agent_id = ? AND state = 'processing'
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'
                 )
                 ORDER BY d.sequence LIMIT 1
             """,
-                (run.agent_id, run.agent_id),
+                (run.agent_id, run.agent_id, run.agent_id),
             ).fetchone()
             if row is None:
                 return None
@@ -309,24 +317,7 @@ class MessageService:
 
     def context(self, claim: DeliveryClaim) -> tuple[Message, ...]:
         """读取同会话在本轮之前最近完成的请求和回复。"""
-        turn = self.require_claim(claim)
-        rows = self._db.execute(
-            TURN_VIEW
-            + """
-            WHERE d.agent_id = ? AND d.session_id = ? AND d.sequence < ?
-                AND d.state = 'completed' AND r.message_id IS NOT NULL
-            ORDER BY d.sequence DESC LIMIT 16
-        """,
-            (turn.delivery.agent_id, turn.delivery.session_id, turn.delivery.sequence),
-        ).fetchall()
-        return tuple(
-            message
-            for row in reversed(rows)
-            for message in (
-                turn_record(row).message.prompt(),
-                Message("assistant", row["reply_text"]),
-            )
-        )
+        return turn_context(self._db, self.require_claim(claim))
 
     def complete(self, claim: DeliveryClaim, reply: str | None = None) -> TurnRecord:
         """原子提交请求回复和完成状态，通知只提交完成状态。"""

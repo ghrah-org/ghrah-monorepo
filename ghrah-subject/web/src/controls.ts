@@ -22,6 +22,12 @@ const ERRORS: Record<string, string> = {
   NOT_FOUND: "管理记录已不可用。",
   INVALID_ARGUMENT: "请检查填写的内容。",
   CONFLICT: "该目录已关联到此项目。",
+  SESSION_NAME_CONFLICT: "该 Agent 已有同名上下文。",
+  BRANCH_NAME_CONFLICT: "该会话已有同名分支。",
+  CONTEXT_BUSY: "Agent 正在执行轮次或压缩上下文，请稍后重试。",
+  CONTEXT_CONFLICT: "会话上下文已变化，请重试。",
+  STALE_AGENT_RUN: "Agent 的运行实例已变化，请等详情刷新后重试。",
+  MODEL_UNAVAILABLE: "该 Agent 的模型暂不可用。",
   IDEMPOTENCY_CONFLICT: "请求编号与已有记录冲突。",
 };
 

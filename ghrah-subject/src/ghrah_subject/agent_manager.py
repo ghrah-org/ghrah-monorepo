@@ -5,7 +5,15 @@ from functools import partial
 
 from ghrah_kernel.provider import ProviderResult
 
-from .agent_manager_contract import ABILITY_LIST, ABILITY_WRITES, CHAIN_READS
+from .agent_manager_contract import (
+    ABILITY_LIST,
+    ABILITY_WRITES,
+    CHAIN_FORK,
+    CHAIN_READS,
+    CONTEXT_COMPACT,
+    CONTEXT_CREATE,
+    CONTEXT_STATUS,
+)
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError
@@ -24,28 +32,53 @@ class AgentManager:
         """返回 AgentManager 专用的链读取和能力动作。"""
         return {
             **{action: partial(self.session_read, action) for action in CHAIN_READS},
+            CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
+            CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
+            **{
+                action: partial(self.session_write, action)
+                for action in (CONTEXT_COMPACT, CHAIN_FORK)
+            },
             ABILITY_LIST: self.abilities,
-            **{action: partial(self.ability_write, action) for action in ABILITY_WRITES},
+            **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
         }
 
     async def session_read(
         self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
     ) -> dict:
         """复用持久 Room 绑定转发 Session 和 ActionChain 的只读动作。"""
+        scope = self._session_scope(project_id, agent_id, session_id, arguments)
+        return await self._core(action, {**arguments, **scope})
+
+    def _session_scope(
+        self,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        arguments: dict,
+        *,
+        write: bool = False,
+    ) -> dict:
         if "room_id" in arguments:
             raise SubjectError("INVALID_ARGUMENT", "会话 Room 归属由服务端核定")
         self._store.get(project_id=project_id, agent_id=agent_id)
         room = self._rooms.agent_session_room(project_id, agent_id, resource_id(session_id))
-        return await self._core(
-            action,
-            {
-                **arguments,
-                "project_id": project_id,
-                "agent_id": agent_id,
-                "session_id": session_id,
-                "room_id": room["room_id"] if room else None,
-            },
-        )
+        if write and room and room["archived"]:
+            raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
+        return {
+            "project_id": project_id,
+            "agent_id": agent_id,
+            "session_id": session_id,
+            "room_id": room["room_id"] if room else None,
+        }
+
+    async def session_write(
+        self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
+    ) -> ProviderResult:
+        """校验可写的 Agent 和 Room 后写入指定会话。"""
+        self._store.writable(project_id, agent_id)
+        scope = self._session_scope(project_id, agent_id, session_id, arguments, write=True)
+        result = await self._core(action, {**arguments, **scope})
+        return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     async def abilities(
         self, *, project_id: str, agent_id: str, cursor: dict | None = None
@@ -56,7 +89,7 @@ class AgentManager:
             ABILITY_LIST, {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
         )
 
-    async def ability_write(
+    async def agent_write(
         self, action: str, /, *, project_id: str, agent_id: str, **arguments
     ) -> ProviderResult:
         """在可写项目与 Agent 上转发现有 Core 管理动作。"""

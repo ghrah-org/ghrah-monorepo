@@ -2,8 +2,11 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, ref } from "vue";
 import { AgentActionChain } from "./agent-action-chain.ts";
+import { createdContext } from "./agent-manager-client.ts";
+import type { CompactionReceipt } from "./agent-manager-client.ts";
+import { ContextCompaction } from "./agent-context-compaction.ts";
 import type { AgentSession, ManagementApi } from "./api.ts";
-import { notice, usePage } from "./controls.ts";
+import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 import { AttachmentView } from "./room/attachment-view.ts";
 import type { TurnData } from "./room/turn-data.ts";
 import { turnStateLabels } from "./room/turn-data.ts";
@@ -75,11 +78,18 @@ export const AgentSessions = defineComponent({
     executingSessionId: { type: String as PropType<string | null>, default: null },
     executionKnown: { type: Boolean, required: true },
     actionChainEnabled: Boolean,
+    contextEditable: Boolean,
+    idleInstanceId: { type: String as PropType<string | null>, default: null },
   },
   setup(props) {
     const expanded = ref(false);
     const selected = ref("");
     const directory = usePage((cursor, signal) => props.api.agentSessions(props.projectId, props.agentId, cursor, signal));
+
+    const created = ref<AgentSession[]>([]);
+    const receipts = new Map<string, CompactionReceipt>();
+    const create = useCommands(props.api, () => directory.read());
+    const pendingName = ref("");
 
     function toggle(event: Event) {
       if (!(event.currentTarget instanceof HTMLDetailsElement)) return;
@@ -88,15 +98,40 @@ export const AgentSessions = defineComponent({
     }
 
     return () => {
-      const { items, next } = directory.data.value;
+      const { items: loaded, next } = directory.data.value;
+      const items = [...loaded, ...created.value.filter((item) => !loaded.some(
+        (entry) => entry.session_id === item.session_id,
+      ))];
       const session = items.find((item) => item.session_id === selected.value);
       const executing = items.find((item) => item.session_id === props.executingSessionId);
+      const scope = session && {
+        project_id: props.projectId, agent_id: props.agentId, session_id: session.session_id,
+      };
+      const contextEditable = props.contextEditable && !session?.room?.archived;
       return h("details", { class: "project-agent-sessions", onToggle: toggle }, [
         h("summary", "Session 会话"),
         expanded.value && h("section", { "aria-label": "Session 浏览", "aria-busy": directory.loading.value }, [
           h("p", { role: "status" }, !props.executionKnown ? "当前执行会话未知。"
             : executing ? `当前执行会话 ${sessionLabel(executing)}`
             : props.executingSessionId ? `当前执行会话 ${props.executingSessionId}` : "当前没有执行中的会话。"),
+          props.contextEditable && h("form", {
+            class: "project-agent-session-controls",
+            onSubmit: (event: Event) => submit(event, (data) => create.run("project-agent-context-create", {
+              project_id: props.projectId, agent_id: props.agentId, name: fieldValue(data, "name"),
+            }, (value) => {
+              const session = createdContext(value);
+              created.value = [...created.value, session];
+              selected.value = session.session_id;
+              pendingName.value = "";
+            }, true)),
+          }, [
+            h("label", ["上下文名称", h("input", {
+              name: "name", maxlength: 128, required: true, value: pendingName.value,
+              onInput: (event: Event) => { pendingName.value = (event.currentTarget as HTMLInputElement).value; },
+            })]),
+            h("button", { type: "submit", disabled: create.busy.value }, "新建上下文"),
+          ]),
+          notice(create.error.value),
           notice(directory.error.value),
           directory.error.value && h("button", { type: "button", onClick: () => directory.read() }, "重新读取会话目录"),
           directory.loading.value && !items.length && h("p", "正在读取会话目录…"),
@@ -112,14 +147,16 @@ export const AgentSessions = defineComponent({
               type: "button", disabled: directory.loading.value, onClick: () => directory.read(true),
             }, "加载更多会话"),
           ]),
-          session && h("section", { key: session.session_id, "aria-label": "Session 详情" }, [
+          session && scope && h("section", { key: session.session_id, "aria-label": "Session 详情" }, [
             h(SessionHistory, {
               host: props.host, api: props.api, projectId: props.projectId, agentId: props.agentId, session,
             }),
-            props.actionChainEnabled && h(AgentActionChain, {
-              api: props.api,
-              scope: { project_id: props.projectId, agent_id: props.agentId, session_id: session.session_id },
+            (contextEditable || receipts.has(session.session_id)) && h(ContextCompaction, {
+              api: props.api, scope, instanceId: contextEditable ? props.idleInstanceId : null,
+              initialReceipt: receipts.get(session.session_id),
+              onReceipt: (receipt) => { receipts.set(session.session_id, receipt); },
             }),
+            props.actionChainEnabled && h(AgentActionChain, { api: props.api, scope, editable: contextEditable }),
           ]),
         ]),
       ]);

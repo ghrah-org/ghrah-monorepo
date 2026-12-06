@@ -34,8 +34,9 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
       const input = JSON.parse(raw);
       prompts.push(input);
       await release;
+      const summarizing = input.messages?.[0]?.content?.startsWith("压缩以下已完成的对话");
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
-        choices: [{ message: { content: prompts.length === 1
+        choices: [{ message: { content: summarizing ? "另一间 Room 摘要" : prompts.length === 1
           ? firstReply : "另一间 Room 的回复" } }],
         usage: prompts.length === 1 ? {
           prompt_tokens: 20, completion_tokens: 6, prompt_tokens_details: { cached_tokens: 3 },
@@ -267,7 +268,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       const sessions = detail.getByRole("region", { name: "Session 浏览" });
       const picker = sessions.getByLabel("查看会话");
       const sessionHistory = sessions.getByRole("region", { name: "会话历史" });
-      await expect(sessions.getByRole("status")).toHaveText("当前执行会话 工作讨论更新");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
+      await sessions.getByLabel("上下文名称").fill("独立复盘");
+      await sessions.getByRole("button", { name: "新建上下文" }).click();
+      await expect(sessionHistory.getByRole("heading")).toHaveText("正在查看 独立复盘（独立会话）");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
       await picker.selectOption(member.session_id);
       await expect(sessionHistory.getByText(text, { exact: true })).toBeVisible();
       const lateHistory = Promise.withResolvers<void>();
@@ -296,11 +301,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       }
       await historyReleased.promise;
       await expect(sessionHistory.getByText(text, { exact: true })).toHaveCount(0);
-      await expect(sessions.getByRole("status")).toHaveText("当前执行会话 工作讨论更新");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
       expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
       releaseReply();
       await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
-      await expect(sessions.getByRole("status")).toHaveText("当前没有执行中的会话。");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前没有执行中的会话。");
       await expect(picker).toHaveValue(secondMember.session_id);
       await sessions.getByText("ActionChain", { exact: true }).click();
       const chain = sessions.getByRole("region", { name: "ActionChain" });
@@ -342,6 +347,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(0);
       await viewport.click({ position: { x: 8, y: 8 } });
       await expect(nodeDetail).toHaveCount(0);
+      const forkPoint = canvas.getByRole("button", { name: "请求模型", exact: true });
+      await forkPoint.focus();
+      await forkPoint.press("Enter");
+      await chain.getByLabel("分支名称").fill("模型前缀");
+      await chain.getByRole("button", { name: "从选中节点创建分支" }).click();
+      await expect(chain.getByLabel("分支").locator("option:checked")).toHaveText("模型前缀");
+      await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(0);
+      await forkPoint.focus();
+      await forkPoint.press("Enter");
+      await expect(nodeDetail.getByRole("heading")).toHaveText("请求模型");
       await picker.selectOption(secondMember.session_id);
       await expect(nodeDetail).toHaveCount(0);
       await expect(canvas).toHaveCount(0);
@@ -427,7 +442,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect((await readSession(secondMember.session_id)).turns).toMatchObject([{
       session_id: secondMember.session_id, text: "另一间 Room 的文本", reply: { text: "另一间 Room 的回复" },
     }]);
-    const [branch] = (await call(chainPath("branches"), firstChain)).items;
+    expect((await readSessions()).items).toContainEqual(expect.objectContaining({ name: "独立复盘", room: null }));
+    const [branch, forked] = (await call(chainPath("branches"), firstChain)).items;
+    expect(forked.name).toBe("模型前缀");
+    const inherited = await call(chainPath("history"), { ...firstChain, branch_id: forked.branch_id });
+    expect(inherited.items[0]).toMatchObject({ node_id: forked.head_node_id, branch_id: branch.branch_id });
+    expect((await post(chainPath("fork"), {
+      ...firstChain, branch_id: forked.branch_id, node_id: branch.head_node_id, name: "越过分支头", request_id: "out-of-branch",
+    })).status()).toBe(404);
     const nodeScope = { ...firstChain, node_id: branch.head_node_id };
     const chainHead = await call(chainPath("node"), nodeScope);
     expect(chainHead).toMatchObject({
@@ -470,6 +492,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     }]);
     expect(prompts).toHaveLength(2);
     expect(submittedTexts).toEqual([text, "另一间 Room 的文本"]);
+    expect((await post(chainPath("fork"), {
+      ...firstChain, branch_id: branch.branch_id, node_id: branch.head_node_id, name: "归档后", request_id: "archived-room",
+    })).status()).toBe(409);
 
     await page.setViewportSize({ width: 390, height: 680 });
     await page.emulateMedia({ colorScheme: "dark" });
@@ -479,6 +504,52 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(source.locator(".project-room-opener-text")).toHaveCSS("background-color", "rgb(31, 35, 32)");
     await expect(editor).toBeInViewport();
     expect(await room.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(390);
+
+    // 用真实 Worker 验证摘要用于下一次对话，且旧轮次仍可回读。
+    const restarted = await call("subject/project/project-agent-start", sessionScope);
+    const sendSecond = (text: string) => call("project-room/messages", {
+      project_id, room_id: secondRoom.room_id, agent_id, client_request_id: crypto.randomUUID(), text,
+    });
+    for (const text of ["近期一", "近期二", "近期三", "近期四"]) await sendSecond(text);
+    await expect.poll(async () => (await readSession(secondMember.session_id)).turns.filter(
+      (turn: { state: string }) => turn.state === "completed",
+    )).toHaveLength(5);
+    const controls = await page.context().newPage();
+    try {
+      await controls.goto(runtime.url);
+      await controls.getByRole("button", { name: "正式项目", exact: true }).click();
+      await controls.getByRole("button", { name: "Agent 管理", exact: true }).click();
+      await controls.getByRole("button", { name: "项目协作者", exact: true }).click();
+      await controls.getByText("Session 会话", { exact: true }).click();
+      await controls.getByLabel("查看会话").selectOption(secondMember.session_id);
+      const compact = controls.getByRole("region", { name: "上下文压缩" });
+      const receiptResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-context-compact"));
+      await compact.getByRole("button", { name: "压缩上下文" }).click();
+      const accepted = await receiptResponse;
+      expect(accepted.ok(), await accepted.text()).toBe(true);
+      const { request_id } = await accepted.json();
+      await expect(compact.getByRole("status")).toHaveText("上下文已压缩。");
+      const statusPath = "subject/project/project-agent-context-status";
+      expect(await call(statusPath, { ...secondChain, request_id })).toMatchObject({ state: "done", outcome: "compacted" });
+      expect((await post(statusPath, { ...firstChain, request_id })).status()).toBe(404);
+      expect((await post("subject/project/project-agent-context-compact", {
+        ...secondChain, request_id: "wrong-instance", instance_id: started.instance_id,
+      })).status()).toBe(409);
+      expect(restarted.instance_id).not.toBe(started.instance_id);
+      await sendSecond("压缩后一轮");
+      await expect.poll(() => prompts.at(-1)).toMatchObject({ messages: [
+        { content: "项目交谈" }, { role: "user", content: "此前对话摘要：\n另一间 Room 摘要" },
+        { content: "近期一" }, { content: "另一间 Room 的回复" },
+        { content: "近期二" }, { content: "另一间 Room 的回复" },
+        { content: "近期三" }, { content: "另一间 Room 的回复" },
+        { content: "近期四" }, { content: "另一间 Room 的回复" }, { content: "压缩后一轮" },
+      ] });
+      expect((await readSession(secondMember.session_id)).turns).toEqual(expect.arrayContaining([
+        expect.objectContaining({ text: "另一间 Room 的文本" }),
+      ]));
+    } finally {
+      await controls.close();
+    }
   } finally {
     releaseReply();
     await runtime?.stop();

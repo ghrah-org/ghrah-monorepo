@@ -5,6 +5,8 @@ from functools import partial
 
 from ghrah.ability.records import ToolRef
 from ghrah.agents.action_chain import ActionNode
+from ghrah.agents.directory import AgentRun
+from ghrah.communication.records import RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -14,10 +16,15 @@ from ..agent_manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
     CHAIN_BRANCHES,
+    CHAIN_FORK,
     CHAIN_HISTORY,
     CHAIN_NODE,
+    CONTEXT_COMPACT,
+    CONTEXT_CREATE,
+    CONTEXT_STATUS,
 )
 from .ability_api import AbilityApi
+from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before
 
 
@@ -41,8 +48,10 @@ def session_room(
 class AgentManager:
     """复用 Core 链读取与 Ability 权威，核定项目作用域。"""
 
-    def __init__(self, core: Core, abilities: AbilityApi) -> None:
-        self._core, self._abilities = core, abilities
+    def __init__(
+        self, core: Core, abilities: AbilityApi, execution: ProjectExecution | None
+    ) -> None:
+        self._core, self._abilities, self._execution = core, abilities, execution
 
     def handlers(self) -> dict:
         """登记管理读面与已存在的能力管理操作。"""
@@ -50,6 +59,10 @@ class AgentManager:
             CHAIN_BRANCHES: self.branches,
             CHAIN_HISTORY: self.history,
             CHAIN_NODE: self.node,
+            CHAIN_FORK: self.fork,
+            CONTEXT_CREATE: self.create_context,
+            CONTEXT_COMPACT: self.compact_context,
+            CONTEXT_STATUS: self.context_status,
             ABILITY_LIST: self.abilities,
             **{
                 name: partial(self.ability_write, action) for name, action in ABILITY_WRITES.items()
@@ -111,6 +124,70 @@ class AgentManager:
         node = self._core.action_chains.node(agent_id, session_id, node_id)
         return ProviderResult(_node_data(node), "NO_EFFECT")
 
+    def create_context(
+        self, *, project_id: str, agent_id: str, name: str, request_id: str
+    ) -> ProviderResult:
+        """在项目 Agent 下创建一个独立上下文。"""
+        identifier(project_id, "项目标识")
+        identifier(agent_id, "Agent 标识")
+        self._core.agents.project_agent(project_id, agent_id)
+        return _write_result(self._core.contexts.create(agent_id, name, request_id))
+
+    def fork(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+        node_id: str,
+        name: str,
+        request_id: str,
+    ) -> ProviderResult:
+        """从选定分支的节点派生另一个分支。"""
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        return _write_result(
+            self._core.contexts.fork(agent_id, session_id, branch_id, node_id, name, request_id)
+        )
+
+    def compact_context(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        instance_id: str,
+        request_id: str,
+    ) -> ProviderResult:
+        """受理选定会话的压缩并交由确切运行实例执行。"""
+        scope = session_room(self._core, project_id, agent_id, session_id, room_id)
+        identifier(instance_id, "Agent 实例标识")
+        if self._execution is None:
+            raise CoreError("MODEL_UNAVAILABLE", "Agent 模型执行服务不可用")
+        room = RoomAddress(*scope) if scope else None
+        return _write_result(
+            self._execution.start_compaction(
+                AgentRun(agent_id, instance_id), session_id, room, request_id
+            )
+        )
+
+    def context_status(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        request_id: str,
+    ) -> ProviderResult:
+        """读取该会话下已受理的压缩回执。"""
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        return ProviderResult(
+            self._core.contexts.status(agent_id, session_id, request_id), "NO_EFFECT"
+        )
+
     def abilities(
         self, *, project_id: str, agent_id: str, cursor: dict | None = None
     ) -> ProviderResult:
@@ -138,6 +215,13 @@ class AgentManager:
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},
             result.reported_effect,
         )
+
+
+def _write_result(result: tuple[dict, bool]) -> ProviderResult:
+    value, changed = result
+    return ProviderResult(
+        {**value, "changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
+    )
 
 
 def _node_data(node: ActionNode) -> dict:

@@ -3,6 +3,7 @@
 import json
 import sqlite3
 
+from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
     DeliveryRecord,
@@ -66,6 +67,32 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
             room,
         )
     return TurnRecord(row["turn_id"], message, delivery, reply)
+
+
+def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
+    """读取同会话近期对话和适用于该消息来源的摘要。"""
+    delivery, room = turn.delivery, turn.message.room
+    scope = (room.project_id, room.room_id) if room else (None, None)
+    checkpoint = db.execute(
+        """SELECT through_sequence, summary FROM context_checkpoints
+           WHERE session_id = ? AND project_id IS ? AND room_id IS ? AND through_sequence < ?""",
+        (delivery.session_id, *scope, delivery.sequence),
+    ).fetchone()
+    covered = checkpoint["through_sequence"] if checkpoint else 0
+    rows = db.execute(
+        TURN_VIEW
+        + """WHERE d.agent_id = ? AND d.session_id = ? AND d.sequence > ? AND d.sequence < ?
+             AND d.state = 'completed' AND r.message_id IS NOT NULL
+             AND (? = 0 OR (m.project_id IS ? AND m.room_id IS ?))
+             ORDER BY d.sequence DESC LIMIT 16""",
+        (delivery.agent_id, delivery.session_id, covered, delivery.sequence, covered, *scope),
+    ).fetchall()
+    prefix = (Message("user", "此前对话摘要：\n" + checkpoint["summary"]),) if checkpoint else ()
+    return prefix + tuple(
+        message
+        for row in reversed(rows)
+        for message in (turn_record(row).message.prompt(), Message("assistant", row["reply_text"]))
+    )
 
 
 def validate_page(after: int, limit: int) -> None:

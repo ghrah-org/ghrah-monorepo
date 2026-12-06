@@ -138,6 +138,12 @@ class ProjectAgents:
                 "TOOL_UNAVAILABLE",
                 "ABILITY_MEMBER_NOT_FOUND",
                 "TOOL_NAME_CONFLICT",
+                "SESSION_NAME_CONFLICT",
+                "BRANCH_NAME_CONFLICT",
+                "CONTEXT_BUSY",
+                "CONTEXT_CONFLICT",
+                "STALE_AGENT_RUN",
+                "MODEL_UNAVAILABLE",
             }:
                 raise SubjectError(exc.code, str(exc)) from exc
             raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果未确认") from exc

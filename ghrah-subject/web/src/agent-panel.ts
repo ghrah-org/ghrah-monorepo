@@ -83,6 +83,7 @@ export const AgentPanel = defineComponent({
     usageEnabled: Boolean,
     sessionsEnabled: Boolean,
     actionChainEnabled: Boolean,
+    contextWriteEnabled: Boolean,
     abilityAccess: { type: String as PropType<"read" | "write"> },
     workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
@@ -268,6 +269,8 @@ export const AgentPanel = defineComponent({
           executingSessionId: state.executing_session_id,
           executionKnown: !error.value && (state.busy === false || !!state.executing_session_id),
           actionChainEnabled: props.actionChainEnabled,
+          contextEditable: editable && props.contextWriteEnabled,
+          idleInstanceId: !error.value && state.phase === "ready" && state.busy === false ? state.instance_id : null,
         }),
         props.usageEnabled && h(AgentUsage, {
           key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,

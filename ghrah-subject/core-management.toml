@@ -43,6 +43,8 @@ actions = [
     "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
     "project_agent_ability_bind", "project_agent_ability_unbind",
+    "project_agent_context_create", "project_agent_context_compact",
+    "project_agent_chain_fork", "project_agent_context_status",
 ]
 
 [providers.core-abilities.bindings.project-agents]

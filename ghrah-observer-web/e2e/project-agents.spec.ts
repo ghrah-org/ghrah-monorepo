@@ -314,11 +314,14 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     });
     const scope = { project_id, agent_id };
     expect(await call("project/project-get", { project_id })).toMatchObject({
-      agent_sessions: true, agent_action_chain: false, agent_abilities: "read",
+      agent_sessions: true, agent_action_chain: false, agent_context_write: false, agent_abilities: "read",
     });
     const { items: [session] } = await call("project/project-agent-sessions", scope);
     expect((await post("project/project-agent-chain-branches", { ...scope, session_id: session.session_id })).status()).toBe(404);
     expect((await post("project/project-agent-ability-grant", { ...scope })).status()).toBe(404);
+    expect((await post("project/project-agent-context-create", {
+      ...scope, name: "不应创建", request_id: "missing-permission",
+    })).status()).toBe(404);
     await page.goto(runtime.url);
     await page.getByRole("button", { name: "只读授权项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
@@ -332,6 +335,8 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     await sessions.getByLabel("查看会话").selectOption(session.session_id);
     await expect(sessions.getByRole("region", { name: "会话历史" })).toBeVisible();
     await expect(sessions.getByText("ActionChain", { exact: true })).toHaveCount(0);
+    await expect(sessions.getByRole("button", { name: "新建上下文" })).toHaveCount(0);
+    await expect(sessions.getByRole("button", { name: "压缩上下文" })).toHaveCount(0);
   } finally {
     if (runtime) await runtime.stop();
     await rm(directory, { recursive: true, force: true });

@@ -164,6 +164,8 @@ actions = [
     "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
     "project_agent_ability_bind", "project_agent_ability_unbind",
+    "project_agent_context_create", "project_agent_context_compact",
+    "project_agent_chain_fork", "project_agent_context_status",
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
 ]
@@ -177,6 +179,8 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
     "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
     "project_agent_ability_bind", "project_agent_ability_unbind",
+    "project_agent_context_create", "project_agent_context_compact",
+    "project_agent_chain_fork", "project_agent_context_status",
 ]
 
 [[access]]

@@ -2,9 +2,9 @@ import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
 import type { ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
-import { agentManagerApi, nodeLabels } from "./agent-manager-client.ts";
+import { agentManagerApi, forkedBranch, nodeLabels } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
-import { notice, usePage } from "./controls.ts";
+import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 
 const scopeProps = {
   api: { type: Object as PropType<ManagementApi>, required: true },
@@ -12,7 +12,7 @@ const scopeProps = {
 } as const;
 
 const ChainNodeDetail = defineComponent({
-  props: { ...scopeProps, branchId: { type: String, required: true }, nodeId: { type: String, required: true } },
+  props: { ...scopeProps, nodeId: { type: String, required: true } },
   setup(props) {
     const result = shallowRef<ChainNode | null>(null);
     const error = ref("");
@@ -21,7 +21,7 @@ const ChainNodeDetail = defineComponent({
     async function read() {
       error.value = "";
       try {
-        const node = await api.node(props.scope, props.branchId, props.nodeId, lifetime.signal);
+        const node = await api.node(props.scope, props.nodeId, lifetime.signal);
         if (!lifetime.signal.aborted) result.value = node;
       } catch {
         if (!lifetime.signal.aborted) error.value = "无法读取节点详情。";
@@ -53,9 +53,12 @@ const BranchHistory = defineComponent({
   props: {
     ...scopeProps,
     branch: { type: Object as PropType<ChainBranch>, required: true },
+    editable: Boolean,
   },
-  setup(props) {
+  emits: { forked: (_branch: ChainBranch) => true },
+  setup(props, { emit }) {
     const api = agentManagerApi(props.api);
+    const create = useCommands(props.api, async () => {});
     const page = usePage((before, signal) => api.history(props.scope, props.branch.branch_id, before, signal));
     const selected = ref<string | null>(null);
     onMounted(() => { void page.read(); });
@@ -72,14 +75,28 @@ const BranchHistory = defineComponent({
         type: "button", disabled: page.loading.value, onClick: () => page.read(true),
       }, "加载更早节点"),
       selected.value && h(ChainNodeDetail, {
-        key: selected.value, api: props.api, scope: props.scope, branchId: props.branch.branch_id, nodeId: selected.value,
+        key: selected.value, api: props.api, scope: props.scope, nodeId: selected.value,
       }),
+      selected.value && props.editable && h("form", {
+        class: "project-agent-session-controls",
+        onSubmit: (event: Event) => {
+          const node_id = selected.value;
+          if (!node_id) return;
+          submit(event, (data) => create.run("project-agent-chain-fork", {
+            ...props.scope, branch_id: props.branch.branch_id, node_id, name: fieldValue(data, "name"),
+          }, (value) => emit("forked", forkedBranch(value, props.scope, node_id)), true));
+        },
+      }, [
+        h("label", ["分支名称", h("input", { name: "name", maxlength: 128, required: true })]),
+        h("button", { type: "submit", disabled: create.busy.value }, "从选中节点创建分支"),
+      ]),
+      notice(create.error.value),
     ]);
   },
 });
 
 export const AgentActionChain = defineComponent({
-  props: scopeProps,
+  props: { ...scopeProps, editable: Boolean },
   setup(props) {
     const api = agentManagerApi(props.api);
     const branches = shallowRef<ChainBranch[] | null>(null);
@@ -128,7 +145,13 @@ export const AgentActionChain = defineComponent({
           ]),
           notice(error.value),
           branches.value?.length === 0 && h("p", "此会话尚无已记录的执行链。"),
-          branch && h(BranchHistory, { key: `${branch.branch_id}:${version.value}`, api: props.api, scope: props.scope, branch }),
+          branch && h(BranchHistory, {
+            key: `${branch.branch_id}:${version.value}`, api: props.api, scope: props.scope, branch, editable: props.editable,
+            onForked: (created) => {
+              branches.value = [...(branches.value ?? []).filter((item) => item.branch_id !== created.branch_id), created];
+              branchId.value = created.branch_id;
+            },
+          }),
         ]),
       ]);
     };

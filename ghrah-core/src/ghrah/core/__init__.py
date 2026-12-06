@@ -9,6 +9,7 @@ from pathlib import Path
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.action_chain import ActionChains
+from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.model_usage import ModelUsage
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor
@@ -26,6 +27,7 @@ class Core:
     messages: MessageService
     abilities: AbilityAccess
     usage: ModelUsage
+    contexts: ContextOperations
     _executor: TurnExecutor
 
     @property
@@ -68,12 +70,15 @@ def open_core(
         messages = MessageService(db)
         abilities = AbilityAccess(db, tools or {})
         usage = ModelUsage(db)
+        contexts = ContextOperations(db, agents, messages, usage)
+        contexts.recover()
         try:
             yield Core(
                 agents,
                 messages,
                 abilities,
                 usage,
+                contexts,
                 TurnExecutor(agents, messages, abilities, usage),
             )
         finally:
