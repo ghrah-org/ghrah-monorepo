@@ -8,3 +8,4 @@ backend = "pnpm"
 member = "@ghrah/observer-core"
 depends_on = ["web-protocol", "web-plugin-registry"]
 outputs = ["dist/**"]
+delivery = "tarball"

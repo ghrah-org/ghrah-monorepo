@@ -60,26 +60,22 @@ cd ghrah-observer-webui && pnpm dev -- --mock --scenario demo
 
 ## 仓库结构
 
-源码组合的草案入口为根目录 `ghrah.toml`，各包的 `component.toml` 描述交付身份与入口。
-安装独立工具链后，可在本仓执行 `ghrah check` 或 `ghrah metadata --json` 做离线校验。
-当前仅校验静态组合；不会启动组件或授予 Agent 权限，现有开发启动方式仍按上文执行。
+根目录的 `ghrah.toml` 选择发行组件与 Subject 入口。各包的 `component.toml` 声明交付形式、构建依赖和验收探针。安装独立工具链后，可在本仓执行 `ghrah check` 或 `ghrah metadata --json` 做静态校验，再用 `ghrah build` 构建 `generic` 发行版。
 
 | 目录 | 语言 | 说明 | 发布 |
 | --- | --- | --- | --- |
 | `ghrah-core/` | Python | agent 认知核心（loop/上下文/能力/装配） | PyPI `ghrah-core` |
-| `ghrah-kernel/` | Python | 应用微内核与监督者（14 个基础入口、受信启动、静态身份/Scope 与真实命名服务）；真实 Agent/Ability 尚未接入 | 未发布（未纳入发布白名单） |
 | `ghrah-plugin/` | Python | 插件基础设施（plugin spec 契约/发现/注册/协商/离线验证） | 未发布（`publish.yml` 白名单未纳入） |
 | `ghrah-protocol/` | Python | 协议类型与消息定义 | PyPI `ghrah-protocol` |
 | `ghrah-subject/` | Python | 效果宿主（工作区/权限/HITL/Project/Room/恢复） | PyPI `ghrah-subject` |
 | `ghrah-taskstore/` | Python | 任务归因内核（**可选组件**、首个接入插件系统的插件；tasks/claims/evidence 三表权威 + checker 扩展点宿主） | 未发布（`publish.yml` 白名单未纳入） |
-| `ghrah-scheme/` | Python | 内部 Scheme 控制平面原型：类型化动作、路由引用、接纳与有界生命周期；现有 Core／Subject 尚未迁移 | 未发布（自用，未纳入发布白名单） |
 | `ghrah-observer-webui/` | TypeScript | 观察端（`@ghrah/protocol`、`@ghrah/observer-core` 发 npm；`observer-web` 前端、`mock-server` 私有；`vscode-extension` 发 Marketplace） | npm / Marketplace |
 | `scripts/` | Python | 发布、导出与迁移辅助脚本 | — |
 
 ## 测试与质量
 
 ```sh
-uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore ghrah-scheme ghrah-kernel  # Python 七包
+uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore  # Python 五包
 uv run ruff check . && uv run ruff format --check .     # Python lint/format
 pnpm build:deps                                          # TS 库包 dist（测试 / type-check 按 exports 消费 dist）
 pnpm test && pnpm type-check                             # TS 测试 + 类型检查

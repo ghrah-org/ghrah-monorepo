@@ -40,15 +40,12 @@
 | `ghrah-core/src/ghrah` | 271 | 认知层：循环、能力（`ability/`）、上下文、协议抽象 | PyPI `ghrah-core` |
 | `ghrah-subject/src/ghrah/subject` | 105 | 效果层：HTTP/WS 服务、域存储、unit 装配、Core 端口消费 | PyPI `ghrah-subject` |
 | `ghrah-protocol/src/ghrah/protocol` | 37 | wire 契约 + 模块端口契约（唯一权威） | PyPI `ghrah-protocol` |
-| `ghrah-kernel/src`（包名 `ghrah_kernel`） | 33 | 应用微内核：跨进程句柄、结构化消息 SDK、期望状态监督者 | 未列入白名单 |
 | `ghrah-plugin/src` | 8 | 插件 spec/发现/注册/协商/离线验证 | 未列入白名单 |
 | `ghrah-taskstore/src` | 7 | 任务归因内核（tasks/claims/evidence 三表） | 未列入白名单 |
-| `ghrah-scheme/src/ghrah/scheme` | 10 | 自用 Scheme 模型与控制原语（`authority/codec/contracts/models/runtime`） | 未列入白名单 |
 | `ghrah-observer-webui/packages/*` | — | TS 观察端：`protocol`、`observer-core`、`observer-web`、`plugin-registry`、`mock-server` | npm / vscode 扩展 |
 
 发布白名单（`publish.yml`）：`py/ghrah-core`、`py/ghrah-protocol`、`py/ghrah-subject`、`npm/ghrah-protocol`、`npm/ghrah-observer-core`、vscode 扩展。上表其余包没有发布通道，跨包引用时须自行确认可安装形态。
 
-`ghrah-scheme` 是**独立契约包**（`protocol/scheme.py` 的格式模型 + 进程内控制原语），不是能力实现目录；Core 只在 `scheme` extra 下使用它（见 §3.8）。
 
 ## 3. 能力系统七层（`ability/`）
 
@@ -64,7 +61,7 @@ ability/                        能力域根：来源装配与共享契约
 ├── execution/                  执行面：executor、hooks、调用值对象
 ├── package/                    安装面：build / install / lock / provider
 ├── builtin/                    6 个内核件（随源码分发的能力实现）
-└── permissions/ scripts/ tools/ scheme/     横切：权限、脚本、CLI、Scheme 适配
+└── permissions/ scripts/ tools/             横切：权限、脚本与 CLI
 ```
 
 ### 3.1 根：来源与共享契约
@@ -79,7 +76,6 @@ ability/                        能力域根：来源装配与共享契约
 | `provider_contracts.py` / `file_*` / `local_content.py` | 后端契约（python/mcp）与文件型成员内容读取 | `contract_for`、`FileBackend`、`LocalGrantedContentProvider` | 现行 |
 | `mcp_wiring.py` | MCP 部署接线：包/成员/技能绑定与刷新 | `McpDeployment`、`McpDeploymentConfig`、`AgentMcpService` | 现行 |
 | `kinds.py` | 能力类型单一真源 | `FS_ABILITY_TYPES`(7)、`CLUSTER_ABILITY_TYPES`(7) | 现行 |
-| `consumer.py` | 经 Scheme 读内容（可选接入，需 `scheme` extra） | `GrantedContentProvider` | 现行（可选） |
 
 ### 3.2 `access/` — 授权关系库（唯一写侧权威）
 
@@ -181,7 +177,6 @@ ability/                        能力域根：来源装配与共享契约
 | `permissions/` | 权限判定与 HITL 钩子：fs 五级、shell 分类、命令作用域、写投影 | `FSPermissionChecker`、`CommandSafetyChecker`、`HITLApprovalHook`、`resolve_effective_permission`、`try_workspace_write_approval` | 现行 |
 | `scripts/` | `run_script` 的进程外入口（不走 Operation 成员契约） | `resolve`、`runner`、`process`（`Spawner`、`build_envelope`） | 现行 |
 | `tools/` | 能力包 CLI：`python -m ghrah.ability.tools.cli <verb>`，7 个 verb + JSON 信封 schema 1 | `build`、`install`、`list`、`show`、`verify`、`refresh`、`uninstall` | 现行 |
-| `scheme/` | 资源树 → 领域接口适配（`ghrah.scheme` 可选依赖） | `host.py`（`AccessRequest`/`Admission` 适配）、`consumer.py` | 现行（`scheme` extra） |
 
 ## 4. 其它 Core 域
 
@@ -272,7 +267,7 @@ ability/                        能力域根：来源装配与共享契约
 | `ability_tree.py` | 能力树 wire：`AbilityTreeView`、`OperationNode`、`SkillNode`、`MemberAxes`、`BoundToolNode`、`GrantAbilityRequest`、`BindToolRequest` |
 | `ability_control.py` | 能力管理面视图与请求：`AbilityAdminView`、`AbilitySurfaceView`、`AbilityGrantPolicyView`、`AbilityPackageCatalogView`、`AbilityMcpProbeView`、`AbilityPackageGroupsView` |
 | `agent_control.py` | Agent/模板管理面视图与请求：`AgentSummaryView`、`AgentTemplateDetailView`、`AgentCreateRequest` |
-| `agentconf_control.py` / `scheme.py` / `shell_allow.py` | AgentConf 面、`ghrah.scheme.*` 契约格式、shell 放行规则 |
+| `agentconf_control.py` / `scheme.py` / `shell_allow.py` | AgentConf 面、公开 Scheme 描述格式、shell 放行规则 |
 | `envelope.py` / `enums.py` / `factories.py` / `routing.py` / `types.py` | 信封、枚举、构造、路由、转发门面 |
 | `payloads/*` | 13 个域的 wire payload（agent/entity/content/manifest/model/persist/plugin/project/room/session/system/task/workspace） |
 
@@ -341,10 +336,7 @@ ability/                        能力域根：来源装配与共享契约
 ```
 ghrah-core            ──▶ ghrah-protocol
 ghrah-subject         ──▶ ghrah-core, ghrah-protocol, ghrah-plugin, ghrah-taskstore
-ghrah-scheme          ──▶ ghrah-protocol
-ghrah-core[scheme]    ──▶ ghrah-scheme          （可选 extra，默认安装不含）
 ghrah-taskstore       ──▶ ghrah-plugin          （插件基础设施）
-ghrah-kernel          ──▶ 无仓内依赖；Core 只在 [agent] extra 下接入
 ghrah-protocol        ──▶ ghrah-plugin          （唯一例外，见 9.4）
 ```
 
@@ -421,7 +413,6 @@ builtin/* ──▶ execution/base + permissions + types （叶实现，不感�
 | 旧的单体启动脚本 | Subject unit profile（`mount_builtin_units`）+ `scripts/dev-run.ps1` | 启动入口不再是单一脚本 |
 | 旧的技能单元类型与"事件驱动落 ledger" | 技能是成员类型；ledger 只读投影 | 两者都已在关系库/端口模型下重做 |
 
-`ghrah-scheme` 包**仍存在**（`ghrah-scheme/src/ghrah/scheme`，10 个 py），它是契约原语包，与上面"已删除的旧能力目录"无关；不要把两者混为一谈。
 
 ### 12.2 常见误读
 

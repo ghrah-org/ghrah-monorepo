@@ -1,5 +1,4 @@
-# 这是一份验证性质的草案，用于九夏/ghrah 本身的源码组合
-# 现阶段为静态校验，未囊括 Agent 部分
+# 九夏/ghrah 的发行版组件与启动入口。
 
 schema = 1
 
@@ -14,9 +13,6 @@ path = "ghrah-plugin"
 
 [components.ghrah-protocol]
 path = "ghrah-protocol"
-
-[components.ghrah-scheme]
-path = "ghrah-scheme"
 
 [components.ghrah-core]
 path = "ghrah-core"
@@ -39,8 +35,12 @@ path = "ghrah-observer-webui/packages/observer-core"
 [components.web-observer-web]
 path = "ghrah-observer-webui/packages/observer-web"
 
+[components.web-mock-server]
+path = "ghrah-observer-webui/packages/mock-server"
+
 [distro.generic]
-components = ["ghrah-plugin", "ghrah-protocol", "ghrah-scheme", "ghrah-core", "ghrah-taskstore", "ghrah-subject", "web-protocol", "web-plugin-registry", "web-observer-core", "web-observer-web"]
+release = 1
+components = ["ghrah-plugin", "ghrah-protocol", "ghrah-core", "ghrah-taskstore", "ghrah-subject", "web-protocol", "web-plugin-registry", "web-observer-core", "web-observer-web"]
 roots = ["subject/server"]
 gate = "basic"
 

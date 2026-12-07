@@ -8,6 +8,8 @@ backend = "uv"
 member = "ghrah-subject"
 depends_on = ["ghrah-core", "ghrah-protocol", "ghrah-plugin", "ghrah-taskstore"]
 outputs = ["dist/*.whl"]
+delivery = "wheel"
+imports = ["ghrah.subject"]
 
 [entries.server]
 kind = "process"

@@ -8,3 +8,4 @@ backend = "pnpm"
 member = "@ghrah/plugin-registry"
 depends_on = ["web-protocol"]
 outputs = ["dist/**"]
+delivery = "tarball"

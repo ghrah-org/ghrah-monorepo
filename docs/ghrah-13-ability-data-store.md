@@ -195,7 +195,7 @@ Scheme 树（ghrah.scheme.loading）    ──直接读──▶  能力目录 /
 1. **包级单版本**：`ability_instances` 不含版本，同一包在项目内只能选一个版本；多 Agent 绑定同包不同版本尚未支持。
 2. **快照 `data` 不自动失效**：安装根下同版本内容若被替换，快照与已提交版本都不会自动重算；后续可在使用时按 manifest 校验。
 3. **退化身份包**：`identity.name` 省略时安装槽是 `<ns>/<ns>/<version>/`、成员名两段（`research.research`）。现行 Core 兼容两段/三段（解析回退、等价形态比较），但这是兼容层而非长期约定——见 `ghrah-12` §身份与命名。
-4. **旧 Scheme 控制平面**：`ghrah-scheme` 包仍作为可选组件存在（`[scheme]` extra），但不在运行期主链上；能力目录、授权与正文都不再从 Scheme 树读取。
+4. **旧 Scheme 控制平面**已退出当前发行版。能力目录、授权与正文由 `AbilityAccessStore` 提供。
 
 ## 7. 不变式
 

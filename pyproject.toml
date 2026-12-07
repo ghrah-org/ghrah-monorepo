@@ -6,10 +6,8 @@ readme = "README.md"
 requires-python = ">=3.15.1"
 dependencies = [
     "ghrah-core[mcp]",
-    "ghrah-kernel",
     "ghrah-plugin",
     "ghrah-protocol",
-    "ghrah-scheme",
     "ghrah-subject",
     "ghrah-taskstore",
     "aiohttp>=3.13.5",
@@ -20,20 +18,16 @@ dependencies = [
 [tool.uv.workspace]
 members = [
     "ghrah-core",
-    "ghrah-kernel",
     "ghrah-plugin",
     "ghrah-protocol",
-    "ghrah-scheme",
     "ghrah-subject",
     "ghrah-taskstore",
 ]
 
 [tool.uv.sources]
 ghrah-core = { workspace = true }
-ghrah-kernel = { workspace = true }
 ghrah-plugin = { workspace = true }
 ghrah-protocol = { workspace = true }
-ghrah-scheme = { workspace = true }
 ghrah-subject = { workspace = true }
 ghrah-taskstore = { workspace = true }
 

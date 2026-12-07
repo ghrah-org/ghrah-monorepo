@@ -8,3 +8,6 @@ backend = "uv"
 member = "ghrah-core"
 depends_on = ["ghrah-protocol"]
 outputs = ["dist/*.whl"]
+delivery = "wheel"
+imports = ["ghrah.core", "mcp"]
+extras = ["mcp"]

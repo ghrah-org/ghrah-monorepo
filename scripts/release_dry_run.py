@@ -13,19 +13,12 @@ import hashlib
 import json
 import subprocess
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON_PACKAGES = (
-    "ghrah-core",
-    "ghrah-plugin",
-    "ghrah-protocol",
-    "ghrah-subject",
-    "ghrah-taskstore",
-    "ghrah-scheme",
-)
 NPM_PACKAGES = {
     "@ghrah/protocol": ROOT / "ghrah-observer-webui" / "packages" / "protocol",
     "@ghrah/observer-core": ROOT / "ghrah-observer-webui" / "packages" / "observer-core",
@@ -225,7 +218,14 @@ def _write_manifest(output_dir: Path, artifacts: list[Path]) -> None:
 
 def _build_python(output_dir: Path) -> list[Path]:
     artifacts: list[Path] = []
-    for package in PYTHON_PACKAGES:
+    workspace = tomllib.loads((ROOT / "ghrah.toml").read_text(encoding="utf-8"))
+    distro = workspace["distro"][workspace["workspace"]["default_distro"]]
+    for component in distro["components"]:
+        path = ROOT / workspace["components"][component]["path"] / "component.toml"
+        build = tomllib.loads(path.read_text(encoding="utf-8"))["build"]
+        if build["delivery"] != "wheel":
+            continue
+        package = build["member"]
         target = output_dir / "python" / package
         target.mkdir(parents=True)
         _run("uv", "build", "--package", package, "--out-dir", str(target))

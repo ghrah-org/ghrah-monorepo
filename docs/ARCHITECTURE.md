@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档性质 | 现行实现说明（只写当前代码事实，不写路线图） |
 | 校准基线 | `a742fcf`（重写于 2026-11-23） |
-| 覆盖范围 | 7 个 Python 包、TS 观察端 workspace、进程内端口与 wire 契约、三库数据底座 |
+| 覆盖范围 | 5 个 Python 包、TS 观察端 workspace、进程内端口与 wire 契约、三库数据底座 |
 | 口径 | 每条关键论断给「符号名 + 文件路径」；行号只作当前指针。数字均为实测值 |
 | 状态词 | **已实现** / **未实施** / **已废弃**；未标注的默认为已实现 |
 
@@ -114,7 +114,7 @@
 @card LLM 端点 | agentconf 库解析 #61-coreunit-与-34-字段配置
 @card 安装根 | <ns>/<name>/<version>/ · 启动期提交来源 #83-扫描漂移与启动提交
 @card MCP 成员 | 安装快照 · 成员驱动 #82-内置包与预装包
-@note 可选组件（未发布、不在主链上）：ghrah-kernel · ghrah-plugin · ghrah-taskstore · ghrah-scheme
+@note 可选组件（未发布、不在主链上）：ghrah-plugin · ghrah-taskstore
 ```
 ### 1.1 两半区、契约与可选组件
 
@@ -125,12 +125,10 @@ ghrah 是一个多 Agent 运行时。它被切成两个半区，两半区之间�
 | 认知半区 | `ghrah-core` | Agent 循环、LLM 调用、上下文权威、能力执行、HITL 判定 | 项目组织、HTTP/WS 服务、进程托管 |
 | 效果半区 | `ghrah-subject` | Project / Room / Task / Workspace、能力与模板管理面、HTTP/WS 端点、unit 生命周期 | 链与消息的写权威、LLM 调用 |
 | 契约 | `ghrah-protocol` | 端口协议、视图 DTO、错误族、wire 信封与 payload | 任何实现 |
-| 可选组件 | `ghrah-kernel` | 进程监督、跨进程句柄、结构化消息 | Agent 业务语义 |
 | 可选组件 | `ghrah-plugin` | 插件 spec、发现、注册、协商、离线验证 | 插件运行宿主 |
 | 可选组件 | `ghrah-taskstore` | tasks / claims / evidence 三表归因内核 | 域任务、Project 事务 |
-| 可选组件 | `ghrah-scheme` | 类型化 Scheme 控制平面原型（`[scheme]` extra） | 能力/技能的运行期权威 |
 
-「可选」是装配事实而不是措辞：`ghrah-kernel`、`ghrah-plugin`、`ghrah-taskstore`、`ghrah-scheme` 都没有发布通道（`publish.yml` 白名单只含 core / protocol / subject 与两个 npm 包、一个 VSCode 扩展）；`ghrah-scheme` 还是显式 extra，默认安装不引入。`ghrah-kernel` 的 `[agent]` extra 才依赖 `ghrah-core`，基础安装只依赖 `cbor2`。
+`ghrah-plugin` 与 `ghrah-taskstore` 随 `generic` 发行版交付。公开发布白名单含 Core、Protocol、Subject、两个 npm 包和一个 VS Code 扩展。
 
 ### 1.3 数据底座：项目内三库
 
@@ -184,10 +182,8 @@ ghrah 是一个多 Agent 运行时。它被切成两个半区，两半区之间�
 | `ghrah-core` | `ghrah-core` | 468 | 117,132 | 认知半区；能力系统、上下文、Agent 循环 |
 | `ghrah-subject` | `ghrah-subject` | 176 | 42,400 | 效果半区；业务域、管理面、WS/REST、unit 宿主 |
 | `ghrah-protocol` | `ghrah-protocol` | 56 | 11,302 | 端口与 wire 契约；无实现 |
-| `ghrah-kernel` | 无发布通道 | 66 | 10,938 | 应用微内核与进程监督 |
 | `ghrah-plugin` | 无发布通道 | 15 | 2,050 | 插件基础设施（叶子包） |
 | `ghrah-taskstore` | 无发布通道 | 15 | 3,166 | 任务归因内核（可选组件） |
-| `ghrah-scheme` | 无发布通道 | 20 | 4,796 | Scheme 控制平面原型（`[scheme]` extra，非权威） |
 | **合计** | | **816** | **191,784** | |
 
 ### 2.2 TS workspace
@@ -249,10 +245,8 @@ TS 生成物 5 个，全部由 `scripts/export_ability_contracts.py` 从 Python 
 | `ghrah-plugin` | 无 | 叶子；只依赖 pydantic / packaging |
 | `ghrah-protocol` | `ghrah-plugin` | **唯一例外**：`payloads/plugin.py` 复用 `NegotiationResult`（§16.7） |
 | `ghrah-core` | `ghrah-protocol` | 认知半区只认契约 |
-| `ghrah-scheme` | `ghrah-protocol` | 可选控制平面 |
 | `ghrah-taskstore` | `ghrah-plugin` | 插件化为目标形态，当前经 builtin 链挂载 |
 | `ghrah-subject` | `ghrah-core`、`ghrah-plugin`、`ghrah-protocol`、`ghrah-taskstore` | 效果半区仍静态 import Core（§16.6） |
-| `ghrah-kernel` | 无（基础）；`[agent]` extra 依赖 `ghrah-core` | 微内核与监督 |
 
 方向纪律：core 不 import subject；subject 可以 import core（当前基线允许，目标为零）；protocol 不 import core / subject；plugin 不 import 任何 `ghrah-*`。任何反向边都应由契约包承接。
 
@@ -269,7 +263,7 @@ TS 生成物 5 个，全部由 `scripts/export_ability_contracts.py` 从 Python 
 | `npm/ghrah-observer-core@*` | npm | `@ghrah/observer-core` |
 | `vscode/ghrah-vscode-extension@*` | VS Marketplace | `ghrah-vscode-extension` |
 
-`ghrah-kernel`、`ghrah-plugin`、`ghrah-taskstore`、`ghrah-scheme`、`@ghrah/plugin-registry`、`@ghrah/mock-server` 不在白名单内。后果：`ghrah-protocol` 发布物会传递依赖一个没有发布通道的 `ghrah-plugin`（§16.7）。
+`ghrah-plugin`、`ghrah-taskstore`、`@ghrah/plugin-registry`、`@ghrah/mock-server` 不在白名单内。后果：`ghrah-protocol` 发布物会传递依赖一个没有发布通道的 `ghrah-plugin`（§16.7）。
 
 ## 3. 协议层：ghrah-protocol
 
@@ -1058,7 +1052,7 @@ HITL 的固定步骤：
 
 ### 8.8 运行期不读安装目录
 
-这是能力系统的硬边界：`surface_snapshot` 的输入只有关系库（授权 → 版本 → 定义），`read_chunk` 的输入只有 `ability_content` 的字节与 `MemberFence`；安装目录只在启动提交、包安装与人工排障时被读。`ghrah-scheme` 的树同样不在运行期主链上：它作为可选控制平面存在（`[scheme]` extra），不参与能力目录、技能目录、授权与正文读取（**已废弃**其权威地位，包本身仍保留）。
+这是能力系统的硬边界：`surface_snapshot` 的输入只有关系库（授权 → 版本 → 定义），`read_chunk` 的输入只有 `ability_content` 的字节与 `MemberFence`；安装目录只在启动提交、包安装与人工排障时被读。
 
 ## 9. 成员、授权与数据底座
 

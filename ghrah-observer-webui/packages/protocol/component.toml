@@ -8,3 +8,4 @@ backend = "pnpm"
 member = "@ghrah/protocol"
 depends_on = []
 outputs = ["dist/**"]
+delivery = "tarball"

@@ -6,5 +6,7 @@ version = "0.1.0"
 [build]
 backend = "pnpm"
 member = "@ghrah/observer-web"
-depends_on = ["web-protocol", "web-plugin-registry", "web-observer-core"]
+depends_on = ["web-protocol", "web-plugin-registry", "web-observer-core", "web-mock-server"]
 outputs = ["dist/**"]
+delivery = "web"
+assets = ["dist", "public", "package.json"]

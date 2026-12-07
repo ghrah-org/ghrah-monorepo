@@ -8,3 +8,5 @@ backend = "uv"
 member = "ghrah-plugin"
 depends_on = []
 outputs = ["dist/*.whl"]
+delivery = "wheel"
+imports = ["ghrah.plugin"]

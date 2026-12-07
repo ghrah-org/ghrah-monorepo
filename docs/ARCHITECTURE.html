@@ -289,7 +289,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <tbody>
 <tr><td>文档性质</td><td>现行实现说明（只写当前代码事实，不写路线图）</td></tr>
 <tr><td>校准基线</td><td><code>a742fcf</code>（重写于 2026-11-23）</td></tr>
-<tr><td>覆盖范围</td><td>7 个 Python 包、TS 观察端 workspace、进程内端口与 wire 契约、三库数据底座</td></tr>
+<tr><td>覆盖范围</td><td>5 个 Python 包、TS 观察端 workspace、进程内端口与 wire 契约、三库数据底座</td></tr>
 <tr><td>口径</td><td>每条关键论断给「符号名 + 文件路径」；行号只作当前指针。数字均为实测值</td></tr>
 <tr><td>状态词</td><td><strong>已实现</strong> / <strong>未实施</strong> / <strong>已废弃</strong>；未标注的默认为已实现</td></tr>
 </tbody></table>
@@ -338,7 +338,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <section class="arch-layer"><div class="arch-layer-title"><span class="n">4</span>认知半区 ghrah-core</div><div class="arch-row">
 <div class="arch-group"><div class="arch-group-title">Agent 运行时</div><div class="arch-cards"><a class="arch-card" href="#66-三个入口supervisor--actoragent--agentbuilder"><span class="nm">ActorAgent</span><span class="ds">驱动循环 · 每轮刷新工具面与技能目录</span></a><a class="arch-card" href="#66-三个入口supervisor--actoragent--agentbuilder"><span class="nm">Supervisor</span><span class="ds">spawn / terminate / 集群成员</span></a><a class="arch-card" href="#104-创建线"><span class="nm">装配</span><span class="ds">AgentAssemblySpec v3 → 实例</span></a></div></div>
 <div class="arch-group"><div class="arch-group-title">上下文系统</div><div class="arch-cards"><a class="arch-card" href="#71-对象模型与不变量"><span class="nm">ActionChain</span><span class="ds">节点 / 会话 / 分支</span></a><a class="arch-card" href="#72-sessionruntime"><span class="nm">SessionRuntime</span><span class="ds">单 Session 内存聚合</span></a><a class="arch-card" href="#73-contextmanager-的七步提交"><span class="nm">ContextManager</span><span class="ds">七步提交 · 压缩 · 窗口</span></a><a class="arch-card" href="#74-sqlitebackend7-表-v3read_onlybegin-immediate"><span class="nm">SqliteBackend</span><span class="ds">7 表 v3 · 单写侧</span></a></div></div>
-<div class="arch-group"><div class="arch-group-title">能力系统</div><div class="arch-cards"><a class="arch-card" href="#81-定义面-v2members-数组与-datapath"><span class="nm">定义面</span><span class="ds">ability.yaml v2 · members 数组</span></a><a class="arch-card" href="#84-执行localabilityexecutor-八步"><span class="nm">执行</span><span class="ds">executor · Hook · HITL</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">工具面</span><span class="ds">static / progressive · 5 个元工具</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">技能面</span><span class="ds">skill_reminder · read 地址</span></a><a class="arch-card" href="#82-内置包与预装包"><span class="nm">内置包</span><span class="ds">6 包 · 28 成员</span></a></div></div>
+<div class="arch-group"><div class="arch-group-title">能力系统</div><div class="arch-cards"><a class="arch-card" href="#81-定义面-v2members-数组与-datapath"><span class="nm">定义面</span><span class="ds">ability.yaml v2 · members 数组</span></a><a class="arch-card" href="#84-执行localabilityexecutor-八步"><span class="nm">执行</span><span class="ds">executor · Hook · HITL</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">工具面</span><span class="ds">static / progressive · 5 个元工具</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">技能面</span><span class="ds">Skill provider · read 地址</span></a><a class="arch-card" href="#82-内置包与预装包"><span class="nm">内置包</span><span class="ds">6 包 · 28 成员</span></a></div></div>
 <div class="arch-group"><div class="arch-group-title">接口实现</div><div class="arch-cards"><a class="arch-card" href="#61-coreunit-与-34-字段配置"><span class="nm">CoreUnit</span><span class="ds">31 条命令</span></a><a class="arch-card" href="#64-corefacade--corecatalog-与-57--8"><span class="nm">CoreFacade</span><span class="ds">57 条接口的收敛点</span></a><a class="arch-card" href="#63-runtimeregistry-的注入点"><span class="nm">RuntimeRegistry</span><span class="ds">每项目 CoreUnit 的注册与注入</span></a></div></div>
 </div></section>
 <section class="arch-layer"><div class="arch-layer-title"><span class="n">5</span>数据底座</div><div class="arch-row">
@@ -347,7 +347,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <div class="arch-group"><div class="arch-group-title">全局业务库</div><div class="arch-group-desc">data/subject.db</div><div class="arch-cards"><a class="arch-card" href="#101-模板库agent_templatesavailable_members"><span class="nm">agent_templates</span><span class="ds">available_members</span></a><a class="arch-card" href="#111-projectroot-布局projectstore-v6agentrecord"><span class="nm">项目 / Room / Task</span><span class="ds">ProjectStore v6 等</span></a></div></div>
 <div class="arch-group"><div class="arch-group-title">外部依赖</div><div class="arch-cards"><a class="arch-card" href="#61-coreunit-与-34-字段配置"><span class="nm">LLM 端点</span><span class="ds">agentconf 库解析</span></a><a class="arch-card" href="#83-扫描漂移与启动提交"><span class="nm">安装根</span><span class="ds">&lt;ns&gt;/&lt;name&gt;/&lt;version&gt;/ · 启动期提交来源</span></a><a class="arch-card" href="#82-内置包与预装包"><span class="nm">MCP 成员</span><span class="ds">安装快照 · 成员驱动</span></a></div></div>
 </div></section>
-<div class="arch-note">可选组件（未发布、不在主链上）：ghrah-kernel · ghrah-plugin · ghrah-taskstore · ghrah-scheme</div>
+<div class="arch-note">可选组件（未发布、不在主链上）：ghrah-plugin · ghrah-taskstore</div>
 </figure>
 <h3 id="11-两半区契约与可选组件">1.1 两半区、契约与可选组件</h3>
 <p>ghrah 是一个多 Agent 运行时。它被切成两个半区，两半区之间只共享契约，不共享内存：</p>
@@ -357,12 +357,10 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <tr><td>认知半区</td><td><code>ghrah-core</code></td><td>Agent 循环、LLM 调用、上下文权威、能力执行、HITL 判定</td><td>项目组织、HTTP/WS 服务、进程托管</td></tr>
 <tr><td>效果半区</td><td><code>ghrah-subject</code></td><td>Project / Room / Task / Workspace、能力与模板管理面、HTTP/WS 端点、unit 生命周期</td><td>链与消息的写权威、LLM 调用</td></tr>
 <tr><td>契约</td><td><code>ghrah-protocol</code></td><td>端口协议、视图 DTO、错误族、wire 信封与 payload</td><td>任何实现</td></tr>
-<tr><td>可选组件</td><td><code>ghrah-kernel</code></td><td>进程监督、跨进程句柄、结构化消息</td><td>Agent 业务语义</td></tr>
 <tr><td>可选组件</td><td><code>ghrah-plugin</code></td><td>插件 spec、发现、注册、协商、离线验证</td><td>插件运行宿主</td></tr>
 <tr><td>可选组件</td><td><code>ghrah-taskstore</code></td><td>tasks / claims / evidence 三表归因内核</td><td>域任务、Project 事务</td></tr>
-<tr><td>可选组件</td><td><code>ghrah-scheme</code></td><td>类型化 Scheme 控制平面原型（<code>[scheme]</code> extra）</td><td>能力/技能的运行期权威</td></tr>
 </tbody></table>
-<p>「可选」是装配事实而不是措辞：<code>ghrah-kernel</code>、<code>ghrah-plugin</code>、<code>ghrah-taskstore</code>、<code>ghrah-scheme</code> 都没有发布通道（<code>publish.yml</code> 白名单只含 core / protocol / subject 与两个 npm 包、一个 VSCode 扩展）；<code>ghrah-scheme</code> 还是显式 extra，默认安装不引入。<code>ghrah-kernel</code> 的 <code>[agent]</code> extra 才依赖 <code>ghrah-core</code>，基础安装只依赖 <code>cbor2</code>。</p>
+<p><code>ghrah-plugin</code> 与 <code>ghrah-taskstore</code> 随 <code>generic</code> 发行版交付。公开发布白名单含 Core、Protocol、Subject、两个 npm 包和一个 VS Code 扩展。</p>
 <h3 id="13-数据底座项目内三库">1.3 数据底座：项目内三库</h3>
 <p>系统的持久化底座是「三库三权威」：两个库在每个 Project Root 内，一个是全局库。<code>db/action-chains.sqlite3</code> 的 <code>ability_*</code> 表存能力关系与授权，<code>db/agents.sqlite3</code> 的 <code>agent_instances</code> 存实例配置与成员快照，全局 <code>subject.db.agent_templates</code> 存模板成员申请；三者写路径互不重叠，详见 §9。运行期只读这些库与已提交字节，安装目录只是启动期的提交来源。</p>
 <h3 id="14-五条设计原则">1.4 五条设计原则</h3>
@@ -409,10 +407,8 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <tr><td><code>ghrah-core</code></td><td><code>ghrah-core</code></td><td>468</td><td>117,132</td><td>认知半区；能力系统、上下文、Agent 循环</td></tr>
 <tr><td><code>ghrah-subject</code></td><td><code>ghrah-subject</code></td><td>176</td><td>42,400</td><td>效果半区；业务域、管理面、WS/REST、unit 宿主</td></tr>
 <tr><td><code>ghrah-protocol</code></td><td><code>ghrah-protocol</code></td><td>56</td><td>11,302</td><td>端口与 wire 契约；无实现</td></tr>
-<tr><td><code>ghrah-kernel</code></td><td>无发布通道</td><td>66</td><td>10,938</td><td>应用微内核与进程监督</td></tr>
 <tr><td><code>ghrah-plugin</code></td><td>无发布通道</td><td>15</td><td>2,050</td><td>插件基础设施（叶子包）</td></tr>
 <tr><td><code>ghrah-taskstore</code></td><td>无发布通道</td><td>15</td><td>3,166</td><td>任务归因内核（可选组件）</td></tr>
-<tr><td><code>ghrah-scheme</code></td><td>无发布通道</td><td>20</td><td>4,796</td><td>Scheme 控制平面原型（<code>[scheme]</code> extra，非权威）</td></tr>
 <tr><td><strong>合计</strong></td><td></td><td><strong>816</strong></td><td><strong>191,784</strong></td><td></td></tr>
 </tbody></table>
 <h3 id="22-ts-workspace">2.2 TS workspace</h3>
@@ -469,10 +465,8 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <tr><td><code>ghrah-plugin</code></td><td>无</td><td>叶子；只依赖 pydantic / packaging</td></tr>
 <tr><td><code>ghrah-protocol</code></td><td><code>ghrah-plugin</code></td><td><strong>唯一例外</strong>：<code>payloads/plugin.py</code> 复用 <code>NegotiationResult</code>（§16.7）</td></tr>
 <tr><td><code>ghrah-core</code></td><td><code>ghrah-protocol</code></td><td>认知半区只认契约</td></tr>
-<tr><td><code>ghrah-scheme</code></td><td><code>ghrah-protocol</code></td><td>可选控制平面</td></tr>
 <tr><td><code>ghrah-taskstore</code></td><td><code>ghrah-plugin</code></td><td>插件化为目标形态，当前经 builtin 链挂载</td></tr>
 <tr><td><code>ghrah-subject</code></td><td><code>ghrah-core</code>、<code>ghrah-plugin</code>、<code>ghrah-protocol</code>、<code>ghrah-taskstore</code></td><td>效果半区仍静态 import Core（§16.6）</td></tr>
-<tr><td><code>ghrah-kernel</code></td><td>无（基础）；<code>[agent]</code> extra 依赖 <code>ghrah-core</code></td><td>微内核与监督</td></tr>
 </tbody></table>
 <p>方向纪律：core 不 import subject；subject 可以 import core（当前基线允许，目标为零）；protocol 不 import core / subject；plugin 不 import 任何 <code>ghrah-*</code>。任何反向边都应由契约包承接。</p>
 <h3 id="27-发布白名单">2.7 发布白名单</h3>
@@ -487,7 +481,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <tr><td><code>npm/ghrah-observer-core@*</code></td><td>npm</td><td><code>@ghrah/observer-core</code></td></tr>
 <tr><td><code>vscode/ghrah-vscode-extension@*</code></td><td>VS Marketplace</td><td><code>ghrah-vscode-extension</code></td></tr>
 </tbody></table>
-<p><code>ghrah-kernel</code>、<code>ghrah-plugin</code>、<code>ghrah-taskstore</code>、<code>ghrah-scheme</code>、<code>@ghrah/plugin-registry</code>、<code>@ghrah/mock-server</code> 不在白名单内。后果：<code>ghrah-protocol</code> 发布物会传递依赖一个没有发布通道的 <code>ghrah-plugin</code>（§16.7）。</p>
+<p><code>ghrah-plugin</code>、<code>ghrah-taskstore</code>、<code>@ghrah/plugin-registry</code>、<code>@ghrah/mock-server</code> 不在白名单内。后果：<code>ghrah-protocol</code> 发布物会传递依赖一个没有发布通道的 <code>ghrah-plugin</code>（§16.7）。</p>
 <h2 id="3-协议层ghrah-protocol">3. 协议层：ghrah-protocol</h2>
 <figure class="arch"><figcaption class="arch-title">协议层的两块契约</figcaption>
 <section class="arch-layer"><div class="arch-layer-title"><span class="n">1</span>端口契约 | 模块之间怎么互相调用（进程内）</div><div class="arch-row">
@@ -1039,7 +1033,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <div class="arch-group"><div class="arch-cards"><a class="arch-card" href="#87-成员实体member"><span class="nm">Member</span><span class="ds">身份六字段 · axes{visible, bind}</span></a><a class="arch-card" href="#84-执行localabilityexecutor-八步"><span class="nm">LocalAbilityExecutor</span><span class="ds">八步 · 并行 · 取消</span></a><a class="arch-card" href="#85-hook-三层hitl-与熔断"><span class="nm">Hook</span><span class="ds">三层 · 无短路</span></a><a class="arch-card" href="#85-hook-三层hitl-与熔断"><span class="nm">HITL</span><span class="ds">promise_id · 超时熔断</span></a></div></div>
 </div></section>
 <section class="arch-layer"><div class="arch-layer-title"><span class="n">4</span>模型可见面</div><div class="arch-row">
-<div class="arch-group"><div class="arch-cards"><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">工具面</span><span class="ds">ToolSurfaceRuntime · static / progressive</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">元工具</span><span class="ds">search · describe · execute · bind · unbind</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">技能面</span><span class="ds">skill_reminder · 每轮注入 · read 地址</span></a></div></div>
+<div class="arch-group"><div class="arch-cards"><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">工具面</span><span class="ds">ToolSurfaceRuntime · static / progressive</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">元工具</span><span class="ds">search · describe · execute · bind · unbind</span></a><a class="arch-card" href="#86-工具面toolsurfaceruntime"><span class="nm">技能面</span><span class="ds">Skill provider · 每轮注入 · read 地址</span></a></div></div>
 </div></section>
 <div class="arch-note">硬边界：运行期不读安装目录 <a href="#88-运行期不读安装目录">详见 §88</a></div>
 </figure>
@@ -1129,7 +1123,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 <tr><td>progressive</td><td>只下发元工具 <code>search_tools</code> / <code>describe_tool</code> / <code>execute_tool</code> / <code>bind_member</code> / <code>unbind_member</code>，其余工具按需发现、加载</td></tr>
 <tr><td>命名</td><td><code>assign_tool_names</code> 是纯函数：成员键 → 工具名；重名整批改写为 <code>&lt;package&gt;__&lt;key&gt;</code>，长度上限 64，超长取前 54 + <code>__</code> + sha256 前 8 位；保留名冲突直接拒绝，不静默改名</td></tr>
 <tr><td>预算</td><td>定义 token 占比默认 2%；静态工具上限 20；auto 硬上限 30；单次搜索默认 8（硬上限 20）；已加载集默认 8；显式 static 绝对上限 64</td></tr>
-<tr><td>技能目录</td><td><code>skill_reminder()</code> 每轮注入已绑定技能；未绑定可见技能只给一行绑定提示；纯技能包照常进目录</td></tr>
+<tr><td>技能目录</td><td><code>context/assembly/skill.py</code> 提供已绑定技能的请求快照；未绑定可见技能只给一行绑定提示；纯技能包照常进目录</td></tr>
 <tr><td>失效</td><td>成员被撤销/卸载时从 <code>ready</code> 与绑定集自然掉出；<code>refresh</code> 重建 static 集</td></tr>
 </tbody></table>
 <h3 id="87-成员实体member">8.7 成员实体：<code>Member</code></h3>
@@ -1144,7 +1138,7 @@ mark{background:#fff2a8;padding:0 2px;border-radius:3px}
 </tbody></table>
 <p>三类成员：<code>operation</code>（可执行，产工具）、<code>skill</code>（说明书 + 资源，产目录条目）、<code>mcp</code>（远端工具，经快照绑定）。<code>skill</code> 下的 <code>scripts</code> 是资源不是成员：它出现在授权地址 <code>skill/&lt;key&gt;/scripts/&lt;script&gt;</code>，但不会成为独立的装配成员。</p>
 <h3 id="88-运行期不读安装目录">8.8 运行期不读安装目录</h3>
-<p>这是能力系统的硬边界：<code>surface_snapshot</code> 的输入只有关系库（授权 → 版本 → 定义），<code>read_chunk</code> 的输入只有 <code>ability_content</code> 的字节与 <code>MemberFence</code>；安装目录只在启动提交、包安装与人工排障时被读。<code>ghrah-scheme</code> 的树同样不在运行期主链上：它作为可选控制平面存在（<code>[scheme]</code> extra），不参与能力目录、技能目录、授权与正文读取（<strong>已废弃</strong>其权威地位，包本身仍保留）。</p>
+<p>这是能力系统的硬边界：<code>surface_snapshot</code> 的输入只有关系库（授权 → 版本 → 定义），<code>read_chunk</code> 的输入只有 <code>ability_content</code> 的字节与 <code>MemberFence</code>；安装目录只在启动提交、包安装与人工排障时被读。</p>
 <h2 id="9-成员授权与数据底座">9. 成员、授权与数据底座</h2>
 <figure class="arch"><figcaption class="arch-title">数据底座：三库三权威</figcaption>
 <section class="arch-layer"><div class="arch-layer-title"><span class="n">1</span>能力关系库 | 每 Project db/action-chains.sqlite3 · schema v5</div><div class="arch-row">
