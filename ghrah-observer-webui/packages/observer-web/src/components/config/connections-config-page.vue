@@ -12,6 +12,7 @@ import {
   AgentconfCapabilityUpdatePreviewViewSchema,
   AgentconfCapabilityUpdateResultViewSchema,
   AgentconfEndpointListViewSchema,
+  AgentconfEndpointProbeViewSchema,
   AgentconfEndpointResolveViewSchema,
   AgentconfEndpointViewSchema,
   AgentconfMcpProviderListViewSchema,
@@ -29,12 +30,13 @@ import {
   type AgentconfCapabilityDetailView,
   type AgentconfCapabilitySummary,
   type AgentconfCapabilityUpdatePreviewView,
+  type AgentconfEndpointProbeView,
   type AgentconfEndpointView,
   type AgentconfMcpProviderView,
   type AgentconfMcpServerView,
   type AgentconfProviderView,
 } from "@ghrah/protocol";
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import BaseModal from "@/components/ui/base-modal.vue";
 import ConfirmDialog from "@/components/ui/confirm-dialog.vue";
@@ -66,6 +68,7 @@ const PATH = {
 } as const;
 const MODEL_TYPES = ["llm", "embedding", "rerank"] as const;
 const MODEL_TABS: Tab[] = ["providers", "endpoints", "capabilities"];
+const PROBE_STEPS = ["net", "auth", "models", "infer"] as const;
 const MCP_TABS: Tab[] = ["mcpProviders", "mcpServers"];
 const API_FORMATS = [
   "openai.chat_completions",
@@ -124,6 +127,8 @@ const failure = ref("");
 const notice = ref("");
 const mcpInstallOpen = ref(false);
 const preview = ref("");
+const probeResult = ref<AgentconfEndpointProbeView | null>(null);
+const probeRequest = shallowRef<AbortController | null>(null);
 const references = ref<string[]>([]);
 const capabilityOptions = ref<AgentconfCapabilitySummary[]>([]);
 const capabilityDetail = ref<AgentconfCapabilityDetailView | null>(null);
@@ -285,6 +290,8 @@ watch(
   },
 );
 watch(dirty, (value) => emit("dirtyChange", value));
+watch([tab, resourceId, revision], resetProbe, { flush: "sync" });
+onUnmounted(resetProbe);
 watch(showForm, (open) => {
   if (open) void nextTick(() => formPanel.value?.focus());
 });
@@ -1094,6 +1101,31 @@ async function resolvePreview() {
   }
 }
 
+function resetProbe() {
+  probeRequest.value?.abort();
+  probeRequest.value = null;
+  probeResult.value = null;
+}
+
+async function probeEndpoint() {
+  if (tab.value !== "endpoints" || !resourceId.value || probeRequest.value) return;
+  failure.value = "";
+  probeResult.value = null;
+  const request = new AbortController();
+  probeRequest.value = request;
+  try {
+    const path = `${PATH.endpoints}/${encodeURIComponent(resourceId.value)}/probe`;
+    const result = AgentconfEndpointProbeViewSchema.parse(
+      await client().post(path, undefined, { signal: request.signal }),
+    );
+    if (probeRequest.value === request) probeResult.value = result;
+  } catch (error) {
+    if (probeRequest.value === request) failure.value = explain(error);
+  } finally {
+    if (probeRequest.value === request) probeRequest.value = null;
+  }
+}
+
 function requestDelete() {
   if (!resourceId.value || creating.value) return;
   if ((tab.value === "providers" || tab.value === "mcpProviders") && references.value.length) {
@@ -1729,6 +1761,35 @@ onMounted(() => void load());
             >
               {{ t("config.connections.preview") }}
             </UiButton>
+            <UiButton
+              v-if="!creating && tab === 'endpoints' && resourceId"
+              type="button"
+              variant="secondary"
+              :disabled="busy || dirty || !!probeRequest"
+              :aria-busy="!!probeRequest"
+              @click="probeEndpoint"
+            >
+              {{
+                t(
+                  probeRequest
+                    ? "config.connections.probe.pending"
+                    : "config.connections.probe.action",
+                )
+              }}
+            </UiButton>
+          </div>
+          <div v-if="probeResult" role="status" data-testid="endpoint-probe-result">
+            <p>{{ t("config.connections.probe.total", { ms: probeResult.total_ms }) }}</p>
+            <dl class="connections-capabilities">
+              <template v-for="step in PROBE_STEPS" :key="step">
+                <dt>{{ t(`config.connections.probe.${step}`) }}</dt>
+                <dd>
+                  {{ t(`config.connections.probe.${probeResult[step].status}`) }} ·
+                  {{ t("config.connections.probe.duration", { ms: probeResult[step].ms }) }} ·
+                  {{ probeResult[step].detail }}
+                </dd>
+              </template>
+            </dl>
           </div>
           <section v-if="showReferences">
             <h2>{{ t("config.connections.references") }}</h2>
