@@ -6,7 +6,6 @@
 
 import asyncio
 from dataclasses import asdict
-from types import SimpleNamespace
 
 import pytest
 
@@ -22,11 +21,11 @@ class Endpoint:
     def __init__(self):
         self.incoming = asyncio.Queue()
         self.outgoing = asyncio.Queue()
-        self.wire = SimpleNamespace(max_bytes=4096)
+        self.max_bytes = 4096
         self.closed = False
 
     async def send(self, value):
-        assert len(value) <= self.wire.max_bytes
+        assert len(value) <= self.max_bytes
         await self.outgoing.put(decode_envelope(value))
 
     async def receive(self):

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .context import ProviderContext
-from .endpoint import AsyncEndpoint
+from .endpoint import Endpoint
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .wire import MessageTooLarge
@@ -51,7 +51,7 @@ class Provider:
 
     def __init__(
         self,
-        endpoint: AsyncEndpoint,
+        endpoint: Endpoint,
         enrollment: str,
         schemes: list[dict],
         *,
@@ -139,7 +139,7 @@ class Provider:
                 )
             try:
                 data = encode_envelope(reply)
-                if len(data) > self.endpoint.wire.max_bytes:
+                if len(data) > self.endpoint.max_bytes:
                     reply = Envelope(
                         "response",
                         request.req_id,

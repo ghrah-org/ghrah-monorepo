@@ -16,6 +16,21 @@ services = []
 
 带受管服务的运行示例见[运行 Observer 与 Counter](../README.md#运行-observer-与-counter)。指定 `--control-socket` 后，`ghrah-initctl` 可以查询状态并启用或停用已声明的服务。
 
+## IPC 模式
+
+内核和受管 Python Caller 默认使用线程式 IPC。在 Linux 上，可通过 `GHRAH_KERNEL_IPC=nonblocking uv run ghrah-init --manifest empty.toml` 为内核选择非阻塞 Unix 流端点。下一次受控重启时可设置 `GHRAH_KERNEL_IPC=threaded` 切回。
+
+发行版清单可独立选择 Python Caller 的模式。`python_caller_ipc_default` 放在清单顶层，逐服务条目优先。以下配置让已声明的 Python `module` 服务默认使用非阻塞 Caller，并将 `observer` 设为线程式。
+
+```toml
+python_caller_ipc_default = "nonblocking"
+
+[python_caller_ipc]
+observer = "threaded"
+```
+
+从 `connect_worker()` 和 `ghrah_kernel.integration.entry` 发起的调用都使用这个模式。Project Agent 采用其声明的启动模板配置。Init 管理连接、各服务的 Provider 端点和 Node.js SDK 使用各自的接入方式。整组 Caller 回退时，将发行版默认值和显式非阻塞条目设为 `threaded` 后受控重启。
+
 ## Project Agent 的期望状态
 
 声明 `[project_agents]` 的发行版由 Init 在 Project 管理服务的 `data_dir` 中维护 `project-agent-desired.sqlite3`。启动或停止 Agent 时，Init 先保存 `running` 或 `stopped` 意图，再执行进程操作。Project Agent 详情的 `runtime` 同时返回 `desired_state` 和实际的 `phase`。新建及升级前已存在的 Agent 在首次显式启动前默认期望停止。

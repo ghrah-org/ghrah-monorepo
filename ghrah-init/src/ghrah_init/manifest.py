@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ghrah_kernel.endpoint import unix_endpoint_factory
 from ghrah_kernel.integration.grants import GrantLifetime
 from ghrah_kernel.integration.identity import (
     ResolutionScope,
@@ -23,6 +24,7 @@ from ghrah_kernel.integration.identity import (
 )
 from ghrah_kernel.launch import LaunchRecord
 from ghrah_kernel.supervisor import ServiceBinding
+from ghrah_kernel.worker import CALLER_IPC_ENV
 
 from . import subject_environment
 from .agent_intents import resolve_data_dir as resolve_intent_dir
@@ -204,6 +206,18 @@ def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str,
     return tuple(key for key in order if key in initial)
 
 
+def _python_caller_modes(raw: dict, providers: dict[str, dict]) -> dict[str, str]:
+    services = {key for key, provider in providers.items() if provider["launch"]["module"]}
+    default = raw.get("python_caller_ipc_default", "threaded")
+    unix_endpoint_factory(default, setting="python_caller_ipc_default")
+    overrides = raw.get("python_caller_ipc", {})
+    if not isinstance(overrides, dict) or not overrides.keys() <= services:
+        raise ValueError("python_caller_ipc 必须是以已声明 Python module 服务为键的表")
+    for service, mode in overrides.items():
+        unix_endpoint_factory(mode, setting=f"python_caller_ipc.{service}")
+    return {key: overrides.get(key, default) for key in services}
+
+
 def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -> Distribution:
     """读取组件及发行版清单，校验依赖并生成内核配置。"""
     with path.open("rb") as stream:
@@ -211,7 +225,15 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
     _fields(
         raw,
         {"schema", "version", "services"},
-        {"components", "settings", "access", "ready_dependencies", "project_agents"},
+        {
+            "components",
+            "settings",
+            "access",
+            "ready_dependencies",
+            "project_agents",
+            "python_caller_ipc",
+            "python_caller_ipc_default",
+        },
     )
     version = raw["version"]
     if type(raw["schema"]) is not int or raw["schema"] != 1:
@@ -219,6 +241,7 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
     if not isinstance(version, str) or not version.strip() or "\0" in version:
         raise ValueError("发行版版本必须是非空字符串")
     providers = _providers(path, raw.get("components", []))
+    caller_modes = _python_caller_modes(raw, providers)
     additional = raw.get("ready_dependencies", {})
     if not isinstance(additional, dict) or not additional.keys() <= providers.keys():
         raise ValueError("发行版的就绪依赖须对应已声明服务")
@@ -251,6 +274,8 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
         initial=initial,
         agent_template=agent_template,
     )
+    for key, mode in caller_modes.items():
+        launch_env[key] = (*launch_env.get(key, ()), (CALLER_IPC_ENV, mode))
     project_agents = None
     if agent_template is not None:
         subject, template = agent_template

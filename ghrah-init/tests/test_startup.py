@@ -76,9 +76,27 @@ async def read_result(process, exit_code):
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
-async def test_empty_system_reports_ready_and_stops_cleanly(manifest, signum):
+@pytest.mark.parametrize(
+    "ipc_mode",
+    [
+        None,
+        "threaded",
+        pytest.param(
+            "nonblocking",
+            marks=pytest.mark.skipif(sys.platform != "linux", reason="验证 Linux 非阻塞端点"),
+        ),
+    ],
+)
+async def test_empty_system_stops_cleanly(manifest, signum, ipc_mode, monkeypatch):
+    if ipc_mode is None:
+        monkeypatch.delenv("GHRAH_KERNEL_IPC", raising=False)
+    else:
+        monkeypatch.setenv("GHRAH_KERNEL_IPC", ipc_mode)
     async with start_init(manifest) as process:
         kernel_pid = await read_ready(process)
+        if sys.platform == "linux":
+            threads = len(list(Path(f"/proc/{kernel_pid}/task").iterdir()))
+            assert (threads == 1) == (ipc_mode == "nonblocking")
         os.killpg(process.pid, signum)
         assert await read_result(process, 0) == [
             {

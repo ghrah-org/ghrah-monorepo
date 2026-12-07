@@ -2,12 +2,46 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""将阻塞消息 API 接入 asyncio；端点持有固定收发工作者。"""
+"""以同一长度帧提供 asyncio 消息收发与有界发送。"""
 
 import asyncio
+import errno
+import os
+import socket
+import struct
+import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Protocol
 
-from .wire import MessageConnection
+from .wire import MessageConnection, MessageTooLarge
+
+_SEND_SLOTS = 16
+_FRAME_LENGTH = struct.Struct(">I")
+
+
+class Endpoint(Protocol):
+    """提供有界消息收发的端点接口，由宿主接管底层传输。"""
+
+    @property
+    def max_bytes(self) -> int:
+        """返回消息长度上限。"""
+        ...
+
+    async def send(self, data: bytes, *, prepare: Callable[[], bytes] | None = None) -> None:
+        """提交完整消息，并在提交前执行可选的最后检查。"""
+        ...
+
+    async def receive(self) -> bytes:
+        """接收一条完整消息，同一端点只允许一个接收者。"""
+        ...
+
+    async def aclose(self) -> None:
+        """结束收发并释放底层连接。"""
+        ...
+
+
+type EndpointFactory = Callable[[MessageConnection], Endpoint]
 
 
 def _observe(future: asyncio.Future) -> None:
@@ -20,12 +54,17 @@ class AsyncEndpoint:
         self.wire = wire
         self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-recv")
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-send")
-        self._send_slots = asyncio.Semaphore(16)
+        self._send_slots = asyncio.Semaphore(_SEND_SLOTS)
         self._receiving: asyncio.Future | None = None
         self._closing = False
         self._close_task: asyncio.Task | None = None
 
-    async def send(self, data: bytes, *, prepare=None) -> None:
+    @property
+    def max_bytes(self) -> int:
+        """返回线程式连接的消息长度上限。"""
+        return self.wire.max_bytes
+
+    async def send(self, data: bytes, *, prepare: Callable[[], bytes] | None = None) -> None:
         await self._send_slots.acquire()
         if self._closing:
             self._send_slots.release()
@@ -81,3 +120,123 @@ class AsyncEndpoint:
             )
         finally:
             self.wire.close()
+
+
+class NonblockingEndpoint:
+    """持有受管 Unix 流的 socket，序列化完整帧写入与连接关闭。"""
+
+    def __init__(self, wire: MessageConnection):
+        fd = os.dup(wire.connection.fileno())
+        try:
+            sock = socket.socket(fileno=fd)
+        except OSError:
+            os.close(fd)
+            raise
+        try:
+            if sock.family != socket.AF_UNIX or sock.type != socket.SOCK_STREAM:
+                raise ValueError("非阻塞端点需要 Unix 流式套接字")
+            sock.setblocking(False)
+        except BaseException:
+            sock.close()
+            raise
+        wire.close()
+        self.max_bytes = wire.max_bytes
+        self._socket = sock
+        self._send_slots = asyncio.Semaphore(_SEND_SLOTS)
+        self._writer = asyncio.Lock()
+        self._sending: asyncio.Task[None] | None = None
+        self._receiving: asyncio.Task[bytes] | None = None
+        self._close_task: asyncio.Task[None] | None = None
+
+    async def send(self, data: bytes, *, prepare: Callable[[], bytes] | None = None) -> None:
+        """在写入就绪时核对授权，提交后即使等待方被取消也写完当前帧。"""
+        await self._send_slots.acquire()
+        try:
+            await self._writer.acquire()
+        except BaseException:
+            self._send_slots.release()
+            raise
+        task = asyncio.create_task(self._write_frame(data, prepare))
+        self._sending = task
+        task.add_done_callback(self._finish_send)
+        await asyncio.shield(task)
+
+    async def _write_frame(self, data: bytes, prepare: Callable[[], bytes] | None) -> None:
+        if self._close_task is not None:
+            raise ConnectionError("端点已关闭")
+        # 在获得唯一写入位置后执行门禁，随即开始写入，不再排队。
+        if prepare is not None:
+            data = prepare()
+        if not data:
+            raise ValueError("消息不能为空")
+        if len(data) > self.max_bytes:
+            raise MessageTooLarge("消息超过端点上限")
+        frame = _FRAME_LENGTH.pack(len(data)) + data
+        await asyncio.get_running_loop().sock_sendall(self._socket, frame)
+
+    def _finish_send(self, task: asyncio.Task[None]) -> None:
+        self._sending = None
+        self._writer.release()
+        self._send_slots.release()
+        _observe(task)
+
+    async def receive(self) -> bytes:
+        """接收一条完整消息，每个端点同一时间只有一个接收者。"""
+        if self._close_task is not None:
+            raise ConnectionError("端点已关闭")
+        if self._receiving is not None and not self._receiving.done():
+            raise RuntimeError("每个端点只能有一个接收者")
+        self._receiving = asyncio.create_task(self._read_frame())
+        self._receiving.add_done_callback(_observe)
+        return await asyncio.shield(self._receiving)
+
+    async def _read_frame(self) -> bytes:
+        (size,) = _FRAME_LENGTH.unpack(await self._read_exactly(_FRAME_LENGTH.size, eof=True))
+        if not 1 <= size <= self.max_bytes:
+            raise OSError("消息长度非法或超过端点上限")
+        return await self._read_exactly(size)
+
+    async def _read_exactly(self, size: int, *, eof: bool = False) -> bytes:
+        loop = asyncio.get_running_loop()
+        data = bytearray()
+        while len(data) < size:
+            chunk = await loop.sock_recv(self._socket, size - len(data))
+            if not chunk:
+                if eof and not data:
+                    raise EOFError
+                raise OSError("消息被截断")
+            data.extend(chunk)
+        return bytes(data)
+
+    async def aclose(self) -> None:
+        """唤醒在途收发并归还 FD，多方关闭时复用同一收尾。"""
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._finish_close())
+        await asyncio.shield(self._close_task)
+
+    async def _finish_close(self) -> None:
+        tasks = [task for task in (self._sending, self._receiving) if task is not None]
+        try:
+            try:
+                self._socket.shutdown(socket.SHUT_RDWR)
+            except OSError as exc:
+                if exc.errno != errno.ENOTCONN:
+                    for task in tasks:
+                        task.cancel()
+                    raise
+        finally:
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                self._socket.close()
+
+
+def unix_endpoint_factory(mode: object, *, setting: str) -> EndpointFactory:
+    """解析 Unix 流的端点模式，并校验当前平台是否支持。"""
+    if mode == "threaded":
+        return AsyncEndpoint
+    if mode != "nonblocking":
+        raise ValueError(f"{setting} 必须为 threaded 或 nonblocking")
+    if sys.platform != "linux":
+        raise ValueError(f"{setting}=nonblocking 仅支持 Linux 受管 Unix 流")
+    return NonblockingEndpoint

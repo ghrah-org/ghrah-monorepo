@@ -5,10 +5,12 @@
 """独立 Kernel 宿主，控制连接关闭后回收本轮所有直属服务。"""
 
 import json
+import os
 from dataclasses import asdict
 from multiprocessing.connection import Connection
 from pathlib import Path
 
+from .endpoint import unix_endpoint_factory
 from .integration.assembly import host_configuration
 from .kernel.runtime import Kernel
 
@@ -40,11 +42,18 @@ async def run_kernel(
         endpoints[name] = (fd, token)
     if len({fd for fd, _ in endpoints.values()}) != len(endpoints):
         raise ValueError("预建连接的文件描述符必须互不相同")
-    kernel = Kernel(launch_catalog=catalog, version=version)
+    setting = "GHRAH_KERNEL_IPC"
+    endpoint_factory = unix_endpoint_factory(os.environ.get(setting, "threaded"), setting=setting)
+    kernel = Kernel(launch_catalog=catalog, version=version, endpoint_factory=endpoint_factory)
     try:
         for name, (fd, token) in endpoints.items():
             role = "bootstrap" if name == "control" else "observer"
-            kernel.attach_caller(Connection(fd), token, role, **asdict(bindings[name]))
+            connection = Connection(fd)
+            try:
+                kernel.attach_caller(connection, token, role, **asdict(bindings[name]))
+            except BaseException:
+                connection.close()
+                raise
         await kernel.stop.wait()
     finally:
         await kernel.aclose()

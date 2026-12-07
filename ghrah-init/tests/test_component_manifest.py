@@ -10,6 +10,7 @@ import pytest
 from ghrah_init.manifest import load_manifest
 from ghrah_kernel.integration.assembly import host_configuration
 from ghrah_kernel.integration.identity import StaticIdentityConfig
+from ghrah_kernel.worker import CALLER_IPC_ENV
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 
@@ -53,14 +54,56 @@ def test_component_catalog_is_separate_from_initial_services(manifests):
 def test_manifest_without_subject_ignores_legacy_subject_environment(manifests):
     env = {"GHRAH_SUBJECT_DB_PATH": ""}
     distribution = load_manifest(manifests, environment=env)
-    assert not any(record["environment"] for record in distribution.host["launches"])
+    for record in distribution.host["launches"]:
+        assert dict(record["environment"]) == {CALLER_IPC_ENV: "threaded"}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="验证 Linux 非阻塞 Caller 配置")
+def test_manifest_selects_python_caller_default_and_service_override(manifests):
+    data = manifests.read_text(encoding="utf-8")
+    manifests.write_text(
+        'python_caller_ipc_default = "nonblocking"\n'
+        + data
+        + '\n[python_caller_ipc]\nobserver = "threaded"\n',
+        encoding="utf-8",
+    )
+    distribution = load_manifest(manifests)
+    catalog, _ = host_configuration(distribution.host)
+    for key, service in distribution.services.items():
+        launch = catalog.select(key, service.launch.kind)
+        assert dict(launch.environment)[CALLER_IPC_ENV] == (
+            "threaded" if key == "observer" else "nonblocking"
+        )
+
+
+@pytest.mark.parametrize(
+    ("config", "error"),
+    [
+        ('python_caller_ipc_default = "auto"\n', "python_caller_ipc_default"),
+        ("python_caller_ipc = {observer = 1}\n", r"python_caller_ipc\.observer"),
+        ('python_caller_ipc = {missing = "threaded"}\n', "已声明 Python module"),
+    ],
+)
+def test_manifest_rejects_invalid_caller_ipc(manifests, config, error):
+    data = manifests.read_text(encoding="utf-8")
+    manifests.write_text(config + data, encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        load_manifest(manifests)
+
+
+def test_manifest_rejects_nonblocking_caller_on_unsupported_platform(manifests, monkeypatch):
+    data = manifests.read_text(encoding="utf-8")
+    manifests.write_text('python_caller_ipc_default = "nonblocking"\n' + data, encoding="utf-8")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(ValueError, match="仅支持 Linux"):
+        load_manifest(manifests)
 
 
 def test_subject_config_rejects_conflicts_and_redacts_unused_values(tmp_path, caplog):
     manifest = WORKSPACE / "examples/subject-project.toml"
     retired = {"GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN": "unused-fixture-token"}
     distribution = load_manifest(manifest, environment=retired)
-    assert not distribution.services["subject"].launch.environment
+    assert dict(distribution.services["subject"].launch.environment) == {CALLER_IPC_ENV: "threaded"}
     assert "GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN" in caplog.text
     assert retired["GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN"] not in caplog.text
 
@@ -111,12 +154,21 @@ def test_manifest_resolves_exec_and_uses_authoritative_grants(manifests):
     catalog, _ = host_configuration(distribution.host)
     service = catalog.select("probe", "probe")
     assert service.command == (sys.executable, str(script), "x", "x")
+    assert CALLER_IPC_ENV not in dict(service.environment)
     config = json.loads(service.configuration)
     observer = next(iter(config["entry_grants"]))
     identities = StaticIdentityConfig.from_dict(distribution.host["identities"])
     assert config["entry_grants"] == {
         observer: {**identities.grant(observer, "system", "probe"), "expiry": None}
     }
+
+
+def test_manifest_rejects_python_caller_override_for_executable(manifests):
+    executable_component(manifests, f'exec = {{ program = "{sys.executable}" }}')
+    data = manifests.read_text(encoding="utf-8")
+    manifests.write_text('python_caller_ipc = {probe = "threaded"}\n' + data, encoding="utf-8")
+    with pytest.raises(ValueError, match="已声明 Python module"):
+        load_manifest(manifests)
 
 
 @pytest.mark.parametrize(

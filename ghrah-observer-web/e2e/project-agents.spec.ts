@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, start, writeAgentconfManifest } from "./observer-runtime.ts";
 
+async function callerMode(pid: number) {
+  const environment = await readFile(`/proc/${pid}/environ`, "utf8");
+  return environment.split("\0").find((value) => value.startsWith("GHRAH_PYTHON_CALLER_IPC="));
+}
+
 test("按指定模板修订创建 Project Agent，受管启停同步 Workspace", async ({ page, request }) => {
   test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "ghrah-project-agents-"));
@@ -21,7 +26,8 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
       .replace("[settings.agentconf-client]\n",
         `[settings.agentconf-client]\nagentconf_db_path = ${JSON.stringify(join(directory, "agentconf.db"))}\n`)
       .replace('workspace_roots = ["."]', `workspace_roots = [${JSON.stringify(directory)}]`)
-      + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n');
+      + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n'
+      + (process.platform === "linux" ? '\n[python_caller_ipc]\nproject-agent-runtime = "nonblocking"\n' : ""));
     runtime = await start(manifest, socket);
 
     async function post(action: string, data: object) {
@@ -156,6 +162,9 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
       agent_id, runtime: { phase: "ready", desired_state: "running", recovery: null },
     })]));
     expect(first.runtime.pid).toBeGreaterThan(0);
+    if (process.platform === "linux") {
+      expect(await callerMode(first.runtime.pid)).toBe("GHRAH_PYTHON_CALLER_IPC=nonblocking");
+    }
     expect(first.runtime.instance_id).toBe(first.core.instance_id);
     expect(first.workspace).toMatchObject({ current: workspace, instance_id: first.core.instance_id });
     expect(await project("project-agent-start", scope)).toMatchObject({
@@ -218,9 +227,18 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await project("project-agent-archive", { ...secondScope, expected_revision: second.revision, archived: true });
     await runtime.stop();
     runtime = undefined;
+    if (process.platform === "linux") {
+      const current = await readFile(manifest, "utf8");
+      await writeFile(manifest, current.replace(
+        'project-agent-runtime = "nonblocking"', 'project-agent-runtime = "threaded"',
+      ));
+    }
     runtime = await start(manifest, socket);
     const restored = await detail();
     expect(restored.runtime).toMatchObject({ phase: "ready", desired_state: "running" });
+    if (process.platform === "linux") {
+      expect(await callerMode(restored.runtime.pid)).toBe("GHRAH_PYTHON_CALLER_IPC=threaded");
+    }
     expect(restored.runtime.instance_id).not.toBe(beforeShutdown.instance_id);
     expect(restored.core).toMatchObject({
       instance_id: restored.runtime.instance_id, system_prompt: "下次启动使用",

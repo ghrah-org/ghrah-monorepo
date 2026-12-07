@@ -22,6 +22,9 @@ test("真实 Node Provider 可登记、调用并撤回构件", async ({ page, re
     join(workspace, "ghrah-observer-web/component.toml"),
     join(probe, "component.toml"),
   ];
+  const callerMode = process.platform === "linux"
+    ? '\n[python_caller_ipc]\nnames = "nonblocking"\nobserver = "nonblocking"\n'
+    : "";
 
   await writeFile(manifest, `
 schema = 1
@@ -44,6 +47,7 @@ actions = ["register"]
 subject = "observer"
 resource = "probe"
 actions = ["read"]
+${callerMode}
 `);
 
   const runtime = spawn(join(bin, "ghrah-init"), ["--manifest", manifest, "--control-socket", socket], {

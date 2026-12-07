@@ -10,7 +10,7 @@ import os
 from collections import deque
 
 from ..context import CallerBinding
-from ..endpoint import AsyncEndpoint
+from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from ..wire import MessageConnection, MessageTooLarge
@@ -25,8 +25,15 @@ from .tables import Invocation, KernelFault, ObjectRecord, Scheme, Session
 
 
 class Kernel:
-    def __init__(self, *, launch_catalog: LaunchCatalog | None = None, version: str | None = None):
+    def __init__(
+        self,
+        *,
+        launch_catalog: LaunchCatalog | None = None,
+        version: str | None = None,
+        endpoint_factory: EndpointFactory = AsyncEndpoint,
+    ):
         self.version = version
+        self.endpoint_factory = endpoint_factory
         self._ids = itertools.count(1)
         self.sessions: dict[str, Session] = {}
         self.schemes: dict[str, Scheme] = {}
@@ -47,7 +54,7 @@ class Kernel:
         self.root_ns: str | None = None
         self.stop = asyncio.Event()
         self._closing = False
-        self._connections: list[tuple[AsyncEndpoint, asyncio.Task]] = []
+        self._connections: list[tuple[Endpoint, asyncio.Task]] = []
         self.provider_schemes = ProviderSchemes(self)
         self.errors: list[str] = []
         self.fact_revision = 0
@@ -114,7 +121,7 @@ class Kernel:
         diagnostics=False,
     ) -> None:
         binding = CallerBinding(principal, resolution_scope, diagnostics)
-        endpoint = AsyncEndpoint(MessageConnection(connection))
+        endpoint = self.endpoint_factory(MessageConnection(connection))
         task = asyncio.create_task(self._serve_caller(endpoint, credential, role, domain, binding))
         self._connections.append((endpoint, task))
 

@@ -7,10 +7,13 @@
 import asyncio
 import os
 import secrets
+from contextlib import ExitStack, suppress
 from multiprocessing import Pipe
+from multiprocessing.connection import Connection
 
 from ..client import RpcClient
-from ..endpoint import AsyncEndpoint
+from ..endpoint import Endpoint
+from ..launch import LaunchRecord
 from ..wire import MessageConnection
 from .tables import Domain, KernelFault
 
@@ -54,43 +57,37 @@ class Processes:
             if old.reaped:
                 raise KernelFault("DOMAIN_RETIRED", "旧启动键不能复活实例")
             return old.snapshot()
-        provider_parent, provider_child = Pipe(duplex=True)
-        caller_parent, caller_child = Pipe(duplex=True)
         credential, enrollment = secrets.token_hex(16), secrets.token_hex(16)
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *record.command,
-                "--provider-fd",
-                str(provider_child.fileno()),
-                "--caller-fd",
-                str(caller_child.fileno()),
-                "--credential",
-                credential,
-                "--enrollment",
-                enrollment,
-                "--config-json",
-                record.configuration,
-                env={**os.environ, **dict(record.environment)},
-                pass_fds=(provider_child.fileno(), caller_child.fileno()),
-                start_new_session=True,
-            )
-        except BaseException:
-            provider_parent.close()
-            caller_parent.close()
-            raise
-        finally:
-            provider_child.close()
-            caller_child.close()
+        process, endpoint, caller = await self._launch(record, credential, enrollment)
         domain = Domain(
             self.kernel.new_id("domain"),
             service_key,
             kind,
             process,
-            RpcClient(AsyncEndpoint(MessageConnection(provider_parent))),
+            RpcClient(endpoint),
             fixture=fixture,
             spawn_key=spawn_key,
             entry_key=selected,
         )
+        try:
+            self.kernel.attach_caller(
+                caller,
+                credential,
+                "service",
+                domain.domain_id,
+                principal=record.binding.principal,
+                resolution_scope=record.binding.resolution_scope,
+                diagnostics=record.binding.diagnostics,
+            )
+        except BaseException:
+            caller.close()
+            with suppress(ProcessLookupError):
+                process.kill()
+            try:
+                await process.wait()
+            finally:
+                await endpoint.aclose()
+            raise
         self.domains[domain.domain_id] = domain
         domain.peer.event_handler = lambda message: self.kernel.events.receive(
             domain.domain_id, message
@@ -108,17 +105,42 @@ class Processes:
         domain.peer.failure_handler = disconnected
         self.spawn_keys[(service_key, spawn_key)] = domain
         self.kernel.enrollments[domain.domain_id] = enrollment
-        self.kernel.attach_caller(
-            caller_parent,
-            credential,
-            "service",
-            domain.domain_id,
-            principal=record.binding.principal,
-            resolution_scope=record.binding.resolution_scope,
-            diagnostics=record.binding.diagnostics,
-        )
         domain.monitor = asyncio.create_task(self._monitor(domain))
         return self.status(domain.domain_id)
+
+    async def _launch(
+        self, record: LaunchRecord, credential: str, enrollment: str
+    ) -> tuple[asyncio.subprocess.Process, Endpoint, Connection]:
+        with ExitStack() as parents, ExitStack() as children:
+            provider_parent, provider_child = Pipe(duplex=True)
+            parents.enter_context(provider_parent)
+            children.enter_context(provider_child)
+            caller_parent, caller_child = Pipe(duplex=True)
+            parents.enter_context(caller_parent)
+            children.enter_context(caller_child)
+            endpoint = self.kernel.endpoint_factory(MessageConnection(provider_parent))
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    *record.command,
+                    "--provider-fd",
+                    str(provider_child.fileno()),
+                    "--caller-fd",
+                    str(caller_child.fileno()),
+                    "--credential",
+                    credential,
+                    "--enrollment",
+                    enrollment,
+                    "--config-json",
+                    record.configuration,
+                    env={**os.environ, **dict(record.environment)},
+                    pass_fds=(provider_child.fileno(), caller_child.fileno()),
+                    start_new_session=True,
+                )
+            except BaseException:
+                await endpoint.aclose()
+                raise
+            parents.pop_all()
+        return process, endpoint, caller_parent
 
     async def _monitor(self, domain: Domain) -> None:
         domain.exit_code = await domain.process.wait()

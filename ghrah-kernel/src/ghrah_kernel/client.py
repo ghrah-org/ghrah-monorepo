@@ -7,7 +7,7 @@
 import asyncio
 from typing import Any
 
-from .endpoint import AsyncEndpoint
+from .endpoint import Endpoint
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .wire import MessageTooLarge
@@ -20,7 +20,7 @@ class RemoteError(RuntimeError):
 
 
 class RpcClient:
-    def __init__(self, endpoint: AsyncEndpoint):
+    def __init__(self, endpoint: Endpoint):
         self.endpoint = endpoint
         self._next_id = 0
         self._pending: dict[int, asyncio.Future[Envelope]] = {}
@@ -57,7 +57,7 @@ class RpcClient:
             self._pending[req_id] = response
             try:
                 data = encode_envelope(request)
-                if len(data) > self.endpoint.wire.max_bytes:
+                if len(data) > self.endpoint.max_bytes:
                     raise MessageTooLarge("消息超过端点上限")
 
                 def commit():
