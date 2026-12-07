@@ -20,6 +20,8 @@ export interface Project {
   agent_action_chain?: boolean;
   agent_context_write?: boolean;
   agent_branch_configuration?: boolean;
+  agent_branch_compaction_read?: boolean;
+  agent_branch_compaction_write?: boolean;
   agent_turn_control?: boolean;
   agent_execution_write?: boolean;
   agent_abilities?: "read" | "write";
@@ -164,6 +166,8 @@ export function project(value: unknown): Project {
     agent_action_chain: row.agent_action_chain === true,
     agent_context_write: row.agent_context_write === true,
     agent_branch_configuration: row.agent_branch_configuration === true,
+    agent_branch_compaction_read: row.agent_branch_compaction_read === true,
+    agent_branch_compaction_write: row.agent_branch_compaction_write === true,
     agent_turn_control: row.agent_turn_control === true,
     agent_execution_write: row.agent_execution_write === true,
     agent_abilities: row.agent_abilities === "read" || row.agent_abilities === "write" ? row.agent_abilities : undefined,

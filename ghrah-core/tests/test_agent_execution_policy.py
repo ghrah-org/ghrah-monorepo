@@ -29,6 +29,8 @@ def test_execution_policy_migrates_persists_and_has_independent_revision(tmp_pat
     with open_core(path, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("工作者", "worker")
     with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE branch_compaction_requests")
+        db.execute("DROP TABLE branch_summary_versions")
         db.execute("DROP TABLE agent_execution_policies")
         db.execute("PRAGMA user_version = 15")
 

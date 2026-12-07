@@ -8,6 +8,8 @@ from ghrah_kernel.provider import ProviderResult
 from .agent_manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
+    BRANCH_COMPACT,
+    BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
     CHAIN_FORK,
@@ -45,10 +47,17 @@ class AgentManager:
             CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
             EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
             CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
+            BRANCH_COMPACTION_STATUS: partial(self.session_read, BRANCH_COMPACTION_STATUS),
             TURN_ADMISSION: self.turn_admission,
             **{
                 action: partial(self.session_write, action)
-                for action in (CONTEXT_COMPACT, CHAIN_FORK, BRANCH_CONFIGURE, *TURN_ACTIONS)
+                for action in (
+                    CONTEXT_COMPACT,
+                    BRANCH_COMPACT,
+                    CHAIN_FORK,
+                    BRANCH_CONFIGURE,
+                    *TURN_ACTIONS,
+                )
             },
             ABILITY_LIST: self.abilities,
             **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
@@ -87,7 +96,7 @@ class AgentManager:
         self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
     ) -> ProviderResult:
         """校验可写的 Agent 和 Room 后写入指定会话。"""
-        if action == TURN_RESUME:
+        if action in (TURN_RESUME, BRANCH_COMPACT):
             if "room_id" in arguments:
                 raise SubjectError("INVALID_ARGUMENT", "轮次 Room 归属由服务端核定")
             scope = self._turn_scope(project_id, agent_id, session_id)

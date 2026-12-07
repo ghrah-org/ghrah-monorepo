@@ -1,6 +1,7 @@
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { BranchConfigurationEditor } from "./agent-branch-configuration.ts";
+import { BranchCompaction } from "./agent-branch-compaction.ts";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
 import type { ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
 import { agentManagerApi, forkedBranch, nodeLabels } from "./agent-manager-client.ts";
@@ -97,7 +98,10 @@ const BranchHistory = defineComponent({
 });
 
 export const AgentActionChain = defineComponent({
-  props: { ...scopeProps, editable: Boolean, configurationEnabled: Boolean, configurationEditable: Boolean },
+  props: {
+    ...scopeProps, editable: Boolean, configurationEnabled: Boolean, configurationEditable: Boolean,
+    compactionEnabled: Boolean, compactionEditable: Boolean,
+  },
   setup(props) {
     const api = agentManagerApi(props.api);
     const branches = shallowRef<ChainBranch[] | null>(null);
@@ -150,6 +154,11 @@ export const AgentActionChain = defineComponent({
             key: branch.branch_id, api: props.api, scope: props.scope, branchId: branch.branch_id,
             editable: props.configurationEditable,
             onSaved: () => { void read(); },
+          }),
+          branch && props.compactionEnabled && h(BranchCompaction, {
+            key: branch.branch_id, api: props.api, scope: { ...props.scope, branch_id: branch.branch_id },
+            expectedHead: branch.head_node_id, editable: props.compactionEditable,
+            onSettled: () => { void read(); },
           }),
           branch && h(BranchHistory, {
             key: `${branch.branch_id}:${version.value}`, api: props.api, scope: props.scope, branch, editable: props.editable,

@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.turn_contracts import TurnAdmission
@@ -243,8 +244,31 @@ class MessageService:
         admission = admission or (TurnAdmission.SHARED if allow_shared else TurnAdmission.EXCLUSIVE)
         if slots == 1:
             admission = TurnAdmission.EXCLUSIVE
-        return claim_next(
+        claim = claim_next(
             self._db, self.action_chains, run, slots, admission, local_branches, local_deliveries
+        )
+        assert claim is None or isinstance(claim, DeliveryClaim)
+        return claim
+
+    def claim_work(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        admission: TurnAdmission,
+        local_deliveries: tuple[DeliveryRecord, ...],
+        local_compactions: tuple[BranchCompactionLease, ...],
+    ) -> DeliveryClaim | BranchCompactionLease | None:
+        """为受管运行从同一调度事务领取对话轮次或分支压缩。"""
+        return claim_next(
+            self._db,
+            self.action_chains,
+            run,
+            slots,
+            admission,
+            (),
+            local_deliveries,
+            branch_jobs=True,
+            local_compactions=local_compactions,
         )
 
     def scheduling_status(
@@ -253,9 +277,12 @@ class MessageService:
         slots: SlotLimits,
         admission: TurnAdmission,
         local_deliveries: tuple[DeliveryRecord, ...],
+        local_compactions: tuple[BranchCompactionLease, ...] = (),
     ) -> tuple[int, str | None]:
         """读取实例队列的占用及等待原因。"""
-        return scheduling_status(self._db, run, slots, admission, local_deliveries)
+        return scheduling_status(
+            self._db, run, slots, admission, local_deliveries, local_compactions
+        )
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
         """返回本次实例仍在处理的投递。"""

@@ -559,6 +559,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect.poll(async () => (await readSession(secondMember.session_id)).turns.filter(
       (turn: { state: string }) => turn.state === "completed",
     )).toHaveLength(5);
+    const [beforeCompaction] = (await call(chainPath("branches"), secondChain)).items;
+    const branchScope = { ...secondChain, branch_id: beforeCompaction.branch_id };
+    const statusPath = "subject/project/project-agent-branch-compaction-status";
+    const compactPath = "subject/project/project-agent-branch-compact";
+    const earlier = await call(chainPath("fork"), {
+      ...branchScope, node_id: beforeCompaction.head_node_id, name: "压缩前分支", request_id: "before-compaction",
+    });
     const controls = await page.context().newPage();
     try {
       await controls.goto(runtime.url);
@@ -567,16 +574,38 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await controls.getByRole("button", { name: "项目协作者", exact: true }).click();
       await controls.getByText("Session 会话", { exact: true }).click();
       await controls.getByLabel("查看会话").selectOption(secondMember.session_id);
-      const compact = controls.getByRole("region", { name: "上下文压缩" });
-      const receiptResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-context-compact"));
-      await compact.getByRole("button", { name: "压缩上下文" }).click();
+      await controls.getByText("ActionChain", { exact: true }).click();
+      const chain = controls.getByRole("region", { name: "ActionChain" });
+      const compact = chain.getByRole("region", { name: "分支上下文压缩" });
+      const receiptResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-branch-compact"));
+      await compact.getByRole("button", { name: "压缩所选分支" }).click();
       const accepted = await receiptResponse;
       expect(accepted.ok(), await accepted.text()).toBe(true);
       const { request_id } = await accepted.json();
-      await expect(compact.getByRole("status")).toHaveText("上下文已压缩。");
-      const statusPath = "subject/project/project-agent-context-status";
-      expect(await call(statusPath, { ...secondChain, request_id })).toMatchObject({ state: "done", outcome: "compacted" });
-      expect((await post(statusPath, { ...firstChain, request_id })).status()).toBe(404);
+      expect(accepted.request().postDataJSON()).toMatchObject({
+        ...branchScope, expected_head: beforeCompaction.head_node_id,
+      });
+      await expect(compact.getByRole("status")).toHaveText("分支上下文已压缩。");
+      const status = await call(statusPath, { ...branchScope, request_id });
+      expect(status.request).toMatchObject({ request_id, state: "done", outcome: "compacted" });
+      expect(status.summary).toMatchObject({ node_id: expect.any(String), through_sequence: expect.any(String) });
+      await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
+      expect(await call(statusPath, { ...branchScope, branch_id: earlier.branch_id })).toMatchObject({ summary: null });
+      const later = await call(chainPath("fork"), {
+        ...branchScope, node_id: status.summary.node_id, name: "压缩后分支", request_id: "after-compaction",
+      });
+      expect(await call(statusPath, { ...branchScope, branch_id: later.branch_id })).toMatchObject({ summary: status.summary });
+      await chain.getByRole("button", { name: "刷新 ActionChain" }).click();
+      const branchPicker = chain.getByRole("combobox");
+      await branchPicker.selectOption(earlier.branch_id);
+      await expect(compact).toHaveAttribute("aria-busy", "false");
+      await expect(compact.getByText(/摘要已覆盖至投递序号/)).toHaveCount(0);
+      await branchPicker.selectOption(later.branch_id);
+      await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
+      expect((await post(statusPath, { ...branchScope, branch_id: earlier.branch_id, request_id })).status()).toBe(404);
+      expect((await post(compactPath, {
+        ...branchScope, expected_head: beforeCompaction.head_node_id, request_id: "stale-compaction",
+      })).status()).toBe(409);
       expect((await post("subject/project/project-agent-context-compact", {
         ...secondChain, request_id: "wrong-instance", instance_id: started.instance_id,
       })).status()).toBe(409);

@@ -10,6 +10,7 @@ from uuid import uuid4
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
+from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
@@ -24,6 +25,7 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 
 MAX_TOOL_CALLS = 8
+_COMPACTION_IPC_WATERMARK = 85
 
 
 class _HardPauseError(Exception):
@@ -94,11 +96,13 @@ class TurnExecutor:
         messages: MessageService,
         abilities: AbilityAccess,
         usage: ModelUsage,
+        compactions: BranchCompactions | None = None,
     ) -> None:
         self._messages = messages
         self._chains = messages.action_chains
         self._abilities = abilities
         self._usage = usage
+        self._compactions = compactions
         self._current: ContextVar[_ActiveCall | None] = ContextVar("ability_call", default=None)
 
     def active_session(self, run: AgentRun) -> str | None:
@@ -194,6 +198,10 @@ class TurnExecutor:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
             tools = self._abilities.tools(claim.run) if claim.turn.delivery.exclusive else ()
             call_id = uuid4().hex
+            if state.iterations == 0 and not tools:
+                await self._prepare_budget(execution, model, signal, call_id)
+                if self._messages.require_claim(claim).delivery.pause_mode:
+                    return
             self._step(execution, "model_requested", call_id=call_id)
             answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
             state.iterations += 1
@@ -225,6 +233,58 @@ class TurnExecutor:
                 previous_text = answer.visible_text
             seen.add(answer.call_id)
             state.inputs.extend((answer, ToolResult(answer.call_id, result)))
+
+    async def _prepare_budget(
+        self,
+        execution: _Execution,
+        model: ToolModel,
+        signal: TurnSignal,
+        call_id: str,
+    ) -> None:
+        claim, state = execution.claim, execution.state
+        measure = getattr(model, "measure_input", None)
+        inputs = tuple(item for item in state.inputs if isinstance(item, Message))
+        if not callable(measure) or len(inputs) != len(state.inputs):
+            return
+        budget = measure(inputs, (), call_id)
+        over_soft_limit = (
+            budget.encoded_bytes * 100 >= budget.ipc_limit_bytes * _COMPACTION_IPC_WATERMARK
+        )
+        compaction_model = getattr(model, "for_compaction", None)
+        if (
+            self._compactions is not None
+            and claim.checkpoint is None
+            and callable(compaction_model)
+            and (over_soft_limit or budget.fits_model_context is False)
+            and all(block.type == "text" for item in inputs for block in item.blocks)
+        ):
+            preview = await signal.work(
+                self._compactions.preview_for_turn(
+                    claim,
+                    execution.head,
+                    compaction_model(claim.configuration.configuration.model_endpoint),
+                    inputs,
+                    state.endpoint_revision,
+                )
+            )
+            if self._messages.require_claim(claim).delivery.pause_mode:
+                return
+            if preview is not None:
+                revised = measure(preview.inputs, (), call_id)
+                if (
+                    revised.encoded_bytes < budget.encoded_bytes
+                    and revised.fits_ipc
+                    and revised.fits_model_context is not False
+                ):
+                    head = self._compactions.adopt_for_turn(claim, preview)
+                    if head is not None:
+                        execution.head = head
+                        state.inputs = list(preview.inputs)
+                        budget = revised
+        if not budget.fits_ipc:
+            raise ModelError("MODEL_INPUT_TOO_LARGE")
+        if budget.fits_model_context is False:
+            raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
 
     async def _tool(
         self,

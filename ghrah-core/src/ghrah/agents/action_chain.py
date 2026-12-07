@@ -162,7 +162,10 @@ class ActionChains:
         if current.head_node_id != expected_head:
             raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
         active = self._db.execute(
-            "SELECT 1 FROM deliveries WHERE branch_id = ? AND state = 'processing'", (branch_id,)
+            """SELECT 1 FROM deliveries WHERE branch_id = ? AND state = 'processing'
+               UNION ALL SELECT 1 FROM branch_compaction_requests
+               WHERE branch_id = ? AND state = 'running' LIMIT 1""",
+            (branch_id, branch_id),
         ).fetchone()
         if active:
             raise CoreError("CONTEXT_BUSY", "分支仍有活动轮次")

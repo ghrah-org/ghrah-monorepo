@@ -16,6 +16,7 @@ from ghrah.communication.records import RoomAddress, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
+from ghrah.persistence.legacy_summary_migration import anchor_session_summaries
 from ghrah.validation import encoded_size, identifier, text_value
 from pydantic import ValidationError
 
@@ -179,8 +180,10 @@ class ContextOperations:
             if (
                 self._messages.active_turns(run)
                 or self._db.execute(
-                    "SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'",
-                    (run.agent_id,),
+                    """SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'
+                       UNION ALL SELECT 1 FROM branch_compaction_requests
+                       WHERE agent_id = ? AND state = 'running' LIMIT 1""",
+                    (run.agent_id, run.agent_id),
                 ).fetchone()
             ):
                 raise CoreError("CONTEXT_BUSY", "Agent 正在执行轮次或压缩上下文")
@@ -316,6 +319,7 @@ class ContextOperations:
                            summary = excluded.summary""",
                     (job.session_id, *scope, through, output),
                 )
+                anchor_session_summaries(self._db, job.session_id)
         except asyncio.CancelledError:
             self.fail(job, "CONTEXT_INTERRUPTED")
             raise

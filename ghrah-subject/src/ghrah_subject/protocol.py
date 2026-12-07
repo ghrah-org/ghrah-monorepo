@@ -15,6 +15,7 @@ from . import agent_messages, room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_manager_contract import (
     ABILITY_WRITES,
+    BRANCH_COMPACT,
     BRANCH_CONFIGURE,
     CONTEXT_WRITES,
     EXECUTION_CONFIGURE,
@@ -104,6 +105,7 @@ REQUEST_ACTIONS = frozenset(
 ADMISSION_WRITES = frozenset(
     (
         EXECUTION_CONFIGURE,
+        BRANCH_COMPACT,
         SEND,
         SET_DEFAULT,
         agent_messages.SEND,

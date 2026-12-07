@@ -33,6 +33,16 @@ LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.ex
 """
 TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
 
+# 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
+_VISIBLE_HISTORY = """d.session_id = ? AND (
+    t.turn_id IN (SELECT n.turn_id FROM ancestors a
+                  JOIN action_chain_nodes n USING (node_id) WHERE n.kind = 'turn_completed')
+    OR (d.branch_id = (SELECT branch_id FROM action_chain_branches
+                       WHERE session_id = d.session_id AND name = 'main')
+        AND NOT EXISTS (SELECT 1 FROM action_chain_nodes n
+                        WHERE n.turn_id = t.turn_id AND n.kind = 'turn_started'))
+)"""
+
 
 def turn_record(row: sqlite3.Row) -> TurnRecord:
     """从一次一致性读取构造不可变轮次。"""
@@ -115,6 +125,58 @@ def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
     )
 
 
+def adopted_summary(
+    db: sqlite3.Connection, session_id: str, head: str | None, scope: tuple[str, str] | None
+) -> sqlite3.Row | None:
+    """只返回在指定链头祖先中实际采用的最近一个分支摘要。"""
+    if (
+        head is None
+        or not db.execute(
+            "SELECT 1 FROM branch_summary_versions WHERE session_id = ? LIMIT 1", (session_id,)
+        ).fetchone()
+    ):
+        return None
+    return db.execute(
+        ANCESTORS
+        + """SELECT v.* FROM ancestors a JOIN branch_summary_versions v USING (node_id)
+                       JOIN action_chain_nodes n USING (node_id)
+                       WHERE v.session_id = ? AND v.project_id IS ? AND v.room_id IS ?
+                       ORDER BY n.sequence DESC LIMIT 1""",
+        (head, session_id, *(scope or (None, None))),
+    ).fetchone()
+
+
+def summary_history(
+    db: sqlite3.Connection,
+    session_id: str,
+    head: str,
+    scope: tuple[str, str] | None,
+    covered: int,
+    keep_recent: int,
+    batch: int,
+) -> list[sqlite3.Row]:
+    """保留近期完整对话，仅返回本作用域已完成历史中最早的有界增量。"""
+    where = (
+        f"WHERE {_VISIBLE_HISTORY} AND d.state = 'completed' AND r.message_id IS NOT NULL "
+        "AND m.project_id IS ? AND m.room_id IS ? AND d.sequence > ?"
+    )
+    params = (head, session_id, *(scope or (None, None)), covered)
+    cutoff = db.execute(
+        ANCESTORS
+        + "SELECT d.sequence "
+        + _TURN_JOINS
+        + where
+        + " ORDER BY d.sequence DESC LIMIT 1 OFFSET ?",
+        (*params, keep_recent - 1),
+    ).fetchone()
+    if cutoff is None:
+        return []
+    return db.execute(
+        ANCESTORS + TURN_VIEW + where + " AND d.sequence < ? ORDER BY d.sequence LIMIT ?",
+        (*params, cutoff[0], batch),
+    ).fetchall()
+
+
 def _history(
     db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
 ) -> tuple[str | None, list[sqlite3.Row]]:
@@ -126,45 +188,40 @@ def _history(
     ).fetchone()
     lineage, arguments = "", (delivery.branch_id,)
     visible = "d.branch_id = ?"
+    head = branch["head_node_id"]
+    if not before_claim:
+        (head,) = db.execute(
+            "SELECT parent_node_id FROM action_chain_nodes "
+            "WHERE turn_id = ? AND kind = 'turn_started'",
+            (turn.turn_id,),
+        ).fetchone()
     if branch["name"] != "main":
-        head = branch["head_node_id"]
-        if not before_claim:
-            (head,) = db.execute(
-                "SELECT parent_node_id FROM action_chain_nodes "
-                "WHERE turn_id = ? AND kind = 'turn_started'",
-                (turn.turn_id,),
-            ).fetchone()
         lineage, arguments = ANCESTORS, (head, delivery.session_id)
-        # 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
-        visible = """d.session_id = ? AND (
-            t.turn_id IN (SELECT n.turn_id FROM ancestors a
-                          JOIN action_chain_nodes n USING (node_id) WHERE n.kind = 'turn_completed')
-            OR (d.branch_id = (SELECT branch_id FROM action_chain_branches
-                               WHERE session_id = d.session_id AND name = 'main')
-                AND NOT EXISTS (SELECT 1 FROM action_chain_nodes n
-                                WHERE n.turn_id = t.turn_id AND n.kind = 'turn_started'))
-        )"""
+        visible = _VISIBLE_HISTORY
     candidates = (
         _TURN_JOINS
         + f"""WHERE {visible} AND d.sequence < ? AND d.state = 'completed'
              AND r.message_id IS NOT NULL AND m.project_id IS ? AND m.room_id IS ?"""
     )
     params = (*arguments, delivery.sequence, *scope)
-    checkpoint_fields = "through_sequence" if before_claim else "through_sequence, summary"
-    checkpoint = db.execute(
-        f"""SELECT {checkpoint_fields} FROM context_checkpoints
-           WHERE session_id = ? AND project_id IS ? AND room_id IS ? AND through_sequence < ?""",
-        (delivery.session_id, *scope, delivery.sequence),
-    ).fetchone()
-    if (
-        checkpoint
-        and lineage
-        and not db.execute(
-            lineage + "SELECT 1 " + candidates + " AND d.sequence = ?",
-            (*params, checkpoint["through_sequence"]),
+    checkpoint = adopted_summary(db, delivery.session_id, head, scope if room else None)
+    if checkpoint is None:
+        checkpoint_fields = "through_sequence" if before_claim else "through_sequence, summary"
+        checkpoint = db.execute(
+            f"""SELECT {checkpoint_fields} FROM context_checkpoints
+               WHERE session_id = ? AND project_id IS ? AND room_id IS ?
+               AND through_sequence < ?""",
+            (delivery.session_id, *scope, delivery.sequence),
         ).fetchone()
-    ):
-        checkpoint = None
+        if (
+            checkpoint
+            and lineage
+            and not db.execute(
+                lineage + "SELECT 1 " + candidates + " AND d.sequence = ?",
+                (*params, checkpoint["through_sequence"]),
+            ).fetchone()
+        ):
+            checkpoint = None
     covered = checkpoint["through_sequence"] if checkpoint else 0
     fields = "m.blocks" if before_claim else _TURN_FIELDS
     rows = db.execute(

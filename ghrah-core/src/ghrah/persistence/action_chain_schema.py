@@ -49,7 +49,7 @@ _NODE_TABLE = """
         kind TEXT NOT NULL CHECK (kind IN (
             'root', 'turn_started', 'model_requested', 'model_replied',
             'tool_requested', 'tool_returned', 'turn_completed', 'turn_failed',
-            'turn_interrupted'{config_kind}{control_kind}
+            'turn_interrupted'{metadata_kinds}{control_kind}
         )),
         recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         call_id TEXT,
@@ -60,13 +60,15 @@ _NODE_TABLE = """
         FOREIGN KEY (session_id, branch_id) REFERENCES action_chain_branches(session_id, branch_id),
         FOREIGN KEY (session_id, parent_node_id) REFERENCES action_chain_nodes(session_id, node_id),
         CHECK ((kind = 'root') = (parent_node_id IS NULL)),
-        CHECK ((kind IN ('root'{config_kind})) = (turn_id IS NULL)),
-        CHECK ((kind IN ('root'{config_kind})) = (instance_id IS NULL))
+        CHECK ((kind IN ('root'{metadata_kinds})) = (turn_id IS NULL)),
+        CHECK ((kind IN ('root'{metadata_kinds})) = (instance_id IS NULL))
     )
 """
 
 
-def action_node_table(table: str, *, configurable: bool = False, controlled: bool = False) -> str:
+def action_node_table(
+    table: str, *, configurable: bool = False, controlled: bool = False, summarized: bool = False
+) -> str:
     """生成原执行链或支持配置节点的执行链表结构。"""
     return _NODE_TABLE.format(
         table=table,
@@ -76,7 +78,8 @@ def action_node_table(table: str, *, configurable: bool = False, controlled: boo
             if configurable
             else ""
         ),
-        config_kind=", 'configuration_changed'" if configurable else "",
+        metadata_kinds=(", 'configuration_changed'" if configurable else "")
+        + (", 'summary_adopted'" if summarized else ""),
         control_kind=", 'turn_resumed'" if controlled else "",
     )
 
@@ -145,11 +148,20 @@ CONTROLLED_ACTION_CHAIN_TRIGGERS = (
         "OLD.state = 'processing'", "OLD.state IN ('processing', 'paused', 'resume_queued')"
     ),
 )
+SUMMARIZED_ACTION_CHAIN_SCHEMA = (
+    ACTION_CHAIN_SCHEMA[0],
+    action_node_table("action_chain_nodes", configurable=True, controlled=True, summarized=True),
+    *ACTION_CHAIN_SCHEMA[2:],
+)
 
 
-def upgrade_controlled_action_chain(db: sqlite3.Connection) -> None:
+def upgrade_controlled_action_chain(db: sqlite3.Connection, *, summarized: bool = False) -> None:
     """保留所有原节点，允许在一次轮次续跑时追加领取记录。"""
-    db.execute(action_node_table("action_chain_nodes_new", configurable=True, controlled=True))
+    db.execute(
+        action_node_table(
+            "action_chain_nodes_new", configurable=True, controlled=True, summarized=summarized
+        )
+    )
     columns = (
         "sequence, node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, "
         "kind, recorded_at, call_id, tool_name, error_code, execution_generation"

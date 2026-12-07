@@ -9,6 +9,8 @@ from pathlib import Path
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.action_chain import ActionChains
+from ghrah.agents.branch_compaction import BranchCompactions
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_branch_compactions
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.execution_policy import SlotLimits
@@ -30,6 +32,7 @@ class Core:
     abilities: AbilityAccess
     usage: ModelUsage
     contexts: ContextOperations
+    branch_compactions: BranchCompactions
     _executor: TurnExecutor
 
     @property
@@ -59,11 +62,28 @@ class Core:
         )
 
     def scheduling_status(
-        self, run: AgentRun, slots: SlotLimits, local_deliveries: tuple[DeliveryRecord, ...]
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        local_deliveries: tuple[DeliveryRecord, ...],
+        local_compactions: tuple[BranchCompactionLease, ...] = (),
     ) -> tuple[int, str | None]:
         """读取与受管领取使用同一准入规则的调度状态。"""
         return self.messages.scheduling_status(
-            run, slots, self._turn_admission(run), local_deliveries
+            run, slots, self._turn_admission(run), local_deliveries, local_compactions
+        )
+
+    def claim_work(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        *,
+        local_deliveries: tuple[DeliveryRecord, ...] = (),
+        local_compactions: tuple[BranchCompactionLease, ...] = (),
+    ) -> DeliveryClaim | BranchCompactionLease | None:
+        """领取能推进分支的对话或摘要工作。"""
+        return self.messages.claim_work(
+            run, slots, self._turn_admission(run), local_deliveries, local_compactions
         )
 
     def _turn_admission(self, run: AgentRun) -> TurnAdmission:
@@ -108,6 +128,8 @@ def open_core(
         usage = ModelUsage(db)
         contexts = ContextOperations(db, agents, messages, usage)
         contexts.recover()
+        recover_branch_compactions(db)
+        compactions = BranchCompactions(db, messages.action_chains, usage)
         try:
             yield Core(
                 agents,
@@ -115,7 +137,8 @@ def open_core(
                 abilities,
                 usage,
                 contexts,
-                TurnExecutor(messages, abilities, usage),
+                compactions,
+                TurnExecutor(messages, abilities, usage, compactions),
             )
         finally:
             retire_runs(db)

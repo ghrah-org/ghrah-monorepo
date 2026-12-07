@@ -8,6 +8,7 @@ from uuid import uuid4
 from ghrah.ability.records import BoundTool
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
+from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.agents.turn_executor import ModelInput
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError, TextModel
 from ghrah.chat.content import content_blocks
@@ -21,7 +22,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .model_assets import ReadBlock
 from .models import EndpointModel
-from .room_model_assets import RoomModelAssets
+from .room_model_assets import TOKEN_BYTES, RoomModelAssets
 
 SCHEME = "project-agent-model"
 CONTRACT = "ghrah.project-agent-model/v1"
@@ -63,6 +64,12 @@ class ProjectTextModel:
             claim,
         )
 
+    def for_compaction(self, endpoint: str | None) -> ProjectTextModel:
+        """为分支摘要绑定独立的端点和修订。"""
+        return ProjectTextModel(
+            self._caller, self._path, self._domain, self._run, self._assets, endpoint
+        )
+
     def _address(self, call_id: str) -> dict:
         address = {
             "agent_id": self._run.agent_id,
@@ -100,14 +107,8 @@ class ProjectTextModel:
         """通过受信 Provider 执行独占的兼容压缩步骤。"""
         return await self.step_for_turn(inputs, tools, uuid4().hex)
 
-    async def step_for_turn(
-        self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
-    ) -> MeteredReply:
-        """以 Core 固定的领取、模型修订和调用编号执行推理。"""
-        if tools or any(not isinstance(item, Message) for item in inputs):
-            raise ModelError("MODEL_TOOLS_UNSUPPORTED")
-        messages = tuple(item for item in inputs if isinstance(item, Message))
-        request = {
+    def _request(self, messages: tuple[Message, ...], call_id: str) -> dict:
+        return {
             **self._address(call_id),
             "messages": [
                 {
@@ -122,6 +123,36 @@ class ProjectTextModel:
                 for item in messages
             ],
         }
+
+    @staticmethod
+    def _text_inputs(
+        inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...]
+    ) -> tuple[Message, ...]:
+        messages = tuple(item for item in inputs if isinstance(item, Message))
+        if tools or len(messages) != len(inputs):
+            raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+        return messages
+
+    def measure_input(
+        self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
+    ) -> ModelInputBudget:
+        """用实际文本请求编码核算预算，附件用等长占位令牌。"""
+        messages = self._text_inputs(inputs, tools)
+        token = "0" * TOKEN_BYTES if RoomModelAssets.addresses(messages) else None
+        return self._with_budget(self._request(messages, call_id), token)
+
+    @staticmethod
+    def _with_budget(request: dict, token: str | None) -> ModelInputBudget:
+        if token:
+            request["attachment_token"] = token
+        return ModelInputBudget(len(encode_payload(request)), MAX_INPUT_BYTES)
+
+    async def step_for_turn(
+        self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
+    ) -> MeteredReply:
+        """以 Core 固定的领取、模型修订和调用编号执行推理。"""
+        messages = self._text_inputs(inputs, tools)
+        request = self._request(messages, call_id)
         result = await self._exchange(request, messages)
         if not isinstance(result, dict):
             raise ModelError("INVALID_MODEL_OUTPUT")
@@ -147,9 +178,7 @@ class ProjectTextModel:
     async def _exchange(self, request: dict, messages: tuple[Message, ...]) -> object:
         try:
             with self._assets.lease(self._claim, self._domain, messages) as token:
-                if token:
-                    request["attachment_token"] = token
-                if len(encode_payload(request)) > MAX_INPUT_BYTES:
+                if not self._with_budget(request, token).fits_ipc:
                     raise ModelError("MODEL_INPUT_TOO_LARGE")
                 opened = asyncio.create_task(
                     self._caller.open_receipt(self._path, actions=[ACTION])

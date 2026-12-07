@@ -21,6 +21,8 @@ export default defineComponent({
         sessionsEnabled: project.agent_sessions, actionChainEnabled: project.agent_action_chain,
         contextWriteEnabled: project.agent_context_write,
         branchConfigurationEnabled: project.agent_branch_configuration,
+        branchCompactionEnabled: project.agent_branch_compaction_read,
+        branchCompactionEditable: project.agent_branch_compaction_write,
         turnControlEnabled: project.agent_turn_control,
         executionWriteEnabled: project.agent_execution_write,
         abilityAccess: project.agent_abilities,

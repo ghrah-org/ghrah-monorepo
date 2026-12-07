@@ -351,9 +351,13 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     expect(await call("project/project-get", { project_id })).toMatchObject({
       agent_sessions: true, agent_action_chain: false, agent_context_write: false, agent_abilities: "read",
       agent_execution_write: false,
+      agent_branch_compaction_read: false, agent_branch_compaction_write: false,
     });
     const { items: [session] } = await call("project/project-agent-sessions", scope);
     expect((await post("project/project-agent-chain-branches", { ...scope, session_id: session.session_id })).status()).toBe(404);
+    expect((await post("project/project-agent-branch-compaction-status", {
+      ...scope, session_id: session.session_id, branch_id: "unavailable",
+    })).status()).toBe(404);
     expect((await post("project/project-agent-ability-grant", { ...scope })).status()).toBe(404);
     expect((await post("project/project-agent-execution-configure", {
       ...scope, configured_slots: 4, expected_revision: 0,

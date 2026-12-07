@@ -81,6 +81,8 @@ export const AgentSessions = defineComponent({
     contextEditable: Boolean,
     branchConfigurationEnabled: Boolean,
     branchConfigurationEditable: Boolean,
+    branchCompactionEnabled: Boolean,
+    branchCompactionEditable: Boolean,
     idleInstanceId: { type: String as PropType<string | null>, default: null },
   },
   setup(props) {
@@ -153,7 +155,7 @@ export const AgentSessions = defineComponent({
             h(SessionHistory, {
               host: props.host, api: props.api, projectId: props.projectId, agentId: props.agentId, session,
             }),
-            (contextEditable || receipts.has(session.session_id)) && h(ContextCompaction, {
+            (!props.branchCompactionEditable && contextEditable || receipts.has(session.session_id)) && h(ContextCompaction, {
               api: props.api, scope, instanceId: contextEditable ? props.idleInstanceId : null,
               initialReceipt: receipts.get(session.session_id),
               onReceipt: (receipt) => { receipts.set(session.session_id, receipt); },
@@ -162,6 +164,8 @@ export const AgentSessions = defineComponent({
               api: props.api, scope, editable: contextEditable,
               configurationEnabled: props.branchConfigurationEnabled,
               configurationEditable: props.branchConfigurationEditable && !session.room?.archived,
+              compactionEnabled: props.branchCompactionEnabled,
+              compactionEditable: props.branchCompactionEditable && !session.room?.archived,
             }),
           ]),
         ]),

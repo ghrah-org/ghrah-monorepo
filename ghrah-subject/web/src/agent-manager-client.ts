@@ -9,6 +9,10 @@ export interface SessionScope extends AgentScope {
   session_id: string;
 }
 
+export interface BranchScope extends SessionScope {
+  branch_id: string;
+}
+
 export interface ChainBranch {
   branch_id: string;
   session_id: string;
@@ -20,6 +24,7 @@ export const nodeLabels: Readonly<Record<string, string>> = {
   root: "会话起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
   tool_requested: "请求工具", tool_returned: "工具回执", turn_completed: "轮次完成",
   turn_failed: "轮次失败", turn_interrupted: "轮次中断", configuration_changed: "分支配置变更",
+  summary_adopted: "分支上下文压缩",
 };
 
 export interface BranchConfigurationSnapshot {
@@ -151,6 +156,17 @@ export function agentManagerApi(api: ManagementApi) {
       if (value.requestId !== request_id) throw new TypeError("压缩请求标识不匹配");
       return value;
     },
+    async branchCompactionStatus(scope: BranchScope, signal: AbortSignal): Promise<BranchCompactionStatus> {
+      const status = record(await api.call("project-agent-branch-compaction-status", { ...scope }, signal));
+      if (status.session_id !== scope.session_id || status.branch_id !== scope.branch_id) {
+        throw new TypeError("压缩状态分支不匹配");
+      }
+      const summary = status.summary === null ? null : record(status.summary);
+      return {
+        request: status.request === null ? null : compaction(status.request, scope),
+        summary: summary && { nodeId: text(summary.node_id), throughSequence: text(summary.through_sequence) },
+      };
+    },
     async abilities(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<AgentAbility>> {
       const after = cursor === null ? null : abilityRef(JSON.parse(cursor));
       const result = record(await api.call("project-agent-ability-list", { ...scope, cursor: after && { ...after } }, signal));
@@ -172,16 +188,22 @@ export function forkedBranch(value: unknown, scope: SessionScope, nodeId: string
   return result;
 }
 
+export interface BranchCompactionStatus {
+  request: CompactionReceipt | null;
+  summary: { nodeId: string; throughSequence: string } | null;
+}
+
 export type CompactionReceipt =
-  | { requestId: string; state: "running" }
+  | { requestId: string; state: "queued" | "running" }
   | { requestId: string; state: "done"; outcome: "compacted" | "unchanged" }
   | { requestId: string; state: "failed"; error: string };
 
 export function compaction(value: unknown, scope: SessionScope): CompactionReceipt {
   const data = record(value);
   if (data.session_id !== scope.session_id) throw new TypeError("压缩回执会话不匹配");
+  if ("branch_id" in scope && data.branch_id !== scope.branch_id) throw new TypeError("压缩回执分支不匹配");
   const requestId = text(data.request_id);
-  if (data.state === "running") return { requestId, state: data.state };
+  if (data.state === "running" || data.state === "queued") return { requestId, state: data.state };
   if (data.state === "done" && (data.outcome === "compacted" || data.outcome === "unchanged")) {
     return { requestId, state: data.state, outcome: data.outcome };
   }

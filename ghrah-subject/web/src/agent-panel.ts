@@ -114,6 +114,8 @@ export const AgentPanel = defineComponent({
     actionChainEnabled: Boolean,
     contextWriteEnabled: Boolean,
     branchConfigurationEnabled: Boolean,
+    branchCompactionEnabled: Boolean,
+    branchCompactionEditable: Boolean,
     turnControlEnabled: Boolean,
     executionWriteEnabled: Boolean,
     abilityAccess: { type: String as PropType<"read" | "write"> },
@@ -349,6 +351,8 @@ export const AgentPanel = defineComponent({
           contextEditable: editable && props.contextWriteEnabled,
           branchConfigurationEnabled: props.branchConfigurationEnabled,
           branchConfigurationEditable: editable,
+          branchCompactionEnabled: props.branchCompactionEnabled,
+          branchCompactionEditable: editable && props.branchCompactionEditable,
           idleInstanceId: !error.value && state.phase === "ready" && state.busy === false ? state.instance_id : null,
         }),
         props.usageEnabled && h(AgentUsage, {

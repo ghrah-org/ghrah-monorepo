@@ -16,6 +16,8 @@ from ghrah_kernel.provider import ProviderResult
 from ..agent_manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
+    BRANCH_COMPACT,
+    BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
     CHAIN_BRANCHES,
@@ -71,6 +73,8 @@ class AgentManager:
             CONTEXT_CREATE: self.create_context,
             CONTEXT_COMPACT: self.compact_context,
             CONTEXT_STATUS: self.context_status,
+            BRANCH_COMPACT: self.compact_branch,
+            BRANCH_COMPACTION_STATUS: self.branch_compaction_status,
             TURN_PAUSE: partial(self.control_turn, "pause"),
             TURN_RESUME: partial(self.control_turn, "resume"),
             TURN_ABORT: partial(self.control_turn, "abort"),
@@ -289,6 +293,43 @@ class AgentManager:
         session_room(self._core, project_id, agent_id, session_id, room_id)
         return ProviderResult(
             self._core.contexts.status(agent_id, session_id, request_id), "NO_EFFECT"
+        )
+
+    def compact_branch(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+        expected_head: str,
+        request_id: str,
+    ) -> ProviderResult:
+        """在核对全部会话归属后受理指定链头的分支压缩。"""
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        result = self._core.branch_compactions.submit(
+            agent_id, session_id, branch_id, expected_head, request_id
+        )
+        if result[1] and self._execution is not None:
+            self._execution.policy_changed(agent_id)
+        return _write_result(result)
+
+    def branch_compaction_status(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+        request_id: str | None = None,
+    ) -> ProviderResult:
+        """返回压缩请求及当前分支可见的摘要版本。"""
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        return ProviderResult(
+            self._core.branch_compactions.status(agent_id, session_id, branch_id, request_id),
+            "NO_EFFECT",
         )
 
     def abilities(

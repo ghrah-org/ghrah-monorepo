@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 from ghrah.agents.action_chain import ActionChains
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease, claim_branch_compaction
 from ghrah.agents.directory import AgentRun, require_run
 from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits, read_slot_policy
 from ghrah.agents.turn_contracts import TurnAdmission
@@ -19,7 +20,7 @@ _ACTIVE = """SELECT delivery_id, execution_generation, branch_id, exclusive
              FROM deliveries WHERE agent_id = ? AND state = 'processing'"""
 _COMPACTION = "SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'"
 _HEAD = """
-    SELECT t.turn_id FROM deliveries d JOIN turns t USING (delivery_id)
+    SELECT t.turn_id, d.sequence FROM deliveries d JOIN turns t USING (delivery_id)
     WHERE d.agent_id = ? AND d.state IN ('pending', 'resume_queued')
     AND d.branch_id NOT IN (SELECT value FROM json_each(?))
     AND NOT EXISTS (
@@ -29,8 +30,20 @@ _HEAD = """
     ) AND NOT EXISTS (
         SELECT 1 FROM deliveries active WHERE active.branch_id = d.branch_id
         AND active.state = 'processing'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM branch_compaction_requests c WHERE c.branch_id = d.branch_id
+        AND (c.state = 'running' OR (c.state = 'queued' AND d.sequence > c.after_delivery))
     )
     ORDER BY d.sequence LIMIT 1
+"""
+_BRANCH_JOB = """
+    SELECT c.* FROM branch_compaction_requests c WHERE c.agent_id = ? AND c.state = 'queued'
+    AND c.branch_id NOT IN (SELECT value FROM json_each(?))
+    AND NOT EXISTS (
+        SELECT 1 FROM deliveries d WHERE d.branch_id = c.branch_id
+        AND (d.state IN ('processing', 'paused', 'resume_queued')
+             OR (d.state = 'pending' AND d.sequence <= c.after_delivery))
+    ) ORDER BY c.sequence LIMIT 1
 """
 
 
@@ -42,16 +55,30 @@ def claim_next(
     admission: TurnAdmission,
     local_branches: tuple[str, ...],
     local_deliveries: tuple[DeliveryRecord, ...],
-) -> DeliveryClaim | None:
+    *,
+    branch_jobs: bool = False,
+    local_compactions: tuple[BranchCompactionLease, ...] = (),
+) -> DeliveryClaim | BranchCompactionLease | None:
     """领取具有运行资格的最早分支队首，并固定本次领取的配置。"""
     with transaction(db):
         require_run(db, run)
         capacity = _capacity(db, run, slots)
-        active, exclusive, branches = _occupancy(db, run, local_branches, local_deliveries)
+        active, exclusive, branches = _occupancy(
+            db, run, local_branches, local_deliveries, local_compactions
+        )
         if active >= capacity or exclusive or db.execute(_COMPACTION, (run.agent_id,)).fetchone():
             return None
         candidates = (run.agent_id, json.dumps(branches))
-        while row := db.execute(_HEAD, candidates).fetchone():
+        while True:
+            row = db.execute(_HEAD, candidates).fetchone()
+            job = db.execute(_BRANCH_JOB, candidates).fetchone() if branch_jobs else None
+            if job is not None and (row is None or job["after_delivery"] < row["sequence"]):
+                claimed = claim_branch_compaction(db, chains, run, job)
+                if claimed is not None:
+                    return claimed
+                continue
+            if row is None:
+                return None
             turn = read_turn(db, run.agent_id, row["turn_id"])
             head, checkpoint = None, None
             if turn.delivery.state == DeliveryState.RESUME_QUEUED:
@@ -66,7 +93,6 @@ def claim_next(
             return _claim(
                 db, chains, run, turn, head, checkpoint, exclusive=actual is TurnAdmission.EXCLUSIVE
             )
-    return None
 
 
 def scheduling_status(
@@ -75,22 +101,32 @@ def scheduling_status(
     slots: SlotLimits,
     admission: TurnAdmission,
     local_deliveries: tuple[DeliveryRecord, ...],
+    local_compactions: tuple[BranchCompactionLease, ...] = (),
 ) -> tuple[int, str | None]:
     """从领取状态投影有效占用数与当前队列的阻塞原因。"""
     require_run(db, run)
-    active, exclusive, branches = _occupancy(db, run, (), local_deliveries)
+    active, exclusive, branches = _occupancy(db, run, (), local_deliveries, local_compactions)
     compaction = db.execute(_COMPACTION, (run.agent_id,)).fetchone() is not None
     if compaction:
         return max(active, 1), "compaction"
     row = db.execute(_HEAD, (run.agent_id, json.dumps(branches))).fetchone()
+    job = db.execute(_BRANCH_JOB, (run.agent_id, json.dumps(branches))).fetchone()
+    capacity = _capacity(db, run, slots)
+    if job is not None and (row is None or job["after_delivery"] < row["sequence"]):
+        return active, (
+            "slot_limit" if active >= capacity else "exclusive_running" if exclusive else None
+        )
     if row is None:
         waiting = db.execute(
             """SELECT 1 FROM deliveries
                WHERE agent_id = ? AND state IN ('pending', 'resume_queued', 'paused') LIMIT 1""",
             (run.agent_id,),
         ).fetchone()
-        return active, "branch_head" if waiting is not None else None
-    capacity = _capacity(db, run, slots)
+        queued = db.execute(
+            "SELECT 1 FROM branch_compaction_requests WHERE agent_id = ? AND state = 'queued'",
+            (run.agent_id,),
+        ).fetchone()
+        return active, "branch_head" if waiting or queued else None
     if active >= capacity:
         return active, "slot_limit"
     if exclusive:
@@ -121,6 +157,7 @@ def _occupancy(
     run: AgentRun,
     local_branches: tuple[str, ...],
     local_deliveries: tuple[DeliveryRecord, ...],
+    local_compactions: tuple[BranchCompactionLease, ...],
 ) -> tuple[int, bool, tuple[str, ...]]:
     active = {
         (delivery_id, generation): (branch_id, exclusive)
@@ -131,10 +168,20 @@ def _occupancy(
             active.setdefault(
                 (item.delivery_id, item.execution_generation), (item.branch_id, item.exclusive)
             )
-    branches = {branch_id for branch_id, _ in active.values()}
+    compactions = dict(
+        db.execute(
+            """SELECT request_id, branch_id FROM branch_compaction_requests
+           WHERE agent_id = ? AND state = 'running'""",
+            (run.agent_id,),
+        )
+    )
+    compactions.update(
+        (item.request_id, item.branch_id) for item in local_compactions if item.run == run
+    )
+    branches = {branch_id for branch_id, _ in active.values()} | set(compactions.values())
     legacy = set(local_branches) - branches
     return (
-        len(active) + len(legacy),
+        len(active) + len(compactions) + len(legacy),
         any(exclusive for _, exclusive in active.values()),
         tuple(sorted(branches | legacy)),
     )

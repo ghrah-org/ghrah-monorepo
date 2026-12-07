@@ -3,7 +3,9 @@
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.context_operations import CompactionJob
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
@@ -52,6 +54,7 @@ class ProjectExecution:
         self.limits = SlotLimits(default=slots, maximum=max_slots)
         self._models: dict[AgentRun, ProjectTextModel] = {}
         self._compactions: dict[AgentRun, tuple[CompactionJob, asyncio.Task[None]]] = {}
+        self._branch_jobs: dict[AgentRun, dict[BranchCompactionLease, asyncio.Task[None]]] = {}
         self._tasks: dict[AgentRun, asyncio.Task[None]] = {}
         self._active: dict[AgentRun, dict[tuple[str, int], _Slot]] = {}
         self._notifications: dict[AgentRun, asyncio.Event] = {}
@@ -63,6 +66,7 @@ class ProjectExecution:
             model = ProjectTextModel(self._caller, path, domain, run, self._assets, endpoint)
             self._models[run] = model
             self._active[run] = {}
+            self._branch_jobs[run] = {}
             self._notifications[run] = asyncio.Event()
             self._tasks[run] = self._group.create_task(self._consume(run, model, project_id))
 
@@ -82,7 +86,9 @@ class ProjectExecution:
 
     def scheduling_status(self, run: AgentRun) -> tuple[int, str | None]:
         """读取 Agent 队列状态并计入正在收尾的领取。"""
-        return self._core.scheduling_status(run, self.limits, self._local_deliveries(run))
+        return self._core.scheduling_status(
+            run, self.limits, self._local_deliveries(run), tuple(self._branch_jobs.get(run, {}))
+        )
 
     def policy_changed(self, agent_id: str) -> None:
         """并发配置提交后唤醒该 Agent 的领取循环。"""
@@ -104,7 +110,9 @@ class ProjectExecution:
                 self._core.contexts.fail(job, "MODEL_UNAVAILABLE")
                 value = self._core.contexts.status(run.agent_id, session_id, request_id)
             else:
-                active = tuple(slot.task for slot in self._active[run].values())
+                active = tuple(slot.task for slot in self._active[run].values()) + tuple(
+                    self._branch_jobs[run].values()
+                )
                 task = self._group.create_task(self._compact(job, model, active))
                 self._compactions[run] = (job, task)
         return value, changed
@@ -121,6 +129,13 @@ class ProjectExecution:
         active = tuple(slot.task for slot in self._active.pop(run, {}).values())
         for task in active:
             task.cancel()
+        branch_jobs = self._branch_jobs.pop(run, {})
+        for task in branch_jobs.values():
+            task.cancel()
+        if branch_jobs:
+            await asyncio.gather(*branch_jobs.values(), return_exceptions=True)
+            for job in branch_jobs:
+                self._core.branch_compactions.fail(job, "CONTEXT_INTERRUPTED")
         compaction = self._compactions.pop(run, None)
         if compaction is not None:
             job, task = compaction
@@ -144,21 +159,41 @@ class ProjectExecution:
 
     async def _consume(self, run: AgentRun, model: ProjectTextModel, project_id: str) -> None:
         active = self._active[run]
+        branch_jobs = self._branch_jobs[run]
         wake = self._notifications[run]
 
         def released(key: tuple[str, int]) -> None:
             active.pop(key)
             wake.set()
 
+        def compacted(job: BranchCompactionLease) -> None:
+            if self._branch_jobs.get(run) is branch_jobs:
+                branch_jobs.pop(job)
+                wake.set()
+
         while True:
             wake.clear()
             try:
                 while True:
-                    claim = self._core.claim_next(
-                        run, self.limits, local_deliveries=self._local_deliveries(run)
+                    claim = self._core.claim_work(
+                        run,
+                        self.limits,
+                        local_deliveries=self._local_deliveries(run),
+                        local_compactions=tuple(branch_jobs),
                     )
                     if claim is None:
                         break
+                    if isinstance(claim, BranchCompactionLease):
+                        task = self._group.create_task(
+                            self._core.branch_compactions.compact(
+                                claim,
+                                model.for_compaction(claim.model_endpoint),
+                                partial(self._check_branch_compaction, claim, project_id),
+                            )
+                        )
+                        branch_jobs[claim] = task
+                        task.add_done_callback(lambda _, job=claim: compacted(job))
+                        continue
                     key = (claim.turn.turn_id, claim.turn.delivery.execution_generation)
                     signal = TurnSignal()
                     task = self._group.create_task(
@@ -172,6 +207,14 @@ class ProjectExecution:
                 raise
             with suppress(TimeoutError):
                 await asyncio.wait_for(wake.wait(), 0.25)
+
+    async def _check_branch_compaction(self, lease: BranchCompactionLease, project_id: str) -> None:
+        await self._require_admission(
+            project_id,
+            lease.run.agent_id,
+            lease.session_id,
+            lease.room_scope[1] if lease.room_scope else None,
+        )
 
     async def _execute(
         self, claim: DeliveryClaim, model: ProjectTextModel, signal: TurnSignal, project_id: str
@@ -189,20 +232,13 @@ class ProjectExecution:
     async def _check_resume(self, claim: DeliveryClaim, project_id: str, checkpoint: str) -> bool:
         turn = claim.turn
         room = turn.message.room
-        path = f"/scheme/project/default/projects/{project_id}/agents/{claim.run.agent_id}"
         try:
-            result = await call_provider(
-                self._caller,
-                path,
-                TURN_ADMISSION,
-                {
-                    "session_id": turn.delivery.session_id,
-                    "room_id": room.room_id if room else None,
-                },
-                timeout_ms=2000,
+            await self._require_admission(
+                project_id,
+                claim.run.agent_id,
+                turn.delivery.session_id,
+                room.room_id if room else None,
             )
-            if result.get("admitted") is not True:
-                raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实轮次继续权限")
         except CoreError as exc:
             self._core.messages.controls.suspend(
                 claim,
@@ -214,3 +250,20 @@ class ProjectExecution:
             )
             return False
         return True
+
+    async def _require_admission(
+        self,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+    ) -> None:
+        result = await call_provider(
+            self._caller,
+            f"/scheme/project/default/projects/{project_id}/agents/{agent_id}",
+            TURN_ADMISSION,
+            {"session_id": session_id, "room_id": room_id},
+            timeout_ms=2000,
+        )
+        if result.get("admitted") is not True:
+            raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实分支执行权限")

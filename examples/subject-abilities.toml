@@ -169,6 +169,7 @@ actions = [
     "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "project_agent_execution_configure",
+    "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
 ]
@@ -187,6 +188,7 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
     "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "project_agent_execution_configure",
+    "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "project_agent_message_send", "project_agent_message_get",
 ]
 

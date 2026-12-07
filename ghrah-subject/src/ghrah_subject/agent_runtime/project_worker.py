@@ -30,7 +30,7 @@ def _model_scope(identity: dict, arguments: dict) -> None:
     if any(arguments.get(key) != identity[key] for key in ("agent_id", "instance_id")):
         raise ProviderFault("ACCESS_DENIED", "模型步骤不属于本次 Agent 实例", effect="NO_EFFECT")
     purpose = arguments.get("purpose")
-    required = _ADDRESS | _CLAIM if purpose == "dialogue" else _ADDRESS | {"messages"}
+    required = _ADDRESS | _CLAIM if purpose == "dialogue" else _ADDRESS
     if (
         purpose not in ("dialogue", "compaction")
         or not required <= arguments.keys()
