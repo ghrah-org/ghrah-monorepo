@@ -96,7 +96,7 @@ def open_core(
                 abilities,
                 usage,
                 contexts,
-                TurnExecutor(messages, abilities, usage),
+                TurnExecutor(db, messages, abilities, usage),
             )
         finally:
             retire_runs(db)

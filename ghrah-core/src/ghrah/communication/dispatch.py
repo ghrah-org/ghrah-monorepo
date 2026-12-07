@@ -73,6 +73,13 @@ def claim_next(
 
 
 def _text_only(db: sqlite3.Connection, turn: TurnRecord, checkpoint: str | None) -> bool:
+    if (
+        checkpoint is not None
+        and db.execute(
+            "SELECT 1 FROM managed_tool_calls WHERE turn_id = ? LIMIT 1", (turn.turn_id,)
+        ).fetchone()
+    ):
+        return False
     inputs = (
         ExecutionCheckpoint.decode(checkpoint).inputs
         if checkpoint is not None

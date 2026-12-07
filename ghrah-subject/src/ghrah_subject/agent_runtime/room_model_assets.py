@@ -14,6 +14,7 @@ from ghrah_kernel.provider import ProviderResult
 
 from .workspace import call_provider
 
+TOKEN_BYTES = 32
 ACTION = "room_model_attachment"
 MOUNT = "/scheme/message/project-room"
 
@@ -34,18 +35,23 @@ class RoomModelAssets:
         self._core, self._caller = core, caller
         self._leases: dict[str, Lease] = {}
 
-    @contextmanager
-    def lease(
-        self, claim: DeliveryClaim | None, domain: str, messages: tuple[Message, ...]
-    ) -> Iterator[str | None]:
-        """将本步骤中的引用限制在模型调用生存期内。"""
-        addresses = {
+    @staticmethod
+    def addresses(messages: tuple[Message, ...]) -> dict[str, tuple[str, str]]:
+        """计算步骤中的附件地址，无需建立租约。"""
+        return {
             block.value: message.room
             for message in messages
             if message.room is not None
             for block in message.blocks
             if block.type != "text"
         }
+
+    @contextmanager
+    def lease(
+        self, claim: DeliveryClaim | None, domain: str, messages: tuple[Message, ...]
+    ) -> Iterator[str | None]:
+        """将本步骤中的引用限制在模型调用生存期内。"""
+        addresses = self.addresses(messages)
         if not addresses:
             yield None
             return

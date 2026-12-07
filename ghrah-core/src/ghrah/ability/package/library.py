@@ -85,7 +85,15 @@ class AbilityLibrary:
             and "conversation" in row.definition.operations
             and conversation_member(row, "conversation")
         )
-        self._core.abilities.replace_package_members(handlers, skills, conversations=conversations)
+        # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
+        session_info = ToolRef("ghrah.core", "0.1.0", "session_info")
+        core_package = loaded.get((session_info.package, session_info.version))
+        readonly = (
+            (session_info,) if core_package is not None and core_package.origin == "builtin" else ()
+        )
+        self._core.abilities.replace_package_members(
+            handlers, skills, conversations=conversations, readonly=readonly
+        )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
         self._rows = loaded

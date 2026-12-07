@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from time import time
 
+from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
 
@@ -60,6 +61,7 @@ class MeteredReply:
     text: str | None
     error: str | None
     usage: TokenUsage | None
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 class ModelUsage:

@@ -1,4 +1,4 @@
-"""Core 与受管 Project Agent 之间的文本模型单步契约。"""
+"""Core 与受管 Project Agent 之间的模型单步契约。"""
 
 import asyncio
 from contextlib import suppress
@@ -8,9 +8,9 @@ from uuid import uuid4
 from ghrah.ability.records import BoundTool
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.agents.turn_executor import ModelInput
+from ghrah.agents.turn_contracts import ModelInputBudget
+from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError, TextModel
-from ghrah.chat.content import content_blocks
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 from ghrah.validation import encoded_size
@@ -20,8 +20,16 @@ from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .model_assets import ReadBlock
+from .model_tool_wire import (
+    call_wire,
+    input_wire,
+    read_calls,
+    read_inputs,
+    read_tools,
+    tool_definition,
+)
 from .models import EndpointModel
-from .room_model_assets import RoomModelAssets
+from .room_model_assets import TOKEN_BYTES, RoomModelAssets
 
 SCHEME = "project-agent-model"
 CONTRACT = "ghrah.project-agent-model/v1"
@@ -31,9 +39,10 @@ TIMEOUT_MS = 65_000
 
 
 class ProjectTextModel:
-    """把 Core 选中的文本步骤发给已接纳的确切进程域。"""
+    """把 Core 选中的模型步骤发给已接纳的确切进程域。"""
 
     supports_conversation = True
+    managed_tool_calls = True
 
     def __init__(
         self,
@@ -50,6 +59,7 @@ class ProjectTextModel:
         self._endpoint = endpoint
         self._claim = claim
         self._revision: str | None = None
+        self.supports_tool_calls = False
 
     def for_claim(self, claim: DeliveryClaim) -> ProjectTextModel:
         """为每次领取独立持有模型引用、修订和附件权限。"""
@@ -92,6 +102,7 @@ class ProjectTextModel:
         if not isinstance(revision, str):
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
+        self.supports_tool_calls = result.get("supports_tool_calls") is True
         return revision
 
     async def step(
@@ -100,35 +111,51 @@ class ProjectTextModel:
         """通过受信 Provider 执行独占的兼容压缩步骤。"""
         return await self.step_for_turn(inputs, tools, uuid4().hex)
 
+    def _request(
+        self,
+        inputs: tuple[ModelInput, ...],
+        tools: tuple[BoundTool, ...],
+        call_id: str,
+    ) -> dict:
+        request = {**self._address(call_id), "messages": [input_wire(item) for item in inputs]}
+        if tools:
+            request["tools"] = [tool_definition(tool) for tool in tools]
+        return request
+
+    def measure_input(
+        self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
+    ) -> ModelInputBudget:
+        """按实际端口编码计量，附件占位符与真实租约令牌等长。"""
+        request = self._request(inputs, tools, call_id)
+        messages = tuple(item for item in inputs if isinstance(item, Message))
+        token = "0" * TOKEN_BYTES if RoomModelAssets.addresses(messages) else None
+        return self._with_budget(request, token)
+
+    @staticmethod
+    def _with_budget(request: dict, token: str | None) -> ModelInputBudget:
+        if token:
+            request["attachment_token"] = token
+        return ModelInputBudget(len(encode_payload(request)), MAX_INPUT_BYTES)
+
     async def step_for_turn(
         self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
     ) -> MeteredReply:
         """以 Core 固定的领取、模型修订和调用编号执行推理。"""
-        if tools or any(not isinstance(item, Message) for item in inputs):
-            raise ModelError("MODEL_TOOLS_UNSUPPORTED")
         messages = tuple(item for item in inputs if isinstance(item, Message))
-        request = {
-            **self._address(call_id),
-            "messages": [
-                {
-                    "role": item.role,
-                    "text": item.text,
-                    **(
-                        {"blocks": [block.wire() for block in item.blocks]}
-                        if any(block.type != "text" for block in item.blocks)
-                        else {}
-                    ),
-                }
-                for item in messages
-            ],
-        }
-        result = await self._exchange(request, messages)
+        if (tools or len(messages) != len(inputs)) and (
+            self._claim is None
+            or not self._claim.turn.delivery.exclusive
+            or not self.supports_tool_calls
+        ):
+            raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+        result = await self._exchange(self._request(inputs, tools, call_id), messages)
         if not isinstance(result, dict):
             raise ModelError("INVALID_MODEL_OUTPUT")
         text, error = result.get("text"), result.get("error")
+        calls = read_calls(result.get("tool_calls", [])) if error is None else ()
         if error is not None:
             text = None
-        elif not isinstance(text, str):
+        elif not calls and not isinstance(text, str):
             error, text = "INVALID_MODEL_OUTPUT", None
         endpoint, model_name = result.get("endpoint"), result.get("model")
         return MeteredReply(
@@ -142,14 +169,13 @@ class ProjectTextModel:
             if error is not None
             else None,
             TokenUsage.from_wire(result.get("usage")),
+            calls,
         )
 
     async def _exchange(self, request: dict, messages: tuple[Message, ...]) -> object:
         try:
             with self._assets.lease(self._claim, self._domain, messages) as token:
-                if token:
-                    request["attachment_token"] = token
-                if len(encode_payload(request)) > MAX_INPUT_BYTES:
+                if not self._with_budget(request, token).fits_ipc:
                     raise ModelError("MODEL_INPUT_TOO_LARGE")
                 opened = asyncio.create_task(
                     self._caller.open_receipt(self._path, actions=[ACTION])
@@ -222,35 +248,35 @@ async def generate_step(
     arguments: dict,
     read_asset: ReadBlock,
 ) -> ProviderResult:
-    """在已验证的领取范围内对文本和附件执行单次模型调用。"""
-    raw = arguments["messages"]
-    if not isinstance(raw, list) or not raw or len(encode_payload(arguments)) > MAX_INPUT_BYTES:
+    """在已验证的领取范围内执行单次模型调用。"""
+    if len(encode_payload(arguments)) > MAX_INPUT_BYTES:
         raise ProviderFault("INVALID_ARGUMENT", "模型步骤输入超出范围", effect="NO_EFFECT")
-    messages = []
-    for item in raw:
-        if (
-            not isinstance(item, dict)
-            or not {"role", "text"} <= item.keys()
-            or not item.keys() <= {"role", "text", "blocks"}
-            or item["role"] not in ("system", "user", "assistant")
-            or not isinstance(item["text"], str)
-        ):
-            raise ProviderFault("INVALID_ARGUMENT", "模型消息格式无效", effect="NO_EFFECT")
-        try:
-            blocks = content_blocks(item.get("blocks", []))
-        except CoreError as exc:
-            raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-        if blocks and item["role"] != "user":
-            raise ProviderFault("INVALID_ARGUMENT", "附件只属于用户消息", effect="NO_EFFECT")
-        messages.append(Message(item["role"], item["text"], blocks))
+    try:
+        inputs = read_inputs(arguments["messages"])
+        tools = read_tools(arguments.get("tools", []))
+    except (CoreError, ModelError) as exc:
+        raise ProviderFault("INVALID_ARGUMENT", "模型步骤输入格式无效", effect="NO_EFFECT") from exc
+    messages = tuple(item for item in inputs if isinstance(item, Message))
+    structured = bool(tools) or len(messages) != len(inputs)
+    if structured and arguments["purpose"] != "dialogue":
+        raise ProviderFault("INVALID_ARGUMENT", "当前模型步骤不允许工具", effect="NO_EFFECT")
+    calls = ()
     usage = None
     model_name = model.model if isinstance(model, EndpointModel) else None
     try:
         token = arguments.get("attachment_token")
-        if isinstance(model, EndpointModel):
-            received = await model.generate_measured(
-                tuple(messages), token if isinstance(token, str) else None, read_asset
+        if structured:
+            if not isinstance(model, EndpointModel):
+                raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+            received = await model.generate_tool_step(inputs, tools, token, read_asset)
+            result, usage, error, calls = (
+                received.text,
+                received.usage,
+                received.error,
+                received.tool_calls,
             )
+        elif isinstance(model, EndpointModel):
+            received = await model.generate_measured(messages, token, read_asset)
             result, usage, error = received.text, received.usage, received.error
         elif any(message.blocks for message in messages):
             generate_with_assets = getattr(model, "generate_with_assets", None)
@@ -261,18 +287,21 @@ async def generate_step(
             result, error = await model.generate(tuple(messages)), None
     except ModelError as exc:
         raise ProviderFault(exc.code, "模型执行失败", effect="NO_EFFECT") from exc
-    if error is None:
+    if error is None and not calls:
         error = _reply_error(result)
-    return ProviderResult(
-        {
-            "text": result if error is None else None,
-            "error": error,
-            "endpoint": endpoint or None,
-            "model": model_name,
-            "usage": asdict(usage) if usage is not None else None,
-        },
-        "NO_EFFECT",
-    )
+    reply = {
+        "text": result if error is None else None,
+        "error": error,
+        "endpoint": endpoint or None,
+        "model": model_name,
+        "usage": asdict(usage) if usage is not None else None,
+    }
+    if calls:
+        reply["tool_calls"] = [call_wire(call) for call in calls]
+        if len(encode_payload(reply)) > MAX_INPUT_BYTES:
+            del reply["tool_calls"]
+            reply["error"] = "REPLY_TOO_LARGE"
+    return ProviderResult(reply, "NO_EFFECT")
 
 
 def _reply_error(result: object) -> str | None:

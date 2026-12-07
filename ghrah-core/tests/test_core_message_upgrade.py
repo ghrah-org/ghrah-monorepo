@@ -5,12 +5,15 @@ from dataclasses import replace
 import pytest
 from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
+from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.chat.actor import Message
 from ghrah.communication.records import (
     BranchTarget,
     DeliveryState,
     MessageKind,
     RoomAddress,
     RoomTarget,
+    TurnControlCommand,
 )
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
@@ -132,6 +135,7 @@ def _use_v12_schema(db: sqlite3.Connection) -> None:
 
 def _remove_turn_control(db: sqlite3.Connection) -> None:
     db.executescript("""
+        DROP TABLE managed_tool_calls;
         DROP TABLE turn_control_requests;
         DROP TABLE turn_pauses;
     """)
@@ -585,3 +589,39 @@ def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, 
             assert db.execute(
                 "SELECT execution_generation FROM model_usage WHERE call_id = 'summary'"
             ).fetchone() == (0,)
+
+
+def test_v15_upgrade_preserves_existing_paused_checkpoint(tmp_path):
+    database = tmp_path / "paused-v15.db"
+    checkpoint = ExecutionCheckpoint([Message("user", "待继续")], 1, endpoint_revision="original")
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("Agent", "worker").agent_id
+        (session,) = core.agents.sessions(agent)
+        run = core.agents.attach_run(agent, "original")
+        core.messages.accept_external(
+            "viewer", agent, session.session_id, Submission("first", "待继续")
+        )
+        claim = core.messages.claim(run)
+        turn = claim.turn
+        control = (turn.delivery.branch_id, turn.turn_id, turn.delivery.delivery_id, 1)
+        core.messages.controls.request(
+            agent,
+            TurnControlCommand(*control, "pause", run.instance_id),
+            "soft",
+        )
+        core.messages.controls.suspend(claim, core.action_chains.head(turn), checkpoint)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("DROP TABLE managed_tool_calls")
+        db.execute("PRAGMA user_version = 15")
+
+    with open_core(database) as core:
+        assert core.messages.turn(agent, turn.turn_id).delivery.state == DeliveryState.PAUSED
+        core.messages.controls.request(agent, TurnControlCommand(*control, "resume"), "resume")
+        run = core.agents.attach_run(agent, "restarted")
+        resumed = core.messages.claim(run)
+        assert resumed.turn.delivery.execution_generation == 2
+        assert ExecutionCheckpoint.decode(resumed.checkpoint) == checkpoint
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (16,)
+            assert db.execute("SELECT COUNT(*) FROM managed_tool_calls").fetchone() == (0,)
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []

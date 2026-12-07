@@ -1,0 +1,145 @@
+import asyncio
+import sqlite3
+from contextlib import closing
+from dataclasses import asdict
+
+import pytest
+from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.chat.actor import Message
+from ghrah.communication.records import TurnControlCommand
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+
+_READ = ToolRef("ghrah.core", "0.1.0", "session_info")
+_DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
+
+
+@pytest.mark.parametrize("pause", ["soft", "hard"])
+async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started_calls(
+    tmp_path, pause
+):
+    entered = asyncio.Event()
+    allow_model_reply = asyncio.Event()
+    invoked = []
+
+    async def read(run, arguments):
+        invoked.append(arguments["request"])
+        if arguments["request"] == "first":
+            entered.set()
+            await asyncio.Event().wait()
+        assert core.active_session(run) == session_id
+        return {"number": arguments["request"]}
+
+    class Model:
+        managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+        async def step_for_turn(self, inputs, tools, call_id):
+            if isinstance(inputs[-1], Message):
+                assert [item.name for item in tools] == ["read"]
+                if pause == "soft":
+                    entered.set()
+                    await allow_model_reply.wait()
+                return MeteredReply(
+                    call_id,
+                    "endpoint",
+                    "model",
+                    None,
+                    None,
+                    None,
+                    (
+                        ToolCall("first", "read", {"request": "first"}),
+                        ToolCall("second", "read", {"request": "second"}),
+                    ),
+                )
+            expected = (
+                [{"error": "ABILITY_DENIED"}] * 2
+                if pause == "soft"
+                else [
+                    {"error": "TOOL_INTERRUPTED", "effect": "unknown"},
+                    {"number": "second"},
+                ]
+            )
+            assert inputs[-2:] == tuple(
+                ToolResult(call_id, value)
+                for call_id, value in zip(("first", "second"), expected, strict=True)
+            )
+            return "完成"
+
+    database = tmp_path / "core.db"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        core.abilities.catalog.install(
+            AbilityPackage(
+                _READ.package,
+                _READ.version,
+                (
+                    ToolSpec(_READ.member, "读取", {"type": "object"}),
+                    ToolSpec(_DIALOGUE.member, "对话"),
+                ),
+            )
+        )
+        core.abilities.replace_package_members(
+            {_READ: read}, (), conversations=(_DIALOGUE,), readonly=(_READ,)
+        )
+        agent = core.agents.create("Agent", "worker").agent_id
+        session, _ = core.contexts.create(agent, "测试上下文", "context")
+        session_id = session["session_id"]
+        core.abilities.grant(agent, _DIALOGUE)
+        core.abilities.grant(agent, _READ)
+        core.abilities.bind(agent, "read", _READ)
+        address = core.messages.default_target(agent, session_id)
+        snapshot = core.contexts.configuration(agent, session_id, address.branch_id)
+        ref = asdict(_READ)
+        core.contexts.configure(
+            agent,
+            session_id,
+            address.branch_id,
+            snapshot["head_node_id"],
+            {
+                **snapshot["configuration"],
+                "abilities": [ref],
+                "bindings": [{"name": "read", "ref": ref}],
+            },
+            "configure",
+        )
+        run = core.agents.attach_run(agent, "instance")
+        core.messages.accept_external("viewer", agent, session_id, Submission("request", "查"))
+        claim = core.claim_next(run, 2)
+        signal = TurnSignal()
+        args = (address.branch_id, claim.turn.turn_id, claim.turn.delivery.delivery_id, 1)
+        async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+            execution = tasks.create_task(core.run_claim(claim, Model(), signal))
+            await entered.wait()
+            core.messages.controls.request(
+                agent,
+                TurnControlCommand(*args, "pause", run.instance_id),
+                pause,
+            )
+            if pause == "soft":
+                allow_model_reply.set()
+            else:
+                signal.hard_pause()
+            assert (await execution).delivery.state == "paused"
+
+        if pause == "soft":
+            core.abilities.revoke(agent, _READ)
+            assert not core.abilities.tools(run)
+        core.messages.controls.request(agent, TurnControlCommand(*args, "resume"), "resume")
+        resumed = core.claim_next(run, 2)
+        assert resumed.turn.delivery.exclusive
+        settled = await core.run_claim(resumed, Model(), TurnSignal())
+        assert settled.reply.text == "完成"
+        assert invoked == ([] if pause == "soft" else ["first", "second"])
+        with closing(sqlite3.connect(database)) as db:
+            rows = db.execute(
+                """SELECT call_id, execution_generation, error_code FROM managed_tool_calls
+                   ORDER BY model_step, position"""
+            ).fetchall()
+        assert rows == (
+            [("first", 2, "ABILITY_DENIED"), ("second", 2, "ABILITY_DENIED")]
+            if pause == "soft"
+            else [("first", 1, "TOOL_INTERRUPTED"), ("second", 2, None)]
+        )

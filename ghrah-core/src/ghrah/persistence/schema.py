@@ -29,7 +29,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 _DEFAULT_BRANCH_ID = "default"
@@ -42,6 +42,33 @@ CREATE TABLE project_agent_sources (
     template_revision INTEGER NOT NULL CHECK (template_revision > 0),
     max_iterations INTEGER NOT NULL,
     communication_timeout REAL NOT NULL
+)
+"""
+
+MANAGED_TOOL_SCHEMA = """
+CREATE TABLE managed_tool_calls (
+    turn_id TEXT NOT NULL REFERENCES turns(turn_id),
+    model_step INTEGER NOT NULL CHECK (model_step > 0),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    visible_text TEXT NOT NULL,
+    binding_id TEXT,
+    tool_ref TEXT,
+    model_generation INTEGER NOT NULL CHECK (model_generation > 0),
+    model_instance_id TEXT NOT NULL,
+    configuration_node_id TEXT NOT NULL,
+    endpoint_revision TEXT,
+    execution_generation INTEGER,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'returned')),
+    result TEXT,
+    error_code TEXT,
+    PRIMARY KEY (turn_id, model_step, position),
+    UNIQUE (turn_id, call_id),
+    CHECK ((binding_id IS NULL) = (tool_ref IS NULL)),
+    CHECK ((state = 'pending') = (execution_generation IS NULL)),
+    CHECK ((state = 'returned') = (result IS NOT NULL))
 )
 """
 
@@ -170,6 +197,7 @@ SCHEMA = (
     *CONTEXT_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
+    MANAGED_TOOL_SCHEMA,
 )
 
 
@@ -254,6 +282,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 upgrade_controlled_action_chain(db)
                 for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
+            if version < 16:
+                db.execute(MANAGED_TOOL_SCHEMA)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

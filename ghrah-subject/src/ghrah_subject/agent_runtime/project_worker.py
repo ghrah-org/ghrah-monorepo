@@ -13,7 +13,7 @@ from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from . import room_model_assets
-from .models import ProjectModels
+from .models import EndpointModel, ProjectModels
 from .project_model import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME, generate_step
 from .settings import ConfigurationError
 from .workspace import call_provider
@@ -34,9 +34,9 @@ def _model_scope(identity: dict, arguments: dict) -> None:
     if (
         purpose not in ("dialogue", "compaction")
         or not required <= arguments.keys()
-        or not arguments.keys() <= required | {"messages", "attachment_token"}
+        or not arguments.keys() <= required | {"messages", "attachment_token", "tools"}
         or (
-            "attachment_token" in arguments
+            ({"attachment_token", "tools"} & arguments.keys())
             and (purpose != "dialogue" or "messages" not in arguments)
         )
         or len(encode_payload(arguments)) > MAX_INPUT_BYTES
@@ -109,7 +109,15 @@ async def run() -> None:
                         "MODEL_CONFIGURATION_UNAVAILABLE", str(exc), effect="NO_EFFECT"
                     ) from exc
                 if "messages" not in arguments:
-                    return ProviderResult({"revision": revision}, "NO_EFFECT")
+                    return ProviderResult(
+                        {
+                            "revision": revision,
+                            "supports_tool_calls": (
+                                isinstance(model, EndpointModel) and model.supports_tool_calls
+                            ),
+                        },
+                        "NO_EFFECT",
+                    )
                 return await generate_step(model, endpoint, arguments, read_asset)
             if context.principal != config["administrator"] or action != "ready":
                 raise ProviderFault("ACCESS_DENIED", "需要 Init 生命周期权限", effect="NO_EFFECT")
