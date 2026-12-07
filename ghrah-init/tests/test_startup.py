@@ -5,6 +5,7 @@
 import asyncio
 import json
 import os
+import platform
 import signal
 import sys
 from contextlib import asynccontextmanager
@@ -96,7 +97,10 @@ async def test_empty_system_stops_cleanly(manifest, signum, ipc_mode, monkeypatc
         kernel_pid = await read_ready(process)
         if sys.platform == "linux":
             threads = len(list(Path(f"/proc/{kernel_pid}/task").iterdir()))
-            assert (threads == 1) == (ipc_mode == "nonblocking")
+            expected_nonblocking = ipc_mode == "nonblocking" or (
+                ipc_mode is None and platform.machine() == "x86_64"
+            )
+            assert (threads == 1) == expected_nonblocking
         os.killpg(process.pid, signum)
         assert await read_result(process, 0) == [
             {

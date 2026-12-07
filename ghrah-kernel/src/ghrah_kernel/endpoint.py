@@ -7,6 +7,7 @@
 import asyncio
 import errno
 import os
+import platform
 import socket
 import struct
 import sys
@@ -229,6 +230,13 @@ class NonblockingEndpoint:
                 await asyncio.gather(*tasks, return_exceptions=True)
             finally:
                 self._socket.close()
+
+
+def managed_unix_ipc_default() -> str:
+    """返回受管 Unix 流在当前平台的默认端点模式。"""
+    if sys.platform == "linux" and platform.machine() == "x86_64":
+        return "nonblocking"
+    return "threaded"
 
 
 def unix_endpoint_factory(mode: object, *, setting: str) -> EndpointFactory:

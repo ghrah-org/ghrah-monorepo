@@ -10,7 +10,7 @@ from dataclasses import asdict
 from multiprocessing.connection import Connection
 from pathlib import Path
 
-from .endpoint import unix_endpoint_factory
+from .endpoint import managed_unix_ipc_default, unix_endpoint_factory
 from .integration.assembly import host_configuration
 from .kernel.runtime import Kernel
 
@@ -43,7 +43,10 @@ async def run_kernel(
     if len({fd for fd, _ in endpoints.values()}) != len(endpoints):
         raise ValueError("预建连接的文件描述符必须互不相同")
     setting = "GHRAH_KERNEL_IPC"
-    endpoint_factory = unix_endpoint_factory(os.environ.get(setting, "threaded"), setting=setting)
+    mode = os.environ.get(setting)
+    if mode is None:
+        mode = managed_unix_ipc_default()
+    endpoint_factory = unix_endpoint_factory(mode, setting=setting)
     kernel = Kernel(launch_catalog=catalog, version=version, endpoint_factory=endpoint_factory)
     try:
         for name, (fd, token) in endpoints.items():

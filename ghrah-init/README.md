@@ -18,15 +18,15 @@ services = []
 
 ## IPC 模式
 
-内核和受管 Python Caller 默认使用线程式 IPC。在 Linux 上，可通过 `GHRAH_KERNEL_IPC=nonblocking uv run ghrah-init --manifest empty.toml` 为内核选择非阻塞 Unix 流端点。下一次受控重启时可设置 `GHRAH_KERNEL_IPC=threaded` 切回。
+在 Linux x86_64 上，内核和受管 Python Caller 默认使用非阻塞 Unix 流端点。其他已支持的宿主平台使用线程式缺省，Linux 的其他架构可显式选择非阻塞模式。内核通过 `GHRAH_KERNEL_IPC` 独立选用 `threaded` 或 `nonblocking`，在下一次受控重启时生效。
 
-发行版清单可独立选择 Python Caller 的模式。`python_caller_ipc_default` 放在清单顶层，逐服务条目优先。以下配置让已声明的 Python `module` 服务默认使用非阻塞 Caller，并将 `observer` 设为线程式。
+发行版清单可独立选择 Python Caller 的模式。`python_caller_ipc_default` 放在清单顶层，逐服务条目优先。以下 Linux 清单配置将 Python `module` 服务组切回线程式，并让 `observer` 使用非阻塞模式。
 
 ```toml
-python_caller_ipc_default = "nonblocking"
+python_caller_ipc_default = "threaded"
 
 [python_caller_ipc]
-observer = "threaded"
+observer = "nonblocking"
 ```
 
 从 `connect_worker()` 和 `ghrah_kernel.integration.entry` 发起的调用都使用这个模式。Project Agent 采用其声明的启动模板配置。Init 管理连接、各服务的 Provider 端点和 Node.js SDK 使用各自的接入方式。整组 Caller 回退时，将发行版默认值和显式非阻塞条目设为 `threaded` 后受控重启。

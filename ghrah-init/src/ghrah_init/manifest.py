@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ghrah_kernel.endpoint import unix_endpoint_factory
+from ghrah_kernel.endpoint import managed_unix_ipc_default, unix_endpoint_factory
 from ghrah_kernel.integration.grants import GrantLifetime
 from ghrah_kernel.integration.identity import (
     ResolutionScope,
@@ -208,7 +208,7 @@ def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str,
 
 def _python_caller_modes(raw: dict, providers: dict[str, dict]) -> dict[str, str]:
     services = {key for key, provider in providers.items() if provider["launch"]["module"]}
-    default = raw.get("python_caller_ipc_default", "threaded")
+    default = raw.get("python_caller_ipc_default", managed_unix_ipc_default())
     unix_endpoint_factory(default, setting="python_caller_ipc_default")
     overrides = raw.get("python_caller_ipc", {})
     if not isinstance(overrides, dict) or not overrides.keys() <= services:

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import platform
 import sys
 from pathlib import Path
 
@@ -19,6 +20,9 @@ OBSERVER = WORKSPACE / "ghrah-observer-backend/component.toml"
 PROBE = WORKSPACE / "ghrah-observer-web/e2e/fixtures/probe/component.toml"
 NODE_ENTRY = 'exec = { program = "node", entry = "main.mjs" }'
 PYTHON_ENTRY = 'module = "fixture_probe"'
+HOST_CALLER_MODE = (
+    "nonblocking" if sys.platform == "linux" and platform.machine() == "x86_64" else "threaded"
+)
 
 
 @pytest.fixture
@@ -55,7 +59,33 @@ def test_manifest_without_subject_ignores_legacy_subject_environment(manifests):
     env = {"GHRAH_SUBJECT_DB_PATH": ""}
     distribution = load_manifest(manifests, environment=env)
     for record in distribution.host["launches"]:
-        assert dict(record["environment"]) == {CALLER_IPC_ENV: "threaded"}
+        assert dict(record["environment"]) == {CALLER_IPC_ENV: HOST_CALLER_MODE}
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "mode"),
+    [
+        ("linux", "x86_64", "nonblocking"),
+        ("linux", "aarch64", "threaded"),
+        ("darwin", "x86_64", "threaded"),
+    ],
+)
+def test_manifest_selects_platform_default(manifests, monkeypatch, system, machine, mode):
+    monkeypatch.setattr(sys, "platform", system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    distribution = load_manifest(manifests, environment={})
+    for service in distribution.services.values():
+        assert dict(service.launch.environment)[CALLER_IPC_ENV] == mode
+
+
+def test_manifest_can_pin_distribution_caller_to_threaded(manifests, monkeypatch):
+    data = manifests.read_text(encoding="utf-8")
+    manifests.write_text('python_caller_ipc_default = "threaded"\n' + data, encoding="utf-8")
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    distribution = load_manifest(manifests, environment={})
+    for service in distribution.services.values():
+        assert dict(service.launch.environment)[CALLER_IPC_ENV] == "threaded"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="验证 Linux 非阻塞 Caller 配置")
@@ -103,7 +133,9 @@ def test_subject_config_rejects_conflicts_and_redacts_unused_values(tmp_path, ca
     manifest = WORKSPACE / "examples/subject-project.toml"
     retired = {"GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN": "unused-fixture-token"}
     distribution = load_manifest(manifest, environment=retired)
-    assert dict(distribution.services["subject"].launch.environment) == {CALLER_IPC_ENV: "threaded"}
+    assert dict(distribution.services["subject"].launch.environment) == {
+        CALLER_IPC_ENV: HOST_CALLER_MODE
+    }
     assert "GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN" in caplog.text
     assert retired["GHRAH_SUBJECT_OBSERVER_HTTP_API_TOKEN"] not in caplog.text
 

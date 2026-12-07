@@ -26,8 +26,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
       .replace("[settings.agentconf-client]\n",
         `[settings.agentconf-client]\nagentconf_db_path = ${JSON.stringify(join(directory, "agentconf.db"))}\n`)
       .replace('workspace_roots = ["."]', `workspace_roots = [${JSON.stringify(directory)}]`)
-      + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n'
-      + (process.platform === "linux" ? '\n[python_caller_ipc]\nproject-agent-runtime = "nonblocking"\n' : ""));
+      + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n');
     runtime = await start(manifest, socket);
 
     async function post(action: string, data: object) {
@@ -163,7 +162,8 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     })]));
     expect(first.runtime.pid).toBeGreaterThan(0);
     if (process.platform === "linux") {
-      expect(await callerMode(first.runtime.pid)).toBe("GHRAH_PYTHON_CALLER_IPC=nonblocking");
+      const expected = process.arch === "x64" ? "nonblocking" : "threaded";
+      expect(await callerMode(first.runtime.pid)).toBe(`GHRAH_PYTHON_CALLER_IPC=${expected}`);
     }
     expect(first.runtime.instance_id).toBe(first.core.instance_id);
     expect(first.workspace).toMatchObject({ current: workspace, instance_id: first.core.instance_id });
@@ -229,9 +229,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     runtime = undefined;
     if (process.platform === "linux") {
       const current = await readFile(manifest, "utf8");
-      await writeFile(manifest, current.replace(
-        'project-agent-runtime = "nonblocking"', 'project-agent-runtime = "threaded"',
-      ));
+      await writeFile(manifest, current + '\n[python_caller_ipc]\nproject-agent-runtime = "threaded"\n');
     }
     runtime = await start(manifest, socket);
     const restored = await detail();
