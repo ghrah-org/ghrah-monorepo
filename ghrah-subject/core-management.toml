@@ -47,7 +47,7 @@ actions = [
     "project_agent_chain_fork", "project_agent_context_status",
     "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
-    "project_agent_message_send", "project_agent_message_get",
+    "project_agent_message_send", "project_agent_message_get", "project_agent_managed_message_commit",
 ]
 
 [providers.core-abilities.bindings.project-agents]

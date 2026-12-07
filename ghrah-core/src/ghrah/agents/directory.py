@@ -221,6 +221,15 @@ class AgentDirectory:
             raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
         return dict(row)
 
+    def source_project(self, agent_id: str) -> str:
+        """从 Core 已记录的来源读取 Agent 所属项目。"""
+        row = self._db.execute(
+            "SELECT project_id FROM project_agent_sources WHERE agent_id = ?", (agent_id,)
+        ).fetchone()
+        if row is None:
+            raise CoreError("AGENT_NOT_FOUND", "该 Agent 不属于受管 Project")
+        return row["project_id"]
+
     def get(self, agent_id: str) -> AgentRecord:
         """读取指定 Agent 的配置和运行回执。"""
         row = self._db.execute(AGENT_VIEW + " WHERE a.agent_id = ?", (agent_id,)).fetchone()

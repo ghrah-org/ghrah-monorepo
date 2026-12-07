@@ -3,6 +3,7 @@
 import sqlite3
 
 from ghrah.agents.directory import AgentSession
+from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.persistence.action_chain_schema import (
     ACTION_CHAIN_SCHEMA,
     ACTION_CHAIN_TRIGGERS,
@@ -29,7 +30,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 _DEFAULT_BRANCH_ID = "default"
@@ -198,6 +199,7 @@ SCHEMA = (
     *BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
     MANAGED_TOOL_SCHEMA,
+    MANAGED_MESSAGE_SCHEMA,
 )
 
 
@@ -284,6 +286,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
             if version < 16:
                 db.execute(MANAGED_TOOL_SCHEMA)
+            if version < 17:
+                db.execute(MANAGED_MESSAGE_SCHEMA)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

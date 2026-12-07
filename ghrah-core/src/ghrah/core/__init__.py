@@ -11,6 +11,7 @@ from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.model_usage import ModelUsage
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
 from ghrah.communication.records import DeliveryClaim, TurnRecord
@@ -63,6 +64,10 @@ class Core:
     def active_reply(self, run: AgentRun) -> tuple[str, str] | None:
         """读取轮次中当前和上一次模型可见回复。"""
         return self._executor.active_reply(run)
+
+    def active_managed_call(self, run: AgentRun) -> ManagedCallAddress | None:
+        """读取当前受管工具的领取和逻辑地址。"""
+        return self._executor.active_managed_call(run)
 
 
 @contextmanager

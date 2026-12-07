@@ -135,6 +135,7 @@ def _use_v12_schema(db: sqlite3.Connection) -> None:
 
 def _remove_turn_control(db: sqlite3.Connection) -> None:
     db.executescript("""
+        DROP TABLE managed_message_effects;
         DROP TABLE managed_tool_calls;
         DROP TABLE turn_control_requests;
         DROP TABLE turn_pauses;
@@ -591,8 +592,9 @@ def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, 
             ).fetchone() == (0,)
 
 
-def test_v15_upgrade_preserves_existing_paused_checkpoint(tmp_path):
-    database = tmp_path / "paused-v15.db"
+@pytest.mark.parametrize("version", [15, 16])
+def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path, version):
+    database = tmp_path / "paused.db"
     checkpoint = ExecutionCheckpoint([Message("user", "待继续")], 1, endpoint_revision="original")
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("Agent", "worker").agent_id
@@ -611,8 +613,21 @@ def test_v15_upgrade_preserves_existing_paused_checkpoint(tmp_path):
         )
         core.messages.controls.suspend(claim, core.action_chains.head(turn), checkpoint)
     with closing(sqlite3.connect(database)) as db, db:
-        db.execute("DROP TABLE managed_tool_calls")
-        db.execute("PRAGMA user_version = 15")
+        db.execute("DROP TABLE managed_message_effects")
+        if version == 15:
+            db.execute("DROP TABLE managed_tool_calls")
+        else:
+            db.execute(
+                """INSERT INTO managed_tool_calls (
+                    turn_id, model_step, position, call_id, tool_name, arguments, visible_text,
+                    model_generation, model_instance_id, configuration_node_id, endpoint_revision,
+                    execution_generation, state, result
+                ) VALUES (?, 1, 0, 'known', 'session_info', '{}', '', 1, ?, ?, ?,
+                          1, 'returned', '{}')
+                """,
+                (turn.turn_id, run.instance_id, claim.configuration.source_node_id, "original"),
+            )
+        db.execute(f"PRAGMA user_version = {version}")
 
     with open_core(database) as core:
         assert core.messages.turn(agent, turn.turn_id).delivery.state == DeliveryState.PAUSED
@@ -622,6 +637,9 @@ def test_v15_upgrade_preserves_existing_paused_checkpoint(tmp_path):
         assert resumed.turn.delivery.execution_generation == 2
         assert ExecutionCheckpoint.decode(resumed.checkpoint) == checkpoint
         with closing(sqlite3.connect(database)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (16,)
-            assert db.execute("SELECT COUNT(*) FROM managed_tool_calls").fetchone() == (0,)
+            assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+            assert db.execute("SELECT call_id, result FROM managed_tool_calls").fetchall() == (
+                [("known", "{}")] if version == 16 else []
+            )
+            assert db.execute("SELECT COUNT(*) FROM managed_message_effects").fetchone() == (0,)
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []

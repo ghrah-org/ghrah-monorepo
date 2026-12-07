@@ -17,7 +17,7 @@ from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
 from ..agent_manager_contract import MANAGER_ACTIONS
-from ..agent_messages import CORE_GET, CORE_SEND
+from ..agent_messages import CORE_GET, CORE_MANAGED_SEND, CORE_SEND
 from .ability_api import AbilityApi
 from .agent_manager import AgentManager, session_room
 from .agent_messages import AgentMessages
@@ -35,7 +35,7 @@ _AGENT_ACTIONS = (
     "project_agent_sessions",
     "project_agent_session_history",
 )
-ACTIONS = (*_AGENT_ACTIONS, *MANAGER_ACTIONS, CORE_SEND, CORE_GET)
+ACTIONS = (*_AGENT_ACTIONS, *MANAGER_ACTIONS, CORE_SEND, CORE_GET, CORE_MANAGED_SEND)
 
 
 def _id(value: str) -> str:
@@ -81,7 +81,13 @@ class ProjectAgents:
         self._handlers.update(
             AgentManager(core, abilities or AbilityApi(core, library), execution).handlers()
         )
-        self._handlers.update({CORE_SEND: messages.send, CORE_GET: messages.get})
+        self._handlers.update(
+            {
+                CORE_SEND: messages.send,
+                CORE_GET: messages.get,
+                CORE_MANAGED_SEND: messages.send_managed,
+            }
+        )
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """严格分发受信 Agent 请求。"""

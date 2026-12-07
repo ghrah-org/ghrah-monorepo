@@ -12,6 +12,7 @@ from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
@@ -25,6 +26,7 @@ from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
 from ghrah.chat.actor import Message, ModelError
+from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
@@ -73,6 +75,7 @@ class _ActiveCall:
     claim: DeliveryClaim
     visible_text: str
     previous_text: str
+    address: ManagedCallAddress | None = None
 
 
 @dataclass(slots=True)
@@ -126,6 +129,14 @@ class TurnExecutor:
             return None
         self._messages.require_claim(current.claim)
         return current.visible_text, current.previous_text
+
+    def active_managed_call(self, run: AgentRun) -> ManagedCallAddress | None:
+        """读取当前受管工具的可信地址并重新核对领取。"""
+        current = self._current.get()
+        if current is None or current.claim.run != run:
+            return None
+        self._messages.require_claim(current.claim)
+        return current.address
 
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """领取并推进一个待处理轮次，调用之间重新校验领取与授权。"""
@@ -308,8 +319,7 @@ class TurnExecutor:
         if item.state == "running":
             error = "TOOL_INTERRUPTED"
             value: JsonValue = {"error": error, "effect": "unknown"}
-            self._settle_managed_tool(execution, item, value, error)
-            return value
+            return self._settle_managed_tool(execution, item, value, error)
         tool = next(
             (tool for tool in managed_tools(self._abilities, claim) if tool.name == call.name),
             None,
@@ -329,11 +339,12 @@ class TurnExecutor:
             value = {"error": error}
         else:
             assert tool is not None
-            token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text))
+            address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
+            token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
             try:
                 result = await signal.work(self._invoke_managed_tool(claim, tool, call))
                 if isinstance(result, TurnCompletion):
-                    raise CoreError("INVALID_TOOL_OUTPUT", "只读工具返回了轮次终止指令")
+                    raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
                 value = result
             except _HardPauseError:
                 error = "TOOL_INTERRUPTED"
@@ -345,22 +356,33 @@ class TurnExecutor:
                 if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                     raise
                 error = exc.code
-                value = {"error": error}
+                value = (
+                    {"error": error, "effect": "unknown"}
+                    if error == "TOOL_EFFECT_UNKNOWN"
+                    else {"error": error}
+                )
             finally:
                 self._current.reset(token)
-        self._settle_managed_tool(execution, item, value, error)
-        return value
+        return self._settle_managed_tool(execution, item, value, error)
 
     async def _invoke_managed_tool(
         self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall
     ) -> JsonValue | TurnCompletion:
         self._messages.require_claim(claim)
-        return await self._abilities.execute(claim.run, tool, call.arguments, readonly=True)
+        return await self._abilities.execute(claim.run, tool, call.arguments, managed=True)
 
     def _settle_managed_tool(
         self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None
-    ) -> None:
+    ) -> JsonValue:
         with transaction(self._db):
+            committed = effect_receipt(
+                self._db,
+                execution.claim.turn.turn_id,
+                item.step,
+                item.position,
+            )
+            if committed is not None:
+                value, error = committed, None
             self._ledger.finish(execution.claim, item, value, error)
             head = self._chains.step(
                 execution.claim,
@@ -371,6 +393,7 @@ class TurnExecutor:
                 error_code=error,
             )
         execution.head = head
+        return value
 
     async def _tool(
         self,

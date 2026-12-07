@@ -105,6 +105,7 @@ ADMISSION_WRITES = frozenset(
         SEND,
         SET_DEFAULT,
         agent_messages.SEND,
+        agent_messages.MANAGED_SEND,
         "room_member_add",
         "room_member_remove",
         "room_archive",
@@ -207,7 +208,13 @@ class ProjectProtocol:
                 self.attachments,
                 attachments_enabled=attachments_enabled,
             )
-            messages = agent_messages.AgentMessages(caller, target, self.agent_access, self._agents)
+            messages = agent_messages.AgentMessages(
+                caller,
+                target,
+                self.agent_access,
+                self._agents,
+                self._rooms,
+            )
             candidates.update(
                 {
                     SEND: chat.send,
@@ -215,6 +222,7 @@ class ProjectProtocol:
                     SET_DEFAULT: chat.set_default_branch,
                     agent_messages.SEND: messages.send,
                     agent_messages.GET: messages.get,
+                    agent_messages.MANAGED_SEND: messages.send_managed,
                 }
             )
         self._handlers: dict[str, tuple[Callable, Signature]] = {

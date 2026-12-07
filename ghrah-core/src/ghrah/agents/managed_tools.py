@@ -1,4 +1,4 @@
-"""受管对话的只读工具选择与持久调用记录。"""
+"""受管对话的工具选择与持久调用记录。"""
 
 import json
 import re
@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator
 
 
 def managed_tools(abilities: AbilityAccess, claim: DeliveryClaim) -> tuple[BoundTool, ...]:
-    """按已冻结的分支选择及实时有效授权声明受信的只读工具。"""
+    """按已冻结的分支选择及实时有效授权声明受信的受管工具。"""
     admission = TurnAdmission.EXCLUSIVE if claim.turn.delivery.exclusive else TurnAdmission.SHARED
     if admission is TurnAdmission.SHARED:
         return ()
@@ -26,7 +26,7 @@ def managed_tools(abilities: AbilityAccess, claim: DeliveryClaim) -> tuple[Bound
     return tuple(
         tool
         for tool in abilities.tools(claim.run)
-        if abilities.trusted_readonly(tool.ref)
+        if abilities.trusted_managed(tool.ref)
         and (tool.name, tool.ref) in selected
         and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tool.name)
     )

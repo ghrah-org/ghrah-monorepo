@@ -4,8 +4,10 @@ import sqlite3
 from collections.abc import Sequence
 from uuid import uuid4
 
+from ghrah.ability.access import AbilityAccess
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentRun, require_run, require_session
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,
@@ -14,6 +16,7 @@ from ghrah.communication.acceptance import (
     branch_session,
 )
 from ghrah.communication.dispatch import claim_next
+from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
     TURN_VIEW,
     read_turn,
@@ -147,6 +150,12 @@ class MessageService:
             return self._acceptance.accept(
                 source, tuple(targets), submission, kind, allow_new=allow_new
             )
+
+    def send_managed(
+        self, abilities: AbilityAccess, project: str, address: ManagedCallAddress, arguments: dict
+    ) -> tuple[dict[str, str], bool]:
+        """在同一 Core 事务提交持久消息并留下逻辑调用回执。"""
+        return send_managed(self._db, self._acceptance, abilities, project, address, arguments)
 
     def sent_message(self, run: AgentRun, message_id: str) -> tuple[TurnRecord, ...]:
         """活动发送者按消息标识读回自己的投递和回复。"""

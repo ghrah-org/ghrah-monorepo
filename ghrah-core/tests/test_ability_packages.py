@@ -5,8 +5,10 @@ from runpy import run_path
 
 import pytest
 import yaml
+from ghrah.ability.package import library as library_module
 from ghrah.ability.package.sources import capture_packages
 from ghrah.ability.records import AbilityPackage, ToolSpec
+from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
 from ghrah_core.ability.package.digest import collect_files, tree_digest
@@ -39,6 +41,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
                 "ghrah.cluster",
                 "ghrah.core",
                 "ghrah.fs",
+                "ghrah.project_message",
                 "ghrah.shell",
             ]
             external = groups["groups"][0]
@@ -202,3 +205,34 @@ def test_core_catalog_recovers_previously_omitted_members_without_resetting_gran
             ref = ToolRef(builtin.full_name, builtin.version, key)
             assert library.member(ref)["registered"] is True
             assert not core.abilities.explain(agent.agent_id, ref).allowed
+
+
+def test_only_hosted_builtin_directed_message_is_trusted_for_managed_effects(tmp_path, monkeypatch):
+    async def send(_run, _arguments):
+        return None
+
+    def builtin(core, library):
+        return {**core_tools(core, library), DIRECTED_SEND: send}
+
+    with open_core(tmp_path / "core.sqlite3") as core:
+        with closing(AbilityLibrary(core, None, core_tools)) as library:
+            assert library.member(DIRECTED_SEND)["registered"]
+            assert not core.abilities.trusted_managed_effect(DIRECTED_SEND)
+
+        with closing(AbilityLibrary(core, None, builtin)) as library:
+            assert library.member_status(DIRECTED_SEND) == "operation"
+            assert core.abilities.trusted_managed_effect(DIRECTED_SEND)
+            assert not core.abilities.trusted_managed_effect(
+                ToolRef("ghrah.cluster", "0.1.0", "send_message")
+            )
+
+            _, rows = capture_packages(None)
+            shadowed = tuple(
+                replace(row, origin="installed", shadowed_builtin=True)
+                if (row.full_name, row.version) == (DIRECTED_SEND.package, DIRECTED_SEND.version)
+                else row
+                for row in rows
+            )
+            monkeypatch.setattr(library_module, "capture_packages", lambda _root: (True, shadowed))
+            assert library.reload()
+            assert not core.abilities.trusted_managed_effect(DIRECTED_SEND)

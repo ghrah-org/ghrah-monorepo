@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from ghrah.ability.builtin.fs_tools import FilesystemTools
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
+from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -91,8 +92,18 @@ class AbilityLibrary:
         readonly = (
             (session_info,) if core_package is not None and core_package.origin == "builtin" else ()
         )
+        project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
+        effects = (
+            (DIRECTED_SEND,)
+            if project_package is not None and project_package.origin == "builtin"
+            else ()
+        )
         self._core.abilities.replace_package_members(
-            handlers, skills, conversations=conversations, readonly=readonly
+            handlers,
+            skills,
+            conversations=conversations,
+            readonly=readonly,
+            managed_effects=effects,
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
