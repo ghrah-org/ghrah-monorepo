@@ -6,7 +6,8 @@ from functools import partial
 from ghrah.ability.records import ToolRef
 from ghrah.agents.action_chain import ActionNode
 from ghrah.agents.directory import AgentRun
-from ghrah.communication.records import RoomAddress
+from ghrah.communication.records import RoomAddress, TurnControlCommand
+from ghrah.communication.turn_control import ControlAction
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -24,10 +25,13 @@ from ..agent_manager_contract import (
     CONTEXT_COMPACT,
     CONTEXT_CREATE,
     CONTEXT_STATUS,
+    TURN_ABORT,
+    TURN_PAUSE,
+    TURN_RESUME,
 )
 from .ability_api import AbilityApi
 from .project_execution import ProjectExecution
-from .room_messages import PAGE_SIZE, history_before
+from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_wire
 
 
 def session_room(
@@ -67,11 +71,66 @@ class AgentManager:
             CONTEXT_CREATE: self.create_context,
             CONTEXT_COMPACT: self.compact_context,
             CONTEXT_STATUS: self.context_status,
+            TURN_PAUSE: partial(self.control_turn, "pause"),
+            TURN_RESUME: partial(self.control_turn, "resume"),
+            TURN_ABORT: partial(self.control_turn, "abort"),
             ABILITY_LIST: self.abilities,
             **{
                 name: partial(self.ability_write, action) for name, action in ABILITY_WRITES.items()
             },
         }
+
+    def control_turn(
+        self,
+        action: str,
+        /,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+        turn_id: str | None = None,
+        delivery_id: str | None = None,
+        instance_id: str | None = None,
+        generation: int = 0,
+        request_id: str | None = None,
+        mode: str | None = None,
+    ) -> ProviderResult:
+        """以原轮次的 Project、Room 和分支归属限定精确控制请求。"""
+        scope = session_room(self._core, project_id, agent_id, session_id, room_id)
+        target = self._core.messages.branch_target(agent_id, session_id, branch_id)
+        if (
+            action == "pause"
+            and turn_id is None
+            and (delivery_id is instance_id is request_id is mode is None and generation == 0)
+        ):
+            current = self._core.messages.branch_control_turn(target)
+            value = turn_control_wire(current) if current else {"state": "idle"}
+            return ProviderResult({**value, "changed": False}, "NO_EFFECT")
+        if not isinstance(turn_id, str) or not isinstance(delivery_id, str) or request_id is None:
+            raise CoreError("INVALID_ARGUMENT", "轮次控制需要准确的轮次、投递和请求标识")
+        if (action == "pause" and mode not in ("soft", "hard")) or (
+            action != "pause" and mode is not None
+        ):
+            raise CoreError("INVALID_ARGUMENT", "轮次暂停模式无效")
+        turn = self._core.messages.turn(agent_id, turn_id)
+        room = turn.message.room
+        if (
+            turn.delivery.session_id != session_id
+            or ((room.project_id, room.room_id) if room else None) != scope
+        ):
+            raise CoreError("TURN_NOT_FOUND", "轮次不属于指定的 Project、Room 和会话")
+        operation: ControlAction = mode if mode in ("soft", "hard") else action
+        command = TurnControlCommand(
+            branch_id, turn_id, delivery_id, generation, request_id, instance_id
+        )
+        if self._execution is None:
+            result = self._core.messages.controls.request(agent_id, command, operation)
+        else:
+            result = self._execution.control(agent_id, command, operation)
+        turn, changed = result
+        return _write_result((turn_wire(turn), changed))
 
     def branches(
         self, *, project_id: str, agent_id: str, session_id: str, room_id: str | None = None

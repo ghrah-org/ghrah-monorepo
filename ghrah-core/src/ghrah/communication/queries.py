@@ -21,12 +21,13 @@ TURN_VIEW = """
 SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
        m.sender_branch_id, m.sender_turn_id,
        m.client_request_id, m.text, m.kind, m.project_id, m.room_id, m.blocks,
-       m.room_explicit_target,
+       m.room_explicit_target, p.mode AS pause_mode,
        r.message_id AS reply_id, r.text AS reply_text, r.sender_turn_id AS reply_turn_id
 FROM deliveries d
 JOIN turns t ON t.delivery_id = d.delivery_id
 JOIN messages m ON m.message_id = d.message_id
 LEFT JOIN messages r ON r.message_id = d.reply_message_id
+LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.execution_generation
 """
 
 
@@ -59,6 +60,8 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["started_at"],
         row["finished_at"],
         row["execution_generation"],
+        bool(row["exclusive"]),
+        row["pause_mode"],
     )
     reply = None
     if row["reply_id"] is not None:
@@ -78,22 +81,37 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
     return TurnRecord(row["turn_id"], message, delivery, reply)
 
 
-def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
+def read_turn(db: sqlite3.Connection, agent_id: str, turn_id: str) -> TurnRecord:
+    """按接收 Agent 读取指定轮次及控制状态。"""
+    row = db.execute(
+        TURN_VIEW + " WHERE d.agent_id = ? AND t.turn_id = ?", (agent_id, turn_id)
+    ).fetchone()
+    if row is None:
+        raise CoreError("TURN_NOT_FOUND", "Agent 的消息轮次不存在")
+    return turn_record(row)
+
+
+def turn_context(
+    db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool = False
+) -> tuple[Message, ...]:
     """读取本轮起点之前的已完成对话，派生分支沿父边继承历史。"""
     delivery, room = turn.delivery, turn.message.room
     scope = (room.project_id, room.room_id) if room else (None, None)
     branch = db.execute(
-        "SELECT name FROM action_chain_branches WHERE branch_id = ?", (delivery.branch_id,)
+        "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
+        (delivery.branch_id,),
     ).fetchone()
     lineage, arguments = "", (delivery.branch_id,)
     visible = "d.branch_id = ?"
     if branch["name"] != "main":
-        start = db.execute(
-            "SELECT parent_node_id FROM action_chain_nodes "
-            "WHERE turn_id = ? AND kind = 'turn_started'",
-            (turn.turn_id,),
-        ).fetchone()
-        lineage, arguments = ANCESTORS, (start["parent_node_id"], delivery.session_id)
+        head = branch["head_node_id"]
+        if not before_claim:
+            (head,) = db.execute(
+                "SELECT parent_node_id FROM action_chain_nodes "
+                "WHERE turn_id = ? AND kind = 'turn_started'",
+                (turn.turn_id,),
+            ).fetchone()
+        lineage, arguments = ANCESTORS, (head, delivery.session_id)
         # 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
         visible = """d.session_id = ? AND (
             t.turn_id IN (SELECT n.turn_id FROM ancestors a

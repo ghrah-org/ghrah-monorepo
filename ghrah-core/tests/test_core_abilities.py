@@ -4,6 +4,8 @@ from contextlib import closing
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.communication.records import TurnControlCommand
 from ghrah_core import open_core
 from ghrah_core.ability_records import AbilityPackage, GrantDecision, ToolRef, ToolSpec
 from ghrah_core.actor import Message
@@ -176,3 +178,64 @@ async def test_revocation_while_model_is_awaiting_prevents_effect(tmp_path):
         assert calls == []
         with pytest.raises(CoreError, match="工具绑定已失效"):
             await core.abilities.execute(run, stale_tool, {})
+
+
+async def test_hard_pause_preserves_unconfirmed_tool_result_without_replaying_effect(tmp_path):
+    entered = asyncio.Event()
+    calls = 0
+
+    async def echo(_run, _arguments):
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await asyncio.Event().wait()
+
+    class Model:
+        supports_conversation = True
+
+        async def step(self, inputs, tools):
+            if isinstance(inputs[-1], Message):
+                return ToolCall("effect", "echo", {})
+            assert inputs[-2] == ToolCall("effect", "echo", {})
+            assert inputs[-1] == ToolResult(
+                "effect", {"error": "TOOL_INTERRUPTED", "effect": "unknown"}
+            )
+            return "已根据中断结果继续"
+
+    with (
+        open_core(
+            tmp_path / "core.db", templates=(AgentTemplate("worker"),), tools={ECHO: echo}
+        ) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent = core.agents.create("工具测试", "worker").agent_id
+        (session,) = core.agents.sessions(agent)
+        core.abilities.catalog.install(PACKAGE)
+        core.abilities.grant(agent, ECHO)
+        core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
+        core.abilities.bind(agent, "echo", ECHO)
+        run = core.agents.attach_run(agent, "instance")
+        core.messages.accept_external(
+            "viewer", agent, session.session_id, Submission("test", "工具")
+        )
+        claim = core.claim_next(run, 2)
+        assert claim.turn.delivery.exclusive
+        turn = claim.turn
+        args = (turn.delivery.branch_id, turn.turn_id, turn.delivery.delivery_id, 1)
+        signal = TurnSignal()
+        async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+            executing = tasks.create_task(core.run_claim(claim, Model(), signal))
+            await entered.wait()
+            core.messages.controls.request(
+                agent, TurnControlCommand(*args, "pause", run.instance_id), "hard"
+            )
+            signal.hard_pause()
+            paused = await executing
+            assert paused.delivery.state == "paused"
+        core.messages.controls.request(agent, TurnControlCommand(*args, "resume"), "resume")
+        resumed = core.claim_next(run, 2)
+        assert resumed.turn.delivery.exclusive
+        assert (
+            await core.run_claim(resumed, Model(), TurnSignal())
+        ).reply.text == "已根据中断结果继续"
+        assert calls == 1

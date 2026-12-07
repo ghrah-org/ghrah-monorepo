@@ -17,7 +17,9 @@ from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_schema import ANCESTORS, ensure_main_root, reserve_main
 from ghrah.validation import identifier, text_value
 
-type StepKind = Literal["model_requested", "model_replied", "tool_requested", "tool_returned"]
+type StepKind = Literal[
+    "model_requested", "model_replied", "tool_requested", "tool_returned", "turn_resumed"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +218,13 @@ class ActionChains:
         """在调用者的事务内取得或分配会话主分支地址，保留起点的按需创建。"""
         return reserve_main(self._db, session_id)
 
+    def head(self, turn: TurnRecord) -> str:
+        """读取已建立轮次的分支头，用作下一次提交的前置条件。"""
+        head = self._branch(turn.delivery.session_id, turn.delivery.branch_id).head_node_id
+        if head is None:
+            raise CoreError("BRANCH_HEAD_CONFLICT", "轮次所属分支缺少链头")
+        return head
+
     def ensure_main(self, session_id: str) -> tuple[str, str]:
         """在调用者的事务内取得或建立会话的主分支和根。"""
         branch_id, head = ensure_main_root(self._db, session_id)
@@ -229,35 +238,43 @@ class ActionChains:
         *,
         call_id: str | None = None,
         tool_name: str | None = None,
-    ) -> None:
-        """校验领取与实例后追加一步，保留稳定的调用引用。"""
+        error_code: str | None = None,
+        expected_head: str | None = None,
+    ) -> str:
+        """核验实例、领取及预期链头，返回本次追加的节点标识。"""
+        node_id = uuid4().hex
         cursor = self._db.execute(
             """INSERT INTO action_chain_nodes (
                    node_id, session_id, branch_id, parent_node_id, turn_id, instance_id,
-                   kind, call_id, tool_name, execution_generation
+                   kind, call_id, tool_name, error_code, execution_generation
                )
                SELECT ?, n.session_id, n.branch_id, b.head_node_id, t.turn_id,
-                      d.instance_id, ?, ?, ?, d.execution_generation
+                      d.instance_id, ?, ?, ?, ?, d.execution_generation
                FROM turns t JOIN deliveries d USING (delivery_id)
                JOIN agent_runs r ON r.agent_id = d.agent_id AND r.instance_id = d.instance_id
                JOIN action_chain_nodes n ON n.turn_id = t.turn_id AND n.kind = 'turn_started'
                JOIN action_chain_branches b ON b.branch_id = n.branch_id
                WHERE t.turn_id = ? AND d.agent_id = ? AND d.instance_id = ?
                    AND d.state = 'processing' AND r.active AND d.execution_generation = ?
-                   AND d.delivery_id = ? AND d.branch_id = ?""",
+                   AND d.delivery_id = ? AND d.branch_id = ?
+                   AND (? IS NULL OR b.head_node_id = ?)""",
             (
-                uuid4().hex,
+                node_id,
                 kind,
                 call_id,
                 tool_name,
+                error_code,
                 claim.turn.turn_id,
                 claim.run.agent_id,
                 claim.run.instance_id,
                 claim.turn.delivery.execution_generation,
                 claim.turn.delivery.delivery_id,
                 claim.turn.delivery.branch_id,
+                expected_head,
+                expected_head,
             ),
         )
         if cursor.rowcount != 1:
             require_run(self._db, claim.run)
             raise CoreError("STALE_DELIVERY", "轮次已失去写入 ActionChain 的资格")
+        return node_id

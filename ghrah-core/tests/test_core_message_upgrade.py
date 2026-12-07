@@ -113,6 +113,7 @@ def _remove_action_chains(db: sqlite3.Connection) -> None:
 
 
 def _use_v12_schema(db: sqlite3.Connection) -> None:
+    _remove_turn_control(db)
     db.executescript("""
         DROP TRIGGER seed_session_configuration;
         DROP TRIGGER follow_branch_configuration_head;
@@ -127,6 +128,13 @@ def _use_v12_schema(db: sqlite3.Connection) -> None:
     """)
     db.execute(ACTION_CHAIN_CHECK_TURN)
     db.execute(ACTION_CHAIN_SETTLE_TURN)
+
+
+def _remove_turn_control(db: sqlite3.Connection) -> None:
+    db.executescript("""
+        DROP TABLE turn_control_requests;
+        DROP TABLE turn_pauses;
+    """)
 
 
 def _use_v10_message_tables(db: sqlite3.Connection) -> None:
@@ -517,7 +525,7 @@ def test_v12_branch_configuration_backfills_historical_roots(tmp_path):
         assert core.action_chains.branches(agent, main.session_id)[0] == main
 
 
-@pytest.mark.parametrize("version", [12, 13])
+@pytest.mark.parametrize("version", [12, 13, 14])
 def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, version):
     database = tmp_path / "core.db"
     project = "a" * 32
@@ -554,6 +562,8 @@ def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, 
         db.execute("UPDATE model_usage SET execution_generation = 0 WHERE call_id = 'dialogue'")
         if version == 12:
             _use_v12_schema(db)
+        else:
+            _remove_turn_control(db)
         db.execute(f"PRAGMA user_version = {version}")
 
     with open_core(database) as core:

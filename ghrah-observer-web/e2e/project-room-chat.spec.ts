@@ -63,6 +63,7 @@ from agentconf import AgentsConfig
 with AgentsConfig(Path(sys.argv[1])) as config:
     config.create_provider("browser-provider", "openai", sys.argv[2])
     config.create_model_endpoint("browser-provider", "room-model", "test-model", "openai.chat_completions")
+    config.create_model_endpoint("browser-provider", "另室未来端点", "second-model", "openai.chat_completions")
 `, database, `http://127.0.0.1:${address.port}/v1`]);
 
     const workspace = join(directory, "workspace");
@@ -306,7 +307,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(sessionHistory.getByText(text, { exact: true })).toHaveCount(0);
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
       expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
+      const activeTurn = detail.getByRole("list", { name: "活动与挂起轮次" });
+      const roomTurn = room.locator('[data-room-turn="' + receipt.deliveries[0].turn_id + '"]');
+      await roomTurn.getByRole("button", { name: "软暂停" }).click();
+      await expect(roomTurn.getByText("正在暂停", { exact: true })).toBeVisible();
+      await expect(activeTurn.getByText("正在暂停", { exact: false })).toBeVisible();
       releaseReply();
+      await expect(activeTurn.getByRole("button", { name: "继续轮次" })).toBeVisible();
+      await activeTurn.getByRole("button", { name: "继续轮次" }).click();
       await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前没有执行中的会话。");
       await expect(picker).toHaveValue(secondMember.session_id);
@@ -441,7 +449,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(room.locator(".tc-last")).toHaveText("另一间 Room 的回复");
     expect(prompts).toMatchObject([
       { messages: [{ content: "项目交谈" }, { content: text }] },
-      { messages: [{ content: secondRoomPrompt }, { content: "另一间 Room 的文本" }] },
+      { model: "second-model", messages: [{ content: secondRoomPrompt }, { content: "另一间 Room 的文本" }] },
     ]);
     expect(secondMember.session_id).not.toBe(member.session_id);
     await page.getByRole("tab", { name: "工作讨论更新", exact: true }).click();

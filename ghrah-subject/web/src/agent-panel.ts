@@ -9,6 +9,8 @@ import { AgentUsage } from "./agent-usage.ts";
 import { AgentWorkspace } from "./agent-workspace.ts";
 import type { AgentFilters, AgentRuntimeSummary, AgentWorkspaceStatus, ManagementApi, ProjectAgent } from "./api.ts";
 import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
+import { TurnControls, turnControlErrors } from "./room/turn-controls.ts";
+import { isTurnControlTarget, turnStateLabels } from "./room/turn-data.ts";
 import { templatesApi } from "./template-client.ts";
 
 interface Detail extends ProjectAgent {
@@ -18,6 +20,10 @@ interface Detail extends ProjectAgent {
     error?: string | null;
     busy: boolean | null;
     executing_session_id?: string | null;
+    occupied_slots?: number | null;
+    turn_slots?: number | null;
+    active_turns?: unknown[];
+    suspended_turns?: unknown[];
     details?: { config_revision?: number };
   };
   workspace: AgentWorkspaceStatus;
@@ -65,9 +71,9 @@ const AgentForms = defineComponent({
           })]),
           h("datalist", { id: listId }, (modelNames ?? []).map((name) => h("option", { value: name }))),
           core.model_endpoint && modelNames && !modelNames.includes(core.model_endpoint) &&
-            h("p", "当前端点不在可选目录中。启动前请核对端点名称和运行时支持的接口格式。"),
+            h("p", "当前端点不在可选目录中。请核对端点名称与接口格式。"),
           h("label", ["系统提示词", h("textarea", { name: "prompt", value: core.system_prompt })]),
-          h("p", "这里保存受管实例的端点和新分支的初始配置。"),
+          h("p", "这里保存新分支的初始配置。"),
           h("button", { type: "submit", disabled: busy }, "保存下次启动配置"),
         ]),
       ];
@@ -86,6 +92,7 @@ export const AgentPanel = defineComponent({
     actionChainEnabled: Boolean,
     contextWriteEnabled: Boolean,
     branchConfigurationEnabled: Boolean,
+    turnControlEnabled: Boolean,
     abilityAccess: { type: String as PropType<"read" | "write"> },
     workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
@@ -226,6 +233,7 @@ export const AgentPanel = defineComponent({
       const state = current.runtime;
       const busy = command.busy.value;
       const configRevision = state.phase === "ready" ? state.details?.config_revision : undefined;
+      const turns = [...(state.active_turns ?? []), ...(state.suspended_turns ?? [])].filter(isTurnControlTarget);
       return [
         h("h4", current.name),
         h("code", { class: "project-agent-identity" }, current.agent_id),
@@ -238,6 +246,8 @@ export const AgentPanel = defineComponent({
           )),
           state.phase === "ready" && h("span", { role: "status", class: "project-status-chip" },
             state.busy === true ? "处理中" : state.busy === false ? "空闲" : "忙碌状态暂不可用"),
+          state.phase === "ready" && state.occupied_slots != null && state.turn_slots != null &&
+            h("span", { class: "project-status-chip" }, "执行槽 " + state.occupied_slots + " / " + state.turn_slots),
           current.archived && h("span", { class: "project-status-chip" }, "已归档"),
         ]),
         state.error && notice(state.error),
@@ -245,7 +255,7 @@ export const AgentPanel = defineComponent({
         state.recovery === "drop" && h("p", "按项目设置跳过了本次重启恢复。"),
         current.core === null && h("p", "Core 配置暂不可用。"),
         current.core && configRevision !== undefined && configRevision !== current.core.config_revision &&
-          h("p", "已保存的新配置将在下次启动时生效。"),
+          h("p", "已保存的新配置用于之后创建的上下文。"),
         h("div", { class: "project-agent-actions" }, [
           editable && (state.phase === "disabled" || state.phase === "failed") && h("button", {
             type: "button", disabled: busy || !!error.value, onClick: () => changeLifecycle("start", item),
@@ -262,6 +272,19 @@ export const AgentPanel = defineComponent({
           }, current.archived ? "恢复 Agent" : "归档 Agent"),
         ]),
         editable && h(AgentForms, { item, busy, modelNames: names.value, run: command.run }),
+        turns.length > 0 && h("ul", { "aria-label": "活动与挂起轮次" }, turns.map((turn) => h("li", {
+          key: turn.turn_id,
+        }, [
+          h("p", [
+            turnStateLabels[turn.state], " · 分支 ", h("code", turn.branch_id),
+            turn.error && " · " + (turnControlErrors[turn.error] ?? turn.error),
+          ]),
+          props.turnControlEnabled && !error.value && h(TurnControls, {
+            api: props.api, projectId: props.projectId, target: turn,
+            abortOnly: !editable,
+            refresh: () => readDetail(true),
+          }),
+        ]))),
         props.abilityAccess && h(AgentAbilities, {
           key: item.agent_id, api: props.api, scope,
           editable: editable && props.abilityAccess === "write",

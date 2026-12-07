@@ -8,64 +8,18 @@ from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 import pytest
-from agentconf import AgentsConfig
 from aiohttp import ClientSession, web
 from ghrah.communication.records import DeliveryState, DeliveryTarget, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
+from project_execution_fixture import ROOT, model_edition
 
-ROOT = Path(__file__).resolve().parents[2]
 CONVERSATION = {
     "package": "ghrah.core",
     "version": "0.1.0",
     "member": "conversation",
     "kind": "operation",
 }
-
-
-def _manifest(root: Path, port: int) -> Path:
-    assets = root / "assets"
-    assets.mkdir()
-    for name in (
-        "index.html",
-        "app.js",
-        "style.css",
-        "vue.js",
-        "project.js",
-        "agent-manager.js",
-        "navigation.js",
-        "instance.js",
-        "settings.js",
-        "template-page.js",
-        "ability.js",
-        "connections.js",
-    ):
-        (assets / name).touch()
-    config_path = root / "agentconf.db"
-    with AgentsConfig(config_path) as config:
-        config.create_provider("test-provider", "openai", f"http://127.0.0.1:{port}/v1")
-        config.create_model_endpoint(
-            "test-provider", "fixture-model", "test-model", "openai.chat_completions"
-        )
-    sample = (ROOT / "examples/subject-abilities.toml").read_text()
-    source = sample.replace("../ghrah-", f"{ROOT}/ghrah-")
-    source = re.sub(r'"ghrah-[^"]+/dist"', lambda _: json.dumps(str(assets)), source)
-    source = source.replace(
-        'workspace_roots = ["."]', f"workspace_roots = [{json.dumps(str(root))}]"
-    )
-    for original, path in (
-        (".ghrah-data/subject-project", root / "subject"),
-        (".ghrah-data/core-management", root / "core"),
-        (".ghrah-data/abilities", root / "abilities"),
-    ):
-        source = source.replace(json.dumps(original), json.dumps(str(path)))
-    setting = f"agentconf_db_path = {json.dumps(str(config_path))}\n"
-    for service in ("core-abilities", "agentconf-client"):
-        source = source.replace(f"[settings.{service}]\n", f"[settings.{service}]\n" + setting)
-    source += "\n[settings.project-agent-runtime]\n" + setting
-    manifest = root / "edition.toml"
-    manifest.write_text(source)
-    return manifest
 
 
 @asynccontextmanager
@@ -246,7 +200,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        manifest = _manifest(tmp_path, runner.addresses[0][1])
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
         workspace = tmp_path / "workspace"
         environment = {}
         if legacy_environment:
@@ -437,7 +391,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        manifest = _manifest(tmp_path, runner.addresses[0][1])
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         database = tmp_path / "core/core.sqlite3"

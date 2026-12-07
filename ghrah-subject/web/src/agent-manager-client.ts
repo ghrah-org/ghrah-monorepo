@@ -17,7 +17,7 @@ export interface ChainBranch {
 }
 
 export const nodeLabels: Readonly<Record<string, string>> = {
-  root: "会话起点", turn_started: "轮次开始", model_requested: "请求模型", model_replied: "模型回执",
+  root: "会话起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
   tool_requested: "请求工具", tool_returned: "工具回执", turn_completed: "轮次完成",
   turn_failed: "轮次失败", turn_interrupted: "轮次中断", configuration_changed: "分支配置变更",
 };

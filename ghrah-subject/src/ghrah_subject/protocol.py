@@ -18,6 +18,8 @@ from .agent_manager_contract import (
     BRANCH_CONFIGURE,
     CONTEXT_WRITES,
     MANAGER_ACTIONS,
+    TURN_ACTIONS,
+    TURN_ADMISSION,
 )
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
@@ -91,7 +93,7 @@ SCOPES += (
     (PROJECT + r"/agents", COLLECTION),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
-        (*MEMBER, USAGE, *SESSION_READS, *MANAGER_ACTIONS),
+        (*MEMBER, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION),
     ),
 )
 REQUEST_ACTIONS = frozenset(
@@ -113,6 +115,7 @@ ADMISSION_WRITES = frozenset(
         *ABILITY_WRITES,
         *CONTEXT_WRITES,
         BRANCH_CONFIGURE,
+        *TURN_ACTIONS,
     )
 )
 

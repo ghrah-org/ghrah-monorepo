@@ -21,6 +21,7 @@ export default defineComponent({
         sessionsEnabled: project.agent_sessions, actionChainEnabled: project.agent_action_chain,
         contextWriteEnabled: project.agent_context_write,
         branchConfigurationEnabled: project.agent_branch_configuration,
+        turnControlEnabled: project.agent_turn_control,
         abilityAccess: project.agent_abilities,
       }) : null;
     };

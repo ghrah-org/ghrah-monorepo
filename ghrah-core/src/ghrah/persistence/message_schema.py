@@ -31,7 +31,7 @@ CREATE TABLE {deliveries} (
     agent_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
 {branch_columns}    state TEXT NOT NULL CHECK (
-        state IN ('pending', 'processing', 'completed', 'failed', 'interrupted')
+        state IN ('pending', 'processing', 'completed', 'failed', 'interrupted'{control_states})
     ),
     instance_id TEXT,
     error TEXT,
@@ -39,7 +39,7 @@ CREATE TABLE {deliveries} (
     submitted_at TEXT,
     started_at TEXT,
     finished_at TEXT,
-    UNIQUE (message_id, {target_keys}),
+{control_columns}    UNIQUE (message_id, {target_keys}),
 {branch_constraints}    FOREIGN KEY (agent_id, session_id)
         REFERENCES sessions(agent_id, session_id),
     FOREIGN KEY (agent_id, instance_id) REFERENCES agent_runs(agent_id, instance_id),
@@ -85,7 +85,9 @@ def _message_table(messages: str, *, branch_routes: bool) -> str:
     )
 
 
-def _delivery_table(deliveries: str, messages: str, *, branch_routes: bool) -> str:
+def _delivery_table(
+    deliveries: str, messages: str, *, branch_routes: bool, controlled: bool = False
+) -> str:
     return _DELIVERY_TABLE.format(
         deliveries=deliveries,
         messages=messages,
@@ -99,6 +101,14 @@ def _delivery_table(deliveries: str, messages: str, *, branch_routes: bool) -> s
         target_keys="branch_id" if branch_routes else "agent_id, session_id",
         reply_branch=", branch_id" if branch_routes else "",
         sender_branch=", sender_branch_id" if branch_routes else "",
+        control_states=", 'paused', 'resume_queued'" if controlled else "",
+        control_columns=(
+            "    execution_generation INTEGER NOT NULL DEFAULT 0 "
+            "CHECK (execution_generation >= 0),\n"
+            "    exclusive INTEGER NOT NULL DEFAULT 1 CHECK (exclusive IN (0, 1)),\n"
+            if controlled
+            else ""
+        ),
     )
 
 
@@ -108,14 +118,34 @@ ALTER TABLE messages ADD COLUMN room_explicit_target INTEGER NOT NULL DEFAULT 0
 """
 
 _BRANCH_INDEX = "CREATE INDEX branch_delivery_order ON deliveries (branch_id, sequence)"
+_CONTROL_INDEXES = (
+    *_INDEXES[1:3],
+    _BRANCH_INDEX,
+    "CREATE UNIQUE INDEX processing_delivery ON deliveries (agent_id, branch_id) "
+    "WHERE state = 'processing'",
+)
 MESSAGE_SCHEMA = (
     _message_table("messages", branch_routes=True),
-    _delivery_table("deliveries", "messages", branch_routes=True),
+    _delivery_table("deliveries", "messages", branch_routes=True, controlled=True),
     _TURNS.format(deliveries="deliveries", turns="turns"),
-    *_INDEXES,
-    _BRANCH_INDEX,
+    ROOM_MESSAGE_INDEX,
+    *_CONTROL_INDEXES,
     ROOM_ROUTE_UPGRADE,
 )
+
+
+def upgrade_controlled_deliveries(db: sqlite3.Connection) -> None:
+    """保留原投递事实，持久化暂停状态并将领取互斥下移到分支。"""
+    db.execute(_delivery_table("deliveries_new", "messages", branch_routes=True, controlled=True))
+    columns = (
+        "sequence, delivery_id, message_id, agent_id, session_id, branch_id, state, instance_id, "
+        "error, reply_message_id, submitted_at, started_at, finished_at, execution_generation"
+    )
+    db.execute(f"INSERT INTO deliveries_new ({columns}) SELECT {columns} FROM deliveries")
+    db.execute("DROP TABLE deliveries")
+    db.execute("ALTER TABLE deliveries_new RENAME TO deliveries")
+    for statement in _CONTROL_INDEXES:
+        db.execute(statement)
 
 
 def migrate_message_deliveries(db: sqlite3.Connection) -> None:

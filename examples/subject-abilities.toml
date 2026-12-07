@@ -167,6 +167,7 @@ actions = [
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
     "project_agent_branch_configuration", "project_agent_branch_configure",
+    "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
 ]
@@ -183,6 +184,7 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
     "project_agent_branch_configuration", "project_agent_branch_configure",
+    "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "project_agent_message_send", "project_agent_message_get",
 ]
 
@@ -202,6 +204,7 @@ resource = "subject"
 actions = [
     "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
     "workspace_permission_preview", "workspace_shell_execute", "room_attachment_read",
+    "project_agent_turn_admission",
 ]
 
 [[access]]

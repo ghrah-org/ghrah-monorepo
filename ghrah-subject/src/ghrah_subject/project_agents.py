@@ -9,7 +9,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_manager import AgentManager
-from .agent_manager_contract import MANAGER_ACTIONS
+from .agent_manager_contract import MANAGER_ACTIONS, TURN_ADMISSION
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -30,7 +30,7 @@ SESSION_LIST = "project_agent_sessions"
 SESSION_HISTORY = "project_agent_session_history"
 SESSION_READS = (SESSION_LIST, SESSION_HISTORY)
 BASE_BROWSER_ACTIONS = (*COLLECTION, *MEMBER)
-ACTIONS = (*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS, *MANAGER_ACTIONS)
+ACTIONS = (*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION)
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
 
@@ -145,6 +145,9 @@ class ProjectAgents:
                 "CONTEXT_BUSY",
                 "CONTEXT_CONFLICT",
                 "STALE_AGENT_RUN",
+                "STALE_DELIVERY",
+                "TURN_NOT_FOUND",
+                "TURN_NOT_PAUSED",
                 "MODEL_UNAVAILABLE",
             }:
                 raise SubjectError(exc.code, str(exc)) from exc
@@ -277,14 +280,19 @@ class ProjectAgents:
             and core["instance_id"] == runtime.get("instance_id")
         )
         turn = core["turn_id"] if matching else None
+        occupied = core.get("occupied_slots", int(turn is not None)) if matching else None
         return {
             **row,
             "core": core,
             "runtime": {
                 **runtime,
-                "busy": turn is not None if matching else None,
+                "busy": occupied > 0 if occupied is not None else None,
                 "turn_id": turn,
                 "executing_session_id": core.get("executing_session_id") if matching else None,
+                "occupied_slots": occupied,
+                "turn_slots": core.get("turn_slots") if matching else None,
+                "active_turns": core.get("active_turns", []) if matching else [],
+                "suspended_turns": core.get("suspended_turns", []) if core else [],
             },
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }

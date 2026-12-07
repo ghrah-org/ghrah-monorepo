@@ -1,6 +1,7 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
+import { managementApi } from "../api.ts";
 import type { ProjectComposerScope, ProjectRoomAddress, ProjectRoomScope } from "./composer-slot.ts";
 import { object } from "./attachment-data.ts";
 import { AttachmentView } from "./attachment-view.ts";
@@ -12,7 +13,8 @@ import { useRoomViewport } from "./room-viewport.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
 import type { RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
 import type { TurnData } from "./turn-data.ts";
-import { isTurnData, turnSequence } from "./turn-data.ts";
+import { isTurnData, turnSequence, turnStateLabels } from "./turn-data.ts";
+import { TurnControls, turnControlErrors } from "./turn-controls.ts";
 
 const TRANSCRIPT = "/api/project-room/transcript";
 interface Turn extends TurnData {
@@ -58,7 +60,7 @@ function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
 }
 
 function active(turn: Turn) {
-  return turn.state === "pending" || turn.state === "processing";
+  return ["pending", "processing", "pausing", "resume_queued"].includes(turn.state);
 }
 
 function entry(
@@ -74,27 +76,30 @@ const attachmentErrors: Readonly<Record<string, string>> = {
   MODEL_ATTACHMENT_UNAVAILABLE: "附件读取失败",
 };
 
-function turnRow(row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost) {
+function turnRow(
+  row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost,
+  controls: ReturnType<typeof h> | null,
+) {
   const submitted = Date.parse(row.submitted_at ?? "");
   const started = Date.parse(row.started_at ?? "");
   const finished = Date.parse(row.finished_at ?? "");
   const opener = entry(row.message_id, "你", "human", row.text, submitted);
   const time = row.submitted_at ? formatClock(row.submitted_at, "zh-CN") : "";
   const reply = row.reply && entry(row.reply.message_id, row.agent_name, "agent", row.reply.text, finished);
-  const status = active(row) ? "open"
+  const status = active(row) || row.state === "paused" ? "open"
     : row.state === "completed" ? "closed"
     : row.state === "failed" ? "failed"
     : row.error === "TURN_ABORTED" ? "aborted" : "interrupted";
   const turn: TurnCardView = {
     turn_id: row.turn_id, agent_name: row.agent_name, session_id: row.session_id,
     status, turn_index: Number(row.sequence), opened_at: row.submitted_at ?? "",
-    abort_reason: row.error && (attachmentErrors[row.error] ?? row.error), stats: {
+    abort_reason: row.error && (attachmentErrors[row.error] ?? turnControlErrors[row.error] ?? row.error), stats: {
       node_count: 0, steps: 0,
       duration_ms: Number.isFinite(finished - started) ? Math.max(0, finished - started) : null,
       token_input: null, token_output: null, cache_hit_rate: null,
     },
   };
-  const activity: RoomActivity | undefined = active(row) ? {
+  const activity: RoomActivity | undefined = row.state === "pending" || row.state === "processing" ? {
     phase: row.state === "pending" ? "queued" : "generating",
     startedAt: Number.isFinite(started) ? started : submitted, steps: 0,
   } : undefined;
@@ -120,6 +125,10 @@ function turnRow(row: Turn, scope: ProjectRoomAddress, now: number, host: Observ
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
       detail: { turn, nodes: [] },
     }),
+    ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
+      class: "project-room-meta", role: "status",
+    }, [turnStateLabels[row.state], row.error ? " · " + (turnControlErrors[row.error] ?? row.error) : ""]),
+    controls,
   ]);
 }
 
@@ -130,6 +139,7 @@ export default defineComponent({
   },
   setup(props, { slots }) {
     const { host, scope } = props;
+    const api = managementApi(host);
     const address = { projectId: scope.projectId, roomId: scope.roomId };
     const viewport = scope.viewportKey;
     const cached = viewport && savedViews.get(viewport);
@@ -150,6 +160,7 @@ export default defineComponent({
     let timer: number | undefined;
     let pending: Promise<void> | undefined;
     let loadedEarlier = cached?.loadedEarlier ?? false;
+    let oldTurnCursor = 0;
 
     async function read(cursor?: string) {
       return decode(await host.request(TRANSCRIPT, "POST", {
@@ -160,7 +171,10 @@ export default defineComponent({
 
     function merge(rows: readonly Turn[]) {
       const indexed = new Map(turns.value.map((turn) => [turn.turn_id, turn]));
-      for (const row of rows) indexed.set(row.turn_id, row);
+      for (const row of rows) {
+        const known = indexed.get(row.turn_id);
+        if (!known || row.generation >= known.generation) indexed.set(row.turn_id, row);
+      }
       turns.value = [...indexed.values()].sort((a, b) => BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1);
     }
 
@@ -174,6 +188,21 @@ export default defineComponent({
         verified.value = true;
         merge(page.turns);
         issue.value = "";
+        const currentIds = new Set(page.turns.map((turn) => turn.turn_id));
+        const older = turns.value.filter((turn) =>
+          (active(turn) || turn.state === "paused") && !currentIds.has(turn.turn_id),
+        );
+        if (older.length) {
+          const targets = Array.from({ length: Math.min(2, older.length) }, () =>
+            older[oldTurnCursor++ % older.length]!,
+          );
+          const rows = await Promise.allSettled(targets.map(async (turn) => {
+            const page = await read(String(BigInt(turn.sequence) + 1n));
+            return page.turns.filter((item) => item.turn_id === turn.turn_id);
+          }));
+          if (lifetime.signal.aborted) return;
+          merge(rows.flatMap((row) => row.status === "fulfilled" ? row.value : []));
+        }
         await nextTick();
         restore(saved);
       } catch (error) {
@@ -280,7 +309,22 @@ export default defineComponent({
               ]),
               current && !turns.value.length && h("p", { class: "project-room-empty" }, "暂无消息。"),
               h("ol", { class: "project-room-entries", role: "list" },
-                turns.value.map((row) => turnRow(row, address, now.value, host))),
+                turns.value.map((row) => turnRow(row, address, now.value, host,
+                  props.scope.turnControlEnabled && verified.value && current
+                    ? h(TurnControls, {
+                        api, projectId: address.projectId, target: row,
+                        abortOnly: current.read_only,
+                        refresh: async () => {
+                          await pending;
+                          await refresh();
+                        },
+                        receipt: (value: unknown) => {
+                          if (isTurnData(value) && value.turn_id === row.turn_id) {
+                            merge([{ ...value, agent_name: row.agent_name }]);
+                          }
+                        },
+                      })
+                    : null))),
             ]),
           ]),
           column.handle("left", historyId),

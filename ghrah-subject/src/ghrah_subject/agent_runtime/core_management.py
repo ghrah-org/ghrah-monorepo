@@ -85,7 +85,9 @@ async def run() -> None:
             api = AbilityApi(core, library)
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
-            execution = ProjectExecution(core, worker.caller, tasks, assets)
+            execution = ProjectExecution(
+                core, worker.caller, tasks, assets, slots=config.get("turn_slots", 1)
+            )
             agents = ProjectAgents(core, library, workspace, execution, abilities=api)
             importer = AbilityImport(
                 core,

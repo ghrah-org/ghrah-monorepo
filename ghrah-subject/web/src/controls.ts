@@ -29,6 +29,9 @@ const ERRORS: Record<string, string> = {
   CONTEXT_BUSY: "Agent 正在执行轮次或压缩上下文，请稍后重试。",
   CONTEXT_CONFLICT: "会话上下文已变化，请重试。",
   STALE_AGENT_RUN: "Agent 的运行实例已变化，请等详情刷新后重试。",
+  STALE_DELIVERY: "轮次的领取已变化，已尝试刷新轮次状态。",
+  TURN_NOT_PAUSED: "轮次当前未暂停，已尝试刷新轮次状态。",
+  ROOM_READ_ONLY: "当前 Agent 无法在原 Room 中继续该轮次。",
   MODEL_UNAVAILABLE: "该 Agent 的模型暂不可用。",
   IDEMPOTENCY_CONFLICT: "请求编号与已有记录冲突。",
 };
@@ -101,7 +104,8 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
       if (lifetime.signal.aborted) return;
       error.value = errorText(failure, "操作未确认，请刷新后核对结果。");
       if (failure instanceof Error && "code" in failure &&
-          (failure.code === "REVISION_CONFLICT" || failure.code === "AGENT_CONFIG_CONFLICT")) {
+          (failure.code === "REVISION_CONFLICT" || failure.code === "AGENT_CONFIG_CONFLICT"
+           || failure.code === "STALE_DELIVERY" || failure.code === "TURN_NOT_PAUSED")) {
         requests.delete(key);
         await refresh();
       }

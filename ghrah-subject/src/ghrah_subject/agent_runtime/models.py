@@ -4,6 +4,8 @@ import asyncio
 import math
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from hashlib import sha256
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
@@ -198,15 +200,58 @@ class OfflineModel:
         return f"收到：{inputs[-1]}{previous}"
 
 
+def _offline(config: dict) -> OfflineModel:
+    delay = config.get("offline_delay", 0)
+    if type(delay) not in (float, int) or not 0 <= delay <= 30:
+        raise ConfigurationError("离线模型延迟必须在 0 到 30 秒之间")
+    return OfflineModel(delay)
+
+
+class ProjectModels:
+    """在受管实例内共用连接池，按受信引用及修订取得模型。"""
+
+    def __init__(self, config: dict, session: ClientSession) -> None:
+        mode = config.get("model_mode", "agentconf")
+        if mode not in ("offline", "agentconf"):
+            raise ConfigurationError("未知 Agent 模型装配模式")
+        database = config.get("agentconf_db_path")
+        self._database = Path(database).expanduser() if database else None
+        self._offline = _offline(config) if mode == "offline" else None
+        self._session = session
+
+    def resolve(self, name: str | None, expected_revision: str | None) -> tuple[TextModel, str]:
+        """按目录的非秘密修订校验模型，凭证仅在工作进程内使用。"""
+        if self._offline is not None:
+            revision = f"offline:{self._offline.delay}"
+            model = self._offline
+        else:
+            if not name:
+                raise ConfigurationError("请为该分支选择模型端点")
+            endpoint = resolve_endpoint(AgentSettings("", "", name, self._database))
+            metadata = endpoint.metadata
+            identity = (
+                endpoint.endpoint_id,
+                endpoint.revision,
+                endpoint.connection.provider_id,
+                endpoint.connection.provider_revision,
+                endpoint.model.model_name,
+                metadata.model_key if metadata else None,
+                metadata.revision if metadata else None,
+                metadata.base_fingerprint if metadata else None,
+            )
+            revision = sha256(repr(identity).encode()).hexdigest()
+            model = EndpointModel(self._session, endpoint)
+        if expected_revision is not None and expected_revision != revision:
+            raise ConfigurationError("模型端点已变更，原修订不可继续")
+        return model, revision
+
+
 @asynccontextmanager
 async def open_model(settings: AgentSettings, config: dict) -> AsyncIterator[TextModel]:
     """由发行版选择真实端点或显式离线测试模型。"""
     mode = config.get("model_mode", "agentconf")
     if mode == "offline":
-        delay = config.get("offline_delay", 0)
-        if type(delay) not in (float, int) or not 0 <= delay <= 30:
-            raise ConfigurationError("离线模型延迟必须在 0 到 30 秒之间")
-        yield OfflineModel(delay)
+        yield _offline(config)
         return
     if mode != "agentconf":
         raise ConfigurationError("未知 Agent 模型装配模式")

@@ -49,7 +49,7 @@ _NODE_TABLE = """
         kind TEXT NOT NULL CHECK (kind IN (
             'root', 'turn_started', 'model_requested', 'model_replied',
             'tool_requested', 'tool_returned', 'turn_completed', 'turn_failed',
-            'turn_interrupted'{config_kind}
+            'turn_interrupted'{config_kind}{control_kind}
         )),
         recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         call_id TEXT,
@@ -66,7 +66,7 @@ _NODE_TABLE = """
 """
 
 
-def action_node_table(table: str, *, configurable: bool = False) -> str:
+def action_node_table(table: str, *, configurable: bool = False, controlled: bool = False) -> str:
     """生成原执行链或支持配置节点的执行链表结构。"""
     return _NODE_TABLE.format(
         table=table,
@@ -77,6 +77,7 @@ def action_node_table(table: str, *, configurable: bool = False) -> str:
             else ""
         ),
         config_kind=", 'configuration_changed'" if configurable else "",
+        control_kind=", 'turn_resumed'" if controlled else "",
     )
 
 
@@ -133,6 +134,35 @@ CONFIGURABLE_ACTION_CHAIN_TRIGGERS = (
         "kind, error_code", "kind, error_code, execution_generation"
     ).replace("NEW.error", "NEW.error, OLD.execution_generation"),
 )
+CONTROLLED_ACTION_CHAIN_SCHEMA = (
+    ACTION_CHAIN_SCHEMA[0],
+    action_node_table("action_chain_nodes", configurable=True, controlled=True),
+    *ACTION_CHAIN_SCHEMA[2:],
+)
+CONTROLLED_ACTION_CHAIN_TRIGGERS = (
+    CONFIGURABLE_ACTION_CHAIN_TRIGGERS[0],
+    CONFIGURABLE_ACTION_CHAIN_TRIGGERS[1].replace(
+        "OLD.state = 'processing'", "OLD.state IN ('processing', 'paused', 'resume_queued')"
+    ),
+)
+
+
+def upgrade_controlled_action_chain(db: sqlite3.Connection) -> None:
+    """保留所有原节点，允许在一次轮次续跑时追加领取记录。"""
+    db.execute(action_node_table("action_chain_nodes_new", configurable=True, controlled=True))
+    columns = (
+        "sequence, node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, "
+        "kind, recorded_at, call_id, tool_name, error_code, execution_generation"
+    )
+    db.execute(
+        f"INSERT INTO action_chain_nodes_new ({columns}) SELECT {columns} FROM action_chain_nodes"
+    )
+    db.execute("DROP TABLE action_chain_nodes")
+    db.execute("ALTER TABLE action_chain_nodes_new RENAME TO action_chain_nodes")
+    for statement in CONTROLLED_ACTION_CHAIN_SCHEMA[2:]:
+        db.execute(statement)
+    for statement in CONTROLLED_ACTION_CHAIN_TRIGGERS:
+        db.execute(statement)
 
 
 def reserve_main(db: sqlite3.Connection, session_id: str) -> str:

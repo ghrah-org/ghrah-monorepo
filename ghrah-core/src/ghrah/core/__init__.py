@@ -12,8 +12,8 @@ from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.model_usage import ModelUsage
-from ghrah.agents.turn_executor import ToolModel, TurnExecutor
-from ghrah.communication.records import TurnRecord
+from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
+from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.persistence.database import lock_database
 from ghrah.persistence.schema import initialize_database
@@ -38,6 +38,23 @@ class Core:
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """用宿主提供的模型和获授工具推进该 Agent 的下一个轮次。"""
         return await self._executor.run_next(run, model)
+
+    def claim_next(
+        self, run: AgentRun, slots: int, *, local_branches: tuple[str, ...] = ()
+    ) -> DeliveryClaim | None:
+        """为受管运行领取一轮，已发布工具的轮次只使用独占槽。"""
+        return self.messages.claim(
+            run,
+            slots=slots,
+            allow_shared=slots > 1 and not self.abilities.tools(run),
+            local_branches=local_branches,
+        )
+
+    async def run_claim(
+        self, claim: DeliveryClaim, model: ToolModel, signal: TurnSignal
+    ) -> TurnRecord:
+        """以领取绑定的模型和精确取消信号执行一轮。"""
+        return await self._executor.execute(claim, model, signal)
 
     def active_session(self, run: AgentRun) -> str | None:
         """读取当前工具调用所在的会话。"""

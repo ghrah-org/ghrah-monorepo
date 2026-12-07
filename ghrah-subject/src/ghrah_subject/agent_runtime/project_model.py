@@ -11,6 +11,7 @@ from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.agents.turn_executor import ModelInput
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError, TextModel
 from ghrah.chat.content import content_blocks
+from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 from ghrah.validation import encoded_size
 from ghrah_kernel.client import RemoteError
@@ -35,54 +36,93 @@ class ProjectTextModel:
     supports_conversation = True
 
     def __init__(
-        self, caller: KernelClient, path: str, domain: str, run: AgentRun, assets: RoomModelAssets
+        self,
+        caller: KernelClient,
+        path: str,
+        domain: str,
+        run: AgentRun,
+        assets: RoomModelAssets,
+        endpoint: str | None,
+        claim: DeliveryClaim | None = None,
     ) -> None:
         self._caller, self._path, self._domain, self._run = caller, path, domain, run
         self._assets = assets
+        self._endpoint = endpoint
+        self._claim = claim
+        self._revision: str | None = None
+
+    def for_claim(self, claim: DeliveryClaim) -> ProjectTextModel:
+        """为每次领取独立持有模型引用、修订和附件权限。"""
+        return ProjectTextModel(
+            self._caller,
+            self._path,
+            self._domain,
+            self._run,
+            self._assets,
+            claim.configuration.configuration.model_endpoint,
+            claim,
+        )
+
+    def _address(self, call_id: str) -> dict:
+        address = {
+            "agent_id": self._run.agent_id,
+            "instance_id": self._run.instance_id,
+            "call_id": call_id,
+            "model_endpoint": self._endpoint,
+            "endpoint_revision": self._revision,
+        }
+        if self._claim is None:
+            return {**address, "purpose": "compaction"}
+        turn = self._claim.turn
+        return {
+            **address,
+            "purpose": "dialogue",
+            "branch_id": turn.delivery.branch_id,
+            "delivery_id": turn.delivery.delivery_id,
+            "turn_id": turn.turn_id,
+            "generation": turn.delivery.execution_generation,
+            "configuration_node_id": self._claim.configuration.source_node_id,
+        }
+
+    async def prepare(self, expected_revision: str | None) -> str:
+        """在推理前确认端点修订，续跑继续使用原修订。"""
+        self._revision = expected_revision
+        result = await self._exchange(self._address(uuid4().hex), ())
+        revision = result.get("revision") if isinstance(result, dict) else None
+        if not isinstance(revision, str):
+            raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
+        self._revision = revision
+        return revision
 
     async def step(
         self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...]
     ) -> MeteredReply:
-        """通过受信 Provider 执行纯文本推理。"""
+        """通过受信 Provider 执行独占的兼容压缩步骤。"""
+        return await self.step_for_turn(inputs, tools, uuid4().hex)
+
+    async def step_for_turn(
+        self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
+    ) -> MeteredReply:
+        """以 Core 固定的领取、模型修订和调用编号执行推理。"""
         if tools or any(not isinstance(item, Message) for item in inputs):
             raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+        messages = tuple(item for item in inputs if isinstance(item, Message))
         request = {
-            "agent_id": self._run.agent_id,
-            "instance_id": self._run.instance_id,
+            **self._address(call_id),
             "messages": [
                 {
                     "role": item.role,
                     "text": item.text,
-                    **({"blocks": [block.wire() for block in item.blocks]} if item.blocks else {}),
+                    **(
+                        {"blocks": [block.wire() for block in item.blocks]}
+                        if any(block.type != "text" for block in item.blocks)
+                        else {}
+                    ),
                 }
-                for item in inputs
-                if isinstance(item, Message)
+                for item in messages
             ],
         }
-        if len(encode_payload(request)) > MAX_INPUT_BYTES:
-            raise ModelError("MODEL_INPUT_TOO_LARGE")
-        call_id = uuid4().hex
-        try:
-            receipt = await self._caller.open_receipt(self._path, actions=[ACTION])
-            handle = receipt["handle_id"]
-            try:
-                if receipt["domain_id"] != self._domain:
-                    raise ModelError("MODEL_UNAVAILABLE")
-                with self._assets.lease(
-                    self._run,
-                    self._domain,
-                    tuple(item for item in inputs if isinstance(item, Message)),
-                ) as token:
-                    if token:
-                        request["attachment_token"] = token
-                    result = await self._infer(handle, request)
-            finally:
-                with suppress(RemoteError, OSError):
-                    await self._caller.close(handle)
-        except TimeoutError as exc:
-            raise ModelError("MODEL_TIMEOUT") from exc
-        except (RemoteError, OSError) as exc:
-            raise ModelError("MODEL_UNAVAILABLE") from exc
+        result = await self._exchange(request, messages)
         if not isinstance(result, dict):
             raise ModelError("INVALID_MODEL_OUTPUT")
         text, error = result.get("text"), result.get("error")
@@ -104,8 +144,47 @@ class ProjectTextModel:
             TokenUsage.from_wire(result.get("usage")),
         )
 
+    async def _exchange(self, request: dict, messages: tuple[Message, ...]) -> object:
+        try:
+            with self._assets.lease(self._claim, self._domain, messages) as token:
+                if token:
+                    request["attachment_token"] = token
+                if len(encode_payload(request)) > MAX_INPUT_BYTES:
+                    raise ModelError("MODEL_INPUT_TOO_LARGE")
+                opened = asyncio.create_task(
+                    self._caller.open_receipt(self._path, actions=[ACTION])
+                )
+                try:
+                    receipt = await asyncio.shield(opened)
+                except asyncio.CancelledError:
+                    with suppress(RemoteError, OSError, TimeoutError):
+                        await self._caller.close((await opened)["handle_id"])
+                    raise
+                handle = receipt["handle_id"]
+                try:
+                    if receipt["domain_id"] != self._domain:
+                        raise ModelError("MODEL_UNAVAILABLE")
+                    return await self._infer(handle, request)
+                finally:
+                    with suppress(RemoteError, OSError):
+                        await self._caller.close(handle)
+        except TimeoutError as exc:
+            raise ModelError("MODEL_TIMEOUT") from exc
+        except (RemoteError, OSError) as exc:
+            raise ModelError("MODEL_UNAVAILABLE") from exc
+
     async def _infer(self, handle: str, request: dict) -> object:
-        invocation = await self._caller.invoke(handle, ACTION, request, timeout_ms=TIMEOUT_MS)
+        started = asyncio.create_task(
+            self._caller.invoke(handle, ACTION, request, timeout_ms=TIMEOUT_MS)
+        )
+        try:
+            invocation = await asyncio.shield(started)
+        except asyncio.CancelledError:
+            with suppress(RemoteError, OSError, TimeoutError):
+                invocation = await started
+                await self._cancel(invocation)
+                await self._caller.close(invocation)
+            raise
         try:
             async with asyncio.timeout(TIMEOUT_MS / 1000 + 1):
                 while True:
@@ -116,8 +195,7 @@ class ProjectTextModel:
                         if exc.code != "WAIT_TIMEOUT":
                             raise
         except TimeoutError, asyncio.CancelledError:
-            with suppress(RemoteError, OSError):
-                await self._caller.cancel(invocation)
+            await self._cancel(invocation)
             raise
         finally:
             with suppress(RemoteError, OSError):
@@ -133,21 +211,18 @@ class ProjectTextModel:
             raise ModelError("MODEL_UNAVAILABLE")
         return reply.value
 
+    async def _cancel(self, invocation: str) -> None:
+        with suppress(RemoteError, OSError, TimeoutError):
+            await self._caller.cancel(invocation)
+
 
 async def generate_step(
     model: TextModel,
-    identity: dict,
+    endpoint: str | None,
     arguments: dict,
     read_asset: ReadBlock,
 ) -> ProviderResult:
-    """工作进程校验固定实例和文本输入，再调用已打开的模型。"""
-    if (
-        not isinstance(arguments, dict)
-        or not {"agent_id", "instance_id", "messages"} <= arguments.keys()
-        or not arguments.keys() <= {"agent_id", "instance_id", "messages", "attachment_token"}
-        or any(arguments[key] != identity[key] for key in ("agent_id", "instance_id"))
-    ):
-        raise ProviderFault("ACCESS_DENIED", "模型调用不属于本次 Agent 实例", effect="NO_EFFECT")
+    """在已验证的领取范围内对文本和附件执行单次模型调用。"""
     raw = arguments["messages"]
     if not isinstance(raw, list) or not raw or len(encode_payload(arguments)) > MAX_INPUT_BYTES:
         raise ProviderFault("INVALID_ARGUMENT", "模型步骤输入超出范围", effect="NO_EFFECT")
@@ -192,7 +267,7 @@ async def generate_step(
         {
             "text": result if error is None else None,
             "error": error,
-            "endpoint": identity.get("model_endpoint") or None,
+            "endpoint": endpoint or None,
             "model": model_name,
             "usage": asdict(usage) if usage is not None else None,
         },

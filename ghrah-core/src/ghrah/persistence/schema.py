@@ -6,10 +6,11 @@ from ghrah.agents.directory import AgentSession
 from ghrah.persistence.action_chain_schema import (
     ACTION_CHAIN_SCHEMA,
     ACTION_CHAIN_TRIGGERS,
-    CONFIGURABLE_ACTION_CHAIN_SCHEMA,
-    CONFIGURABLE_ACTION_CHAIN_TRIGGERS,
+    CONTROLLED_ACTION_CHAIN_SCHEMA,
+    CONTROLLED_ACTION_CHAIN_TRIGGERS,
     ensure_main_root,
     upgrade_action_chain,
+    upgrade_controlled_action_chain,
 )
 from ghrah.persistence.branch_configuration_schema import (
     BRANCH_CONFIGURATION_SCHEMA,
@@ -24,9 +25,11 @@ from ghrah.persistence.message_schema import (
     ROOM_ROUTE_UPGRADE,
     migrate_branch_delivery,
     migrate_message_deliveries,
+    upgrade_controlled_deliveries,
 )
+from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 _DEFAULT_BRANCH_ID = "default"
@@ -105,7 +108,6 @@ SCHEMA = (
     """,
     "CREATE UNIQUE INDEX active_agent_run ON agent_runs (agent_id) WHERE active = 1",
     *MESSAGE_SCHEMA,
-    DELIVERY_GENERATION,
     """
     CREATE TABLE ability_packages (
         package TEXT NOT NULL,
@@ -162,8 +164,9 @@ SCHEMA = (
     PROJECT_AGENT_SOURCES,
     *MODEL_USAGE_SCHEMA,
     USAGE_GENERATION,
-    *CONFIGURABLE_ACTION_CHAIN_SCHEMA,
-    *CONFIGURABLE_ACTION_CHAIN_TRIGGERS,
+    *CONTROLLED_ACTION_CHAIN_SCHEMA,
+    *CONTROLLED_ACTION_CHAIN_TRIGGERS,
+    *TURN_CONTROL_SCHEMA,
     *CONTEXT_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
@@ -244,6 +247,13 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 db.execute(SEED_NEW_SESSION)
             _backfill_room_roots(db)
             _backfill_usage_generations(db)
+            if version < 15:
+                db.execute("DROP TRIGGER action_chain_settle_turn")
+                db.execute("DROP TRIGGER action_chain_check_turn")
+                upgrade_controlled_deliveries(db)
+                upgrade_controlled_action_chain(db)
+                for statement in TURN_CONTROL_SCHEMA:
+                    db.execute(statement)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

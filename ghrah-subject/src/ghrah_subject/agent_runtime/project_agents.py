@@ -22,7 +22,7 @@ from .ability_api import AbilityApi
 from .agent_manager import AgentManager, session_room
 from .agent_messages import AgentMessages
 from .project_execution import ProjectExecution
-from .room_messages import PAGE_SIZE, history_before, turn_page
+from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_page
 from .workspace import WorkspaceClient
 
 _AGENT_ACTIONS = (
@@ -69,7 +69,7 @@ class ProjectAgents:
                     self.create,
                     self.get,
                     self.configure,
-                    self.get,
+                    self.model,
                     self.room_session,
                     self.usage,
                     self.sessions,
@@ -172,14 +172,35 @@ class ProjectAgents:
         """按 Project 归属返回 Core 的配置及运行实例。"""
         source = self._core.agents.project_agent(_id(project_id), _id(agent_id))
         agent = self._core.agents.get(agent_id)
-        executing = (
-            self._core.messages.processing_turn_scope(AgentRun(agent_id, agent.instance_id))
-            if agent.instance_id is not None
-            else None
+        run = AgentRun(agent_id, agent.instance_id) if agent.instance_id else None
+        active = self._core.messages.active_turns(run) if run else ()
+        occupied = self._execution.occupied(run) if self._execution is not None and run else 0
+        turn_id, session_id = (
+            (active[0].turn_id, active[0].delivery.session_id) if len(active) == 1 else (None, None)
         )
-        turn_id, session_id = executing if executing else (None, None)
         return ProviderResult(
-            {**asdict(agent), **source, "turn_id": turn_id, "executing_session_id": session_id},
+            {
+                **asdict(agent),
+                **source,
+                "turn_id": turn_id,
+                "executing_session_id": session_id,
+                "occupied_slots": max(len(active), occupied),
+                "turn_slots": self._execution.slots if self._execution is not None else 1,
+                "active_turns": [turn_control_wire(turn) for turn in active],
+                "suspended_turns": [
+                    turn_control_wire(turn)
+                    for turn in self._core.messages.suspended_turns(agent_id)
+                ],
+            },
+            "NO_EFFECT",
+        )
+
+    def model(self, *, project_id: str, agent_id: str) -> ProviderResult:
+        """向受管 Worker 提供本次进程接纳所需的配置修订。"""
+        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        record = self._core.agents.get(agent_id)
+        return ProviderResult(
+            {"config_revision": record.config_revision, "model_endpoint": record.model_endpoint},
             "NO_EFFECT",
         )
 
@@ -304,7 +325,7 @@ class ProjectAgents:
             raise
         self._running[domain] = (project, run)
         if model_path is not None and self._execution is not None:
-            self._execution.start(run, domain, model_path)
+            self._execution.start(run, domain, model_path, project)
         return ProviderResult({"instance_id": run.instance_id}, "EFFECT_OCCURRED")
 
     async def withdraw(self, arguments: dict) -> ProviderResult:

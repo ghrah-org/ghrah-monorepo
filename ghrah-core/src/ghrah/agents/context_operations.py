@@ -177,7 +177,7 @@ class ContextOperations:
             if replay is not None:
                 return None, replay, False
             if (
-                self._messages.processing_turn_scope(run)
+                self._messages.active_turns(run)
                 or self._db.execute(
                     "SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'",
                     (run.agent_id,),

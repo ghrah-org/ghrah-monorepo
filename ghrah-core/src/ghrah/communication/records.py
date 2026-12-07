@@ -5,6 +5,7 @@ from enum import StrEnum
 
 from ghrah.agents.branch_configuration import ConfigurationSnapshot
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.turn_state import PauseMode
 from ghrah.chat.actor import Message
 from ghrah.chat.content import ContentBlock
 from ghrah.validation import identifier
@@ -23,6 +24,8 @@ class DeliveryState(StrEnum):
 
     PENDING = "pending"
     PROCESSING = "processing"
+    PAUSED = "paused"
+    RESUME_QUEUED = "resume_queued"
     COMPLETED = "completed"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
@@ -105,6 +108,15 @@ class DeliveryRecord:
     started_at: str | None = None
     finished_at: str | None = None
     execution_generation: int = 0
+    exclusive: bool = True
+    pause_mode: PauseMode | None = None
+
+    @property
+    def control_state(self) -> str:
+        """从当前投递和暂停意图读取产品所见的轮次状态。"""
+        if self.state == DeliveryState.PROCESSING and self.pause_mode is not None:
+            return "pausing"
+        return self.state.value
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,3 +152,16 @@ class DeliveryClaim:
     run: AgentRun
     turn: TurnRecord
     configuration: ConfigurationSnapshot
+    checkpoint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnControlCommand:
+    """控制调用所持的目标、代次和请求编号。"""
+
+    branch_id: str
+    turn_id: str
+    delivery_id: str
+    generation: int
+    request_id: str
+    instance_id: str | None = None

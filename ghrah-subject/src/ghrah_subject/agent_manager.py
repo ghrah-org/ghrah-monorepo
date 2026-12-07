@@ -15,6 +15,10 @@ from .agent_manager_contract import (
     CONTEXT_COMPACT,
     CONTEXT_CREATE,
     CONTEXT_STATUS,
+    TURN_ABORT,
+    TURN_ACTIONS,
+    TURN_ADMISSION,
+    TURN_RESUME,
 )
 from .agent_store import AgentStore
 from .rooms import Rooms
@@ -39,9 +43,10 @@ class AgentManager:
             },
             CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
             CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
+            TURN_ADMISSION: self.turn_admission,
             **{
                 action: partial(self.session_write, action)
-                for action in (CONTEXT_COMPACT, CHAIN_FORK, BRANCH_CONFIGURE)
+                for action in (CONTEXT_COMPACT, CHAIN_FORK, BRANCH_CONFIGURE, *TURN_ACTIONS)
             },
             ABILITY_LIST: self.abilities,
             **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
@@ -80,10 +85,38 @@ class AgentManager:
         self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
     ) -> ProviderResult:
         """校验可写的 Agent 和 Room 后写入指定会话。"""
-        self._store.writable(project_id, agent_id)
-        scope = self._session_scope(project_id, agent_id, session_id, arguments, write=True)
+        if action == TURN_RESUME:
+            if "room_id" in arguments:
+                raise SubjectError("INVALID_ARGUMENT", "轮次 Room 归属由服务端核定")
+            scope = self._turn_scope(project_id, agent_id, session_id)
+        else:
+            if action != TURN_ABORT:
+                self._store.writable(project_id, agent_id)
+            scope = self._session_scope(
+                project_id, agent_id, session_id, arguments, write=action != TURN_ABORT
+            )
         result = await self._core(action, {**arguments, **scope})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
+
+    def _turn_scope(self, project_id: str, agent_id: str, session_id: str) -> dict:
+        self._store.writable(project_id, agent_id)
+        scope = self._session_scope(project_id, agent_id, session_id, {}, write=True)
+        if (
+            scope["room_id"]
+            and self._rooms.agent_session_room(project_id, agent_id, session_id, active=True)
+            is None
+        ):
+            raise SubjectError("ROOM_READ_ONLY", "该 Agent 已退出原 Room，无法继续该轮次")
+        return scope
+
+    def turn_admission(
+        self, *, project_id: str, agent_id: str, session_id: str, room_id: str | None
+    ) -> dict:
+        """供 Core 在恢复已预约的轮次前重新核对当前归属。"""
+        scope = self._turn_scope(project_id, agent_id, session_id)
+        if scope["room_id"] != room_id:
+            raise SubjectError("ROOM_READ_ONLY", "该轮次的原 Room 已失效")
+        return {"admitted": True}
 
     async def abilities(
         self, *, project_id: str, agent_id: str, cursor: dict | None = None

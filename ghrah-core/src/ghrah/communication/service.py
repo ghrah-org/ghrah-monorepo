@@ -13,8 +13,10 @@ from ghrah.communication.acceptance import (
     Sender,
     branch_session,
 )
+from ghrah.communication.dispatch import claim_next
 from ghrah.communication.queries import (
     TURN_VIEW,
+    read_turn,
     recent_turns,
     turn_context,
     turn_record,
@@ -23,7 +25,6 @@ from ghrah.communication.queries import (
 from ghrah.communication.records import (
     BranchTarget,
     DeliveryClaim,
-    DeliveryState,
     DeliveryTarget,
     MessageBatchReceipt,
     MessageKind,
@@ -32,6 +33,7 @@ from ghrah.communication.records import (
     TurnRecord,
 )
 from ghrah.communication.submission import Submission
+from ghrah.communication.turn_control import TurnControl, interrupt, require_claim, require_head
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import encoded_size, identifier
@@ -43,6 +45,7 @@ class MessageService:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db, self.action_chains = db, ActionChains(db)
         self._acceptance = MessageAcceptance(db, self.action_chains)
+        self.controls = TurnControl(db)
 
     def default_target(self, agent_id: str, session_id: str) -> BranchTarget:
         """为旧 Session 取得稳定的默认投递地址。"""
@@ -167,12 +170,7 @@ class MessageService:
 
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""
-        row = self._db.execute(
-            TURN_VIEW + " WHERE d.agent_id = ? AND t.turn_id = ?", (agent_id, turn_id)
-        ).fetchone()
-        if row is None:
-            raise CoreError("TURN_NOT_FOUND", "Agent 的消息轮次不存在")
-        return turn_record(row)
+        return read_turn(self._db, agent_id, turn_id)
 
     def session_turns(
         self, target: DeliveryTarget, room: RoomAddress | None, *, before: int | None, limit: int
@@ -228,35 +226,16 @@ class MessageService:
         )
         return tuple(turn_record(row) for row in rows)
 
-    def claim(self, run: AgentRun) -> DeliveryClaim | None:
-        """按 Agent 串行领取最早到达的分支投递。"""
-        with transaction(self._db) as db:
-            require_run(db, run)
-            row = db.execute(
-                """
-                SELECT t.turn_id, d.delivery_id FROM deliveries d
-                JOIN turns t ON t.delivery_id = d.delivery_id
-                WHERE d.agent_id = ? AND d.state = 'pending' AND NOT EXISTS (
-                    SELECT 1 FROM deliveries WHERE agent_id = ? AND state = 'processing'
-                ) AND NOT EXISTS (
-                    SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'
-                )
-                ORDER BY d.sequence LIMIT 1
-            """,
-                (run.agent_id, run.agent_id, run.agent_id),
-            ).fetchone()
-            if row is None:
-                return None
-            db.execute(
-                """
-                UPDATE deliveries SET state = 'processing', instance_id = ?,
-                    execution_generation = execution_generation + 1,
-                    started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE delivery_id = ?
-            """,
-                (run.instance_id, row["delivery_id"]),
-            )
-            turn = self.turn(run.agent_id, row["turn_id"])
-            return DeliveryClaim(run, turn, self.action_chains.begin(turn))
+    def claim(
+        self,
+        run: AgentRun,
+        *,
+        slots: int = 1,
+        allow_shared: bool = False,
+        local_branches: tuple[str, ...] = (),
+    ) -> DeliveryClaim | None:
+        """按槽位上限领取分支队首，兼容入口默认独占。"""
+        return claim_next(self._db, self.action_chains, run, slots, allow_shared, local_branches)
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
         """返回本次实例仍在处理的投递。"""
@@ -272,38 +251,57 @@ class MessageService:
         return scope[0] if scope else None
 
     def processing_turn_scope(self, run: AgentRun) -> tuple[str, str] | None:
-        """从同一个投递读取当前实例的轮次和会话标识。"""
+        """兼容读面只在来源唯一时投影单个轮次。"""
+        turns = self.active_turns(run)
+        if len(turns) != 1:
+            return None
+        return turns[0].turn_id, turns[0].delivery.session_id
+
+    def active_turns(self, run: AgentRun) -> tuple[TurnRecord, ...]:
+        """读取当前实例所有有效领取，以持久投递顺序返回。"""
         require_run(self._db, run)
-        row = self._db.execute(
-            """SELECT t.turn_id, d.session_id FROM deliveries d JOIN turns t USING (delivery_id)
-               WHERE d.agent_id = ? AND d.instance_id = ? AND d.state = 'processing'""",
-            (run.agent_id, run.instance_id),
-        ).fetchone()
-        return (row[0], row[1]) if row else None
+        return self._control_turns(
+            run.agent_id, "d.instance_id = ? AND d.state = 'processing'", (run.instance_id,)
+        )
+
+    def suspended_turns(self, agent_id: str) -> tuple[TurnRecord, ...]:
+        """读取仍占分支队首的挂起和等待继续轮次。"""
+        return self._control_turns(agent_id, "d.state IN ('paused', 'resume_queued')", (), limit=50)
+
+    def branch_control_turn(self, target: BranchTarget) -> TurnRecord | None:
+        """读取该分支正在执行或挂起的队首，空闲分支没有控制目标。"""
+        rows = self._control_turns(
+            target.agent_id,
+            "d.branch_id = ? AND d.state IN ('processing', 'paused', 'resume_queued')",
+            (target.branch_id,),
+            limit=1,
+        )
+        return rows[0] if rows else None
+
+    def _control_turns(
+        self, agent_id: str, condition: str, params: tuple, *, limit: int = -1
+    ) -> tuple[TurnRecord, ...]:
+        rows = self._db.execute(
+            TURN_VIEW + f" WHERE d.agent_id = ? AND {condition} ORDER BY d.sequence LIMIT ?",
+            (agent_id, *params, limit),
+        )
+        return tuple(turn_record(row) for row in rows)
 
     def require_claim(self, claim: DeliveryClaim) -> TurnRecord:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""
-        require_run(self._db, claim.run)
-        turn = self.turn(claim.run.agent_id, claim.turn.turn_id)
-        delivery, original = turn.delivery, claim.turn.delivery
-        if (
-            delivery.state != DeliveryState.PROCESSING
-            or delivery.instance_id != claim.run.instance_id
-            or delivery.delivery_id != original.delivery_id
-            or delivery.branch_id != original.branch_id
-            or delivery.execution_generation != original.execution_generation
-        ):
-            raise CoreError("STALE_DELIVERY", "消息投递已失去执行或结算资格")
-        return turn
+        return require_claim(self._db, claim)
 
     def context(self, claim: DeliveryClaim) -> tuple[Message, ...]:
         """读取本轮基点可见的近期对话。"""
         return turn_context(self._db, self.require_claim(claim))
 
-    def complete(self, claim: DeliveryClaim, reply: str | None = None) -> TurnRecord:
+    def complete(
+        self, claim: DeliveryClaim, reply: str | None = None, *, expected_head: str | None = None
+    ) -> TurnRecord:
         """原子提交请求回复和完成状态，通知只提交完成状态。"""
         with transaction(self._db) as db:
             turn = self.require_claim(claim)
+            require_head(db, turn.delivery.branch_id, expected_head)
             reply_id = None
             if turn.message.kind == MessageKind.REQUEST:
                 _validate_reply(reply)
@@ -334,11 +332,14 @@ class MessageService:
             )
             return self.turn(claim.run.agent_id, turn.turn_id)
 
-    def fail(self, claim: DeliveryClaim, error: str) -> TurnRecord:
+    def fail(
+        self, claim: DeliveryClaim, error: str, *, expected_head: str | None = None
+    ) -> TurnRecord:
         """以明确的错误结算当前领取，不生成回复。"""
         identifier(error, "轮次错误码")
         with transaction(self._db) as db:
             turn = self.require_claim(claim)
+            require_head(db, turn.delivery.branch_id, expected_head)
             db.execute(
                 """
                 UPDATE deliveries SET state = 'failed', error = ?,
@@ -351,23 +352,12 @@ class MessageService:
     def abort_claim(self, claim: DeliveryClaim) -> TurnRecord:
         """只结算调用者仍持有的领取，防止旧取消回调影响新代次。"""
         with transaction(self._db):
-            return self._interrupt(self.require_claim(claim))
+            return interrupt(self._db, self.require_claim(claim))
 
     def abort(self, agent_id: str, turn_id: str) -> TurnRecord:
         """按轮次放弃排队或领取的投递，保留已结算的事实。"""
         with transaction(self._db):
-            return self._interrupt(self.turn(agent_id, turn_id))
-
-    def _interrupt(self, turn: TurnRecord) -> TurnRecord:
-        self._db.execute(
-            """
-            UPDATE deliveries SET state = 'interrupted', error = 'TURN_ABORTED',
-                finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE delivery_id = ? AND state IN ('pending', 'processing')
-            """,
-            (turn.delivery.delivery_id,),
-        )
-        return self.turn(turn.delivery.agent_id, turn.turn_id)
+            return interrupt(self._db, self.turn(agent_id, turn_id))
 
 
 def _validate_reply(reply: str | None) -> None:

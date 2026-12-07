@@ -21,25 +21,36 @@ PAGE_BYTES = 36_000
 SENDER = "project-room-viewer"
 
 
+def turn_control_wire(turn: TurnRecord) -> dict:
+    """按原投递投影可用于后续控制的目标、代次和状态。"""
+    delivery = turn.delivery
+    return {
+        "turn_id": turn.turn_id,
+        "delivery_id": delivery.delivery_id,
+        "agent_id": delivery.agent_id,
+        "session_id": delivery.session_id,
+        "branch_id": delivery.branch_id,
+        "instance_id": delivery.instance_id,
+        "generation": delivery.execution_generation,
+        "state": delivery.control_state,
+        "pause_mode": delivery.pause_mode,
+        "error": delivery.error,
+    }
+
+
 def turn_wire(turn: TurnRecord) -> dict:
     """投影持久轮次、实际收件分支和关联回复。"""
     delivery, message = turn.delivery, turn.message
     reply = turn.reply
     return {
+        **turn_control_wire(turn),
         "sequence": str(delivery.sequence),
-        "turn_id": turn.turn_id,
         "message_id": message.message_id,
         "sender_branch_id": message.sender_branch_id,
         "sender_turn_id": message.sender_turn_id,
         "client_request_id": message.client_request_id,
         "text": message.text,
         "blocks": [block.wire() for block in message.blocks],
-        "delivery_id": delivery.delivery_id,
-        "agent_id": delivery.agent_id,
-        "session_id": delivery.session_id,
-        "branch_id": delivery.branch_id,
-        "state": delivery.state.value,
-        "error": delivery.error,
         "submitted_at": delivery.submitted_at,
         "started_at": delivery.started_at,
         "finished_at": delivery.finished_at,
@@ -61,7 +72,7 @@ def receipt_result(receipt: MessageBatchReceipt, client_request_id: str) -> Prov
                     "session_id": turn.delivery.session_id,
                     "branch_id": turn.delivery.branch_id,
                     "turn_id": turn.turn_id,
-                    "state": turn.delivery.state.value,
+                    "state": turn.delivery.control_state,
                 }
                 for turn in receipt.turns
             ],

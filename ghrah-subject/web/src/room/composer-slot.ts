@@ -12,6 +12,7 @@ export interface ProjectRoomAddress {
 }
 
 export interface ProjectRoomScope extends ProjectRoomAddress {
+  readonly turnControlEnabled?: boolean;
   readonly viewportKey?: object;
   readonly memberRevision?: number;
   readonly memberCount?: number;

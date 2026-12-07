@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ghrah.agents.directory import AgentRun
 from ghrah.chat.actor import Message
 from ghrah.communication.records import DeliveryClaim
 from ghrah.core import Core
@@ -37,7 +36,7 @@ class RoomModelAssets:
 
     @contextmanager
     def lease(
-        self, run: AgentRun, domain: str, messages: tuple[Message, ...]
+        self, claim: DeliveryClaim | None, domain: str, messages: tuple[Message, ...]
     ) -> Iterator[str | None]:
         """将本步骤中的引用限制在模型调用生存期内。"""
         addresses = {
@@ -50,9 +49,9 @@ class RoomModelAssets:
         if not addresses:
             yield None
             return
-        claim = self._core.messages.processing_claim(run)
         if claim is None:
             raise CoreError("STALE_DELIVERY", "当前步骤没有有效领取")
+        self._core.messages.require_claim(claim)
         token = uuid4().hex
         self._leases[token] = Lease(domain, claim, addresses)
         try:
