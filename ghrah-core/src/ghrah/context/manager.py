@@ -48,6 +48,7 @@ from ghrah.context.window import WindowManager
 from ghrah.core.window_protocol import MessageFactory
 
 if TYPE_CHECKING:
+    from ghrah.chat.message import ChatMessage
     from ghrah.context import recovery
     from ghrah.context.turn import HitlOutcome
 
@@ -318,7 +319,7 @@ class ContextManager:
                 record = await store.load_turn(self._agent_name, turn_id)
                 if (
                     record is None
-                    or record.status in turn.TERMINAL_STATUSES
+                    or record.status in (*turn.TERMINAL_STATUSES, "paused")
                     or record.session_id != session_id
                     or record.opener_delivery_id != opener_delivery_id
                 ):
@@ -1430,6 +1431,39 @@ class ContextManager:
             self._schedule_persist_node(node)
 
         return node
+
+    def pending_iteration_messages(self) -> list[ChatMessage]:
+        """复制尚未提交的消息，供硬终止闭合工具调用。"""
+        return list(self._pending_messages)
+
+    async def commit_pause_checkpoint(
+        self,
+        committer: IterationCommitter,
+        interrupted_tool_calls: list[str],
+    ) -> ContextNode:
+        """保留本轮已取得的消息，以父节点状态提交硬终止检查点。"""
+        await self.wait_for_persist()
+        candidate = self._commit_candidate()
+        candidate._state_manager.rollback()
+        candidate._state_manager.begin_transaction()
+        node = candidate.commit_iteration(
+            ability_names=["turn_pause"],
+            llm_metadata={
+                "node_kind": "turn_pause",
+                "execution_phase": self.execution_phase,
+                **(
+                    {"effect_evidence": "unknown"}
+                    if interrupted_tool_calls or self.execution_phase == "tools"
+                    else {}
+                ),
+                **(
+                    {"interrupted_tool_call_ids": interrupted_tool_calls}
+                    if interrupted_tool_calls
+                    else {}
+                ),
+            },
+        )
+        return await self._commit_durable_candidate(candidate, node, committer)
 
     async def commit_iteration_async(
         self,

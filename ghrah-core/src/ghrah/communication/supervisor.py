@@ -30,6 +30,7 @@ from ghrah.communication.message_manager import MessageKind, MessageManager
 from ghrah.communication.registry import AgentRegistry
 from ghrah.communication.router import MessageRouter
 from ghrah.context.turn import RollbackTarget
+from ghrah.context.turn_pause import PauseMode
 from ghrah.core.ability_protocol import AbilityProtocol
 from ghrah.core.exceptions import CommunicationTimeoutError
 from ghrah.core.message import AgentMessage, MessageType
@@ -1029,6 +1030,24 @@ class SupervisorActor:
         """
         handle = await self.get_agent_handle(agent_name)
         await handle.delete_session(session_id)
+
+    async def pause_turn(
+        self, *, agent_id: str, turn_id: str | None, mode: PauseMode, attempt: int | None
+    ) -> dict:
+        """在 Runner 外向消息运行时登记暂停。"""
+        if self.message_manager is None:
+            return {"status": "idle"}
+        return await self.message_manager.pause_turn(
+            agent_id=agent_id, turn_id=turn_id, mode=mode, attempt=attempt
+        )
+
+    async def resume_turn(self, *, agent_id: str, turn_id: str, attempt: int) -> dict:
+        """经消息运行时重新预约原投递。"""
+        if self.message_manager is None:
+            raise ValueError("turn_not_found")
+        return await self.message_manager.resume_turn(
+            agent_id=agent_id, turn_id=turn_id, attempt=attempt
+        )
 
     async def abort_turn(
         self,

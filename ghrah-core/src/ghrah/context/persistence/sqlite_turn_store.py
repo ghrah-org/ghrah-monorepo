@@ -147,7 +147,8 @@ class SqliteTurnStore:
                 rows = await (
                     await db.execute(
                         "SELECT * FROM turns WHERE agent_name=? AND (? IS NULL OR session_id=?) "
-                        "AND status IN ('open','waiting_hitl') LIMIT 2",
+                        "AND status IN ('open','waiting_hitl') "
+                        f"AND NOT ({turn.PAUSED_SQL}) LIMIT 2",
                         (agent_name, session_id, session_id),
                     )
                 ).fetchall()
@@ -191,9 +192,11 @@ class SqliteTurnStore:
                 if active_turn_id == resolved_id
                 else "unknown"
             )
-            changes = await recovery.plan_convergence(
-                db, row, scene, reason=reason, phase=phase, error=error
-            )
+            changes = None
+            if turn.execution_status(row, json.loads(row["metadata"])) != "paused":
+                changes = await recovery.plan_convergence(
+                    db, row, scene, reason=reason, phase=phase, error=error
+                )
             if changes is not None:
                 await self._apply_chain_changes(db, changes)
             metadata = {
@@ -334,7 +337,9 @@ class SqliteTurnStore:
             async with db.execute(
                 "SELECT * FROM turns WHERE agent_name=? AND "
                 "(status IN ('open','waiting_hitl') OR "
-                "json_type(metadata,'$.crash_diagnosis')='object') ORDER BY opened_at",
+                "json_type(metadata,'$.crash_diagnosis')='object') "
+                f"AND (status NOT IN ('open','waiting_hitl') OR NOT ({turn.PAUSED_SQL})) "
+                "ORDER BY opened_at",
                 (agent_name,),
             ) as cursor:
                 rows = await cursor.fetchall()

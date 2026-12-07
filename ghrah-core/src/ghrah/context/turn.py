@@ -34,6 +34,19 @@ RollbackTarget = Literal["base", "node"]
 INCOMPLETE_KIND = "incomplete"
 NOT_INCOMPLETE_SQL = f"COALESCE(json_extract(metadata, '$.node_kind'), '') <> '{INCOMPLETE_KIND}'"
 _ACTIVE = "status IN ('open', 'waiting_hitl')"
+PAUSED_SQL = "json_extract(metadata, '$.pause.checkpoint') IS NOT NULL"
+
+
+def execution_status(row: aiosqlite.Row, metadata: dict[str, Any]) -> str:
+    """从持久轮次派生暂停状态，保留既有数据库中的状态约束。"""
+    status = row["status"]
+    pause = metadata.get("pause")
+    if status in ("open", "waiting_hitl") and pause:
+        if pause.get("checkpoint"):
+            return "paused"
+        if pause.get("mode"):
+            return "pausing"
+    return status
 
 
 class TurnInputs(Protocol):
@@ -77,12 +90,13 @@ class TurnClosure:
 
 def turn_record(row: aiosqlite.Row) -> TurnRecord:
     """把 ``turns`` 表的行转换为类型化记录。"""
+    metadata = json.loads(row["metadata"] or "{}")
     return TurnRecord(
         turn_id=row["turn_id"],
         agent_name=row["agent_name"],
         session_id=row["session_id"],
         opener_delivery_id=row["opener_delivery_id"],
-        status=row["status"],
+        status=execution_status(row, metadata),
         closing_kind=row["closing_kind"],
         opened_at=row["opened_at"],
         closed_at=row["closed_at"],
@@ -91,7 +105,7 @@ def turn_record(row: aiosqlite.Row) -> TurnRecord:
         end_node_id=row["end_node_id"],
         branch_id=row["branch_id"],
         end_branch_id=row["end_branch_id"],
-        metadata=json.loads(row["metadata"] or "{}"),
+        metadata=metadata,
     )
 
 
@@ -219,7 +233,7 @@ async def has_active_turn(db: aiosqlite.Connection, agent_name: str) -> bool:
 async def require_active(db: aiosqlite.Connection, turn_id: str) -> None:
     """在写事务中验证轮次仍持有执行权。"""
     async with db.execute(
-        f"SELECT 1 FROM turns WHERE turn_id=? AND {_ACTIVE}", (turn_id,)
+        f"SELECT 1 FROM turns WHERE turn_id=? AND {_ACTIVE} AND NOT ({PAUSED_SQL})", (turn_id,)
     ) as cursor:
         if await cursor.fetchone() is None:
             raise TurnRevokedError("turn is no longer active")
@@ -255,6 +269,8 @@ async def _finalize_turn(
     closed_at: str,
     metadata_patch: dict[str, Any] | None = None,
 ) -> aiosqlite.Row | None:
+    eligible = _ACTIVE if status == "aborted" else f"{_ACTIVE} AND NOT ({PAUSED_SQL})"
+    read_eligible = eligible.replace("json_extract(metadata", "json_extract(t.metadata")
     async with db.execute(
         f"""
         WITH RECURSIVE head_path(id, parent_id, created_on_branch_id, metadata, depth) AS (
@@ -272,7 +288,7 @@ async def _finalize_turn(
                json_extract(h.metadata, '$.node_kind') AS base_kind
         FROM turns t LEFT JOIN sessions s USING (session_id, agent_name)
         LEFT JOIN head_path h ON {NOT_INCOMPLETE_SQL.replace("metadata", "h.metadata")}
-        WHERE t.turn_id=? AND t.{_ACTIVE} ORDER BY h.depth LIMIT 1
+        WHERE t.turn_id=? AND t.{read_eligible} ORDER BY h.depth LIMIT 1
         """,
         (turn_id, turn_id),
     ) as cursor:
@@ -298,7 +314,7 @@ async def _finalize_turn(
             end_node_id=?, end_branch_id=?, metadata=COALESCE(json_patch(metadata, ?), metadata),
             base_node_id=CASE WHEN start_node_id IS NULL THEN ? ELSE base_node_id END,
             branch_id=CASE WHEN start_node_id IS NULL THEN ? ELSE branch_id END
-        WHERE turn_id=? AND {_ACTIVE}
+        WHERE turn_id=? AND {eligible}
         RETURNING *
         """,
         (
@@ -335,7 +351,7 @@ async def normalize_open_turns(
     await hitl.orphan_all(db, now=now, agent_name=agent_name, session_id=session_id)
     rows = await (
         await db.execute(
-            f"SELECT turn_id FROM turns WHERE {_ACTIVE} "
+            f"SELECT turn_id FROM turns WHERE {_ACTIVE} AND NOT ({PAUSED_SQL}) "
             "AND (? IS NULL OR agent_name=?) AND (? IS NULL OR session_id=?)",
             (agent_name, agent_name, session_id, session_id),
         )

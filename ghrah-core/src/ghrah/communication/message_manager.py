@@ -47,6 +47,7 @@ from ghrah.context import turn
 from ghrah.context.iteration_commit import clear_durable_iteration_scope
 from ghrah.context.manager import DeliverySessionUnavailableError
 from ghrah.context.persistence.changes import ContextChanges
+from ghrah.context.turn_pause import PauseCheckpoint, PauseMode, TurnPauseControl, current_pause
 from ghrah.context.turn_store import DeliverySettlement
 from ghrah.core.message import AgentMessage, MessageType
 
@@ -140,6 +141,7 @@ class MessageManager:
         self._receivers: dict[str, Receiver] = {}
         self._turn_closure_publishers: dict[str, TurnClosurePublisher] = {}
         self._workers: dict[str, asyncio.Task[None]] = {}
+        self._pause_controls: dict[str, TurnPauseControl] = {}
         self._reply_waiters: set[asyncio.Future[None]] = set()
         self._reply_changes: dict[str, set[asyncio.Event]] = {}
         self._paused_agents: set[str] = set()
@@ -317,7 +319,28 @@ class MessageManager:
                 scope.consumed = True
                 scope.last_node_id = resume_from
             token = _ATOMIC.set(scope)
+            pause_token = current_pause.set(None)
             try:
+                if execution.turn_id is not None:
+
+                    async def suspend(
+                        checkpoint: PauseCheckpoint,
+                        changes: ContextChanges | None,
+                    ) -> None:
+                        await self._delivery_store.suspend_delivery(
+                            execution,
+                            checkpoint,
+                            changes,
+                            frozenset(scope.consumed_deliveries),
+                            {key: value for key, value in scope.inline_updates.items() if value},
+                        )
+
+                    control = TurnPauseControl(cm, execution.turn_id, execution.attempt, suspend)
+                    self._pause_controls[agent_id] = control
+                    current_pause.set(control)
+                    mode = await self._delivery_store.turn_pause_mode(execution)
+                    if mode is not None:
+                        control.request(mode)
 
                 async def commit(changes: ContextChanges) -> None:
                     await self._commit_atomic(scope, changes)
@@ -341,6 +364,7 @@ class MessageManager:
                         last_node_id=resume_from,
                         input_loader=self.load_turn_inputs,
                         register_consumed=scope.consumed_deliveries.add,
+                        **({"checkpoint": execution.checkpoint} if execution.checkpoint else {}),
                         **({"scoped_branch": True} if target_branch_id is not None else {}),
                     )
                 else:
@@ -363,6 +387,8 @@ class MessageManager:
                 return result
             finally:
                 scope.active = False
+                self._pause_controls.pop(agent_id, None)
+                current_pause.reset(pause_token)
                 clear = getattr(agent._ability_executor, "clear_deferred", None)
                 if callable(clear):
                     clear()
@@ -817,6 +843,32 @@ class MessageManager:
         """查询消费与最后提交节点，说明当前是否可申请续跑。"""
         return await self._delivery_store.delivery_progress(delivery_id)
 
+    async def pause_turn(
+        self,
+        *,
+        agent_id: str,
+        turn_id: str | None = None,
+        mode: PauseMode = "soft",
+        attempt: int | None = None,
+    ) -> dict:
+        """暂停信号绑定已领取的轮次，本地执行据持久请求决定何时退出。"""
+        result = await self._delivery_store.request_turn_pause(agent_id, turn_id, mode, attempt)
+        control = self._pause_controls.get(agent_id)
+        if (
+            result["status"] == "pausing"
+            and control is not None
+            and control.turn_id == result["turn_id"]
+            and control.attempt == result["attempt"]
+        ):
+            control.request(result["mode"])
+        return result
+
+    async def resume_turn(self, *, agent_id: str, turn_id: str, attempt: int) -> dict:
+        """预约原首条投递的继续，随后唤醒正常调度。"""
+        result = await self._delivery_store.request_turn_resume(agent_id, turn_id, attempt)
+        self._wake.set()
+        return result
+
     async def resume_interrupted(
         self,
         delivery_id: str,
@@ -958,6 +1010,7 @@ class MessageManager:
         context.run(_CLAIM.set, None)
         context.run(_ATOMIC.set, None)
         context.run(clear_durable_iteration_scope)
+        context.run(current_pause.set, None)
         return context
 
     async def _dispatch_loop(self) -> None:
