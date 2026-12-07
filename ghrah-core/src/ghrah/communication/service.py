@@ -250,18 +250,21 @@ class MessageService:
             db.execute(
                 """
                 UPDATE deliveries SET state = 'processing', instance_id = ?,
+                    execution_generation = execution_generation + 1,
                     started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE delivery_id = ?
             """,
                 (run.instance_id, row["delivery_id"]),
             )
-            claim = DeliveryClaim(run, self.turn(run.agent_id, row["turn_id"]))
-            self.action_chains.begin(claim)
-            return claim
+            turn = self.turn(run.agent_id, row["turn_id"])
+            return DeliveryClaim(run, turn, self.action_chains.begin(turn))
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
         """返回本次实例仍在处理的投递。"""
         turn_id = self.processing_turn_id(run)
-        return DeliveryClaim(run, self.turn(run.agent_id, turn_id)) if turn_id else None
+        if turn_id is None:
+            return None
+        turn = self.turn(run.agent_id, turn_id)
+        return DeliveryClaim(run, turn, self.action_chains.claimed_configuration(turn))
 
     def processing_turn_id(self, run: AgentRun) -> str | None:
         """读取当前实例正在处理的轮次标识。"""
@@ -282,9 +285,13 @@ class MessageService:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""
         require_run(self._db, claim.run)
         turn = self.turn(claim.run.agent_id, claim.turn.turn_id)
+        delivery, original = turn.delivery, claim.turn.delivery
         if (
-            turn.delivery.state != DeliveryState.PROCESSING
-            or turn.delivery.instance_id != claim.run.instance_id
+            delivery.state != DeliveryState.PROCESSING
+            or delivery.instance_id != claim.run.instance_id
+            or delivery.delivery_id != original.delivery_id
+            or delivery.branch_id != original.branch_id
+            or delivery.execution_generation != original.execution_generation
         ):
             raise CoreError("STALE_DELIVERY", "消息投递已失去执行或结算资格")
         return turn
@@ -341,19 +348,26 @@ class MessageService:
             )
             return self.turn(claim.run.agent_id, turn.turn_id)
 
+    def abort_claim(self, claim: DeliveryClaim) -> TurnRecord:
+        """只结算调用者仍持有的领取，防止旧取消回调影响新代次。"""
+        with transaction(self._db):
+            return self._interrupt(self.require_claim(claim))
+
     def abort(self, agent_id: str, turn_id: str) -> TurnRecord:
-        """终止排队或领取的轮次，已结算的事实保留原样。"""
-        with transaction(self._db) as db:
-            turn = self.turn(agent_id, turn_id)
-            db.execute(
-                """
-                UPDATE deliveries SET state = 'interrupted', error = 'TURN_ABORTED',
-                    finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                WHERE delivery_id = ? AND state IN ('pending', 'processing')
+        """按轮次放弃排队或领取的投递，保留已结算的事实。"""
+        with transaction(self._db):
+            return self._interrupt(self.turn(agent_id, turn_id))
+
+    def _interrupt(self, turn: TurnRecord) -> TurnRecord:
+        self._db.execute(
+            """
+            UPDATE deliveries SET state = 'interrupted', error = 'TURN_ABORTED',
+                finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE delivery_id = ? AND state IN ('pending', 'processing')
             """,
-                (turn.delivery.delivery_id,),
-            )
-            return self.turn(agent_id, turn_id)
+            (turn.delivery.delivery_id,),
+        )
+        return self.turn(turn.delivery.agent_id, turn.turn_id)
 
 
 def _validate_reply(reply: str | None) -> None:

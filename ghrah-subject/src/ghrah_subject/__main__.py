@@ -9,6 +9,7 @@ from contextlib import ExitStack
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from ghrah_kernel.worker import connect_worker
 
 from . import agent_messages, room_attachments, room_chat, storage_settings
@@ -19,7 +20,7 @@ from .agent_access import ACTION as RESOLVE_AGENT
 from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
-from .agent_manager_contract import manager_browser_grants
+from .agent_manager_contract import BRANCH_CONFIGURE, manager_browser_grants
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
@@ -284,6 +285,11 @@ async def run() -> None:
                                         **(
                                             {"timeout_ms": 12000}
                                             if name in PROJECT_AGENT_ACTIONS
+                                            else {}
+                                        ),
+                                        **(
+                                            {"request_body_bytes": 6 * MAX_MESSAGE_BYTES}
+                                            if name == BRANCH_CONFIGURE
                                             else {}
                                         ),
                                     }

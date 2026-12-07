@@ -24,6 +24,8 @@ const ERRORS: Record<string, string> = {
   CONFLICT: "该目录已关联到此项目。",
   SESSION_NAME_CONFLICT: "该 Agent 已有同名上下文。",
   BRANCH_NAME_CONFLICT: "该会话已有同名分支。",
+  BRANCH_HEAD_CONFLICT: "分支已新增节点，请刷新分支配置后重试。",
+  BRANCH_CONFIGURATION_UNAVAILABLE: "无法读取该分支的配置基线。",
   CONTEXT_BUSY: "Agent 正在执行轮次或压缩上下文，请稍后重试。",
   CONTEXT_CONFLICT: "会话上下文已变化，请重试。",
   STALE_AGENT_RUN: "Agent 的运行实例已变化，请等详情刷新后重试。",

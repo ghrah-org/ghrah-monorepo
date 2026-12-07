@@ -15,6 +15,8 @@ from ghrah_kernel.provider import ProviderResult
 from ..agent_manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_HISTORY,
@@ -60,6 +62,8 @@ class AgentManager:
             CHAIN_HISTORY: self.history,
             CHAIN_NODE: self.node,
             CHAIN_FORK: self.fork,
+            BRANCH_CONFIGURATION: self.configuration,
+            BRANCH_CONFIGURE: self.configure,
             CONTEXT_CREATE: self.create_context,
             CONTEXT_COMPACT: self.compact_context,
             CONTEXT_STATUS: self.context_status,
@@ -149,6 +153,46 @@ class AgentManager:
         session_room(self._core, project_id, agent_id, session_id, room_id)
         return _write_result(
             self._core.contexts.fork(agent_id, session_id, branch_id, node_id, name, request_id)
+        )
+
+    def configuration(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+    ) -> ProviderResult:
+        """读取所选分支当前的配置快照。"""
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        return ProviderResult(
+            self._core.contexts.configuration(agent_id, session_id, branch_id), "NO_EFFECT"
+        )
+
+    def configure(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+        expected_head: str,
+        configuration: dict,
+        request_id: str,
+    ) -> ProviderResult:
+        """在指定分支提交新的执行配置。"""
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        return _write_result(
+            self._core.contexts.configure(
+                agent_id,
+                session_id,
+                branch_id,
+                expected_head,
+                configuration,
+                request_id,
+            )
         )
 
     def compact_context(

@@ -166,6 +166,7 @@ actions = [
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
+    "project_agent_branch_configuration", "project_agent_branch_configure",
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
 ]
@@ -181,6 +182,7 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
+    "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_message_send", "project_agent_message_get",
 ]
 

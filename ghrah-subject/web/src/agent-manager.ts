@@ -20,6 +20,7 @@ export default defineComponent({
         workspaceAccess: project.agent_workspace, usageEnabled: project.agent_usage,
         sessionsEnabled: project.agent_sessions, actionChainEnabled: project.agent_action_chain,
         contextWriteEnabled: project.agent_context_write,
+        branchConfigurationEnabled: project.agent_branch_configuration,
         abilityAccess: project.agent_abilities,
       }) : null;
     };

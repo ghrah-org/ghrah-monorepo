@@ -17,6 +17,7 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
   const socket = join(directory, "control.sock");
   const database = join(directory, "agentconf.db");
   const prompts: unknown[] = [];
+  const secondRoomPrompt = "另室首轮提示\n" + "x".repeat(18_000);
   const firstReply = ["收到项目消息", "**已完成实际执行**",
     "### 消息流标题", "1. 列表第一项\n2. 列表第二项",
     ...Array.from({ length: 24 }, (_, index) => `用于验证阅读位置的回复段落 ${index + 1}`),
@@ -125,7 +126,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const chainPath = (action: string) => `subject/project/project-agent-chain-${action}`;
     const firstChain = { ...sessionScope, session_id: member.session_id };
     const secondChain = { ...sessionScope, session_id: secondMember.session_id };
-    expect(await call(chainPath("branches"), firstChain)).toEqual({ items: [] });
+    const initialBranches = (await call(chainPath("branches"), firstChain)).items;
+    expect(initialBranches).toHaveLength(1);
+    expect(initialBranches[0]).toMatchObject({ name: "main", head_node_id: expect.any(String) });
     expect((await post(chainPath("branches"), { ...firstChain, project_id: foreign.project_id })).status()).toBe(404);
     expect((await post(chainPath("branches"), { ...firstChain, room_id: room_id })).status()).toBe(400);
     expect((await readSessions()).items).toEqual(expect.arrayContaining([
@@ -309,7 +312,19 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(picker).toHaveValue(secondMember.session_id);
       await sessions.getByText("ActionChain", { exact: true }).click();
       const chain = sessions.getByRole("region", { name: "ActionChain" });
-      await expect(chain.getByText("此会话尚无已记录的执行链。")).toBeVisible();
+      await expect(chain.getByRole("button", { name: "会话起点", exact: true })).toBeAttached();
+      const secondConfiguration = chain.getByRole("region", { name: "分支配置" });
+      const secondPromptInput = secondConfiguration.getByLabel("分支系统提示词");
+      const secondEndpointInput = secondConfiguration.getByLabel("分支模型端点");
+      const saveSecondConfiguration = secondConfiguration.getByRole("button", { name: "保存分支配置" });
+      await expect(secondPromptInput).toHaveValue("项目交谈");
+      await secondPromptInput.fill(secondRoomPrompt);
+      await saveSecondConfiguration.click();
+      await expect(chain.getByRole("button", { name: "分支配置变更", exact: true })).toHaveCount(1);
+      await secondEndpointInput.fill("另室未来端点");
+      await saveSecondConfiguration.click();
+      await expect(chain.getByRole("button", { name: "分支配置变更", exact: true })).toHaveCount(2);
+      await expect(secondPromptInput).toHaveValue(secondRoomPrompt);
       await picker.selectOption(member.session_id);
       await management.route("**/project-agent-chain-history", (route) => route.continue({
         postData: JSON.stringify({ ...route.request().postDataJSON(), limit: 2 }),
@@ -357,6 +372,19 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await forkPoint.focus();
       await forkPoint.press("Enter");
       await expect(nodeDetail.getByRole("heading")).toHaveText("请求模型");
+      const configuration = chain.getByRole("region", { name: "分支配置" });
+      const branchPicker = chain.getByRole("combobox");
+      await expect(configuration.getByLabel("分支模型端点")).toHaveValue("room-model");
+      await configuration.getByLabel("分支模型端点").fill("独立端点配置");
+      await configuration.getByLabel("分支系统提示词").fill("只用于该派生分支");
+      await configuration.getByRole("button", { name: "保存分支配置" }).click();
+      await expect(canvas.getByRole("button", { name: "分支配置变更", exact: true })).toBeAttached();
+      await branchPicker.selectOption({ label: "main" });
+      await expect(configuration.getByLabel("分支模型端点")).toHaveValue("room-model");
+      await expect(configuration.getByLabel("分支系统提示词")).toHaveValue("项目交谈");
+      await branchPicker.selectOption({ label: "模型前缀" });
+      await expect(configuration.getByLabel("分支模型端点")).toHaveValue("独立端点配置");
+      await expect(configuration.getByLabel("分支系统提示词")).toHaveValue("只用于该派生分支");
       await picker.selectOption(secondMember.session_id);
       await expect(nodeDetail).toHaveCount(0);
       await expect(canvas).toHaveCount(0);
@@ -413,7 +441,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(room.locator(".tc-last")).toHaveText("另一间 Room 的回复");
     expect(prompts).toMatchObject([
       { messages: [{ content: "项目交谈" }, { content: text }] },
-      { messages: [{ content: "项目交谈" }, { content: "另一间 Room 的文本" }] },
+      { messages: [{ content: secondRoomPrompt }, { content: "另一间 Room 的文本" }] },
     ]);
     expect(secondMember.session_id).not.toBe(member.session_id);
     await page.getByRole("tab", { name: "工作讨论更新", exact: true }).click();
@@ -446,7 +474,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const [branch, forked] = (await call(chainPath("branches"), firstChain)).items;
     expect(forked.name).toBe("模型前缀");
     const inherited = await call(chainPath("history"), { ...firstChain, branch_id: forked.branch_id });
-    expect(inherited.items[0]).toMatchObject({ node_id: forked.head_node_id, branch_id: branch.branch_id });
+    expect(inherited.items.slice(0, 2)).toMatchObject([
+      { node_id: forked.head_node_id, branch_id: forked.branch_id, kind: "configuration_changed" },
+      { node_id: inherited.items[0].parent_node_id, branch_id: branch.branch_id, kind: "model_requested" },
+    ]);
+    expect(await call("subject/project/project-agent-branch-configuration", {
+      ...firstChain, branch_id: forked.branch_id,
+    })).toMatchObject({
+      source_node_id: forked.head_node_id,
+      configuration: { model_endpoint: "独立端点配置", system_prompt: "只用于该派生分支" },
+    });
     expect((await post(chainPath("fork"), {
       ...firstChain, branch_id: forked.branch_id, node_id: branch.head_node_id, name: "越过分支头", request_id: "out-of-branch",
     })).status()).toBe(404);
@@ -538,7 +575,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect(restarted.instance_id).not.toBe(started.instance_id);
       await sendSecond("压缩后一轮");
       await expect.poll(() => prompts.at(-1)).toMatchObject({ messages: [
-        { content: "项目交谈" }, { role: "user", content: "此前对话摘要：\n另一间 Room 摘要" },
+        { content: secondRoomPrompt }, { role: "user", content: "此前对话摘要：\n另一间 Room 摘要" },
         { content: "近期一" }, { content: "另一间 Room 的回复" },
         { content: "近期二" }, { content: "另一间 Room 的回复" },
         { content: "近期三" }, { content: "另一间 Room 的回复" },

@@ -443,6 +443,35 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room_a, session), (room_b, _)) = await _create_agent(call, workspace)
+            session_scope = {**agent, "session_id": session.session_id}
+            (main,) = (await call("project/project-agent-chain-branches", session_scope))["items"]
+            chain = {**session_scope, "branch_id": main["branch_id"]}
+            original_config = await call("project/project-agent-branch-configuration", chain)
+            first_prompt = "首轮提示\n" + "x" * 18000
+            configured = await call(
+                "project/project-agent-branch-configure",
+                {
+                    **chain,
+                    "expected_head": original_config["head_node_id"],
+                    "request_id": "configure-before-first-turn",
+                    "configuration": {
+                        **original_config["configuration"],
+                        "system_prompt": first_prompt,
+                    },
+                },
+            )
+            reloaded = await call("project/project-agent-branch-configuration", chain)
+            assert reloaded["configuration"] == configured["configuration"]
+            edited = await call(
+                "project/project-agent-branch-configure",
+                {
+                    **chain,
+                    "expected_head": reloaded["head_node_id"],
+                    "request_id": "edit-endpoint",
+                    "configuration": {**reloaded["configuration"], "model_endpoint": "future"},
+                },
+            )
+            assert edited["configuration"]["system_prompt"] == first_prompt
             await call("project/project-agent-start", agent)
             room = {**agent, "room_id": room_a.room_id}
             route = "/api/project-room/messages"
@@ -455,8 +484,9 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
 
             initial = await send("共同基点")
             (original,) = initial["deliveries"]
+            assert original["branch_id"] == main["branch_id"]
             await _wait_state(database, original["turn_id"], "completed")
-            chain = {**agent, "session_id": session.session_id, "branch_id": original["branch_id"]}
+            assert requests["共同基点"] == [first_prompt, "共同基点"]
             ancestry = await call("project/project-agent-chain-history", chain)
             base = next(node for node in ancestry["items"] if node["kind"] == "turn_completed")
 
@@ -472,6 +502,25 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 {**chain, "node_id": base["node_id"], "name": "试验", "request_id": "fork"},
             )
             branch_id = fork["branch_id"]
+            fork_scope = {**chain, "branch_id": branch_id}
+            configuration = await call("project/project-agent-branch-configuration", fork_scope)
+            changed = await call(
+                "project/project-agent-branch-configure",
+                {
+                    **fork_scope,
+                    "expected_head": configuration["head_node_id"],
+                    "request_id": "configure-fork",
+                    "configuration": {
+                        **configuration["configuration"],
+                        "system_prompt": "派生提示词",
+                        "model_endpoint": "future-branch-endpoint",
+                    },
+                },
+            )
+            assert changed["configuration"]["model_endpoint"] == "future-branch-endpoint"
+            assert (await call("project/project-agent-branch-configuration", chain))[
+                "configuration"
+            ] == configuration["configuration"]
             switched = await call(
                 "/api/project-room/default-branch",
                 {**room, "branch_id": branch_id, "expected_revision": 1},
@@ -536,9 +585,9 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 {**room, "text": "重启后的派生分支", "client_request_id": "after-restart"},
             )
             assert continued["deliveries"][0]["branch_id"] == branch_id
-        assert requests["派生第一轮"] == ["采用项目模型", "共同基点", "回复 共同基点", "派生第一轮"]
+        assert requests["派生第一轮"] == ["派生提示词", "共同基点", "回复 共同基点", "派生第一轮"]
         assert requests["派生第二轮"] == [
-            "采用项目模型",
+            "派生提示词",
             "共同基点",
             "回复 共同基点",
             "派生第一轮",

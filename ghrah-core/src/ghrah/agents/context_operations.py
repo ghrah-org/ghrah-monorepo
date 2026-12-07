@@ -6,16 +6,18 @@ import logging
 import sqlite3
 from dataclasses import asdict, dataclass
 
+from ghrah.agents.branch_configuration import BranchConfiguration
 from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.turn_executor import ToolModel
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.queries import TURN_VIEW, turn_record
-from ghrah.communication.records import DeliveryClaim, RoomAddress, TurnRecord
+from ghrah.communication.records import RoomAddress, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import encoded_size, identifier, text_value
+from pydantic import ValidationError
 
 _logger = logging.getLogger(__name__)
 
@@ -122,6 +124,44 @@ class ContextOperations:
             value = asdict(branch)
             self._remember(agent_id, request_id, "fork", signature, "done", value)
             return value, True
+
+    def configuration(self, agent_id: str, session_id: str, branch_id: str) -> dict:
+        """读取该 Agent 分支的当前配置和来源节点。"""
+        identifier(branch_id, "分支标识")
+        with transaction(self._db):
+            require_session(self._db, agent_id, session_id)
+            return self._messages.action_chains.configuration(session_id, branch_id).wire()
+
+    def configure(
+        self,
+        agent_id: str,
+        session_id: str,
+        branch_id: str,
+        expected_head: str,
+        configuration: dict,
+        request_id: str,
+    ) -> tuple[dict, bool]:
+        """按预期分支头幂等提交明确的执行配置。"""
+        identifier(branch_id, "分支标识")
+        identifier(expected_head, "预期分支头")
+        try:
+            config = BranchConfiguration.model_validate(configuration)
+        except ValidationError as exc:
+            raise CoreError("INVALID_ARGUMENT", "分支配置字段无效") from exc
+        signature = json.dumps(
+            [session_id, branch_id, expected_head, config.model_dump(mode="json")]
+        )
+        with transaction(self._db):
+            require_session(self._db, agent_id, session_id)
+            replay = self._replay(agent_id, request_id, "configure_branch", signature)
+            if replay is not None:
+                return replay, False
+            snapshot, changed = self._messages.action_chains.configure(
+                session_id, branch_id, expected_head, config
+            )
+            value = snapshot.wire()
+            self._remember(agent_id, request_id, "configure_branch", signature, "done", value)
+            return value, changed
 
     def prepare(
         self, run: AgentRun, session_id: str, room: RoomAddress | None, request_id: str
@@ -245,9 +285,7 @@ class ContextOperations:
         try:
             output = await model.step(job.inputs, ())
             if isinstance(output, MeteredReply):
-                self._usage.record(
-                    DeliveryClaim(job.run, job.through), output, purpose="compaction"
-                )
+                self._usage.record_compaction(job.through, output)
                 if output.error:
                     raise ModelError(output.error)
                 output = output.text

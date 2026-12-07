@@ -9,6 +9,9 @@ CONTEXT_CREATE = "project_agent_context_create"
 CONTEXT_COMPACT = "project_agent_context_compact"
 CONTEXT_STATUS = "project_agent_context_status"
 CHAIN_FORK = "project_agent_chain_fork"
+BRANCH_CONFIGURATION = "project_agent_branch_configuration"
+BRANCH_CONFIGURE = "project_agent_branch_configure"
+BRANCH_CONFIGURATION_ACTIONS = (BRANCH_CONFIGURATION, BRANCH_CONFIGURE)
 CONTEXT_WRITES = (CONTEXT_CREATE, CONTEXT_COMPACT, CHAIN_FORK)
 CONTEXT_ACTIONS = (*CONTEXT_WRITES, CONTEXT_STATUS)
 
@@ -20,7 +23,7 @@ ABILITY_WRITES = {
     "project_agent_ability_unbind": "ability_unbind",
 }
 ABILITY_ACTIONS = (ABILITY_LIST, *ABILITY_WRITES)
-MANAGER_ACTIONS = (*CHAIN_READS, *ABILITY_ACTIONS, *CONTEXT_ACTIONS)
+MANAGER_ACTIONS = (*CHAIN_READS, *ABILITY_ACTIONS, *CONTEXT_ACTIONS, *BRANCH_CONFIGURATION_ACTIONS)
 
 
 def manager_browser_grants(
@@ -33,7 +36,19 @@ def manager_browser_grants(
     contexts = (
         CONTEXT_ACTIONS if chain and sessions_enabled and set(CONTEXT_ACTIONS) <= granted else ()
     )
-    return (*chain, *contexts, *abilities, *(ABILITY_WRITES if writable else ())), {
+    branch_configuration = (
+        BRANCH_CONFIGURATION_ACTIONS
+        if chain and sessions_enabled and set(BRANCH_CONFIGURATION_ACTIONS) <= granted
+        else ()
+    )
+    return (
+        *chain,
+        *contexts,
+        *branch_configuration,
+        *abilities,
+        *(ABILITY_WRITES if writable else ()),
+    ), {
+        "agent_branch_configuration": bool(branch_configuration),
         "agent_context_write": bool(contexts),
         "agent_action_chain": bool(chain),
         "agent_abilities": "write" if writable else "read" if abilities else None,

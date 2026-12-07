@@ -79,6 +79,8 @@ export const AgentSessions = defineComponent({
     executionKnown: { type: Boolean, required: true },
     actionChainEnabled: Boolean,
     contextEditable: Boolean,
+    branchConfigurationEnabled: Boolean,
+    branchConfigurationEditable: Boolean,
     idleInstanceId: { type: String as PropType<string | null>, default: null },
   },
   setup(props) {
@@ -156,7 +158,11 @@ export const AgentSessions = defineComponent({
               initialReceipt: receipts.get(session.session_id),
               onReceipt: (receipt) => { receipts.set(session.session_id, receipt); },
             }),
-            props.actionChainEnabled && h(AgentActionChain, { api: props.api, scope, editable: contextEditable }),
+            props.actionChainEnabled && h(AgentActionChain, {
+              api: props.api, scope, editable: contextEditable,
+              configurationEnabled: props.branchConfigurationEnabled,
+              configurationEditable: props.branchConfigurationEditable && !session.room?.archived,
+            }),
           ]),
         ]),
       ]);

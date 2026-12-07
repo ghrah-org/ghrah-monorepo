@@ -7,7 +7,7 @@ from typing import Protocol
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
-from ghrah.agents.directory import AgentDirectory, AgentRun
+from ghrah.agents.directory import AgentRun
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
 from ghrah.chat.actor import Message, ModelError
@@ -64,12 +64,10 @@ class TurnExecutor:
 
     def __init__(
         self,
-        agents: AgentDirectory,
         messages: MessageService,
         abilities: AbilityAccess,
         usage: ModelUsage,
     ) -> None:
-        self._agents = agents
         self._messages = messages
         self._chains = messages.action_chains
         self._abilities = abilities
@@ -102,7 +100,11 @@ class TurnExecutor:
                 claim, reply if claim.turn.message.kind == MessageKind.REQUEST else None
             )
         except asyncio.CancelledError:
-            self._messages.abort(run.agent_id, claim.turn.turn_id)
+            try:
+                self._messages.abort_claim(claim)
+            except CoreError as exc:
+                if exc.code not in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
+                    raise
             raise
         except (CoreError, ModelError) as exc:
             if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
@@ -110,7 +112,7 @@ class TurnExecutor:
             return self._messages.fail(claim, exc.code)
 
     async def _generate(self, claim: DeliveryClaim, model: ToolModel) -> str:
-        config = self._agents.get(claim.run.agent_id)
+        config = claim.configuration.configuration
         inputs: list[ModelInput] = (
             [Message("system", config.system_prompt)] if config.system_prompt else []
         )

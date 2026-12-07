@@ -15,13 +15,7 @@ from ghrah.communication.records import (
     TurnRecord,
 )
 from ghrah.errors import CoreError
-
-ANCESTORS = """WITH RECURSIVE ancestors(node_id, parent_node_id) AS (
-    SELECT node_id, parent_node_id FROM action_chain_nodes WHERE node_id = ?
-    UNION ALL
-    SELECT n.node_id, n.parent_node_id FROM action_chain_nodes n
-    JOIN ancestors a ON n.node_id = a.parent_node_id
-) """
+from ghrah.persistence.action_chain_schema import ANCESTORS
 
 TURN_VIEW = """
 SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
@@ -64,6 +58,7 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["submitted_at"],
         row["started_at"],
         row["finished_at"],
+        row["execution_generation"],
     )
     reply = None
     if row["reply_id"] is not None:

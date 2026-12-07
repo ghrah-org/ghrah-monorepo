@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ghrah.agents.branch_configuration import ConfigurationSnapshot
 from ghrah.agents.directory import AgentRun
 from ghrah.chat.actor import Message
 from ghrah.chat.content import ContentBlock
@@ -103,6 +104,7 @@ class DeliveryRecord:
     submitted_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    execution_generation: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,3 +139,4 @@ class DeliveryClaim:
 
     run: AgentRun
     turn: TurnRecord
+    configuration: ConfigurationSnapshot

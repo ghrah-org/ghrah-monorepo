@@ -8,6 +8,8 @@ from ghrah_kernel.provider import ProviderResult
 from .agent_manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
     CHAIN_FORK,
     CHAIN_READS,
     CONTEXT_COMPACT,
@@ -31,12 +33,15 @@ class AgentManager:
     def handlers(self) -> dict:
         """返回 AgentManager 专用的链读取和能力动作。"""
         return {
-            **{action: partial(self.session_read, action) for action in CHAIN_READS},
+            **{
+                action: partial(self.session_read, action)
+                for action in (*CHAIN_READS, BRANCH_CONFIGURATION)
+            },
             CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
             CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
             **{
                 action: partial(self.session_write, action)
-                for action in (CONTEXT_COMPACT, CHAIN_FORK)
+                for action in (CONTEXT_COMPACT, CHAIN_FORK, BRANCH_CONFIGURE)
             },
             ABILITY_LIST: self.abilities,
             **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},

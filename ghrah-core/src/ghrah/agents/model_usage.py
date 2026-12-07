@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from time import time
 
-from ghrah.communication.records import DeliveryClaim
+from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
 
 MAX_TOKEN_COUNT = 2**31 - 1
@@ -68,23 +68,30 @@ class ModelUsage:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
-    def record(
-        self, claim: DeliveryClaim, reply: MeteredReply, *, purpose: str = "dialogue"
+    def record(self, claim: DeliveryClaim, reply: MeteredReply) -> None:
+        """记录对话模型回执和它实际占用的领取代次。"""
+        self._record(claim.turn, reply, "dialogue", claim.turn.delivery.execution_generation)
+
+    def record_compaction(self, through: TurnRecord, reply: MeteredReply) -> None:
+        """按覆盖轮次记录独立压缩调用的用量。"""
+        self._record(through, reply, "compaction", 0)
+
+    def _record(
+        self, turn: TurnRecord, reply: MeteredReply, purpose: str, execution_generation: int
     ) -> None:
-        """在轮次提交前记录已经收到的模型回执。"""
         usage = reply.usage
-        turn = claim.turn
         self._db.execute(
             """
             INSERT INTO model_usage (
                 call_id, agent_id, session_id, turn_id, room_id, endpoint, model, purpose,
-                recorded_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                recorded_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                execution_generation
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(call_id) DO NOTHING
             """,
             (
                 reply.call_id,
-                claim.run.agent_id,
+                turn.delivery.agent_id,
                 turn.delivery.session_id,
                 turn.turn_id,
                 turn.message.room.room_id if turn.message.room else None,
@@ -96,6 +103,7 @@ class ModelUsage:
                 usage.output_tokens if usage else None,
                 usage.cache_read_tokens if usage else None,
                 usage.cache_write_tokens if usage else None,
+                execution_generation,
             ),
         )
 

@@ -67,6 +67,7 @@ const AgentForms = defineComponent({
           core.model_endpoint && modelNames && !modelNames.includes(core.model_endpoint) &&
             h("p", "当前端点不在可选目录中。启动前请核对端点名称和运行时支持的接口格式。"),
           h("label", ["系统提示词", h("textarea", { name: "prompt", value: core.system_prompt })]),
+          h("p", "这里保存受管实例的端点和新分支的初始配置。"),
           h("button", { type: "submit", disabled: busy }, "保存下次启动配置"),
         ]),
       ];
@@ -84,6 +85,7 @@ export const AgentPanel = defineComponent({
     sessionsEnabled: Boolean,
     actionChainEnabled: Boolean,
     contextWriteEnabled: Boolean,
+    branchConfigurationEnabled: Boolean,
     abilityAccess: { type: String as PropType<"read" | "write"> },
     workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
@@ -270,6 +272,8 @@ export const AgentPanel = defineComponent({
           executionKnown: !error.value && (state.busy === false || !!state.executing_session_id),
           actionChainEnabled: props.actionChainEnabled,
           contextEditable: editable && props.contextWriteEnabled,
+          branchConfigurationEnabled: props.branchConfigurationEnabled,
+          branchConfigurationEditable: editable,
           idleInstanceId: !error.value && state.phase === "ready" && state.busy === false ? state.instance_id : null,
         }),
         props.usageEnabled && h(AgentUsage, {

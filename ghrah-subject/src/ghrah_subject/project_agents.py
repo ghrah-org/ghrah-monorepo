@@ -140,6 +140,8 @@ class ProjectAgents:
                 "TOOL_NAME_CONFLICT",
                 "SESSION_NAME_CONFLICT",
                 "BRANCH_NAME_CONFLICT",
+                "BRANCH_HEAD_CONFLICT",
+                "BRANCH_CONFIGURATION_UNAVAILABLE",
                 "CONTEXT_BUSY",
                 "CONTEXT_CONFLICT",
                 "STALE_AGENT_RUN",

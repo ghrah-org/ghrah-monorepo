@@ -14,6 +14,11 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault
+from ghrah_kernel.wire import MAX_MESSAGE_BYTES
+
+DEFAULT_REQUEST_BODY_BYTES = 16 * 1024
+# JSON 转义可能把单个字节展开为六个字符，内核消息仍由 wire 独立限制。
+MAX_REQUEST_BODY_BYTES = 6 * MAX_MESSAGE_BYTES
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +41,7 @@ class Route:
     action: str
     upload: UploadRoute | None = None
     timeout_ms: int = 1500
+    request_body_bytes: int = DEFAULT_REQUEST_BODY_BYTES
 
     def action_names(self) -> tuple[str, ...]:
         """返回打开同一 Provider 句柄所需的动作。"""
@@ -305,8 +311,13 @@ class Registry:
 
 
 def _route(item: dict) -> Route:
-    _check(item, {"method", "path", "action"}, frozenset({"upload", "timeout_ms"}))
+    _check(
+        item,
+        {"method", "path", "action"},
+        frozenset({"upload", "timeout_ms", "request_body_bytes"}),
+    )
     timeout_ms = item.get("timeout_ms", 1500)
+    request_body_bytes = item.get("request_body_bytes", DEFAULT_REQUEST_BODY_BYTES)
     if (
         item["method"] not in ("GET", "POST")
         or not isinstance(item["path"], str)
@@ -315,6 +326,9 @@ def _route(item: dict) -> Route:
         or not item["action"]
         or type(timeout_ms) is not int
         or not 0 < timeout_ms <= 12000
+        or type(request_body_bytes) is not int
+        or not 0 < request_body_bytes <= MAX_REQUEST_BODY_BYTES
+        or ("request_body_bytes" in item and (item["method"] != "POST" or "upload" in item))
     ):
         raise ProviderFault("INVALID_ARGUMENT", "路由格式无效", effect="NO_EFFECT")
     upload = None
@@ -332,4 +346,6 @@ def _route(item: dict) -> Route:
         ):
             raise ProviderFault("INVALID_ARGUMENT", "上传路由描述无效", effect="NO_EFFECT")
         upload = UploadRoute(**fields)
-    return Route(item["method"], item["path"], item["action"], upload, timeout_ms)
+    return Route(
+        item["method"], item["path"], item["action"], upload, timeout_ms, request_body_bytes
+    )

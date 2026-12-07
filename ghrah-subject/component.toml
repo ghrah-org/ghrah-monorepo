@@ -36,6 +36,7 @@ actions = [
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
+    "project_agent_branch_configuration", "project_agent_branch_configure",
     "room_member_list", "room_member_add", "room_member_remove",
     "room_chat_send", "room_chat_read", "room_member_set_default_branch",
     "message_send", "message_get",

@@ -5,10 +5,16 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
+from ghrah.agents.branch_configuration import (
+    BranchConfiguration,
+    BranchConfigurations,
+    ConfigurationSnapshot,
+)
 from ghrah.agents.directory import require_run, require_session
-from ghrah.communication.queries import ANCESTORS, validate_page
-from ghrah.communication.records import DeliveryClaim
+from ghrah.communication.queries import validate_page
+from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_schema import ANCESTORS, ensure_main_root, reserve_main
 from ghrah.validation import identifier, text_value
 
 type StepKind = Literal["model_requested", "model_replied", "tool_requested", "tool_returned"]
@@ -40,6 +46,7 @@ class ActionNode:
     call_id: str | None
     tool_name: str | None
     error_code: str | None
+    execution_generation: int
 
 
 class ActionChains:
@@ -47,6 +54,7 @@ class ActionChains:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+        self.configurations = BranchConfigurations(db)
 
     def branches(self, agent_id: str, session_id: str) -> tuple[ActionBranch, ...]:
         """读取有可见起点的分支及分支头。"""
@@ -119,6 +127,7 @@ class ActionChains:
         ).rowcount
         if not inserted:
             raise CoreError("BRANCH_NAME_CONFLICT", "会话下已有同名分支")
+        self.configurations.current(branch_id, session_id, node_id)
         return self._branch(session_id, branch_id)
 
     def node(self, agent_id: str, session_id: str, node_id: str) -> ActionNode:
@@ -132,59 +141,85 @@ class ActionChains:
             raise CoreError("NODE_NOT_FOUND", "会话的 ActionChain 节点不存在")
         return ActionNode(**row)
 
-    def begin(self, claim: DeliveryClaim) -> None:
-        """在领取事务内沿目标分支头追加轮次起点。"""
+    def configuration(self, session_id: str, branch_id: str) -> ConfigurationSnapshot:
+        """读取分支头对应的配置。"""
+        head = self._branch(session_id, branch_id).head_node_id
+        if head is None:
+            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "分支尚无初始节点")
+        return self.configurations.current(branch_id, session_id, head)
+
+    def configure(
+        self,
+        session_id: str,
+        branch_id: str,
+        expected_head: str,
+        configuration: BranchConfiguration,
+    ) -> tuple[ConfigurationSnapshot, bool]:
+        """在配置修订的分支头仍有效且空闲时追加节点。"""
+        current = self.configuration(session_id, branch_id)
+        if current.head_node_id != expected_head:
+            raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
+        active = self._db.execute(
+            "SELECT 1 FROM deliveries WHERE branch_id = ? AND state = 'processing'", (branch_id,)
+        ).fetchone()
+        if active:
+            raise CoreError("CONTEXT_BUSY", "分支仍有活动轮次")
+        if current.configuration == configuration:
+            return current, False
+        node_id = uuid4().hex
+        self._db.execute(
+            """INSERT INTO action_chain_nodes (node_id, session_id, branch_id, parent_node_id, kind)
+               VALUES (?, ?, ?, ?, 'configuration_changed')""",
+            (node_id, session_id, branch_id, expected_head),
+        )
+        return self.configurations.record(branch_id, node_id, configuration), True
+
+    def claimed_configuration(self, turn: TurnRecord) -> ConfigurationSnapshot:
+        """从该轮起点的父边读取实际领取时固定的配置。"""
+        row = self._db.execute(
+            "SELECT parent_node_id FROM action_chain_nodes "
+            "WHERE turn_id = ? AND kind = 'turn_started'",
+            (turn.turn_id,),
+        ).fetchone()
+        if row is None:
+            raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
+        delivery = turn.delivery
+        return self.configurations.at_node(delivery.branch_id, delivery.session_id, row[0])
+
+    def begin(self, turn: TurnRecord) -> ConfigurationSnapshot:
+        """在领取事务内固定分支配置并沿目标分支头追加轮次起点。"""
         if not self._db.in_transaction:
             raise RuntimeError("ActionChain 轮次起点必须与投递领取共同提交")
-        delivery = claim.turn.delivery
+        delivery = turn.delivery
         session_id, branch_id = delivery.session_id, delivery.branch_id
-        parent_id = self._branch(session_id, branch_id).head_node_id
-        if parent_id is None:
-            _, parent_id = self.ensure_main(session_id)
+        if self._branch(session_id, branch_id).head_node_id is None:
+            self.ensure_main(session_id)
+        snapshot = self.configuration(session_id, branch_id)
         self._db.execute(
             """INSERT INTO action_chain_nodes (
-                   node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, kind
-               ) VALUES (?, ?, ?, ?, ?, ?, 'turn_started')""",
+                   node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, kind,
+                   execution_generation
+               ) VALUES (?, ?, ?, ?, ?, ?, 'turn_started', ?)""",
             (
                 uuid4().hex,
                 session_id,
                 branch_id,
-                parent_id,
-                claim.turn.turn_id,
-                claim.run.instance_id,
+                snapshot.head_node_id,
+                turn.turn_id,
+                delivery.instance_id,
+                delivery.execution_generation,
             ),
         )
+        return snapshot
 
     def reserve_main(self, session_id: str) -> str:
         """在调用者的事务内取得或分配会话主分支地址，保留起点的按需创建。"""
-        if not self._db.in_transaction:
-            raise RuntimeError("主分支必须在事务内分配")
-        row = self._db.execute(
-            "SELECT branch_id FROM action_chain_branches WHERE session_id = ? AND name = 'main'",
-            (session_id,),
-        ).fetchone()
-        if row is not None:
-            return row["branch_id"]
-        branch_id = uuid4().hex
-        self._db.execute(
-            "INSERT INTO action_chain_branches (branch_id, session_id, name) VALUES (?, ?, 'main')",
-            (branch_id, session_id),
-        )
-        return branch_id
+        return reserve_main(self._db, session_id)
 
     def ensure_main(self, session_id: str) -> tuple[str, str]:
         """在调用者的事务内取得或建立会话的主分支和根。"""
-        branch_id = self.reserve_main(session_id)
-        head = self._db.execute(
-            "SELECT head_node_id FROM action_chain_branches WHERE branch_id = ?", (branch_id,)
-        ).fetchone()["head_node_id"]
-        if head is None:
-            head = uuid4().hex
-            self._db.execute(
-                "INSERT INTO action_chain_nodes (node_id, session_id, branch_id, kind) "
-                "VALUES (?, ?, ?, 'root')",
-                (head, session_id, branch_id),
-            )
+        branch_id, head = ensure_main_root(self._db, session_id)
+        self.configurations.current(branch_id, session_id, head)
         return branch_id, head
 
     def step(
@@ -199,16 +234,17 @@ class ActionChains:
         cursor = self._db.execute(
             """INSERT INTO action_chain_nodes (
                    node_id, session_id, branch_id, parent_node_id, turn_id, instance_id,
-                   kind, call_id, tool_name
+                   kind, call_id, tool_name, execution_generation
                )
                SELECT ?, n.session_id, n.branch_id, b.head_node_id, t.turn_id,
-                      d.instance_id, ?, ?, ?
+                      d.instance_id, ?, ?, ?, d.execution_generation
                FROM turns t JOIN deliveries d USING (delivery_id)
                JOIN agent_runs r ON r.agent_id = d.agent_id AND r.instance_id = d.instance_id
                JOIN action_chain_nodes n ON n.turn_id = t.turn_id AND n.kind = 'turn_started'
                JOIN action_chain_branches b ON b.branch_id = n.branch_id
                WHERE t.turn_id = ? AND d.agent_id = ? AND d.instance_id = ?
-                   AND d.state = 'processing' AND r.active""",
+                   AND d.state = 'processing' AND r.active AND d.execution_generation = ?
+                   AND d.delivery_id = ? AND d.branch_id = ?""",
             (
                 uuid4().hex,
                 kind,
@@ -217,6 +253,9 @@ class ActionChains:
                 claim.turn.turn_id,
                 claim.run.agent_id,
                 claim.run.instance_id,
+                claim.turn.delivery.execution_generation,
+                claim.turn.delivery.delivery_id,
+                claim.turn.delivery.branch_id,
             ),
         )
         if cursor.rowcount != 1:

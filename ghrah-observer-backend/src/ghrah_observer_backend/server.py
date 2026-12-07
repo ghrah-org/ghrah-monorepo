@@ -12,13 +12,13 @@ from aiohttp import web
 
 from .forward import ForwardError, invoke
 from .forward import error as _error
-from .registry import Registry
+from .registry import DEFAULT_REQUEST_BODY_BYTES, Registry
 from .uploads import upload
 
 
 def application(registry: Registry, shell: Path) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
-    app = web.Application(client_max_size=16384)
+    app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
 
     async def index(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(shell / "index.html")
@@ -66,7 +66,7 @@ def application(registry: Registry, shell: Path) -> web.Application:
                 return _error("INVALID_ORIGIN", 403)
             if route.upload is None:
                 try:
-                    body = await request.read()
+                    body = await request.clone(client_max_size=route.request_body_bytes).read()
                 except web.HTTPRequestEntityTooLarge:
                     return _error("INVALID_ARGUMENT", 413)
                 if body:

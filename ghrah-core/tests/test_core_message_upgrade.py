@@ -3,7 +3,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
-from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.communication.records import (
     BranchTarget,
@@ -64,6 +64,7 @@ def _legacy_database(path, version: int, *, wrong_reply_session: bool = False):
         other = core.agents.create_session(agent.agent_id, "另一会话")
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA foreign_keys = ON")
+        _use_v12_schema(db)
         _remove_action_chains(db)
         db.executescript(
             "DROP TABLE model_usage; DROP TABLE turns; DROP TABLE deliveries; DROP TABLE messages;"
@@ -111,7 +112,25 @@ def _remove_action_chains(db: sqlite3.Connection) -> None:
     """)
 
 
+def _use_v12_schema(db: sqlite3.Connection) -> None:
+    db.executescript("""
+        DROP TRIGGER seed_session_configuration;
+        DROP TRIGGER follow_branch_configuration_head;
+        DROP TABLE branch_configuration_snapshots;
+        DROP TABLE node_configurations;
+        DROP TABLE session_configuration_seeds;
+        DROP TRIGGER action_chain_check_turn;
+        DROP TRIGGER action_chain_settle_turn;
+        ALTER TABLE action_chain_nodes DROP COLUMN execution_generation;
+        ALTER TABLE deliveries DROP COLUMN execution_generation;
+        ALTER TABLE model_usage DROP COLUMN execution_generation;
+    """)
+    db.execute(ACTION_CHAIN_CHECK_TURN)
+    db.execute(ACTION_CHAIN_SETTLE_TURN)
+
+
 def _use_v10_message_tables(db: sqlite3.Connection) -> None:
+    _use_v12_schema(db)
     db.execute("DROP TRIGGER IF EXISTS action_chain_check_turn")
     db.execute("DROP TRIGGER IF EXISTS action_chain_settle_turn")
     db.execute(_message_table("messages_old", branch_routes=False))
@@ -464,6 +483,7 @@ def test_v11_room_receipt_replays_original_branch_after_upgrade(tmp_path):
             agent, main.session_id, main.branch_id, main.head_node_id, "新默认分支", "fork"
         )
     with closing(sqlite3.connect(database)) as db, db:
+        _use_v12_schema(db)
         db.execute("ALTER TABLE messages DROP COLUMN room_explicit_target")
         db.execute("PRAGMA user_version = 11")
     with open_core(database) as core:
@@ -471,3 +491,87 @@ def test_v11_room_receipt_replays_original_branch_after_upgrade(tmp_path):
             "viewer", (RoomTarget(agent, main.session_id, fork["branch_id"]),), request, room=room
         )
         assert not replay.created and replay.turns == first.turns
+
+
+def test_v12_branch_configuration_backfills_historical_roots(tmp_path):
+    db_path = tmp_path / "core.db"
+    with open_core(db_path, templates=(AgentTemplate("worker", "old", "旧默认"),)) as core:
+        agent = core.agents.create("已有 Agent", "worker").agent_id
+        session, _ = core.contexts.create(agent, "旧分支上下文", "create")
+        (main,) = core.action_chains.branches(agent, session["session_id"])
+        fork, _ = core.contexts.fork(
+            agent, main.session_id, main.branch_id, main.head_node_id, "旧派生分支", "fork"
+        )
+        core.agents.update_config(
+            agent, expected_revision=0, model_endpoint="migration", system_prompt="迁移时默认"
+        )
+    with closing(sqlite3.connect(db_path)) as db, db:
+        _use_v12_schema(db)
+        db.execute("PRAGMA user_version = 12")
+    with open_core(db_path) as core:
+        for branch_id in (main.branch_id, fork["branch_id"]):
+            snapshot = core.contexts.configuration(agent, main.session_id, branch_id)
+            assert snapshot["origin"] == "migration"
+            assert snapshot["source_node_id"] == main.head_node_id
+            assert snapshot["configuration"]["model_endpoint"] == "migration"
+        assert core.action_chains.branches(agent, main.session_id)[0] == main
+
+
+@pytest.mark.parametrize("version", [12, 13])
+def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, version):
+    database = tmp_path / "core.db"
+    project = "a" * 32
+    with open_core(database) as core:
+        agent, _ = core.agents.create_project_agent(
+            ProjectAgentSource(project, "create", "fp", 1, 5, 10),
+            AgentTemplate("worker", "model", "创建时提示词"),
+            tuple,
+        )
+        empty, _ = core.agents.ensure_room_session(project, agent, "b" * 32)
+        queued, _ = core.agents.ensure_room_session(project, agent, "c" * 32)
+        completed, _ = core.agents.ensure_room_session(project, agent, "d" * 32)
+        queued_address = core.messages.default_target(agent, queued.session_id)
+        run = core.agents.attach_run(agent, "instance")
+        core.messages.accept_external(agent, agent, completed.session_id, Submission("first", "一"))
+        claim = core.messages.claim(run)
+        assert claim is not None
+        reply = MeteredReply("dialogue", "model", "model", "回复", None, TokenUsage(10, 4))
+        core.usage.record(claim, reply)
+        core.action_chains.step(claim, "model_replied", call_id=reply.call_id)
+        core.messages.complete(claim, reply.text)
+        core.usage.record_compaction(claim.turn, replace(reply, call_id="summary"))
+        (completed_head,) = core.action_chains.branches(agent, completed.session_id)
+        core.messages.accept_external_many("viewer", (queued_address,), Submission("second", "二"))
+
+    with closing(sqlite3.connect(database)) as db, db:
+        for session in (empty, queued):
+            db.execute(
+                "UPDATE action_chain_branches SET head_node_id = NULL WHERE session_id = ?",
+                (session.session_id,),
+            )
+            db.execute("DELETE FROM action_chain_nodes WHERE session_id = ?", (session.session_id,))
+        db.execute("DELETE FROM action_chain_branches WHERE session_id = ?", (empty.session_id,))
+        db.execute("UPDATE model_usage SET execution_generation = 0 WHERE call_id = 'dialogue'")
+        if version == 12:
+            _use_v12_schema(db)
+        db.execute(f"PRAGMA user_version = {version}")
+
+    with open_core(database) as core:
+        (empty_branch,) = core.action_chains.branches(agent, empty.session_id)
+        (queued_branch,) = core.action_chains.branches(agent, queued.session_id)
+        assert queued_branch.branch_id == queued_address.branch_id
+        assert core.action_chains.branches(agent, completed.session_id) == (completed_head,)
+        for branch in (empty_branch, queued_branch):
+            configuration = core.contexts.configuration(agent, branch.session_id, branch.branch_id)
+            assert configuration["source_node_id"] == branch.head_node_id
+            assert configuration["configuration"]["system_prompt"] == "创建时提示词"
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert db.execute(
+                """SELECT u.execution_generation, n.execution_generation, u.input_tokens
+                   FROM model_usage u JOIN action_chain_nodes n USING (call_id)
+                   WHERE u.call_id = 'dialogue'"""
+            ).fetchone() == (1, 1, 10)
+            assert db.execute(
+                "SELECT execution_generation FROM model_usage WHERE call_id = 'summary'"
+            ).fetchone() == (0,)

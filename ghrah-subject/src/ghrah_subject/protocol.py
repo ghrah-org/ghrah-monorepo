@@ -13,7 +13,12 @@ from ghrah_kernel.provider import ProviderResult
 
 from . import agent_messages, room_attachments
 from .agent_access import ProjectAgentAccess
-from .agent_manager_contract import ABILITY_WRITES, CONTEXT_WRITES, MANAGER_ACTIONS
+from .agent_manager_contract import (
+    ABILITY_WRITES,
+    BRANCH_CONFIGURE,
+    CONTEXT_WRITES,
+    MANAGER_ACTIONS,
+)
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
@@ -107,6 +112,7 @@ ADMISSION_WRITES = frozenset(
         "project_agent_archive",
         *ABILITY_WRITES,
         *CONTEXT_WRITES,
+        BRANCH_CONFIGURE,
     )
 )
 

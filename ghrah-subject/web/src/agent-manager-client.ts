@@ -19,8 +19,14 @@ export interface ChainBranch {
 export const nodeLabels: Readonly<Record<string, string>> = {
   root: "会话起点", turn_started: "轮次开始", model_requested: "请求模型", model_replied: "模型回执",
   tool_requested: "请求工具", tool_returned: "工具回执", turn_completed: "轮次完成",
-  turn_failed: "轮次失败", turn_interrupted: "轮次中断",
+  turn_failed: "轮次失败", turn_interrupted: "轮次中断", configuration_changed: "分支配置变更",
 };
+
+export interface BranchConfigurationSnapshot {
+  branch_id: string;
+  head_node_id: string;
+  configuration: Record<string, unknown> & { model_endpoint: string | null; system_prompt: string };
+}
 
 export interface ChainNode {
   node_id: string;
@@ -107,6 +113,21 @@ function ability(value: unknown): AgentAbility {
     ref: abilityRef(data), description: text(data.description),
     allowed: data.allowed, grantable: data.grantable, bindable: data.bindable,
     source: nullable(data.source), bindings: rows(data.bindings, text),
+  };
+}
+
+export function branchConfiguration(value: unknown, branchId: string): BranchConfigurationSnapshot {
+  const snapshot = record(value);
+  if (snapshot.branch_id !== branchId) throw new TypeError("分支配置回执归属不符");
+  const configuration = record(snapshot.configuration);
+  return {
+    branch_id: branchId,
+    head_node_id: text(snapshot.head_node_id),
+    configuration: {
+      ...configuration,
+      model_endpoint: nullable(configuration.model_endpoint),
+      system_prompt: text(configuration.system_prompt),
+    },
   };
 }
 

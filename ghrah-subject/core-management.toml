@@ -45,6 +45,7 @@ actions = [
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
+    "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_message_send", "project_agent_message_get",
 ]
 

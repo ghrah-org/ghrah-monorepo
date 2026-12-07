@@ -2,7 +2,20 @@
 
 import sqlite3
 
-from ghrah.persistence.action_chain_schema import ACTION_CHAIN_SCHEMA, ACTION_CHAIN_TRIGGERS
+from ghrah.agents.directory import AgentSession
+from ghrah.persistence.action_chain_schema import (
+    ACTION_CHAIN_SCHEMA,
+    ACTION_CHAIN_TRIGGERS,
+    CONFIGURABLE_ACTION_CHAIN_SCHEMA,
+    CONFIGURABLE_ACTION_CHAIN_TRIGGERS,
+    ensure_main_root,
+    upgrade_action_chain,
+)
+from ghrah.persistence.branch_configuration_schema import (
+    BRANCH_CONFIGURATION_SCHEMA,
+    SEED_NEW_SESSION,
+    migrate_branch_configurations,
+)
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
 from ghrah.persistence.message_schema import (
@@ -13,7 +26,7 @@ from ghrah.persistence.message_schema import (
     migrate_message_deliveries,
 )
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 14
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 _DEFAULT_BRANCH_ID = "default"
@@ -53,6 +66,15 @@ MODEL_USAGE_SCHEMA = (
 )
 
 
+DELIVERY_GENERATION = """
+ALTER TABLE deliveries ADD COLUMN execution_generation INTEGER NOT NULL DEFAULT 0
+CHECK (execution_generation >= 0)
+"""
+USAGE_GENERATION = """
+ALTER TABLE model_usage ADD COLUMN execution_generation INTEGER NOT NULL DEFAULT 0
+CHECK (execution_generation >= 0)
+"""
+
 SCHEMA = (
     """
     CREATE TABLE agents (
@@ -83,6 +105,7 @@ SCHEMA = (
     """,
     "CREATE UNIQUE INDEX active_agent_run ON agent_runs (agent_id) WHERE active = 1",
     *MESSAGE_SCHEMA,
+    DELIVERY_GENERATION,
     """
     CREATE TABLE ability_packages (
         package TEXT NOT NULL,
@@ -138,9 +161,12 @@ SCHEMA = (
     """,
     PROJECT_AGENT_SOURCES,
     *MODEL_USAGE_SCHEMA,
-    *ACTION_CHAIN_SCHEMA,
-    *ACTION_CHAIN_TRIGGERS,
+    USAGE_GENERATION,
+    *CONFIGURABLE_ACTION_CHAIN_SCHEMA,
+    *CONFIGURABLE_ACTION_CHAIN_TRIGGERS,
     *CONTEXT_SCHEMA,
+    *BRANCH_CONFIGURATION_SCHEMA,
+    SEED_NEW_SESSION,
 )
 
 
@@ -203,12 +229,50 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 migrate_branch_delivery(db)
                 for statement in ACTION_CHAIN_TRIGGERS:
                     db.execute(statement)
-            db.execute(ROOM_ROUTE_UPGRADE)
+            if version < 12:
+                db.execute(ROOM_ROUTE_UPGRADE)
+            if version < 13:
+                db.execute(DELIVERY_GENERATION)
+                db.execute(
+                    "UPDATE deliveries SET execution_generation = 1 WHERE instance_id IS NOT NULL"
+                )
+                db.execute(USAGE_GENERATION)
+                upgrade_action_chain(db)
+                for statement in BRANCH_CONFIGURATION_SCHEMA:
+                    db.execute(statement)
+                migrate_branch_configurations(db)
+                db.execute(SEED_NEW_SESSION)
+            _backfill_room_roots(db)
+            _backfill_usage_generations(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     finally:
         db.execute("PRAGMA foreign_keys = ON")
+
+
+def _backfill_room_roots(db: sqlite3.Connection) -> None:
+    rows = db.execute("""
+        SELECT s.agent_id, s.session_id, s.name, p.project_id
+        FROM sessions s JOIN project_agent_sources p USING (agent_id)
+        LEFT JOIN action_chain_branches b ON b.session_id = s.session_id AND b.name = 'main'
+        WHERE s.name GLOB 'room/*' AND b.head_node_id IS NULL
+    """).fetchall()
+    for agent_id, session_id, name, project_id in rows:
+        room = AgentSession(agent_id, session_id, name).room_scope
+        if room is not None and room[0] == project_id:
+            ensure_main_root(db, session_id)
+
+
+def _backfill_usage_generations(db: sqlite3.Connection) -> None:
+    # v13 的新对话计量已保存领取代次，零值来自更早的单次领取实现。
+    db.execute("""
+        UPDATE model_usage AS usage
+        SET execution_generation = delivery.execution_generation
+        FROM turns JOIN deliveries AS delivery USING (delivery_id)
+        WHERE usage.turn_id = turns.turn_id AND usage.purpose = 'dialogue'
+          AND usage.execution_generation = 0 AND delivery.execution_generation > 0
+    """)
 
 
 def _import_fixed_chat(db: sqlite3.Connection) -> None:

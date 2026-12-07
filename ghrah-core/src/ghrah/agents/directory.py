@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_schema import ensure_main_root
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier, text_value
 
@@ -151,6 +152,7 @@ class AgentDirectory:
             raise CoreError("TEMPLATE_NOT_FOUND", "Agent 模板不存在")
         with transaction(self._db) as db:
             agent_id = self._insert(db, name, template)
+            self.create_session(agent_id, "default")
         return self.get(agent_id)
 
     def _insert(self, db: sqlite3.Connection, name: str, template: AgentTemplate) -> str:
@@ -164,10 +166,6 @@ class AgentDirectory:
         )
         if cursor.rowcount != 1:
             raise CoreError("AGENT_NAME_CONFLICT", "Agent 名称已存在")
-        db.execute(
-            "INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, 'default')",
-            (agent_id, uuid4().hex),
-        )
         return agent_id
 
     def create_project_agent(
@@ -207,6 +205,7 @@ class AgentDirectory:
                     source.communication_timeout,
                 ),
             )
+            self.create_session(agent_id, "default")
         return agent_id, True
 
     def project_agent(self, project_id: str, agent_id: str) -> dict:
@@ -279,7 +278,7 @@ class AgentDirectory:
     def ensure_room_session(
         self, project_id: str, agent_id: str, room_id: str
     ) -> tuple[AgentSession, bool]:
-        """为项目中的 Agent 和 Room 建立稳定会话，重试返回同一个会话。"""
+        """建立 Room 的会话和初始主分支，重试返回同一个会话。"""
         identifier(room_id, "Room 标识")
         name = f"room/{project_id}/{room_id}"
         with transaction(self._db):
@@ -290,7 +289,9 @@ class AgentDirectory:
             ).fetchone()
             if existing is not None:
                 return AgentSession(*existing), False
-            return self.create_session(agent_id, name), True
+            session = self.create_session(agent_id, name)
+            ensure_main_root(self._db, session.session_id)
+            return session, True
 
     def sessions(self, agent_id: str) -> tuple[AgentSession, ...]:
         """列出指定 Agent 的会话。"""
