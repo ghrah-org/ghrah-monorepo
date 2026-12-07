@@ -103,12 +103,19 @@ async def _edition(manifest: Path, environment: dict[str, str]):
 
         async with ClientSession() as session:
 
-            async def call(action: str, args: dict | None = None):
-                url = f"{base}/api/subject/{action}"
+            async def call(
+                action: str, args: dict | None = None, *, expected_error: str | None = None
+            ):
+                url = (
+                    f"{base}{action}" if action.startswith("/") else f"{base}/api/subject/{action}"
+                )
                 request = session.get(url) if args is None else session.post(url, json=args)
                 async with request as response:
                     result = await response.json()
-                    assert response.ok, (action, response.status, result)
+                    if expected_error is None:
+                        assert response.ok, (action, response.status, result)
+                    else:
+                        assert not response.ok and result.get("error") == expected_error, result
                     return result
 
             yield call
@@ -412,4 +419,133 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                 assert node.error_code == outcome.delivery.error
     finally:
         release.set()
+        await runner.cleanup()
+
+
+async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ancestors(tmp_path):
+    requests: dict[str, list[str]] = {}
+
+    async def infer(request):
+        payload = await request.json()
+        inputs = [row["content"] for row in payload["messages"]]
+        requests[inputs[-1]] = inputs
+        return web.json_response({"choices": [{"message": {"content": f"回复 {inputs[-1]}"}}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = _manifest(tmp_path, runner.addresses[0][1])
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        database = tmp_path / "core/core.sqlite3"
+        async with _edition(manifest, {}) as call:
+            agent, ((room_a, session), (room_b, _)) = await _create_agent(call, workspace)
+            await call("project/project-agent-start", agent)
+            room = {**agent, "room_id": room_a.room_id}
+            route = "/api/project-room/messages"
+
+            async def send(text, scope=room, **extra):
+                return await call(
+                    route,
+                    {**scope, "text": text, "client_request_id": text.encode().hex(), **extra},
+                )
+
+            initial = await send("共同基点")
+            (original,) = initial["deliveries"]
+            await _wait_state(database, original["turn_id"], "completed")
+            chain = {**agent, "session_id": session.session_id, "branch_id": original["branch_id"]}
+            ancestry = await call("project/project-agent-chain-history", chain)
+            base = next(node for node in ancestry["items"] if node["kind"] == "turn_completed")
+
+            for text, scope in (
+                ("基点以后的主线", room),
+                ("另一个 Room", {**agent, "room_id": room_b.room_id}),
+            ):
+                (delivery,) = (await send(text, scope))["deliveries"]
+                await _wait_state(database, delivery["turn_id"], "completed")
+
+            fork = await call(
+                "project/project-agent-chain-fork",
+                {**chain, "node_id": base["node_id"], "name": "试验", "request_id": "fork"},
+            )
+            branch_id = fork["branch_id"]
+            switched = await call(
+                "/api/project-room/default-branch",
+                {**room, "branch_id": branch_id, "expected_revision": 1},
+            )
+            assert switched["default_branch_id"] == branch_id
+            members = await call(
+                "project/room-member-list",
+                {"project_id": room_a.project_id, "room_id": room_a.room_id},
+            )
+            assert members["items"][0]["default_branch_id"] == branch_id
+
+            replay = await send("共同基点")
+            assert not replay["created"] and replay["message_id"] == initial["message_id"]
+            assert replay["deliveries"] == [{**original, "state": "completed"}]
+            for text in ("派生第一轮", "派生第二轮"):
+                (delivery,) = (await send(text))["deliveries"]
+                assert delivery["branch_id"] == branch_id
+                await _wait_state(database, delivery["turn_id"], "completed")
+
+            (main_delivery,) = (await send("显式发送给主线", branch_id=original["branch_id"]))[
+                "deliveries"
+            ]
+            await _wait_state(database, main_delivery["turn_id"], "completed")
+            assert main_delivery["branch_id"] == original["branch_id"]
+            await call(
+                route,
+                {
+                    **room,
+                    "text": "共同基点",
+                    "client_request_id": "共同基点".encode().hex(),
+                    "branch_id": original["branch_id"],
+                },
+                expected_error="IDEMPOTENCY_CONFLICT",
+            )
+            await call(
+                route,
+                {
+                    **agent,
+                    "room_id": room_b.room_id,
+                    "text": "跨 Room",
+                    "client_request_id": "other-room",
+                    "branch_id": branch_id,
+                },
+                expected_error="BRANCH_NOT_FOUND",
+            )
+            transcript = await call(
+                "/api/project-room/transcript",
+                {"project_id": room_a.project_id, "room_id": room_a.room_id},
+            )
+            assert {row["branch_id"] for row in transcript["turns"]} == {
+                original["branch_id"],
+                branch_id,
+            }
+        async with _edition(manifest, {}) as call:
+            after_restart = await call(
+                "/api/project-room/messages",
+                {**room, "text": "共同基点", "client_request_id": "共同基点".encode().hex()},
+            )
+            assert after_restart == replay
+            continued = await call(
+                "/api/project-room/messages",
+                {**room, "text": "重启后的派生分支", "client_request_id": "after-restart"},
+            )
+            assert continued["deliveries"][0]["branch_id"] == branch_id
+        assert requests["派生第一轮"] == ["采用项目模型", "共同基点", "回复 共同基点", "派生第一轮"]
+        assert requests["派生第二轮"] == [
+            "采用项目模型",
+            "共同基点",
+            "回复 共同基点",
+            "派生第一轮",
+            "回复 派生第一轮",
+            "派生第二轮",
+        ]
+        assert "基点以后的主线" in requests["显式发送给主线"]
+        assert "派生第一轮" not in requests["显式发送给主线"]
+    finally:
         await runner.cleanup()

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -122,6 +122,9 @@ ALTER TABLE projects ADD COLUMN on_restart TEXT NOT NULL DEFAULT 'resume'
 """
 
 
+ROOM_BRANCH_UPGRADE = "ALTER TABLE room_members ADD COLUMN default_branch_id TEXT;"
+
+
 class SubjectError(ValueError):
     """可投影到 Scheme 和 Web 接口的领域错误。"""
 
@@ -159,17 +162,18 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 db.executescript(
                     f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
                     f"{ROOM_MEMBERS_SCHEMA} {ROOM_ATTACHMENTS_SCHEMA} {PROJECT_RECOVERY_UPGRADE} "
-                    f"PRAGMA application_id = {APPLICATION_ID}; "
+                    f"{ROOM_BRANCH_UPGRADE} PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
-            elif owner == APPLICATION_ID and version in (1, 2, 3, 4, 5):
+            elif owner == APPLICATION_ID and 1 <= version < SCHEMA_VERSION:
                 template_upgrade = TEMPLATE_SCHEMA if version == 1 else ""
                 agent_upgrade = AGENT_SCHEMA if version <= 2 else ""
                 member_upgrade = ROOM_MEMBERS_SCHEMA if version <= 3 else ""
                 attachment_upgrade = ROOM_ATTACHMENTS_SCHEMA if version <= 4 else ""
+                recovery_upgrade = PROJECT_RECOVERY_UPGRADE if version <= 5 else ""
                 db.executescript(
                     f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {member_upgrade} "
-                    f"{attachment_upgrade} {PROJECT_RECOVERY_UPGRADE} "
+                    f"{attachment_upgrade} {recovery_upgrade} {ROOM_BRANCH_UPGRADE} "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):

@@ -6,17 +6,10 @@ from typing import Literal
 from uuid import uuid4
 
 from ghrah.agents.directory import require_run, require_session
-from ghrah.communication.queries import validate_page
+from ghrah.communication.queries import ANCESTORS, validate_page
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value
-
-_ANCESTORS = """WITH RECURSIVE ancestors(node_id, parent_node_id) AS (
-    SELECT node_id, parent_node_id FROM action_chain_nodes WHERE node_id = ?
-    UNION ALL
-    SELECT n.node_id, n.parent_node_id FROM action_chain_nodes n
-    JOIN ancestors a ON n.node_id = a.parent_node_id
-) """
 
 type StepKind = Literal["model_requested", "model_replied", "tool_requested", "tool_returned"]
 
@@ -28,7 +21,7 @@ class ActionBranch:
     branch_id: str
     session_id: str
     name: str
-    head_node_id: str
+    head_node_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,10 +49,12 @@ class ActionChains:
         self._db = db
 
     def branches(self, agent_id: str, session_id: str) -> tuple[ActionBranch, ...]:
-        """读取已存在的分支及分支头，尚未运行的会话返回空目录。"""
+        """读取有可见起点的分支及分支头。"""
         require_session(self._db, agent_id, session_id)
         rows = self._db.execute(
-            "SELECT * FROM action_chain_branches WHERE session_id = ? ORDER BY name", (session_id,)
+            "SELECT * FROM action_chain_branches WHERE session_id = ? "
+            "AND head_node_id IS NOT NULL ORDER BY name",
+            (session_id,),
         )
         return tuple(ActionBranch(**row) for row in rows)
 
@@ -85,7 +80,7 @@ class ActionChains:
             )
         else:
             rows = self._db.execute(
-                _ANCESTORS
+                ANCESTORS
                 + """SELECT n.* FROM ancestors a JOIN action_chain_nodes n USING (node_id)
                 WHERE n.sequence <= ? ORDER BY n.sequence DESC LIMIT ?""",
                 (branch.head_node_id, upper_sequence, limit),
@@ -111,7 +106,7 @@ class ActionChains:
         text_value(name, "分支名称", max_length=128)
         source = self._branch(session_id, source_branch_id)
         match = self._db.execute(
-            _ANCESTORS + "SELECT 1 FROM ancestors WHERE node_id = ? LIMIT 1",
+            ANCESTORS + "SELECT 1 FROM ancestors WHERE node_id = ? LIMIT 1",
             (source.head_node_id, node_id),
         ).fetchone()
         if match is None:
@@ -138,11 +133,14 @@ class ActionChains:
         return ActionNode(**row)
 
     def begin(self, claim: DeliveryClaim) -> None:
-        """在投递领取事务内初始化主分支并追加轮次起点。"""
+        """在领取事务内沿目标分支头追加轮次起点。"""
         if not self._db.in_transaction:
             raise RuntimeError("ActionChain 轮次起点必须与投递领取共同提交")
-        session_id = claim.turn.delivery.session_id
-        branch_id, parent_id = self.ensure_main(session_id)
+        delivery = claim.turn.delivery
+        session_id, branch_id = delivery.session_id, delivery.branch_id
+        parent_id = self._branch(session_id, branch_id).head_node_id
+        if parent_id is None:
+            _, parent_id = self.ensure_main(session_id)
         self._db.execute(
             """INSERT INTO action_chain_nodes (
                    node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, kind
@@ -157,29 +155,37 @@ class ActionChains:
             ),
         )
 
-    def ensure_main(self, session_id: str) -> tuple[str, str]:
-        """在调用者的事务内取得或建立会话的主分支和根。"""
+    def reserve_main(self, session_id: str) -> str:
+        """在调用者的事务内取得或分配会话主分支地址，保留起点的按需创建。"""
         if not self._db.in_transaction:
-            raise RuntimeError("主分支必须在上下文或轮次事务内创建")
-        branch = self._db.execute(
-            "SELECT branch_id, head_node_id FROM action_chain_branches "
-            "WHERE session_id = ? AND name = 'main'",
+            raise RuntimeError("主分支必须在事务内分配")
+        row = self._db.execute(
+            "SELECT branch_id FROM action_chain_branches WHERE session_id = ? AND name = 'main'",
             (session_id,),
         ).fetchone()
-        if branch is None:
-            branch_id, root_id = uuid4().hex, uuid4().hex
-            self._db.execute(
-                "INSERT INTO action_chain_branches (branch_id, session_id, name) "
-                "VALUES (?, ?, 'main')",
-                (branch_id, session_id),
-            )
+        if row is not None:
+            return row["branch_id"]
+        branch_id = uuid4().hex
+        self._db.execute(
+            "INSERT INTO action_chain_branches (branch_id, session_id, name) VALUES (?, ?, 'main')",
+            (branch_id, session_id),
+        )
+        return branch_id
+
+    def ensure_main(self, session_id: str) -> tuple[str, str]:
+        """在调用者的事务内取得或建立会话的主分支和根。"""
+        branch_id = self.reserve_main(session_id)
+        head = self._db.execute(
+            "SELECT head_node_id FROM action_chain_branches WHERE branch_id = ?", (branch_id,)
+        ).fetchone()["head_node_id"]
+        if head is None:
+            head = uuid4().hex
             self._db.execute(
                 "INSERT INTO action_chain_nodes (node_id, session_id, branch_id, kind) "
                 "VALUES (?, ?, ?, 'root')",
-                (root_id, session_id, branch_id),
+                (head, session_id, branch_id),
             )
-            return branch_id, root_id
-        return branch["branch_id"], branch["head_node_id"]
+        return branch_id, head
 
     def step(
         self,

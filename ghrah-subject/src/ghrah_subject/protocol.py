@@ -11,7 +11,7 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
-from . import room_attachments
+from . import agent_messages, room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_manager_contract import ABILITY_WRITES, CONTEXT_WRITES, MANAGER_ACTIONS
 from .agent_store import AgentStore
@@ -19,7 +19,7 @@ from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import READ, SEND, RoomChat
+from .room_chat import READ, SEND, SET_DEFAULT, RoomChat
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .room_members import RoomMembers
 from .rooms import Rooms
@@ -44,7 +44,16 @@ WORKSPACE_RUNTIME = (
 )
 SCOPES = (
     (r"/", ("project_list", "project_create")),
-    (PROJECT, ("project_get", "project_update", "project_archive", "project_restore")),
+    (
+        PROJECT,
+        (
+            "project_get",
+            "project_update",
+            "project_archive",
+            "project_restore",
+            *agent_messages.ACTIONS,
+        ),
+    ),
     (PROJECT + r"/rooms", ("room_list", "room_create")),
     (
         PROJECT + rf"/rooms/(?P<room_id>{PATH_ID})",
@@ -68,7 +77,8 @@ ACTIONS = tuple(
     action
     for _, group in SCOPES
     for action in group
-    if action not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS, room_attachments.READ)
+    if action
+    not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS, *agent_messages.ACTIONS, room_attachments.READ)
 )
 SCOPES += (
     (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
@@ -86,6 +96,8 @@ REQUEST_ACTIONS = frozenset(
 ADMISSION_WRITES = frozenset(
     (
         SEND,
+        SET_DEFAULT,
+        agent_messages.SEND,
         "room_member_add",
         "room_member_remove",
         "room_archive",
@@ -186,7 +198,16 @@ class ProjectProtocol:
                 self.attachments,
                 attachments_enabled=attachments_enabled,
             )
-            candidates.update({SEND: chat.send, READ: chat.read})
+            messages = agent_messages.AgentMessages(caller, target, self.agent_access, self._agents)
+            candidates.update(
+                {
+                    SEND: chat.send,
+                    READ: chat.read,
+                    SET_DEFAULT: chat.set_default_branch,
+                    agent_messages.SEND: messages.send,
+                    agent_messages.GET: messages.get,
+                }
+            )
         self._handlers: dict[str, tuple[Callable, Signature]] = {
             action: (handler, signature(handler)) for action, handler in candidates.items()
         }
@@ -225,7 +246,7 @@ class ProjectProtocol:
             else (context.caller_domain_id or context.session_id,)
             if action in WORKSPACE_RUNTIME
             else (context,)
-            if action in CHAT_ACTIONS
+            if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
             else ()
         )
         handler, handler_signature = self._handlers[action]

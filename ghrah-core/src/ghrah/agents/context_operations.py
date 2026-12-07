@@ -108,7 +108,7 @@ class ContextOperations:
         name: str,
         request_id: str,
     ) -> tuple[dict, bool]:
-        """从来源分支的节点派生一个浏览用分支，原分支继续执行。"""
+        """从来源分支的节点派生新分支，保留原分支的进度。"""
         text_value(name, "分支名称", max_length=128)
         name = name.strip()
         signature = json.dumps([session_id, branch_id, node_id, name])
@@ -166,6 +166,8 @@ class ContextOperations:
         if checkpoint and (checkpoint["project_id"], checkpoint["room_id"]) != scope:
             raise CoreError("CONTEXT_CONFLICT", "上下文摘要的 Room 归属不符")
         where = """WHERE d.agent_id = ? AND d.session_id = ?
+                   AND d.branch_id = (SELECT branch_id FROM action_chain_branches
+                                      WHERE session_id = d.session_id AND name = 'main')
                    AND m.project_id IS ? AND m.room_id IS ? AND d.state = 'completed'
                    AND d.reply_message_id IS NOT NULL AND d.sequence > ?"""
         params = (run.agent_id, session_id, *scope, covered)

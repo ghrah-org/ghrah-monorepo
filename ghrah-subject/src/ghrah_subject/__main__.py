@@ -11,7 +11,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
-from . import room_attachments, room_chat, storage_settings
+from . import agent_messages, room_attachments, room_chat, storage_settings
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
@@ -50,6 +50,7 @@ SCHEMES = [
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
             *ROOM_CHAT_ACTIONS,
+            *agent_messages.ACTIONS,
             *room_attachments.ACTIONS,
             storage_settings.ACTION,
         ],
@@ -139,12 +140,12 @@ async def run() -> None:
         room_chat_enabled = config.get("room_chat", False)
         if type(room_chat_enabled) is not bool:
             raise ValueError("room_chat 必须是布尔值")
-        if room_chat_enabled and (
-            not agent_routes or not set(ROOM_CHAT_ACTIONS) <= set(observer_actions)
-        ):
+        required_chat = {room_chat.SEND, room_chat.READ}
+        if room_chat_enabled and (not agent_routes or not required_chat <= set(observer_actions)):
             raise ValueError("启用 room_chat 需要项目 Agent 控制通道和 Observer 聊天动作许可")
-        chat_routes = room_chat.browser_routes() if room_chat_enabled else []
-        chat_actions = ROOM_CHAT_ACTIONS if room_chat_enabled else ()
+        set_default = room_chat.SET_DEFAULT in observer_actions
+        chat_routes = room_chat.browser_routes(set_default=set_default) if room_chat_enabled else []
+        chat_actions = [route["action"] for route in chat_routes]
         attachments_enabled = set(room_attachments.ACTIONS) <= set(observer_actions)
         attachment_actions = room_attachments.ACTIONS if attachments_enabled else ()
         attachment_routes = room_attachments.browser_routes() if attachments_enabled else []

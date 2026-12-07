@@ -1,0 +1,95 @@
+import pytest
+from ghrah.agents.directory import AgentTemplate
+from ghrah.communication.records import BranchTarget, DeliveryState, DeliveryTarget
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+from ghrah.errors import CoreError
+
+
+def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    request = Submission("to-two-branches", "同一会话的两个收件分支")
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("工作 Agent", "worker").agent_id
+        session, _ = core.contexts.create(agent, "执行上下文", "create")
+        session_id = session["session_id"]
+        main = core.messages.default_target(agent, session_id)
+        (base,) = core.action_chains.branches(agent, session_id)
+        fork, _ = core.contexts.fork(
+            agent, session_id, main.branch_id, base.head_node_id, "派生", "fork"
+        )
+        derived = BranchTarget(agent, fork["branch_id"])
+        first = core.messages.accept_external_many("viewer", (derived, main), request)
+        queued, runnable = first.turns
+        assert first.created and queued.message == runnable.message
+        assert queued.delivery.delivery_id != runnable.delivery.delivery_id
+        assert queued.delivery.branch_id == derived.branch_id
+        assert runnable.delivery.branch_id == main.branch_id
+
+        other = core.agents.create("其他 Agent", "worker").agent_id
+        with pytest.raises(CoreError) as foreign:
+            core.messages.accept_external_many(
+                "viewer", (BranchTarget(other, derived.branch_id),), Submission("foreign", "越权")
+            )
+        assert foreign.value.code == "BRANCH_NOT_FOUND"
+        with pytest.raises(CoreError) as duplicate:
+            core.messages.accept_external_many(
+                "viewer", (main, DeliveryTarget(agent, session_id)), Submission("double", "重复")
+            )
+        assert duplicate.value.code == "INVALID_ARGUMENT"
+
+        run = core.agents.attach_run(agent, "first-run")
+        claim = core.messages.claim(run)
+        assert claim.turn.turn_id == queued.turn_id
+        assert core.messages.claim(run) is None
+        settled_fork = core.messages.complete(claim, "派生分支回复")
+        claim = core.messages.claim(run)
+        assert claim.turn.turn_id == runnable.turn_id
+        completed = core.messages.complete(claim, "主分支回复")
+        assert completed.reply.sender_branch_id == main.branch_id
+        assert completed.reply.sender_turn_id == completed.turn_id
+        assert core.messages.claim(run) is None
+        assert core.messages.branch_mailbox(derived) == (settled_fork,)
+        history = core.action_chains.history(agent, session_id, derived.branch_id)
+        assert [node.kind for node in history] == ["turn_completed", "turn_started", "root"]
+        assert history[0].branch_id == derived.branch_id
+
+    with open_core(database) as core:
+        replay = core.messages.accept_external_many(
+            "viewer", (derived, DeliveryTarget(agent, session_id)), request, allow_new=False
+        )
+        assert not replay.created and replay.turns == (settled_fork, completed)
+        with pytest.raises(CoreError) as conflict:
+            core.messages.accept_external_many("viewer", (main, derived), request)
+        assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+        assert core.messages.branch_mailbox(derived)[0].delivery.state == DeliveryState.COMPLETED
+
+
+def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        source = core.agents.create("发送者", "worker").agent_id
+        receiver = core.agents.create("接收者", "worker").agent_id
+        (source_session,) = core.agents.sessions(source)
+        (receiver_session,) = core.agents.sessions(receiver)
+        recipient = core.messages.default_target(receiver, receiver_session.session_id)
+        run = core.agents.attach_run(source, "sender")
+        core.messages.accept_external(
+            "viewer", source, source_session.session_id, Submission("work", "派发工作")
+        )
+        claim = core.messages.claim(run)
+        submission = Submission("delegate", "委派消息")
+        sent = core.messages.send_from(claim, (recipient,), submission)
+        replay = core.messages.send_from(claim, (recipient,), submission)
+        assert sent.created and not replay.created and replay.turns == sent.turns
+        (turn,) = sent.turns
+        assert turn.message.sender_id == source
+        assert turn.message.sender_branch_id == claim.turn.delivery.branch_id
+        assert turn.message.sender_turn_id == claim.turn.turn_id
+        core.messages.complete(claim, "已派发")
+        with pytest.raises(CoreError) as stale:
+            core.messages.send_from(claim, (recipient,), Submission("late", "迟到"))
+        assert stale.value.code == "STALE_DELIVERY"
+    with open_core(database) as core:
+        assert core.messages.branch_mailbox(recipient) == (turn,)
+        assert core.messages.sent(source, source_session.session_id) == (turn,)

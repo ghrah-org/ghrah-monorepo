@@ -6,6 +6,7 @@ import pytest
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.chat.actor import ModelError
+from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -134,3 +135,34 @@ async def test_compaction_reserves_agent_and_replaces_only_covered_model_history
         )
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT purpose FROM model_usage").fetchone() == ("compaction",)
+
+
+async def test_fork_inherits_only_checkpoints_covered_by_its_ancestors(tmp_path):
+    class Model:
+        async def step(self, _inputs, _tools):
+            return "摘要含第二条"
+
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("协作者", "worker").agent_id
+        (session,) = core.agents.sessions(agent)
+        run = core.agents.attach_run(agent, "instance")
+        _history(core, run, session.session_id)
+        (main,) = core.action_chains.branches(agent, session.session_id)
+        nodes = core.action_chains.history(agent, session.session_id, main.branch_id)
+        first, second, *_ = [node for node in reversed(nodes) if node.kind == "turn_completed"]
+        job, _, _ = core.contexts.prepare(run, session.session_id, None, "compress")
+        assert job is not None
+        await core.contexts.compact(job, Model())
+        for key, base, expected in (
+            ("early", first, ["第0条原始消息" * 12, "第0条原始回复" * 12]),
+            ("late", second, ["此前对话摘要：\n摘要含第二条"]),
+        ):
+            fork, _ = core.contexts.fork(
+                agent, session.session_id, main.branch_id, base.node_id, key, key
+            )
+            core.messages.accept_external_many(
+                "viewer", (BranchTarget(agent, fork["branch_id"]),), Submission(key, "派生")
+            )
+            claim = core.messages.claim(run)
+            assert [message.text for message in core.messages.context(claim)] == expected
+            core.messages.complete(claim, "分支回复")

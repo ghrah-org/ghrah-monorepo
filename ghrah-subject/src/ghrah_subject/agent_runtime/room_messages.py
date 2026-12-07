@@ -3,7 +3,7 @@
 from inspect import signature
 
 from ghrah.chat.content import block_text, content_blocks
-from ghrah.communication.records import DeliveryTarget, RoomAddress, TurnRecord
+from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
 from ghrah.communication.submission import Submission
 from ghrah.core import Core
 from ghrah.errors import CoreError
@@ -14,25 +14,30 @@ SCHEME = "project-room-messages"
 CONTRACT = "ghrah.project-room-messages/v1"
 APPEND = "room_message_append"
 READ = "room_transcript_read"
-ACTIONS = (APPEND, READ)
+CHECK = "room_branch_check"
+ACTIONS = (APPEND, READ, CHECK)
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 SENDER = "project-room-viewer"
 
 
-def _turn(turn: TurnRecord) -> dict:
+def turn_wire(turn: TurnRecord) -> dict:
+    """投影持久轮次、实际收件分支和关联回复。"""
     delivery, message = turn.delivery, turn.message
     reply = turn.reply
     return {
         "sequence": str(delivery.sequence),
         "turn_id": turn.turn_id,
         "message_id": message.message_id,
+        "sender_branch_id": message.sender_branch_id,
+        "sender_turn_id": message.sender_turn_id,
         "client_request_id": message.client_request_id,
         "text": message.text,
         "blocks": [block.wire() for block in message.blocks],
         "delivery_id": delivery.delivery_id,
         "agent_id": delivery.agent_id,
         "session_id": delivery.session_id,
+        "branch_id": delivery.branch_id,
         "state": delivery.state.value,
         "error": delivery.error,
         "submitted_at": delivery.submitted_at,
@@ -40,6 +45,29 @@ def _turn(turn: TurnRecord) -> dict:
         "finished_at": delivery.finished_at,
         "reply": {"message_id": reply.message_id, "text": reply.text} if reply else None,
     }
+
+
+def receipt_result(receipt: MessageBatchReceipt, client_request_id: str) -> ProviderResult:
+    """将持久受理结果投影为 Room 或 Agent 的投递回执。"""
+    return ProviderResult(
+        {
+            "created": receipt.created,
+            "message_id": receipt.turns[0].message.message_id,
+            "client_request_id": client_request_id,
+            "deliveries": [
+                {
+                    "delivery_id": turn.delivery.delivery_id,
+                    "agent_id": turn.delivery.agent_id,
+                    "session_id": turn.delivery.session_id,
+                    "branch_id": turn.delivery.branch_id,
+                    "turn_id": turn.turn_id,
+                    "state": turn.delivery.state.value,
+                }
+                for turn in receipt.turns
+            ],
+        },
+        "EFFECT_OCCURRED" if receipt.created else "NO_EFFECT",
+    )
 
 
 def history_before(before: str | None) -> int | None:
@@ -61,7 +89,7 @@ def turn_page(rows: tuple[TurnRecord, ...]) -> ProviderResult:
     page = []
     remaining = PAGE_BYTES
     for row in rows:
-        item = _turn(row)
+        item = turn_wire(row)
         size = len(encode_payload(item))
         if len(page) == PAGE_SIZE or size > remaining:
             break
@@ -82,11 +110,11 @@ class RoomMessages:
     """将已授权的 Room 操作交给 Core Message 权威。"""
 
     def __init__(self, core: Core) -> None:
-        self._messages = core.messages
+        self._messages, self._agents = core.messages, core.agents
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """校验项目聊天请求形状并分发。"""
-        handler = self.append if action == APPEND else self.read
+        handler = {APPEND: self.append, READ: self.read, CHECK: self.check_branch}[action]
         try:
             signature(handler).bind(**arguments)
         except TypeError as exc:
@@ -102,40 +130,42 @@ class RoomMessages:
         session_id: str,
         client_request_id: str,
         allow_new: bool,
+        branch_id: str | None = None,
+        explicit: bool = False,
         text: str = "",
         blocks: list | None = None,
     ) -> ProviderResult:
         """受理已核定的单收件人文本，或回放已提交的回执。"""
-        if type(allow_new) is not bool:
+        if (
+            type(allow_new) is not bool
+            or type(explicit) is not bool
+            or (explicit and branch_id is None)
+        ):
             raise CoreError("INVALID_ARGUMENT", "Room 受理模式无效")
         payload = content_blocks(blocks) if blocks is not None else ()
         if blocks is not None and (not payload or text):
             raise CoreError("INVALID_ARGUMENT", "请提交文本或内容块")
+        self._session(project_id, room_id, agent_id, session_id)
         receipt = self._messages.accept_external_many(
             SENDER,
-            (DeliveryTarget(agent_id, session_id),),
+            (RoomTarget(agent_id, session_id, branch_id, explicit),),
             Submission(client_request_id, block_text(payload) if payload else text, payload),
             room=RoomAddress(project_id, room_id),
             allow_new=allow_new,
         )
-        return ProviderResult(
-            {
-                "created": receipt.created,
-                "message_id": receipt.turns[0].message.message_id,
-                "client_request_id": client_request_id,
-                "deliveries": [
-                    {
-                        "delivery_id": turn.delivery.delivery_id,
-                        "agent_id": turn.delivery.agent_id,
-                        "session_id": turn.delivery.session_id,
-                        "turn_id": turn.turn_id,
-                        "state": turn.delivery.state.value,
-                    }
-                    for turn in receipt.turns
-                ],
-            },
-            "EFFECT_OCCURRED" if receipt.created else "NO_EFFECT",
-        )
+        return receipt_result(receipt, client_request_id)
+
+    def _session(self, project_id: str, room_id: str, agent_id: str, session_id: str) -> None:
+        if self._agents.session(agent_id, session_id).room_scope != (project_id, room_id):
+            raise CoreError("SESSION_NOT_FOUND", "会话不属于指定 Room 成员")
+
+    def check_branch(
+        self, *, project_id: str, room_id: str, agent_id: str, session_id: str, branch_id: str
+    ) -> ProviderResult:
+        """确认可设为 Room 成员默认入口的分支归属。"""
+        self._session(project_id, room_id, agent_id, session_id)
+        target = self._messages.branch_target(agent_id, session_id, branch_id)
+        return ProviderResult({"branch_id": target.branch_id}, "NO_EFFECT")
 
     def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:
         """按持久顺序读最近一页或更早一页，限制返回体积。"""

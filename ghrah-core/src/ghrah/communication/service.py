@@ -1,14 +1,18 @@
 """消息受理、定向队列与一次运行实例的轮次结算。"""
 
-import json
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
 from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
+from ghrah.communication.acceptance import (
+    MessageAcceptance,
+    MessageTarget,
+    Sender,
+    branch_session,
+)
 from ghrah.communication.queries import (
     TURN_VIEW,
     recent_turns,
@@ -17,6 +21,7 @@ from ghrah.communication.queries import (
     validate_page,
 )
 from ghrah.communication.records import (
+    BranchTarget,
     DeliveryClaim,
     DeliveryState,
     DeliveryTarget,
@@ -26,20 +31,10 @@ from ghrah.communication.records import (
     RoomAddress,
     TurnRecord,
 )
-from ghrah.communication.submission import InputError, Submission
+from ghrah.communication.submission import Submission
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import encoded_size, identifier
-
-
-@dataclass(frozen=True, slots=True)
-class _Sender:
-    sender_id: str
-    session_id: str | None
-
-    @property
-    def is_agent(self) -> bool:
-        return self.session_id is not None
 
 
 class MessageService:
@@ -47,6 +42,24 @@ class MessageService:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db, self.action_chains = db, ActionChains(db)
+        self._acceptance = MessageAcceptance(db, self.action_chains)
+
+    def default_target(self, agent_id: str, session_id: str) -> BranchTarget:
+        """为旧 Session 取得稳定的默认投递地址。"""
+        with transaction(self._db) as db:
+            require_session(db, agent_id, session_id)
+            return BranchTarget(agent_id, self.action_chains.reserve_main(session_id))
+
+    def branch_target(self, agent_id: str, session_id: str, branch_id: str) -> BranchTarget:
+        """核对显式分支属于受信宿主选定的会话。"""
+        target = BranchTarget(agent_id, branch_id)
+        if branch_session(self._db, target) != session_id:
+            raise CoreError("BRANCH_NOT_FOUND", "分支不属于指定会话")
+        return target
+
+    def branch_session_id(self, target: BranchTarget) -> str:
+        """查询目标分支所属的兼容会话。"""
+        return branch_session(self._db, target)
 
     def accept_external(
         self, sender_id: str, agent_id: str, session_id: str, submission: Submission
@@ -60,17 +73,17 @@ class MessageService:
     def accept_external_many(
         self,
         sender_id: str,
-        targets: Sequence[DeliveryTarget],
+        targets: Sequence[MessageTarget],
         submission: Submission,
         *,
         room: RoomAddress | None = None,
         allow_new: bool = True,
     ) -> MessageBatchReceipt:
-        """原子受理一个外部请求及宿主核定的全部接收会话。"""
+        """原子受理一个外部请求及宿主核定的全部接收目标。"""
         identifier(sender_id, "外部发送者标识")
         with transaction(self._db):
-            return self._accept(
-                _Sender(sender_id, None),
+            return self._acceptance.accept(
+                Sender(sender_id),
                 tuple(targets),
                 submission,
                 MessageKind.REQUEST,
@@ -98,106 +111,53 @@ class MessageService:
         self,
         run: AgentRun,
         sender_session: str,
-        targets: Sequence[DeliveryTarget],
+        targets: Sequence[MessageTarget],
         submission: Submission,
         *,
         kind: MessageKind = MessageKind.REQUEST,
     ) -> MessageBatchReceipt:
-        """由当前 Agent 原子地向多个会话发送同一请求或通知。"""
-        if kind not in (MessageKind.REQUEST, MessageKind.NOTIFICATION):
-            raise CoreError("INVALID_ARGUMENT", "只可发送请求或通知")
+        """兼容按 Session 发信，发送来源固定到该会话的默认分支。"""
         with transaction(self._db) as db:
             require_run(db, run)
             require_session(db, run.agent_id, sender_session)
-            return self._accept(
-                _Sender(run.agent_id, sender_session), tuple(targets), submission, kind
+            source = Sender(
+                run.agent_id, sender_session, self.action_chains.reserve_main(sender_session)
             )
+            return self._acceptance.accept(source, tuple(targets), submission, kind)
 
-    def _accept(
+    def send_from(
         self,
-        sender: _Sender,
-        targets: tuple[DeliveryTarget, ...],
+        claim: DeliveryClaim,
+        targets: Sequence[BranchTarget],
         submission: Submission,
-        kind: MessageKind,
-        room: RoomAddress | None = None,
         *,
+        kind: MessageKind = MessageKind.REQUEST,
         allow_new: bool = True,
     ) -> MessageBatchReceipt:
-        if submission.blocks and room is None:
-            raise InputError("INVALID_ARGUMENT", "内容块需要 Room 作用域")
-        if not targets or len(set(targets)) != len(targets):
-            raise InputError("INVALID_ARGUMENT", "接收会话不能为空或重复")
-        previous = self._db.execute(
-            TURN_VIEW
-            + """
-            WHERE m.sender_is_agent = ? AND m.sender_id = ? AND m.client_request_id = ?
-            ORDER BY d.sequence
-            """,
-            (sender.is_agent, sender.sender_id, submission.client_request_id),
-        ).fetchall()
-        if previous:
-            turns = tuple(turn_record(row) for row in previous)
-            message = turns[0].message
-            accepted_targets = tuple(
-                DeliveryTarget(turn.delivery.agent_id, turn.delivery.session_id) for turn in turns
+        """从已领取轮次确定发信的分支与轮次，并向确切分支投递。"""
+        with transaction(self._db):
+            turn = self.require_claim(claim)
+            delivery = turn.delivery
+            source = Sender(
+                delivery.agent_id, delivery.session_id, delivery.branch_id, turn.turn_id
             )
-            original = (
-                accepted_targets,
-                message.sender_session_id,
-                message.text,
-                message.kind,
-                message.room,
-                message.blocks,
+            return self._acceptance.accept(
+                source, tuple(targets), submission, kind, allow_new=allow_new
             )
-            if original != (
-                targets,
-                sender.session_id,
-                submission.text,
-                kind,
-                room,
-                submission.blocks,
-            ):
-                raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
-            return MessageBatchReceipt(turns, False)
-        if not allow_new:
-            raise InputError("ROOM_READ_ONLY", "该接收者当前无法接收 Room 新消息")
-        for target in targets:
-            require_session(self._db, target.agent_id, target.session_id)
-        message_id = uuid4().hex
-        self._db.execute(
-            """
-            INSERT INTO messages (message_id, sender_id, sender_is_agent, sender_session_id,
-                                  client_request_id, text, kind, project_id, room_id, blocks)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                message_id,
-                sender.sender_id,
-                sender.is_agent,
-                sender.session_id,
-                submission.client_request_id,
-                submission.text,
-                kind,
-                room.project_id if room else None,
-                room.room_id if room else None,
-                json.dumps([block.wire() for block in submission.blocks], ensure_ascii=False),
-            ),
-        )
-        for target in targets:
-            delivery_id = uuid4().hex
-            self._db.execute(
-                """
-                INSERT INTO deliveries
-                    (delivery_id, message_id, agent_id, session_id, state, submitted_at)
-                VALUES (?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                """,
-                (delivery_id, message_id, target.agent_id, target.session_id),
-            )
-            self._db.execute("INSERT INTO turns VALUES (?, ?)", (uuid4().hex, delivery_id))
+
+    def sent_message(self, run: AgentRun, message_id: str) -> tuple[TurnRecord, ...]:
+        """活动发送者按消息标识读回自己的投递和回复。"""
+        require_run(self._db, run)
+        identifier(message_id, "消息标识")
         rows = self._db.execute(
-            TURN_VIEW + " WHERE d.message_id = ? ORDER BY d.sequence", (message_id,)
-        )
-        return MessageBatchReceipt(tuple(turn_record(row) for row in rows), True)
+            TURN_VIEW
+            + """WHERE m.sender_is_agent = 1 AND m.sender_id = ?
+                           AND m.message_id = ? ORDER BY d.sequence""",
+            (run.agent_id, message_id),
+        ).fetchall()
+        if not rows:
+            raise CoreError("MESSAGE_NOT_FOUND", "没有该 Agent 发出的消息")
+        return tuple(turn_record(row) for row in rows)
 
     def room_turns(
         self, room: RoomAddress, *, before: int | None = None, limit: int = 20
@@ -237,6 +197,20 @@ class MessageService:
         )
         return tuple(turn_record(row) for row in rows)
 
+    def branch_mailbox(
+        self, target: BranchTarget, *, after: int = 0, limit: int = 30
+    ) -> tuple[TurnRecord, ...]:
+        """按持久受理顺序读取指定分支的投递及回执。"""
+        branch_session(self._db, target)
+        validate_page(after, limit)
+        rows = self._db.execute(
+            TURN_VIEW
+            + """WHERE d.agent_id = ? AND d.branch_id = ? AND d.sequence > ?
+                           ORDER BY d.sequence LIMIT ?""",
+            (target.agent_id, target.branch_id, after, limit),
+        )
+        return tuple(turn_record(row) for row in rows)
+
     def sent(
         self, agent_id: str, session_id: str, *, after: int = 0, limit: int = 30
     ) -> tuple[TurnRecord, ...]:
@@ -255,7 +229,7 @@ class MessageService:
         return tuple(turn_record(row) for row in rows)
 
     def claim(self, run: AgentRun) -> DeliveryClaim | None:
-        """按 Agent 的受理顺序领取下一个投递。"""
+        """按 Agent 串行领取最早到达的分支投递。"""
         with transaction(self._db) as db:
             require_run(db, run)
             row = db.execute(
@@ -316,7 +290,7 @@ class MessageService:
         return turn
 
     def context(self, claim: DeliveryClaim) -> tuple[Message, ...]:
-        """读取同会话在本轮之前最近完成的请求和回复。"""
+        """读取本轮基点可见的近期对话。"""
         return turn_context(self._db, self.require_claim(claim))
 
     def complete(self, claim: DeliveryClaim, reply: str | None = None) -> TurnRecord:
@@ -330,13 +304,15 @@ class MessageService:
                 db.execute(
                     """
                     INSERT INTO messages (message_id, sender_id, sender_is_agent, sender_session_id,
-                                          text, kind, reply_to)
-                    VALUES (?, ?, 1, ?, ?, 'response', ?)
+                                          sender_branch_id, sender_turn_id, text, kind, reply_to)
+                    VALUES (?, ?, 1, ?, ?, ?, ?, 'response', ?)
                 """,
                     (
                         reply_id,
                         claim.run.agent_id,
                         turn.delivery.session_id,
+                        turn.delivery.branch_id,
+                        turn.turn_id,
                         reply,
                         turn.message.message_id,
                     ),

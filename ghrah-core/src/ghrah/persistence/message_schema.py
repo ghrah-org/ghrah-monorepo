@@ -2,13 +2,13 @@
 
 import sqlite3
 
-_MESSAGES = """
+_MESSAGE_TABLE = """
 CREATE TABLE {messages} (
     message_id TEXT PRIMARY KEY,
     sender_id TEXT NOT NULL,
     sender_is_agent INTEGER NOT NULL CHECK (sender_is_agent IN (0, 1)),
     sender_session_id TEXT,
-    client_request_id TEXT,
+{branch_columns}    client_request_id TEXT,
     text TEXT NOT NULL,
     blocks TEXT NOT NULL DEFAULT '[]',
     kind TEXT NOT NULL CHECK (kind IN ('request', 'notification', 'response')),
@@ -16,21 +16,21 @@ CREATE TABLE {messages} (
     project_id TEXT,
     room_id TEXT,
     FOREIGN KEY (sender_id, sender_session_id) REFERENCES sessions(agent_id, session_id),
-    CHECK ((kind = 'response') = (reply_to IS NOT NULL)),
+{branch_constraints}    CHECK ((kind = 'response') = (reply_to IS NOT NULL)),
     CHECK (sender_is_agent = (sender_session_id IS NOT NULL)),
     CHECK ((project_id IS NULL) = (room_id IS NULL)),
     UNIQUE (sender_is_agent, sender_id, client_request_id),
-    UNIQUE (message_id, reply_to, sender_id, sender_session_id)
+    UNIQUE (message_id, reply_to, sender_id, sender_session_id{reply_branch})
 )
 """
-_DELIVERIES = """
+_DELIVERY_TABLE = """
 CREATE TABLE {deliveries} (
     sequence INTEGER PRIMARY KEY,
     delivery_id TEXT NOT NULL UNIQUE,
     message_id TEXT NOT NULL REFERENCES {messages}(message_id),
     agent_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (
+{branch_columns}    state TEXT NOT NULL CHECK (
         state IN ('pending', 'processing', 'completed', 'failed', 'interrupted')
     ),
     instance_id TEXT,
@@ -39,11 +39,12 @@ CREATE TABLE {deliveries} (
     submitted_at TEXT,
     started_at TEXT,
     finished_at TEXT,
-    UNIQUE (message_id, agent_id, session_id),
-    FOREIGN KEY (agent_id, session_id) REFERENCES sessions(agent_id, session_id),
+    UNIQUE (message_id, {target_keys}),
+{branch_constraints}    FOREIGN KEY (agent_id, session_id)
+        REFERENCES sessions(agent_id, session_id),
     FOREIGN KEY (agent_id, instance_id) REFERENCES agent_runs(agent_id, instance_id),
-    FOREIGN KEY (reply_message_id, message_id, agent_id, session_id)
-        REFERENCES {messages}(message_id, reply_to, sender_id, sender_session_id),
+    FOREIGN KEY (reply_message_id, message_id, agent_id, session_id{reply_branch})
+        REFERENCES {messages}(message_id, reply_to, sender_id, sender_session_id{sender_branch}),
     CHECK (state <> 'processing' OR instance_id IS NOT NULL),
     CHECK (reply_message_id IS NULL OR state = 'completed')
 )
@@ -61,18 +62,66 @@ _INDEXES = (
     "CREATE INDEX session_delivery_order ON deliveries (agent_id, session_id, sequence)",
     "CREATE UNIQUE INDEX processing_delivery ON deliveries (agent_id) WHERE state = 'processing'",
 )
+
+
+def _message_table(messages: str, *, branch_routes: bool) -> str:
+    return _MESSAGE_TABLE.format(
+        messages=messages,
+        branch_columns=(
+            "    sender_branch_id TEXT,\n    sender_turn_id TEXT REFERENCES turns(turn_id),\n"
+            if branch_routes
+            else ""
+        ),
+        branch_constraints=(
+            """    FOREIGN KEY (sender_session_id, sender_branch_id)
+        REFERENCES action_chain_branches(session_id, branch_id),
+    CHECK (sender_is_agent = (sender_branch_id IS NOT NULL)),
+    CHECK (sender_is_agent OR sender_turn_id IS NULL),
+"""
+            if branch_routes
+            else ""
+        ),
+        reply_branch=", sender_branch_id" if branch_routes else "",
+    )
+
+
+def _delivery_table(deliveries: str, messages: str, *, branch_routes: bool) -> str:
+    return _DELIVERY_TABLE.format(
+        deliveries=deliveries,
+        messages=messages,
+        branch_columns="    branch_id TEXT NOT NULL,\n" if branch_routes else "",
+        branch_constraints=(
+            "    FOREIGN KEY (session_id, branch_id)"
+            " REFERENCES action_chain_branches(session_id, branch_id),\n"
+            if branch_routes
+            else ""
+        ),
+        target_keys="branch_id" if branch_routes else "agent_id, session_id",
+        reply_branch=", branch_id" if branch_routes else "",
+        sender_branch=", sender_branch_id" if branch_routes else "",
+    )
+
+
+ROOM_ROUTE_UPGRADE = """
+ALTER TABLE messages ADD COLUMN room_explicit_target INTEGER NOT NULL DEFAULT 0
+    CHECK (room_explicit_target IN (0, 1))
+"""
+
+_BRANCH_INDEX = "CREATE INDEX branch_delivery_order ON deliveries (branch_id, sequence)"
 MESSAGE_SCHEMA = (
-    _MESSAGES.format(messages="messages"),
-    _DELIVERIES.format(messages="messages", deliveries="deliveries"),
+    _message_table("messages", branch_routes=True),
+    _delivery_table("deliveries", "messages", branch_routes=True),
     _TURNS.format(deliveries="deliveries", turns="turns"),
     *_INDEXES,
+    _BRANCH_INDEX,
+    ROOM_ROUTE_UPGRADE,
 )
 
 
 def migrate_message_deliveries(db: sqlite3.Connection) -> None:
     """在调用方事务内逐行保留旧标识，并将旧回复回填到投递。"""
-    db.execute(_MESSAGES.format(messages="messages_new"))
-    db.execute(_DELIVERIES.format(messages="messages_new", deliveries="deliveries_new"))
+    db.execute(_message_table("messages_new", branch_routes=False))
+    db.execute(_delivery_table("deliveries_new", "messages_new", branch_routes=False))
     db.execute(_TURNS.format(deliveries="deliveries_new", turns="turns_new"))
     db.execute("""
         INSERT INTO messages_new (message_id, sender_id, sender_is_agent, sender_session_id,
@@ -97,3 +146,45 @@ def migrate_message_deliveries(db: sqlite3.Connection) -> None:
         db.execute(index)
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise sqlite3.IntegrityError("消息投递迁移后存在无效引用")
+
+
+def migrate_branch_delivery(db: sqlite3.Connection) -> None:
+    """保留原轮次及回执，给投递和 Agent 消息回填稳定的主分支。"""
+    # 此处只替换消息与投递表，轮次、节点和计量继续引用原标识。
+    db.execute("""
+        INSERT INTO action_chain_branches (session_id, branch_id, name)
+        SELECT session_id, lower(hex(randomblob(16))), 'main' FROM sessions WHERE 1
+        ON CONFLICT(session_id, name) DO NOTHING
+    """)
+    db.execute(_message_table("messages_new", branch_routes=True))
+    db.execute(_delivery_table("deliveries_new", "messages_new", branch_routes=True))
+    db.execute("""
+        INSERT INTO messages_new (
+            message_id, sender_id, sender_is_agent, sender_session_id, sender_branch_id,
+            sender_turn_id, client_request_id, text, blocks, kind, reply_to, project_id, room_id
+        )
+        SELECT m.message_id, m.sender_id, m.sender_is_agent, m.sender_session_id, b.branch_id,
+               t.turn_id, m.client_request_id, m.text, m.blocks, m.kind, m.reply_to,
+               m.project_id, m.room_id
+        FROM messages m
+        LEFT JOIN action_chain_branches b ON b.session_id = m.sender_session_id AND b.name = 'main'
+        LEFT JOIN deliveries d ON d.reply_message_id = m.message_id
+        LEFT JOIN turns t ON t.delivery_id = d.delivery_id
+    """)
+    db.execute("""
+        INSERT INTO deliveries_new (
+            sequence, delivery_id, message_id, agent_id, session_id, branch_id, state,
+            instance_id, error, reply_message_id, submitted_at, started_at, finished_at
+        )
+        SELECT d.sequence, d.delivery_id, d.message_id, d.agent_id, d.session_id, b.branch_id,
+               d.state, d.instance_id, d.error, d.reply_message_id,
+               d.submitted_at, d.started_at, d.finished_at
+        FROM deliveries d LEFT JOIN action_chain_branches b
+            ON b.session_id = d.session_id AND b.name = 'main'
+    """)
+    db.execute("DROP TABLE deliveries")
+    db.execute("DROP TABLE messages")
+    db.execute("ALTER TABLE messages_new RENAME TO messages")
+    db.execute("ALTER TABLE deliveries_new RENAME TO deliveries")
+    for index in (*_INDEXES, _BRANCH_INDEX):
+        db.execute(index)

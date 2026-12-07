@@ -1,5 +1,32 @@
 """Core 的会话分支、节点及投递终态的原子记录。"""
 
+ACTION_CHAIN_CHECK_TURN = """
+    CREATE TRIGGER action_chain_check_turn BEFORE INSERT ON action_chain_nodes
+    WHEN NEW.turn_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM turns t JOIN deliveries d USING (delivery_id)
+        WHERE t.turn_id = NEW.turn_id AND d.session_id = NEW.session_id
+            AND d.branch_id = NEW.branch_id AND d.instance_id = NEW.instance_id
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'action chain node must belong to its turn branch and instance');
+    END
+    """
+
+ACTION_CHAIN_SETTLE_TURN = """
+    CREATE TRIGGER action_chain_settle_turn AFTER UPDATE OF state ON deliveries
+    WHEN OLD.state = 'processing' AND NEW.state IN ('completed', 'failed', 'interrupted')
+    BEGIN
+        INSERT INTO action_chain_nodes (
+            node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, kind, error_code
+        )
+        SELECT 'end-' || NEW.delivery_id, n.session_id, n.branch_id, b.head_node_id,
+               t.turn_id, OLD.instance_id, 'turn_' || NEW.state, NEW.error
+        FROM turns t JOIN action_chain_nodes n ON n.turn_id = t.turn_id AND n.kind = 'turn_started'
+        JOIN action_chain_branches b ON b.branch_id = n.branch_id
+        WHERE t.delivery_id = NEW.delivery_id;
+    END
+    """
+
 ACTION_CHAIN_SCHEMA = (
     """
     CREATE TABLE action_chain_branches (
@@ -44,17 +71,6 @@ ACTION_CHAIN_SCHEMA = (
     """,
     "CREATE INDEX action_chain_branch_history ON action_chain_nodes(branch_id, sequence)",
     """
-    CREATE TRIGGER action_chain_check_turn BEFORE INSERT ON action_chain_nodes
-    WHEN NEW.turn_id IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM turns t JOIN deliveries d USING (delivery_id)
-        WHERE t.turn_id = NEW.turn_id AND d.session_id = NEW.session_id
-            AND d.instance_id = NEW.instance_id
-    )
-    BEGIN
-        SELECT RAISE(ABORT, 'action chain node must belong to its turn session and instance');
-    END
-    """,
-    """
     CREATE TRIGGER action_chain_check_parent BEFORE INSERT ON action_chain_nodes
     WHEN NEW.parent_node_id IS NOT (
         SELECT head_node_id FROM action_chain_branches WHERE branch_id = NEW.branch_id
@@ -69,18 +85,6 @@ ACTION_CHAIN_SCHEMA = (
         UPDATE action_chain_branches SET head_node_id = NEW.node_id WHERE branch_id = NEW.branch_id;
     END
     """,
-    """
-    CREATE TRIGGER action_chain_settle_turn AFTER UPDATE OF state ON deliveries
-    WHEN OLD.state = 'processing' AND NEW.state IN ('completed', 'failed', 'interrupted')
-    BEGIN
-        INSERT INTO action_chain_nodes (
-            node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, kind, error_code
-        )
-        SELECT 'end-' || NEW.delivery_id, n.session_id, n.branch_id, b.head_node_id,
-               t.turn_id, OLD.instance_id, 'turn_' || NEW.state, NEW.error
-        FROM turns t JOIN action_chain_nodes n ON n.turn_id = t.turn_id AND n.kind = 'turn_started'
-        JOIN action_chain_branches b ON b.branch_id = n.branch_id
-        WHERE t.delivery_id = NEW.delivery_id;
-    END
-    """,
 )
+
+ACTION_CHAIN_TRIGGERS = (ACTION_CHAIN_CHECK_TURN, ACTION_CHAIN_SETTLE_TURN)

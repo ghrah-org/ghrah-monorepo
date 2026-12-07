@@ -2,18 +2,21 @@
 
 import sqlite3
 
-from ghrah.persistence.action_chain_schema import ACTION_CHAIN_SCHEMA
+from ghrah.persistence.action_chain_schema import ACTION_CHAIN_SCHEMA, ACTION_CHAIN_TRIGGERS
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
 from ghrah.persistence.message_schema import (
     MESSAGE_SCHEMA,
     ROOM_MESSAGE_INDEX,
+    ROOM_ROUTE_UPGRADE,
+    migrate_branch_delivery,
     migrate_message_deliveries,
 )
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 12
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
+_DEFAULT_BRANCH_ID = "default"
 PROJECT_AGENT_SOURCES = """
 CREATE TABLE project_agent_sources (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -136,6 +139,7 @@ SCHEMA = (
     PROJECT_AGENT_SOURCES,
     *MODEL_USAGE_SCHEMA,
     *ACTION_CHAIN_SCHEMA,
+    *ACTION_CHAIN_TRIGGERS,
     *CONTEXT_SCHEMA,
 )
 
@@ -147,28 +151,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         return
     if owner == APPLICATION_ID and 2 <= version < SCHEMA_VERSION:
-        with transaction(db):
-            if version == 2:
-                db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
-            if version <= 3:
-                db.execute(PROJECT_AGENT_SOURCES)
-            if version < 5:
-                migrate_message_deliveries(db)
-            elif version < 7:
-                if version == 5:
-                    for field in ("submitted_at", "started_at", "finished_at"):
-                        db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
-                    db.execute(ROOM_MESSAGE_INDEX)
-                db.execute("ALTER TABLE messages ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'")
-            if version < 8:
-                for statement in MODEL_USAGE_SCHEMA:
-                    db.execute(statement)
-            if version < 9:
-                for statement in ACTION_CHAIN_SCHEMA:
-                    db.execute(statement)
-            for statement in CONTEXT_SCHEMA:
-                db.execute(statement)
-            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        _upgrade_database(db, version)
         return
     empty = (owner, version) == (0, 0) and db.execute(
         "SELECT 1 FROM sqlite_schema LIMIT 1"
@@ -186,6 +169,48 @@ def initialize_database(db: sqlite3.Connection) -> None:
         db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
+def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
+    # SQLite 更换带 UNIQUE 约束且被其他表引用的表时需要暂离外键执行，
+    # 整个升级在独占连接的一个事务内完成，提交前统一检查外键。
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        with transaction(db):
+            if version == 2:
+                db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
+            if version <= 3:
+                db.execute(PROJECT_AGENT_SOURCES)
+            if version < 5:
+                migrate_message_deliveries(db)
+            elif version < 7:
+                if version == 5:
+                    for field in ("submitted_at", "started_at", "finished_at"):
+                        db.execute(f"ALTER TABLE deliveries ADD COLUMN {field} TEXT")
+                    db.execute(ROOM_MESSAGE_INDEX)
+                db.execute("ALTER TABLE messages ADD COLUMN blocks TEXT NOT NULL DEFAULT '[]'")
+            if version < 8:
+                for statement in MODEL_USAGE_SCHEMA:
+                    db.execute(statement)
+            if version < 11:
+                if version >= 9:
+                    db.execute("DROP TRIGGER action_chain_check_turn")
+                    db.execute("DROP TRIGGER action_chain_settle_turn")
+                else:
+                    for statement in ACTION_CHAIN_SCHEMA:
+                        db.execute(statement)
+                if version < 10:
+                    for statement in CONTEXT_SCHEMA:
+                        db.execute(statement)
+                migrate_branch_delivery(db)
+                for statement in ACTION_CHAIN_TRIGGERS:
+                    db.execute(statement)
+            db.execute(ROOM_ROUTE_UPGRADE)
+            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
+            db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+
+
 def _import_fixed_chat(db: sqlite3.Connection) -> None:
     db.execute(
         "INSERT INTO agents (agent_id, name, template_id, system_prompt) VALUES (?, ?, ?, '')",
@@ -195,6 +220,10 @@ def _import_fixed_chat(db: sqlite3.Connection) -> None:
         "INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, ?)",
         (DEFAULT_AGENT_ID, DEFAULT_SESSION_ID, "default"),
     )
+    db.execute(
+        "INSERT INTO action_chain_branches (session_id, branch_id, name) VALUES (?, ?, 'main')",
+        (DEFAULT_SESSION_ID, _DEFAULT_BRANCH_ID),
+    )
     db.execute("""
         INSERT INTO messages (message_id, sender_id, sender_is_agent, client_request_id, text, kind)
         SELECT message_id, 'room', 0, client_request_id, text, 'request' FROM fixed_chat_turns
@@ -202,27 +231,33 @@ def _import_fixed_chat(db: sqlite3.Connection) -> None:
     db.execute(
         """
         INSERT INTO messages (message_id, sender_id, sender_is_agent, sender_session_id,
-                              text, kind, reply_to)
-        SELECT reply_id, ?, 1, ?, reply, 'response', message_id
+                              sender_branch_id, text, kind, reply_to)
+        SELECT reply_id, ?, 1, ?, ?, reply, 'response', message_id
         FROM fixed_chat_turns WHERE state = 'completed'
     """,
-        (DEFAULT_AGENT_ID, DEFAULT_SESSION_ID),
+        (DEFAULT_AGENT_ID, DEFAULT_SESSION_ID, _DEFAULT_BRANCH_ID),
     )
     db.execute(
         """
-        INSERT INTO deliveries (sequence, delivery_id, message_id, agent_id, session_id, state,
-                                error, reply_message_id)
-        SELECT sequence, lower(hex(randomblob(16))), message_id, ?, ?,
+        INSERT INTO deliveries (sequence, delivery_id, message_id, agent_id, session_id, branch_id,
+                                state, error, reply_message_id)
+        SELECT sequence, lower(hex(randomblob(16))), message_id, ?, ?, ?,
                CASE state WHEN 'queued' THEN 'pending' WHEN 'running' THEN 'interrupted'
                     ELSE state END,
                CASE state WHEN 'running' THEN 'TURN_INTERRUPTED' ELSE error END, reply_id
         FROM fixed_chat_turns
     """,
-        (DEFAULT_AGENT_ID, DEFAULT_SESSION_ID),
+        (DEFAULT_AGENT_ID, DEFAULT_SESSION_ID, _DEFAULT_BRANCH_ID),
     )
     db.execute("""
         INSERT INTO turns (turn_id, delivery_id)
         SELECT legacy.turn_id, d.delivery_id FROM fixed_chat_turns legacy
         JOIN deliveries d ON d.message_id = legacy.message_id
+    """)
+    db.execute("""
+        UPDATE messages SET sender_turn_id = (
+            SELECT t.turn_id FROM turns t JOIN deliveries d USING (delivery_id)
+            WHERE d.reply_message_id = messages.message_id
+        ) WHERE kind = 'response'
     """)
     db.execute("DROP TABLE fixed_chat_turns")

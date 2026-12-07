@@ -45,29 +45,40 @@ class RoomMembers:
         after, count = page_args(cursor, limit, include_removed)
         rows = self._db.execute(
             """
-            SELECT m.agent_id, m.session_id, m.active, a.name, a.archived
+            SELECT m.agent_id, m.session_id, m.default_branch_id, m.active, a.name, a.archived
             FROM room_members m JOIN project_agents a ON m.agent_id = a.agent_id
             WHERE m.room_id = ? AND a.project_id = ? AND m.agent_id > ? AND (? OR m.active)
             ORDER BY m.agent_id LIMIT ?
             """,
             (room_id, project_id, after, include_removed, count),
         )
-        return page(
-            [
-                {**dict(row), "active": bool(row["active"]), "archived": bool(row["archived"])}
-                for row in rows
-            ],
-            limit,
-            "agent_id",
-        )
+        members = []
+        for row in rows:
+            member = {
+                "agent_id": row["agent_id"],
+                "session_id": row["session_id"],
+                "name": row["name"],
+                "active": bool(row["active"]),
+                "archived": bool(row["archived"]),
+            }
+            if row["default_branch_id"] is not None:
+                member["default_branch_id"] = row["default_branch_id"]
+            members.append(member)
+        return page(members, limit, "agent_id")
 
-    def chat_target(self, project_id: str, room_id: str, agent_id: str) -> tuple[str, bool]:
+    def chat_target(
+        self, project_id: str, room_id: str, agent_id: str
+    ) -> tuple[str, str | None, bool]:
         """定位成员的持久会话和当前投递许可。"""
         agent = self._agents.get(project_id=project_id, agent_id=agent_id)
         member = self._member(room_id, agent_id)
         if member is None:
             raise SubjectError("ACCESS_DENIED", "该 Agent 不是此 Room 的成员")
-        return member["session_id"], bool(member["active"] and not agent["archived"])
+        return (
+            member["session_id"],
+            member["default_branch_id"],
+            bool(member["active"] and not agent["archived"]),
+        )
 
     def _writable_room(self, project_id: str, room_id: str, expected: int) -> dict:
         require_project(self._db, project_id, writable=True)
@@ -120,9 +131,29 @@ class RoomMembers:
                 )
             return self._result(room, agent_id, current["session_id"], False, changed=changed)
 
+    def set_default_branch(
+        self, project_id: str, room_id: str, agent_id: str, branch_id: str, expected_revision: int
+    ) -> Write:
+        """保存已由 Core 确认的分支地址，沿用 Room 成员修订。"""
+        with transaction(self._db):
+            room = self._writable_room(project_id, room_id, expected_revision)
+            session_id, previous, active = self.chat_target(project_id, room_id, agent_id)
+            if not active:
+                raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收 Room 消息")
+            changed = previous != branch_id
+            if changed:
+                self._db.execute(
+                    "UPDATE room_members SET default_branch_id = ? "
+                    "WHERE room_id = ? AND agent_id = ?",
+                    (branch_id, room_id, agent_id),
+                )
+            result = self._result(room, agent_id, session_id, True, changed=changed)
+            return Write({**result.value, "default_branch_id": branch_id}, result.changed)
+
     def _member(self, room_id: str, agent_id: str) -> sqlite3.Row | None:
         return self._db.execute(
-            "SELECT session_id, active FROM room_members WHERE room_id = ? AND agent_id = ?",
+            "SELECT session_id, default_branch_id, active FROM room_members "
+            "WHERE room_id = ? AND agent_id = ?",
             (room_id, agent_id),
         ).fetchone()
 

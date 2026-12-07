@@ -41,10 +41,28 @@ class RoomAddress:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryTarget:
-    """一条投递的接收 Agent 与会话。"""
+    """旧会话地址，受理时解析为该会话的稳定主分支。"""
 
     agent_id: str
     session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BranchTarget:
+    """一条投递的稳定目标，Core 核对分支是否属于该 Agent。"""
+
+    agent_id: str
+    branch_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RoomTarget:
+    """Room 成员的会话及本次解析的分支，区分默认路由与显式选择。"""
+
+    agent_id: str
+    session_id: str
+    branch_id: str | None
+    explicit: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +79,8 @@ class MessageRecord:
     reply_to: str | None = None
     room: RoomAddress | None = None
     blocks: tuple[ContentBlock, ...] = ()
+    sender_branch_id: str | None = None
+    sender_turn_id: str | None = None
 
     def prompt(self) -> Message:
         """保留 Room 作用域，向当前领取者投影输入。"""
@@ -70,12 +90,13 @@ class MessageRecord:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryRecord:
-    """一个会话的接收进度，保留最后领取实例。"""
+    """一个分支的接收进度，保留最后领取实例和兼容会话引用。"""
 
     sequence: int
     delivery_id: str
     agent_id: str
     session_id: str
+    branch_id: str
     state: DeliveryState
     instance_id: str | None
     error: str | None

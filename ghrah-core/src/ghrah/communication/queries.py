@@ -16,10 +16,19 @@ from ghrah.communication.records import (
 )
 from ghrah.errors import CoreError
 
+ANCESTORS = """WITH RECURSIVE ancestors(node_id, parent_node_id) AS (
+    SELECT node_id, parent_node_id FROM action_chain_nodes WHERE node_id = ?
+    UNION ALL
+    SELECT n.node_id, n.parent_node_id FROM action_chain_nodes n
+    JOIN ancestors a ON n.node_id = a.parent_node_id
+) """
+
 TURN_VIEW = """
 SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
+       m.sender_branch_id, m.sender_turn_id,
        m.client_request_id, m.text, m.kind, m.project_id, m.room_id, m.blocks,
-       r.message_id AS reply_id, r.text AS reply_text
+       m.room_explicit_target,
+       r.message_id AS reply_id, r.text AS reply_text, r.sender_turn_id AS reply_turn_id
 FROM deliveries d
 JOIN turns t ON t.delivery_id = d.delivery_id
 JOIN messages m ON m.message_id = d.message_id
@@ -40,12 +49,15 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         MessageKind(row["kind"]),
         room=room,
         blocks=content_blocks(json.loads(row["blocks"])),
+        sender_branch_id=row["sender_branch_id"],
+        sender_turn_id=row["sender_turn_id"],
     )
     delivery = DeliveryRecord(
         row["sequence"],
         row["delivery_id"],
         row["agent_id"],
         row["session_id"],
+        row["branch_id"],
         DeliveryState(row["state"]),
         row["instance_id"],
         row["error"],
@@ -65,27 +77,60 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
             MessageKind.RESPONSE,
             message.message_id,
             room,
+            sender_branch_id=delivery.branch_id,
+            sender_turn_id=row["reply_turn_id"],
         )
     return TurnRecord(row["turn_id"], message, delivery, reply)
 
 
 def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
-    """读取同会话近期对话和适用于该消息来源的摘要。"""
+    """读取本轮起点之前的已完成对话，派生分支沿父边继承历史。"""
     delivery, room = turn.delivery, turn.message.room
     scope = (room.project_id, room.room_id) if room else (None, None)
+    branch = db.execute(
+        "SELECT name FROM action_chain_branches WHERE branch_id = ?", (delivery.branch_id,)
+    ).fetchone()
+    lineage, arguments = "", (delivery.branch_id,)
+    visible = "d.branch_id = ?"
+    if branch["name"] != "main":
+        start = db.execute(
+            "SELECT parent_node_id FROM action_chain_nodes "
+            "WHERE turn_id = ? AND kind = 'turn_started'",
+            (turn.turn_id,),
+        ).fetchone()
+        lineage, arguments = ANCESTORS, (start["parent_node_id"], delivery.session_id)
+        # 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
+        visible = """d.session_id = ? AND (
+            t.turn_id IN (SELECT n.turn_id FROM ancestors a
+                          JOIN action_chain_nodes n USING (node_id) WHERE n.kind = 'turn_completed')
+            OR (d.branch_id = (SELECT branch_id FROM action_chain_branches
+                               WHERE session_id = d.session_id AND name = 'main')
+                AND NOT EXISTS (SELECT 1 FROM action_chain_nodes n
+                                WHERE n.turn_id = t.turn_id AND n.kind = 'turn_started'))
+        )"""
+    candidates = (
+        TURN_VIEW
+        + f"""WHERE {visible} AND d.sequence < ? AND d.state = 'completed'
+             AND r.message_id IS NOT NULL AND m.project_id IS ? AND m.room_id IS ?"""
+    )
+    params = (*arguments, delivery.sequence, *scope)
     checkpoint = db.execute(
         """SELECT through_sequence, summary FROM context_checkpoints
            WHERE session_id = ? AND project_id IS ? AND room_id IS ? AND through_sequence < ?""",
         (delivery.session_id, *scope, delivery.sequence),
     ).fetchone()
+    if (
+        checkpoint
+        and lineage
+        and not db.execute(
+            lineage + candidates + " AND d.sequence = ?", (*params, checkpoint["through_sequence"])
+        ).fetchone()
+    ):
+        checkpoint = None
     covered = checkpoint["through_sequence"] if checkpoint else 0
     rows = db.execute(
-        TURN_VIEW
-        + """WHERE d.agent_id = ? AND d.session_id = ? AND d.sequence > ? AND d.sequence < ?
-             AND d.state = 'completed' AND r.message_id IS NOT NULL
-             AND (? = 0 OR (m.project_id IS ? AND m.room_id IS ?))
-             ORDER BY d.sequence DESC LIMIT 16""",
-        (delivery.agent_id, delivery.session_id, covered, delivery.sequence, covered, *scope),
+        lineage + candidates + " AND d.sequence > ? ORDER BY d.sequence DESC LIMIT 16",
+        (*params, covered),
     ).fetchall()
     prefix = (Message("user", "此前对话摘要：\n" + checkpoint["summary"]),) if checkpoint else ()
     return prefix + tuple(
