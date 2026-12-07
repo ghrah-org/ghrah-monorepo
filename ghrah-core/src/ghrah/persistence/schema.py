@@ -29,7 +29,14 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
+AGENT_EXECUTION_POLICIES = """
+CREATE TABLE agent_execution_policies (
+    agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
+    configured_slots INTEGER CHECK (configured_slots BETWEEN 1 AND 4),
+    revision INTEGER NOT NULL CHECK (revision > 0)
+)
+"""
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 _DEFAULT_BRANCH_ID = "default"
@@ -167,6 +174,7 @@ SCHEMA = (
     *CONTROLLED_ACTION_CHAIN_SCHEMA,
     *CONTROLLED_ACTION_CHAIN_TRIGGERS,
     *TURN_CONTROL_SCHEMA,
+    AGENT_EXECUTION_POLICIES,
     *CONTEXT_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
@@ -254,6 +262,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 upgrade_controlled_action_chain(db)
                 for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
+            if version < 16:
+                db.execute(AGENT_EXECUTION_POLICIES)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

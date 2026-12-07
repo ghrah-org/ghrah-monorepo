@@ -1,6 +1,8 @@
 import pytest
 from ghrah.agents.directory import AgentTemplate
-from ghrah.communication.records import BranchTarget, DeliveryState, DeliveryTarget
+from ghrah.agents.execution_policy import SlotLimits
+from ghrah.chat.content import ContentBlock
+from ghrah.communication.records import BranchTarget, DeliveryState, DeliveryTarget, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -93,3 +95,46 @@ def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
     with open_core(database) as core:
         assert core.messages.branch_mailbox(recipient) == (turn,)
         assert core.messages.sent(source, source_session.session_id) == (turn,)
+
+
+def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
+    room = RoomAddress("project", "room")
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("工作 Agent", "worker").agent_id
+        session, _ = core.contexts.create(agent, "执行上下文", "create")
+        session_id = session["session_id"]
+        main = core.messages.default_target(agent, session_id)
+        run = core.agents.attach_run(agent, "first-run")
+        slots = SlotLimits(default=2)
+        reference = ContentBlock("file", "a" * 32)
+        core.messages.accept_external_many(
+            "viewer", (main,), Submission("attachment", "", (reference,)), room=room
+        )
+        original = core.claim_next(run, slots)
+        assert original is not None and original.turn.delivery.exclusive
+        core.messages.complete(original, "收到文件")
+
+        (base,) = core.action_chains.branches(agent, session_id)
+        fork, _ = core.contexts.fork(
+            agent, session_id, main.branch_id, base.head_node_id, "派生", "fork"
+        )
+        derived = BranchTarget(agent, fork["branch_id"])
+        core.messages.accept_external_many(
+            "viewer",
+            (main,),
+            Submission("other-room", "另外一个 Room"),
+            room=RoomAddress("project", "other"),
+        )
+        core.messages.accept_external_many(
+            "viewer", (derived,), Submission("same-room", "继续文件话题"), room=room
+        )
+        unrelated = core.claim_next(run, slots)
+        assert unrelated is not None and not unrelated.turn.delivery.exclusive
+        assert core.messages.context(unrelated) == ()
+        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
+        assert core.claim_next(run, slots) is None
+        core.messages.complete(unrelated, "已回复另一个 Room")
+
+        inherits = core.claim_next(run, slots)
+        assert inherits is not None and inherits.turn.delivery.exclusive
+        assert core.messages.context(inherits)[0].blocks == (reference,)

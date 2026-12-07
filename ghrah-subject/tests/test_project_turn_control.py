@@ -5,11 +5,168 @@ import pytest
 from agentconf import AgentsConfig
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import CONVERSATION, _create_agent, _edition, _wait_state
 
 _AGENT = "project/project-agent-"
 _SEND = "/api/project-room/messages"
 _READ = "/api/project-room/transcript"
+
+
+async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp_path):
+    entered = {name: asyncio.Event() for name in ("a1", "a2", "a3", "a4", "a5", "b1", "b2")}
+    released = {name: asyncio.Event() for name in entered}
+
+    async def infer(request):
+        text = (await request.json())["messages"][-1]["content"]
+        entered[text].set()
+        await released[text].wait()
+        return web.json_response({"choices": [{"message": {"content": f"回复{text}"}}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app, handler_cancellation=True)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        database = tmp_path / "core/core.sqlite3"
+        configure = _AGENT + "execution-configure"
+
+        async with _edition(manifest, {}) as call:
+            a, _ = await _create_agent(call, workspace)
+            before_start = await call(_AGENT + "get", a)
+            assert before_start["runtime"]["wait_reason"] == "agent_offline"
+            source = before_start["core"]
+            other = await call(
+                "project/project-create", {"name": "其他项目", "request_id": "other"}
+            )
+            await call(
+                configure,
+                {
+                    **a,
+                    "project_id": other["project_id"],
+                    "configured_slots": 2,
+                    "expected_revision": 0,
+                },
+                expected_error="NOT_FOUND",
+            )
+            await call(
+                configure,
+                {**a, "configured_slots": 5, "expected_revision": 0},
+                expected_error="INVALID_ARGUMENT",
+            )
+            second = await call(
+                _AGENT + "create",
+                {
+                    "project_id": a["project_id"],
+                    "name": "另一个 Agent",
+                    "request_id": "agent-b",
+                    "template_id": source["template_id"],
+                    "template_revision": 1,
+                    "abilities": [CONVERSATION],
+                },
+            )
+            b = {**a, "agent_id": second["agent_id"]}
+
+            async def room_for(scope, label):
+                room = await call(
+                    "project/room-create",
+                    {
+                        "project_id": scope["project_id"],
+                        "name": label,
+                        "request_id": label,
+                    },
+                )
+                address = {**scope, "room_id": room["room_id"]}
+                await call("project/room-member-add", {**address, "expected_revision": 0})
+                return address
+
+            destinations = {
+                name: await room_for(a if name.startswith("a") else b, name) for name in entered
+            }
+            await call(_AGENT + "start", a)
+            await call(_AGENT + "start", b)
+
+            async def update(value, revision):
+                return await call(
+                    configure, {**a, "configured_slots": value, "expected_revision": revision}
+                )
+
+            async def send(name):
+                result = await call(
+                    _SEND, {**destinations[name], "client_request_id": name, "text": name}
+                )
+                return result["deliveries"][0]["turn_id"]
+
+            async def wait_entered(*names):
+                await asyncio.wait_for(asyncio.gather(*(entered[name].wait() for name in names)), 5)
+
+            ids = {name: await send(name) for name in entered}
+            await wait_entered("a1", "b1")
+            assert all(not entered[name].is_set() for name in ("a2", "a3", "a4", "a5", "b2"))
+            assert (await update(4, 0))["effective_slots"] == 4
+            await wait_entered("a2", "a3", "a4")
+            assert all(not entered[name].is_set() for name in ("a5", "b2"))
+            assert (await update(2, 1))["effective_slots"] == 2
+            state = (await call(_AGENT + "get", a))["runtime"]
+            assert (state["turn_slots"], state["occupied_slots"], state["wait_reason"]) == (
+                2,
+                4,
+                "slot_limit",
+            )
+            await call(
+                configure,
+                {**a, "configured_slots": 3, "expected_revision": 1},
+                expected_error="AGENT_EXECUTION_CONFLICT",
+            )
+            for name in ("a1", "a2"):
+                released[name].set()
+                await _wait_state(database, ids[name], "completed")
+            assert not entered["a5"].is_set()
+            released["a3"].set()
+            await _wait_state(database, ids["a3"], "completed")
+            await wait_entered("a5")
+            policy_b = (await call(_AGENT + "get", b))["core"]["execution_policy"]
+            assert (
+                policy_b["configured_slots"],
+                policy_b["effective_slots"],
+                policy_b["revision"],
+            ) == (
+                None,
+                1,
+                0,
+            )
+            assert not entered["b2"].is_set()
+            released["b1"].set()
+            await wait_entered("b2")
+            assert (await update(None, 2))["effective_slots"] == 1
+            for release in released.values():
+                release.set()
+            for turn_id in ids.values():
+                await _wait_state(database, turn_id, "completed")
+            assert (await update(4, 3))["effective_slots"] == 4
+            await call(_AGENT + "stop", b)
+            b_revision = (await call(_AGENT + "get", b))["revision"]
+            await call(_AGENT + "archive", {**b, "expected_revision": b_revision, "archived": True})
+            await call(
+                configure,
+                {**b, "configured_slots": 2, "expected_revision": 0},
+                expected_error="AGENT_ARCHIVED",
+            )
+
+        async with _edition(manifest, {}) as call:
+            policy = (await call(_AGENT + "get", a))["core"]["execution_policy"]
+            assert (policy["configured_slots"], policy["effective_slots"], policy["revision"]) == (
+                4,
+                4,
+                4,
+            )
+    finally:
+        for release in released.values():
+            release.set()
+        await runner.cleanup()
 
 
 @pytest.mark.parametrize("slots", [1, 2])

@@ -11,9 +11,11 @@ from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
+from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.model_usage import ModelUsage
+from ghrah.agents.turn_contracts import TurnAdmission
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
-from ghrah.communication.records import DeliveryClaim, TurnRecord
+from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.persistence.database import lock_database
 from ghrah.persistence.schema import initialize_database
@@ -40,15 +42,32 @@ class Core:
         return await self._executor.run_next(run, model)
 
     def claim_next(
-        self, run: AgentRun, slots: int, *, local_branches: tuple[str, ...] = ()
+        self,
+        run: AgentRun,
+        slots: int | SlotLimits,
+        *,
+        local_branches: tuple[str, ...] = (),
+        local_deliveries: tuple[DeliveryRecord, ...] = (),
     ) -> DeliveryClaim | None:
         """为受管运行领取一轮，已发布工具的轮次只使用独占槽。"""
         return self.messages.claim(
             run,
             slots=slots,
-            allow_shared=slots > 1 and not self.abilities.tools(run),
+            admission=self._turn_admission(run),
             local_branches=local_branches,
+            local_deliveries=local_deliveries,
         )
+
+    def scheduling_status(
+        self, run: AgentRun, slots: SlotLimits, local_deliveries: tuple[DeliveryRecord, ...]
+    ) -> tuple[int, str | None]:
+        """读取与受管领取使用同一准入规则的调度状态。"""
+        return self.messages.scheduling_status(
+            run, slots, self._turn_admission(run), local_deliveries
+        )
+
+    def _turn_admission(self, run: AgentRun) -> TurnAdmission:
+        return TurnAdmission.EXCLUSIVE if self.abilities.tools(run) else TurnAdmission.SHARED
 
     async def run_claim(
         self, claim: DeliveryClaim, model: ToolModel, signal: TurnSignal

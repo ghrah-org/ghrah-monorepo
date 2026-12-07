@@ -11,12 +11,13 @@ from inspect import signature
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentRun, AgentTemplate, ProjectAgentSource
+from ghrah.agents.execution_policy import SlotLimits
 from ghrah.communication.records import DeliveryTarget, RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
-from ..agent_manager_contract import MANAGER_ACTIONS
+from ..agent_manager_contract import EXECUTION_CONFIGURE, MANAGER_ACTIONS
 from ..agent_messages import CORE_GET, CORE_SEND
 from .ability_api import AbilityApi
 from .agent_manager import AgentManager, session_room
@@ -60,6 +61,7 @@ class ProjectAgents:
         self._library = library
         self._workspace = workspace
         self._execution = execution
+        self._slot_limits = execution.limits if execution is not None else SlotLimits()
         self._running: dict[str, tuple[str, AgentRun]] = {}
         messages = AgentMessages(core)
         self._handlers = dict(
@@ -82,6 +84,7 @@ class ProjectAgents:
             AgentManager(core, abilities or AbilityApi(core, library), execution).handlers()
         )
         self._handlers.update({CORE_SEND: messages.send, CORE_GET: messages.get})
+        self._handlers[EXECUTION_CONFIGURE] = self.configure_execution
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """严格分发受信 Agent 请求。"""
@@ -174,7 +177,13 @@ class ProjectAgents:
         agent = self._core.agents.get(agent_id)
         run = AgentRun(agent_id, agent.instance_id) if agent.instance_id else None
         active = self._core.messages.active_turns(run) if run else ()
-        occupied = self._execution.occupied(run) if self._execution is not None and run else 0
+        if run is None:
+            occupied, wait_reason = 0, "agent_offline"
+        elif self._execution is None:
+            occupied, wait_reason = len(active), None
+        else:
+            occupied, wait_reason = self._execution.scheduling_status(run)
+        policy = self._core.agents.execution_policy(agent_id, self._slot_limits)
         turn_id, session_id = (
             (active[0].turn_id, active[0].delivery.session_id) if len(active) == 1 else (None, None)
         )
@@ -184,8 +193,10 @@ class ProjectAgents:
                 **source,
                 "turn_id": turn_id,
                 "executing_session_id": session_id,
-                "occupied_slots": max(len(active), occupied),
-                "turn_slots": self._execution.slots if self._execution is not None else 1,
+                "occupied_slots": occupied,
+                "turn_slots": policy.effective_slots,
+                "execution_policy": policy.wire(),
+                "wait_reason": wait_reason,
                 "active_turns": [turn_control_wire(turn) for turn in active],
                 "suspended_turns": [
                     turn_control_wire(turn)
@@ -193,6 +204,28 @@ class ProjectAgents:
                 ],
             },
             "NO_EFFECT",
+        )
+
+    def configure_execution(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        configured_slots: int | None,
+        expected_revision: int,
+    ) -> ProviderResult:
+        """以发行版的实际硬上限限制经过 Project 核对的配置写入。"""
+        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        policy, changed = self._core.agents.configure_execution(
+            agent_id,
+            configured_slots=configured_slots,
+            expected_revision=expected_revision,
+            limits=self._slot_limits,
+        )
+        if changed and self._execution is not None:
+            self._execution.policy_changed(agent_id)
+        return ProviderResult(
+            {**policy.wire(), "changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
         )
 
     def model(self, *, project_id: str, agent_id: str) -> ProviderResult:

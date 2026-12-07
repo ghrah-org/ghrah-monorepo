@@ -12,6 +12,7 @@ CHAIN_FORK = "project_agent_chain_fork"
 BRANCH_CONFIGURATION = "project_agent_branch_configuration"
 BRANCH_CONFIGURE = "project_agent_branch_configure"
 BRANCH_CONFIGURATION_ACTIONS = (BRANCH_CONFIGURATION, BRANCH_CONFIGURE)
+EXECUTION_CONFIGURE = "project_agent_execution_configure"
 TURN_PAUSE = "project_agent_turn_pause"
 TURN_RESUME = "project_agent_turn_resume"
 TURN_ABORT = "project_agent_turn_abort"
@@ -34,6 +35,7 @@ MANAGER_ACTIONS = (
     *CONTEXT_ACTIONS,
     *BRANCH_CONFIGURATION_ACTIONS,
     *TURN_ACTIONS,
+    EXECUTION_CONFIGURE,
 )
 
 
@@ -53,16 +55,19 @@ def manager_browser_grants(
         else ()
     )
     turns = TURN_ACTIONS if enabled and set(TURN_ACTIONS) <= granted else ()
+    execution = enabled and EXECUTION_CONFIGURE in granted
     return (
         *chain,
         *contexts,
         *branch_configuration,
         *turns,
+        *((EXECUTION_CONFIGURE,) if execution else ()),
         *abilities,
         *(ABILITY_WRITES if writable else ()),
     ), {
         "agent_branch_configuration": bool(branch_configuration),
         "agent_turn_control": bool(turns),
+        "agent_execution_write": execution,
         "agent_context_write": bool(contexts),
         "agent_action_chain": bool(chain),
         "agent_abilities": "write" if writable else "read" if abilities else None,

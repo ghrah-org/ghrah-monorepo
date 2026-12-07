@@ -132,6 +132,7 @@ def _use_v12_schema(db: sqlite3.Connection) -> None:
 
 def _remove_turn_control(db: sqlite3.Connection) -> None:
     db.executescript("""
+        DROP TABLE agent_execution_policies;
         DROP TABLE turn_control_requests;
         DROP TABLE turn_pauses;
     """)

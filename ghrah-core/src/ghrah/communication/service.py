@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentRun, require_run, require_session
+from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.turn_contracts import TurnAdmission
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,
@@ -13,7 +15,7 @@ from ghrah.communication.acceptance import (
     Sender,
     branch_session,
 )
-from ghrah.communication.dispatch import claim_next
+from ghrah.communication.dispatch import claim_next, scheduling_status
 from ghrah.communication.queries import (
     TURN_VIEW,
     read_turn,
@@ -25,6 +27,7 @@ from ghrah.communication.queries import (
 from ghrah.communication.records import (
     BranchTarget,
     DeliveryClaim,
+    DeliveryRecord,
     DeliveryTarget,
     MessageBatchReceipt,
     MessageKind,
@@ -230,12 +233,29 @@ class MessageService:
         self,
         run: AgentRun,
         *,
-        slots: int = 1,
+        slots: int | SlotLimits = 1,
         allow_shared: bool = False,
         local_branches: tuple[str, ...] = (),
+        admission: TurnAdmission | None = None,
+        local_deliveries: tuple[DeliveryRecord, ...] = (),
     ) -> DeliveryClaim | None:
         """按槽位上限领取分支队首，兼容入口默认独占。"""
-        return claim_next(self._db, self.action_chains, run, slots, allow_shared, local_branches)
+        admission = admission or (TurnAdmission.SHARED if allow_shared else TurnAdmission.EXCLUSIVE)
+        if slots == 1:
+            admission = TurnAdmission.EXCLUSIVE
+        return claim_next(
+            self._db, self.action_chains, run, slots, admission, local_branches, local_deliveries
+        )
+
+    def scheduling_status(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        admission: TurnAdmission,
+        local_deliveries: tuple[DeliveryRecord, ...],
+    ) -> tuple[int, str | None]:
+        """读取实例队列的占用及等待原因。"""
+        return scheduling_status(self._db, run, slots, admission, local_deliveries)
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
         """返回本次实例仍在处理的投递。"""

@@ -13,8 +13,21 @@ import { TurnControls, turnControlErrors } from "./room/turn-controls.ts";
 import { isTurnControlTarget, turnStateLabels } from "./room/turn-data.ts";
 import { templatesApi } from "./template-client.ts";
 
+interface ExecutionPolicy {
+  configured_slots: number | null;
+  effective_slots: number;
+  default_slots: number;
+  max_slots: number;
+  revision: number;
+}
+
 interface Detail extends ProjectAgent {
-  core: { config_revision: number; model_endpoint: string | null; system_prompt: string } | null;
+  core: {
+    config_revision: number;
+    model_endpoint: string | null;
+    system_prompt: string;
+    execution_policy?: ExecutionPolicy;
+  } | null;
   runtime: AgentRuntimeSummary & {
     instance_id?: string | null;
     error?: string | null;
@@ -22,6 +35,7 @@ interface Detail extends ProjectAgent {
     executing_session_id?: string | null;
     occupied_slots?: number | null;
     turn_slots?: number | null;
+    wait_reason?: string | null;
     active_turns?: unknown[];
     suspended_turns?: unknown[];
     details?: { config_revision?: number };
@@ -30,6 +44,14 @@ interface Detail extends ProjectAgent {
 }
 
 const STATUS_INTERVAL = 2000;
+const WAIT_REASONS: Readonly<Record<string, string>> = {
+  agent_offline: "Agent 尚未运行",
+  branch_head: "等待分支队首",
+  slot_limit: "已达执行槽位上限",
+  exclusive_running: "等待独占轮次结束",
+  exclusive_wait: "独占轮次正在等待其他槽收尾",
+  compaction: "正在独占压缩上下文",
+};
 
 const AgentForms = defineComponent({
   props: {
@@ -93,6 +115,7 @@ export const AgentPanel = defineComponent({
     contextWriteEnabled: Boolean,
     branchConfigurationEnabled: Boolean,
     turnControlEnabled: Boolean,
+    executionWriteEnabled: Boolean,
     abilityAccess: { type: String as PropType<"read" | "write"> },
     workspaceAccess: { type: String as PropType<"read" | "write"> },
   },
@@ -231,6 +254,8 @@ export const AgentPanel = defineComponent({
       const scope = { project_id: item.project_id, agent_id: item.agent_id };
       const editable = !props.archived && !current.archived;
       const state = current.runtime;
+      const policy = current.core?.execution_policy;
+      const formPolicy = item.core?.execution_policy;
       const busy = command.busy.value;
       const configRevision = state.phase === "ready" ? state.details?.config_revision : undefined;
       const turns = [...(state.active_turns ?? []), ...(state.suspended_turns ?? [])].filter(isTurnControlTarget);
@@ -272,6 +297,33 @@ export const AgentPanel = defineComponent({
           }, current.archived ? "恢复 Agent" : "归档 Agent"),
         ]),
         editable && h(AgentForms, { item, busy, modelNames: names.value, run: command.run }),
+        policy && h("section", { "aria-label": "Agent 并发配置" }, [
+          h("p", [
+            policy.configured_slots === null ? "继承发行版" : "Agent 已配置 " + policy.configured_slots,
+            " · 有效上限 " + policy.effective_slots + " · 发行版默认 " + policy.default_slots +
+              " · 发行版上限 " + policy.max_slots,
+          ]),
+          policy.configured_slots !== null && policy.configured_slots > policy.max_slots &&
+            h("p", "当前发行版限制了已保存的并发上限。"),
+          state.wait_reason && WAIT_REASONS[state.wait_reason] &&
+            h("p", { role: "status" }, WAIT_REASONS[state.wait_reason]),
+          editable && props.executionWriteEnabled && formPolicy && h("form", {
+            key: formPolicy.revision,
+            onSubmit: (event: Event) => submit(event, (data) => {
+              const value = fieldValue(data, "configuredSlots");
+              return command.run("project-agent-execution-configure", {
+                ...scope, configured_slots: value === "" ? null : Number(value),
+                expected_revision: formPolicy.revision,
+              });
+            }),
+          }, [
+            h("label", ["并发槽位上限", h("input", {
+              name: "configuredSlots", type: "number", min: 1, max: policy.max_slots, step: 1,
+              defaultValue: formPolicy.configured_slots ?? "", placeholder: "留空继承发行版",
+            })]),
+            h("button", { type: "submit", disabled: busy || !!error.value }, "保存并发配置"),
+          ]),
+        ]),
         turns.length > 0 && h("ul", { "aria-label": "活动与挂起轮次" }, turns.map((turn) => h("li", {
           key: turn.turn_id,
         }, [

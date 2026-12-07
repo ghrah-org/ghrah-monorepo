@@ -6,9 +6,16 @@ from dataclasses import dataclass
 
 from ghrah.agents.context_operations import CompactionJob
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ExecutionCheckpoint
-from ghrah.communication.records import DeliveryClaim, RoomAddress, TurnControlCommand, TurnRecord
+from ghrah.communication.records import (
+    DeliveryClaim,
+    DeliveryRecord,
+    RoomAddress,
+    TurnControlCommand,
+    TurnRecord,
+)
 from ghrah.communication.turn_control import ControlAction
 from ghrah.core import Core
 from ghrah.errors import CoreError
@@ -37,17 +44,17 @@ class ProjectExecution:
         tasks: asyncio.TaskGroup,
         assets: RoomModelAssets,
         slots: int = 1,
+        max_slots: int = MAX_TURN_SLOTS,
     ) -> None:
         self._core, self._caller = core, caller
         self._group = tasks
         self._assets = assets
-        if type(slots) is not int or slots not in (1, 2):
-            raise ValueError("turn_slots 必须为 1 或 2")
-        self.slots = slots
+        self.limits = SlotLimits(default=slots, maximum=max_slots)
         self._models: dict[AgentRun, ProjectTextModel] = {}
         self._compactions: dict[AgentRun, tuple[CompactionJob, asyncio.Task[None]]] = {}
         self._tasks: dict[AgentRun, asyncio.Task[None]] = {}
         self._active: dict[AgentRun, dict[tuple[str, int], _Slot]] = {}
+        self._notifications: dict[AgentRun, asyncio.Event] = {}
 
     def start(self, run: AgentRun, domain: str, path: str, project_id: str) -> None:
         """当运行权限和工作目录都生效后开始领取。"""
@@ -56,6 +63,7 @@ class ProjectExecution:
             model = ProjectTextModel(self._caller, path, domain, run, self._assets, endpoint)
             self._models[run] = model
             self._active[run] = {}
+            self._notifications[run] = asyncio.Event()
             self._tasks[run] = self._group.create_task(self._consume(run, model, project_id))
 
     def control(
@@ -72,9 +80,18 @@ class ProjectExecution:
                 slot.task.cancel()
         return turn, changed
 
-    def occupied(self, run: AgentRun) -> int:
-        """计入正在收尾且尚未释放的本地槽。"""
-        return len(self._active.get(run, {}))
+    def scheduling_status(self, run: AgentRun) -> tuple[int, str | None]:
+        """读取 Agent 队列状态并计入正在收尾的领取。"""
+        return self._core.scheduling_status(run, self.limits, self._local_deliveries(run))
+
+    def policy_changed(self, agent_id: str) -> None:
+        """并发配置提交后唤醒该 Agent 的领取循环。"""
+        for run, wake in self._notifications.items():
+            if run.agent_id == agent_id:
+                wake.set()
+
+    def _local_deliveries(self, run: AgentRun) -> tuple[DeliveryRecord, ...]:
+        return tuple(slot.claim.turn.delivery for slot in self._active.get(run, {}).values())
 
     def start_compaction(
         self, run: AgentRun, session_id: str, room: RoomAddress | None, request_id: str
@@ -100,6 +117,7 @@ class ProjectExecution:
             consumer.cancel()
             with suppress(asyncio.CancelledError):
                 await consumer
+        self._notifications.pop(run, None)
         active = tuple(slot.task for slot in self._active.pop(run, {}).values())
         for task in active:
             task.cancel()
@@ -126,20 +144,18 @@ class ProjectExecution:
 
     async def _consume(self, run: AgentRun, model: ProjectTextModel, project_id: str) -> None:
         active = self._active[run]
-        wake = asyncio.Event()
+        wake = self._notifications[run]
 
         def released(key: tuple[str, int]) -> None:
             active.pop(key)
             wake.set()
 
         while True:
+            wake.clear()
             try:
-                while len(active) < self.slots:
-                    deliveries = tuple(slot.claim.turn.delivery for slot in active.values())
-                    if any(delivery.exclusive for delivery in deliveries):
-                        break
+                while True:
                     claim = self._core.claim_next(
-                        run, self.slots, local_branches=tuple(d.branch_id for d in deliveries)
+                        run, self.limits, local_deliveries=self._local_deliveries(run)
                     )
                     if claim is None:
                         break
@@ -156,7 +172,6 @@ class ProjectExecution:
                 raise
             with suppress(TimeoutError):
                 await asyncio.wait_for(wake.wait(), 0.25)
-            wake.clear()
 
     async def _execute(
         self, claim: DeliveryClaim, model: ProjectTextModel, signal: TurnSignal, project_id: str

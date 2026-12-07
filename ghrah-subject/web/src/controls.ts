@@ -14,6 +14,7 @@ const ERRORS: Record<string, string> = {
   TOOL_NAME_CONFLICT: "此 Agent 已使用该工具名。",
   CREATION_PENDING: "创建结果待确认。请保留当前输入，再次提交以继续对账。",
   AGENT_CONFIG_CONFLICT: "Agent 配置已变化，已尝试刷新。",
+  AGENT_EXECUTION_CONFLICT: "Agent 并发配置已变化，已尝试刷新。",
   AGENT_CONTROL_FAILED: "受管启停失败。请刷新详情查看原因。",
   WORKSPACE_UNAVAILABLE: "Workspace 目录不可用，请检查路径。",
   WORKSPACE_PATH_OUTSIDE_ROOTS: "目录不在发行版允许的范围内。请使用下方列出的目录根或其中的子目录。",
@@ -105,6 +106,7 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
       error.value = errorText(failure, "操作未确认，请刷新后核对结果。");
       if (failure instanceof Error && "code" in failure &&
           (failure.code === "REVISION_CONFLICT" || failure.code === "AGENT_CONFIG_CONFLICT"
+           || failure.code === "AGENT_EXECUTION_CONFLICT"
            || failure.code === "STALE_DELIVERY" || failure.code === "TURN_NOT_PAUSED")) {
         requests.delete(key);
         await refresh();

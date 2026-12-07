@@ -15,6 +15,7 @@ from .agent_manager_contract import (
     CONTEXT_COMPACT,
     CONTEXT_CREATE,
     CONTEXT_STATUS,
+    EXECUTION_CONFIGURE,
     TURN_ABORT,
     TURN_ACTIONS,
     TURN_ADMISSION,
@@ -42,6 +43,7 @@ class AgentManager:
                 for action in (*CHAIN_READS, BRANCH_CONFIGURATION)
             },
             CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
+            EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
             CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
             TURN_ADMISSION: self.turn_admission,
             **{

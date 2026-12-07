@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
+from ghrah.agents.execution_policy import MAX_TURN_SLOTS
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
@@ -86,7 +87,12 @@ async def run() -> None:
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
             execution = ProjectExecution(
-                core, worker.caller, tasks, assets, slots=config.get("turn_slots", 1)
+                core,
+                worker.caller,
+                tasks,
+                assets,
+                slots=config.get("turn_slots", 1),
+                max_slots=config.get("max_turn_slots", MAX_TURN_SLOTS),
             )
             agents = ProjectAgents(core, library, workspace, execution, abilities=api)
             importer = AbilityImport(

@@ -38,6 +38,7 @@ actions = [
     "project_agent_chain_fork", "project_agent_context_status",
     "project_agent_branch_configuration", "project_agent_branch_configure",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
+    "project_agent_execution_configure",
     "project_agent_turn_admission",
     "room_member_list", "room_member_add", "room_member_remove",
     "room_chat_send", "room_chat_read", "room_member_set_default_branch",

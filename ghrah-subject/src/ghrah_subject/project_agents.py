@@ -134,6 +134,7 @@ class ProjectAgents:
                 "ABILITY_UNAVAILABLE",
                 "IDEMPOTENCY_CONFLICT",
                 "AGENT_CONFIG_CONFLICT",
+                "AGENT_EXECUTION_CONFLICT",
                 "ABILITY_DENIED",
                 "TOOL_UNAVAILABLE",
                 "ABILITY_MEMBER_NOT_FOUND",
@@ -291,6 +292,11 @@ class ProjectAgents:
                 "executing_session_id": core.get("executing_session_id") if matching else None,
                 "occupied_slots": occupied,
                 "turn_slots": core.get("turn_slots") if matching else None,
+                "wait_reason": (
+                    core.get("wait_reason")
+                    if matching or (core and core.get("wait_reason") == "agent_offline")
+                    else None
+                ),
                 "active_turns": core.get("active_turns", []) if matching else [],
                 "suspended_turns": core.get("suspended_turns", []) if core else [],
             },

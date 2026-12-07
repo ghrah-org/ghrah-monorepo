@@ -21,6 +21,7 @@ export interface Project {
   agent_context_write?: boolean;
   agent_branch_configuration?: boolean;
   agent_turn_control?: boolean;
+  agent_execution_write?: boolean;
   agent_abilities?: "read" | "write";
   room_chat?: boolean;
   agent_workspace?: "read" | "write";
@@ -164,6 +165,7 @@ export function project(value: unknown): Project {
     agent_context_write: row.agent_context_write === true,
     agent_branch_configuration: row.agent_branch_configuration === true,
     agent_turn_control: row.agent_turn_control === true,
+    agent_execution_write: row.agent_execution_write === true,
     agent_abilities: row.agent_abilities === "read" || row.agent_abilities === "write" ? row.agent_abilities : undefined,
     room_chat: row.room_chat === true,
     agent_workspace: row.agent_workspace === "read" || row.agent_workspace === "write" ? row.agent_workspace : undefined,

@@ -17,18 +17,21 @@ from ghrah.communication.records import (
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_schema import ANCESTORS
 
-TURN_VIEW = """
-SELECT d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
+_TURN_FIELDS = """
+d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
        m.sender_branch_id, m.sender_turn_id,
        m.client_request_id, m.text, m.kind, m.project_id, m.room_id, m.blocks,
        m.room_explicit_target, p.mode AS pause_mode,
        r.message_id AS reply_id, r.text AS reply_text, r.sender_turn_id AS reply_turn_id
+"""
+_TURN_JOINS = """
 FROM deliveries d
 JOIN turns t ON t.delivery_id = d.delivery_id
 JOIN messages m ON m.message_id = d.message_id
 LEFT JOIN messages r ON r.message_id = d.reply_message_id
 LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.execution_generation
 """
+TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
 
 
 def turn_record(row: sqlite3.Row) -> TurnRecord:
@@ -91,10 +94,30 @@ def read_turn(db: sqlite3.Connection, agent_id: str, turn_id: str) -> TurnRecord
     return turn_record(row)
 
 
-def turn_context(
-    db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool = False
-) -> tuple[Message, ...]:
+def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
     """读取本轮起点之前的已完成对话，派生分支沿父边继承历史。"""
+    summary, rows = _history(db, turn, before_claim=False)
+    prefix = (Message("user", "此前对话摘要：\n" + summary),) if summary is not None else ()
+    return prefix + tuple(
+        message
+        for row in reversed(rows)
+        for message in (turn_record(row).message.prompt(), Message("assistant", row["reply_text"]))
+    )
+
+
+def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
+    """领取时只检查本轮和可见历史的内容块，不组装模型输入。"""
+    if any(block.type != "text" for block in turn.message.blocks):
+        return True
+    _, rows = _history(db, turn, before_claim=True)
+    return any(
+        block.type != "text" for row in rows for block in content_blocks(json.loads(row["blocks"]))
+    )
+
+
+def _history(
+    db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
+) -> tuple[str | None, list[sqlite3.Row]]:
     delivery, room = turn.delivery, turn.message.room
     scope = (room.project_id, room.room_id) if room else (None, None)
     branch = db.execute(
@@ -122,13 +145,14 @@ def turn_context(
                                 WHERE n.turn_id = t.turn_id AND n.kind = 'turn_started'))
         )"""
     candidates = (
-        TURN_VIEW
+        _TURN_JOINS
         + f"""WHERE {visible} AND d.sequence < ? AND d.state = 'completed'
              AND r.message_id IS NOT NULL AND m.project_id IS ? AND m.room_id IS ?"""
     )
     params = (*arguments, delivery.sequence, *scope)
+    checkpoint_fields = "through_sequence" if before_claim else "through_sequence, summary"
     checkpoint = db.execute(
-        """SELECT through_sequence, summary FROM context_checkpoints
+        f"""SELECT {checkpoint_fields} FROM context_checkpoints
            WHERE session_id = ? AND project_id IS ? AND room_id IS ? AND through_sequence < ?""",
         (delivery.session_id, *scope, delivery.sequence),
     ).fetchone()
@@ -136,21 +160,23 @@ def turn_context(
         checkpoint
         and lineage
         and not db.execute(
-            lineage + candidates + " AND d.sequence = ?", (*params, checkpoint["through_sequence"])
+            lineage + "SELECT 1 " + candidates + " AND d.sequence = ?",
+            (*params, checkpoint["through_sequence"]),
         ).fetchone()
     ):
         checkpoint = None
     covered = checkpoint["through_sequence"] if checkpoint else 0
+    fields = "m.blocks" if before_claim else _TURN_FIELDS
     rows = db.execute(
-        lineage + candidates + " AND d.sequence > ? ORDER BY d.sequence DESC LIMIT 16",
+        lineage
+        + "SELECT "
+        + fields
+        + candidates
+        + " AND d.sequence > ? ORDER BY d.sequence DESC LIMIT 16",
         (*params, covered),
     ).fetchall()
-    prefix = (Message("user", "此前对话摘要：\n" + checkpoint["summary"]),) if checkpoint else ()
-    return prefix + tuple(
-        message
-        for row in reversed(rows)
-        for message in (turn_record(row).message.prompt(), Message("assistant", row["reply_text"]))
-    )
+    summary = checkpoint["summary"] if checkpoint and not before_claim else None
+    return summary, rows
 
 
 def validate_page(after: int, limit: int) -> None:

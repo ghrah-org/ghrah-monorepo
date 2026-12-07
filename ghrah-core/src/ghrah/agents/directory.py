@@ -6,6 +6,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from uuid import uuid4
 
+from ghrah.agents.execution_policy import (
+    SlotLimits,
+    SlotPolicy,
+    read_slot_policy,
+    write_slot_policy,
+)
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_schema import ensure_main_root
 from ghrah.persistence.database import transaction
@@ -258,6 +264,24 @@ class AgentDirectory:
         if cursor.rowcount != 1:
             raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 配置修订已经变化")
         return self.get(agent_id)
+
+    def execution_policy(self, agent_id: str, limits: SlotLimits) -> SlotPolicy:
+        """读取独立于模型配置的 Agent 执行额度。"""
+        require_agent(self._db, agent_id)
+        return read_slot_policy(self._db, agent_id, limits)
+
+    def configure_execution(
+        self,
+        agent_id: str,
+        *,
+        configured_slots: int | None,
+        expected_revision: int,
+        limits: SlotLimits,
+    ) -> tuple[SlotPolicy, bool]:
+        """原子校验修订并保存 Agent 的并发覆盖值。"""
+        with transaction(self._db) as db:
+            require_agent(db, agent_id)
+            return write_slot_policy(db, agent_id, configured_slots, expected_revision, limits)
 
     def create_session(self, agent_id: str, name: str) -> AgentSession:
         """为已有 Agent 创建独立的会话。"""

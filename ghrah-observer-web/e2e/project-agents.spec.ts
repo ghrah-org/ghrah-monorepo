@@ -129,6 +129,24 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await page.getByLabel("运行状态").selectOption("disabled");
     await secondCard.press("Enter");
     const detailPanel = page.getByRole("region", { name: "Agent 详情" });
+    const concurrency = detailPanel.locator('[aria-label="Agent 并发配置"]');
+    const slotLimit = concurrency.getByLabel("并发槽位上限");
+    const saveConcurrency = concurrency.getByRole("button", { name: "保存并发配置" });
+    await expect(concurrency.getByText("继承发行版")).toBeVisible();
+    await expect(slotLimit).toHaveValue("");
+    await slotLimit.fill("4");
+    await saveConcurrency.click();
+    await expect(concurrency.getByText("有效上限 4")).toBeVisible();
+    expect((await project("project-agent-get", secondScope)).core.execution_policy).toMatchObject({
+      configured_slots: 4, effective_slots: 4, default_slots: 1, max_slots: 4,
+    });
+    expect((await project("project-agent-get", scope)).core.execution_policy.effective_slots).toBe(1);
+    await slotLimit.fill("");
+    await saveConcurrency.click();
+    await expect(concurrency.getByText("有效上限 1")).toBeVisible();
+    expect((await project("project-agent-get", secondScope)).core.execution_policy).toMatchObject({
+      configured_slots: null, effective_slots: 1,
+    });
     await expect(detailPanel.getByRole("heading", { name: "空能力" })).toBeVisible();
     await expect(secondCard).toHaveAttribute("aria-expanded", "true");
     await page.setViewportSize({ width: 410, height: 760 });
@@ -313,7 +331,8 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
     const source = await readFile(manifest, "utf8");
     await writeFile(manifest, source.replace('"project_agent_chain_node",', '')
-      .replace('"project_agent_ability_bind",', ''));
+      .replace('"project_agent_ability_bind",', '')
+      .replace('"project_agent_execution_configure",', ''));
     runtime = await start(manifest, join(directory, "control.sock"));
     const post = (path: string, data: object) => request.post(`${runtime!.url}/api/subject/${path}`, { data });
     async function call(path: string, data: object) {
@@ -331,10 +350,14 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     const scope = { project_id, agent_id };
     expect(await call("project/project-get", { project_id })).toMatchObject({
       agent_sessions: true, agent_action_chain: false, agent_context_write: false, agent_abilities: "read",
+      agent_execution_write: false,
     });
     const { items: [session] } = await call("project/project-agent-sessions", scope);
     expect((await post("project/project-agent-chain-branches", { ...scope, session_id: session.session_id })).status()).toBe(404);
     expect((await post("project/project-agent-ability-grant", { ...scope })).status()).toBe(404);
+    expect((await post("project/project-agent-execution-configure", {
+      ...scope, configured_slots: 4, expected_revision: 0,
+    })).status()).toBe(404);
     expect((await post("project/project-agent-context-create", {
       ...scope, name: "不应创建", request_id: "missing-permission",
     })).status()).toBe(404);
@@ -342,6 +365,7 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     await page.getByRole("button", { name: "只读授权项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "只读 Agent", exact: true }).click();
+    await expect(page.getByRole("button", { name: "保存并发配置" })).toHaveCount(0);
     await page.getByText("能力管理", { exact: true }).click();
     const abilities = page.getByRole("region", { name: "Agent 能力管理" });
     await expect(abilities.getByRole("heading").first()).toBeVisible();

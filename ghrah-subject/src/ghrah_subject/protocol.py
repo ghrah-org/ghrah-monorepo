@@ -17,6 +17,7 @@ from .agent_manager_contract import (
     ABILITY_WRITES,
     BRANCH_CONFIGURE,
     CONTEXT_WRITES,
+    EXECUTION_CONFIGURE,
     MANAGER_ACTIONS,
     TURN_ACTIONS,
     TURN_ADMISSION,
@@ -102,6 +103,7 @@ REQUEST_ACTIONS = frozenset(
 
 ADMISSION_WRITES = frozenset(
     (
+        EXECUTION_CONFIGURE,
         SEND,
         SET_DEFAULT,
         agent_messages.SEND,
