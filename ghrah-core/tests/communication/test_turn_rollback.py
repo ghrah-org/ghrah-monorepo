@@ -7,7 +7,7 @@
 import asyncio
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,14 +28,12 @@ from ghrah.core.wiring import build_core_port
 pytest_plugins = ["test_turn_lifecycle"]
 
 
-@pytest.fixture
-async def rollback_runtime(runtime):
-    agent, backend, mm = runtime
-    await mm.close()
-    await mm.open(start_dispatcher=False)
+@asynccontextmanager
+async def turn_control_port(agent, backend, mm):
+    """给绑定到指定消息运行时的 Agent 装配真实轮次控制入口。"""
     await mm.bind_atomic(agent)
     supervisor = SupervisorActor(message_manager=mm)
-    supervisor._registry.register("display", agent.config, agent)
+    supervisor._registry.register(agent.config.name, agent.config, agent)
     agent._supervisor = supervisor
     unit = CoreUnit(CoreUnitConfig(project_id="p", message_manager=mm))
     unit._supervisor = supervisor
@@ -45,10 +43,19 @@ async def rollback_runtime(runtime):
     registry = port._registry
     registry._handle = RuntimeHandle("p", "test", unit, UnitContext(request_id="p"))
     try:
-        yield agent, backend, mm, port
+        yield port
     finally:
         registry._handle = None
         await port.aclose()
+
+
+@pytest.fixture
+async def rollback_runtime(runtime):
+    agent, backend, mm = runtime
+    await mm.close()
+    await mm.open(start_dispatcher=False)
+    async with turn_control_port(agent, backend, mm) as port:
+        yield agent, backend, mm, port
 
 
 async def send(mm, key):

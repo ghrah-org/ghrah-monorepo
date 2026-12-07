@@ -67,6 +67,7 @@ from ghrah.protocol.views.core import (
     ToolView,
     TurnAbortView,
     TurnListView,
+    TurnPauseView,
     TurnRollbackPreviewView,
     TurnRollbackView,
     TurnView,
@@ -582,6 +583,21 @@ class TurnOperations(Protocol):
         reason: str = "",
     ) -> TurnAbortView:
         """中止显式指定或可唯一确定的活动轮次。"""
+        ...
+
+    async def pause(
+        self,
+        *,
+        agent_id: AgentId,
+        turn_id: str | None = None,
+        mode: Literal["soft", "hard"] = "soft",
+        attempt: int | None = None,
+    ) -> TurnPauseView:
+        """请求挂起已经领取的轮次。"""
+        ...
+
+    async def resume(self, *, agent_id: AgentId, turn_id: str, pause_attempt: int) -> TurnPauseView:
+        """预约以原投递继续指定暂停代次。"""
         ...
 
     async def rollback(

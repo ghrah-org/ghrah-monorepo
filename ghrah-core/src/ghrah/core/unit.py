@@ -610,6 +610,8 @@ class CoreUnit:
             CommandType.SESSION_ARCHIVE.value: self._handle_session_archive,
             CommandType.SESSION_DELETE.value: self._handle_session_delete,
             CommandType.TURN_ABORT.value: self._handle_turn_abort,
+            "turn_pause": self._handle_turn_pause,
+            "turn_resume": self._handle_turn_resume,
             CommandType.TURN_ROLLBACK.value: self._handle_turn_rollback,
             CommandType.BRANCH_CREATE.value: self._handle_branch_create,
             CommandType.BRANCH_ACTIVATE.value: self._handle_branch_activate,
@@ -2135,6 +2137,27 @@ class CoreUnit:
         self._validate_agent(sp.agent_id, sp.agent_name)
         await supervisor.delete_session(agent_name=sp.agent_name, session_id=sp.session_id)
         return self._ok({"session_id": sp.session_id, "deleted": True})
+
+    async def _handle_turn_pause(self, payload: dict[str, Any], cmd_ctx: Any) -> dict[str, Any]:
+        self._validate_agent(payload["agent_id"], payload["agent_name"])
+        return self._ok(
+            await self._require_supervisor().pause_turn(
+                agent_id=payload["agent_id"],
+                turn_id=payload["turn_id"],
+                mode=payload["mode"],
+                attempt=payload["attempt"],
+            )
+        )
+
+    async def _handle_turn_resume(self, payload: dict[str, Any], cmd_ctx: Any) -> dict[str, Any]:
+        self._validate_agent(payload["agent_id"], payload["agent_name"])
+        return self._ok(
+            await self._require_supervisor().resume_turn(
+                agent_id=payload["agent_id"],
+                turn_id=payload["turn_id"],
+                attempt=payload["pause_attempt"],
+            )
+        )
 
     async def _handle_turn_abort(self, payload: dict[str, Any], cmd_ctx: Any) -> dict[str, Any]:
         turn_id = payload.get("turn_id")

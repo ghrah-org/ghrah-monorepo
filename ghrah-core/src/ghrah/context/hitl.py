@@ -54,6 +54,7 @@ async def insert_pending(
         SELECT ?, ?, agent_name, session_id, turn_id, opener_delivery_id,
             ?, ?, ?, ?, ?, ?, 'pending', ?, ?
         FROM turns WHERE turn_id=? AND status IN ('open','waiting_hitl')
+          AND json_extract(metadata, '$.pause.checkpoint') IS NULL
         RETURNING session_id, delivery_id
         """,
         (

@@ -18,6 +18,7 @@ from ghrah.communication.delivery_queue import (
     delivery_projection,
     first_queue_blocker,
     has_turns,
+    paused_opener_sql,
     project_delivery,
 )
 from ghrah.communication.delivery_queue import display_state as _display_state  # noqa: F401
@@ -88,6 +89,7 @@ class MailboxReader:
     async def get_message(self, message_id: str) -> dict[str, Any]:
         """读取本实体参与的消息，接收者只能看到自己的投递记录。"""
         assert self._db is not None
+        with_turns = await has_turns(self._db)
         row = await (
             await self._db.execute(
                 "SELECT m.message_id,m.sender_id,m.content,m.kind,m.reply_to,m.accepted_at,"
@@ -102,7 +104,8 @@ class MailboxReader:
             raise ValueError("message_not_found")
         deliveries = await (
             await self._db.execute(
-                "SELECT d.*, r.delivery_id IS NOT NULL AS result_ready FROM mm_deliveries d "
+                "SELECT d.*, r.delivery_id IS NOT NULL AS result_ready, "
+                f"{paused_opener_sql(with_turns)} AS turn_paused FROM mm_deliveries d "
                 "LEFT JOIN mm_delivery_results r ON r.delivery_id=d.delivery_id "
                 "WHERE d.message_id=? AND (? OR d.recipient_id=?) "
                 "ORDER BY d.seq",
@@ -124,9 +127,11 @@ class MailboxReader:
         可见性：收件人只看自己的投递；发件人可看该消息的全部投递。
         """
         assert self._db is not None
+        with_turns = await has_turns(self._db)
         row = await (
             await self._db.execute(
-                "SELECT d.*, m.sender_id AS _sender, r.delivery_id IS NOT NULL AS result_ready "
+                "SELECT d.*, m.sender_id AS _sender, r.delivery_id IS NOT NULL AS result_ready, "
+                f"{paused_opener_sql(with_turns)} AS turn_paused "
                 "FROM mm_deliveries d LEFT JOIN mm_delivery_results r "
                 "ON r.delivery_id=d.delivery_id "
                 "JOIN mm_messages m ON m.message_id=d.message_id "
@@ -141,9 +146,11 @@ class MailboxReader:
     async def queue(self, session_id: str | None) -> dict[str, Any]:
         """返回会话中尚未完成的投递与首个活动轮次。"""
         assert self._db is not None
+        with_turns = await has_turns(self._db)
         rows = await (
             await self._db.execute(
-                "SELECT d.*, r.delivery_id IS NOT NULL AS result_ready FROM mm_deliveries d "
+                "SELECT d.*, r.delivery_id IS NOT NULL AS result_ready, "
+                f"{paused_opener_sql(with_turns)} AS turn_paused FROM mm_deliveries d "
                 "LEFT JOIN mm_delivery_results r ON r.delivery_id=d.delivery_id "
                 "WHERE d.recipient_id=? AND d.target_session_id IS ? "
                 "AND d.state!='completed' "
@@ -152,7 +159,6 @@ class MailboxReader:
                 (self._identity.agent_id, session_id),
             )
         ).fetchall()
-        with_turns = await has_turns(self._db)
         branch_routes = bool(rows and "target_branch_id" in rows[0].keys())
         queued_branches = {
             row["target_branch_id"] if branch_routes else None
@@ -202,7 +208,8 @@ class MailboxReader:
             active = await (
                 await self._db.execute(
                     "SELECT turn_id FROM turns WHERE agent_name=? AND session_id IS ? "
-                    "AND status IN ('open','waiting_hitl')",
+                    "AND status IN ('open','waiting_hitl') "
+                    "AND json_extract(metadata, '$.pause.checkpoint') IS NULL",
                     (self._identity.agent_id, session_id),
                 )
             ).fetchone()

@@ -207,7 +207,8 @@ CREATE INDEX IF NOT EXISTS idx_turns_session_opened ON turns(
     agent_name, session_id, opened_at, turn_id
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_turns_active ON turns(agent_name, session_id)
-    WHERE status IN ('open','waiting_hitl');
+    WHERE status IN ('open','waiting_hitl')
+      AND json_extract(metadata, '$.pause.checkpoint') IS NULL;
 CREATE INDEX IF NOT EXISTS idx_nodes_turn ON nodes(
     turn_id, agent_name, session_id, timestamp, id
 );
@@ -439,6 +440,11 @@ class SqliteBackend(PersistenceBackend):
         index = await db.execute_fetchall("PRAGMA index_info(idx_nodes_turn)")
         if len(index) == 1:
             await db.execute("DROP INDEX idx_nodes_turn")
+        active_index = await db.execute_fetchall(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name='uq_turns_active'"
+        )
+        if active_index and "$.pause.checkpoint" not in active_index[0][0]:
+            await db.execute("DROP INDEX uq_turns_active")
         for statement in _TURN_SCHEMA_SQL.strip().rstrip(";").split(";"):
             await db.execute(statement)
 
@@ -737,7 +743,12 @@ class SqliteBackend(PersistenceBackend):
             where += " AND session_id=?"
             params.append(session_id)
         if status is not None:
-            where += " AND status=?"
+            where += (
+                " AND CASE WHEN status IN ('open','waiting_hitl') THEN "
+                "CASE WHEN json_extract(metadata, '$.pause.checkpoint') IS NOT NULL THEN 'paused' "
+                "WHEN json_extract(metadata, '$.pause.mode') IS NOT NULL THEN 'pausing' "
+                "ELSE status END ELSE status END=?"
+            )
             params.append(status)
         return list(
             await db.execute_fetchall(

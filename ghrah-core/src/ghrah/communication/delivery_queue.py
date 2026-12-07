@@ -39,11 +39,25 @@ async def has_turns(db: aiosqlite.Connection) -> bool:
     )
 
 
+def paused_opener_sql(with_turns: bool) -> str:
+    """从轮次事实派生首条投递是否已暂停，适用于别名 d。"""
+    if not with_turns:
+        return "0"
+    return (
+        "(d.state='pending' AND d.turn_id IS NOT NULL AND EXISTS (SELECT 1 FROM turns paused "
+        "WHERE paused.turn_id=d.turn_id AND paused.opener_delivery_id=d.delivery_id "
+        "AND paused.status IN ('open','waiting_hitl') "
+        "AND json_extract(paused.metadata, '$.pause.checkpoint') IS NOT NULL))"
+    )
+
+
 def blocker_reason_sql(with_turns: bool) -> str:
     """调度器与读面共用的前序阻塞判定，别名固定为 prior、t、r。"""
     missing_turn = "prior.turn_id IS NOT NULL AND prior.state IN ('pending','processing')"
     turn_rules = (
         f"WHEN {missing_turn} AND t.turn_id IS NULL THEN 'turn_missing' "
+        "WHEN t.status IN ('open','waiting_hitl') AND t.opener_delivery_id=prior.delivery_id "
+        "AND json_extract(t.metadata, '$.pause.checkpoint') IS NOT NULL THEN 'turn_paused' "
         "WHEN t.status IN ('open','waiting_hitl') THEN 'turn_active' "
         "WHEN prior.turn_id IS NOT NULL AND prior.state='pending' "
         "AND prior.consumed_node_id IS NULL THEN 'turn_terminal_pending_input' "
@@ -126,6 +140,8 @@ def display_state(item: dict[str, Any]) -> str:
     if state == "failed" and item.get("parked"):
         return "parked"
     if state == "pending":
+        if item.get("turn_paused"):
+            return "paused"
         if item.get("consumed_node_id"):
             return "consumed"
         return "injected" if item.get("turn_id") else "queued"
@@ -140,6 +156,7 @@ def delivery_projection(
     item.pop("_sender", None)
     item.pop("target_branch_id", None)
     state = display_state(item)
+    item.pop("turn_paused", None)
     item["display_state"] = state
     cancelable = (
         item["state"] == "pending"

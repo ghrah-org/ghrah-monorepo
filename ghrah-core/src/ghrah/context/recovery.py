@@ -209,7 +209,9 @@ def diagnosis_metadata(changes: ContextChanges | None) -> dict[str, str]:
 
 async def mark_crash_scenes(db: aiosqlite.Connection) -> None:
     """在归一审批前记录可证现场，供 ContextManager 恢复。"""
-    async with db.execute("SELECT * FROM turns WHERE status IN ('open','waiting_hitl')") as cursor:
+    async with db.execute(
+        f"SELECT * FROM turns WHERE status IN ('open','waiting_hitl') AND NOT ({turn.PAUSED_SQL})"
+    ) as cursor:
         rows = await cursor.fetchall()
     for row in rows:
         scene = await load_scene(db, row)

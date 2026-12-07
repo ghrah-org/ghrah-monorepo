@@ -53,3 +53,21 @@ def test_turn_payload_requires_scope_and_rollback_requires_turn():
         TurnRollbackPayload.model_validate(SCOPE)
     with pytest.raises(ValidationError):
         envelope_from_dict({"type": "turn_abort", "payload": []})
+
+
+def test_durable_turn_pause_receipt() -> None:
+    from ghrah.protocol.views.core import TurnPauseView
+
+    assert TurnPauseView(status="idle").turn_id is None
+    receipt = TurnPauseView(
+        status="paused",
+        turn_id="turn",
+        delivery_id="delivery",
+        attempt=1,
+        pause_attempt=1,
+        mode="hard",
+        checkpoint_node_id="node",
+    )
+    assert TurnPauseView.model_validate_json(receipt.model_dump_json()) == receipt
+    with pytest.raises(ValidationError):
+        TurnPauseView.model_validate({**receipt.model_dump(), "mode": "stop"})

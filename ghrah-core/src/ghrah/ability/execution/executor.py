@@ -35,6 +35,7 @@ from ghrah.ability.execution.invocation import MemberReference, OperationCall
 from ghrah.ability.paths import ABILITY_PATH_SPECS
 from ghrah.chat.content import ToolCallBlock
 from ghrah.context.turn import TurnRevokedError
+from ghrah.context.turn_pause import pause_for
 from ghrah.core.ability_protocol import AbilityProtocol
 from ghrah.core.event_publisher import EventPublisher
 from ghrah.core.events import HITLRequestEvent, HITLResolvedEvent, TurnWaitingHitlEvent
@@ -536,20 +537,32 @@ class LocalAbilityExecutor(AbilityExecutor):
                 len(tool_call_tasks),
                 ", ".join(f"{a.name}({str(args)[:80]})" for a, args, _ in tool_call_tasks),
             )
-            # 为每个 ability 构造独立的调用对象与服务表
-            raw_results = await asyncio.gather(
-                *[
-                    self._execute_single(
-                        ability,
-                        args,
-                        accumulated_data,
-                        context_manager,
-                        last_action_result,
-                        invocation_factory,
-                        tool_call_id=_tc_id,
+            control = pause_for(context_manager)
+            if control is not None:
+                control.tool_results.extend(results)
+
+            async def execute(ability: AbilityProtocol, args: dict, call_id: str) -> ActionResult:
+                result = await self._execute_single(
+                    ability,
+                    args,
+                    accumulated_data,
+                    context_manager,
+                    last_action_result,
+                    invocation_factory,
+                    tool_call_id=call_id,
+                )
+                if control is not None:
+                    control.tool_results.append(
+                        {
+                            "ability_name": ability.name,
+                            "action_result": result,
+                            "tool_call_id": call_id,
+                        }
                     )
-                    for ability, args, _tc_id in tool_call_tasks
-                ],
+                return result
+
+            raw_results = await asyncio.gather(
+                *(execute(ability, args, call_id) for ability, args, call_id in tool_call_tasks),
                 return_exceptions=True,
             )
             for r in raw_results:
