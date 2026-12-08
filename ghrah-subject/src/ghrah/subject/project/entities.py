@@ -230,18 +230,20 @@ class AgentEntityManager:
     async def _context(
         self, project: ProjectRecord, agent: AgentRecord, operation: dict[str, Any]
     ) -> dict[str, Any]:
+        if operation["type"] == "context.list_sessions":
+            port = self._read_port(project)
+            if port is not None:
+                catalog = await port.sessions.catalog(agent_id=agent.agent_id)
+                return catalog.model_dump(mode="json", exclude={"availability"})
         runtime = await self._runtime(project, agent)
         if runtime["availability"] == "online":
             handle = self._handle(project, agent)
             return await handle.entity_context(agent.agent_id, operation)
         if operation["type"] not in {"context.list_sessions", "context.get_history"}:
             raise StableError("agent_offline")
-        port = self._read_port(project)
         if operation["type"] == "context.list_sessions":
-            if port is None:
-                return {"active_session_id": None, "sessions": [], "branches": []}
-            catalog = await port.sessions.catalog(agent_id=agent.agent_id)
-            return catalog.model_dump(mode="json", exclude={"availability"})
+            return {"active_session_id": None, "sessions": [], "branches": []}
+        port = self._read_port(project)
         if port is None:
             raise StableError("session_not_found")
         try:

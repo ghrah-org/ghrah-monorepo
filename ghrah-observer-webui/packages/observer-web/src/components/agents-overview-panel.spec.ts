@@ -89,7 +89,16 @@ describe("AgentsOverviewPanel", () => {
     expect(wrapper.text()).toContain("Reviewer");
     expect(wrapper.text()).toContain("Architecture");
     expect(wrapper.text()).not.toContain("Foreign");
-    expect(wrapper.findAll("li")[1].find("button").attributes("disabled")).toBeDefined();
+  });
+
+  it("opens a stopped Agent without a cached session or branch", async () => {
+    const wrapper = mount(AgentsOverviewPanel, { props: { projectId: "p1" } });
+    const button = wrapper.findAll("li")[1].find("button");
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click");
+    expect(wrapper.emitted("openAgent")).toEqual([
+      [{ projectId: "p1", agentId: "a2", agentName: "Reviewer" }],
+    ]);
   });
 
   it("opens assembly for an agent without requiring an action chain", async () => {
@@ -100,7 +109,7 @@ describe("AgentsOverviewPanel", () => {
     expect(wrapper.emitted("openAssembly")).toEqual([[{ projectId: "p1", agentId: "a1" }]]);
   });
 
-  it("selects Session and Branch explicitly before opening ActionChain", async () => {
+  it("passes the known Session and Branch to the workspace when opening ActionChain", async () => {
     const wrapper = mount(AgentsOverviewPanel, { props: { projectId: "p1" } });
     await wrapper.findAll("li")[0].find("button").trigger("click");
 
@@ -112,11 +121,6 @@ describe("AgentsOverviewPanel", () => {
       branchId: "b1",
     };
     expect(wrapper.emitted("openAgent")?.[0]).toEqual([target]);
-    expect(useAgentsStore().selectedAgentTarget).toEqual({
-      projectId: "p1",
-      agentId: "a1",
-      agentName: "Coder",
-    });
     expect(useSessionsStore().activeSessionId(target)).toBe("s1");
     expect(useBranchesStore().activeBranchId(target)).toBe("b1");
   });

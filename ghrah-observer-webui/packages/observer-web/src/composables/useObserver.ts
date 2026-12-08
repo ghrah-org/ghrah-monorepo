@@ -40,14 +40,11 @@ import {
   useTranscriptStore,
 } from "@ghrah/observer-core";
 import {
-  ActionNodeSchema,
   type AbilityDefinitionPayload,
   type AgentConfigPayload,
   type ContentBlock,
-  BranchInfoPayloadSchema,
   DeliveryViewSchema,
   RoomLogEntryPayloadSchema,
-  SessionInfoPayloadSchema,
   type TurnRollbackPreviewView,
 } from "@ghrah/protocol";
 import { ref, shallowRef, watch } from "vue";
@@ -127,6 +124,9 @@ export function useObserver() {
     client.value = null;
     if (!previous) return;
     previous.unbind();
+    actionChains.clearAll();
+    useSessionsStore().clearAll();
+    useBranchesStore().clearAll();
     chat.clearAll();
     chat.clearBlockLoss();
     hitl.clearAll();
@@ -478,35 +478,16 @@ export function useObserver() {
     const sessions = useSessionsStore();
     const branches = useBranchesStore();
     const available = () => observer === current && agents.getAgent(target) !== undefined;
-    if (!available()) return false;
-    if (!sessions.getSession(target)) {
-      const result = await current?.client.listSessions(target);
-      const data = result?.data as { sessions?: unknown } | null;
-      const list = SessionInfoPayloadSchema.array().safeParse(data?.sessions);
-      if (!available() || !result?.success || !list.success) return false;
-      sessions.mergePushedAgentSessions(target, list.data);
-      if (!sessions.getSession(target)) return false;
+    if (!current || !available()) return false;
+    try {
+      const known = () => sessions.getSession(target) && branches.getBranch(target);
+      if (!known() && !(await actionChains.readCatalog(target, true))) return false;
+      if (!available() || !known() || branches.getBranch(target)?.info.lifecycle === "deleted")
+        return false;
+      return (await actionChains.readHistory(target)) && available() && !!known();
+    } catch {
+      return false;
     }
-    if (!branches.getBranch(target)) {
-      const result = await current?.client.listBranches(target);
-      const data = result?.data as { branches?: unknown } | null;
-      const list = BranchInfoPayloadSchema.array().safeParse(data?.branches);
-      if (!available() || !result?.success || !list.success) return false;
-      branches.mergePushedSessionBranches(target, list.data);
-    }
-    const branch = branches.getBranch(target)?.info;
-    if (!branch || branch.lifecycle === "deleted") return false;
-    if (
-      branch.head_node_id &&
-      !actionChains.nodesForSession(target).some(({ id }) => id === branch.head_node_id)
-    ) {
-      const result = await current?.client.getChainHistory(target);
-      const data = result?.data as { nodes?: unknown } | null;
-      const history = ActionNodeSchema.array().safeParse(data?.nodes);
-      if (!available() || !result?.success || !history.success) return false;
-      actionChains.mergeHistory(target, history.data);
-    }
-    return available() && !!branches.getBranch(target) && !!sessions.getSession(target);
   }
 
   async function listProjects(options: ListProjectsOptions = {}) {

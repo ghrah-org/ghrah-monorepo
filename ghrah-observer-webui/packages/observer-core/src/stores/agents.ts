@@ -116,10 +116,15 @@ export const useAgentsStore = defineStore("ghrah-agents", () => {
     if (!hasCompleteAgentKey(target)) return null;
     const existing = agents.value.get(agentKey(target));
     if (existing) {
+      if (
+        payload.incarnation_id &&
+        existing.incarnationId &&
+        payload.incarnation_id !== existing.incarnationId
+      )
+        return null;
       existing.runtimeStatus = "stopped";
       existing.status = "terminated";
     }
-    if (sameAgent(selectedAgentTarget.value, target)) selectedAgentTarget.value = null;
     return target;
   }
 

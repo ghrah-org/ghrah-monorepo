@@ -71,8 +71,8 @@ test("Room aborts the selected turn and opens its persisted recovery branch", as
   await expect(page.locator(".chain-branch-select")).toHaveValue(recovery!);
   expect(commands.slice(beforeOpeningRecovery)).toContainEqual(
     expect.objectContaining({
-      type: "branch_list",
-      payload: expect.objectContaining({ session_id: expect.any(String) }),
+      type: "agent_entity",
+      payload: expect.objectContaining({ operation: { type: "context.list_sessions" } }),
     }),
   );
   expect(

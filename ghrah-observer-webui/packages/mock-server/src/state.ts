@@ -3095,16 +3095,14 @@ export class MockState {
     if (!project) return fail(`project not found: ${projectId}`);
     if (project.archived_at != null) return fail("resource_archived");
     return ok({
-      agents: this._agentsForProject(projectId)
-        .filter((agent) => agent.runtimeState === "running")
-        .map((agent) => ({
-          project_id: projectId,
-          agent_id: agent.agentId,
-          name: agent.name,
-          config: agent.config,
-          runtime_state: agent.runtimeState,
-          runtime_status: agent.runtimeState,
-        })),
+      agents: this._agentsForProject(projectId).map((agent) => ({
+        project_id: projectId,
+        agent_id: agent.agentId,
+        name: agent.name,
+        config: agent.config,
+        runtime_state: agent.runtimeState,
+        runtime_status: agent.runtimeState,
+      })),
     });
   }
 

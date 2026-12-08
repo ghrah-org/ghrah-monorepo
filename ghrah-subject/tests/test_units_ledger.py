@@ -15,9 +15,12 @@ from ouroboros import Context  # type: ignore[import-untyped]
 from ouroboros_testutil import wait_active
 
 from ghrah.subject.config import SubjectConfig
+from ghrah.subject.project.manager import ProjectManager
+from ghrah.subject.project.models import AgentRecord, make_project_record
 from ghrah.subject.project.paths import ProjectPaths
 from ghrah.subject.runtime.core_ports import CorePorts
 from ghrah.subject.runtime.ouroboros_bridge import bridge_command, mount_unit
+from ghrah.subject.runtime.port_transport import PortClusterTransport
 from ghrah.subject.runtime.service_keys import PROJECT_MANAGER
 from ghrah.subject.units.ledger import LedgerUnit
 
@@ -156,3 +159,65 @@ async def test_same_agent_name_isolated_by_project_and_stable_id(tmp_path: Path)
         )
         assert cross["success"] is False
         assert cross["error"] == "agent_project_mismatch"
+
+
+async def test_offline_entity_catalog_and_history_do_not_mount_core(tmp_path: Path) -> None:
+    paths = ProjectPaths.from_locator((tmp_path / "project").as_uri())
+    paths.action_chain_db_path.parent.mkdir(parents=True)
+    agent_id = "a" * 32
+    runtime = await _seed(paths.action_chain_db_path, agent_id, "persisted")
+    project = make_project_record(
+        name="history",
+        project_root_locator=paths.root.as_uri(),
+    ).model_copy(
+        update={"agents": [AgentRecord(name="reader", agent_id=agent_id, desired_state="stopped")]}
+    )
+
+    class ProjectStore:
+        async def get(self, project_id: str, *, include_archived: bool = False):
+            return project if project_id == project.project_id else None
+
+    def make_port(project_id: str):
+        return build_core_port(scope_id=project_id, db_path=str(paths.action_chain_db_path))
+
+    ports = CorePorts(make_port)
+    transport = PortClusterTransport(ports)
+    manager = ProjectManager(
+        store=ProjectStore(),  # type: ignore[arg-type]
+        workspace_mgr=None,  # type: ignore[arg-type]
+        task_mgr=None,  # type: ignore[arg-type]
+        cluster_registry=transport,
+    )
+    identity = {"project_id": project.project_id, "agent_id": agent_id}
+    try:
+        async with Context() as ctx:
+            ctx.provide(PROJECT_MANAGER.name, manager)
+            ctx.provide(CORE_PORT, ports)
+            await wait_active(ctx.plugin(mount_unit(LedgerUnit(_config(tmp_path)))))
+
+            catalog = await manager.handle_command(
+                "agent_entity", {**identity, "operation": {"type": "context.list_sessions"}}
+            )
+            assert catalog["success"], catalog
+            session_id = runtime.session.session_id
+            branch_id = runtime.active_branch.branch_id
+            assert [entry["session_id"] for entry in catalog["data"]["sessions"]] == [session_id]
+            assert [entry["branch_id"] for entry in catalog["data"]["branches"]] == [branch_id]
+
+            history = await bridge_command(
+                ctx,
+                "get_chain_history",
+                {
+                    **identity,
+                    "agent_name": "reader",
+                    "session_id": session_id,
+                    "branch_id": branch_id,
+                },
+            )
+            assert history["success"], history
+            assert history["data"]["nodes"][-1]["ability_names"] == ["persisted"]
+            assert not transport.has_cluster(project.project_id)
+            port = ports.for_project(project.project_id)
+            assert (await port.agents.runtime(agent_id=agent_id)).availability == "offline"
+    finally:
+        await transport.stop()

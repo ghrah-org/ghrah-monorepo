@@ -42,7 +42,7 @@ watch(
   },
 );
 const emit = defineEmits<{
-  openAgent: [target: ChainTarget];
+  openAgent: [target: AgentTarget | ChainTarget];
   openAssembly: [target: { projectId: string; agentId: string }];
 }>();
 const projects = useProjectsStore();
@@ -87,6 +87,7 @@ const rows = computed(() =>
       .map((room) => room.name);
     return {
       agentId,
+      target,
       name: runtime?.agentName ?? spec.name,
       status: displayRuntimeStatus(runtime?.runtimeStatus ?? spec.runtime_status ?? "stopped"),
       runtimeError: runtime?.runtimeError ?? spec.last_error ?? "",
@@ -100,18 +101,7 @@ const rows = computed(() =>
 );
 
 function openAgent(row: (typeof rows.value)[number]) {
-  if (!row.chainTarget) return;
-  const target = row.chainTarget;
-  const agent = {
-    projectId: target.projectId,
-    agentId: target.agentId,
-    agentName: target.agentName,
-  };
-  agents.selectAgent(agent);
-  // 总览打开链路是查看选择（viewed），不得写运行态 active 指针（U1）。
-  sessions.viewSession(agent, target.sessionId);
-  branches.viewBranch(target, target.branchId);
-  emit("openAgent", target);
+  emit("openAgent", row.chainTarget ?? row.target);
 }
 </script>
 
@@ -133,7 +123,7 @@ function openAgent(row: (typeof rows.value)[number]) {
     <div v-if="rows.length === 0" class="project-panel-empty">{{ t("agentsOverview.empty") }}</div>
     <ul v-else class="agents-overview-list">
       <li v-for="row in rows" :key="row.agentId || row.name">
-        <button type="button" :disabled="!row.chainTarget" @click="openAgent(row)">
+        <button type="button" :disabled="!row.agentId" @click="openAgent(row)">
           <span :class="['agents-overview-avatar', `status-${row.status}`]">{{
             row.name.slice(0, 1).toUpperCase()
           }}</span>
