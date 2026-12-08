@@ -800,6 +800,10 @@ class AbilityPackageGroupVersionView(TreeModel):
     """该版本可申请的 operation 键。"""
     grantable_operations: list[str] = Field(default_factory=list)
     """可授予的 Operation 或 MCP 成员键，排除循环控制与内部成员。"""
+    path_operations: list[str] = Field(default_factory=list)
+    """已提交版本中需要文件授权根的可授予成员键。"""
+    default_allowed_roots: list[str] | None = None
+    """Agent 新增授权预览。空列表表示本实例没有可用的部署默认根。"""
     skills: list[str] = Field(default_factory=list)
     """该版本可申请的 skill 键。"""
     member_count: int | None = Field(default=None, ge=0)

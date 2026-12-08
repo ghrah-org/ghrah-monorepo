@@ -240,6 +240,7 @@ export function connectStores(
     if (projectId && agentId) void abilityAdmin.markStale(projectId, agentId);
   });
   client.on(EventType.ABILITY_PACKAGE_CHANGED, () => {
+    abilityAdmin.markGroupsStale();
     void abilityPackages.markStale();
   });
 

@@ -514,6 +514,13 @@ async def test_path_grant_rest_uses_project_instance_and_deployment_roots(
         )
         server, task, port = await _serve(app)
         base = f"http://127.0.0.1:{port}/api/v1/projects/proj/agents/{agent}"
+
+        async def selected_fs() -> dict[str, Any]:
+            status, groups = await _request(f"{base}/ability-package-groups")
+            assert status == 200, groups
+            fs = next(group for group in groups["groups"] if group["full_name"] == "ghrah.fs")
+            return next(row for row in fs["versions"] if (row["project"] or {}).get("selected"))
+
         grant = {
             "alias": "fs",
             "instance_id": "ghrah-fs",
@@ -522,6 +529,10 @@ async def test_path_grant_rest_uses_project_instance_and_deployment_roots(
         }
         path = f"{base}/ability-tree/grants/fs"
         try:
+            preview = await selected_fs()
+            assert "read_file" in preview["path_operations"]
+            assert set(preview["default_allowed_roots"]) == set(roots)
+
             status, _ = await _request(
                 path, method="PUT", body={**grant, "allowed_roots": [str(tmp_path)]}
             )
@@ -531,7 +542,8 @@ async def test_path_grant_rest_uses_project_instance_and_deployment_roots(
             assert saved["revision"] == 1
             status, view = await _request(f"{base}/ability-admin")
             assert status == 200, view
-            assert set(view["grants"][0]["roots"]) == set(roots)
+            assert view["grants"][0]["roots"] == preview["default_allowed_roots"]
+            assert (await selected_fs())["default_allowed_roots"] is None
             status, conflict = await _request(path, method="PUT", body=grant)
             assert status == 409, conflict
         finally:

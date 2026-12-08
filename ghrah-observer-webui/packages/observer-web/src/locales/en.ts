@@ -1785,12 +1785,87 @@ export default {
       updateFailed: "Could not save the model endpoint.",
       conflict: "The agent configuration changed. Reload it before saving.",
     },
+    labels: {
+      lifecycle: {
+        running: "Running",
+        stopped: "Stopped",
+        unassembled: "Not assembled",
+      },
+      policy: {
+        merge: "Merge",
+        replace: "Replace",
+      },
+      surface: {
+        auto: "Automatic",
+        static: "Static",
+        progressive: "Progressive",
+      },
+      availability: {
+        ready: "Available",
+        unavailable: "Unavailable",
+        unknown: "No host observation",
+      },
+      source: {
+        admin: "Administrator",
+        deployment: "Deployment",
+        assembly: "Assembly",
+        migration: "Migration",
+        "agent-default": "Agent default",
+      },
+      change: {
+        grant: "Grant",
+        revoke: "Revoke",
+        instance_changed: "Instance changed",
+        bind_tool: "Bind tool",
+        unbind_tool: "Unbind tool",
+        tool_bind: "Bind tool",
+        tool_unbind: "Unbind tool",
+      },
+    },
+    readErrors: {
+      capability_unavailable: "Ability management is disabled.",
+      access_denied: "You do not have access to this agent’s abilities.",
+      not_found: "This agent no longer exists or is unavailable.",
+      network: "Could not connect. Retry when the connection is available.",
+    },
+    confirmGrant: {
+      revokeTitle: "Revoke {name}?",
+      revokeMessage: "This removes the grant and its tool bindings.",
+      unbindTitle: "Unbind {name}?",
+      unbindMessage: "This removes the tool binding and keeps the ability grant.",
+      changed: "The grant list changed. Review the current revision and try again.",
+    },
     addGrant: {
       title: "Add ability",
-      package: "Package and version",
-      choose: "Select a package",
-      empty: "No additional ability versions are selected for this project.",
-      failed: "Could not save the grant. Reload the assembly and try again.",
+      action: "Add",
+      submit: "Save grant",
+      packages: "Ability packages",
+      choosePackage: "Select a package to choose its members.",
+      empty: "No packages are available for this project.",
+      alias: "Grant alias {alias}",
+      operations: "Tools",
+      skills: "Skills",
+      roots:
+        "Selected tools with file access will use the deployment’s configured file sandbox roots.",
+      rootsMissing:
+        "These tools require a file sandbox root. Deselect them or configure a deployment root.",
+      saved: "Grant saved for {alias}.",
+      policyReview:
+        "Startup policy determines which of these members are available after a restart.",
+      reasons: {
+        notCommitted: "This package has not been committed to the project.",
+        noSelectedVersion: "The project has no selected version for this package.",
+        noMembers: "This version has no grantable tools or skills.",
+        aliasConflict: "Another instance uses this alias. Revoke its grant first.",
+        alreadyGranted: "This package is already granted to this agent.",
+        versionUnavailable: "The selected version is unavailable.",
+      },
+      errors: {
+        conflict: "The grants changed. Review the refreshed selection and submit again.",
+        failed: "The grant could not be saved. Try again.",
+        unavailable:
+          "The grant is no longer ready to save. Refresh the assembly and review the selection.",
+      },
     },
     grants: {
       skills: "Skills",
@@ -1838,6 +1913,7 @@ export default {
       prefetchLimited: "Showing the first {shown} of {total} agents.",
     },
     state: {
+      stopped: "Saved grants will be used when this agent starts.",
       runtimeUnobserved:
         "The runtime tool surface has not been generated yet. It becomes available after the first conversation.",
       unobserved: "No host observation is available.",
@@ -1876,6 +1952,8 @@ export default {
       nextTurn: "These changes take effect on the next conversation round; no restart is needed.",
     },
     versions: {
+      history: "{count} additional committed versions",
+      uncommittedPackages: "Packages outside this project",
       current: "Version {digest}",
       committed: "Committed",
       notCommitted: "Not committed",

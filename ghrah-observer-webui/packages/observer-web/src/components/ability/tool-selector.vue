@@ -30,7 +30,8 @@ const rows = computed(() =>
 );
 
 function toggle(alias: string, member: string, toolName: string | undefined, event: Event) {
-  const on = event.target instanceof HTMLInputElement && event.target.checked;
+  if (!(event.target instanceof HTMLInputElement)) return;
+  const on = event.target.checked;
   if (on) {
     emit("bind", {
       alias,
@@ -40,7 +41,10 @@ function toggle(alias: string, member: string, toolName: string | undefined, eve
     });
     return;
   }
-  if (toolName) emit("unbind", toolName);
+  if (toolName) {
+    event.target.checked = true;
+    emit("unbind", toolName);
+  }
 }
 </script>
 

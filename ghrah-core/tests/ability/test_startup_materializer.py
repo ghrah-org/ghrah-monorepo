@@ -1174,6 +1174,7 @@ async def test_admin_grant_uses_deployment_roots_and_survives_restore(
     from dataclasses import replace
 
     from ghrah.ability.access import AccessError
+    from ghrah.core.read.ability_admin import build_admin_view
 
     agent, other = "a" * 32, "b" * 32
     admin = replace(DEPLOY, source="admin")
@@ -1207,7 +1208,20 @@ async def test_admin_grant_uses_deployment_roots_and_survives_restore(
             request.model_copy(update={"allowed_roots": [str(tmp_path)]}),
             deployment_roots=roots,
         )
+    async with store.startup_registration(DEPLOY, agent) as registration:
+        registration.committed = True
     revision = await store.write_grant(admin, agent, request, deployment_roots=roots)
+    active_tools = tuple(item.name for item in first.abilities)
+    pending = await build_admin_view(
+        store, admin, agent, runtime_tools=active_tools, grant_policy=GrantPolicy()
+    )
+    assert "read_file" not in {tool.member for tool in pending.bound_tools}
+    assert pending.surface.pending_respawn.added == ["read_file"]
+    assert pending.lifecycle.requires_respawn
+    replace_policy = await build_admin_view(
+        store, admin, agent, runtime_tools=active_tools, grant_policy=GrantPolicy(mode="replace")
+    )
+    assert not replace_policy.surface.pending_respawn.added
     grant = next(row for row in await store.grants(admin, agent) if row.alias == "fs")
     assert set(grant.roots) == set(roots)
     revision = await store.write_grant(
@@ -1216,7 +1230,7 @@ async def test_admin_grant_uses_deployment_roots_and_survives_restore(
         request.model_copy(update={"allowed_roots": [str(narrow)], "expected_revision": revision}),
         deployment_roots=roots,
     )
-    await initial.close_agent_resources(agent)
+    await initial.release_registration(agent)
 
     materializer = _materializer(
         store,
@@ -1227,6 +1241,15 @@ async def test_admin_grant_uses_deployment_roots_and_survives_restore(
     )
     restored = await materializer.materialize(agent=agent, resolved=core_resolved)
     tool = next(item for item in restored.abilities if item.name == "read_file")
+    active = await build_admin_view(
+        store,
+        admin,
+        agent,
+        runtime_tools=tuple(item.name for item in restored.abilities),
+        grant_policy=None,
+    )
+    assert "read_file" in active.surface.current_runtime
+    assert not active.lifecycle.requires_respawn
     (narrow / "note.txt").write_text("readable", encoding="utf-8")
     (primary / "other.txt").write_text("outside grant", encoding="utf-8")
     for path, expected in (

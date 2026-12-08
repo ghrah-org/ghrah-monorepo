@@ -29,6 +29,8 @@ function version(extra: Partial<CountedVersion> = {}): CountedVersion {
     is_latest: false,
     operations: [],
     grantable_operations: [],
+    path_operations: [],
+    default_allowed_roots: null,
     skills: [],
     member_count: 9,
     project: null,

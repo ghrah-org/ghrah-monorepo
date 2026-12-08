@@ -115,7 +115,7 @@ function save() {
   <form class="grant-editor" @submit.prevent="save">
     <p>
       <code>{{ grant.alias }}</code>
-      {{ t("assembly.grants.source", { source: grant.source }) }}
+      {{ t("assembly.grants.source", { source: t(`assembly.labels.source.${grant.source}`) }) }}
     </p>
     <fieldset>
       <legend>{{ t("assembly.grants.operations") }}</legend>

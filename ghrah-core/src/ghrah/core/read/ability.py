@@ -337,6 +337,7 @@ class AbilityReadStore:
                 operator=operator,
                 project_id=self._scope_id,
                 agent_id=agent_id,
+                deployment_roots=self._deployment_roots,
             )
 
     async def package_import(

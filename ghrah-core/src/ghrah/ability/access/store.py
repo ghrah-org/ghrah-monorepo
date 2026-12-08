@@ -631,6 +631,13 @@ class AbilityAccessStore:
                 (self.scope_id, agent),
             )
 
+    async def active_registration_revision(self, actor: AccessIdentity, agent: str) -> int | None:
+        """读取当前运行代次完成启动装配时的关系修订。"""
+        self._require_operator(actor)
+        async with self._tx():
+            row = await self._row("ability_registrations", "agent=? AND state='active'", agent)
+            return int(row["owned_revision"]) if row is not None else None
+
     async def commit_version(self, actor: AccessIdentity, version: AbilityVersion) -> None:
         """提交确定定义；相同版本幂等，不扫描来源或自动给 Agent 授权。
 
