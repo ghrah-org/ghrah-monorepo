@@ -88,9 +88,10 @@ class AbilityLibrary:
             and conversation_member(row, "conversation")
         )
         # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
+        workspace_reads = self._filesystem.managed_read_tools() if self._filesystem else ()
         readonly = tuple(
             ref
-            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK)
+            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK, *workspace_reads)
             if (package := loaded.get((ref.package, ref.version))) is not None
             and package.origin == "builtin"
         )

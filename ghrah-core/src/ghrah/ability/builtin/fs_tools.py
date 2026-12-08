@@ -26,6 +26,10 @@ type Approval = Callable[[AgentRun, str, tuple[str, ...]], Awaitable[bool]]
 MAX_ENTRIES = 10_000
 PAGE_LIMIT = 100
 RESULT_BYTES = 22_000
+WORKSPACE_READ_TOOLS = tuple(
+    ToolRef("ghrah.fs", "0.1.0", member)
+    for member in ("list_directory", "read_file", "search_files")
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +281,10 @@ class FilesystemTools:
         self._workspace = workspace
         self._workspace_active = workspace_active
 
+    def managed_read_tools(self) -> tuple[ToolRef, ...]:
+        """只发布已装配 Workspace 运行范围的受管只读工具。"""
+        return WORKSPACE_READ_TOOLS if self._workspace and self._workspace_active else ()
+
     @staticmethod
     def template_requirement(
         key: str,
@@ -322,6 +330,11 @@ class FilesystemTools:
                     and self._workspace_active
                     and self._workspace_active(run.agent_id)
                 )
+                managed_call = (
+                    core.active_managed_call(run) if ref in WORKSPACE_READ_TOOLS else None
+                )
+                if managed_call is not None and not uses_workspace:
+                    raise CoreError("ACCESS_DENIED", "受管文件操作需要有效的 Workspace 运行绑定")
                 if uses_workspace:
                     assert self._workspace is not None
                     scope = await self._workspace(run)
@@ -330,6 +343,13 @@ class FilesystemTools:
                         or not core.abilities.explain(run.agent_id, ref).allowed
                     ):
                         raise CoreError("ACCESS_DENIED", "文件授权或运行实例已改变")
+                    if managed_call is not None:
+                        core.active_managed_call(run)
+                        if not core.abilities.trusted_managed(ref) or not any(
+                            tool.ref == ref and tool.binding_id == managed_call.binding_id
+                            for tool in core.abilities.tools(run)
+                        ):
+                            raise CoreError("ABILITY_DENIED", "受管文件工具绑定已改变")
                     root, paths = scope.select(arguments, path_keys, write=write)
                 else:
                     scope = self._scopes[run.agent_id]
