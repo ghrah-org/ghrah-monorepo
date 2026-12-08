@@ -12,6 +12,7 @@ from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_compaction import HistoryPrefix, compress_managed_history
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import (
     LogicalToolCall,
@@ -34,6 +35,7 @@ from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
 
 MAX_TOOL_CALLS = 8
+_COMPACTION_WATERMARK = 85
 
 
 class _HardPauseError(Exception):
@@ -188,9 +190,11 @@ class TurnExecutor:
         inputs: list[ModelInput] = (
             [Message("system", config.system_prompt)] if config.system_prompt else []
         )
+        start = len(inputs)
         inputs.extend(self._messages.context(claim))
+        history = (start, len(inputs))
         inputs.append(claim.turn.message.prompt())
-        return ExecutionCheckpoint(inputs)
+        return ExecutionCheckpoint(inputs, uncompressed_history=history)
 
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
         claim, state = execution.claim, execution.state
@@ -226,6 +230,10 @@ class TurnExecutor:
             else:
                 tools = self._abilities.tools(claim.run) if claim.turn.delivery.exclusive else ()
             call_id = uuid4().hex
+            if managed:
+                await self._prepare_managed_budget(execution, model, signal, tools, call_id)
+                if self._messages.require_claim(claim).delivery.pause_mode:
+                    return
             self._step(execution, "model_requested", call_id=call_id)
             answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
             state.iterations += 1
@@ -267,6 +275,54 @@ class TurnExecutor:
                 previous_text = answer.visible_text
             seen.add(answer.call_id)
             state.inputs.extend((answer, ToolResult(answer.call_id, result)))
+
+    async def _prepare_managed_budget(
+        self,
+        execution: _Execution,
+        model: ToolModel,
+        signal: TurnSignal,
+        tools: tuple[BoundTool, ...],
+        call_id: str,
+    ) -> None:
+        claim, state = execution.claim, execution.state
+        measure = getattr(model, "measure_input", None)
+        if not callable(measure):
+            return
+        budget = measure(tuple(state.inputs), tools, call_id)
+        for_compaction = getattr(model, "for_compaction", None)
+        history = state.uncompressed_history
+        if (
+            history is not None
+            and callable(for_compaction)
+            and budget.near_limit(_COMPACTION_WATERMARK)
+            and (tools or any(isinstance(item, ToolCall) for item in state.inputs))
+        ):
+            candidate = await signal.work(
+                compress_managed_history(
+                    claim,
+                    HistoryPrefix(*history),
+                    state.inputs,
+                    for_compaction(claim.configuration.configuration.model_endpoint),
+                    state.endpoint_revision,
+                    self._usage,
+                )
+            )
+            state.uncompressed_history = None
+            if candidate is not None:
+                revised = measure(candidate, tools, call_id)
+                if (
+                    revised.encoded_bytes < budget.encoded_bytes
+                    and revised.fits_ipc
+                    and revised.fits_model_context is not False
+                ):
+                    state.inputs = list(candidate)
+                    budget = revised
+        if self._messages.require_claim(claim).delivery.pause_mode:
+            return
+        if not budget.fits_ipc:
+            raise ModelError("MODEL_INPUT_TOO_LARGE")
+        if budget.fits_model_context is False:
+            raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
 
     def _plan_tool_batch(
         self,

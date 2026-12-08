@@ -30,6 +30,16 @@ class ModelInputBudget:
         """判断当前编码请求是否能通过受管模型端口。"""
         return self.encoded_bytes <= self.ipc_limit_bytes
 
+    def near_limit(self, percent: int) -> bool:
+        """按 IPC 与端点 Token 窗口同时判断是否接近预算。"""
+        if self.encoded_bytes * 100 >= self.ipc_limit_bytes * percent:
+            return True
+        if self.estimated_input_tokens is None or self.context_window_tokens is None:
+            return False
+        return (
+            self.estimated_input_tokens + self.reserved_output_tokens
+        ) * 100 >= self.context_window_tokens * percent
+
     @property
     def fits_model_context(self) -> bool | None:
         """有可靠估算和端点窗口时判断模型是否还有输出空间。"""

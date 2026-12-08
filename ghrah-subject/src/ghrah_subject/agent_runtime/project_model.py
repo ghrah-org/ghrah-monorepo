@@ -19,6 +19,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from .endpoint_token_budget import EndpointTokenLimits
 from .model_assets import ReadBlock
 from .model_tool_wire import (
     call_wire,
@@ -59,6 +60,7 @@ class ProjectTextModel:
         self._endpoint = endpoint
         self._claim = claim
         self._revision: str | None = None
+        self._token_limits: EndpointTokenLimits | None = None
         self.supports_tool_calls = False
 
     def for_claim(self, claim: DeliveryClaim) -> ProjectTextModel:
@@ -71,6 +73,12 @@ class ProjectTextModel:
             self._assets,
             claim.configuration.configuration.model_endpoint,
             claim,
+        )
+
+    def for_compaction(self, endpoint: str | None) -> ProjectTextModel:
+        """以同一端点修订运行独立摘要请求。"""
+        return ProjectTextModel(
+            self._caller, self._path, self._domain, self._run, self._assets, endpoint
         )
 
     def _address(self, call_id: str) -> dict:
@@ -102,6 +110,7 @@ class ProjectTextModel:
         if not isinstance(revision, str):
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
+        self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
         self.supports_tool_calls = result.get("supports_tool_calls") is True
         return revision
 
@@ -131,10 +140,11 @@ class ProjectTextModel:
         token = "0" * TOKEN_BYTES if RoomModelAssets.addresses(messages) else None
         return self._with_budget(request, token)
 
-    @staticmethod
-    def _with_budget(request: dict, token: str | None) -> ModelInputBudget:
+    def _with_budget(self, request: dict, token: str | None) -> ModelInputBudget:
         if token:
             request["attachment_token"] = token
+        if self._token_limits is not None:
+            return self._token_limits.measure(request, MAX_INPUT_BYTES)
         return ModelInputBudget(len(encode_payload(request)), MAX_INPUT_BYTES)
 
     async def step_for_turn(
@@ -175,8 +185,11 @@ class ProjectTextModel:
     async def _exchange(self, request: dict, messages: tuple[Message, ...]) -> object:
         try:
             with self._assets.lease(self._claim, self._domain, messages) as token:
-                if not self._with_budget(request, token).fits_ipc:
+                budget = self._with_budget(request, token)
+                if not budget.fits_ipc:
                     raise ModelError("MODEL_INPUT_TOO_LARGE")
+                if budget.fits_model_context is False:
+                    raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
                 opened = asyncio.create_task(
                     self._caller.open_receipt(self._path, actions=[ACTION])
                 )

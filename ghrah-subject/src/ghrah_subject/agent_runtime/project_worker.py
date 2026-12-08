@@ -30,7 +30,7 @@ def _model_scope(identity: dict, arguments: dict) -> None:
     if any(arguments.get(key) != identity[key] for key in ("agent_id", "instance_id")):
         raise ProviderFault("ACCESS_DENIED", "模型步骤不属于本次 Agent 实例", effect="NO_EFFECT")
     purpose = arguments.get("purpose")
-    required = _ADDRESS | _CLAIM if purpose == "dialogue" else _ADDRESS | {"messages"}
+    required = _ADDRESS | _CLAIM if purpose == "dialogue" else _ADDRESS
     if (
         purpose not in ("dialogue", "compaction")
         or not required <= arguments.keys()
@@ -108,15 +108,26 @@ async def run() -> None:
                     raise ProviderFault(
                         "MODEL_CONFIGURATION_UNAVAILABLE", str(exc), effect="NO_EFFECT"
                     ) from exc
+                limits = model.token_limits if isinstance(model, EndpointModel) else None
                 if "messages" not in arguments:
                     return ProviderResult(
                         {
                             "revision": revision,
+                            "token_limits": limits.wire() if limits else None,
                             "supports_tool_calls": (
                                 isinstance(model, EndpointModel) and model.supports_tool_calls
                             ),
                         },
                         "NO_EFFECT",
+                    )
+                if (
+                    limits
+                    and limits.measure(arguments, MAX_INPUT_BYTES).fits_model_context is False
+                ):
+                    raise ProviderFault(
+                        "MODEL_CONTEXT_BUDGET_EXCEEDED",
+                        "输入与输出预留超过模型窗口",
+                        effect="NO_EFFECT",
                     )
                 return await generate_step(model, endpoint, arguments, read_asset)
             if context.principal != config["administrator"] or action != "ready":
