@@ -2,7 +2,7 @@
 
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -76,16 +76,32 @@ def read(fd: int, name: str) -> bytes:
     return value
 
 
-def write(fd: int, name: str, value: bytes) -> None:
+def write(
+    fd: int,
+    name: str,
+    value: bytes,
+    *,
+    guard: Callable[[os.stat_result | None], None] | None = None,
+) -> None:
     """完整写入同目录临时文件，再替换目标。"""
     previous = regular(fd, name, missing_ok=True)
+    if guard is not None:
+        guard(previous)
     temp = f".ghrah-{uuid4().hex}"
     mode = stat.S_IMODE(previous.st_mode) & 0o777 if previous else 0o600
     handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode, dir_fd=fd)
     try:
         with os.fdopen(handle, "wb") as output:
             output.write(value)
-        os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
+        if guard is not None:
+            guard(regular(fd, name, missing_ok=True))
+        if guard is not None and previous is None:
+            try:
+                os.link(temp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+            except FileExistsError as exc:
+                raise CoreError("WORKSPACE_PLAN_CHANGED", "目标文件已出现") from exc
+        else:
+            os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
     finally:
         try:
             os.unlink(temp, dir_fd=fd)

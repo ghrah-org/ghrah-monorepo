@@ -50,6 +50,8 @@ export const projectRoomStyles = `
   .room-human-input :is(legend, label) { overflow-wrap: anywhere; }
   .room-human-input label { display: flex; align-items: start; gap: var(--spacing-2); }
   .room-human-input small { display: block; color: var(--color-text-muted); }
+  .room-human-input :is(p, pre) { margin: 0; overflow-wrap: anywhere; }
+  .room-human-input pre { white-space: pre-wrap; }
   .room-human-input :is(textarea, input[type="text"]) {
     min-inline-size: 0;
     font: inherit;

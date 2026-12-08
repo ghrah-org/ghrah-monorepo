@@ -7,8 +7,9 @@ import { object } from "./attachment-data.ts";
 import { AttachmentView } from "./attachment-view.ts";
 import { formatClock } from "./card/model.ts";
 import { useConversationWidth } from "./conversation-width.ts";
-import type { AskAnswer } from "./human-input-data.ts";
+import type { AskAnswer, HumanInput, WriteApproval } from "./human-input-data.ts";
 import { HumanInputForm } from "./human-input-form.ts";
+import { WorkspaceWriteApproval } from "./workspace-write-approval.ts";
 import { projectRoomStyles } from "./project-room-styles.ts";
 import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
@@ -82,8 +83,13 @@ const attachmentErrors: Readonly<Record<string, string>> = {
 
 const toolErrors: Readonly<Record<string, string>> = {
   ABILITY_DENIED: "工具授权不可用",
+  ACCESS_DENIED: "路径或工具授权不可用",
+  APPROVAL_DENIED: "写入审批已拒绝",
+  APPROVAL_EXPIRED: "写入审批已到期",
   INVALID_TOOL_ARGUMENTS: "工具参数无效",
   TOOL_INTERRUPTED: "工具调用中断",
+  TOOL_EFFECT_UNKNOWN: "写入结果待确认",
+  WORKSPACE_PLAN_CHANGED: "写入计划已改变",
 };
 
 function turnRow(
@@ -248,12 +254,12 @@ export default defineComponent({
       return pending;
     }
 
-    async function respond(row: Turn, requestId: string, answers: AskAnswer[] | null) {
+    async function respond(row: Turn, request: HumanInput, answers: AskAnswer[] | WriteApproval | null) {
       try {
         await host.request("/api/project-room/respond", "POST", {
           body: {
             project_id: address.projectId, room_id: address.roomId, agent_id: row.agent_id,
-            request_id: requestId, answers,
+            request_id: request.request_id, kind: request.kind ?? "ask", answers,
           },
           signal: lifetime.signal,
         });
@@ -261,6 +267,16 @@ export default defineComponent({
         await pending;
         await refresh();
       }
+    }
+
+    function inputCard(row: Turn, canRespond: boolean) {
+      const request = row.human_input;
+      if (!request || row.state !== "paused" || row.error !== "WAITING_HUMAN_INPUT") return null;
+      const props = { key: request.request_id, canRespond, respond: (answers: AskAnswer[] | WriteApproval | null) =>
+        respond(row, request, answers) };
+      return request.kind === "workspace_write"
+        ? h(WorkspaceWriteApproval, { ...props, request })
+        : h(HumanInputForm, { ...props, request });
     }
 
     async function earlier() {
@@ -363,14 +379,7 @@ export default defineComponent({
                         },
                       })
                     : null,
-                  row.human_input && row.state === "paused" && row.error === "WAITING_HUMAN_INPUT"
-                    ? h(HumanInputForm, {
-                        key: row.human_input.request_id, request: row.human_input,
-                        canRespond: verified.value && current?.human_input_enabled && !current.read_only,
-                        respond: (answers: AskAnswer[] | null) =>
-                          respond(row, row.human_input!.request_id, answers),
-                      })
-                    : null))),
+                  inputCard(row, Boolean(verified.value && current?.human_input_enabled && !current.read_only))))),
             ]),
           ]),
           column.handle("left", historyId),

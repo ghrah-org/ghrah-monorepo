@@ -1,5 +1,6 @@
 """校验 Project Room 聊天的归属并转发到 Core。"""
 
+from ghrah.agents.ask import ASK_KIND
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
@@ -195,7 +196,8 @@ class RoomChat:
         room_id: str,
         agent_id: str,
         request_id: str,
-        answers: list | None,
+        answers: list | dict | None,
+        kind: str = ASK_KIND,
     ) -> ProviderResult:
         """核对项目、Room 与有效成员后，向 Core 提交原请求的答复。"""
         if not self._human_input_enabled:
@@ -217,5 +219,6 @@ class RoomChat:
                 "agent_id": agent_id,
                 "request_id": request_id,
                 "answers": answers,
+                "kind": kind,
             },
         )

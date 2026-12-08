@@ -20,12 +20,20 @@ type ShellApproval = Callable[[dict], Awaitable[bool]]
 
 
 async def call_provider(
-    caller: KernelClient, path: str, action: str, payload: dict, *, timeout_ms: int
+    caller: KernelClient,
+    path: str,
+    action: str,
+    payload: dict,
+    *,
+    timeout_ms: int,
+    may_write: bool = False,
 ) -> dict:
     """调用有界的受信端口，按 Kernel 等待预算读取结果。"""
+    submitted = False
     try:
         handle = await caller.open(path, actions=[action])
         try:
+            submitted = True
             invocation = await caller.invoke(handle, action, payload, timeout_ms=timeout_ms)
             try:
                 async with asyncio.timeout(timeout_ms / 1000 + 2):
@@ -45,10 +53,23 @@ async def call_provider(
         finally:
             await caller.close(handle)
     except (RemoteError, OSError, TimeoutError) as exc:
+        if submitted and may_write:
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认 Workspace 写入结果") from exc
         raise CoreError("WORKSPACE_UNAVAILABLE", "Workspace 服务不可用") from exc
+    delivered = reply.delivery_status == "DELIVERED" and isinstance(reply.value, dict)
+    no_effect = reply.effect_evidence in ("NOT_DISPATCHED", "PROVIDER_REPORTED_NO_EFFECT")
+    if may_write:
+        if (reply.error or not delivered) and not no_effect:
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认 Workspace 写入结果")
+        if (
+            delivered
+            and reply.error is None
+            and reply.effect_evidence != "PROVIDER_REPORTED_EFFECT"
+        ):
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "Workspace 写入回执缺少效果证据")
     if reply.error is not None:
         raise CoreError(reply.error.code, reply.error.message)
-    if reply.delivery_status != "DELIVERED" or not isinstance(reply.value, dict):
+    if not delivered:
         raise CoreError("WORKSPACE_UNAVAILABLE", "Workspace 返回结果不可用")
     return reply.value
 
@@ -104,7 +125,13 @@ class WorkspaceClient:
         self._runs.pop(run, None)
 
     async def _invoke(
-        self, run: AgentRun, action: str, arguments: dict, *, timeout_ms: int = 3000
+        self,
+        run: AgentRun,
+        action: str,
+        arguments: dict,
+        *,
+        timeout_ms: int = 3000,
+        may_write: bool = False,
     ) -> dict:
         project = self._runs.get(run)
         if project is None:
@@ -118,6 +145,7 @@ class WorkspaceClient:
             action,
             {"instance_id": run.instance_id, **arguments},
             timeout_ms=timeout_ms,
+            may_write=may_write,
         )
 
     async def file_scope(self, run: AgentRun) -> WorkspaceFileScope:
@@ -133,6 +161,21 @@ class WorkspaceClient:
     async def preview(self, run: AgentRun, cwd: str | None = None) -> dict:
         """试算当前运行的 Shell 执行范围。"""
         return await self._invoke(run, "workspace_permission_preview", {"working_dir": cwd})
+
+    async def file_write_plan(self, run: AgentRun, arguments: dict) -> dict:
+        """试算原文件写入参数的实际 Workspace 目标和快照。"""
+        return await self._invoke(run, "workspace_file_write_plan", {"arguments": arguments})
+
+    async def file_write_execute(
+        self, run: AgentRun, arguments: dict, plan_id: str, expires_at: int
+    ) -> dict:
+        """将获批计划提交给 Workspace 执行并读取原调用回执。"""
+        return await self._invoke(
+            run,
+            "workspace_file_write_execute",
+            {"arguments": arguments, "plan_id": plan_id, "expires_at": expires_at},
+            may_write=True,
+        )
 
     def shell_handler(self, core: Core, ref: ToolRef, schema: dict) -> ToolHandler:
         """将 Shell 内核件的工具调用接到审批和 Workspace。"""

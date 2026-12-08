@@ -1,10 +1,10 @@
 import { computed, defineComponent, h, reactive, ref } from "vue";
 import type { PropType } from "vue";
-import type { AskAnswer, HumanInput } from "./human-input-data.ts";
+import type { AskAnswer, AskInput } from "./human-input-data.ts";
 
 export const HumanInputForm = defineComponent({
   props: {
-    request: { type: Object as PropType<HumanInput>, required: true },
+    request: { type: Object as PropType<AskInput>, required: true },
     canRespond: Boolean,
     respond: { type: Function as PropType<(answers: AskAnswer[] | null) => Promise<void>>, required: true },
   },

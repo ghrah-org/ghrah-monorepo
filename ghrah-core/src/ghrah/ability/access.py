@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from uuid import uuid4
 
 from ghrah.ability.catalog import AbilityCatalog, require_member
@@ -21,6 +21,8 @@ from ghrah.agents.termination import TurnCompletion
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
+
+type ToolPlanner = Callable[[AgentRun, dict[str, JsonValue]], Awaitable[dict]]
 
 VISIBLE_TOOLS = """
 SELECT b.binding_id, b.name, b.package, b.version, b.member, m.description, m.parameters
@@ -63,6 +65,7 @@ class AbilityAccess:
         self._conversations: frozenset[ToolRef] = frozenset()
         self._readonly: frozenset[ToolRef] = frozenset()
         self._effects: frozenset[ToolRef] = frozenset()
+        self._planners: dict[ToolRef, ToolPlanner] = {}
         self.catalog = AbilityCatalog(db)
 
     def replace_package_members(
@@ -73,13 +76,21 @@ class AbilityAccess:
         conversations: Iterable[ToolRef] = (),
         readonly: Iterable[ToolRef] = (),
         managed_effects: Iterable[ToolRef] = (),
+        managed_planners: Mapping[ToolRef, ToolPlanner] | None = None,
     ) -> None:
         """替换由当前宿主能力包发布的执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
         self._skills = set(skills)
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
-        self._effects = frozenset(managed_effects) & handlers.keys()
+        self._planners = {
+            ref: planner for ref, planner in (managed_planners or {}).items() if ref in handlers
+        }
+        self._effects = frozenset((set(managed_effects) | self._planners.keys()) & handlers.keys())
+
+    def managed_planner(self, ref: ToolRef) -> ToolPlanner | None:
+        """返回受信宿主为当前工具提供的启动前试算入口。"""
+        return self._planners.get(ref)
 
     def trusted_managed(self, ref: ToolRef) -> bool:
         """检查当前是否装配经验证的受管入口。"""

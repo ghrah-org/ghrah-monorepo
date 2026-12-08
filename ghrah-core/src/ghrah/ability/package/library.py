@@ -10,6 +10,7 @@ from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
 from ghrah.agents.ask import ASK
 from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.agents.workspace_write import WORKSPACE_WRITE
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -101,12 +102,20 @@ class AbilityLibrary:
             if project_package is not None and project_package.origin == "builtin"
             else ()
         )
+        write_package = loaded.get((WORKSPACE_WRITE.package, WORKSPACE_WRITE.version))
+        planner = self._filesystem.write_planner if self._filesystem else None
+        planners = (
+            {WORKSPACE_WRITE: planner}
+            if planner and write_package and write_package.origin == "builtin"
+            else {}
+        )
         self._core.abilities.replace_package_members(
             handlers,
             skills,
             conversations=conversations,
             readonly=readonly,
             managed_effects=effects,
+            managed_planners=planners,
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available

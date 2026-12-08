@@ -12,8 +12,9 @@ from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.managed_input import HumanInputPort
 from ghrah.agents.model_usage import ModelUsage
-from ghrah.agents.turn_executor import HumanInputPort, ToolModel, TurnExecutor, TurnSignal
+from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.persistence.database import lock_database

@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Callable, Coroutine
+from collections.abc import Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -11,10 +11,11 @@ from uuid import uuid4
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
-from ghrah.agents.ask import ASK, ASK_KIND, check_questions
+from ghrah.agents.ask import ASK
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_compaction import HistoryPrefix, compress_managed_history
 from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.managed_input import HumanInputPort, InputRequest, prepare_input
 from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
@@ -27,6 +28,7 @@ from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
+from ghrah.agents.workspace_write import WORKSPACE_WRITE
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
@@ -37,7 +39,6 @@ from ghrah.validation import identifier
 
 MAX_TOOL_CALLS = 8
 _COMPACTION_WATERMARK = 85
-type HumanInputPort = Callable[[], Coroutine[Any, Any, bool]]
 
 
 class _HardPauseError(Exception):
@@ -396,48 +397,44 @@ class TurnExecutor:
         tool = self._live_tool(claim, call.name)
         error = managed_tool_error(item, tool)
         answer = None
-        if error is None and tool is not None and tool.ref == ASK:
-            answer, error = await self._prepare_ask(execution, signal, item, tool)
+        if error is None and tool is not None and tool.ref in (ASK, WORKSPACE_WRITE):
+            answer, error = await self._prepare_tool_input(execution, signal, item, tool)
+        ready = {"error": error} if error is not None else answer
         with transaction(self._db):
             self._ledger.start(claim, item)
-            head = self._chains.step(
+            execution.head = self._chains.step(
                 claim,
                 "tool_requested",
                 expected_head=execution.head,
                 call_id=call.call_id,
                 tool_name=call.name,
             )
-        execution.head = head
-        if error is not None:
-            value = {"error": error}
-        elif answer is not None:
-            value = answer
-        else:
-            assert tool is not None
-            address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
-            token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
-            try:
-                result = await signal.work(self._invoke_managed_tool(claim, tool, call))
-                if isinstance(result, TurnCompletion):
-                    raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
-                value = result
-            except _HardPauseError:
-                error = "TOOL_INTERRUPTED"
-                self._settle_managed_tool(
-                    execution, item, {"error": error, "effect": "unknown"}, error
-                )
+            if ready is not None:
+                self._record_tool_result(execution, item, ready, error)
+                return ready
+        assert tool is not None
+        address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
+        token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
+        try:
+            result = await signal.work(self._invoke_managed_tool(claim, tool, call))
+            if isinstance(result, TurnCompletion):
+                raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
+            value = result
+        except _HardPauseError:
+            error = "TOOL_INTERRUPTED"
+            self._settle_managed_tool(execution, item, {"error": error, "effect": "unknown"}, error)
+            raise
+        except CoreError as exc:
+            if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                 raise
-            except CoreError as exc:
-                if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
-                    raise
-                error = exc.code
-                value = (
-                    {"error": error, "effect": "unknown"}
-                    if error == "TOOL_EFFECT_UNKNOWN"
-                    else {"error": error}
-                )
-            finally:
-                self._current.reset(token)
+            error = exc.code
+            value = (
+                {"error": error, "effect": "unknown"}
+                if error == "TOOL_EFFECT_UNKNOWN"
+                else {"error": error}
+            )
+        finally:
+            self._current.reset(token)
         return self._settle_managed_tool(execution, item, value, error)
 
     def _live_tool(self, claim: DeliveryClaim, name: str) -> BoundTool | None:
@@ -445,29 +442,30 @@ class TurnExecutor:
             (tool for tool in managed_tools(self._abilities, claim) if tool.name == name), None
         )
 
-    async def _prepare_ask(
+    async def _prepare_tool_input(
         self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, tool: BoundTool
     ) -> tuple[dict[str, JsonValue] | None, str | None]:
         claim = execution.claim
         waits = self._messages.human_inputs
-        result = waits.result(claim.turn.turn_id, item.step, item.position, kind=ASK_KIND)
-        if result is not None:
-            if "response" in result:
-                result["answers"] = result.pop("response")
-            return result, None
-        check = execution.human_input
-        if claim.turn.message.room is None or check is None:
-            return None, "HUMAN_INPUT_UNAVAILABLE"
-        available = await signal.work(check())
+        try:
+            prepared = await signal.work(
+                prepare_input(claim, tool, item, execution.human_input, waits, self._abilities)
+            )
+        except CoreError as exc:
+            if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
+                raise
+            if self._messages.require_claim(claim).delivery.pause_mode:
+                raise _HardPauseError from exc
+            if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
+                return None, "INVALID_TOOL_ARGUMENTS"
+            return None, exc.code
         if self._messages.require_claim(claim).delivery.pause_mode:
             raise _HardPauseError
-        if not available:
-            return None, "HUMAN_INPUT_UNAVAILABLE"
         if managed_tool_error(item, self._live_tool(claim, item.call.name)) is not None:
             return None, "ABILITY_DENIED"
+        if not isinstance(prepared, InputRequest):
+            return prepared, None
         try:
-            questions = item.call.arguments["questions"]
-            check_questions(questions)
             turn = waits.wait(
                 claim,
                 item.step,
@@ -475,8 +473,8 @@ class TurnExecutor:
                 tool.binding_id,
                 execution.head,
                 execution.state,
-                kind=ASK_KIND,
-                prompt={"questions": questions},
+                kind=prepared.kind,
+                prompt=prepared.prompt,
             )
         except CoreError as exc:
             if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
@@ -502,17 +500,21 @@ class TurnExecutor:
             )
             if committed is not None:
                 value, error = committed, None
-            self._ledger.finish(execution.claim, item, value, error)
-            head = self._chains.step(
-                execution.claim,
-                "tool_returned",
-                expected_head=execution.head,
-                call_id=item.call.call_id,
-                tool_name=item.call.name,
-                error_code=error,
-            )
-        execution.head = head
+            self._record_tool_result(execution, item, value, error)
         return value
+
+    def _record_tool_result(
+        self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None
+    ) -> None:
+        self._ledger.finish(execution.claim, item, value, error)
+        execution.head = self._chains.step(
+            execution.claim,
+            "tool_returned",
+            expected_head=execution.head,
+            call_id=item.call.call_id,
+            tool_name=item.call.name,
+            error_code=error,
+        )
 
     async def _tool(
         self,

@@ -104,6 +104,23 @@ class HumanInputs:
             value["response"] = json.loads(row["response"])
         return value
 
+    def decision(self, turn_id: str, step: int, position: int, *, kind: str) -> dict | None:
+        """回读原逻辑调用已结算的决定、冻结计划和截止时间。"""
+        row = self._db.execute(
+            """SELECT status, prompt, response, expires_at FROM human_input_requests
+               WHERE turn_id = ? AND model_step = ? AND position = ?
+                 AND kind = ? AND status != 'pending'""",
+            (turn_id, step, position, kind),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "status": row["status"],
+            "prompt": json.loads(row["prompt"]),
+            "response": json.loads(row["response"]) if row["response"] is not None else None,
+            "expires_at": row["expires_at"],
+        }
+
     def pending(
         self, room: RoomAddress, turn_ids: tuple[str, ...], *, kind: str
     ) -> dict[str, dict]:

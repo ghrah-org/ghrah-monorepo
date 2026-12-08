@@ -64,6 +64,9 @@ def ability_ports(
     approval = config.get("filesystem_approval")
     if approval is not None and (not isinstance(approval, str) or not approval.startswith("/")):
         raise ValueError("filesystem_approval 必须是绝对 Scheme 路径")
+    room_write = config.get("workspace_write_approval", False)
+    if type(room_write) is not bool or (room_write and workspace is None):
+        raise ValueError("workspace_write_approval 必须是布尔值，启用时需要 workspace_mount")
 
     async def approve(run: AgentRun, operation: str, paths: tuple[str, ...]) -> bool:
         payload = {
@@ -86,6 +89,8 @@ def ability_ports(
             approve if approval else None,
             workspace=workspace.file_scope if workspace else None,
             workspace_active=workspace.active if workspace else None,
+            write_planner=workspace.file_write_plan if room_write and workspace else None,
+            managed_write=workspace.file_write_execute if room_write and workspace else None,
         ),
         McpTools(servers, source.resolve if source else None),
     )

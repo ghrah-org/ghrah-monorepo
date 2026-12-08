@@ -15,6 +15,7 @@ from typing import Literal
 import regex
 from ghrah.ability.records import JsonValue, ToolHandler, ToolRef
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.workspace_write import WORKSPACE_WRITE, WORKSPACE_WRITE_KIND, approved_plan
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from jsonschema import Draft202012Validator, ValidationError
@@ -23,6 +24,8 @@ from . import fs_paths
 
 type Arguments = dict[str, JsonValue]
 type Approval = Callable[[AgentRun, str, tuple[str, ...]], Awaitable[bool]]
+type WritePlanner = Callable[[AgentRun, Arguments], Awaitable[dict]]
+type ManagedWrite = Callable[[AgentRun, Arguments, str, int], Awaitable[JsonValue]]
 MAX_ENTRIES = 10_000
 PAGE_LIMIT = 100
 RESULT_BYTES = 22_000
@@ -275,11 +278,15 @@ class FilesystemTools:
         *,
         workspace: Callable[[AgentRun], Awaitable[WorkspaceFileScope]] | None = None,
         workspace_active: Callable[[str], bool] | None = None,
+        write_planner: WritePlanner | None = None,
+        managed_write: ManagedWrite | None = None,
     ) -> None:
         self._scopes = scopes
         self._approve = approve
         self._workspace = workspace
         self._workspace_active = workspace_active
+        self.write_planner = write_planner
+        self._managed_write = managed_write
 
     def managed_read_tools(self) -> tuple[ToolRef, ...]:
         """只发布已装配 Workspace 运行范围的受管只读工具。"""
@@ -300,9 +307,10 @@ class FilesystemTools:
             return False
         scopes = self._scopes
         write = OPERATIONS[key][2]
+        room_write = key == WORKSPACE_WRITE.member and self._managed_write is not None
         if agent_id is not None:
             if self._workspace_active and self._workspace_active(agent_id):
-                return not write or self._approve is not None
+                return not write or self._approve is not None or room_write
             scope = scopes.get(agent_id)
             return bool(scope and (not write or scope.writable and self._approve))
         return bool(
@@ -315,7 +323,10 @@ class FilesystemTools:
         if operation is None:
             return None
         function, path_keys, write = operation
-        dynamic = self._workspace is not None and (not write or self._approve is not None)
+        room_write = self._managed_write if ref == WORKSPACE_WRITE else None
+        dynamic = self._workspace is not None and (
+            not write or self._approve is not None or room_write is not None
+        )
         if not dynamic and not self.supports(ref.member):
             return None
         validator = Draft202012Validator(schema)
@@ -331,10 +342,22 @@ class FilesystemTools:
                     and self._workspace_active(run.agent_id)
                 )
                 managed_call = (
-                    core.active_managed_call(run) if ref in WORKSPACE_READ_TOOLS else None
+                    core.active_managed_call(run)
+                    if ref in WORKSPACE_READ_TOOLS or room_write is not None
+                    else None
                 )
                 if managed_call is not None and not uses_workspace:
                     raise CoreError("ACCESS_DENIED", "受管文件操作需要有效的 Workspace 运行绑定")
+                if room_write is not None and managed_call is not None:
+                    plan_id, expires_at = approved_plan(
+                        core.messages.human_inputs.decision(
+                            managed_call.turn_id,
+                            managed_call.model_step,
+                            managed_call.position,
+                            kind=WORKSPACE_WRITE_KIND,
+                        )
+                    )
+                    return await room_write(run, arguments, plan_id, expires_at)
                 if uses_workspace:
                     assert self._workspace is not None
                     scope = await self._workspace(run)
@@ -359,7 +382,8 @@ class FilesystemTools:
                         for key in path_keys
                     )
                 if write:
-                    assert self._approve is not None
+                    if self._approve is None:
+                        raise CoreError("APPROVAL_REQUIRED", "文件写入需要 Room 持久审批")
                     async with asyncio.timeout(60):
                         approved = await self._approve(run, ref.member, paths)
                     if not approved:

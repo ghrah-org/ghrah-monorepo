@@ -46,6 +46,8 @@ WORKSPACE_RUNTIME = (
     "workspace_run_start",
     "workspace_run_stop",
     "workspace_file_scope",
+    "workspace_file_write_plan",
+    "workspace_file_write_execute",
     "workspace_permission_preview",
     SHELL,
 )
@@ -190,6 +192,8 @@ class ProjectProtocol:
             "workspace_run_start": runs.start,
             "workspace_run_stop": effects.stop,
             "workspace_file_scope": effects.file_scope,
+            "workspace_file_write_plan": effects.file_write_plan,
+            "workspace_file_write_execute": effects.file_write_execute,
             "workspace_permission_preview": effects.preview,
             SHELL: effects.execute,
         }

@@ -3,6 +3,7 @@
 from inspect import signature
 
 from ghrah.agents.ask import ASK_KIND, ask_answers
+from ghrah.agents.workspace_write import WORKSPACE_WRITE_KIND, write_approval
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
@@ -211,6 +212,21 @@ class RoomMessages:
             }
             for turn_id, request in asks.items()
         }
+        approvals = self._messages.human_inputs.pending(room, turn_ids, kind=WORKSPACE_WRITE_KIND)
+        inputs.update(
+            {
+                turn_id: {
+                    "kind": WORKSPACE_WRITE_KIND,
+                    "request_id": request["request_id"],
+                    "expires_at": request["expires_at"],
+                    **{
+                        key: request["prompt"][key]
+                        for key in ("file_path", "bytes", "overwrite", "preview", "truncated")
+                    },
+                }
+                for turn_id, request in approvals.items()
+            }
+        )
         return turn_page(rows, tools=tools, inputs=inputs)
 
     def respond(
@@ -221,16 +237,21 @@ class RoomMessages:
         agent_id: str,
         session_id: str,
         request_id: str,
-        answers: list | None,
+        answers: list | dict | None,
+        kind: str = ASK_KIND,
     ) -> ProviderResult:
         """提交答复并按原分支队首预约继续。"""
+        if kind not in (ASK_KIND, WORKSPACE_WRITE_KIND):
+            raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
+        if kind == WORKSPACE_WRITE_KIND and answers is None:
+            raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
         value, changed = self._messages.human_inputs.respond(
             RoomAddress(project_id, room_id),
             agent_id,
             session_id,
             request_id,
             answers,
-            kind=ASK_KIND,
-            normalize=ask_answers,
+            kind=kind,
+            normalize=ask_answers if kind == ASK_KIND else write_approval,
         )
         return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
