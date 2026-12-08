@@ -17,8 +17,12 @@ from typing import Any
 from uuid import NAMESPACE_OID, uuid5
 
 import pytest
+from _helpers import make_call, make_services
+from ghrah.protocol.ability_tree import BindToolRequest, GrantAbilityRequest
+from ghrah.protocol.ports.execution import WorkingDirectory, WorkingDirectoryError
 from ghrah.protocol.types import CommandType, EventType
 
+from ghrah.ability.access import AccessIdentity
 from ghrah.core.events import ContextUsageUpdatedEvent, HITLRequestEvent
 from ghrah.core.unit import (
     CoreUnit,
@@ -26,6 +30,8 @@ from ghrah.core.unit import (
     UnitEventPublisher,
     create_core_unit,
 )
+from ghrah.manifest.agent import AgentManifest
+from ghrah.manifest.types import PermissionFlags
 from ghrah.types.config_types import AgentConfig
 
 # ----------------------------------------------------------------
@@ -1166,42 +1172,113 @@ class TestEnvironmentInjection:
         assert info.config.environment_info is None
 
     async def test_snapshot_wired_into_prompt_and_session_info(
+        self,
+        ctx: FakeCtx,
+        ability_core_config: Callable[..., CoreUnitConfig],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """会话读面使用当前授权，工作目录与模板自动批准范围各自独立。"""
+        workspace = tmp_path / "workspace"
+        cwd = workspace / "nested"
+        repository = tmp_path / "repository"
+        cwd.mkdir(parents=True)
+        repository.mkdir()
+        mounted = True
+
+        async def verify(_paths: tuple[Path, ...]) -> None:
+            if not mounted:
+                raise WorkingDirectoryError("Workspace mount is no longer registered")
+
+        async def directory(_agent: str) -> WorkingDirectory:
+            return WorkingDirectory(cwd, verify)
+
+        config = ability_core_config(
+            members=("ghrah.fs.read_file",),
+            environment_injection=True,
+            ability_filesystem_roots=(str(workspace), str(repository)),
+            working_directory_provider=directory,
+        )
+        load_agent = config.manifest_store.load_agent
+
+        def load_scoped_agent(ref: str) -> AgentManifest:
+            manifest = load_agent(ref)
+            manifest.abilities[-1].permissions = PermissionFlags(allowed_paths=[str(workspace)])
+            return manifest
+
+        monkeypatch.setattr(config.manifest_store, "load_agent", load_scoped_agent)
+        unit = create_core_unit(config)
+        await unit.init(ctx)
+        try:
+            result = await unit.handle_command("spawn_agent", _spawn_payload("env-on"), None)
+            assert result["success"], result
+            info = unit.supervisor._registry.get_info("env-on")
+            snapshot = info.config.environment_info
+            assert info.config.environment_context_injection is True
+            assert snapshot is not None
+            assert snapshot["deployment"] == "subject-mounted"
+            assert snapshot["default_working_dir"] == str(cwd)
+            assert snapshot["allowed_roots"] == []
+            session_info = _actor_of(unit, "env-on")._abilities["session_info"]
+
+            async def read_roots() -> list[str]:
+                result = await session_info.execute(make_call(arguments={}), make_services())
+                assert result.outcome.value == "success", result.data
+                return result.data["environment"]["allowed_roots"]
+
+            assert await read_roots() == sorted((str(workspace), str(repository)))
+
+            store = config.ability_store
+            agent = info.config.effective_agent_id
+            operator = AccessIdentity("default", "deployment", "control", True, "deployment")
+            grant = next(item for item in await store.grants(operator, agent) if item.alias == "fs")
+            revision = await store.write_grant(
+                operator,
+                agent,
+                GrantAbilityRequest(
+                    alias=grant.alias,
+                    instance_id=grant.instance_id,
+                    members=list(grant.members),
+                    allowed_roots=[str(cwd)],
+                    expected_revision=await store.agent_revision(operator, agent),
+                ),
+            )
+            assert await read_roots() == []
+            await store.write_bind_tool(
+                operator,
+                agent,
+                BindToolRequest(
+                    alias=grant.alias,
+                    member="read_file",
+                    tool_name="read_file",
+                    expected_revision=revision,
+                ),
+            )
+            assert await read_roots() == [str(cwd)]
+
+            mounted = False
+            assert await read_roots() == []
+        finally:
+            await unit.stop()
+
+    async def test_environment_without_bound_directory_has_no_paths(
         self, ctx: FakeCtx, ability_core_config: Callable[..., CoreUnitConfig]
     ) -> None:
-        """开关开启 → 快照注入 AgentConfig + session_info 工具回填。
-
-        模板装配在能力物化后组装快照（可从 FS
-        checker 收集授权根）。
-        """
-        unit = create_core_unit(
-            ability_core_config(
-                project_id="default",
-                members=("ghrah.fs.read_file",),
-                environment_injection=True,
-            )
-        )
+        """部署配置里的兼容工作区根不会进入未绑定目录的会话快照。"""
+        config = ability_core_config(members=("ghrah.fs.read_file",), environment_injection=True)
+        unit = create_core_unit(config)
         await unit.init(ctx)
-
-        result = await unit.handle_command(
-            "spawn_agent",
-            _spawn_payload("env-on"),
-            None,
-        )
-        assert result["success"] is True
-
-        info = unit.supervisor._registry.get_info("env-on")
-        assert info.config.environment_context_injection is True
-        snapshot = info.config.environment_info
-        assert snapshot is not None
-        assert snapshot["deployment"] == "subject-mounted"
-        assert snapshot["workspace_root"] == unit._config.workspace_root
-        # FS checker 的 workspace_root 被收进授权根（快照在实例化后组装）
-        assert unit._config.workspace_root in snapshot["allowed_roots"]
-
-        # session_info 工具回填同一快照（单一真源派生）
-        actor = _actor_of(unit, "env-on")
-        session_info_ability = actor._abilities["session_info"]
-        assert session_info_ability._environment == snapshot
+        try:
+            result = await unit.handle_command("spawn_agent", _spawn_payload("env-no-dir"), None)
+            assert result["success"], result
+            session_info = _actor_of(unit, "env-no-dir")._abilities["session_info"]
+            output = await session_info.execute(make_call(arguments={}), make_services())
+            assert output.outcome.value == "success", output.data
+            assert output.data["environment"]["workspace_root"] is None
+            assert output.data["environment"]["default_working_dir"] is None
+            assert output.data["environment"]["allowed_roots"] == []
+        finally:
+            await unit.stop()
 
     async def test_session_info_without_injection_stays_bare(self, unit: CoreUnit) -> None:
         """开关关闭 → session_info 工具保持裸实例（environment=None）。"""

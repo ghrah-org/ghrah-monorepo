@@ -33,8 +33,10 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Literal
 
+from ghrah.protocol.ports.execution import WorkingDirectory
 from ghrah.protocol.types import (
     AbilityResultPayload,
     AgentCompactContextPayload,
@@ -84,7 +86,6 @@ from ghrah.communication.errors import RegistryError
 from ghrah.communication.supervisor import SupervisorActor
 from ghrah.context.manager import ContextManager
 from ghrah.context.turn import RollbackError
-from ghrah.core.ability_protocol import AbilityProtocol
 from ghrah.core.event_publisher import EventPublisher
 from ghrah.core.events import (
     ActionChainUpdatedEvent,
@@ -952,75 +953,20 @@ class CoreUnit:
         if self._agent_id_for_name(agent_name) != agent_id:
             raise ValueError("agent_identity_mismatch")
 
-    def _environment_snapshot(self, abilities: list[AbilityProtocol] | None) -> dict[str, Any]:
-        """组装环境快照（[Environment] 注入与 session_info 的静态部分）。
-
-        数据源均为 CoreUnitConfig / 已实例化 ability 的现成事实，本方法
-        只聚合不判定。allowed_roots 从各 FS ability 的 permission_checker
-        property 收集去重。
-
-        Args:
-            abilities: spawn 时实例化的 ability 列表（可为 None）。
-
-        Returns:
-            环境快照 dict（deployment/workspace_root/allowed_roots/hitl 参数等）。
-        """
-        directory = getattr(abilities, "directory", None)
-        base = self._config.workspace_root
-        if directory is not None:
-            base = str(directory.path) if directory.path is not None else None
-        roots: list[str] = [base] if directory is None and base else []
-        root_facts = (
-            ("allowed_paths",) if directory is not None else ("allowed_paths", "workspace_root")
-        )
-        for ability in abilities or []:
-            checker = getattr(ability, "_checker", None)
-            if checker is None:
-                continue
-            for prop in root_facts:
-                try:
-                    value = getattr(checker, prop, None)
-                except Exception:
-                    value = None
-                if not value:
-                    continue
-                values = value if isinstance(value, list) else [value]
-                for item in values:
-                    item = str(item)
-                    if item not in roots:
-                        roots.append(item)
+    def _environment_snapshot(self, directory: WorkingDirectory | None) -> dict[str, Any]:
+        """组装启动时的工作目录、部署和审批信息。"""
+        base = str(directory.path) if directory is not None and directory.path is not None else None
         deployment = "subject-mounted" if self._config.manifest_store is not None else "standalone"
         return {
             "deployment": deployment,
             "project_id": self._config.project_id,
             "workspace_root": base,
             "default_working_dir": base,
-            "allowed_roots": roots,
+            "allowed_roots": [],
             "hitl_timeout": self._config.hitl_timeout,
             "hitl_consecutive_timeout_limit": 0,
             "hitl_degraded_timeout": 0,
         }
-
-    @staticmethod
-    def _inject_session_info_snapshot(
-        abilities: list[AbilityProtocol] | None, config: AgentConfig
-    ) -> None:
-        """将环境快照写入已实例化的 SessionInfoAbility（duck-typed best-effort）。
-
-        SessionInfoAbility 在能力包物化后接收部署快照。快照的来源是
-        ``_environment_snapshot``，此处只做单向派生注入。
-
-        Args:
-            abilities: spawn 时实例化的 ability 列表（可为 None）。
-            config: 已带 environment_info 的 AgentConfig（快照来源）。
-        """
-        if not config.environment_info:
-            return
-        for ability in abilities or []:
-            if getattr(ability, "name", None) == "session_info" and hasattr(
-                ability, "set_environment_info"
-            ):
-                ability.set_environment_info(config.environment_info)
 
     @staticmethod
     def _ok(data: Any = None) -> dict[str, Any]:
@@ -1131,12 +1077,22 @@ class CoreUnit:
         try:
             resolved_config = resolved.config
             if self._config.environment_injection:
+                environment = self._environment_snapshot(ability_instances.directory)
                 resolved_config = replace(
                     resolved_config,
                     environment_context_injection=True,
-                    environment_info=self._environment_snapshot(ability_instances),
+                    environment_info=environment,
                 )
-                self._inject_session_info_snapshot(ability_instances, resolved_config)
+                read_allowed_roots = partial(
+                    self._startup_materializer.effective_path_roots,
+                    resolved_config.effective_agent_id,
+                    ability_instances,
+                )
+                for ability in ability_instances:
+                    if ability.name == "session_info" and hasattr(ability, "set_environment_info"):
+                        ability.set_environment_info(
+                            environment, read_allowed_roots=read_allowed_roots
+                        )
             agent_name = await supervisor.spawn_agent(
                 resolved_config,
                 abilities=ability_instances,

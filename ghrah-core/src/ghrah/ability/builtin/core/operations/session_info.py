@@ -8,9 +8,8 @@
 工具设计缺陷：LLM 无法自知"能访问哪些路径/审批等多久/是否挂进集群"，
 只能试探撞墙。本能力提供运行时只读自省面：
 
-- 静态部分（构造注入）：spawn 装配期由 CoreUnit._environment_snapshot
-  组装的部署快照（deployment/workspace_root/allowed_roots/hitl 参数）；
-- 动态部分（execute 叠加）：agent_name、session 信息（``CONTEXT_MANAGER``
+- 静态部分（构造注入）：启动期组装的部署、工作目录和 HITL 参数；
+- 动态部分（execute 叠加）：当前授权根、agent_name、session 信息（``CONTEXT_MANAGER``
   服务接线时）、集群成员（``SUPERVISOR`` 服务接线时）。
 
 静态快照缺失（standalone 裸用、非 CoreUnit 装配）时返回明确指路而非
@@ -19,6 +18,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -157,16 +157,18 @@ class SessionInfoAbility(Ability):
         hooks: list[Hook] | None = None,
     ) -> None:
         self._environment = dict(environment_info) if environment_info else None
+        self._read_allowed_roots: Callable[[], Awaitable[list[str]]] | None = None
         self._hooks = hooks or []
 
-    def set_environment_info(self, environment_info: dict[str, Any]) -> None:
-        """回填静态环境快照（spawn 装配期由 CoreUnit 注入）。
-
-        Args:
-            environment_info: 部署快照（deployment/workspace_root/
-                allowed_roots/hitl 参数等）。
-        """
+    def set_environment_info(
+        self,
+        environment_info: dict[str, Any],
+        *,
+        read_allowed_roots: Callable[[], Awaitable[list[str]]] | None = None,
+    ) -> None:
+        """注入启动环境和本次运行的授权根读口。"""
         self._environment = dict(environment_info)
+        self._read_allowed_roots = read_allowed_roots
 
     @property
     def name(self) -> str:
@@ -208,15 +210,17 @@ class SessionInfoAbility(Ability):
             ActionResult：SUCCESS 时 data 含 environment/agent/cluster 三段
             （未接线的段为 None 或省略，不整体失败）。
         """
-        data: dict[str, Any] = {
-            "environment": self._environment,
-            "environment_source": (
-                "spawn-time snapshot"
-                if self._environment is not None
-                else "unavailable (standalone assembly or snapshot not wired) — "
+        environment = self._environment
+        source = "spawn-time snapshot"
+        if environment is None:
+            source = (
+                "unavailable (standalone assembly or snapshot not wired) — "
                 "deployment parameters are unknown to this agent"
-            ),
-        }
+            )
+        elif self._read_allowed_roots is not None:
+            environment = {**environment, "allowed_roots": await self._read_allowed_roots()}
+            source = "spawn-time environment and current path grants"
+        data: dict[str, Any] = {"environment": environment, "environment_source": source}
 
         # ---- agent/session 段（context_manager 接线时叠加） ----
         agent: dict[str, Any] = {"name": call.identity.agent_name}

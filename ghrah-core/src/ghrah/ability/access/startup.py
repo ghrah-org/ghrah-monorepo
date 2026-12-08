@@ -69,6 +69,7 @@ from ghrah.ability.permissions.authority.intent import permission_facts, with_wo
 from ghrah.ability.permissions.authority.model import (
     PermissionFacts,
     deployment_roots,
+    intersect_roots,
 )
 from ghrah.ability.permissions.authority.provider import PermissionPolicyProvider
 from ghrah.ability.permissions.authority.reviewer import PermissionReviewer
@@ -78,7 +79,7 @@ from ghrah.ability.permissions.scope import resolve_effective_permission
 from ghrah.ability.permissions.shell_allow import ShellAllowLookup
 from ghrah.ability.surface.assembly import SurfaceThresholds
 from ghrah.ability.surface.naming import META_TOOL_NAMES, assign_tool_names
-from ghrah.ability.surface.projection import project_surface
+from ghrah.ability.surface.projection import project_grants, project_surface
 from ghrah.ability.surface.types import SurfaceEntry
 from ghrah.ability.versions import AbilityVersion, capture_ability_version
 from ghrah.manifest.resolver import ResolvedAbility, ResolvedAgent
@@ -122,6 +123,7 @@ class AuthorizedToolTable(list):
         self.tool_surface = None
         self._bound_run = ""
         self.directory: WorkingDirectory | None = None
+        self.path_tools: dict[str, tuple[MemberReference, tuple[str, ...]]] = {}
 
     @property
     def bound_run(self) -> str:
@@ -919,6 +921,44 @@ class StartupGrantMaterializer:
         binding = self._directories.get(agent)
         return binding[1] if binding is not None and binding[0] == run else None
 
+    async def effective_path_roots(self, agent: str, table: AuthorizedToolTable) -> list[str]:
+        """读取当前运行中仍可用的路径工具的有效授权根。"""
+        directory = table.directory
+        run = table.bound_run
+        if directory is None or directory.path is None or not run or not table.path_tools:
+            return []
+        try:
+            view = await self._store.view(AccessIdentity(self._store.scope_id, agent, run), agent)
+        except AccessError:
+            return []
+        if view.run_id != run:
+            return []
+
+        nodes = {node.alias: node for node in view.abilities}
+        roots: set[str] = set()
+        for entry in project_grants(view):
+            bound = table.path_tools.get(entry.tool_name)
+            if not entry.available or bound is None:
+                continue
+            member, startup_roots = bound
+            node = nodes[entry.package]
+            if member == MemberReference(
+                instance_id=node.instance_id,
+                alias=node.alias,
+                member=entry.member.member,
+                version_digest=node.version_digest,
+            ):
+                roots.update(intersect_roots(tuple(node.allowed_roots), startup_roots))
+
+        visible_roots: list[str] = []
+        for root in sorted(roots):
+            try:
+                await directory.verify((Path(root),))
+            except WorkingDirectoryError:
+                continue
+            visible_roots.append(root)
+        return visible_roots if self.working_directory_for(agent, run) is directory else []
+
     async def bind_run(
         self, agent: str, materialization: StartupMaterialization | AuthorizedToolTable
     ) -> None:
@@ -1284,7 +1324,7 @@ class StartupGrantMaterializer:
             else (str(directory.path) if directory.path is not None else None)
         )
         ceiling = deployment_roots(self._workspace_root, self._filesystem_roots)
-        abilities: list[Any] = instantiate_resolved_abilities(
+        control_tools = instantiate_resolved_abilities(
             control,
             workspace_root=base,
             auto_approve_abilities=self._auto_approve_abilities,
@@ -1296,6 +1336,7 @@ class StartupGrantMaterializer:
             shell_allow_lookup=self._shell_allow_lookup,
             permission_hooks=authority != "v2",
         )
+        abilities = AuthorizedToolTable(control_tools)
 
         async def load_policy():
             return await self._store.permission_policy(self._actor, agent)
@@ -1406,18 +1447,21 @@ class StartupGrantMaterializer:
                     enforce=authority == "v2",
                     shell_allow_lookup=self._shell_allow_lookup,
                 )
+            member_reference = MemberReference(
+                instance_id=instance.instance_id,
+                alias=binding.alias,
+                member=binding.member,
+                version_digest=instance.version_digest,
+            )
+            if fields and directory is not None and scope.sandbox_roots:
+                abilities.path_tools[binding.tool_name] = (member_reference, scope.sandbox_roots)
             abilities.append(
                 ProjectedAbility(
                     built[0],
                     tool_name=binding.tool_name,
                     member=binding.member,
                     member_type=binding.member_type,
-                    member_reference=MemberReference(
-                        instance_id=instance.instance_id,
-                        alias=binding.alias,
-                        member=binding.member,
-                        version_digest=instance.version_digest,
-                    ),
+                    member_reference=member_reference,
                     identity=InvocationIdentity(
                         project_id=self._store.scope_id,
                         agent=agent,
@@ -1464,7 +1508,7 @@ class StartupGrantMaterializer:
                     directory_preparer=preparer,
                 )
             )
-        return AuthorizedToolTable(abilities)
+        return abilities
 
     def _permission_facts(
         self,
