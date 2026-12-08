@@ -57,6 +57,20 @@ export const TurnRollbackPayloadSchema = z
     message: "node_id is required exactly when target is node",
   });
 
+export const TurnPauseViewSchema = z
+  .object({
+    status: z.string(),
+    turn_id: z.string().nullable().default(null),
+    delivery_id: z.string().nullable().default(null),
+    attempt: z.number().int().nullable().default(null),
+    pause_attempt: z.number().int().nullable().default(null),
+    mode: z.enum(["soft", "hard"]).nullable().default(null),
+    checkpoint_node_id: z.string().nullable().default(null),
+  })
+  .strict();
+
+export type TurnPauseView = z.infer<typeof TurnPauseViewSchema>;
+
 export const TurnAbortViewSchema = z.strictObject({
   turn_id: z.string(),
   status: z.string(),

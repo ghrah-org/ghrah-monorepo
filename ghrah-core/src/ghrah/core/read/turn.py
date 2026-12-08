@@ -28,6 +28,7 @@ from ghrah.protocol.views.observer_room import (
 )
 from pydantic import ValidationError
 
+from ghrah.context import turn
 from ghrah.context.persistence import deserialize_node, serialize_node
 from ghrah.context.persistence.sqlite_read import SqliteReadDomain
 from ghrah.core.read.queries import InvalidTurnNodeCursorError
@@ -55,7 +56,7 @@ def _elapsed_ms(start: str | None, end: str | datetime | None) -> int | None:
 
 
 def _is_step(metadata: dict[str, Any]) -> bool:
-    return metadata.get("node_kind") not in ("compact", "incomplete")
+    return metadata.get("node_kind") not in ("compact", "incomplete", "turn_pause")
 
 
 def _stats(
@@ -196,6 +197,7 @@ def _shell_remember_of(options: Any) -> ShellRememberOptions | None:
 def _turn_view(row: aiosqlite.Row) -> TurnView:
     data = dict(row)
     metadata = json.loads(data.pop("metadata"))
+    data["status"] = turn.execution_status(row, metadata)
     for key in ("abort_reason", "incomplete_node_id", "recovery_branch_id"):
         data[key] = metadata.get(key)
     return TurnView.model_validate(data)

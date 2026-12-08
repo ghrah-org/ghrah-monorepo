@@ -3,6 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 
+import { TurnPauseViewSchema } from "../index.js";
+
 import { RoomSendPayloadSchema } from "./room.js";
 import { CommandResultPayloadSchema } from "./system.js";
 import {
@@ -104,4 +106,19 @@ describe("Observer 轮次控制契约", () => {
       false,
     );
   });
+});
+
+it("validates the durable pause receipt", () => {
+  expect(TurnPauseViewSchema.parse({ status: "idle" }).turn_id).toBeNull();
+  const paused = {
+    status: "paused",
+    turn_id: "turn",
+    delivery_id: "delivery",
+    attempt: 1,
+    pause_attempt: 1,
+    mode: "hard",
+    checkpoint_node_id: "node",
+  };
+  expect(TurnPauseViewSchema.parse(paused)).toEqual(paused);
+  expect(TurnPauseViewSchema.safeParse({ ...paused, mode: "stop" }).success).toBe(false);
 });

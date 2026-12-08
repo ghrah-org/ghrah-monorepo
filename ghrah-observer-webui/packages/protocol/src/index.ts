@@ -442,6 +442,8 @@ export {
   TurnRollbackPayloadSchema,
   type TurnAbortView,
   TurnAbortViewSchema,
+  type TurnPauseView,
+  TurnPauseViewSchema,
   type TurnRollbackView,
   TurnRollbackViewSchema,
   type TurnRollbackPreviewView,

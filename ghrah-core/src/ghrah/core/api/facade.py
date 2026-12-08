@@ -86,6 +86,7 @@ from ghrah.protocol.views.core import (
     ToolView,
     TurnAbortView,
     TurnListView,
+    TurnPauseView,
     TurnRollbackPreviewView,
     TurnRollbackView,
     TurnView,
@@ -299,6 +300,29 @@ class _Turns:
                 turn_id=turn_id,
                 session_id=session_id,
                 reason=reason,
+            )
+        )
+
+    async def pause(
+        self,
+        *,
+        agent_id: AgentId,
+        turn_id: str | None = None,
+        mode: Literal["soft", "hard"] = "soft",
+        attempt: int | None = None,
+    ) -> TurnPauseView:
+        """请求挂起当前轮次。"""
+        return TurnPauseView.model_validate(
+            await self._facade._call(
+                "turns.pause", agent_id=agent_id, turn_id=turn_id, mode=mode, attempt=attempt
+            )
+        )
+
+    async def resume(self, *, agent_id: AgentId, turn_id: str, pause_attempt: int) -> TurnPauseView:
+        """预约继续已挂起的轮次。"""
+        return TurnPauseView.model_validate(
+            await self._facade._call(
+                "turns.resume", agent_id=agent_id, turn_id=turn_id, pause_attempt=pause_attempt
             )
         )
 
