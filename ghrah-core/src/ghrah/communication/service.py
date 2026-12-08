@@ -19,8 +19,10 @@ from ghrah.communication.dispatch import claim_next
 from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
     TURN_VIEW,
+    RoomToolStatus,
     read_turn,
     recent_turns,
+    room_tool_statuses,
     turn_context,
     turn_record,
     validate_page,
@@ -176,6 +178,12 @@ class MessageService:
     ) -> tuple[TurnRecord, ...]:
         """从最新向前读取 Room 的真实投递，游标排除已见记录。"""
         return recent_turns(self._db, room, before, limit)
+
+    def room_tool_statuses(
+        self, room: RoomAddress, turn_ids: tuple[str, ...]
+    ) -> dict[str, list[RoomToolStatus]]:
+        """读取当前 Room 中这些轮次的受管工具状态。"""
+        return room_tool_statuses(self._db, room, turn_ids)
 
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""

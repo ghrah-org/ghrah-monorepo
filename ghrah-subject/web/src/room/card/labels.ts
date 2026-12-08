@@ -131,7 +131,10 @@ const labels: Record<"zh-CN" | "en", Messages> = {
         kept: "保留 {n} 步",
         check: "自检 {status}",
         emptySnapshot: "压缩快照中没有消息。",
-        status: { running: "执行中", completed: "已完成", failed: "失败" },
+        status: {
+          queued: "等待执行", running: "执行中", completed: "已完成", failed: "失败",
+          skipped: "未执行", unknown: "结果待核对",
+        },
       },
     },
     actionChain: {
@@ -283,9 +286,12 @@ const labels: Record<"zh-CN" | "en", Messages> = {
         check: "Check {status}",
         emptySnapshot: "No messages in the compact snapshot.",
         status: {
+          queued: "Queued",
           running: "Running",
           completed: "Completed",
           failed: "Failed",
+          skipped: "Skipped",
+          unknown: "Outcome unconfirmed",
         },
       },
     },

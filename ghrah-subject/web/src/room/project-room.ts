@@ -11,7 +11,7 @@ import { projectRoomStyles } from "./project-room-styles.ts";
 import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
-import type { RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
+import type { ActionNode, RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
 import type { TurnData } from "./turn-data.ts";
 import { isTurnData, turnSequence, turnStateLabels } from "./turn-data.ts";
 import { TurnControls, turnControlErrors } from "./turn-controls.ts";
@@ -76,6 +76,12 @@ const attachmentErrors: Readonly<Record<string, string>> = {
   MODEL_ATTACHMENT_UNAVAILABLE: "附件读取失败",
 };
 
+const toolErrors: Readonly<Record<string, string>> = {
+  ABILITY_DENIED: "工具授权不可用",
+  INVALID_TOOL_ARGUMENTS: "工具参数无效",
+  TOOL_INTERRUPTED: "工具调用中断",
+};
+
 function turnRow(
   row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost,
   controls: ReturnType<typeof h> | null,
@@ -90,18 +96,29 @@ function turnRow(
     : row.state === "completed" ? "closed"
     : row.state === "failed" ? "failed"
     : row.error === "TURN_ABORTED" ? "aborted" : "interrupted";
+  const nodes: ActionNode[] = (row.tool_calls ?? []).map((call) => ({
+    id: call.call_id,
+    metadata: {
+      node_kind: "managed_tool",
+      status: call.state,
+      error: call.error && (toolErrors[call.error] ?? call.error),
+    },
+    ability_names: [call.name],
+    messages_delta: [],
+    action_results: [],
+  }));
   const turn: TurnCardView = {
     turn_id: row.turn_id, agent_name: row.agent_name, session_id: row.session_id,
     status, turn_index: Number(row.sequence), opened_at: row.submitted_at ?? "",
     abort_reason: row.error && (attachmentErrors[row.error] ?? turnControlErrors[row.error] ?? row.error), stats: {
-      node_count: 0, steps: 0,
+      node_count: nodes.length, steps: nodes.length,
       duration_ms: Number.isFinite(finished - started) ? Math.max(0, finished - started) : null,
       token_input: null, token_output: null, cache_hit_rate: null,
     },
   };
   const activity: RoomActivity | undefined = row.state === "pending" || row.state === "processing" ? {
     phase: row.state === "pending" ? "queued" : "generating",
-    startedAt: Number.isFinite(started) ? started : submitted, steps: 0,
+    startedAt: Number.isFinite(started) ? started : submitted, steps: nodes.length,
   } : undefined;
   return h("li", { key: turn.turn_id, "data-room-turn": turn.turn_id }, [
     h("article", {
@@ -123,7 +140,7 @@ function turnRow(
     ]),
     h(RoomCard, {
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
-      detail: { turn, nodes: [] },
+      detail: { turn, nodes },
     }),
     ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
       class: "project-room-meta", role: "status",
@@ -320,7 +337,8 @@ export default defineComponent({
                         },
                         receipt: (value: unknown) => {
                           if (isTurnData(value) && value.turn_id === row.turn_id) {
-                            merge([{ ...value, agent_name: row.agent_name }]);
+                            const currentTurn = turns.value.find((turn) => turn.turn_id === row.turn_id);
+                            merge([{ ...currentTurn, ...value, agent_name: row.agent_name }]);
                           }
                         },
                       })

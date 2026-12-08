@@ -1,5 +1,7 @@
 import type { RoomBlock } from "./attachment-data.ts";
 import { isRoomBlock, object } from "./attachment-data.ts";
+import { isNodeStatus } from "./card/nodes.ts";
+import type { NodeStatus } from "./card/nodes.ts";
 
 export const turnStateLabels = {
   pending: "等待执行", processing: "执行中", pausing: "正在暂停", paused: "已暂停",
@@ -25,10 +27,23 @@ export interface TurnData extends TurnControlTarget {
   readonly client_request_id: string | null;
   readonly text: string;
   readonly blocks?: readonly RoomBlock[];
+  readonly tool_calls?: readonly RoomToolCall[];
   readonly submitted_at: string | null;
   readonly started_at: string | null;
   readonly finished_at: string | null;
   readonly reply: { readonly message_id: string; readonly text: string } | null;
+}
+
+interface RoomToolCall {
+  readonly call_id: string;
+  readonly name: string;
+  readonly state: NodeStatus;
+  readonly error: string | null;
+}
+
+function isRoomToolCall(input: unknown): input is RoomToolCall {
+  return object(input) && typeof input.call_id === "string" && typeof input.name === "string"
+    && isNodeStatus(input.state) && optionalText(input.error);
 }
 
 function optionalText(input: unknown): input is string | null {
@@ -53,6 +68,7 @@ export function isTurnData(input: unknown): input is TurnData {
   if (!object(input) || !turnSequence(input.sequence)
       || typeof input.message_id !== "string"
       || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
+      || (input.tool_calls !== undefined && (!Array.isArray(input.tool_calls) || !input.tool_calls.every(isRoomToolCall)))
       || typeof input.text !== "string" || !optionalText(input.client_request_id)
       || !optionalText(input.submitted_at)
       || !optionalText(input.started_at) || !optionalText(input.finished_at)

@@ -192,6 +192,12 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             turn_id = await send(call, room, "tool", "读取两次")
             await asyncio.wait_for(following.wait(), 5)
             turn = await read_turn(call, room, turn_id)
+            completed_tools = [
+                {"call_id": call_id, "name": "session_info", "state": "completed", "error": None}
+                for call_id in ("call_a", "call_b")
+            ]
+            assert turn["tool_calls"] == completed_tools
+            assert "tool_calls" not in await read_turn(call, other, text)
             target = {
                 **scope,
                 **{
@@ -217,7 +223,9 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
                 {**target, "request_id": "stale"},
                 expected_error="STALE_DELIVERY",
             )
-            assert (await read_turn(call, room, turn_id))["reply"]["text"] == "已读取"
+            replayed_turn = await read_turn(call, room, turn_id)
+            assert replayed_turn["reply"]["text"] == "已读取"
+            assert replayed_turn["tool_calls"] == completed_tools
             history = await call(_AGENT + "chain-history", scope)
             tools = [
                 (item["kind"], item["call_id"], item["execution_generation"])
@@ -233,6 +241,20 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
 
             invalid = await send(call, room, "invalid", "拒绝参数")
             await _wait_state(database, invalid, "completed")
+            assert (await read_turn(call, room, invalid))["tool_calls"] == [
+                {
+                    "call_id": "bad",
+                    "name": "session_info",
+                    "state": "failed",
+                    "error": "INVALID_TOOL_ARGUMENTS",
+                },
+                {
+                    "call_id": "effect",
+                    "name": "end_task",
+                    "state": "failed",
+                    "error": "ABILITY_DENIED",
+                },
+            ]
             revoked = await send(call, room, "revoked", "撤销测试")
             await asyncio.wait_for(revoke_waiting.wait(), 5)
             await call(_AGENT + "ability-revoke", {**agent, "ref": _READ_REF})

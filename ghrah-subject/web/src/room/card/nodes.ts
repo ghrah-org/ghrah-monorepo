@@ -72,7 +72,7 @@ export function nodeClass(node: ActionNode): NodeClass {
     const cls = classifyNodeAbilityName(name);
     if (PRIORITY[cls] > PRIORITY[best]) best = cls;
   }
-  return best;
+  return best === "unknown" && node.metadata.node_kind === "managed_tool" ? "tool" : best;
 }
 
 export function chainToken(cls: NodeClass): string {
@@ -87,17 +87,19 @@ export function nodeError(node: ActionNode | undefined): string | null {
   return typeof reason === "string" && reason.trim() ? reason : null;
 }
 
-export function nodeStatus(
-  node: ActionNode,
-): "running" | "completed" | "failed" | undefined {
+export type NodeStatus = "queued" | "running" | "completed" | "failed" | "skipped" | "unknown";
+const nodeStatuses: ReadonlySet<unknown> = new Set<NodeStatus>([
+  "queued", "running", "completed", "failed", "skipped", "unknown",
+]);
+
+export function isNodeStatus(value: unknown): value is NodeStatus {
+  return nodeStatuses.has(value);
+}
+
+export function nodeStatus(node: ActionNode): NodeStatus | undefined {
   if (node.metadata.node_kind === "incomplete") return "failed";
   const explicit = node.metadata.status;
-  if (
-    explicit === "running" ||
-    explicit === "completed" ||
-    explicit === "failed"
-  )
-    return explicit;
+  if (isNodeStatus(explicit)) return explicit;
   if (
     nodeError(node) ||
     node.action_results.some(

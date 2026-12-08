@@ -10,7 +10,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
-from ghrah.communication.records import TurnControlCommand
+from ghrah.communication.records import DeliveryTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 
@@ -18,9 +18,9 @@ _READ = ToolRef("ghrah.core", "0.1.0", "session_info")
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 
 
-@pytest.mark.parametrize("pause", ["soft", "hard"])
+@pytest.mark.parametrize("pause, abort", [("soft", False), ("hard", False), ("hard", True)])
 async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started_calls(
-    tmp_path, pause
+    tmp_path, pause, abort
 ):
     entered = asyncio.Event()
     allow_model_reply = asyncio.Event()
@@ -106,13 +106,28 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
             "configure",
         )
         run = core.agents.attach_run(agent, "instance")
-        core.messages.accept_external("viewer", agent, session_id, Submission("request", "查"))
+        room = RoomAddress("project", "room")
+        core.messages.accept_external_many(
+            "viewer", (DeliveryTarget(agent, session_id),), Submission("request", "查"), room=room
+        )
         claim = core.claim_next(run, 2)
         signal = TurnSignal()
+        turn_id = claim.turn.turn_id
         args = (address.branch_id, claim.turn.turn_id, claim.turn.delivery.delivery_id, 1)
+
+        def states():
+            calls = core.messages.room_tool_statuses(room, (turn_id,)).get(turn_id, [])
+            return [(call["call_id"], call["state"], call["error"]) for call in calls]
+
         async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
             execution = tasks.create_task(core.run_claim(claim, Model(), signal))
             await entered.wait()
+            if pause == "hard":
+                assert states() == [("first", "running", None), ("second", "queued", None)]
+                assert (
+                    core.messages.room_tool_statuses(RoomAddress("project", "other"), (turn_id,))
+                    == {}
+                )
             core.messages.controls.request(
                 agent,
                 TurnControlCommand(*args, "pause", run.instance_id),
@@ -124,6 +139,20 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
                 signal.hard_pause()
             assert (await execution).delivery.state == "paused"
 
+        if pause == "hard":
+            assert states() == [
+                ("first", "unknown", "TOOL_INTERRUPTED"),
+                ("second", "queued", None),
+            ]
+        if abort:
+            core.messages.controls.request(
+                agent, TurnControlCommand(*args, "abort", run.instance_id), "abort"
+            )
+            assert states() == [
+                ("first", "unknown", "TOOL_INTERRUPTED"),
+                ("second", "skipped", None),
+            ]
+            return
         if pause == "soft":
             core.abilities.revoke(agent, _READ)
             assert not core.abilities.tools(run)
@@ -132,6 +161,11 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
         assert resumed.turn.delivery.exclusive
         settled = await core.run_claim(resumed, Model(), TurnSignal())
         assert settled.reply.text == "完成"
+        assert states() == (
+            [(key, "failed", "ABILITY_DENIED") for key in ("first", "second")]
+            if pause == "soft"
+            else [("first", "unknown", "TOOL_INTERRUPTED"), ("second", "completed", None)]
+        )
         assert invoked == ([] if pause == "soft" else ["first", "second"])
         with closing(sqlite3.connect(database)) as db:
             rows = db.execute(
