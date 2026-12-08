@@ -2012,8 +2012,6 @@ class ActorAgent:
         last_emit = 0.0
         last_text = ""
         last_reasoning = ""
-        scope = delivery_context or {}
-        room_id = str(scope.get("room_id") or "")
 
         async def emit(status: str, text: str, reasoning: str) -> None:
             nonlocal cursor, last_emit, last_text, last_reasoning
@@ -2036,7 +2034,7 @@ class ActorAgent:
                     GenerationPreviewEvent(
                         agent_name=self.config.name,
                         generation_id=generation_id,
-                        room_id=room_id,
+                        delivery_context=dict(delivery_context or {}),
                         cursor=cursor,
                         text=text,
                         reasoning=reasoning,

@@ -89,7 +89,7 @@ async def test_hard_pause_cancels_native_preview_and_resume_starts_new_generatio
     assert model.closed == 1
     assert (await port.turns.get(agent_id="agent", turn_id=turn_id)).status == "paused"
     assert [event.status for event in previews] == ["open", "cancelled"]
-    assert all(event.room_id == "stream-room" for event in previews)
+    assert all(event.delivery_context["room_id"] == "stream-room" for event in previews)
     assert not await mm.get_replies(request.message_id)
     (delivery,) = await mm.get_deliveries(request.message_id)
     checkpoint = await backend.load_node("agent", delivery.consumed_node_id)

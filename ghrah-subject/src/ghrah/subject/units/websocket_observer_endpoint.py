@@ -225,8 +225,14 @@ class WebSocketObserverEndpointUnit(SubjectUnit):
         """生成预览走不落库的广播。"""
 
         async def forward(payload: Any) -> None:
+            normalized = _payload_as_dict(payload)
+            # Core 不解释投递上下文；Room 归属在 Subject 边缘转换为 wire 字段。
+            context = normalized.pop("delivery_context", None)
+            normalized["room_id"] = (
+                str(context.get("room_id") or "") if isinstance(context, Mapping) else ""
+            )
             await self.observer_event_bus.broadcast_ephemeral(
-                Message(type=wire_type, payload=_payload_as_dict(payload))
+                Message(type=wire_type, payload=normalized)
             )
 
         return forward

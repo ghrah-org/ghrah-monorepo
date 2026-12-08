@@ -185,7 +185,11 @@ async def test_streaming_commit_matches_generate_and_coalesces_preview(
     assert previews[0].text == "hello fro"
     assert previews[1].text == "hello from the model"
     assert previews[0].cursor == 1 and previews[1].cursor == 2
-    assert previews[0].room_id == "room-1"
+    assert previews[0].delivery_context == {
+        "room_id": "room-1",
+        "project_id": "p1",
+        "agent_id": "a1",
+    }
     assert (
         stream_agent._context_manager.active_head.metadata["response_metadata"]["generation_id"]
         == previews[0].generation_id

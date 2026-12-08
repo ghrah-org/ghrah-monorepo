@@ -202,7 +202,8 @@ class GenerationPreviewEvent(CoreEvent):
 
     event_type: CoreEventType = field(default=CoreEventType.GENERATION_PREVIEW, init=False)
     generation_id: str = ""
-    room_id: str = ""
+    # 宿主提供的投递上下文只作不透明透传，归属由边缘适配层解释。
+    delivery_context: dict[str, Any] = field(default_factory=dict)
     cursor: int = 0
     text: str = ""
     reasoning: str = ""

@@ -442,7 +442,7 @@ def _core_event_to_dict(event: CoreEvent) -> tuple[str, dict[str, Any]]:
         payload.update(
             {
                 "generation_id": event.generation_id,
-                "room_id": event.room_id,
+                "delivery_context": dict(event.delivery_context),
                 "cursor": event.cursor,
                 "text": event.text,
                 "reasoning": event.reasoning,
