@@ -2,6 +2,7 @@ import type { RoomBlock } from "./attachment-data.ts";
 import { isRoomBlock, object } from "./attachment-data.ts";
 import { isNodeStatus } from "./card/nodes.ts";
 import type { NodeStatus } from "./card/nodes.ts";
+import { isHumanInput, type HumanInput } from "./human-input-data.ts";
 
 export const turnStateLabels = {
   pending: "等待执行", processing: "执行中", pausing: "正在暂停", paused: "已暂停",
@@ -28,6 +29,7 @@ export interface TurnData extends TurnControlTarget {
   readonly text: string;
   readonly blocks?: readonly RoomBlock[];
   readonly tool_calls?: readonly RoomToolCall[];
+  readonly human_input?: HumanInput;
   readonly submitted_at: string | null;
   readonly started_at: string | null;
   readonly finished_at: string | null;
@@ -69,6 +71,7 @@ export function isTurnData(input: unknown): input is TurnData {
       || typeof input.message_id !== "string"
       || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
       || (input.tool_calls !== undefined && (!Array.isArray(input.tool_calls) || !input.tool_calls.every(isRoomToolCall)))
+      || (input.human_input !== undefined && !isHumanInput(input.human_input))
       || typeof input.text !== "string" || !optionalText(input.client_request_id)
       || !optionalText(input.submitted_at)
       || !optionalText(input.started_at) || !optionalText(input.finished_at)

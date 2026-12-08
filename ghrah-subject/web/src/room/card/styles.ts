@@ -136,6 +136,7 @@ ${surfaceStyles}
   background: var(--color-success);
 }
 .tc-phase--waiting_hitl,
+.tc-phase--waiting_human_input,
 .tc-phase--interrupted {
   background: var(--color-warn);
 }

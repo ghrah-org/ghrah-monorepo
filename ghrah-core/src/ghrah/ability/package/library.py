@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 from ghrah.ability.builtin.fs_tools import FilesystemTools
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
+from ghrah.agents.ask import ASK
 from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.agents.workspace_write import WORKSPACE_WRITE
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -87,10 +89,12 @@ class AbilityLibrary:
             and conversation_member(row, "conversation")
         )
         # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
-        session_info = ToolRef("ghrah.core", "0.1.0", "session_info")
-        core_package = loaded.get((session_info.package, session_info.version))
-        readonly = (
-            (session_info,) if core_package is not None and core_package.origin == "builtin" else ()
+        workspace_reads = self._filesystem.managed_read_tools() if self._filesystem else ()
+        readonly = tuple(
+            ref
+            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK, *workspace_reads)
+            if (package := loaded.get((ref.package, ref.version))) is not None
+            and package.origin == "builtin"
         )
         project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
         effects = (
@@ -98,12 +102,20 @@ class AbilityLibrary:
             if project_package is not None and project_package.origin == "builtin"
             else ()
         )
+        write_package = loaded.get((WORKSPACE_WRITE.package, WORKSPACE_WRITE.version))
+        planner = self._filesystem.write_planner if self._filesystem else None
+        planners = (
+            {WORKSPACE_WRITE: planner}
+            if planner and write_package and write_package.origin == "builtin"
+            else {}
+        )
         self._core.abilities.replace_package_members(
             handlers,
             skills,
             conversations=conversations,
             readonly=readonly,
             managed_effects=effects,
+            managed_planners=planners,
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available

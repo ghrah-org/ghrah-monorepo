@@ -7,6 +7,9 @@ import { object } from "./attachment-data.ts";
 import { AttachmentView } from "./attachment-view.ts";
 import { formatClock } from "./card/model.ts";
 import { useConversationWidth } from "./conversation-width.ts";
+import type { AskAnswer, HumanInput, WriteApproval } from "./human-input-data.ts";
+import { HumanInputForm } from "./human-input-form.ts";
+import { WorkspaceWriteApproval } from "./workspace-write-approval.ts";
 import { projectRoomStyles } from "./project-room-styles.ts";
 import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
@@ -27,6 +30,7 @@ interface Snapshot {
   readonly title: string;
   readonly read_only: boolean;
   readonly attachments_enabled?: boolean;
+  readonly human_input_enabled?: boolean;
   readonly turns: readonly Turn[];
   readonly next_before: string | null;
   readonly archive_through: string;
@@ -59,6 +63,7 @@ function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
   return {
     project_id: scope.projectId, room_id: scope.roomId, title: input.title,
     read_only: input.read_only, attachments_enabled: input.attachments_enabled === true,
+    human_input_enabled: input.human_input_enabled === true,
     turns: input.turns, next_before: input.next_before,
     archive_through: typeof input.archive_through === "string" ? input.archive_through : "0",
   };
@@ -83,13 +88,18 @@ const attachmentErrors: Readonly<Record<string, string>> = {
 
 const toolErrors: Readonly<Record<string, string>> = {
   ABILITY_DENIED: "工具授权不可用",
+  ACCESS_DENIED: "路径或工具授权不可用",
+  APPROVAL_DENIED: "写入审批已拒绝",
+  APPROVAL_EXPIRED: "写入审批已到期",
   INVALID_TOOL_ARGUMENTS: "工具参数无效",
   TOOL_INTERRUPTED: "工具调用中断",
+  TOOL_EFFECT_UNKNOWN: "写入结果待确认",
+  WORKSPACE_PLAN_CHANGED: "写入计划已改变",
 };
 
 function turnRow(
   row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost,
-  controls: ReturnType<typeof h> | null,
+  controls: ReturnType<typeof h> | null, humanInput: ReturnType<typeof h> | null,
 ) {
   const submitted = Date.parse(row.submitted_at ?? "");
   const started = Date.parse(row.started_at ?? "");
@@ -97,7 +107,8 @@ function turnRow(
   const opener = entry(row.message_id, "你", "human", row.text, submitted);
   const time = row.submitted_at ? formatClock(row.submitted_at, "zh-CN") : "";
   const reply = row.reply && entry(row.reply.message_id, row.agent_name, "agent", row.reply.text, finished);
-  const status = active(row) || row.state === "paused" ? "open"
+  const status = row.state === "paused" && row.error === "WAITING_HUMAN_INPUT" ? "waiting_human_input"
+    : active(row) || row.state === "paused" ? "open"
     : row.state === "completed" ? "closed"
     : row.state === "failed" ? "failed"
     : row.error === "TURN_ABORTED" ? "aborted" : "interrupted";
@@ -147,8 +158,9 @@ function turnRow(
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
       detail: { turn, nodes },
     }, {
+      ...(humanInput ? { waits: () => humanInput } : {}),
       turnControls: () => [
-        ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
+        status !== "waiting_human_input" && ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
           class: "project-room-turn-status", role: "status",
         }, [turnStateLabels[row.state], row.error ? " · " + (turnControlErrors[row.error] ?? row.error) : ""]),
         controls,
@@ -261,6 +273,31 @@ export default defineComponent({
         }
       });
       return pending;
+    }
+
+    async function respond(row: Turn, request: HumanInput, answers: AskAnswer[] | WriteApproval | null) {
+      try {
+        await host.request("/api/project-room/respond", "POST", {
+          body: {
+            project_id: address.projectId, room_id: address.roomId, agent_id: row.agent_id,
+            request_id: request.request_id, kind: request.kind ?? "ask", answers,
+          },
+          signal: lifetime.signal,
+        });
+      } finally {
+        await pending;
+        await refresh();
+      }
+    }
+
+    function inputCard(row: Turn, canRespond: boolean) {
+      const request = row.human_input;
+      if (!request || row.state !== "paused" || row.error !== "WAITING_HUMAN_INPUT") return null;
+      const props = { key: request.request_id, canRespond, respond: (answers: AskAnswer[] | WriteApproval | null) =>
+        respond(row, request, answers) };
+      return request.kind === "workspace_write"
+        ? h(WorkspaceWriteApproval, { ...props, request })
+        : h(HumanInputForm, { ...props, request });
     }
 
     async function earlier() {
@@ -401,7 +438,8 @@ export default defineComponent({
                           }
                         },
                       })
-                    : null))),
+                    : null,
+                  inputCard(row, Boolean(verified.value && current?.human_input_enabled && !current.read_only))))),
             ]),
           ]),
           column.handle("left", historyId),

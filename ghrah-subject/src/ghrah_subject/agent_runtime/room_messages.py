@@ -2,6 +2,8 @@
 
 from inspect import signature
 
+from ghrah.agents.ask import ASK_KIND, ask_answers
+from ghrah.agents.workspace_write import WORKSPACE_WRITE_KIND, write_approval
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
@@ -15,9 +17,10 @@ SCHEME = "project-room-messages"
 CONTRACT = "ghrah.project-room-messages/v1"
 APPEND = "room_message_append"
 READ = "room_transcript_read"
+RESPOND = "room_input_respond"
 CHECK = "room_branch_check"
 ARCHIVE = "room_history_archive"
-ACTIONS = (APPEND, READ, CHECK, ARCHIVE)
+ACTIONS = (APPEND, READ, CHECK, ARCHIVE, RESPOND)
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 SENDER = "project-room-viewer"
@@ -98,7 +101,10 @@ def history_before(before: str | None) -> int | None:
 
 
 def turn_page(
-    rows: tuple[TurnRecord, ...], *, tools: dict[str, list[RoomToolStatus]] | None = None
+    rows: tuple[TurnRecord, ...],
+    *,
+    tools: dict[str, list[RoomToolStatus]] | None = None,
+    inputs: dict[str, dict] | None = None,
 ) -> ProviderResult:
     """返回按时间正序的一页轮次，并限制返回体积。"""
     page = []
@@ -108,6 +114,8 @@ def turn_page(
         statuses = tools.get(row.turn_id) if tools else None
         if statuses:
             item["tool_calls"] = statuses
+        if inputs and row.turn_id in inputs:
+            item["human_input"] = inputs[row.turn_id]
         size = len(encode_payload(item))
         if len(page) == PAGE_SIZE or size > remaining:
             break
@@ -137,6 +145,7 @@ class RoomMessages:
             READ: self.read,
             CHECK: self.check_branch,
             ARCHIVE: self.archive,
+            RESPOND: self.respond,
         }[action]
         try:
             signature(handler).bind(**arguments)
@@ -197,8 +206,33 @@ class RoomMessages:
         through = self._messages.room_archive_through(room)
         after = through if cursor is None or cursor > through + 1 else 0
         rows = self._messages.room_turns(room, before=cursor, after=after, limit=PAGE_SIZE + 1)
-        tools = self._messages.room_tool_statuses(room, tuple(row.turn_id for row in rows))
-        page = turn_page(rows, tools=tools).value
+        turn_ids = tuple(row.turn_id for row in rows)
+        tools = self._messages.room_tool_statuses(room, turn_ids)
+        asks = self._messages.human_inputs.pending(room, turn_ids, kind=ASK_KIND)
+        inputs = {
+            turn_id: {
+                "request_id": request["request_id"],
+                "expires_at": request["expires_at"],
+                "questions": request["prompt"]["questions"],
+            }
+            for turn_id, request in asks.items()
+        }
+        approvals = self._messages.human_inputs.pending(room, turn_ids, kind=WORKSPACE_WRITE_KIND)
+        inputs.update(
+            {
+                turn_id: {
+                    "kind": WORKSPACE_WRITE_KIND,
+                    "request_id": request["request_id"],
+                    "expires_at": request["expires_at"],
+                    **{
+                        key: request["prompt"][key]
+                        for key in ("file_path", "bytes", "overwrite", "preview", "truncated")
+                    },
+                }
+                for turn_id, request in approvals.items()
+            }
+        )
+        page = turn_page(rows, tools=tools, inputs=inputs).value
         return ProviderResult(
             {
                 **page,
@@ -212,3 +246,30 @@ class RoomMessages:
         """手动归档已完成的旧轮次。"""
         changed = self._messages.archive_room_history(RoomAddress(project_id, room_id))
         return ProviderResult({"changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+
+    def respond(
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        agent_id: str,
+        session_id: str,
+        request_id: str,
+        answers: list | dict | None,
+        kind: str = ASK_KIND,
+    ) -> ProviderResult:
+        """提交答复并按原分支队首预约继续。"""
+        if kind not in (ASK_KIND, WORKSPACE_WRITE_KIND):
+            raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
+        if kind == WORKSPACE_WRITE_KIND and answers is None:
+            raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
+        value, changed = self._messages.human_inputs.respond(
+            RoomAddress(project_id, room_id),
+            agent_id,
+            session_id,
+            request_id,
+            answers,
+            kind=kind,
+            normalize=ask_answers if kind == ASK_KIND else write_approval,
+        )
+        return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

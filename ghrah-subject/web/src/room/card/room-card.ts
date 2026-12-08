@@ -30,7 +30,7 @@ import type {
 } from "./types.ts";
 
 const isActiveTurn = (turn: TurnCardView) =>
-  turn.status === "open" || turn.status === "waiting_hitl";
+  turn.status === "open" || turn.status === "waiting_hitl" || turn.status === "waiting_human_input";
 
 export const RoomCard = defineComponent({
   name: "RoomCard",
@@ -142,7 +142,8 @@ export const RoomCard = defineComponent({
     );
     const remembered = ref<boolean | null>(null);
     const expanded = computed(
-      () => remembered.value ?? props.turn?.status === "waiting_hitl",
+      () => remembered.value ?? (props.turn?.status === "waiting_hitl"
+        || props.turn?.status === "waiting_human_input"),
     );
     const earlierBusy = ref(false);
     const earlierFailed = ref(false);

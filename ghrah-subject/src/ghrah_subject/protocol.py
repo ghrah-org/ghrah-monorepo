@@ -28,7 +28,7 @@ from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import ARCHIVE, READ, SEND, SET_DEFAULT, RoomChat
+from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .room_members import RoomMembers
 from .rooms import Rooms
@@ -48,6 +48,8 @@ WORKSPACE_RUNTIME = (
     "workspace_run_start",
     "workspace_run_stop",
     "workspace_file_scope",
+    "workspace_file_write_plan",
+    "workspace_file_write_execute",
     "workspace_permission_preview",
     SHELL,
 )
@@ -108,6 +110,7 @@ ADMISSION_WRITES = frozenset(
         BRANCH_COMPACT,
         SEND,
         ARCHIVE,
+        RESPOND,
         SET_DEFAULT,
         agent_messages.SEND,
         agent_messages.MANAGED_SEND,
@@ -156,6 +159,7 @@ class ProjectProtocol:
         data_dir: Path,
         project_data_root: Path | None = None,
         attachments_enabled: bool = False,
+        human_input_enabled: bool = False,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         self._admission = asyncio.Lock()
@@ -193,13 +197,21 @@ class ProjectProtocol:
             "workspace_run_start": runs.start,
             "workspace_run_stop": effects.stop,
             "workspace_file_scope": effects.file_scope,
+            "workspace_file_write_plan": effects.file_write_plan,
+            "workspace_file_write_execute": effects.file_write_execute,
             "workspace_permission_preview": effects.preview,
             SHELL: effects.execute,
         }
         if agent_management:
             caller, target, control = agent_management
             agents = ProjectAgents(
-                self._agents, runs, caller, target, AgentControl(control), self._rooms
+                self._agents,
+                runs,
+                caller,
+                target,
+                AgentControl(control),
+                self._rooms,
+                human_input_enabled=human_input_enabled,
             )
             candidates.update(agents.handlers())
             members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
@@ -212,6 +224,7 @@ class ProjectProtocol:
                 self._agents,
                 self.attachments,
                 attachments_enabled=attachments_enabled,
+                human_input_enabled=human_input_enabled,
             )
             messages = agent_messages.AgentMessages(
                 caller,
@@ -225,6 +238,7 @@ class ProjectProtocol:
                     SEND: chat.send,
                     READ: chat.read,
                     ARCHIVE: chat.archive,
+                    RESPOND: chat.respond,
                     SET_DEFAULT: chat.set_default_branch,
                     agent_messages.SEND: messages.send,
                     agent_messages.GET: messages.get,

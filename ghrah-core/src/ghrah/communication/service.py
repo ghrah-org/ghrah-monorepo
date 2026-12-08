@@ -19,6 +19,7 @@ from ghrah.communication.acceptance import (
     branch_session,
 )
 from ghrah.communication.dispatch import claim_next, scheduling_status
+from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
     TURN_VIEW,
@@ -56,6 +57,7 @@ class MessageService:
         self._db, self.action_chains = db, ActionChains(db)
         self._acceptance = MessageAcceptance(db, self.action_chains)
         self.controls = TurnControl(db)
+        self.human_inputs = HumanInputs(db)
 
     def default_target(self, agent_id: str, session_id: str) -> BranchTarget:
         """为旧 Session 取得稳定的默认投递地址。"""

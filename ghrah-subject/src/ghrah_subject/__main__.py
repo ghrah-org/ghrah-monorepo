@@ -146,8 +146,11 @@ async def run() -> None:
             raise ValueError("启用 room_chat 需要项目 Agent 控制通道和 Observer 聊天动作许可")
         set_default = room_chat.SET_DEFAULT in observer_actions
         archive_history = room_chat_enabled and room_chat.ARCHIVE in observer_actions
+        human_input_enabled = room_chat_enabled and room_chat.RESPOND in observer_actions
         chat_routes = (
-            room_chat.browser_routes(set_default=set_default, archive=archive_history)
+            room_chat.browser_routes(
+                set_default=set_default, archive=archive_history, human_input=human_input_enabled
+            )
             if room_chat_enabled
             else []
         )
@@ -177,6 +180,7 @@ async def run() -> None:
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
                 attachments_enabled=attachments_enabled,
+                human_input_enabled=human_input_enabled,
                 agent_management=(worker.caller, agent_catalog, agent_routes)
                 if agent_routes
                 else None,

@@ -224,25 +224,38 @@ class ProjectExecution:
                 claim, project_id, claim.checkpoint
             ):
                 return
-            await self._core.run_claim(claim, model, signal)
+            await self._core.run_claim(
+                claim, model, signal, human_input=partial(self._can_ask, claim, project_id)
+            )
         except CoreError as exc:
             if exc.code not in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                 raise
 
-    async def _check_resume(self, claim: DeliveryClaim, project_id: str, checkpoint: str) -> bool:
+    async def _admission(self, claim: DeliveryClaim, project_id: str) -> dict:
         turn = claim.turn
         room = turn.message.room
+        return await self._read_admission(
+            project_id,
+            claim.run.agent_id,
+            turn.delivery.session_id,
+            room.room_id if room else None,
+        )
+
+    async def _can_ask(self, claim: DeliveryClaim, project_id: str) -> bool:
         try:
-            await self._require_admission(
-                project_id,
-                claim.run.agent_id,
-                turn.delivery.session_id,
-                room.room_id if room else None,
-            )
+            return (await self._admission(claim, project_id)).get("human_input") is True
+        except CoreError:
+            return False
+
+    async def _check_resume(self, claim: DeliveryClaim, project_id: str, checkpoint: str) -> bool:
+        try:
+            result = await self._admission(claim, project_id)
+            if result.get("admitted") is not True:
+                raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实轮次继续权限")
         except CoreError as exc:
             self._core.messages.controls.suspend(
                 claim,
-                self._core.action_chains.head(turn),
+                self._core.action_chains.head(claim.turn),
                 ExecutionCheckpoint.decode(checkpoint),
                 reason="TURN_ADMISSION_UNAVAILABLE"
                 if exc.code == "WORKSPACE_UNAVAILABLE"
@@ -258,12 +271,17 @@ class ProjectExecution:
         session_id: str,
         room_id: str | None,
     ) -> None:
-        result = await call_provider(
+        result = await self._read_admission(project_id, agent_id, session_id, room_id)
+        if result.get("admitted") is not True:
+            raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实分支执行权限")
+
+    async def _read_admission(
+        self, project_id: str, agent_id: str, session_id: str, room_id: str | None
+    ) -> dict:
+        return await call_provider(
             self._caller,
             f"/scheme/project/default/projects/{project_id}/agents/{agent_id}",
             TURN_ADMISSION,
             {"session_id": session_id, "room_id": room_id},
             timeout_ms=2000,
         )
-        if result.get("admitted") is not True:
-            raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实分支执行权限")

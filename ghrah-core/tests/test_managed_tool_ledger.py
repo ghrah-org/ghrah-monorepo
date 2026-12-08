@@ -4,6 +4,9 @@ from contextlib import closing
 from dataclasses import asdict
 
 import pytest
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.builtin.fs_tools import FilesystemScope, FilesystemTools, WorkspaceFileScope
+from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.model_usage import MeteredReply
@@ -16,6 +19,78 @@ from ghrah.core import open_core
 
 _READ = ToolRef("ghrah.core", "0.1.0", "session_info")
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
+_WORKSPACE_READ = ToolRef("ghrah.fs", "0.1.0", "read_file")
+
+
+@pytest.mark.parametrize("active", [False, True], ids=["no-workspace", "rebind"])
+async def test_managed_workspace_requires_runtime_scope_and_current_binding(tmp_path, active):
+    (tmp_path / "note.txt").write_text("未获当前调用授权的文件", encoding="utf-8")
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    async def scope(_run):
+        assert active
+        reading.set()
+        await release.wait()
+        return WorkspaceFileScope(tmp_path, (tmp_path,), (), 1)
+
+    class Model:
+        managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+        async def step_for_turn(self, inputs, tools, call_id):
+            if isinstance(inputs[-1], Message):
+                assert [tool.name for tool in tools] == ["read_file"]
+                return MeteredReply(
+                    call_id,
+                    "endpoint",
+                    "model",
+                    None,
+                    None,
+                    None,
+                    (ToolCall("workspace-read", "read_file", {"file_path": "note.txt"}),),
+                )
+            assert inputs[-1] == ToolResult(
+                "workspace-read", {"error": "ABILITY_DENIED" if active else "ACCESS_DENIED"}
+            )
+            return "本次读取已拒绝"
+
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("Agent", "worker").agent_id
+        filesystem = FilesystemTools(
+            {agent: FilesystemScope(tmp_path)}, workspace=scope, workspace_active=lambda _: active
+        )
+        with closing(AbilityLibrary(core, None, core_tools, filesystem=filesystem)):
+            session, _ = core.contexts.create(agent, "测试上下文", "context")
+            session_id = session["session_id"]
+            core.abilities.grant(agent, _DIALOGUE)
+            core.abilities.grant(agent, _WORKSPACE_READ)
+            binding = core.abilities.bind(agent, "read_file", _WORKSPACE_READ)
+            target = core.messages.default_target(agent, session_id)
+            snapshot = core.contexts.configuration(agent, session_id, target.branch_id)
+            ref = asdict(_WORKSPACE_READ)
+            core.contexts.configure(
+                agent,
+                session_id,
+                target.branch_id,
+                snapshot["head_node_id"],
+                {
+                    **snapshot["configuration"],
+                    "abilities": [ref],
+                    "bindings": [{"name": "read_file", "ref": ref}],
+                },
+                "configure",
+            )
+            run = core.agents.attach_run(agent, "instance")
+            core.messages.accept_external("viewer", agent, session_id, Submission("request", "查"))
+            claim = core.claim_next(run, 1)
+            async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+                execution = tasks.create_task(core.run_claim(claim, Model(), TurnSignal()))
+                if active:
+                    await reading.wait()
+                    core.abilities.unbind(agent, "read_file")
+                    replacement = core.abilities.bind(agent, "read_file", _WORKSPACE_READ)
+                    assert replacement.binding_id != binding.binding_id
+                    release.set()
+                assert (await execution).reply.text == "本次读取已拒绝"
 
 
 @pytest.mark.parametrize("pause, abort", [("soft", False), ("hard", False), ("hard", True)])

@@ -4,6 +4,7 @@
 export type TurnStatus =
   | "open"
   | "waiting_hitl"
+  | "waiting_human_input"
   | "closed"
   | "failed"
   | "aborted"

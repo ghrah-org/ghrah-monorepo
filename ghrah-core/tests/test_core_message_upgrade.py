@@ -139,6 +139,7 @@ def _remove_turn_control(db: sqlite3.Connection) -> None:
         DROP TABLE branch_compaction_requests;
         DROP TABLE branch_summary_versions;
         DROP TABLE agent_execution_policies;
+        DROP TABLE human_input_requests;
         DROP TABLE managed_message_effects;
         DROP TABLE managed_tool_calls;
         DROP TABLE turn_control_requests;
@@ -604,10 +605,11 @@ def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, 
             ).fetchone() == (0,)
 
 
-@pytest.mark.parametrize("version", [15, 16])
+@pytest.mark.parametrize("version", [15, 16, 17, 18, 20])
 def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path, version):
     database = tmp_path / "paused.db"
     checkpoint = ExecutionCheckpoint([Message("user", "待继续")], 1, endpoint_revision="original")
+    has_tools = version in (16, 17, 20)
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("Agent", "worker").agent_id
         (session,) = core.agents.sessions(agent)
@@ -625,8 +627,14 @@ def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path,
         )
         core.messages.controls.suspend(claim, core.action_chains.head(turn), checkpoint)
     with closing(sqlite3.connect(database)) as db, db:
-        db.execute("DROP TABLE managed_message_effects")
-        if version == 15:
+        db.execute("DROP TABLE human_input_requests")
+        if version == 20:
+            db.execute("INSERT INTO room_history_archives VALUES ('project', 'room', 1)")
+        else:
+            db.execute("DROP TABLE room_history_archives")
+        if version in (15, 16, 18):
+            db.execute("DROP TABLE managed_message_effects")
+        if not has_tools:
             db.execute("DROP TABLE managed_tool_calls")
         else:
             db.execute(
@@ -651,7 +659,11 @@ def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path,
         with closing(sqlite3.connect(database)) as db:
             assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
             assert db.execute("SELECT call_id, result FROM managed_tool_calls").fetchall() == (
-                [("known", "{}")] if version == 16 else []
+                [("known", "{}")] if has_tools else []
             )
             assert db.execute("SELECT COUNT(*) FROM managed_message_effects").fetchone() == (0,)
+            assert db.execute("SELECT * FROM human_input_requests").fetchall() == []
+            assert db.execute("SELECT * FROM room_history_archives").fetchall() == (
+                [("project", "room", 1)] if version == 20 else []
+            )
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []

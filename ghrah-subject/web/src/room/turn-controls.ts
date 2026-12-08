@@ -49,6 +49,7 @@ export const TurnControls = defineComponent({
     return () => {
       const { state, pause_mode } = props.target;
       const executing = state === "processing" || state === "pausing";
+      const waiting = props.target.error === "WAITING_HUMAN_INPUT";
       const held = state === "paused" || state === "resume_queued";
       const target = confirmation.value;
       if (!executing && !held && !command.error.value && !target) return null;
@@ -56,7 +57,7 @@ export const TurnControls = defineComponent({
       if (props.surface === "room") {
         const label = held ? "继续" : "暂停";
         return h("div", { class: "project-room-turn-controls", role: "group", "aria-label": "轮次控制" }, [
-          (executing || held) && cardButton(h("span", {
+          (executing || held) && !waiting && cardButton(h("span", {
             class: held ? "turn-icon-play" : "turn-icon-pause",
             "aria-hidden": "true",
           }), "secondary", {
@@ -76,7 +77,7 @@ export const TurnControls = defineComponent({
           button("暂停", "secondary", "pause", "soft", "当前步骤结束后暂停"),
         !props.abortOnly && executing && pause_mode !== "hard" &&
           button("停止", "danger", "pause", "hard", "立即停止当前执行，之后可以继续"),
-        !props.abortOnly && state === "paused" && button("继续轮次", "primary", "resume"),
+        !props.abortOnly && state === "paused" && !waiting && button("继续轮次", "primary", "resume"),
         (executing || held) && cardButton("中止轮次", "danger", {
           disabled: command.busy.value, "aria-haspopup": "dialog",
           onClick: (event: MouseEvent) => {

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from ghrah.ability.records import JsonValue, ToolHandler, ToolOutcome, ToolRef
+from ghrah.agents.ask import ASK
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.termination import TurnCompletion
 from ghrah.core import Core
@@ -131,16 +132,22 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
                 return TurnCompletion(value)
         return TurnCompletion("Task completed")
 
+    async def ask(_run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
+        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "Ask 需要受管轮次和持久 Room 续点")
+
     return {
-        ToolRef("ghrah.core", "0.1.0", handler.__name__): handler
-        for handler in (
-            session_info,
-            search_tools,
-            describe_tool,
-            bind_member,
-            unbind_member,
-            execute_tool,
-            load_skill,
-            end_task,
-        )
+        ASK: ask,
+        **{
+            ToolRef("ghrah.core", "0.1.0", handler.__name__): handler
+            for handler in (
+                session_info,
+                search_tools,
+                describe_tool,
+                bind_member,
+                unbind_member,
+                execute_tool,
+                load_skill,
+                end_task,
+            )
+        },
     }

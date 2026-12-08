@@ -6,11 +6,13 @@ import json
 import math
 from dataclasses import dataclass
 
+from ghrah.ability.builtin.fs_tools import WorkspaceFileScope
 from ghrah_kernel.provider import ProviderResult
 
 from .linux_sandbox import Mounts, backend_available, execute_linux_shell, prepare_mounts
 from .storage import SubjectError
 from .validation import request_key, text
+from .workspace_file_write import file_write
 from .workspace_runs import WorkspaceRuns
 
 DEFAULT_TIMEOUT = 300
@@ -131,6 +133,38 @@ class WorkspaceEffects:
     ) -> dict:
         """返回预计挂载范围与计划标识，供审批和执行复核。"""
         return self._plan(owner, project_id, agent_id, instance_id, working_dir).view
+
+    def file_write_plan(
+        self, owner: str, *, project_id: str, agent_id: str, instance_id: str, arguments: dict
+    ) -> ProviderResult:
+        """生成 Room 审批所用的写入计划。"""
+        return file_write(self._file_scope(owner, project_id, agent_id, instance_id), arguments)
+
+    def file_write_execute(
+        self,
+        owner: str,
+        *,
+        project_id: str,
+        agent_id: str,
+        instance_id: str,
+        arguments: dict,
+        plan_id: str,
+        expires_at: int,
+    ) -> ProviderResult:
+        """按批准计划写入，同步复核当前 Subject 授权。"""
+        if not isinstance(plan_id, str) or len(plan_id) != 64 or type(expires_at) is not int:
+            raise SubjectError("INVALID_ARGUMENT", "写入审批凭据无效")
+        return file_write(
+            self._file_scope(owner, project_id, agent_id, instance_id),
+            arguments,
+            approval=(plan_id, expires_at),
+        )
+
+    def _file_scope(
+        self, owner: str, project: str, agent: str, instance: str
+    ) -> WorkspaceFileScope:
+        scope = self._runs.scope(owner, project, agent, instance)
+        return WorkspaceFileScope(scope.cwd, scope.read, scope.write, scope.revision)
 
     async def stop(
         self, owner: str, *, project_id: str, agent_id: str, instance_id: str

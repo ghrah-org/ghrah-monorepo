@@ -15,6 +15,7 @@ from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.managed_input import HumanInputPort
 from ghrah.agents.model_usage import ModelUsage
 from ghrah.agents.turn_contracts import TurnAdmission
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
@@ -91,10 +92,15 @@ class Core:
         return TurnAdmission.EXCLUSIVE if self.abilities.tools(run) else TurnAdmission.SHARED
 
     async def run_claim(
-        self, claim: DeliveryClaim, model: ToolModel, signal: TurnSignal
+        self,
+        claim: DeliveryClaim,
+        model: ToolModel,
+        signal: TurnSignal,
+        *,
+        human_input: HumanInputPort | None = None,
     ) -> TurnRecord:
         """以领取绑定的模型和精确取消信号执行一轮。"""
-        return await self._executor.execute(claim, model, signal)
+        return await self._executor.execute(claim, model, signal, human_input=human_input)
 
     def active_session(self, run: AgentRun) -> str | None:
         """读取当前工具调用所在的会话。"""
@@ -129,6 +135,7 @@ def open_core(
         db.execute("PRAGMA synchronous = FULL")
         retire_runs(db)
         messages = MessageService(db)
+        messages.human_inputs.maintain(recover=True)
         abilities = AbilityAccess(db, tools or {})
         usage = ModelUsage(db)
         contexts = ContextOperations(db, agents, messages, usage)
