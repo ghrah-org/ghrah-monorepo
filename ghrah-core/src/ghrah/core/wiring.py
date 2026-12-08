@@ -80,6 +80,7 @@ def build_core_port(
     install_root: str | None = None,
     agentconf_db_path: str | None = None,
     ability_db_path: str | None = None,
+    deployment_roots: tuple[str, ...] | None = None,
     grant_policy: Any = None,
     config_hook: ConfigHook | None = None,
     emit: Callable[[str, dict[str, Any]], None] | None = None,
@@ -100,6 +101,7 @@ def build_core_port(
         install_root: 能力包安装根；缺省时包目录读面报告「不可用」
         agentconf_db_path: MCP 探测使用的受信配置库路径
         ability_db_path: 能力授权库路径，缺省沿用本作用域的 SQLite 文件
+        deployment_roots: 授权路径成员的部署边界
         grant_policy: 部署显式配置的启动授权策略
         config_hook: 单元创建前的异步配置钩子（注入 ability_store 等）
         emit: 宿主事件投影回调
@@ -148,6 +150,7 @@ def build_core_port(
         install_root=install_root,
         agentconf_db_path=agentconf_db_path,
         grant_policy=grant_policy,
+        deployment_roots=deployment_roots,
         reclaim_stale=True,
         immutable=getattr(store, "immutable_reads", False) and grant_path == storage_path,
     )

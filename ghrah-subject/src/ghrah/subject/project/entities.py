@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ghrah.agents.entity import AgentEntity
+from ghrah.protocol.agent_control import AgentModelEndpointPatch, AgentModelEndpointView
 from ghrah.protocol.errors import ApiError
 from ghrah.protocol.payloads.entity import (
     AgentEntityCreatePayload,
@@ -77,6 +78,60 @@ class AgentEntityManager:
             raise StableError(
                 "model_configuration_invalid", f"Cannot resolve model configuration: {name}"
             ) from exc
+
+    async def model_endpoint(
+        self, project_id: str, agent_id: str, change: AgentModelEndpointPatch | None = None
+    ) -> AgentModelEndpointView:
+        """读写 Core 快照中的模型端点引用，写入与 Agent 启停互斥。"""
+        identity = AgentIdentity(project_id=project_id, agent_id=agent_id)
+        async with self._projects.lifecycle_lock(project_id):
+            project, agent = await self._load(identity)
+            port = self._read_port(project)
+            if port is None:
+                raise StableError("agent_runtime_unavailable")
+            try:
+                model = (await port.agents.config(agent_id=agent_id)).model
+            except ApiError as error:
+                raise StableError("agent_runtime_unavailable", "Agent 配置不可读") from error
+            runtime = await self._runtime(project, agent)
+            editable = (
+                project.status == ProjectStatus.ACTIVE
+                and agent.desired_state == "stopped"
+                and runtime["availability"] == "offline"
+            )
+            catalog = self.model_catalog()
+            if "model_catalog_error" in catalog:
+                raise StableError("model_catalog_unavailable")
+            endpoints = catalog["model_config_names"]
+            endpoint = model.endpoint_name
+            if change is not None:
+                if project.version != change.expected_revision or endpoint != (
+                    change.expected_endpoint_name
+                ):
+                    raise StableError("agent_specification_conflict")
+                if not editable:
+                    raise StableError("agent_model_requires_stop")
+                if change.endpoint_name != endpoint:
+                    if change.endpoint_name not in endpoints:
+                        raise StableError("model_configuration_invalid")
+                    self.validate_model_name(change.endpoint_name)
+                    try:
+                        await port.agents.update_model(
+                            agent_id=agent_id,
+                            endpoint_name=change.endpoint_name,
+                            model_overrides=model.model_overrides,
+                        )
+                    except ApiError as error:
+                        raise StableError("agent_config_update_failed") from error
+                    endpoint = change.endpoint_name
+            return AgentModelEndpointView(
+                project_id=project_id,
+                agent_id=agent_id,
+                endpoint_name=endpoint,
+                endpoints=endpoints,
+                project_version=project.version,
+                editable=editable,
+            )
 
     async def create(self, request: AgentEntityCreatePayload) -> AgentEntity:
         """按模板创建 Agent；配置不再经实体面传入（权威在 Core 快照）。"""

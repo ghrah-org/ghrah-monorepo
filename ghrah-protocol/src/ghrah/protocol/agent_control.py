@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from ghrah.protocol.ability_tree import TreeModel
+from ghrah.protocol.ability_tree import TreeId, TreeModel
 
 __all__ = [
     "AgentAbilitySummary",
@@ -26,6 +26,8 @@ __all__ = [
     "AgentDeletedView",
     "AgentDesiredStateRequest",
     "AgentListView",
+    "AgentModelEndpointPatch",
+    "AgentModelEndpointView",
     "AgentPromptSummary",
     "AgentPresentationView",
     "AgentOriginView",
@@ -137,6 +139,25 @@ class AgentListView(TreeModel):
     format: Literal["ghrah.agent-control.list.v1"] = "ghrah.agent-control.list.v1"
     project_id: str
     agents: list[AgentSummaryView] = Field(default_factory=list)
+
+
+class AgentModelEndpointView(TreeModel):
+    """Agent 当前选择的端点和可选的 LLM 端点名称。"""
+
+    project_id: TreeId
+    agent_id: TreeId
+    endpoint_name: str | None
+    endpoints: list[str]
+    project_version: int = Field(ge=0)
+    editable: bool
+
+
+class AgentModelEndpointPatch(TreeModel):
+    """有条件地替换模型端点引用。"""
+
+    endpoint_name: str = Field(min_length=1, max_length=256)
+    expected_endpoint_name: str | None
+    expected_revision: int = Field(ge=0)
 
 
 class AgentAdminView(TreeModel):

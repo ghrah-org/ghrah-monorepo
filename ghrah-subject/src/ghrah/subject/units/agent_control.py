@@ -23,6 +23,7 @@ from ghrah.protocol.agent_control import (
     AgentDeletedView,
     AgentDesiredStateRequest,
     AgentListView,
+    AgentModelEndpointPatch,
     AgentOriginView,
     AgentPresentationView,
     AgentPromptSummary,
@@ -56,6 +57,9 @@ _VERSION_GOT = re.compile(r"got (\d+)")
 _COMMAND_STATUS: dict[str, tuple[str, int]] = {
     "agent_name_exists": ("agent_name_exists", 409),
     "agent_busy": ("agent_busy", 409),
+    "agent_model_requires_stop": ("agent_model_requires_stop", 409),
+    "model_catalog_unavailable": ("model_catalog_unavailable", 503),
+    "agent_config_update_failed": ("agent_config_update_failed", 503),
     "agent_not_found": ("not_found", 404),
     "project_not_active": ("project_not_active", 409),
     "agent_terminate_failed": ("agent_terminate_failed", 503),
@@ -331,6 +335,37 @@ def build_agent_control_router(
         return view.model_dump(mode="json")
 
     router.add_api_route("/projects/{project_id}/agents/{agent_id}", _get, methods=["GET"])
+
+    @router.get("/projects/{project_id}/agents/{agent_id}/model-endpoint")
+    async def _get_model(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        await _find(await _project(request, project_id), agent_id)
+        try:
+            view = await projects.agents.model_endpoint(project_id, agent_id)
+        except Exception as error:
+            await _raise_domain(error, project_id, agent_id)
+            raise
+        return view.model_dump(mode="json")
+
+    @router.put("/projects/{project_id}/agents/{agent_id}/model-endpoint")
+    async def _put_model(
+        project_id: str,
+        agent_id: str,
+        request: Request,
+        _: None = Depends(_ensure_enabled),
+    ) -> dict[str, Any]:
+        await _find(await _project(request, project_id), agent_id)
+        try:
+            change = AgentModelEndpointPatch.model_validate(await _body(request))
+            view = await projects.agents.model_endpoint(project_id, agent_id, change)
+        except Exception as error:
+            await _raise_domain(error, project_id, agent_id)
+            raise
+        return view.model_dump(mode="json")
 
     async def _create(
         project_id: str,

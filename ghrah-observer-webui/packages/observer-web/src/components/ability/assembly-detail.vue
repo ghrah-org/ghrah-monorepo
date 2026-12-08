@@ -26,6 +26,8 @@ import AbilityAdminView from "./ability-admin-view.vue";
 import AbilityChangesView from "./ability-changes-view.vue";
 import AbilityTreeView from "./ability-tree-view.vue";
 import { availabilityKey, desiredStateKey, isAgentOnline, runtimeStatusKey } from "./agent-status";
+import AddGrantForm from "./add-grant-form.vue";
+import AgentModelEndpoint from "./agent-model-endpoint.vue";
 import GrantEditor from "./grant-editor.vue";
 import RespawnBanner from "./respawn-banner.vue";
 import { type SurfaceStatus, surfaceStatus } from "./surface-status";
@@ -47,6 +49,7 @@ const tab = ref<(typeof tabs)[number]>("overview");
 const agentGroups = ref<AbilityPackageGroupsView | null>(null);
 const groupsLoading = ref(false);
 const groupsFailed = ref(false);
+const modelOpen = ref(false);
 const control = ref<AgentAdminView | null>(null);
 const controlError = ref("");
 const pendingAction = ref<"abort" | "start" | "stop" | "delete" | null>(null);
@@ -76,6 +79,19 @@ const view = computed(() => record.value?.admin ?? null);
 const surface = computed<SurfaceStatus | null>(() =>
   view.value ? surfaceStatus(view.value) : null,
 );
+function grantVersion(instanceId: string, digest: string) {
+  const current = agentGroups.value;
+  if (current?.project_id !== props.projectId || current.agent_id !== props.agentId) return;
+  return current.groups
+    .flatMap((group) => group.versions)
+    .find(
+      (version) =>
+        version.project?.instance_id === instanceId &&
+        version.project.digest === digest &&
+        !version.problem,
+    );
+}
+
 const packagesReadable = computed(() => packages.status?.features.packages_read === true);
 
 function originText(origin: "builtin" | "installed" | null): string {
@@ -323,6 +339,7 @@ async function remove(): Promise<void> {
 function refresh(): void {
   if (pendingAction.value !== null) return;
   void admin.load(props.projectId, props.agentId);
+  if (tab.value === "grants" || tab.value === "versions") void loadGroups();
   void refreshControl();
 }
 
@@ -404,7 +421,7 @@ watch(
   () =>
     [tab.value, props.projectId, props.agentId, packages.status?.features.packages_read] as const,
   () => {
-    if (tab.value === "versions") void loadGroups();
+    if (tab.value === "versions" || tab.value === "grants") void loadGroups();
   },
 );
 
@@ -507,6 +524,19 @@ onUnmounted(hide);
         {{ notice.text }}
       </p>
     </header>
+    <details
+      class="assembly-detail-body"
+      @toggle="modelOpen = ($event.currentTarget as HTMLDetailsElement).open"
+    >
+      <summary>{{ t("assembly.model.title") }}</summary>
+      <AgentModelEndpoint
+        v-if="modelOpen"
+        :key="`${projectId}/${agentId}`"
+        :project-id="projectId"
+        :agent-id="agentId"
+        :project-version="control?.specification.project_version"
+      />
+    </details>
     <ConfirmDialog
       v-if="pendingConfirm === 'stop'"
       :title="t('assembly.agent.stopTitle', { name: agentName })"
@@ -592,12 +622,41 @@ onUnmounted(hide);
       </div>
       <div v-else-if="tab === 'grants' && view" class="assembly-detail-body">
         <template v-if="canWrite">
+          <p v-if="groupsLoading" role="status">{{ t("assembly.loading") }}</p>
+          <template v-else-if="groupsFailed">
+            <p role="alert">{{ t("assembly.versions.groupsFailed") }}</p>
+            <UiButton variant="secondary" @click="loadGroups">{{ t("assembly.retry") }}</UiButton>
+          </template>
+          <AddGrantForm
+            v-else-if="agentGroups"
+            :key="`${projectId}/${agentId}`"
+            :project-id="projectId"
+            :agent-id="agentId"
+            :groups="agentGroups.groups"
+            :grants="view.grants"
+            :revision="view.revision"
+            :busy="record?.loading === true || record?.conflict === true"
+            @saved="loadGroups"
+          />
+          <p class="assembly-note">
+            {{
+              t(
+                view.grant_policy?.mode === "replace"
+                  ? "assembly.grants.replacePolicy"
+                  : "assembly.grants.nextStart",
+              )
+            }}
+          </p>
           <GrantEditor
             v-for="grant in view.grants"
             :key="grant.alias"
             :grant="grant"
-            :expected-revision="record?.revision ?? view.revision"
-            :busy="record?.loading === true"
+            :available-operations="
+              grantVersion(grant.instance_id, grant.version_digest)?.grantable_operations ?? []
+            "
+            :available-skills="grantVersion(grant.instance_id, grant.version_digest)?.skills ?? []"
+            :expected-revision="view.revision"
+            :busy="record?.loading === true || record?.conflict === true"
             @save="admin.replaceGrant(projectId, agentId, $event)"
             @revoke="admin.revokeGrant(projectId, agentId, grant.alias)"
           />

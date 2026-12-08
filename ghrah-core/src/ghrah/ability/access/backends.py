@@ -33,6 +33,7 @@ __all__ = [
     "BackendAdmission",
     "admission_for",
     "contract_of",
+    "default_grant_roots_within",
     "file_member_paths",
 ]
 
@@ -93,13 +94,11 @@ def _shell_check(
     roots: tuple[str, ...],
     instance_root: str,
 ) -> None:
-    """命令成员：命令必须为非空字符串；工作目录（可选）按路径资源核对。"""
+    """命令成员：命令必须为非空字符串；实际工作目录按路径资源核对。"""
     command = arguments.get("command")
     if not isinstance(command, str) or not command.strip():
         raise AccessError("invalid_change")
-    working_dir = arguments.get("working_dir")
-    if working_dir is not None:
-        _resolve_argument(working_dir, instance_root, roots, argument="working_dir")
+    _resolve_argument(arguments.get("working_dir"), instance_root, roots, argument="working_dir")
 
 
 def _cluster_check(
@@ -307,3 +306,21 @@ def file_member_paths(definition: Mapping[str, Any], member: str) -> tuple[str, 
     }:
         return ()
     return admission.path_arguments
+
+
+def default_grant_roots_within(instance_root: str | None, configured: tuple[str, ...]) -> list[str]:
+    """把部署给出的授权根裁在当前能力实例的根内。"""
+    if not instance_root:
+        return []
+    anchor = Path(instance_root)
+    return sorted(
+        {
+            str(path if path.is_relative_to(anchor) else anchor)
+            for value in configured
+            if Path(value).is_absolute()
+            and (
+                (path := Path(value).resolve()).is_relative_to(anchor)
+                or anchor.is_relative_to(path)
+            )
+        }
+    )

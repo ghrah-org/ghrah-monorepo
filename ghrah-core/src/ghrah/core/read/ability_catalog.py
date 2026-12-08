@@ -40,6 +40,7 @@ from ghrah.protocol.ability_control import (
     AbilityUnboundVersionView,
     AbilityVerifyView,
 )
+from ghrah.protocol.views.core import AGENT_CONTROL_MEMBER_KEYS
 
 from ghrah.ability.access import AccessError
 from ghrah.ability.loading.ability_catalog import load_ability_definitions
@@ -83,6 +84,16 @@ def _member_keys(
     return operations, skills
 
 
+def _grantable_operations(definition: AbilityDefinition) -> list[str]:
+    """读取可在授权管理面选用的成员，保留可暴露的 MCP 成员。"""
+    control = AGENT_CONTROL_MEMBER_KEYS if definition.identity.full_name == "ghrah.core" else ()
+    return sorted(
+        key
+        for key, operation in definition.operations.items()
+        if operation.expose and key not in control
+    )
+
+
 def _member_count(definition: AbilityDefinition, *, ability_type: AbilityType = "external") -> int:
     operations, skills = _member_keys(definition, ability_type=ability_type)
     return len(operations) + len(skills)
@@ -120,6 +131,7 @@ def _builtin_rows() -> dict[tuple[str, str], AbilityPackageVersionRow]:
             member_count=len(operations) + len(skills),
             lock_state="builtin",
             operations=operations,
+            grantable_operations=_grantable_operations(definition),
             skills=skills,
         )
     return rows
@@ -197,6 +209,7 @@ def _installed_rows(
                 lock_state=record.lock_state,
                 problem=problem,
                 operations=member_operations,
+                grantable_operations=_grantable_operations(definition) if definition else [],
                 skills=member_skills,
             )
     return True, rows
@@ -512,6 +525,7 @@ class _GroupDraft:
     shadowed_builtin: bool = False
     member_count: int | None = None
     operations: tuple[str, ...] = ()
+    grantable_operations: tuple[str, ...] = ()
     skills: tuple[str, ...] = ()
     digest: str | None = None
     instance_id: str | None = None
@@ -531,6 +545,8 @@ class _StoredVersion:
     version: str | None
     member_count: int | None
     problem: str | None
+    grantable_operations: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
 
 
 @dataclass
@@ -557,6 +573,7 @@ def _draft_from_catalog(row: AbilityPackageVersionRow) -> _GroupDraft:
         shadowed_builtin=row.shadowed_builtin,
         member_count=row.member_count,
         operations=tuple(row.operations),
+        grantable_operations=tuple(row.grantable_operations),
         skills=tuple(row.skills),
     )
 
@@ -584,6 +601,8 @@ def _parse_stored_version(version: Any) -> _StoredVersion:
         version=definition.identity.version,
         member_count=_member_count(definition),
         problem=None,
+        grantable_operations=tuple(_grantable_operations(definition)),
+        skills=tuple(sorted(definition.skills)),
     )
 
 
@@ -597,6 +616,8 @@ def _missing_draft(stored: _StoredVersion) -> _GroupDraft:
         version=stored.version,
         problem=stored.problem or "definition_missing",
         member_count=stored.member_count,
+        grantable_operations=stored.grantable_operations,
+        skills=stored.skills,
         digest=stored.digest,
     )
 
@@ -683,7 +704,10 @@ def _assign_stored(
         if item.full_name and item.version and item.problem is None:
             matches = open_rows.get((item.full_name, item.version), [])
             if matches:
-                matches.pop(0).digest = item.digest
+                draft = matches.pop(0)
+                draft.digest = item.digest
+                draft.grantable_operations = item.grantable_operations
+                draft.skills = item.skills
                 continue
         draft = _missing_draft(item)
         groups.setdefault(_group_key(draft), []).append(draft)
@@ -755,6 +779,7 @@ def _version_view(
         shadowed_builtin=draft.shadowed_builtin,
         is_latest=latest,
         operations=list(draft.operations),
+        grantable_operations=list(draft.grantable_operations),
         skills=list(draft.skills),
         member_count=draft.member_count,
         project=project,

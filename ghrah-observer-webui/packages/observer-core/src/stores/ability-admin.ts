@@ -121,24 +121,44 @@ function skillsFromContent(content: readonly string[]): SkillReadScope[] {
   }));
 }
 
-/** 用当前授权的实例、根路径和内容范围组装整条替换请求，不新增成员。 */
+/** 用当前授权的实例、根路径和所选成员组装整条替换请求。 */
 export function replacementGrant(
   grant: AbilityGrantView,
   expectedRevision: number,
-  selection: { members: readonly string[]; axes: readonly MemberAxes[] },
+  selection: {
+    members: readonly string[];
+    axes: readonly MemberAxes[];
+    skills?: readonly string[];
+  },
 ): GrantAbilityRequest {
   const members = grantOperationKeys(selection.members);
   const allowed = new Set(members.map((key) => `operations/${key}`));
+  const existing = skillsFromContent(grant.content);
+  const skills =
+    selection.skills?.map(
+      (key) =>
+        existing.find((skill) => skill.key === key) ?? {
+          key,
+          body: true,
+          assets: null,
+          references: null,
+          scripts: null,
+        },
+    ) ?? existing;
   return {
     alias: grant.alias,
     instance_id: grant.instance_id,
     members,
     allowed_roots: [...grant.roots],
     skill: null,
-    skills: skillsFromContent(grant.content),
+    skills,
     whole_container: false,
     axes: selection.axes.filter(
-      (axis) => allowed.has(axis.member) || axis.member.startsWith("skill/"),
+      (axis) =>
+        allowed.has(axis.member) ||
+        skills.some(
+          ({ key }) => axis.member === `skill/${key}` || axis.member.startsWith(`skill/${key}/`),
+        ),
     ),
     policy: null,
     expected_revision: expectedRevision,
@@ -378,9 +398,9 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
     projectId: string,
     agentId: string,
     action: () => Promise<{ view: AbilityTreeView | null; revision: number }>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const entry = record(projectId, agentId);
-    if (!entry || entry.revision === null || entry.loading) return;
+    if (!entry || entry.revision === null || entry.loading) return false;
     entry.loading = true;
     entry.failed = false;
     entry.errorMessage = null;
@@ -400,30 +420,31 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
         entry.errorMessage = error.message;
         entry.loading = false;
         publish();
-        return;
+        return false;
       }
       entry.failed = true;
       entry.errorMessage = errorText(error);
       entry.loading = false;
       publish();
-      return;
+      return false;
     }
     await load(projectId, agentId);
+    return true;
   }
 
   function replaceGrant(
     projectId: string,
     agentId: string,
     request: GrantAbilityRequest,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return settleWrite(projectId, agentId, () =>
       abilityControlClient(projectId).putGrant(agentId, request),
     );
   }
 
-  function revokeGrant(projectId: string, agentId: string, alias: string): Promise<void> {
+  function revokeGrant(projectId: string, agentId: string, alias: string): Promise<boolean> {
     const revision = record(projectId, agentId)?.revision;
-    if (revision === null || revision === undefined) return Promise.resolve();
+    if (revision === null || revision === undefined) return Promise.resolve(false);
     return settleWrite(projectId, agentId, () =>
       abilityControlClient(projectId).revokeGrant(agentId, {
         alias,
@@ -433,15 +454,19 @@ export const useAbilityAdminStore = defineStore("ghrah-ability-admin", () => {
     );
   }
 
-  function bindTool(projectId: string, agentId: string, request: BindToolRequest): Promise<void> {
+  function bindTool(
+    projectId: string,
+    agentId: string,
+    request: BindToolRequest,
+  ): Promise<boolean> {
     return settleWrite(projectId, agentId, () =>
       abilityControlClient(projectId).bindTool(agentId, request),
     );
   }
 
-  function unbindTool(projectId: string, agentId: string, toolName: string): Promise<void> {
+  function unbindTool(projectId: string, agentId: string, toolName: string): Promise<boolean> {
     const revision = record(projectId, agentId)?.revision;
-    if (revision === null || revision === undefined) return Promise.resolve();
+    if (revision === null || revision === undefined) return Promise.resolve(false);
     return settleWrite(projectId, agentId, () =>
       abilityControlClient(projectId).unbindTool(agentId, {
         tool_name: toolName,

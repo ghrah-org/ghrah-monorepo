@@ -26,6 +26,7 @@ from ghrah.ability.access import (
     GrantRecord,
     GrantRule,
 )
+from ghrah.ability.access.startup import register_package_instance
 from ghrah.ability.loading.ability_catalog import load_ability_definitions
 from ghrah.ability.versions import AbilityVersion
 from ghrah.core.read.ability_catalog import (
@@ -51,7 +52,7 @@ from ouroboros import Context  # type: ignore[import-untyped]
 from ouroboros_testutil import wait_active
 from starlette.requests import Request
 
-from ghrah.subject.config import SubjectConfig
+from ghrah.subject.config import AbilityConfig, SubjectConfig
 from ghrah.subject.runtime.core_ports import CorePorts
 from ghrah.subject.runtime.ouroboros_bridge import mount_unit
 from ghrah.subject.runtime.service_keys import (
@@ -208,6 +209,7 @@ async def make_app():
                 db_path=handle.store_path or "",
                 install_root=config.ability.install_root,
                 grant_policy=config.ability_grant_policy,
+                deployment_roots=config.ability.filesystem_roots or (config.workspace_root,),
             )
 
         base_ports = CorePorts(make_port)
@@ -482,6 +484,63 @@ async def test_admin_reports_deployment_grant_policy(tmp_path: Path, make_app) -
         await store.close()
 
 
+async def test_path_grant_rest_uses_project_instance_and_deployment_roots(
+    tmp_path: Path, make_app
+) -> None:
+    store, operator = await _open_store(tmp_path)
+    agent = "a" * 32
+    first, second = tmp_path / "workspace", tmp_path / "repository"
+    first.mkdir()
+    second.mkdir()
+    roots = (str(first), str(second))
+    config = SubjectConfig(
+        workspace_root=str(first),
+        ability=AbilityConfig(filesystem_roots=roots),
+        observer_http_api_enabled=True,
+    )
+    try:
+        await store.ensure_agent(operator, agent)
+        await register_package_instance(
+            store=store,
+            actor=operator,
+            catalog=load_ability_definitions(),
+            package="ghrah.fs",
+            members={"read_file"},
+            workspace_root=str(first),
+            filesystem_roots=roots,
+        )
+        app = make_app(
+            config, _Handle("proj", store, operator, str(tmp_path / "ability.db")), _Bus()
+        )
+        server, task, port = await _serve(app)
+        base = f"http://127.0.0.1:{port}/api/v1/projects/proj/agents/{agent}"
+        grant = {
+            "alias": "fs",
+            "instance_id": "ghrah-fs",
+            "members": ["read_file"],
+            "expected_revision": 0,
+        }
+        path = f"{base}/ability-tree/grants/fs"
+        try:
+            status, _ = await _request(
+                path, method="PUT", body={**grant, "allowed_roots": [str(tmp_path)]}
+            )
+            assert status == 400
+            status, saved = await _request(path, method="PUT", body=grant)
+            assert status == 200, saved
+            assert saved["revision"] == 1
+            status, view = await _request(f"{base}/ability-admin")
+            assert status == 200, view
+            assert set(view["grants"][0]["roots"]) == set(roots)
+            status, conflict = await _request(path, method="PUT", body=grant)
+            assert status == 409, conflict
+        finally:
+            server.should_exit = True
+            await task
+    finally:
+        await store.close()
+
+
 async def test_write_publishes_tree_event_and_maps_conflict(tmp_path: Any, make_app) -> None:
     del tmp_path
     config = SubjectConfig(ability_source="builtin", observer_http_api_enabled=True)
@@ -625,6 +684,13 @@ async def test_package_catalog_is_readable_and_writes_stay_closed(tmp_path: Any,
                 for group in groups["groups"]
                 for version in group["versions"]
             )
+            builtin = {
+                group["full_name"]: group["versions"][0]["grantable_operations"]
+                for group in groups["groups"]
+            }
+            assert "read_file" in builtin["ghrah.fs"]
+            assert not {"conversation", "end_task"}.intersection(builtin["ghrah.core"])
+            assert "send" not in builtin["ghrah.cluster"]
             _reject_root(groups)
             project_status, project_groups = await _request(
                 f"{base}/api/v1/projects/proj/ability-package-groups"

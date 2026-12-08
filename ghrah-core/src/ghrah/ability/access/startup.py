@@ -33,7 +33,7 @@ from ghrah.protocol.ability_tree import BindToolRequest, TreeId, TreeKey, Unbind
 from ghrah.protocol.views.core import AGENT_CONTROL_MEMBER_KEYS
 from pydantic import TypeAdapter, ValidationError
 
-from ghrah.ability.access.backends import file_member_paths
+from ghrah.ability.access.backends import default_grant_roots_within, file_member_paths
 from ghrah.ability.access.facts import GrantFacts, stored_facts
 from ghrah.ability.access.identity import validate_agent_id
 from ghrah.ability.access.policy import GrantPolicy
@@ -207,6 +207,8 @@ class ProjectedAbility:
         admission: Any = None,
         current_run: Any = None,
         input_model: Any = None,
+        path_arguments: tuple[str, ...] = (),
+        path_root: str | None = None,
     ) -> None:
         self._inner = inner
         self._tool_name = tool_name
@@ -218,6 +220,8 @@ class ProjectedAbility:
         self._admission = admission
         self._run_resolver = current_run
         self._input_model = input_model
+        self._path_arguments = path_arguments
+        self._path_root = path_root
 
     @property
     def name(self) -> str:
@@ -295,6 +299,22 @@ class ProjectedAbility:
                 )
         return check(call, services) if callable(check) else None
 
+    async def prepare_arguments(self, call: OperationCall) -> OperationCall:
+        """将执行和审批使用的路径参数锚定到接纳检查所用的实例根。"""
+        if call.arguments_prepared:
+            return call
+        prepare = getattr(self._inner, "prepare_arguments", None)
+        if callable(prepare):
+            call = await prepare(call)
+        if not self._path_arguments or not self._path_root:
+            return call
+        arguments = dict(call.arguments)
+        for key in self._path_arguments:
+            value = arguments.get(key)
+            if isinstance(value, str) and value.strip() and not Path(value).is_absolute():
+                arguments[key] = str(Path(self._path_root) / value)
+        return replace(call, arguments=arguments, arguments_prepared=True)
+
     async def execute(self, call: OperationCall, services: ExecutionServices) -> Any:
         """先做执行接纳，再委托给本地执行实例。
 
@@ -307,9 +327,7 @@ class ProjectedAbility:
         denied = self.check_call(call, services)
         if denied is not None:
             return denied
-        prepare_arguments = getattr(self._inner, "prepare_arguments", None)
-        if callable(prepare_arguments):
-            call = await prepare_arguments(call)
+        call = await self.prepare_arguments(call)
         if self._admission is not None:
             error = await self._admission(call)
             if error is not None:
@@ -468,6 +486,7 @@ async def register_package_instance(
         version_digest=version.digest,
         definition=definition,
         allowed_roots=roots,
+        root=str(instance_root) if instance_root else None,
     )
     return RegisteredPackage(alias=alias, package=package, instance=instance, version=version)
 
@@ -596,6 +615,7 @@ class StartupGrantMaterializer:
                     version_digest=version.digest,
                     definition=definition.model_dump(mode="json"),
                     allowed_roots=record.roots,
+                    root=instance["root"],
                 )
             )
             desired[record.alias] = stored_facts(
@@ -745,6 +765,10 @@ class StartupGrantMaterializer:
             registered[instance.alias] = (instance, version, members)
         instances = [item[0] for item in registered.values()]
         template = {item[0].alias: set(item[2]) for item in registered.values()}
+        preserve_admin = self._policy is None or self._policy.mode == "merge"
+        admin_grants = (
+            await self._apply_stored_admin_instances(agent, instances) if preserve_admin else {}
+        )
         if self._policy is None:
             # 未配置策略的存量模式：只认已写入关系库的既有事实（一次性迁移或
             # 管理员写入），启动不自动扩权也不撤销；没有事实即不授予、启动失败。
@@ -755,7 +779,7 @@ class StartupGrantMaterializer:
                     "不授予任何能力；请配置启动策略，或对已部署 Agent 执行一次性迁移"
                 )
         else:
-            desired = self._desired(instances, template, agent)
+            desired = self._desired(instances, template, agent, admin_grants)
             if not desired:
                 raise StartupGrantError(
                     f"spawn '{agent}' 的启动授权为空——策略与模板没有授予任何成员；"
@@ -784,6 +808,16 @@ class StartupGrantMaterializer:
                 facts = facts.with_member(member)
         if not facts.empty:
             desired[instance.alias] = facts
+        for instance in instances:
+            if instance.alias in desired and not instance.allowed_roots:
+                facts = desired[instance.alias]
+                for key in facts.members:
+                    if file_member_paths(instance.definition, key):
+                        facts = facts.without_address(f"operations/{key}")
+                if facts.empty:
+                    desired.pop(instance.alias)
+                else:
+                    desired[instance.alias] = facts
         try:
             result = await apply_grants(
                 self._store,
@@ -792,6 +826,7 @@ class StartupGrantMaterializer:
                 desired,
                 instances=instances,
                 policy_digest=self._policy.digest if self._policy is not None else None,
+                preserve_admin_source=preserve_admin,
             )
         except AccessError as error:
             raise StartupGrantError(f"启动授权写入失败：{error.code}") from error
@@ -1021,6 +1056,7 @@ class StartupGrantMaterializer:
         instances: list[GrantInstance],
         template: dict[str, set[str]],
         agent: str,
+        admin_grants: dict[str, GrantFacts],
     ) -> dict[str, GrantFacts]:
         """执行模板 + 策略折算；失败即失败，不回退模板自动授予。"""
         try:
@@ -1029,9 +1065,71 @@ class StartupGrantMaterializer:
                 template=template,
                 policy=self._policy,
                 agent=agent,
+                admin_grants=admin_grants,
             )
         except GrantReconcileError as error:
             raise StartupGrantError(str(error)) from error
+
+    async def _effective_shell_cwd(self) -> str | None:
+        """读取项目实际工作目录，缺省使用部署工作区。"""
+        if self._shell_cwd_provider is not None:
+            cwd = await self._shell_cwd_provider()
+            if cwd:
+                return cwd
+        return self._workspace_root
+
+    async def _apply_stored_admin_instances(
+        self, agent: str, instances: list[GrantInstance]
+    ) -> dict[str, GrantFacts]:
+        """恢复管理员授予使用的已选版本，并以部署边界收窄授权根。"""
+        await self._store.ensure_agent(self._actor, agent)
+        requested = {instance.alias: index for index, instance in enumerate(instances)}
+        versions = {instance.version_digest for instance in instances}
+        ceiling = self._filesystem_roots or (
+            (self._workspace_root,) if self._workspace_root else ()
+        )
+        overrides: dict[str, GrantFacts] = {}
+        for record in await self._store.grants(self._actor, agent):
+            if record.source != "admin":
+                continue
+            selected = await self._store.instance(record.instance_id)
+            digest = selected["digest"]
+            index = requested.get(record.alias)
+            current = instances[index] if index is not None else None
+            if current is not None:
+                if digest != current.version_digest:
+                    continue
+                root = current.root
+            elif digest not in versions:
+                root = selected["root"]
+            else:
+                continue
+            roots = {
+                overlap
+                for boundary in default_grant_roots_within(root, ceiling)
+                for overlap in default_grant_roots_within(boundary, record.roots)
+            }
+            definition = selected["definition"]
+            identity = definition["identity"]
+            namespace, name = identity["namespace"], identity.get("name")
+            instance = GrantInstance(
+                alias=record.alias,
+                package=f"{namespace}.{name}" if name and name != namespace else namespace,
+                instance_id=current.instance_id if current is not None else record.instance_id,
+                version_digest=digest,
+                definition=definition,
+                allowed_roots=tuple(sorted(roots)),
+                root=root,
+            )
+            if index is not None:
+                instances[index] = instance
+            else:
+                instances.append(instance)
+                versions.add(digest)
+            overrides[record.alias] = stored_facts(
+                list(record.members), list(record.content), record.axes
+            )
+        return overrides
 
     async def _existing_desired(
         self, agent: str, instances: list[GrantInstance]
@@ -1174,7 +1272,8 @@ class StartupGrantMaterializer:
                 template.requested_permissions if template is not None else None,
                 workspace_root=self._workspace_root,
             )
-            if file_member_paths(instance.definition, binding.member):
+            paths = file_member_paths(instance.definition, binding.member)
+            if paths:
                 scope = replace(scope, sandbox_roots=instance.allowed_roots)
             if resolved.implementation.type == "python":
                 provider = self._source.packages
@@ -1211,7 +1310,7 @@ class StartupGrantMaterializer:
                     safe_extra_commands=self._safe_extra_commands,
                     safe_extra_sub_commands=self._safe_extra_sub_commands,
                     permission_scopes={resolved.ability_name: scope},
-                    shell_cwd_provider=self._shell_cwd_provider,
+                    shell_cwd_provider=self._effective_shell_cwd,
                     shell_allow_lookup=self._shell_allow_lookup,
                 )
             if not built:
@@ -1245,6 +1344,8 @@ class StartupGrantMaterializer:
                         },
                     },
                     admission=self._admission(agent, binding, instance.version_digest),
+                    path_arguments=paths,
+                    path_root=instance.root,
                     current_run=lambda agent=agent: self._store.current_run(agent),
                     input_model=(
                         getattr(

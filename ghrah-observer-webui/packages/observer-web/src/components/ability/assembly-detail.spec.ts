@@ -8,6 +8,7 @@ import {
   HttpError,
   setAbilityControlClientFactory,
   setAgentControlClientFactory,
+  useAbilityPackagesStore,
   useConnectionStore,
   useProjectsStore,
 } from "@ghrah/observer-core";
@@ -15,6 +16,7 @@ import {
   AbilityAdminViewSchema,
   AbilityApiStatusSchema,
   AbilityChangesPageSchema,
+  AbilityPackageGroupsViewSchema,
   AbilityTreeViewSchema,
   AgentAdminViewSchema,
   AgentDeletedViewSchema,
@@ -172,6 +174,107 @@ describe("AssemblyDetail lifecycle actions", () => {
   afterEach(() => {
     setAbilityControlClientFactory(null);
     setAgentControlClientFactory(null);
+  });
+
+  it("adds selected operations from a project ability version", async () => {
+    setAgentClient();
+    const putGrant = vi.fn(async () => ({ revision: 2, view: null }));
+    setAbilityControlClientFactory(
+      () =>
+        ({
+          status: async () => ({
+            ...status,
+            features: { ...status.features, packages_read: true },
+          }),
+          admin: async () => adminView,
+          tree: async () => treeView,
+          changes: async () =>
+            AbilityChangesPageSchema.parse({ changes: [], next_after_seq: 0, has_more: false }),
+          putGrant,
+          agentPackageGroups: async () =>
+            AbilityPackageGroupsViewSchema.parse({
+              scope: "agent",
+              project_id: PROJECT_ID,
+              agent_id: AGENT_ID,
+              installed_available: true,
+              groups: [
+                {
+                  namespace: "ghrah",
+                  name: "fs",
+                  full_name: "ghrah.fs",
+                  versions: [
+                    {
+                      version: "1.0.0",
+                      origin: "builtin",
+                      project: { committed: true, selected: true, instance_id: "ghrah-fs" },
+                      agent: { granted: false },
+                      operations: ["read_file", "internal"],
+                      grantable_operations: ["read_file"],
+                    },
+                  ],
+                },
+              ],
+            }),
+        }) as never,
+    );
+    await useAbilityPackagesStore().load();
+    const wrapper = await mountDetail();
+    await wrapper
+      .findAll('[role="tab"]')
+      .find((tab) => tab.text() === "Grants")!
+      .trigger("click");
+    await flushPromises();
+    await wrapper.get("select").setValue("ghrah-fs");
+    expect(wrapper.text()).not.toContain("internal");
+    await wrapper.get('input[value="read_file"]').setValue(true);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(putGrant).toHaveBeenCalledOnce();
+    expect(putGrant).toHaveBeenCalledWith(
+      AGENT_ID,
+      expect.objectContaining({
+        alias: "fs",
+        instance_id: "ghrah-fs",
+        members: ["read_file"],
+        allowed_roots: [],
+        expected_revision: 1,
+      }),
+    );
+    wrapper.unmount();
+  });
+
+  it("reads and conditionally saves the stopped agent's model endpoint", async () => {
+    const model = {
+      project_id: PROJECT_ID,
+      agent_id: AGENT_ID,
+      project_version: 5,
+      endpoint_name: "original",
+      endpoints: ["original", "new"],
+      editable: true,
+    };
+    const save = vi.fn(async () => ({ ...model, endpoint_name: "new" }));
+    setAgentClient({
+      get: vi.fn(async () => stoppedView()),
+      modelEndpoint: vi.fn(async () => model),
+      setModelEndpoint: save,
+    });
+    const wrapper = await mountDetail();
+    const details = wrapper.get<HTMLDetailsElement>("details");
+    details.element.open = true;
+    await details.trigger("toggle");
+    await flushPromises();
+    const select = details.get<HTMLSelectElement>("select");
+    expect(select.element.value).toBe("original");
+    await select.setValue("new");
+    await details.get("form").trigger("submit");
+    await flushPromises();
+    expect(save).toHaveBeenCalledWith(AGENT_ID, {
+      endpoint_name: "new",
+      expected_endpoint_name: "original",
+      expected_revision: 5,
+    });
+    expect(details.text()).toContain("It will apply at the next start.");
+    wrapper.unmount();
   });
 
   it("shows the agent identity and a stop action while it is online", async () => {

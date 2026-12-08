@@ -1774,7 +1774,30 @@ export default {
       effectiveOnly:
         "These grants are the relation currently in effect. They are not a template request.",
     },
+    model: {
+      title: "Model endpoint",
+      select: "Model endpoint",
+      missing: "No endpoint selected",
+      empty: "No LLM endpoints are configured. Add one in Model Endpoints.",
+      stopFirst: "Stop this agent before changing its model endpoint.",
+      saved: "Model endpoint saved. It will apply at the next start.",
+      failed: "Could not load the model endpoint.",
+      updateFailed: "Could not save the model endpoint.",
+      conflict: "The agent configuration changed. Reload it before saving.",
+    },
+    addGrant: {
+      title: "Add ability",
+      package: "Package and version",
+      choose: "Select a package",
+      empty: "No additional ability versions are selected for this project.",
+      failed: "Could not save the grant. Reload the assembly and try again.",
+    },
     grants: {
+      skills: "Skills",
+      replacePolicy:
+        "The deployment’s replacement policy determines the grants used at the next start.",
+      nextStart:
+        "New operations are assembled at the next start. Path members use the deployment roots when the grant has no roots.",
       empty: "No grants.",
       source: "Source {source}",
       members: "Members {members}",

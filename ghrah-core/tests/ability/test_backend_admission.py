@@ -140,9 +140,14 @@ def test_fs_narrow_grant_root_rejects_workspace_paths(tmp_path: Path) -> None:
 def test_shell_member_checks_command_and_working_dir(tmp_path: Path) -> None:
     """命令成员要求非空命令；工作目录按路径资源核对。"""
     root = str(tmp_path)
-    _admit("shell", "execute_command", {"command": "git status"}, (root,), root)
+    _admit(
+        "shell", "execute_command", {"command": "git status", "working_dir": root}, (root,), root
+    )
+    with pytest.raises(AccessError) as missing_cwd:
+        _admit("shell", "execute_command", {"command": "git status"}, (root,), root)
+    assert missing_cwd.value.code == "invalid_change"
     with pytest.raises(AccessError) as empty:
-        _admit("shell", "execute_command", {"command": " "}, (root,), root)
+        _admit("shell", "execute_command", {"command": " ", "working_dir": root}, (root,), root)
     assert empty.value.code == "invalid_change"
     with pytest.raises(AccessError) as escaped:
         _admit(

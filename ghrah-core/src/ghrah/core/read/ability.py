@@ -118,6 +118,7 @@ class AbilityReadStore:
         install_root: 能力包安装根
         agentconf_db_path: MCP 探测使用的受信配置库路径
         reclaim_stale: 打开关系库时是否回收过期运行态
+        deployment_roots: 管理员授予路径成员时的部署边界
     """
 
     def __init__(
@@ -132,6 +133,7 @@ class AbilityReadStore:
         agentconf_db_path: str | None = None,
         reclaim_stale: bool = False,
         immutable: bool = False,
+        deployment_roots: tuple[str, ...] | None = None,
     ) -> None:
         self._db_path = Path(db_path)
         self._scope_id = scope_id
@@ -142,6 +144,7 @@ class AbilityReadStore:
         self._agentconf_db_path = agentconf_db_path
         self._reclaim_stale = reclaim_stale
         self._immutable = immutable
+        self._deployment_roots = deployment_roots
         self._store: AbilityAccessStore | None = None
         self._lock = asyncio.Lock()
 
@@ -488,7 +491,12 @@ class AbilityReadStore:
         store = await self.store()
         operator = self._operator()
         return await self._write(
-            store, operator, agent_id, lambda: store.write_grant(operator, agent_id, change)
+            store,
+            operator,
+            agent_id,
+            lambda: store.write_grant(
+                operator, agent_id, change, deployment_roots=self._deployment_roots
+            ),
         )
 
     async def revoke(
