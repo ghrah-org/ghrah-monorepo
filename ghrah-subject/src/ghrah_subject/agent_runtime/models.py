@@ -12,6 +12,7 @@ from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
 from ghrah.chat.actor import Message, ModelError, TextModel
 
+from .endpoint_token_budget import EndpointTokenLimits
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
 from .model_receipts import EndpointReply, read_usage
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
@@ -33,9 +34,12 @@ def _texts(items: list[dict], kind: str) -> str:
 class EndpointModel:
     """使用已解析的受信配置发送有限的文本请求。"""
 
-    def __init__(self, session: ClientSession, endpoint: ResolvedModelEndpoint) -> None:
+    def __init__(
+        self, session: ClientSession, endpoint: ResolvedModelEndpoint, *, managed: bool = False
+    ) -> None:
         self.session = session
         self.model = endpoint.model.model_name
+        self.token_limits = EndpointTokenLimits.resolve(endpoint) if managed else None
         self.supports_vision = endpoint.capabilities.supports_vision
         connection = endpoint.connection
         self.format = connection.api_format
@@ -155,6 +159,8 @@ class EndpointModel:
         return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
 
     async def _send(self, body: dict) -> EndpointReply:
+        if self.token_limits is not None:
+            self.token_limits.cap_response(self.format, body)
         try:
             async with self.session.post(
                 self.url,
@@ -240,7 +246,7 @@ class ProjectModels:
                 metadata.base_fingerprint if metadata else None,
             )
             revision = sha256(repr(identity).encode()).hexdigest()
-            model = EndpointModel(self._session, endpoint)
+            model = EndpointModel(self._session, endpoint, managed=True)
         if expected_revision is not None and expected_revision != revision:
             raise ConfigurationError("模型端点已变更，原修订不可继续")
         return model, revision

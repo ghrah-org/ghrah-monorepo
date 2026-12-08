@@ -25,7 +25,7 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 
 MAX_TOOL_CALLS = 8
-_COMPACTION_IPC_WATERMARK = 85
+_COMPACTION_WATERMARK = 85
 
 
 class _HardPauseError(Exception):
@@ -247,15 +247,12 @@ class TurnExecutor:
         if not callable(measure) or len(inputs) != len(state.inputs):
             return
         budget = measure(inputs, (), call_id)
-        over_soft_limit = (
-            budget.encoded_bytes * 100 >= budget.ipc_limit_bytes * _COMPACTION_IPC_WATERMARK
-        )
         compaction_model = getattr(model, "for_compaction", None)
         if (
             self._compactions is not None
             and claim.checkpoint is None
             and callable(compaction_model)
-            and (over_soft_limit or budget.fits_model_context is False)
+            and budget.near_limit(_COMPACTION_WATERMARK)
             and all(block.type == "text" for item in inputs for block in item.blocks)
         ):
             preview = await signal.work(

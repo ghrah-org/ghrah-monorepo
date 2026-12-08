@@ -20,6 +20,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from .endpoint_token_budget import EndpointTokenLimits
 from .model_assets import ReadBlock
 from .models import EndpointModel
 from .room_model_assets import TOKEN_BYTES, RoomModelAssets
@@ -51,6 +52,7 @@ class ProjectTextModel:
         self._endpoint = endpoint
         self._claim = claim
         self._revision: str | None = None
+        self._token_limits: EndpointTokenLimits | None = None
 
     def for_claim(self, claim: DeliveryClaim) -> ProjectTextModel:
         """为每次领取独立持有模型引用、修订和附件权限。"""
@@ -99,6 +101,7 @@ class ProjectTextModel:
         if not isinstance(revision, str):
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
+        self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
         return revision
 
     async def step(
@@ -141,10 +144,11 @@ class ProjectTextModel:
         token = "0" * TOKEN_BYTES if RoomModelAssets.addresses(messages) else None
         return self._with_budget(self._request(messages, call_id), token)
 
-    @staticmethod
-    def _with_budget(request: dict, token: str | None) -> ModelInputBudget:
+    def _with_budget(self, request: dict, token: str | None) -> ModelInputBudget:
         if token:
             request["attachment_token"] = token
+        if self._token_limits is not None:
+            return self._token_limits.measure(request, MAX_INPUT_BYTES)
         return ModelInputBudget(len(encode_payload(request)), MAX_INPUT_BYTES)
 
     async def step_for_turn(
@@ -178,8 +182,11 @@ class ProjectTextModel:
     async def _exchange(self, request: dict, messages: tuple[Message, ...]) -> object:
         try:
             with self._assets.lease(self._claim, self._domain, messages) as token:
-                if not self._with_budget(request, token).fits_ipc:
+                budget = self._with_budget(request, token)
+                if not budget.fits_ipc:
                     raise ModelError("MODEL_INPUT_TOO_LARGE")
+                if budget.fits_model_context is False:
+                    raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
                 opened = asyncio.create_task(
                     self._caller.open_receipt(self._path, actions=[ACTION])
                 )

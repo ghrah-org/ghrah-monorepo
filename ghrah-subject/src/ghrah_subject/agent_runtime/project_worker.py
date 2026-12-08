@@ -13,7 +13,7 @@ from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from . import room_model_assets
-from .models import ProjectModels
+from .models import EndpointModel, ProjectModels
 from .project_model import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME, generate_step
 from .settings import ConfigurationError
 from .workspace import call_provider
@@ -108,8 +108,21 @@ async def run() -> None:
                     raise ProviderFault(
                         "MODEL_CONFIGURATION_UNAVAILABLE", str(exc), effect="NO_EFFECT"
                     ) from exc
+                limits = model.token_limits if isinstance(model, EndpointModel) else None
                 if "messages" not in arguments:
-                    return ProviderResult({"revision": revision}, "NO_EFFECT")
+                    return ProviderResult(
+                        {"revision": revision, "token_limits": limits.wire() if limits else None},
+                        "NO_EFFECT",
+                    )
+                if (
+                    limits
+                    and limits.measure(arguments, MAX_INPUT_BYTES).fits_model_context is False
+                ):
+                    raise ProviderFault(
+                        "MODEL_CONTEXT_BUDGET_EXCEEDED",
+                        "输入与输出预留超过模型窗口",
+                        effect="NO_EFFECT",
+                    )
                 return await generate_step(model, endpoint, arguments, read_asset)
             if context.principal != config["administrator"] or action != "ready":
                 raise ProviderFault("ACCESS_DENIED", "需要 Init 生命周期权限", effect="NO_EFFECT")

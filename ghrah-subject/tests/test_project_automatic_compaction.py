@@ -1,6 +1,8 @@
 import json
 
 import pytest
+from agentconf import AgentsConfig
+from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
@@ -11,23 +13,28 @@ _PREFIX = "此前对话摘要："
 _TRIGGER = "触发" + "文" * 1000
 
 
-@pytest.mark.parametrize("mode", ["success", "soft-failure", "hard-failure"])
+@pytest.mark.parametrize("mode", ["success", "soft-failure", "hard-failure", "token-window"])
 async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tmp_path, mode):
     dialog = {}
     summaries = []
-    initial = [f"记录{index}：" + "文" * 1000 for index in range(7)]
+    token_window = mode == "token-window"
+    success = mode in ("success", "token-window")
+    initial = [f"记录{index}：" + "文" * (350 if token_window else 1000) for index in range(7)]
+    output_limits = {}
 
     async def infer(request):
-        messages = (await request.json())["messages"]
+        body = await request.json()
+        messages = body["messages"]
         if messages[0]["content"].startswith("压缩以下已完成的对话"):
             summaries.append(json.loads(messages[-1]["content"]))
-            if mode != "success":
+            if not success:
                 return web.json_response({"error": {"message": "摘要端点暂不可用"}}, status=500)
             text = _SUMMARY
         else:
             contents = [item["content"] for item in messages]
             dialog[contents[-1]] = contents
-            text = "答" * 1250 if contents[-1] in initial else "收到"
+            output_limits[contents[-1]] = body.get("max_completion_tokens")
+            text = "答" * (360 if token_window else 1250) if contents[-1] in initial else "收到"
         return web.json_response({"choices": [{"message": {"content": text}}]})
 
     app = web.Application()
@@ -37,6 +44,23 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         manifest = model_edition(tmp_path, runner.addresses[0][1])
+        if token_window:
+            with AgentsConfig(tmp_path / "agentconf.db") as config:
+                profile = config.catalog_create(
+                    CapabilityProfile(
+                        model_key="local/auto-window",
+                        display_name="窗口压缩",
+                        max_context_length=18_000,
+                        max_output_length=1000,
+                    )
+                )
+                config.create_model_endpoint(
+                    "test-provider",
+                    "budget-auto",
+                    "fixture-window",
+                    "openai.chat_completions",
+                    capabilities_key=profile.model_key,
+                )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         database = tmp_path / "core/core.sqlite3"
@@ -74,7 +98,7 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                 await send(text, f"history-{index}", branch_id)
             assert len(dialog) == 7 and summaries == []
             main = await main_branch()
-            if mode == "hard-failure":
+            if mode == "hard-failure" or token_window:
                 target = {**scope, "branch_id": branch_id}
                 current = await call(_AGENT + "branch-configuration", target)
                 await call(
@@ -85,12 +109,17 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                         "request_id": "large-system-prompt",
                         "configuration": {
                             **current["configuration"],
-                            "system_prompt": "约" * 4000,
+                            **(
+                                {"model_endpoint": "budget-auto"}
+                                if token_window
+                                else {"system_prompt": "约" * 4000}
+                            ),
                         },
                     },
                 )
+                main = await main_branch()
             earlier = None
-            if mode == "success":
+            if success:
                 earlier = await call(
                     _AGENT + "chain-fork",
                     {
@@ -122,6 +151,8 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                 assert initial[0] in dialog[_TRIGGER] and status["summary"] is None
             else:
                 assert earlier is not None
+                if token_window:
+                    assert output_limits[_TRIGGER] == 1000
                 assert dialog[_TRIGGER][1] == f"{_PREFIX}\n{_SUMMARY}"
                 assert initial[0] not in dialog[_TRIGGER]
                 assert all(text in dialog[_TRIGGER] for text in initial[-4:])
