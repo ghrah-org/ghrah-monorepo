@@ -476,6 +476,7 @@ export {
 export {
   RoomTranscriptSchema,
   type RoomTranscriptView,
+  RoomHistoryArchiveSchema,
   TranscriptDeliverySchema,
   type TranscriptDeliveryView,
   TranscriptEntrySchema,

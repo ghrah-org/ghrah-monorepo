@@ -722,6 +722,13 @@ export default {
   room: {
     history: {
       loadEarlier: "Load earlier messages",
+      loadArchived: "Load more archived messages",
+      archive: "Archive older messages",
+      archiveStatus: {
+        archived: "Older history archived.",
+        unchanged: "No additional messages to archive.",
+        failed: "Could not archive older messages.",
+      },
       loadGap: "Load messages between these pages",
       positionChanged: "The original message is no longer available. Showing nearby history.",
       loading: "Loading earlier messages…",

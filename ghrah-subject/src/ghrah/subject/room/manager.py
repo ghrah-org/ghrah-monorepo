@@ -686,16 +686,26 @@ class RoomManager:
         before_seq: int | None,
         since_seq: int | None,
         limit: int,
+        include_archived: bool = True,
     ) -> RoomTranscriptView | None:
         """读取指定项目的 Room 页，再批取该页引用的权威事实。"""
         page = await self._store.get_log_page(
-            room_id, project_id=project_id, before_seq=before_seq, since_seq=since_seq, limit=limit
+            room_id,
+            project_id=project_id,
+            before_seq=before_seq,
+            since_seq=since_seq,
+            limit=limit,
+            include_archived=include_archived,
         )
         if page is None:
             return None
         query = room_facts_query(page.room, page.entries, include_turns=True)
         facts = await self._room_facts(page.room, project, query)
         return facts.transcript(page)
+
+    async def archive_history(self, *, project_id: str, room_id: str) -> bool | None:
+        """归档 Room 最近回合之前的历史。"""
+        return await self._store.archive_history(room_id, project_id=project_id)
 
     async def append_log(
         self,

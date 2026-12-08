@@ -400,6 +400,15 @@ class ProjectScopedRoomStore:
         store = await self._locate(room_id)
         return [] if store is None else await store.get_log(room_id, **kwargs)
 
+    async def archive_history(self, room_id: str, *, project_id: str) -> bool | None:
+        """在 Room 所属的数据库中推进手动归档位置。"""
+        if project_id in self._frozen_projects:
+            raise ProjectArchivedError(project_id)
+        store = await self._locate(room_id)
+        if store is None:
+            return None
+        return await store.archive_history(room_id, project_id=project_id)
+
     async def get_log_page(
         self,
         room_id: str,
@@ -408,6 +417,7 @@ class ProjectScopedRoomStore:
         before_seq: int | None = None,
         since_seq: int | None = None,
         limit: int = 50,
+        include_archived: bool = True,
     ) -> RoomLogPage | None:
         """按已核验的项目查找 Room 页，不启动或迁移 Room 数据库。"""
         if project_id in self._frozen_projects:
@@ -417,7 +427,12 @@ class ProjectScopedRoomStore:
             RoomStore(ProjectPaths.from_locator(locator).room_db_path) if locator else self._legacy
         )
         page = await store.get_log_page(
-            room_id, project_id=project_id, before_seq=before_seq, since_seq=since_seq, limit=limit
+            room_id,
+            project_id=project_id,
+            before_seq=before_seq,
+            since_seq=since_seq,
+            limit=limit,
+            include_archived=include_archived,
         )
         if page is None and store is not self._legacy:
             return await self._legacy.get_log_page(
@@ -426,6 +441,7 @@ class ProjectScopedRoomStore:
                 before_seq=before_seq,
                 since_seq=since_seq,
                 limit=limit,
+                include_archived=include_archived,
             )
         return page
 

@@ -189,7 +189,7 @@ for (const width of [1600, 1024]) {
       expect(await editorHeight()).toBe(focusedHeight);
       await page.locator(".chat-delivery-policy select").focus();
       expect(await editorHeight()).toBe(focusedHeight);
-      await page.locator(".room-header button").focus();
+      await page.locator('.room-header button[aria-controls="room-detail-drawer"]').focus();
       expect(await editorHeight()).toBeCloseTo(48 * scale, 0);
       for (const lines of [1, 2, 6, 12, 1]) {
         await input.fill(Array(lines).fill("聊天输入测试 mixed text 😀").join("\n"));

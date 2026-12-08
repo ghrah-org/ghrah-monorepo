@@ -688,6 +688,13 @@ export default {
   room: {
     history: {
       loadEarlier: "加载更早消息",
+      loadArchived: "加载更多归档消息",
+      archive: "归档较早消息",
+      archiveStatus: {
+        archived: "已归档较早的历史。",
+        unchanged: "没有更多可归档的消息。",
+        failed: "无法归档较早的消息。",
+      },
       loadGap: "加载两段历史之间的消息",
       positionChanged: "原消息已不可用，已定位到附近历史。",
       loading: "正在加载更早消息…",

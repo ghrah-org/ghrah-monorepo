@@ -61,8 +61,13 @@ async def test_transcript_paginates_and_preserves_missing_references(tmp_path: P
         transport = httpx2.ASGITransport(app=app, client=("192.0.2.10", 50000))
         async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
             assert (await client.get(url)).status_code == 403
+            assert (await client.post(f"{url}/archive")).status_code == 403
             client.headers["Authorization"] = "Bearer test-token"
             assert (await client.get(url)).json()["entries"] == []
+            assert (await client.post(f"{url}/archive")).status_code == 415
+            assert (await client.post(f"{url}/archive", json={})).json() == {"changed": False}
+            foreign_url = f"/api/v1/projects/{foreign.project_id}/rooms/{room_id}/transcript"
+            assert (await client.post(f"{foreign_url}/archive", json={})).status_code == 404
             assert not paths.action_chain_db_path.exists()
 
             # 以正常持久受理入口写入消息，关闭写侧后再读 Room 日志。

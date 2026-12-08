@@ -4,6 +4,7 @@
 
 import {
   HitlRequestListViewSchema,
+  RoomHistoryArchiveSchema,
   RoomTranscriptSchema,
   TurnDetailSchema,
   TurnListSchema,
@@ -32,6 +33,7 @@ export interface TranscriptPageOptions extends ReadOptions {
   beforeSeq?: number;
   sinceSeq?: number;
   limit?: number;
+  includeArchived?: boolean;
 }
 
 export interface TurnNodesPageOptions extends ReadOptions {
@@ -76,10 +78,24 @@ export class TurnApiClient {
       RoomTranscriptSchema,
       `${projectPath(projectId)}/rooms/${encodeURIComponent(roomId)}/transcript`,
       {
-        query: { before_seq: options.beforeSeq, since_seq: options.sinceSeq, limit: options.limit },
+        query: {
+          before_seq: options.beforeSeq,
+          since_seq: options.sinceSeq,
+          limit: options.limit,
+          include_archived: options.includeArchived,
+        },
         signal: options.signal,
       },
     );
+  }
+
+  async archiveRoomHistory(projectId: string, roomId: string) {
+    const path = `${projectPath(projectId)}/rooms/${encodeURIComponent(roomId)}/transcript/archive`;
+    const result = RoomHistoryArchiveSchema.safeParse(await this.http.post<unknown>(path, {}));
+    if (!result.success) {
+      throw new HttpError({ code: "internal", status: 200, message: "历史归档响应无效" });
+    }
+    return result.data.changed;
   }
 
   listTurns(projectId: string, agentId: string, options: TurnListOptions = {}) {

@@ -224,9 +224,12 @@ export const RoomTranscriptSchema = z.object({
   next_before_seq: z.number().int().nullable(),
   next_since_seq: z.number().int().nullable(),
   latest_seq: z.number().int(),
+  archive_through_seq: z.number().int().nonnegative().optional(),
   has_more: z.boolean(),
   read_at: z.string(),
 });
+
+export const RoomHistoryArchiveSchema = z.object({ changed: z.boolean() });
 
 export type TranscriptDeliveryView = z.infer<typeof TranscriptDeliverySchema>;
 export type TranscriptEntryView = z.infer<typeof TranscriptEntrySchema>;

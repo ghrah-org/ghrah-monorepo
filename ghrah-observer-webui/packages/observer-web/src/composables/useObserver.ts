@@ -400,8 +400,8 @@ export function useObserver() {
     if (room) await observer?.reader.loadInitial({ projectId: room.project_id, roomId });
   }
 
-  async function loadOlder(target: RoomTarget) {
-    if (isActiveRoom(target)) await observer?.reader.loadOlder(target);
+  async function loadOlder(target: RoomTarget, includeArchived?: boolean) {
+    if (isActiveRoom(target)) await observer?.reader.loadOlder(target, includeArchived);
   }
 
   async function loadHistoryGap(target: RoomTarget) {
@@ -414,6 +414,15 @@ export function useObserver() {
 
   async function refreshRoom(target: RoomTarget, turnId?: string) {
     if (isActiveRoom(target)) await observer?.reader.refreshRoom(target, turnId);
+  }
+
+  async function archiveRoomHistory(target: RoomTarget) {
+    const current = observer;
+    if (!current || connection.state !== "connected" || !isActiveRoom(target))
+      throw new Error("room_history_unavailable");
+    const changed = await current.turnApi.archiveRoomHistory(target.projectId, target.roomId);
+    if (observer === current && isActiveRoom(target)) await current.reader.resetRoomHistory(target);
+    return changed;
   }
 
   function roomDelivery(target: RoomTarget, entryId: string, deliveryId: string) {
@@ -776,6 +785,7 @@ export function useObserver() {
     loadHistoryGap,
     rememberRoomHistory,
     refreshRoom,
+    archiveRoomHistory,
     checkRoomDeliveryRetry,
     changeRoomDelivery,
     loadTurnDetail,

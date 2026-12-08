@@ -454,6 +454,50 @@ function entryOffset(page: Page, id: string) {
   }, id);
 }
 
+test("archives older Room messages and reloads them on request", async ({ page }) => {
+  const client = new ObserverClient("ws://127.0.0.1:4113/ws");
+  await client.connect();
+  const projectName = `archive-${crypto.randomUUID()}`;
+  const created = await client.createProject(projectName, {
+    projectRootLocator: "/mock/history-archive",
+  });
+  const projectId = (created.data as { project: { project_id: string } }).project.project_id;
+  try {
+    const createdRoom = await client.createRoom(projectId, "Archive Room");
+    const room = RoomInfoPayloadSchema.parse((createdRoom.data as { room: unknown }).room);
+    for (let index = 1; index <= 14; index++) {
+      expect(
+        (await client.roomSend(room.room_id, { message: `Archive message ${index}` })).success,
+      ).toBe(true);
+    }
+    await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+    await page.goto("/");
+    await page.locator(".project-item", { hasText: projectName }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    const pane = page.locator(".chat-conversation");
+    const old = pane.getByText("Archive message 1", { exact: true });
+    await expect(old).toBeAttached();
+    await page.getByRole("button", { name: "Archive older messages" }).click();
+    await expect(page.getByText("Older history archived.")).toBeVisible();
+    await expect(old).toHaveCount(0);
+    await expect(pane.getByText("Archive message 5", { exact: true })).toBeAttached();
+    await pane.evaluate((element) => (element.scrollTop = 0));
+    const more = pane.getByRole("button", { name: "Load more archived messages" });
+    await more.click();
+    await expect(old).toBeVisible();
+    await page.reload();
+    await page.locator(".project-item", { hasText: projectName }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    await expect(more).toBeVisible();
+    await expect(old).toHaveCount(0);
+  } finally {
+    const current = await client.getProject(projectId);
+    const project = (current.data as { project: { version: number } }).project;
+    await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });
+    await client.disconnect();
+  }
+});
+
 test("restores the history viewport after switching tabs and reconnecting across a gap", async ({
   page,
 }) => {

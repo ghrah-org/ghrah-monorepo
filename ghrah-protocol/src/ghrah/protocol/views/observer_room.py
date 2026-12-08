@@ -212,5 +212,14 @@ class RoomTranscriptView(BaseModel):
     next_before_seq: int | None = None
     next_since_seq: int | None = None
     latest_seq: int
+    archive_through_seq: int = 0
     has_more: bool
     read_at: str
+
+
+class RoomHistoryArchiveView(BaseModel):
+    """本次操作是否有新增的归档历史。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    changed: bool
