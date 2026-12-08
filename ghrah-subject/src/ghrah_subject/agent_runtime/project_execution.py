@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 
 from ghrah.agents.context_operations import CompactionJob
 from ghrah.agents.directory import AgentRun
@@ -166,32 +167,40 @@ class ProjectExecution:
                 claim, project_id, claim.checkpoint
             ):
                 return
-            await self._core.run_claim(claim, model, signal)
+            await self._core.run_claim(
+                claim, model, signal, human_input=partial(self._can_ask, claim, project_id)
+            )
         except CoreError as exc:
             if exc.code not in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                 raise
 
-    async def _check_resume(self, claim: DeliveryClaim, project_id: str, checkpoint: str) -> bool:
+    async def _admission(self, claim: DeliveryClaim, project_id: str) -> dict:
         turn = claim.turn
         room = turn.message.room
         path = f"/scheme/project/default/projects/{project_id}/agents/{claim.run.agent_id}"
+        return await call_provider(
+            self._caller,
+            path,
+            TURN_ADMISSION,
+            {"session_id": turn.delivery.session_id, "room_id": room.room_id if room else None},
+            timeout_ms=2000,
+        )
+
+    async def _can_ask(self, claim: DeliveryClaim, project_id: str) -> bool:
         try:
-            result = await call_provider(
-                self._caller,
-                path,
-                TURN_ADMISSION,
-                {
-                    "session_id": turn.delivery.session_id,
-                    "room_id": room.room_id if room else None,
-                },
-                timeout_ms=2000,
-            )
+            return (await self._admission(claim, project_id)).get("human_input") is True
+        except CoreError:
+            return False
+
+    async def _check_resume(self, claim: DeliveryClaim, project_id: str, checkpoint: str) -> bool:
+        try:
+            result = await self._admission(claim, project_id)
             if result.get("admitted") is not True:
                 raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实轮次继续权限")
         except CoreError as exc:
             self._core.messages.controls.suspend(
                 claim,
-                self._core.action_chains.head(turn),
+                self._core.action_chains.head(claim.turn),
                 ExecutionCheckpoint.decode(checkpoint),
                 reason="TURN_ADMISSION_UNAVAILABLE"
                 if exc.code == "WORKSPACE_UNAVAILABLE"

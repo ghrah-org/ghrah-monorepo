@@ -36,6 +36,30 @@ export const projectRoomStyles = `
   .project-room-header h2 { font: 600 1rem/1.4 system-ui, sans-serif; }
   .project-room-header p { color: var(--color-text-muted); font-size: var(--font-ui-note); }
 
+  .room-human-input, .room-human-input fieldset {
+    display: grid;
+    gap: var(--spacing-2);
+    min-inline-size: 0;
+  }
+  .room-human-input fieldset {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    margin: 0;
+    padding: var(--spacing-2);
+  }
+  .room-human-input :is(legend, label) { overflow-wrap: anywhere; }
+  .room-human-input label { display: flex; align-items: start; gap: var(--spacing-2); }
+  .room-human-input small { display: block; color: var(--color-text-muted); }
+  .room-human-input :is(textarea, input[type="text"]) {
+    min-inline-size: 0;
+    font: inherit;
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    padding: var(--spacing-2);
+  }
+
   :is(.project-room-header, .project-room-pager) button {
     flex: none;
     border: 1px solid var(--color-border-strong);

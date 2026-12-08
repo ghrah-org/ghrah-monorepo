@@ -15,12 +15,13 @@ from .validation import resource_id
 
 SEND = "room_chat_send"
 READ = "room_chat_read"
+RESPOND = "room_human_input_respond"
 SET_DEFAULT = "room_member_set_default_branch"
-ACTIONS = (SEND, READ, SET_DEFAULT)
+ACTIONS = (SEND, READ, SET_DEFAULT, RESPOND)
 CORE = "/scheme/message/project-room"
 
 
-def browser_routes(*, set_default: bool = False) -> list[dict[str, str]]:
+def browser_routes(*, set_default: bool = False, human_input: bool = False) -> list[dict[str, str]]:
     """保留正式聊天的同源 HTTP 路径。"""
     routes = [
         {"method": "POST", "path": "/api/project-room/transcript", "action": READ},
@@ -30,6 +31,8 @@ def browser_routes(*, set_default: bool = False) -> list[dict[str, str]]:
         routes.append(
             {"method": "POST", "path": "/api/project-room/default-branch", "action": SET_DEFAULT}
         )
+    if human_input:
+        routes.append({"method": "POST", "path": "/api/project-room/respond", "action": RESPOND})
     return routes
 
 
@@ -46,6 +49,7 @@ class RoomChat:
         attachments: RoomAttachments,
         *,
         attachments_enabled: bool,
+        human_input_enabled: bool = False,
     ) -> None:
         self._caller = caller
         self._projects = projects
@@ -54,6 +58,7 @@ class RoomChat:
         self._agents = agents
         self._attachments = attachments
         self._attachments_enabled = attachments_enabled
+        self._human_input_enabled = human_input_enabled
 
     async def send(
         self,
@@ -172,10 +177,45 @@ class RoomChat:
                 "title": room["name"],
                 "read_only": project["archived"] or room["archived"],
                 "attachments_enabled": self._attachments_enabled,
+                "human_input_enabled": self._human_input_enabled,
                 **data,
                 "turns": [
                     {**turn, "agent_name": names[turn["agent_id"]]} for turn in data["turns"]
                 ],
             },
             "NO_EFFECT",
+        )
+
+    async def respond(
+        self,
+        context: ProviderContext,
+        /,
+        *,
+        project_id: str,
+        room_id: str,
+        agent_id: str,
+        request_id: str,
+        answers: list | None,
+    ) -> ProviderResult:
+        """核对项目、Room 与有效成员后，向 Core 提交原请求的答复。"""
+        if not self._human_input_enabled:
+            raise SubjectError("ACCESS_DENIED", "此发行版未开放人类输入答复")
+        project = self._projects.get(project_id=project_id)
+        room = self._rooms.get(project_id=project_id, room_id=room_id)
+        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        if not active or project["archived"] or room["archived"]:
+            raise SubjectError("ROOM_READ_ONLY", "原 Room 或成员已停用")
+        return await call_message_port(
+            self._caller,
+            context,
+            CORE,
+            "room_input_respond",
+            {
+                "project_id": project_id,
+                "room_id": room_id,
+                "session_id": session_id,
+                "agent_id": agent_id,
+                "request_id": request_id,
+                "answers": answers,
+            },
         )

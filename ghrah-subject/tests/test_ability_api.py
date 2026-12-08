@@ -79,7 +79,10 @@ async def test_management_grants_change_the_real_runtime_tools(tmp_path):
             first_page = api.invoke("catalog_list", {}).value
             assert any(member["kind"] == "skill" for member in first_page["items"])
             tail = api.invoke("catalog_list", {"cursor": first_page["next_cursor"]}).value
-            assert tail == {"items": [], "next_cursor": None}
+            assert [(item["package"], item["member"]) for item in tail["items"]] == [
+                ("ghrah.human_input", "ask")
+            ]
+            assert tail["next_cursor"] is None
             target = {"agent_id": agent.agent_id, "ref": asdict(ref)}
             assert core.abilities.tools(run) == ()
             assert api.invoke("ability_grant", target).reported_effect == "EFFECT_OCCURRED"

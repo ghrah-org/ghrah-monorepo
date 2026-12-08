@@ -90,10 +90,14 @@ class ProjectAgents:
         target: str,
         control: AgentControl,
         rooms: Rooms,
+        *,
+        human_input_enabled: bool = False,
     ) -> None:
         self._store, self._workspace, self._caller = store, workspace, caller
         self._target, self._control, self._rooms = target, control, rooms
-        self._manager = AgentManager(store, rooms, self._core)
+        self._manager = AgentManager(
+            store, rooms, self._core, human_input_enabled=human_input_enabled
+        )
 
     def handlers(self) -> dict:
         """返回 Project Scheme 的固定动作表。"""
@@ -148,6 +152,7 @@ class ProjectAgents:
                 "STALE_DELIVERY",
                 "TURN_NOT_FOUND",
                 "TURN_NOT_PAUSED",
+                "WAITING_HUMAN_INPUT",
                 "MODEL_UNAVAILABLE",
             }:
                 raise SubjectError(exc.code, str(exc)) from exc

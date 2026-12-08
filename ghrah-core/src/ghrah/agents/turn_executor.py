@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -11,6 +11,7 @@ from uuid import uuid4
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
+from ghrah.agents.ask import ASK, ASK_KIND, check_questions
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_compaction import HistoryPrefix, compress_managed_history
 from ghrah.agents.managed_effects import ManagedCallAddress
@@ -36,10 +37,16 @@ from ghrah.validation import identifier
 
 MAX_TOOL_CALLS = 8
 _COMPACTION_WATERMARK = 85
+type HumanInputPort = Callable[[], Coroutine[Any, Any, bool]]
 
 
 class _HardPauseError(Exception):
     pass
+
+
+class _WaitingForInputError(Exception):
+    def __init__(self, turn: TurnRecord) -> None:
+        self.turn = turn
 
 
 class TurnSignal:
@@ -85,6 +92,7 @@ class _Execution:
     claim: DeliveryClaim
     state: ExecutionCheckpoint
     head: str
+    human_input: HumanInputPort | None
 
 
 class ToolModel(Protocol):
@@ -148,10 +156,17 @@ class TurnExecutor:
         return await self.execute(claim, model, TurnSignal())
 
     async def execute(
-        self, claim: DeliveryClaim, model: ToolModel, signal: TurnSignal
+        self,
+        claim: DeliveryClaim,
+        model: ToolModel,
+        signal: TurnSignal,
+        *,
+        human_input: HumanInputPort | None = None,
     ) -> TurnRecord:
         """推进已领取轮次，按其代次原子暂停或结算。"""
-        execution = _Execution(claim, self._state(claim), self._chains.head(claim.turn))
+        execution = _Execution(
+            claim, self._state(claim), self._chains.head(claim.turn), human_input
+        )
         try:
             await self._generate(execution, model, signal)
             if self._messages.require_claim(claim).delivery.pause_mode:
@@ -161,6 +176,8 @@ class TurnExecutor:
                 execution.state.reply if claim.turn.message.kind == MessageKind.REQUEST else None,
                 expected_head=execution.head,
             )
+        except _WaitingForInputError as waiting:
+            return waiting.turn
         except _HardPauseError:
             return self._messages.controls.suspend(claim, execution.head, execution.state)
         except asyncio.CancelledError:
@@ -376,11 +393,11 @@ class TurnExecutor:
             error = "TOOL_INTERRUPTED"
             value: JsonValue = {"error": error, "effect": "unknown"}
             return self._settle_managed_tool(execution, item, value, error)
-        tool = next(
-            (tool for tool in managed_tools(self._abilities, claim) if tool.name == call.name),
-            None,
-        )
+        tool = self._live_tool(claim, call.name)
         error = managed_tool_error(item, tool)
+        answer = None
+        if error is None and tool is not None and tool.ref == ASK:
+            answer, error = await self._prepare_ask(execution, signal, item, tool)
         with transaction(self._db):
             self._ledger.start(claim, item)
             head = self._chains.step(
@@ -393,6 +410,8 @@ class TurnExecutor:
         execution.head = head
         if error is not None:
             value = {"error": error}
+        elif answer is not None:
+            value = answer
         else:
             assert tool is not None
             address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
@@ -420,6 +439,50 @@ class TurnExecutor:
             finally:
                 self._current.reset(token)
         return self._settle_managed_tool(execution, item, value, error)
+
+    def _live_tool(self, claim: DeliveryClaim, name: str) -> BoundTool | None:
+        return next(
+            (tool for tool in managed_tools(self._abilities, claim) if tool.name == name), None
+        )
+
+    async def _prepare_ask(
+        self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, tool: BoundTool
+    ) -> tuple[dict[str, JsonValue] | None, str | None]:
+        claim = execution.claim
+        waits = self._messages.human_inputs
+        result = waits.result(claim.turn.turn_id, item.step, item.position, kind=ASK_KIND)
+        if result is not None:
+            if "response" in result:
+                result["answers"] = result.pop("response")
+            return result, None
+        check = execution.human_input
+        if claim.turn.message.room is None or check is None:
+            return None, "HUMAN_INPUT_UNAVAILABLE"
+        available = await signal.work(check())
+        if self._messages.require_claim(claim).delivery.pause_mode:
+            raise _HardPauseError
+        if not available:
+            return None, "HUMAN_INPUT_UNAVAILABLE"
+        if managed_tool_error(item, self._live_tool(claim, item.call.name)) is not None:
+            return None, "ABILITY_DENIED"
+        try:
+            questions = item.call.arguments["questions"]
+            check_questions(questions)
+            turn = waits.wait(
+                claim,
+                item.step,
+                item.position,
+                tool.binding_id,
+                execution.head,
+                execution.state,
+                kind=ASK_KIND,
+                prompt={"questions": questions},
+            )
+        except CoreError as exc:
+            if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
+                return None, "INVALID_TOOL_ARGUMENTS"
+            raise
+        raise _WaitingForInputError(turn)
 
     async def _invoke_managed_tool(
         self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall

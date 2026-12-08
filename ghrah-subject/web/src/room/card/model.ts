@@ -22,6 +22,7 @@ export type Phase =
   | { kind: "failed" | "aborted" | "rolled_back"; reason: string | null }
   | { kind: "interrupted" }
   | { kind: "waiting_hitl"; since: string }
+  | { kind: "waiting_human_input" }
   | { kind: "acting"; abilityClass: NodeClass; step: number }
   | { kind: ActivityPhase }
   | { kind: "idle" };
@@ -50,6 +51,8 @@ export function derivePhase(
         kind: "waiting_hitl",
         since: turn.waiting_since ?? turn.opened_at,
       };
+    case "waiting_human_input":
+      return { kind: "waiting_human_input" };
     case "open": {
       let running: ActionNode | undefined;
       let lastStep: ActionNode | undefined;
@@ -75,7 +78,8 @@ export function derivePhase(
 export function turnStats(turn: TurnCardView, now: number) {
   const { stats } = turn;
   const elapsed = now - Date.parse(turn.opened_at);
-  const active = turn.status === "open" || turn.status === "waiting_hitl";
+  const active = turn.status === "open" || turn.status === "waiting_hitl"
+    || turn.status === "waiting_human_input";
   return {
     steps: stats.steps,
     durationMs: active
@@ -223,6 +227,8 @@ export function phaseText(phase: Phase, t: Translate): string {
       return withReason(t("room.phase.rolledBack", {}), phase.reason, t);
     case "waiting_hitl":
       return t("room.phase.waitingHitl", {});
+    case "waiting_human_input":
+      return t("room.phase.waitingHumanInput", {});
     case "acting":
       return t("room.phase.acting", {
         ability: t(`room.verb.${phase.abilityClass}`, {}),

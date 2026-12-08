@@ -2,6 +2,7 @@
 
 from inspect import signature
 
+from ghrah.agents.ask import ASK_KIND, ask_answers
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
@@ -15,8 +16,9 @@ SCHEME = "project-room-messages"
 CONTRACT = "ghrah.project-room-messages/v1"
 APPEND = "room_message_append"
 READ = "room_transcript_read"
+RESPOND = "room_input_respond"
 CHECK = "room_branch_check"
-ACTIONS = (APPEND, READ, CHECK)
+ACTIONS = (APPEND, READ, CHECK, RESPOND)
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 SENDER = "project-room-viewer"
@@ -97,7 +99,10 @@ def history_before(before: str | None) -> int | None:
 
 
 def turn_page(
-    rows: tuple[TurnRecord, ...], *, tools: dict[str, list[RoomToolStatus]] | None = None
+    rows: tuple[TurnRecord, ...],
+    *,
+    tools: dict[str, list[RoomToolStatus]] | None = None,
+    inputs: dict[str, dict] | None = None,
 ) -> ProviderResult:
     """返回按时间正序的一页轮次，并限制返回体积。"""
     page = []
@@ -107,6 +112,8 @@ def turn_page(
         statuses = tools.get(row.turn_id) if tools else None
         if statuses:
             item["tool_calls"] = statuses
+        if inputs and row.turn_id in inputs:
+            item["human_input"] = inputs[row.turn_id]
         size = len(encode_payload(item))
         if len(page) == PAGE_SIZE or size > remaining:
             break
@@ -131,7 +138,12 @@ class RoomMessages:
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """校验项目聊天请求形状并分发。"""
-        handler = {APPEND: self.append, READ: self.read, CHECK: self.check_branch}[action]
+        handler = {
+            APPEND: self.append,
+            READ: self.read,
+            CHECK: self.check_branch,
+            RESPOND: self.respond,
+        }[action]
         try:
             signature(handler).bind(**arguments)
         except TypeError as exc:
@@ -188,5 +200,37 @@ class RoomMessages:
         """按持久顺序读最近一页或更早一页，限制返回体积。"""
         room = RoomAddress(project_id, room_id)
         rows = self._messages.room_turns(room, before=history_before(before), limit=PAGE_SIZE + 1)
-        tools = self._messages.room_tool_statuses(room, tuple(row.turn_id for row in rows))
-        return turn_page(rows, tools=tools)
+        turn_ids = tuple(row.turn_id for row in rows)
+        tools = self._messages.room_tool_statuses(room, turn_ids)
+        asks = self._messages.human_inputs.pending(room, turn_ids, kind=ASK_KIND)
+        inputs = {
+            turn_id: {
+                "request_id": request["request_id"],
+                "expires_at": request["expires_at"],
+                "questions": request["prompt"]["questions"],
+            }
+            for turn_id, request in asks.items()
+        }
+        return turn_page(rows, tools=tools, inputs=inputs)
+
+    def respond(
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        agent_id: str,
+        session_id: str,
+        request_id: str,
+        answers: list | None,
+    ) -> ProviderResult:
+        """提交答复并按原分支队首预约继续。"""
+        value, changed = self._messages.human_inputs.respond(
+            RoomAddress(project_id, room_id),
+            agent_id,
+            session_id,
+            request_id,
+            answers,
+            kind=ASK_KIND,
+            normalize=ask_answers,
+        )
+        return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

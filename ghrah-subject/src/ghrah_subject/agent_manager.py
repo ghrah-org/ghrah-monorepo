@@ -30,9 +30,15 @@ class AgentManager:
     """先用 Subject 权威限定项目归属，再调用 Core。"""
 
     def __init__(
-        self, store: AgentStore, rooms: Rooms, core: Callable[[str, dict], Awaitable[dict]]
+        self,
+        store: AgentStore,
+        rooms: Rooms,
+        core: Callable[[str, dict], Awaitable[dict]],
+        *,
+        human_input_enabled: bool = False,
     ) -> None:
         self._store, self._rooms, self._core = store, rooms, core
+        self._human_input_enabled = human_input_enabled
 
     def handlers(self) -> dict:
         """返回 AgentManager 专用的链读取和能力动作。"""
@@ -116,7 +122,7 @@ class AgentManager:
         scope = self._turn_scope(project_id, agent_id, session_id)
         if scope["room_id"] != room_id:
             raise SubjectError("ROOM_READ_ONLY", "该轮次的原 Room 已失效")
-        return {"admitted": True}
+        return {"admitted": True, "human_input": room_id is not None and self._human_input_enabled}
 
     async def abilities(
         self, *, project_id: str, agent_id: str, cursor: dict | None = None

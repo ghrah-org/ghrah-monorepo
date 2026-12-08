@@ -7,6 +7,8 @@ import { object } from "./attachment-data.ts";
 import { AttachmentView } from "./attachment-view.ts";
 import { formatClock } from "./card/model.ts";
 import { useConversationWidth } from "./conversation-width.ts";
+import type { AskAnswer } from "./human-input-data.ts";
+import { HumanInputForm } from "./human-input-form.ts";
 import { projectRoomStyles } from "./project-room-styles.ts";
 import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
@@ -27,6 +29,7 @@ interface Snapshot {
   readonly title: string;
   readonly read_only: boolean;
   readonly attachments_enabled?: boolean;
+  readonly human_input_enabled?: boolean;
   readonly turns: readonly Turn[];
   readonly next_before: string | null;
 }
@@ -55,7 +58,8 @@ function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
   }
   return {
     project_id: scope.projectId, room_id: scope.roomId, title: input.title,
-    read_only: input.read_only, attachments_enabled: input.attachments_enabled === true, turns: input.turns, next_before: input.next_before,
+    read_only: input.read_only, attachments_enabled: input.attachments_enabled === true,
+    human_input_enabled: input.human_input_enabled === true, turns: input.turns, next_before: input.next_before,
   };
 }
 
@@ -84,7 +88,7 @@ const toolErrors: Readonly<Record<string, string>> = {
 
 function turnRow(
   row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost,
-  controls: ReturnType<typeof h> | null,
+  controls: ReturnType<typeof h> | null, humanInput: ReturnType<typeof h> | null,
 ) {
   const submitted = Date.parse(row.submitted_at ?? "");
   const started = Date.parse(row.started_at ?? "");
@@ -92,7 +96,8 @@ function turnRow(
   const opener = entry(row.message_id, "你", "human", row.text, submitted);
   const time = row.submitted_at ? formatClock(row.submitted_at, "zh-CN") : "";
   const reply = row.reply && entry(row.reply.message_id, row.agent_name, "agent", row.reply.text, finished);
-  const status = active(row) || row.state === "paused" ? "open"
+  const status = row.state === "paused" && row.error === "WAITING_HUMAN_INPUT" ? "waiting_human_input"
+    : active(row) || row.state === "paused" ? "open"
     : row.state === "completed" ? "closed"
     : row.state === "failed" ? "failed"
     : row.error === "TURN_ABORTED" ? "aborted" : "interrupted";
@@ -141,8 +146,8 @@ function turnRow(
     h(RoomCard, {
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
       detail: { turn, nodes },
-    }),
-    ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
+    }, humanInput ? { waits: () => humanInput } : undefined),
+    status !== "waiting_human_input" && ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
       class: "project-room-meta", role: "status",
     }, [turnStateLabels[row.state], row.error ? " · " + (turnControlErrors[row.error] ?? row.error) : ""]),
     controls,
@@ -243,6 +248,21 @@ export default defineComponent({
       return pending;
     }
 
+    async function respond(row: Turn, requestId: string, answers: AskAnswer[] | null) {
+      try {
+        await host.request("/api/project-room/respond", "POST", {
+          body: {
+            project_id: address.projectId, room_id: address.roomId, agent_id: row.agent_id,
+            request_id: requestId, answers,
+          },
+          signal: lifetime.signal,
+        });
+      } finally {
+        await pending;
+        await refresh();
+      }
+    }
+
     async function earlier() {
       if (loadingOlder.value || !before.value) return;
       loadingOlder.value = true;
@@ -341,6 +361,14 @@ export default defineComponent({
                             merge([{ ...currentTurn, ...value, agent_name: row.agent_name }]);
                           }
                         },
+                      })
+                    : null,
+                  row.human_input && row.state === "paused" && row.error === "WAITING_HUMAN_INPUT"
+                    ? h(HumanInputForm, {
+                        key: row.human_input.request_id, request: row.human_input,
+                        canRespond: verified.value && current?.human_input_enabled && !current.read_only,
+                        respond: (answers: AskAnswer[] | null) =>
+                          respond(row, row.human_input!.request_id, answers),
                       })
                     : null))),
             ]),

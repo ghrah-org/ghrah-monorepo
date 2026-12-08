@@ -1,0 +1,201 @@
+import sqlite3
+from contextlib import closing
+from dataclasses import asdict
+
+import pytest
+from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.agents.ask import ASK, ASK_KIND, ask_answers
+from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.communication import human_input
+from ghrah.communication.records import DeliveryTarget, RoomAddress, TurnControlCommand
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+from ghrah.errors import CoreError
+
+_DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
+_QUESTIONS = [
+    {"id": "text", "prompt": "补充什么？", "kind": "text"},
+    {
+        "id": "choice",
+        "prompt": "选哪些？",
+        "kind": "choice",
+        "multiple": True,
+        "options": [{"value": "a", "label": "甲"}, {"value": "b", "label": "乙"}],
+    },
+]
+
+
+def _publish(core):
+    async def direct(*_):
+        raise AssertionError("Ask 应通过启动前的等待续点执行")
+
+    core.abilities.replace_package_members(
+        {ASK: direct}, (), conversations=(_DIALOGUE,), readonly=(ASK,)
+    )
+
+
+@pytest.mark.parametrize("decision", ["responded", "cancelled", "expired", "abort", "orphaned"])
+async def test_durable_input_releases_slot_and_reloads_original_call(
+    tmp_path, monkeypatch, decision
+):
+    database = tmp_path / "core.sqlite3"
+    room, other = RoomAddress("project", "room"), RoomAddress("project", "other")
+    clock = [1000]
+    monkeypatch.setattr(human_input, "time", lambda: clock[0])
+    tool_results = []
+    model_calls = []
+
+    async def available():
+        return True
+
+    class Model:
+        supports_tool_calls = supports_conversation = managed_tool_calls = True
+
+        async def step_for_turn(self, inputs, tools, call_id):
+            if isinstance(inputs[-1], ToolResult):
+                tool_results.append(inputs[-1])
+                return "已继续"
+            text = inputs[-1].text
+            model_calls.append(text)
+            if text != "询问":
+                return "已执行"
+            assert [tool.name for tool in tools] == ["ask"]
+            return MeteredReply(
+                call_id,
+                "endpoint",
+                "model",
+                None,
+                None,
+                None,
+                (ToolCall("original-call", "ask", {"questions": _QUESTIONS}),),
+            )
+
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        for ref in (ASK, _DIALOGUE):
+            core.abilities.catalog.install(
+                AbilityPackage(ref.package, ref.version, (ToolSpec(ref.member, ref.member),))
+            )
+        _publish(core)
+        agent = core.agents.create("助手", "worker").agent_id
+        session, _ = core.contexts.create(agent, "测试对话", "context")
+        session_id = session["session_id"]
+        other_session = core.agents.create_session(agent, "other")
+        for ref in (ASK, _DIALOGUE):
+            core.abilities.grant(agent, ref)
+        core.abilities.bind(agent, "ask", ASK)
+        address = core.messages.default_target(agent, session_id)
+        snapshot = core.contexts.configuration(agent, session_id, address.branch_id)
+        ref = asdict(ASK)
+        core.contexts.configure(
+            agent,
+            session_id,
+            address.branch_id,
+            snapshot["head_node_id"],
+            {
+                **snapshot["configuration"],
+                "abilities": [ref],
+                "bindings": [{"name": "ask", "ref": ref}],
+            },
+            "select-ask",
+        )
+        first, queued, independent = (
+            core.messages.accept_external_many(
+                "viewer",
+                (DeliveryTarget(agent, target_session),),
+                Submission(key, content),
+                room=scope,
+            ).turns[0]
+            for key, content, scope, target_session in (
+                ("first", "询问", room, session_id),
+                ("queued", "线内排队", room, session_id),
+                ("other", "另一分支", other, other_session.session_id),
+            )
+        )
+        run = core.agents.attach_run(agent, "first-instance")
+        claim = core.claim_next(run, 1)
+        parked = await core.run_claim(claim, Model(), TurnSignal(), human_input=available)
+        assert parked.delivery.error == "WAITING_HUMAN_INPUT"
+        pending = core.messages.human_inputs.pending(room, (first.turn_id,), kind=ASK_KIND)
+        request = pending[first.turn_id]
+        request_id = request["request_id"]
+        control = (first.delivery.branch_id, first.turn_id, first.delivery.delivery_id, 1)
+        with pytest.raises(CoreError) as failure:
+            core.messages.controls.request(agent, TurnControlCommand(*control, "resume"), "resume")
+        assert failure.value.code == "WAITING_HUMAN_INPUT"
+        assert not core.messages.human_inputs.pending(other, (first.turn_id,), kind=ASK_KIND)
+        next_claim = core.claim_next(run, 1)
+        assert next_claim.turn.turn_id == independent.turn_id
+        assert (await core.run_claim(next_claim, Model(), TurnSignal())).reply.text == "已执行"
+        assert core.claim_next(run, 1) is None
+        if decision == "abort":
+            core.messages.controls.request(
+                agent, TurnControlCommand(*control, "abort", run.instance_id), "abort"
+            )
+
+    if decision == "expired":
+        clock[0] = request["expires_at"]
+    if decision == "orphaned":
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute(
+                "DELETE FROM turn_pauses WHERE delivery_id = ?", (first.delivery.delivery_id,)
+            )
+    with open_core(database) as core:
+        _publish(core)
+        inputs = core.messages.human_inputs
+
+        def respond(scope, target_session, value):
+            return inputs.respond(
+                scope,
+                agent,
+                target_session,
+                request_id,
+                value,
+                kind=ASK_KIND,
+                normalize=ask_answers,
+            )
+
+        run = core.agents.attach_run(agent, "next-instance")
+        if decision in ("abort", "orphaned"):
+            assert core.claim_next(run, 1).turn.turn_id == queued.turn_id
+            expected = "cancelled" if decision == "abort" else "orphaned"
+            assert inputs.result(first.turn_id, 1, 0, kind=ASK_KIND)["status"] == expected
+            return
+        if decision != "expired":
+            assert inputs.pending(room, (first.turn_id,), kind=ASK_KIND)[first.turn_id] == request
+            assert core.claim_next(run, 1) is None
+        answers = [{"id": "choice", "selected": ["b", "a"]}, {"id": "text", "text": "说明"}]
+        payload = answers if decision == "responded" else None
+        with pytest.raises(CoreError, match="没有此人类输入请求"):
+            respond(other, other_session.session_id, payload)
+        if decision == "responded":
+            with pytest.raises(CoreError):
+                respond(room, session_id, answers[:1])
+        receipt, changed = respond(room, session_id, payload)
+        assert receipt["status"] == decision
+        assert changed == (decision != "expired")
+        assert respond(room, session_id, payload) == (
+            receipt,
+            False,
+        )
+        if decision == "responded":
+            with pytest.raises(CoreError) as failure:
+                respond(room, session_id, None)
+            assert failure.value.code == "IDEMPOTENCY_CONFLICT"
+
+    with open_core(database) as core:
+        _publish(core)
+        run = core.agents.attach_run(agent, "answer-instance")
+        resumed = core.claim_next(run, 1)
+        assert resumed.turn.turn_id == first.turn_id
+        assert resumed.turn.delivery.execution_generation == 2
+        assert (await core.run_claim(resumed, Model(), TurnSignal())).reply.text == "已继续"
+        assert core.claim_next(run, 1).turn.turn_id == queued.turn_id
+        assert model_calls == ["询问", "另一分支"]
+        (result,) = tool_results
+        assert result.call_id == "original-call"
+        assert result.value["request_id"] == request_id and result.value["status"] == decision
+        if decision == "responded":
+            assert result.value["answers"] == [answers[1], {"id": "choice", "selected": ["a", "b"]}]

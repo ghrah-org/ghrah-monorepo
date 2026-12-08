@@ -19,6 +19,7 @@ from ghrah.validation import identifier
 
 type ControlAction = Literal["soft", "hard", "resume", "abort"]
 TERMINAL = {DeliveryState.COMPLETED, DeliveryState.FAILED, DeliveryState.INTERRUPTED}
+WAITING_HUMAN_INPUT = "WAITING_HUMAN_INPUT"
 
 
 def require_claim(db: sqlite3.Connection, claim: DeliveryClaim) -> TurnRecord:
@@ -74,6 +75,11 @@ def hold_paused(db: sqlite3.Connection, turn: TurnRecord, reason: str | None) ->
 def interrupt(db: sqlite3.Connection, turn: TurnRecord) -> TurnRecord:
     """结算目标轮次并释放队首，已结算的轮次保持原回执。"""
     db.execute(
+        "UPDATE human_input_requests SET status = 'cancelled' "
+        "WHERE turn_id = ? AND status = 'pending'",
+        (turn.turn_id,),
+    )
+    db.execute(
         """UPDATE deliveries SET state = 'interrupted', error = 'TURN_ABORTED',
                   finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
            WHERE delivery_id = ?
@@ -81,6 +87,28 @@ def interrupt(db: sqlite3.Connection, turn: TurnRecord) -> TurnRecord:
         (turn.delivery.delivery_id,),
     )
     return read_turn(db, turn.delivery.agent_id, turn.turn_id)
+
+
+def save_checkpoint(
+    db: sqlite3.Connection, turn: TurnRecord, head: str, payload: str, reason: str | None
+) -> None:
+    """在持有写事务时保存当前领取的续点并保留原分支队首。"""
+    delivery = turn.delivery
+    require_head(db, delivery.branch_id, head)
+    db.execute(
+        """INSERT INTO turn_pauses (delivery_id, generation, mode, head_node_id, checkpoint)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (delivery_id, generation) DO UPDATE SET
+               head_node_id = excluded.head_node_id, checkpoint = excluded.checkpoint""",
+        (
+            delivery.delivery_id,
+            delivery.execution_generation,
+            delivery.pause_mode or "hard",
+            head,
+            payload,
+        ),
+    )
+    hold_paused(db, turn, reason)
 
 
 class TurnControl:
@@ -137,6 +165,8 @@ class TurnControl:
                 return False
             if delivery.state != DeliveryState.PAUSED:
                 raise CoreError("TURN_NOT_PAUSED", "只能继续已暂停的轮次")
+            if delivery.error == WAITING_HUMAN_INPUT:
+                raise CoreError(WAITING_HUMAN_INPUT, "原轮次正在等待用户答复")
             try:
                 resume_checkpoint(self._db, turn)
             except CoreError as exc:
@@ -171,21 +201,7 @@ class TurnControl:
         with transaction(self._db) as db:
             turn = require_claim(db, claim)
             delivery = turn.delivery
-            require_head(db, delivery.branch_id, head)
             if delivery.pause_mode is None and (claim.checkpoint is None or reason is None):
                 raise CoreError("TURN_NOT_PAUSING", "轮次没有有效暂停意图")
-            db.execute(
-                """INSERT INTO turn_pauses (delivery_id, generation, mode, head_node_id, checkpoint)
-                   VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT (delivery_id, generation) DO UPDATE SET
-                       head_node_id = excluded.head_node_id, checkpoint = excluded.checkpoint""",
-                (
-                    delivery.delivery_id,
-                    delivery.execution_generation,
-                    delivery.pause_mode or "hard",
-                    head,
-                    payload,
-                ),
-            )
-            hold_paused(db, turn, reason)
+            save_checkpoint(db, turn, head, payload, reason)
             return read_turn(db, delivery.agent_id, turn.turn_id)

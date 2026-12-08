@@ -135,6 +135,7 @@ def _use_v12_schema(db: sqlite3.Connection) -> None:
 
 def _remove_turn_control(db: sqlite3.Connection) -> None:
     db.executescript("""
+        DROP TABLE human_input_requests;
         DROP TABLE managed_message_effects;
         DROP TABLE managed_tool_calls;
         DROP TABLE turn_control_requests;
@@ -592,7 +593,7 @@ def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, 
             ).fetchone() == (0,)
 
 
-@pytest.mark.parametrize("version", [15, 16])
+@pytest.mark.parametrize("version", [15, 16, 17])
 def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path, version):
     database = tmp_path / "paused.db"
     checkpoint = ExecutionCheckpoint([Message("user", "待继续")], 1, endpoint_revision="original")
@@ -613,7 +614,9 @@ def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path,
         )
         core.messages.controls.suspend(claim, core.action_chains.head(turn), checkpoint)
     with closing(sqlite3.connect(database)) as db, db:
-        db.execute("DROP TABLE managed_message_effects")
+        db.execute("DROP TABLE human_input_requests")
+        if version < 17:
+            db.execute("DROP TABLE managed_message_effects")
         if version == 15:
             db.execute("DROP TABLE managed_tool_calls")
         else:
@@ -639,7 +642,7 @@ def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path,
         with closing(sqlite3.connect(database)) as db:
             assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
             assert db.execute("SELECT call_id, result FROM managed_tool_calls").fetchall() == (
-                [("known", "{}")] if version == 16 else []
+                [("known", "{}")] if version >= 16 else []
             )
             assert db.execute("SELECT COUNT(*) FROM managed_message_effects").fetchone() == (0,)
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []

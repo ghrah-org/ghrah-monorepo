@@ -20,6 +20,7 @@ from ghrah.persistence.branch_configuration_schema import (
 )
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
+from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA
 from ghrah.persistence.message_schema import (
     MESSAGE_SCHEMA,
     ROOM_MESSAGE_INDEX,
@@ -30,7 +31,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 DEFAULT_AGENT_ID = "default"
 DEFAULT_SESSION_ID = "default"
 _DEFAULT_BRANCH_ID = "default"
@@ -200,7 +201,17 @@ SCHEMA = (
     SEED_NEW_SESSION,
     MANAGED_TOOL_SCHEMA,
     MANAGED_MESSAGE_SCHEMA,
+    *HUMAN_INPUT_SCHEMA,
 )
+
+
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table'", (name,)
+        ).fetchone()
+        is not None
+    )
 
 
 def initialize_database(db: sqlite3.Connection) -> None:
@@ -208,6 +219,8 @@ def initialize_database(db: sqlite3.Connection) -> None:
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
+        if not _has_table(db, "human_input_requests"):
+            raise ValueError("Core 数据库来自未合并的迁移分支")
         return
     if owner == APPLICATION_ID and 2 <= version < SCHEMA_VERSION:
         _upgrade_database(db, version)
@@ -288,6 +301,12 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 db.execute(MANAGED_TOOL_SCHEMA)
             if version < 17:
                 db.execute(MANAGED_MESSAGE_SCHEMA)
+            if (version >= 16 and not _has_table(db, "managed_tool_calls")) or (
+                version >= 17 and not _has_table(db, "managed_message_effects")
+            ):
+                raise ValueError("Core 数据库来自未合并的迁移分支")
+            for statement in HUMAN_INPUT_SCHEMA:
+                db.execute(statement)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

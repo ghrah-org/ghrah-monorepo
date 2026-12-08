@@ -51,7 +51,8 @@ export const TurnControls = defineComponent({
       return h("div", { class: "project-agent-actions", "aria-label": "轮次控制" }, [
         !props.abortOnly && state === "processing" && button("软暂停", "pause", "soft"),
         !props.abortOnly && executing && pause_mode !== "hard" && button("硬暂停", "pause", "hard"),
-        !props.abortOnly && state === "paused" && button("继续轮次", "resume"),
+        !props.abortOnly && state === "paused" && props.target.error !== "WAITING_HUMAN_INPUT"
+          && button("继续轮次", "resume"),
         (executing || held) && h("button", {
           type: "button", disabled: command.busy.value,
           onClick: (event: MouseEvent) => {

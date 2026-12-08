@@ -210,9 +210,18 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )
+
+            async def maintain_human_inputs() -> None:
+                while True:
+                    await asyncio.sleep(1)
+                    core.messages.human_inputs.maintain()
+
+            expiry = tasks.create_task(maintain_human_inputs())
             try:
                 await provider.serve()
             finally:
+                expiry.cancel()
+                await asyncio.gather(expiry, return_exceptions=True)
                 await execution.close()
                 importer.close()
                 library.close()

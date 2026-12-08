@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from ghrah.ability.builtin.fs_tools import FilesystemTools
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
+from ghrah.agents.ask import ASK
 from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.core import Core
 from ghrah.errors import CoreError
@@ -87,10 +88,11 @@ class AbilityLibrary:
             and conversation_member(row, "conversation")
         )
         # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
-        session_info = ToolRef("ghrah.core", "0.1.0", "session_info")
-        core_package = loaded.get((session_info.package, session_info.version))
-        readonly = (
-            (session_info,) if core_package is not None and core_package.origin == "builtin" else ()
+        readonly = tuple(
+            ref
+            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK)
+            if (package := loaded.get((ref.package, ref.version))) is not None
+            and package.origin == "builtin"
         )
         project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
         effects = (

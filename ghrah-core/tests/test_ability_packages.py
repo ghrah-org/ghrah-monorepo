@@ -41,6 +41,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
                 "ghrah.cluster",
                 "ghrah.core",
                 "ghrah.fs",
+                "ghrah.human_input",
                 "ghrah.project_message",
                 "ghrah.shell",
             ]
