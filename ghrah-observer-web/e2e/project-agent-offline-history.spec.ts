@@ -1,0 +1,120 @@
+import { expect, test, type Page } from "@playwright/test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { root, start } from "./observer-runtime.ts";
+
+test("AgentManager 停启保留动作链，空缓存页面可读离线历史", async ({ page, browser, request }) => {
+  test.setTimeout(60_000);
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-agent-offline-history-"));
+  const manifest = join(directory, "test.toml");
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    const workspace = join(directory, "workspace");
+    await mkdir(workspace);
+    const source = await readFile(join(root, "examples/subject-abilities.toml"), "utf8");
+    await writeFile(manifest, source.replaceAll("../ghrah-", root + "ghrah-")
+      .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
+      .replace('".ghrah-data/core-management"', JSON.stringify(join(directory, "core")))
+      .replace('".ghrah-data/abilities"', JSON.stringify(join(directory, "installed")))
+      .replace('workspace_roots = ["."]', `workspace_roots = [${JSON.stringify(directory)}]`)
+      + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n');
+    runtime = await start(manifest, join(directory, "control.sock"));
+    const url = runtime.url;
+
+    async function call(action: string, data: object) {
+      const response = await request.post(`${url}/api/${action}`, { data });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+    const project = (action: string, data: object) => call(`subject/project/${action}`, data);
+    const { project_id } = await project("project-create", {
+      request_id: "project", name: "离线轨迹项目",
+    });
+    await project("workspace-attach", {
+      project_id, request_id: "workspace", name: "工作区", path: workspace, expected_revision: 0,
+    });
+    const conversation = {
+      package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation",
+    };
+    const template = await call("subject/agent-templates/create", {
+      request_id: "template", config: { namespace: "history", name: "worker", abilities: [conversation] },
+    });
+    const { agent_id } = await project("project-agent-create", {
+      project_id, request_id: "agent", name: "历史协作者", template_id: template.template_id,
+      template_revision: 1, abilities: [conversation],
+    });
+    const identity = { project_id, agent_id };
+    const { room_id } = await project("room-create", { project_id, request_id: "room", name: "运行记录" });
+    const { session_id } = await project("room-member-add", { ...identity, room_id, expected_revision: 0 });
+    const firstRun = await project("project-agent-start", identity);
+    const readAgent = () => project("project-agent-get", identity);
+    async function send(text: string) {
+      const { deliveries: [delivery] } = await call("project-room/messages", {
+        ...identity, room_id, text, client_request_id: crypto.randomUUID(),
+      });
+      await expect.poll(async () => (await call("project-room/transcript", { project_id, room_id }))
+        .turns.find((turn: { turn_id: string }) => turn.turn_id === delivery.turn_id)?.state).toBe("completed");
+      return delivery.turn_id as string;
+    }
+    const firstTurn = await send("停止前执行");
+
+    async function openHistory(view: Page) {
+      await view.goto(url);
+      await view.getByRole("button", { name: "离线轨迹项目", exact: true }).click();
+      await view.getByRole("button", { name: "Agent 管理", exact: true }).click();
+      await view.getByRole("button", { name: "历史协作者", exact: true }).click();
+      const agent = view.getByRole("region", { name: "Agent 详情" });
+      await agent.getByText("Session 会话", { exact: true }).click();
+      await agent.getByLabel("查看会话").selectOption(session_id);
+      await agent.getByText("ActionChain", { exact: true }).click();
+      return agent;
+    }
+
+    const agent = await openHistory(page);
+    const canvas = agent.getByRole("group", { name: "ActionChain 画布" });
+    const firstNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
+    await firstNode.click();
+    const nodeDetail = agent.getByRole("region", { name: "节点详情" });
+    await expect(nodeDetail.getByText(firstTurn, { exact: true })).toBeVisible();
+    await agent.getByRole("button", { name: "停止 Agent", exact: true }).click();
+    await expect(agent.getByText("期望状态 · 保持停止", { exact: true })).toBeVisible();
+    await expect(firstNode).toHaveAttribute("aria-pressed", "true");
+    await expect(nodeDetail.getByText(firstTurn, { exact: true })).toBeVisible();
+
+    const coldContext = await browser.newContext();
+    try {
+      const cold = await coldContext.newPage();
+      await cold.route("**/project-agent-chain-history", (route) => route.continue({
+        postData: JSON.stringify({ ...route.request().postDataJSON(), limit: 2 }),
+      }));
+      const offline = await openHistory(cold);
+      await expect(offline.getByRole("button", { name: "启动 Agent", exact: true })).toBeVisible();
+      const history = offline.getByRole("region", { name: "ActionChain" });
+      await expect(history.getByLabel("分支").locator("option:checked")).toHaveText("main");
+      await history.getByRole("button", { name: "轮次完成", exact: true }).click();
+      await expect(history.getByRole("region", { name: "节点详情" })
+        .getByText(firstTurn, { exact: true })).toBeVisible();
+      await history.getByRole("button", { name: "加载更早节点" }).click();
+      await expect(history.getByRole("button", { name: "请求模型", exact: true })).toBeAttached();
+      expect((await readAgent()).runtime).toMatchObject({
+        phase: "disabled", desired_state: "stopped", instance_id: null,
+      });
+    } finally {
+      await coldContext.close();
+    }
+
+    const restarted = await project("project-agent-start", identity);
+    expect(restarted.instance_id).not.toBe(firstRun.instance_id);
+    const secondTurn = await send("重新启动后执行");
+    const chain = agent.getByRole("region", { name: "ActionChain" });
+    await chain.getByRole("button", { name: "刷新 ActionChain" }).click();
+    const completed = canvas.getByRole("button", { name: "轮次完成", exact: true });
+    await expect(completed).toHaveCount(2);
+    await completed.last().click();
+    await expect(nodeDetail.getByText(secondTurn, { exact: true })).toBeVisible();
+  } finally {
+    await runtime?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
