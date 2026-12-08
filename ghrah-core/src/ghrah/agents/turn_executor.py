@@ -1,7 +1,7 @@
 """Core 的结构化模型与工具循环，不依赖具体模型后端。"""
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -14,6 +14,7 @@ from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
@@ -247,16 +248,49 @@ class TurnExecutor:
         if not callable(measure) or len(inputs) != len(state.inputs):
             return
         budget = measure(inputs, (), call_id)
+        if self._compactions is not None:
+            self._messages.require_claim(claim)
+            self._compactions.observations.record_budget(claim, budget)
+            if budget.near_limit(_COMPACTION_WATERMARK):
+                budget = await self._compact_text(
+                    execution,
+                    model,
+                    signal,
+                    inputs,
+                    budget,
+                    lambda value: measure(value, (), call_id),
+                )
+                if self._messages.require_claim(claim).delivery.pause_mode:
+                    return
+        if not budget.fits_ipc:
+            raise ModelError("MODEL_INPUT_TOO_LARGE")
+        if budget.fits_model_context is False:
+            raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
+
+    async def _compact_text(
+        self,
+        execution: _Execution,
+        model: ToolModel,
+        signal: TurnSignal,
+        inputs: tuple[Message, ...],
+        budget: ModelInputBudget,
+        measure: Callable[[tuple[Message, ...]], ModelInputBudget],
+    ) -> ModelInputBudget:
+        claim, state = execution.claim, execution.state
+        compactions = self._compactions
         compaction_model = getattr(model, "for_compaction", None)
         if (
-            self._compactions is not None
-            and claim.checkpoint is None
-            and callable(compaction_model)
-            and budget.near_limit(_COMPACTION_WATERMARK)
-            and all(block.type == "text" for item in inputs for block in item.blocks)
+            compactions is None
+            or claim.checkpoint is not None
+            or not callable(compaction_model)
+            or any(block.type != "text" for item in inputs for block in item.blocks)
         ):
+            return budget
+        observations = compactions.observations
+        observations.record_automatic(claim, "running")
+        try:
             preview = await signal.work(
-                self._compactions.preview_for_turn(
+                compactions.preview_for_turn(
                     claim,
                     execution.head,
                     compaction_model(claim.configuration.configuration.model_endpoint),
@@ -265,23 +299,27 @@ class TurnExecutor:
                 )
             )
             if self._messages.require_claim(claim).delivery.pause_mode:
-                return
-            if preview is not None:
-                revised = measure(preview.inputs, (), call_id)
-                if (
-                    revised.encoded_bytes < budget.encoded_bytes
-                    and revised.fits_ipc
-                    and revised.fits_model_context is not False
-                ):
-                    head = self._compactions.adopt_for_turn(claim, preview)
-                    if head is not None:
-                        execution.head = head
-                        state.inputs = list(preview.inputs)
-                        budget = revised
-        if not budget.fits_ipc:
-            raise ModelError("MODEL_INPUT_TOO_LARGE")
-        if budget.fits_model_context is False:
-            raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
+                return budget
+            if preview is None:
+                observations.record_automatic(claim, "unchanged", "NO_COMPRESSIBLE_HISTORY")
+                return budget
+            revised = measure(preview.inputs)
+            if not revised.fits_ipc or revised.fits_model_context is False:
+                observations.record_automatic(claim, "unchanged", "SUMMARY_OVER_BUDGET")
+                return budget
+            if revised.encoded_bytes >= budget.encoded_bytes:
+                observations.record_automatic(claim, "unchanged", "SUMMARY_NOT_SHORTER")
+                return budget
+            head = compactions.adopt_for_turn(claim, preview, revised)
+        except (CoreError, ModelError) as exc:
+            if self._messages.require_claim(claim).delivery.pause_mode is None:
+                observations.record_automatic(claim, "failed", exc.code)
+            return budget
+        if head is None:
+            return budget
+        execution.head = head
+        state.inputs = list(preview.inputs)
+        return revised
 
     async def _tool(
         self,

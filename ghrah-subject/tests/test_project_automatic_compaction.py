@@ -35,7 +35,12 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
             dialog[contents[-1]] = contents
             output_limits[contents[-1]] = body.get("max_completion_tokens")
             text = "答" * (360 if token_window else 1250) if contents[-1] in initial else "收到"
-        return web.json_response({"choices": [{"message": {"content": text}}]})
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": text}}],
+                "usage": {"prompt_tokens": 34, "completion_tokens": 12},
+            }
+        )
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", infer)
@@ -139,6 +144,21 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
             assert len(summaries) == 1
             assert "记录0" in json.dumps(summaries[0], ensure_ascii=False)
             status = await summary_status(branch_id)
+            assert status["automatic"] == {
+                "turn_id": turn,
+                "state": "compacted" if success else "failed",
+                "reason": None if success else "MODEL_REQUEST_FAILED",
+            }
+            budget = status["budget"]
+            assert budget["ipc_limit_bytes"] == 56 * 1024
+            assert budget["encoded_bytes"] > 0
+            assert status["usage"]["dialogue"]["input_tokens"] == 34 * (
+                7 if mode == "hard-failure" else 8
+            )
+            if success:
+                assert status["usage"]["compaction"]["input_tokens"] == 34
+            else:
+                assert "compaction" not in status["usage"]
             if mode == "hard-failure":
                 transcript = await call(
                     "/api/project-room/transcript",
@@ -153,6 +173,10 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                 assert earlier is not None
                 if token_window:
                     assert output_limits[_TRIGGER] == 1000
+                    assert budget["context_window_tokens"] == 18_000
+                    assert budget["reserved_output_tokens"] == 1000
+                    assert budget["estimated_input_tokens"] < 17_000
+                    assert budget["model_endpoint"] == "budget-auto"
                 assert dialog[_TRIGGER][1] == f"{_PREFIX}\n{_SUMMARY}"
                 assert initial[0] not in dialog[_TRIGGER]
                 assert all(text in dialog[_TRIGGER] for text in initial[-4:])
@@ -167,8 +191,12 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                         "request_id": "fork-after-auto",
                     },
                 )
-                assert (await summary_status(later["branch_id"]))["summary"] == status["summary"]
+                fork_status = await summary_status(later["branch_id"])
+                assert fork_status["summary"] == status["summary"]
+                assert fork_status["budget"] is None and fork_status["automatic"] is None
+                assert fork_status["usage"] == {}
                 await send("确认派生输入", "check-fork", later["branch_id"])
                 assert dialog["确认派生输入"][1] == f"{_PREFIX}\n{_SUMMARY}"
+                assert (await summary_status(later["branch_id"]))["usage"]["dialogue"]["calls"] == 1
     finally:
         await runner.cleanup()

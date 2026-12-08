@@ -590,6 +590,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect(status.request).toMatchObject({ request_id, state: "done", outcome: "compacted" });
       expect(status.summary).toMatchObject({ node_id: expect.any(String), through_sequence: expect.any(String) });
       await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
+      await expect(compact.getByText(/最近一次预算预检.*模型窗口占用未知/)).toBeVisible();
+      await expect(compact.getByText(/压缩用量.*0\/1 次调用有计量/)).toBeVisible();
+      expect(status.usage).toMatchObject({ dialogue: { calls: 5 }, compaction: { calls: 1 } });
       expect(await call(statusPath, { ...branchScope, branch_id: earlier.branch_id })).toMatchObject({ summary: null });
       const later = await call(chainPath("fork"), {
         ...branchScope, node_id: status.summary.node_id, name: "压缩后分支", request_id: "after-compaction",
@@ -602,6 +605,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(compact.getByText(/摘要已覆盖至投递序号/)).toHaveCount(0);
       await branchPicker.selectOption(later.branch_id);
       await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
+      await expect(compact.getByText(/压缩用量/)).toHaveCount(0);
       expect((await post(statusPath, { ...branchScope, branch_id: earlier.branch_id, request_id })).status()).toBe(404);
       expect((await post(compactPath, {
         ...branchScope, expected_head: beforeCompaction.head_node_id, request_id: "stale-compaction",

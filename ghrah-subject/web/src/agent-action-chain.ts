@@ -157,7 +157,7 @@ export const AgentActionChain = defineComponent({
           }),
           branch && props.compactionEnabled && h(BranchCompaction, {
             key: branch.branch_id, api: props.api, scope: { ...props.scope, branch_id: branch.branch_id },
-            expectedHead: branch.head_node_id, editable: props.compactionEditable,
+            expectedHead: branch.head_node_id, refreshVersion: version.value, editable: props.compactionEditable,
             onSettled: () => { void read(); },
           }),
           branch && h(BranchHistory, {

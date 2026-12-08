@@ -45,3 +45,28 @@ BRANCH_COMPACTION_SCHEMA = (
     """,
     "CREATE INDEX branch_summary_session ON branch_summary_versions(session_id)",
 )
+
+BRANCH_OBSERVATION_SCHEMA = (
+    """
+    CREATE TABLE branch_context_observations (
+        branch_id TEXT PRIMARY KEY REFERENCES action_chain_branches(branch_id),
+        encoded_bytes INTEGER,
+        ipc_limit_bytes INTEGER,
+        estimated_input_tokens INTEGER,
+        context_window_tokens INTEGER,
+        reserved_output_tokens INTEGER,
+        budget_model_endpoint TEXT,
+        automatic_delivery_id TEXT REFERENCES deliveries(delivery_id),
+        automatic_generation INTEGER,
+        automatic_state TEXT
+            CHECK (automatic_state IN ('running', 'compacted', 'unchanged', 'failed')),
+        automatic_reason TEXT
+    )
+    """,
+    "ALTER TABLE model_usage ADD COLUMN branch_id TEXT REFERENCES action_chain_branches(branch_id)",
+    """UPDATE model_usage AS usage SET branch_id = (
+           SELECT d.branch_id FROM turns t JOIN deliveries d USING (delivery_id)
+           WHERE t.turn_id = usage.turn_id
+       ) WHERE purpose = 'dialogue'""",
+    "CREATE INDEX model_usage_by_branch ON model_usage(branch_id, purpose)",
+)

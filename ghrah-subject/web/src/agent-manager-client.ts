@@ -78,6 +78,17 @@ function nullable(value: unknown) {
   return value === null ? null : text(value);
 }
 
+function count(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError("分支用量数值无效");
+  }
+  return value;
+}
+
+function tokenCount(value: unknown): number | null {
+  return value === null ? null : count(value);
+}
+
 function rows<T>(input: unknown, decode: (item: unknown) => T) {
   if (!Array.isArray(input)) throw new TypeError("Agent 管理列表无效");
   return input.map(decode);
@@ -162,9 +173,23 @@ export function agentManagerApi(api: ManagementApi) {
         throw new TypeError("压缩状态分支不匹配");
       }
       const summary = status.summary === null ? null : record(status.summary);
+      const budget = status.budget == null ? null : record(status.budget);
+      const usage = status.usage === undefined ? {} : record(status.usage);
       return {
         request: status.request === null ? null : compaction(status.request, scope),
-        summary: summary && { nodeId: text(summary.node_id), throughSequence: text(summary.through_sequence) },
+        summary: summary && {
+          nodeId: text(summary.node_id), throughSequence: text(summary.through_sequence),
+          modelEndpoint: nullable(summary.model_endpoint ?? null),
+        },
+        budget: budget && {
+          encodedBytes: count(budget.encoded_bytes), ipcLimitBytes: count(budget.ipc_limit_bytes),
+          inputTokens: tokenCount(budget.estimated_input_tokens),
+          windowTokens: tokenCount(budget.context_window_tokens),
+          reservedOutputTokens: count(budget.reserved_output_tokens),
+          modelEndpoint: nullable(budget.model_endpoint),
+        },
+        automatic: automaticCompaction(status.automatic ?? null),
+        usage: { dialogue: branchUsage(usage.dialogue), compaction: branchUsage(usage.compaction) },
       };
     },
     async abilities(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<AgentAbility>> {
@@ -190,7 +215,47 @@ export function forkedBranch(value: unknown, scope: SessionScope, nodeId: string
 
 export interface BranchCompactionStatus {
   request: CompactionReceipt | null;
-  summary: { nodeId: string; throughSequence: string } | null;
+  summary: { nodeId: string; throughSequence: string; modelEndpoint: string | null } | null;
+  budget: {
+    encodedBytes: number;
+    ipcLimitBytes: number;
+    inputTokens: number | null;
+    windowTokens: number | null;
+    reservedOutputTokens: number;
+    modelEndpoint: string | null;
+  } | null;
+  automatic: {
+    state: "running" | "compacted" | "unchanged" | "failed" | "interrupted";
+    reason: string | null;
+  } | null;
+  usage: { dialogue: BranchUsage | null; compaction: BranchUsage | null };
+}
+
+export interface BranchUsage {
+  calls: number;
+  measuredCalls: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+
+function branchUsage(value: unknown): BranchUsage | null {
+  if (value === undefined) return null;
+  const row = record(value);
+  return {
+    calls: count(row.calls), measuredCalls: count(row.measured_calls),
+    inputTokens: tokenCount(row.input_tokens), outputTokens: tokenCount(row.output_tokens),
+  };
+}
+
+function automaticCompaction(value: unknown): BranchCompactionStatus["automatic"] {
+  if (value === null) return null;
+  const { state, reason } = record(value);
+  switch (state) {
+    case "running": case "compacted": case "unchanged": case "failed": case "interrupted":
+      return { state, reason: nullable(reason) };
+    default:
+      throw new TypeError("自动压缩状态无效");
+  }
 }
 
 export type CompactionReceipt =

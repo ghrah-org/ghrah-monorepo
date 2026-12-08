@@ -131,12 +131,21 @@ def _use_v12_schema(db: sqlite3.Connection) -> None:
 
 
 def _remove_turn_control(db: sqlite3.Connection) -> None:
+    _remove_branch_context_observations(db)
     db.executescript("""
         DROP TABLE branch_compaction_requests;
         DROP TABLE branch_summary_versions;
         DROP TABLE agent_execution_policies;
         DROP TABLE turn_control_requests;
         DROP TABLE turn_pauses;
+    """)
+
+
+def _remove_branch_context_observations(db: sqlite3.Connection) -> None:
+    db.executescript("""
+        DROP TABLE branch_context_observations;
+        DROP INDEX model_usage_by_branch;
+        ALTER TABLE model_usage DROP COLUMN branch_id;
     """)
 
 

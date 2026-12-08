@@ -12,7 +12,10 @@ from ghrah.persistence.action_chain_schema import (
     upgrade_action_chain,
     upgrade_controlled_action_chain,
 )
-from ghrah.persistence.branch_compaction_schema import BRANCH_COMPACTION_SCHEMA
+from ghrah.persistence.branch_compaction_schema import (
+    BRANCH_COMPACTION_SCHEMA,
+    BRANCH_OBSERVATION_SCHEMA,
+)
 from ghrah.persistence.branch_configuration_schema import (
     BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
@@ -31,7 +34,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -179,6 +182,7 @@ SCHEMA = (
     AGENT_EXECUTION_POLICIES,
     *CONTEXT_SCHEMA,
     *BRANCH_COMPACTION_SCHEMA,
+    *BRANCH_OBSERVATION_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
 )
@@ -256,20 +260,23 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
                 migrate_branch_configurations(db)
                 db.execute(SEED_NEW_SESSION)
-            _backfill_room_roots(db)
-            _backfill_usage_generations(db)
-            db.execute("DROP TRIGGER action_chain_settle_turn")
-            db.execute("DROP TRIGGER action_chain_check_turn")
-            if version < 15:
-                upgrade_controlled_deliveries(db)
-                for statement in TURN_CONTROL_SCHEMA:
+            if version < 17:
+                _backfill_room_roots(db)
+                _backfill_usage_generations(db)
+                db.execute("DROP TRIGGER action_chain_settle_turn")
+                db.execute("DROP TRIGGER action_chain_check_turn")
+                if version < 15:
+                    upgrade_controlled_deliveries(db)
+                    for statement in TURN_CONTROL_SCHEMA:
+                        db.execute(statement)
+                upgrade_controlled_action_chain(db, summarized=True)
+                if version < 16:
+                    db.execute(AGENT_EXECUTION_POLICIES)
+                for statement in BRANCH_COMPACTION_SCHEMA:
                     db.execute(statement)
-            upgrade_controlled_action_chain(db, summarized=True)
-            if version < 16:
-                db.execute(AGENT_EXECUTION_POLICIES)
-            for statement in BRANCH_COMPACTION_SCHEMA:
+                anchor_session_summaries(db)
+            for statement in BRANCH_OBSERVATION_SCHEMA:
                 db.execute(statement)
-            anchor_session_summaries(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

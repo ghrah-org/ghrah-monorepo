@@ -13,8 +13,10 @@ from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease, compaction_scope
+from ghrah.agents.branch_context_observations import BranchContextObservations
 from ghrah.agents.directory import require_run, require_session
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
+from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.queries import adopted_summary, summary_history, turn_record
 from ghrah.communication.records import DeliveryClaim, TurnRecord
@@ -69,6 +71,7 @@ class BranchCompactions:
 
     def __init__(self, db: sqlite3.Connection, chains: ActionChains, usage: ModelUsage) -> None:
         self._db, self._chains, self._usage = db, chains, usage
+        self.observations = BranchContextObservations(db)
 
     def submit(
         self, agent_id: str, session_id: str, branch_id: str, expected_head: str, request_id: str
@@ -116,9 +119,8 @@ class BranchCompactions:
         ).fetchone()
         if request_id is not None and row is None:
             raise CoreError("NOT_FOUND", "分支的压缩请求不存在")
-        summary = adopted_summary(
-            self._db, session_id, head, compaction_scope(self._db, agent_id, session_id)
-        )
+        scope = compaction_scope(self._db, agent_id, session_id)
+        summary = adopted_summary(self._db, session_id, head, scope)
         return {
             "session_id": session_id,
             "branch_id": branch_id,
@@ -131,6 +133,8 @@ class BranchCompactions:
             }
             if summary
             else None,
+            **self.observations.read(branch_id),
+            "usage": self._usage.for_branch(branch_id, scope[1] if scope else None),
         }
 
     def _head(self, agent: str, session: str, branch: str) -> str:
@@ -191,7 +195,7 @@ class BranchCompactions:
         output = await model.step(history.inputs, ())
         endpoint = lease.model_endpoint
         if isinstance(output, MeteredReply):
-            self._usage.record_compaction(history.last, output)
+            self._usage.record_compaction(history.last, output, branch_id=lease.branch_id)
             if output.error:
                 raise ModelError(output.error)
             endpoint, output = output.endpoint, output.text
@@ -225,10 +229,7 @@ class BranchCompactions:
         end = offset + len(history.replaced)
         if end >= len(inputs) or inputs[offset:end] != history.replaced:
             return None
-        try:
-            draft = await self._draft(lease, history, model, expected_revision)
-        except CoreError, ModelError:
-            return None
+        draft = await self._draft(lease, history, model, expected_revision)
         context = (
             *inputs[:offset],
             Message("user", "此前对话摘要：\n" + draft.text),
@@ -236,7 +237,9 @@ class BranchCompactions:
         )
         return CompactionPreview(lease, draft, context)
 
-    def adopt_for_turn(self, claim: DeliveryClaim, preview: CompactionPreview) -> str | None:
+    def adopt_for_turn(
+        self, claim: DeliveryClaim, preview: CompactionPreview, budget: ModelInputBudget
+    ) -> str | None:
         """使用原轮次的分支写权结算预览，分支暂停后保留原始输入。"""
         lease = preview.lease
         delivery = claim.turn.delivery
@@ -251,7 +254,10 @@ class BranchCompactions:
             if require_claim(db, claim).delivery.pause_mode:
                 return None
             require_head(db, lease.branch_id, lease.expected_head)
-            return self._insert_version(lease, preview.draft)
+            node_id = self._insert_version(lease, preview.draft)
+            self.observations.record_budget(claim, budget)
+            self.observations.record_automatic(claim, "compacted")
+            return node_id
 
     async def compact(
         self,

@@ -70,14 +70,24 @@ class ModelUsage:
 
     def record(self, claim: DeliveryClaim, reply: MeteredReply) -> None:
         """记录对话模型回执和它实际占用的领取代次。"""
-        self._record(claim.turn, reply, "dialogue", claim.turn.delivery.execution_generation)
+        delivery = claim.turn.delivery
+        self._record(
+            claim.turn, reply, "dialogue", delivery.execution_generation, delivery.branch_id
+        )
 
-    def record_compaction(self, through: TurnRecord, reply: MeteredReply) -> None:
-        """按覆盖轮次记录独立压缩调用的用量。"""
-        self._record(through, reply, "compaction", 0)
+    def record_compaction(
+        self, through: TurnRecord, reply: MeteredReply, *, branch_id: str | None = None
+    ) -> None:
+        """记录压缩调用的用量，分支压缩归于实际发起压缩的分支。"""
+        self._record(through, reply, "compaction", 0, branch_id)
 
     def _record(
-        self, turn: TurnRecord, reply: MeteredReply, purpose: str, execution_generation: int
+        self,
+        turn: TurnRecord,
+        reply: MeteredReply,
+        purpose: str,
+        execution_generation: int,
+        branch_id: str | None,
     ) -> None:
         usage = reply.usage
         self._db.execute(
@@ -85,8 +95,8 @@ class ModelUsage:
             INSERT INTO model_usage (
                 call_id, agent_id, session_id, turn_id, room_id, endpoint, model, purpose,
                 recorded_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                execution_generation
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                execution_generation, branch_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(call_id) DO NOTHING
             """,
             (
@@ -104,8 +114,21 @@ class ModelUsage:
                 usage.cache_read_tokens if usage else None,
                 usage.cache_write_tokens if usage else None,
                 execution_generation,
+                branch_id,
             ),
         )
+
+    def for_branch(self, branch_id: str, room_id: str | None) -> dict[str, dict]:
+        """按调用用途读出分支实际消耗，保留供应商未回传的计量缺项。"""
+        rows = self._db.execute(
+            f"""SELECT purpose, {TOTALS} FROM model_usage
+                WHERE branch_id = ? AND room_id IS ? GROUP BY purpose""",
+            (branch_id, room_id),
+        )
+        return {
+            row["purpose"]: {key: row[key] for key in row.keys() if key != "purpose"}
+            for row in rows
+        }
 
     def summary(self, agent_id: str, window: str, room_id: str | None) -> dict:
         """汇总选定 Agent 与 Room 的回执，并返回最多二十个端点分组。"""
