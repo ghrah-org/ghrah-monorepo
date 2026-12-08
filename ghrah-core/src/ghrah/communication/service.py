@@ -41,6 +41,7 @@ from ghrah.communication.records import (
     RoomAddress,
     TurnRecord,
 )
+from ghrah.communication.room_history import archive_history, history_bounds
 from ghrah.communication.submission import Submission
 from ghrah.communication.turn_control import TurnControl, interrupt, require_claim, require_head
 from ghrah.errors import CoreError
@@ -178,10 +179,18 @@ class MessageService:
         return tuple(turn_record(row) for row in rows)
 
     def room_turns(
-        self, room: RoomAddress, *, before: int | None = None, limit: int = 20
+        self, room: RoomAddress, *, before: int | None = None, after: int = 0, limit: int = 20
     ) -> tuple[TurnRecord, ...]:
         """从最新向前读取 Room 的真实投递，游标排除已见记录。"""
-        return recent_turns(self._db, room, before, limit)
+        return recent_turns(self._db, room, before, limit, after=after)
+
+    def room_archive_through(self, room: RoomAddress) -> int:
+        """读取自动和手动归档共同确定的位置。"""
+        return history_bounds(self._db, room)[0]
+
+    def archive_room_history(self, room: RoomAddress) -> bool:
+        """在 Core 写入 Room 的手动归档位置。"""
+        return archive_history(self._db, room)
 
     def room_tool_statuses(
         self, room: RoomAddress, turn_ids: tuple[str, ...]

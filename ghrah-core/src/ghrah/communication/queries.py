@@ -261,6 +261,7 @@ def recent_turns(
     limit: int,
     *,
     target: DeliveryTarget | None = None,
+    after: int = 0,
 ) -> tuple[TurnRecord, ...]:
     """从持久投递倒序读取 Room 或单一会话的轮次。"""
     validate_page(0 if before is None else before, limit)
@@ -269,9 +270,10 @@ def recent_turns(
         TURN_VIEW
         + """
         WHERE m.project_id IS ? AND m.room_id IS ? AND (? IS NULL OR d.sequence < ?)
+          AND d.sequence > ?
     """
     )
-    arguments = (project_id, room_id, before, before)
+    arguments = (project_id, room_id, before, before, after)
     if target is not None:
         query += " AND d.agent_id = ? AND d.session_id = ?"
         arguments += (target.agent_id, target.session_id)

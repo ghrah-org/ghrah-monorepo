@@ -16,11 +16,12 @@ from .validation import resource_id
 SEND = "room_chat_send"
 READ = "room_chat_read"
 SET_DEFAULT = "room_member_set_default_branch"
-ACTIONS = (SEND, READ, SET_DEFAULT)
+ARCHIVE = "room_chat_archive_history"
+ACTIONS = (SEND, READ, SET_DEFAULT, ARCHIVE)
 CORE = "/scheme/message/project-room"
 
 
-def browser_routes(*, set_default: bool = False) -> list[dict[str, str]]:
+def browser_routes(*, set_default: bool = False, archive: bool = False) -> list[dict[str, str]]:
     """保留正式聊天的同源 HTTP 路径。"""
     routes = [
         {"method": "POST", "path": "/api/project-room/transcript", "action": READ},
@@ -29,6 +30,10 @@ def browser_routes(*, set_default: bool = False) -> list[dict[str, str]]:
     if set_default:
         routes.append(
             {"method": "POST", "path": "/api/project-room/default-branch", "action": SET_DEFAULT}
+        )
+    if archive:
+        routes.append(
+            {"method": "POST", "path": "/api/project-room/transcript/archive", "action": ARCHIVE}
         )
     return routes
 
@@ -178,4 +183,20 @@ class RoomChat:
                 ],
             },
             "NO_EFFECT",
+        )
+
+    async def archive(
+        self, context: ProviderContext, /, *, project_id: str, room_id: str
+    ) -> ProviderResult:
+        """校验 Room 可写，再归档较早的聊天记录。"""
+        project = self._projects.get(project_id=project_id)
+        room = self._rooms.get(project_id=project_id, room_id=room_id)
+        if project["archived"] or room["archived"]:
+            raise SubjectError("ROOM_READ_ONLY", "此 Room 只读")
+        return await call_message_port(
+            self._caller,
+            context,
+            CORE,
+            "room_history_archive",
+            {"project_id": project_id, "room_id": room_id},
         )

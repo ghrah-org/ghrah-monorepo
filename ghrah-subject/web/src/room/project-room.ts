@@ -29,6 +29,7 @@ interface Snapshot {
   readonly attachments_enabled?: boolean;
   readonly turns: readonly Turn[];
   readonly next_before: string | null;
+  readonly archive_through: string;
 }
 
 interface RoomView {
@@ -50,12 +51,16 @@ function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
   if (!object(input) || input.project_id !== scope.projectId || input.room_id !== scope.roomId
       || typeof input.title !== "string" || typeof input.read_only !== "boolean"
       || !Array.isArray(input.turns) || !input.turns.every(isTurn)
-      || (input.next_before !== null && !turnSequence(input.next_before))) {
+      || (input.next_before !== null && !turnSequence(input.next_before))
+      || (input.archive_through !== undefined && input.archive_through !== "0"
+          && !turnSequence(input.archive_through))) {
     throw new TypeError("无法读取 Project Room 轮次");
   }
   return {
     project_id: scope.projectId, room_id: scope.roomId, title: input.title,
-    read_only: input.read_only, attachments_enabled: input.attachments_enabled === true, turns: input.turns, next_before: input.next_before,
+    read_only: input.read_only, attachments_enabled: input.attachments_enabled === true,
+    turns: input.turns, next_before: input.next_before,
+    archive_through: typeof input.archive_through === "string" ? input.archive_through : "0",
   };
 }
 
@@ -175,6 +180,9 @@ export default defineComponent({
     const issue = ref("");
     const olderIssue = ref("");
     const loadingOlder = ref(false);
+    const archivingHistory = ref(false);
+    const archiveStatus = ref("");
+    const archiveFailed = ref(false);
     const now = ref(Date.now());
     const lifetime = new AbortController();
     let timer: number | undefined;
@@ -198,12 +206,20 @@ export default defineComponent({
       turns.value = [...indexed.values()].sort((a, b) => BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1);
     }
 
-    async function refreshPage() {
+    async function refreshPage(resetHistory = false) {
       try {
         const page = await read();
         if (lifetime.signal.aborted) return;
-        const saved = position();
-        if (!loadedEarlier) before.value = page.next_before;
+        const saved = resetHistory ? { bottom: true, offset: 0, scrollTop: 0 } : position();
+        if (resetHistory) {
+          turns.value = [];
+          loadedEarlier = false;
+        }
+        if (!loadedEarlier) {
+          before.value = page.next_before;
+          const through = BigInt(page.archive_through);
+          turns.value = turns.value.filter((turn) => BigInt(turn.sequence) > through);
+        }
         snapshot.value = page;
         verified.value = true;
         merge(page.turns);
@@ -227,13 +243,14 @@ export default defineComponent({
         restore(saved);
       } catch (error) {
         if (lifetime.signal.aborted) return;
+        if (resetHistory) throw error;
         const code = error instanceof Error && "code" in error ? error.code : undefined;
         issue.value = code === "NOT_FOUND" ? "此 Project 下没有该 Room。" : "暂时无法读取轮次，正在重试。";
       }
     }
 
     function refresh(): Promise<void> {
-      if (lifetime.signal.aborted) return Promise.resolve();
+      if (lifetime.signal.aborted || archivingHistory.value) return Promise.resolve();
       if (pending) return pending;
       clearTimeout(timer);
       pending = refreshPage().finally(() => {
@@ -247,7 +264,7 @@ export default defineComponent({
     }
 
     async function earlier() {
-      if (loadingOlder.value || !before.value) return;
+      if (loadingOlder.value || archivingHistory.value || !before.value) return;
       loadingOlder.value = true;
       olderIssue.value = "";
       const scroller = history.value;
@@ -265,6 +282,35 @@ export default defineComponent({
         if (!lifetime.signal.aborted) olderIssue.value = "暂时无法读取更早的轮次。";
       } finally {
         loadingOlder.value = false;
+      }
+    }
+
+    async function archiveHistory() {
+      if (archivingHistory.value || loadingOlder.value || !verified.value || snapshot.value?.read_only)
+        return;
+      archivingHistory.value = true;
+      archiveStatus.value = "";
+      archiveFailed.value = false;
+      clearTimeout(timer);
+      try {
+        const result = await host.request(`${TRANSCRIPT}/archive`, "POST", {
+          body: { project_id: scope.projectId, room_id: scope.roomId },
+          signal: lifetime.signal,
+        });
+        if (!object(result) || typeof result.changed !== "boolean")
+          throw new TypeError("无法读取 Room 历史归档结果");
+        await pending;
+        if (lifetime.signal.aborted) return;
+        await refreshPage(true);
+        archiveStatus.value = result.changed ? "已归档较早的历史。" : "没有更多可归档的消息。";
+      } catch {
+        if (lifetime.signal.aborted) return;
+        archiveFailed.value = true;
+        archiveStatus.value = "无法更新历史归档。";
+      } finally {
+        archivingHistory.value = false;
+        clearTimeout(timer);
+        if (!lifetime.signal.aborted) timer = window.setTimeout(refresh, 1500);
       }
     }
 
@@ -292,6 +338,8 @@ export default defineComponent({
 
     return () => {
       const current = snapshot.value;
+      const archivedNext = current && current.archive_through !== "0" && before.value
+        && BigInt(before.value) <= BigInt(current.archive_through) + 1n;
       const composer: ProjectComposerScope = {
         ...address,
         memberRevision: props.scope.memberRevision,
@@ -311,7 +359,14 @@ export default defineComponent({
             props.scope.memberCount !== undefined && h("p", { class: "project-room-meta" }, `${props.scope.memberCount} 位成员`),
             current?.read_only && h("p", "此 Room 只读。"),
             issue.value && h("p", { role: "status" }, issue.value),
+            archiveStatus.value && h("p", { role: archiveFailed.value ? "alert" : "status" },
+              archiveStatus.value),
           ]),
+          props.scope.historyArchiveEnabled && verified.value && current && !current.read_only
+            && turns.value.length > 0 && h("button", {
+              type: "button", disabled: archivingHistory.value || loadingOlder.value,
+              onClick: archiveHistory,
+            }, "归档较早消息"),
           current && props.scope.openDetails && h("button", {
             type: "button", "aria-haspopup": "dialog", "aria-controls": props.scope.detailsId,
             "aria-expanded": props.scope.detailsOpen, onClick: props.scope.openDetails,
@@ -324,7 +379,9 @@ export default defineComponent({
           }, [
             h("div", { class: "project-room-column" }, [
               before.value && h("div", { class: "project-room-pager" }, [
-                h("button", { type: "button", disabled: loadingOlder.value, onClick: earlier }, "读取更早的轮次"),
+                h("button", {
+                  type: "button", disabled: loadingOlder.value || archivingHistory.value, onClick: earlier,
+                }, archivedNext ? "加载更多归档消息" : "读取更早的轮次"),
                 olderIssue.value && h("p", { role: "alert" }, olderIssue.value),
               ]),
               current && !turns.value.length && h("p", { class: "project-room-empty" }, "暂无消息。"),

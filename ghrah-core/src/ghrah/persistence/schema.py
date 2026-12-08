@@ -4,6 +4,7 @@ import sqlite3
 
 from ghrah.agents.directory import AgentSession
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
+from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
 from ghrah.persistence.action_chain_schema import (
     ACTION_CHAIN_SCHEMA,
     ACTION_CHAIN_TRIGGERS,
@@ -35,7 +36,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -148,6 +149,7 @@ SCHEMA = (
     """,
     "CREATE UNIQUE INDEX active_agent_run ON agent_runs (agent_id) WHERE active = 1",
     *MESSAGE_SCHEMA,
+    ROOM_HISTORY_SCHEMA,
     """
     CREATE TABLE ability_packages (
         package TEXT NOT NULL,
@@ -300,6 +302,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
             _upgrade_branch_execution(db)
+            if version < 20:
+                db.execute(ROOM_HISTORY_SCHEMA)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

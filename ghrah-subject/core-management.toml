@@ -23,7 +23,7 @@ actions = [
 
 [providers.core-abilities.schemes.project-room-messages]
 contract = "ghrah.project-room-messages/v1"
-actions = ["room_message_append", "room_transcript_read", "room_branch_check", "room_model_attachment"]
+actions = ["room_message_append", "room_transcript_read", "room_branch_check", "room_history_archive", "room_model_attachment"]
 
 [providers.core-abilities.bindings.project-room-messages]
 path = "/scheme/message/project-room"

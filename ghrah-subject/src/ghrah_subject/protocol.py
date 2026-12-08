@@ -28,7 +28,7 @@ from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
-from .room_chat import READ, SEND, SET_DEFAULT, RoomChat
+from .room_chat import ARCHIVE, READ, SEND, SET_DEFAULT, RoomChat
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .room_members import RoomMembers
 from .rooms import Rooms
@@ -107,6 +107,7 @@ ADMISSION_WRITES = frozenset(
         EXECUTION_CONFIGURE,
         BRANCH_COMPACT,
         SEND,
+        ARCHIVE,
         SET_DEFAULT,
         agent_messages.SEND,
         agent_messages.MANAGED_SEND,
@@ -223,6 +224,7 @@ class ProjectProtocol:
                 {
                     SEND: chat.send,
                     READ: chat.read,
+                    ARCHIVE: chat.archive,
                     SET_DEFAULT: chat.set_default_branch,
                     agent_messages.SEND: messages.send,
                     agent_messages.GET: messages.get,

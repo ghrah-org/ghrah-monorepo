@@ -145,7 +145,12 @@ async def run() -> None:
         if room_chat_enabled and (not agent_routes or not required_chat <= set(observer_actions)):
             raise ValueError("启用 room_chat 需要项目 Agent 控制通道和 Observer 聊天动作许可")
         set_default = room_chat.SET_DEFAULT in observer_actions
-        chat_routes = room_chat.browser_routes(set_default=set_default) if room_chat_enabled else []
+        archive_history = room_chat_enabled and room_chat.ARCHIVE in observer_actions
+        chat_routes = (
+            room_chat.browser_routes(set_default=set_default, archive=archive_history)
+            if room_chat_enabled
+            else []
+        )
         chat_actions = [route["action"] for route in chat_routes]
         attachments_enabled = set(room_attachments.ACTIONS) <= set(observer_actions)
         attachment_actions = room_attachments.ACTIONS if attachments_enabled else ()
@@ -389,6 +394,7 @@ async def run() -> None:
                         "agent_sessions": sessions_enabled,
                         **manager_flags,
                         "room_chat": room_chat_enabled,
+                        "room_history_archive": archive_history,
                     }
                 return ProviderResult(result, "NO_EFFECT")
 

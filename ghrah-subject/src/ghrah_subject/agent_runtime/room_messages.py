@@ -16,7 +16,8 @@ CONTRACT = "ghrah.project-room-messages/v1"
 APPEND = "room_message_append"
 READ = "room_transcript_read"
 CHECK = "room_branch_check"
-ACTIONS = (APPEND, READ, CHECK)
+ARCHIVE = "room_history_archive"
+ACTIONS = (APPEND, READ, CHECK, ARCHIVE)
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 SENDER = "project-room-viewer"
@@ -131,7 +132,12 @@ class RoomMessages:
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """校验项目聊天请求形状并分发。"""
-        handler = {APPEND: self.append, READ: self.read, CHECK: self.check_branch}[action]
+        handler = {
+            APPEND: self.append,
+            READ: self.read,
+            CHECK: self.check_branch,
+            ARCHIVE: self.archive,
+        }[action]
         try:
             signature(handler).bind(**arguments)
         except TypeError as exc:
@@ -187,6 +193,22 @@ class RoomMessages:
     def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:
         """按持久顺序读最近一页或更早一页，限制返回体积。"""
         room = RoomAddress(project_id, room_id)
-        rows = self._messages.room_turns(room, before=history_before(before), limit=PAGE_SIZE + 1)
+        cursor = history_before(before)
+        through = self._messages.room_archive_through(room)
+        after = through if cursor is None or cursor > through + 1 else 0
+        rows = self._messages.room_turns(room, before=cursor, after=after, limit=PAGE_SIZE + 1)
         tools = self._messages.room_tool_statuses(room, tuple(row.turn_id for row in rows))
-        return turn_page(rows, tools=tools)
+        page = turn_page(rows, tools=tools).value
+        return ProviderResult(
+            {
+                **page,
+                "next_before": page["next_before"] or (str(after + 1) if after else None),
+                "archive_through": str(through),
+            },
+            "NO_EFFECT",
+        )
+
+    def archive(self, *, project_id: str, room_id: str) -> ProviderResult:
+        """手动归档已完成的旧轮次。"""
+        changed = self._messages.archive_room_history(RoomAddress(project_id, room_id))
+        return ProviderResult({"changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

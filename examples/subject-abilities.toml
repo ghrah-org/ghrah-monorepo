@@ -150,7 +150,7 @@ actions = [
     "project_list", "project_create", "project_get", "project_update",
     "project_archive", "project_restore",
     "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
-    "room_chat_read", "room_chat_send", "instance_storage_read",
+    "room_chat_read", "room_chat_send", "room_chat_archive_history", "instance_storage_read",
     "room_attachment_reserve", "room_attachment_begin", "room_attachment_append",
     "room_attachment_finish", "room_attachment_abort", "room_attachment_read",
     "room_member_list", "room_member_add", "room_member_remove", "room_member_set_default_branch",
@@ -178,7 +178,7 @@ actions = [
 subject = "subject"
 resource = "core-abilities"
 actions = ["catalog_list", "project_agent_create", "project_agent_get", "project_agent_configure",
-    "project_room_session", "room_message_append", "room_transcript_read", "room_branch_check", "project_agent_usage",
+    "project_room_session", "room_message_append", "room_transcript_read", "room_history_archive", "room_branch_check", "project_agent_usage",
     "project_agent_sessions", "project_agent_session_history",
     "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",

@@ -216,6 +216,7 @@ export default defineComponent({
       const roomScope: ProjectRoomScope | undefined = tab?.kind === "room" ? {
         projectId: tab.projectId, roomId: tab.roomId, viewportKey: tab,
         turnControlEnabled: viewed?.agent_turn_control,
+        historyArchiveEnabled: viewed?.room_history_archive,
         memberRevision: shownRoom?.revision, memberCount: shownRoom?.member_summary?.count,
         detailsId: drawerId, detailsOpen: Boolean(roomInDrawer && projectInDrawer),
         openDetails: () => openDetails(tab.projectId, tab.roomId),

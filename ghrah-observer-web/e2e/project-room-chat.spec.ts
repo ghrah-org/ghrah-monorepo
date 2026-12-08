@@ -121,6 +121,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
 
     const external = { ...scope, project_id: foreign.project_id };
     expect((await post("project-room/transcript", external)).status()).toBe(404);
+    expect((await post("project-room/transcript/archive", external)).status()).toBe(404);
     expect((await post("subject/project/project-agent-usage", { ...external, agent_id })).status()).toBe(404);
     const sessionScope = { project_id, agent_id };
     const readSessions = () => call("subject/project/project-agent-sessions", sessionScope);
@@ -552,6 +553,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await call("subject/project/room-archive", { ...scope, expected_revision: removed.revision });
     await expect(room.getByLabel("消息", { exact: true })).toBeDisabled();
     await expect(card).toBeVisible();
+    expect((await post("project-room/transcript/archive", scope)).status()).toBe(409);
     await call("subject/project/project-agent-stop", sessionScope);
     expect((await readSessions()).items).toContainEqual(expect.objectContaining({
       session_id: member.session_id, room: { room_id, name: "工作讨论更新", archived: true },
@@ -649,6 +651,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect((await readSession(secondMember.session_id)).turns).toEqual(expect.arrayContaining([
         expect.objectContaining({ text: "另一间 Room 的文本" }),
       ]));
+      for (let index = 1; index <= 6; index++) await sendSecond(`归档验收 ${index}`);
+      const secondScope = { project_id, room_id: secondRoom.room_id };
+      await expect.poll(async () => (await call("project-room/transcript", secondScope)).turns.filter(
+        (turn: { state: string }) => turn.state === "completed",
+      )).toHaveLength(12);
       const heldTurn = await sendSecond(stopText);
       const stopping = controls.getByRole("list", { name: "活动与挂起轮次" });
       await expect.poll(() => prompts.at(-1)).toMatchObject({
@@ -662,6 +669,22 @@ with AgentsConfig(Path(sys.argv[1])) as config:
         mode: "hard", turn_id: heldTurn.deliveries[0].turn_id,
       });
       await expect(stopping.getByText(/已暂停/)).toBeVisible();
+
+      const secondUrl = new URL(previous.pathname + previous.search, runtime.url);
+      secondUrl.searchParams.set("room", secondRoom.room_id);
+      await page.goto(secondUrl.href);
+      const archiveButton = room.getByRole("button", { name: "归档较早消息" });
+      await archiveButton.click();
+      await expect(room.getByText("已归档较早的历史。")).toBeVisible();
+      const archivedMessage = room.getByText("近期一", { exact: true });
+      await expect(archivedMessage).toHaveCount(0);
+      await expect(room.getByText("归档验收 6", { exact: true })).toBeAttached();
+      const more = room.getByRole("button", { name: "加载更多归档消息" });
+      await more.click();
+      await expect(archivedMessage).toBeVisible();
+      await page.reload();
+      await expect(more).toBeVisible();
+      await expect(archivedMessage).toHaveCount(0);
     } finally {
       await controls.close();
     }
