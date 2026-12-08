@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from ghrah.agents.model_usage import TokenUsage, token_count
+from ghrah.agents.turn_state import ToolCall
 from ghrah.chat.actor import ModelError
 
 
@@ -13,6 +14,7 @@ class EndpointReply:
     text: str | None
     usage: TokenUsage | None
     error: str | None = None
+    tool_calls: tuple[ToolCall, ...] = ()
 
     def require_text(self) -> str:
         """为固定聊天调用端保留文本和失败码契约。"""

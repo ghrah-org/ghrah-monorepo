@@ -34,9 +34,9 @@ def _model_scope(identity: dict, arguments: dict) -> None:
     if (
         purpose not in ("dialogue", "compaction")
         or not required <= arguments.keys()
-        or not arguments.keys() <= required | {"messages", "attachment_token"}
+        or not arguments.keys() <= required | {"messages", "attachment_token", "tools"}
         or (
-            "attachment_token" in arguments
+            ({"attachment_token", "tools"} & arguments.keys())
             and (purpose != "dialogue" or "messages" not in arguments)
         )
         or len(encode_payload(arguments)) > MAX_INPUT_BYTES
@@ -111,7 +111,13 @@ async def run() -> None:
                 limits = model.token_limits if isinstance(model, EndpointModel) else None
                 if "messages" not in arguments:
                     return ProviderResult(
-                        {"revision": revision, "token_limits": limits.wire() if limits else None},
+                        {
+                            "revision": revision,
+                            "token_limits": limits.wire() if limits else None,
+                            "supports_tool_calls": (
+                                isinstance(model, EndpointModel) and model.supports_tool_calls
+                            ),
+                        },
                         "NO_EFFECT",
                     )
                 if (

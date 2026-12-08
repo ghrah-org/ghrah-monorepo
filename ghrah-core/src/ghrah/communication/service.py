@@ -4,10 +4,12 @@ import sqlite3
 from collections.abc import Sequence
 from uuid import uuid4
 
+from ghrah.ability.access import AbilityAccess
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.turn_contracts import TurnAdmission
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
@@ -17,10 +19,13 @@ from ghrah.communication.acceptance import (
     branch_session,
 )
 from ghrah.communication.dispatch import claim_next, scheduling_status
+from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
     TURN_VIEW,
+    RoomToolStatus,
     read_turn,
     recent_turns,
+    room_tool_statuses,
     turn_context,
     turn_record,
     validate_page,
@@ -152,6 +157,12 @@ class MessageService:
                 source, tuple(targets), submission, kind, allow_new=allow_new
             )
 
+    def send_managed(
+        self, abilities: AbilityAccess, project: str, address: ManagedCallAddress, arguments: dict
+    ) -> tuple[dict[str, str], bool]:
+        """在同一 Core 事务提交持久消息并留下逻辑调用回执。"""
+        return send_managed(self._db, self._acceptance, abilities, project, address, arguments)
+
     def sent_message(self, run: AgentRun, message_id: str) -> tuple[TurnRecord, ...]:
         """活动发送者按消息标识读回自己的投递和回复。"""
         require_run(self._db, run)
@@ -171,6 +182,12 @@ class MessageService:
     ) -> tuple[TurnRecord, ...]:
         """从最新向前读取 Room 的真实投递，游标排除已见记录。"""
         return recent_turns(self._db, room, before, limit)
+
+    def room_tool_statuses(
+        self, room: RoomAddress, turn_ids: tuple[str, ...]
+    ) -> dict[str, list[RoomToolStatus]]:
+        """读取当前 Room 中这些轮次的受管工具状态。"""
+        return room_tool_statuses(self._db, room, turn_ids)
 
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""

@@ -41,37 +41,45 @@ class ExecutionCheckpoint:
     iterations: int = 0
     reply: str | None = None
     endpoint_revision: str | None = None
+    uncompressed_history: tuple[int, int] | None = None
 
     def encode(self) -> str:
         """将冻结的模型输入与执行位置一起持久化。"""
-        return json.dumps(
-            [
-                1,
-                self.iterations,
-                self.reply,
-                self.endpoint_revision,
-                [_input(item) for item in self.inputs],
-            ],
-            ensure_ascii=False,
-            allow_nan=False,
-        )
+        payload = [
+            1,
+            self.iterations,
+            self.reply,
+            self.endpoint_revision,
+            [_input(item) for item in self.inputs],
+        ]
+        if self.uncompressed_history is not None:
+            payload[0] = 2
+            payload.append(self.uncompressed_history)
+        return json.dumps(payload, ensure_ascii=False, allow_nan=False)
 
     @classmethod
     def decode(cls, raw: str) -> ExecutionCheckpoint:
         """读取持久化版本，无法安全继续时返回明确错误。"""
         try:
-            version, iterations, reply, revision, inputs = json.loads(raw)
+            history = None
+            match json.loads(raw):
+                case [1, iterations, reply, revision, list() as inputs]:
+                    pass
+                case [2, iterations, reply, revision, list() as inputs, [start, end]] if (
+                    type(start) is int and type(end) is int and 0 <= start <= end < len(inputs)
+                ):
+                    history = (start, end)
+                case _:
+                    raise ValueError
             if (
-                version != 1
-                or type(iterations) is not int
+                type(iterations) is not int
                 or iterations < 0
                 or (reply is not None and not isinstance(reply, str))
                 or (revision is not None and not isinstance(revision, str))
-                or not isinstance(inputs, list)
                 or not inputs
             ):
                 raise ValueError
-            return cls([_read(item) for item in inputs], iterations, reply, revision)
+            return cls([_read(item) for item in inputs], iterations, reply, revision, history)
         except (ValueError, TypeError, CoreError) as exc:
             raise CoreError("CHECKPOINT_UNAVAILABLE", "轮次检查点无法读取") from exc
 

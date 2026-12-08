@@ -3,6 +3,7 @@
 from inspect import signature
 
 from ghrah.chat.content import block_text, content_blocks
+from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
 from ghrah.communication.submission import Submission
 from ghrah.core import Core
@@ -95,12 +96,17 @@ def history_before(before: str | None) -> int | None:
     return int(before)
 
 
-def turn_page(rows: tuple[TurnRecord, ...]) -> ProviderResult:
+def turn_page(
+    rows: tuple[TurnRecord, ...], *, tools: dict[str, list[RoomToolStatus]] | None = None
+) -> ProviderResult:
     """返回按时间正序的一页轮次，并限制返回体积。"""
     page = []
     remaining = PAGE_BYTES
     for row in rows:
         item = turn_wire(row)
+        statuses = tools.get(row.turn_id) if tools else None
+        if statuses:
+            item["tool_calls"] = statuses
         size = len(encode_payload(item))
         if len(page) == PAGE_SIZE or size > remaining:
             break
@@ -180,8 +186,7 @@ class RoomMessages:
 
     def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:
         """按持久顺序读最近一页或更早一页，限制返回体积。"""
-        return turn_page(
-            self._messages.room_turns(
-                RoomAddress(project_id, room_id), before=history_before(before), limit=PAGE_SIZE + 1
-            )
-        )
+        room = RoomAddress(project_id, room_id)
+        rows = self._messages.room_turns(room, before=history_before(before), limit=PAGE_SIZE + 1)
+        tools = self._messages.room_tool_statuses(room, tuple(row.turn_id for row in rows))
+        return turn_page(rows, tools=tools)

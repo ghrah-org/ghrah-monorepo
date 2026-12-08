@@ -14,6 +14,7 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.model_usage import ModelUsage
 from ghrah.agents.turn_contracts import TurnAdmission
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
@@ -103,6 +104,10 @@ class Core:
         """读取轮次中当前和上一次模型可见回复。"""
         return self._executor.active_reply(run)
 
+    def active_managed_call(self, run: AgentRun) -> ManagedCallAddress | None:
+        """读取当前受管工具的领取和逻辑地址。"""
+        return self._executor.active_managed_call(run)
+
 
 @contextmanager
 def open_core(
@@ -138,7 +143,7 @@ def open_core(
                 usage,
                 contexts,
                 compactions,
-                TurnExecutor(messages, abilities, usage, compactions),
+                TurnExecutor(db, messages, abilities, usage, compactions),
             )
         finally:
             retire_runs(db)

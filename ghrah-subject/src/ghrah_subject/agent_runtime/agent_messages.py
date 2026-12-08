@@ -1,6 +1,7 @@
 """从已领取轮次写入 Project Agent 定向消息。"""
 
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.communication.records import BranchTarget, MessageKind
 from ghrah.communication.submission import Submission
 from ghrah.core import Core
@@ -49,6 +50,23 @@ class AgentMessages:
             allow_new=allow_new,
         )
         return receipt_result(receipt, request_id)
+
+    def send_managed(self, *, project_id: str, address: dict, arguments: dict) -> ProviderResult:
+        """提交 Subject 已确认范围的受管逻辑消息。"""
+        if (
+            not isinstance(arguments, dict)
+            or not {"target_agent_id", "branch_id", "text"} <= arguments.keys()
+            or not arguments.keys() <= {"target_agent_id", "branch_id", "text", "kind"}
+            or arguments.get("kind", "request") not in ("request", "notification")
+        ):
+            raise CoreError("INVALID_ARGUMENT", "定向消息参数无效")
+        receipt, created = self._core.messages.send_managed(
+            self._core.abilities,
+            project_id,
+            ManagedCallAddress.decode(address),
+            arguments,
+        )
+        return ProviderResult(receipt, "EFFECT_OCCURRED" if created else "NO_EFFECT")
 
     def get(
         self, *, project_id: str, agent_id: str, instance_id: str, message_id: str

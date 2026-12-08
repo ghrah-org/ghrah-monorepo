@@ -10,11 +10,13 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
+from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
 
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
 from .model_receipts import EndpointReply, read_usage
+from .model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 
 CHAT = "openai.chat_completions"
@@ -43,6 +45,9 @@ class EndpointModel:
         self.supports_vision = endpoint.capabilities.supports_vision
         connection = endpoint.connection
         self.format = connection.api_format
+        self.supports_tool_calls = (
+            self.format == CHAT and endpoint.capabilities.supports_function_calling is True
+        )
         if self.format not in ENDPOINTS:
             raise ConfigurationError("Agentconf 端点接口格式尚不支持文本聊天")
         default, suffix = ENDPOINTS[self.format]
@@ -126,25 +131,48 @@ class EndpointModel:
         self, messages: tuple[Message, ...], token: str | None = None, read: ReadBlock | None = None
     ) -> EndpointReply:
         """调用模型并保留计量，即使收到的输出无法用于当前轮次。"""
-        if not any(message.blocks for message in messages):
-            return await self._send(self._request(messages))
+        body = self._request(messages)
+        dialogue = body["input"] if self.format == RESPONSES else body["messages"]
+        selected = (item for item in messages if self.format == CHAT or item.role != "system")
+        await self._attach_assets(list(zip(dialogue, selected, strict=True)), token, read)
+        return await self._send(body)
+
+    async def generate_tool_step(
+        self,
+        inputs: tuple[ModelInput, ...],
+        tools: tuple[ToolDefinition, ...],
+        token: str | None,
+        read: ReadBlock,
+    ) -> EndpointReply:
+        """在已验证的 Chat Completions 端点续跑工具对话。"""
+        if not self.supports_tool_calls:
+            raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+        dialogue = chat_dialogue(inputs)
+        sources = (item for item in inputs if isinstance(item, Message))
+        targets = (item for item in dialogue if item["role"] != "tool" and "tool_calls" not in item)
+        await self._attach_assets(list(zip(targets, sources, strict=True)), token, read)
+        body = {"model": self.model, "messages": dialogue}
+        if tools:
+            body["tools"] = [{"type": "function", "function": tool} for tool in tools]
+        return await self._send(body)
+
+    async def _attach_assets(
+        self, messages: list[tuple[dict, Message]], token: str | None, read: ReadBlock | None
+    ) -> None:
+        with_blocks = [(target, source) for target, source in messages if source.blocks]
+        if not with_blocks:
+            return
         if token is None or read is None:
             raise ModelError("MODEL_ATTACHMENT_UNSUPPORTED")
         if self.supports_vision is False and any(
-            block.type == "image" for message in messages for block in message.blocks
+            block.type == "image" for _, source in with_blocks for block in source.blocks
         ):
             raise ModelError("MODEL_IMAGE_UNSUPPORTED")
-        body = self._request(messages)
-        dialogue = body["input"] if self.format == RESPONSES else body["messages"]
-        selected = [item for item in messages if self.format == CHAT or item.role != "system"]
         remaining = MAX_MODEL_ASSET_BYTES
-        for target, source in zip(dialogue, selected, strict=True):
-            if not source.blocks:
-                continue
+        for target, source in with_blocks:
             blocks, total = await model_content(source, token, read, remaining)
             remaining -= total
             target["content"] = [self._wire_content(block) for block in blocks]
-        return await self._send(body)
 
     def _wire_content(self, block: dict) -> dict:
         if self.format == CHAT:
@@ -185,6 +213,12 @@ class EndpointModel:
             raise ModelError("MODEL_UNAVAILABLE") from exc
         usage = read_usage(self.format, result.get("usage")) if isinstance(result, dict) else None
         try:
+            if self.format == CHAT and (message := result["choices"][0]["message"]).get(
+                "tool_calls"
+            ):
+                if "tools" not in body:
+                    raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+                return EndpointReply(None, usage, tool_calls=read_chat_calls(message))
             return EndpointReply(self._response(result), usage)
         except ModelError as exc:
             return EndpointReply(None, usage, exc.code)

@@ -6,14 +6,17 @@ from pathlib import Path
 
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
+from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.execution_policy import MAX_TURN_SLOTS
-from ghrah.core import open_core
+from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.integration.identity import StaticIdentityConfig
+from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from ..agent_messages import CORE_MANAGED_SEND
 from . import room_model_assets
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
@@ -21,6 +24,7 @@ from .ability_settings import ability_ports
 from .project_agents import ACTIONS as AGENT_ACTIONS
 from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
+from .project_message_tool import DirectedMessageTool
 from .room_messages import ACTIONS as ROOM_ACTIONS
 from .room_messages import CONTRACT as ROOM_CONTRACT
 from .room_messages import SCHEME as ROOM_SCHEME
@@ -28,6 +32,7 @@ from .room_messages import RoomMessages
 from .workspace import workspace_client
 
 MOUNT = "/scheme/ability/default"
+_SUBJECT = Subject("ghrah", "subject", "service").ref
 HTTP_ROOT = "/api/core/ability"
 ACTIONS = [
     "catalog_list",
@@ -75,10 +80,17 @@ async def run() -> None:
         with open_core(Path(config["data_dir"]) / "core.sqlite3") as core:
             workspace = workspace_client(config, worker.caller)
             filesystem, mcp = ability_ports(config, worker.caller, workspace)
+            directed = DirectedMessageTool(core, worker.caller)
+
+            def builtin_handlers(
+                runtime: Core, library: AbilityLibrary
+            ) -> dict[ToolRef, ToolHandler]:
+                return {**core_tools(runtime, library), DIRECTED_SEND: directed.send}
+
             library = AbilityLibrary(
                 core,
                 Path(install_root) if install_root else None,
-                core_tools,
+                builtin_handlers,
                 filesystem=filesystem,
                 mcp=mcp,
                 shell=workspace.shell_handler if workspace and workspace.shell_enabled else None,
@@ -112,6 +124,8 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 actions = sorted(set(scheme["actions"]) & set(grant["allowed_actions"]))
+                if context.principal != _SUBJECT and CORE_MANAGED_SEND in actions:
+                    actions.remove(CORE_MANAGED_SEND)
                 if not actions:
                     raise ProviderFault(
                         "ACCESS_DENIED", "缺少 Ability 动作许可", effect="NO_EFFECT"

@@ -3,6 +3,7 @@
 import sqlite3
 
 from ghrah.agents.directory import AgentSession
+from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.persistence.action_chain_schema import (
     ACTION_CHAIN_SCHEMA,
     ACTION_CHAIN_TRIGGERS,
@@ -34,7 +35,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -54,6 +55,33 @@ CREATE TABLE project_agent_sources (
     template_revision INTEGER NOT NULL CHECK (template_revision > 0),
     max_iterations INTEGER NOT NULL,
     communication_timeout REAL NOT NULL
+)
+"""
+
+MANAGED_TOOL_SCHEMA = """
+CREATE TABLE managed_tool_calls (
+    turn_id TEXT NOT NULL REFERENCES turns(turn_id),
+    model_step INTEGER NOT NULL CHECK (model_step > 0),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    visible_text TEXT NOT NULL,
+    binding_id TEXT,
+    tool_ref TEXT,
+    model_generation INTEGER NOT NULL CHECK (model_generation > 0),
+    model_instance_id TEXT NOT NULL,
+    configuration_node_id TEXT NOT NULL,
+    endpoint_revision TEXT,
+    execution_generation INTEGER,
+    state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'returned')),
+    result TEXT,
+    error_code TEXT,
+    PRIMARY KEY (turn_id, model_step, position),
+    UNIQUE (turn_id, call_id),
+    CHECK ((binding_id IS NULL) = (tool_ref IS NULL)),
+    CHECK ((state = 'pending') = (execution_generation IS NULL)),
+    CHECK ((state = 'returned') = (result IS NOT NULL))
 )
 """
 
@@ -185,6 +213,8 @@ SCHEMA = (
     *BRANCH_OBSERVATION_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
+    MANAGED_TOOL_SCHEMA,
+    MANAGED_MESSAGE_SCHEMA,
 )
 
 
@@ -260,28 +290,42 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
                 migrate_branch_configurations(db)
                 db.execute(SEED_NEW_SESSION)
-            if version < 17:
+            if version < 16:
                 _backfill_room_roots(db)
                 _backfill_usage_generations(db)
+            if version < 15:
                 db.execute("DROP TRIGGER action_chain_settle_turn")
                 db.execute("DROP TRIGGER action_chain_check_turn")
-                if version < 15:
-                    upgrade_controlled_deliveries(db)
-                    for statement in TURN_CONTROL_SCHEMA:
-                        db.execute(statement)
-                upgrade_controlled_action_chain(db, summarized=True)
-                if version < 16:
-                    db.execute(AGENT_EXECUTION_POLICIES)
-                for statement in BRANCH_COMPACTION_SCHEMA:
+                upgrade_controlled_deliveries(db)
+                for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
-                anchor_session_summaries(db)
-            for statement in BRANCH_OBSERVATION_SCHEMA:
-                db.execute(statement)
+            _upgrade_branch_execution(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     finally:
         db.execute("PRAGMA foreign_keys = ON")
+
+
+def _upgrade_branch_execution(db: sqlite3.Connection) -> None:
+    # 两条候选分支使用过相同的 v16 和 v17，按已有表判断缺少哪一侧的迁移。
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    if "agent_execution_policies" not in tables:
+        db.execute(AGENT_EXECUTION_POLICIES)
+    if "managed_tool_calls" not in tables:
+        db.execute(MANAGED_TOOL_SCHEMA)
+    if "managed_message_effects" not in tables:
+        db.execute(MANAGED_MESSAGE_SCHEMA)
+    if "branch_summary_versions" not in tables:
+        db.execute("DROP TRIGGER IF EXISTS action_chain_settle_turn")
+        db.execute("DROP TRIGGER IF EXISTS action_chain_check_turn")
+        upgrade_controlled_action_chain(db, summarized=True)
+        for statement in BRANCH_COMPACTION_SCHEMA:
+            db.execute(statement)
+        anchor_session_summaries(db)
+    if "branch_context_observations" not in tables:
+        for statement in BRANCH_OBSERVATION_SCHEMA:
+            db.execute(statement)
 
 
 def _backfill_room_roots(db: sqlite3.Connection) -> None:

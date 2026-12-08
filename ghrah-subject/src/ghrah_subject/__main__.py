@@ -230,7 +230,13 @@ async def run() -> None:
                             if action in published_actions
                         ]
                     else:
-                        actions = protocol.open(path, grant["allowed_actions"])
+                        allowed = [
+                            action
+                            for action in grant["allowed_actions"]
+                            if action != agent_messages.MANAGED_SEND
+                            or context.principal == agent_messages.CORE_PRINCIPAL
+                        ]
+                        actions = protocol.open(path, allowed)
                     if not actions:
                         raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
                 except SubjectError as exc:

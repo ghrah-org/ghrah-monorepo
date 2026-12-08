@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from typing import TypedDict
 
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
@@ -42,6 +43,15 @@ _VISIBLE_HISTORY = """d.session_id = ? AND (
         AND NOT EXISTS (SELECT 1 FROM action_chain_nodes n
                         WHERE n.turn_id = t.turn_id AND n.kind = 'turn_started'))
 )"""
+
+
+class RoomToolStatus(TypedDict):
+    """Room 可以随原轮次回读的工具调用状态。"""
+
+    call_id: str
+    name: str
+    state: str
+    error: str | None
 
 
 def turn_record(row: sqlite3.Row) -> TurnRecord:
@@ -267,3 +277,49 @@ def recent_turns(
         arguments += (target.agent_id, target.session_id)
     rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
     return tuple(turn_record(row) for row in rows)
+
+
+def room_tool_statuses(
+    db: sqlite3.Connection, room: RoomAddress, turn_ids: tuple[str, ...]
+) -> dict[str, list[RoomToolStatus]]:
+    """按当前页轮次批量读取调用状态，保留模型批次顺序。"""
+    if not turn_ids:
+        return {}
+    rows = db.execute(
+        """SELECT c.turn_id, c.call_id, c.tool_name,
+                  CASE WHEN effect.message_id IS NULL THEN c.error_code END AS error_code,
+                  CASE
+                    WHEN effect.message_id IS NOT NULL THEN 'completed'
+                    WHEN c.error_code IN ('TOOL_INTERRUPTED', 'TOOL_EFFECT_UNKNOWN') THEN 'unknown'
+                    WHEN c.error_code IS NOT NULL THEN 'failed'
+                    WHEN c.state = 'returned' THEN 'completed'
+                    WHEN c.state = 'running' THEN CASE
+                        WHEN d.state = 'processing'
+                         AND c.execution_generation = d.execution_generation THEN 'running'
+                        ELSE 'unknown'
+                    END
+                    WHEN d.state IN ('completed', 'failed', 'interrupted') THEN 'skipped'
+                    ELSE 'queued'
+                  END AS display_state
+           FROM json_each(?) page
+           JOIN managed_tool_calls c ON c.turn_id = page.value
+           JOIN turns t ON t.turn_id = c.turn_id
+           JOIN deliveries d USING (delivery_id)
+           JOIN messages m ON m.message_id = d.message_id
+           LEFT JOIN managed_message_effects effect ON effect.turn_id = c.turn_id
+                AND effect.model_step = c.model_step AND effect.position = c.position
+           WHERE m.project_id = ? AND m.room_id = ?
+           ORDER BY c.turn_id, c.model_step, c.position""",
+        (json.dumps(turn_ids), room.project_id, room.room_id),
+    )
+    calls: dict[str, list[RoomToolStatus]] = {}
+    for row in rows:
+        calls.setdefault(row["turn_id"], []).append(
+            {
+                "call_id": row["call_id"],
+                "name": row["tool_name"],
+                "state": row["display_state"],
+                "error": row["error_code"],
+            }
+        )
+    return calls

@@ -1,28 +1,40 @@
 """在 Project 授权边界转交受管 Agent 的定向消息。"""
 
 from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
 from .agent_access import ProjectAgentAccess
 from .agent_store import AgentStore
 from .message_port import call_message_port
+from .rooms import Rooms
+from .storage import SubjectError
 from .validation import resource_id
 
 SEND = "message_send"
 GET = "message_get"
-ACTIONS = (SEND, GET)
+MANAGED_SEND = "project_agent_managed_message_send"
+ACTIONS = (SEND, GET, MANAGED_SEND)
 CORE_SEND = "project_agent_message_send"
 CORE_GET = "project_agent_message_get"
+CORE_MANAGED_SEND = "project_agent_managed_message_commit"
+CORE_PRINCIPAL = Subject("ghrah", "core-abilities", "service").ref
 
 
 class AgentMessages:
     """从调用进程域核定发件人，并限定收件人属于同一个 Project。"""
 
     def __init__(
-        self, caller: KernelClient, path: str, access: ProjectAgentAccess, agents: AgentStore
+        self,
+        caller: KernelClient,
+        path: str,
+        access: ProjectAgentAccess,
+        agents: AgentStore,
+        rooms: Rooms,
     ) -> None:
         self._caller, self._path, self._access, self._agents = caller, path, access, agents
+        self._rooms = rooms
 
     async def send(
         self,
@@ -53,6 +65,35 @@ class AgentMessages:
                 "kind": kind,
                 "allow_new": not target["archived"],
             },
+        )
+
+    async def send_managed(
+        self, context: ProviderContext, /, *, project_id: str, address: dict, arguments: dict
+    ) -> ProviderResult:
+        """持有 Subject 准入锁核对原会话和收件人，再由 Core 原子验权提交。"""
+        if context.principal != CORE_PRINCIPAL:
+            raise SubjectError("ACCESS_DENIED", "受管消息入口仅供 Core 使用")
+        if not isinstance(address, dict) or not isinstance(arguments, dict):
+            raise SubjectError("INVALID_ARGUMENT", "受管定向消息格式无效")
+        sender = resource_id(address.get("agent_id"))
+        session = resource_id(address.get("session_id"))
+        target = resource_id(arguments.get("target_agent_id"))
+        resource_id(arguments.get("branch_id"))
+        self._agents.writable(project_id, sender)
+        self._agents.writable(project_id, target)
+        self._access.require_instance(project_id, sender, resource_id(address.get("instance_id")))
+        room = self._rooms.agent_session_room(project_id, sender, session)
+        if room is not None and (
+            room["archived"]
+            or not self._rooms.agent_session_room(project_id, sender, session, active=True)
+        ):
+            raise SubjectError("ROOM_READ_ONLY", "发件 Room 已归档或移除该 Agent")
+        return await call_message_port(
+            self._caller,
+            context,
+            self._path,
+            CORE_MANAGED_SEND,
+            {"project_id": project_id, "address": address, "arguments": arguments},
         )
 
     async def get(

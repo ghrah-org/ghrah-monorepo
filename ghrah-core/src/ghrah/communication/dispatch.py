@@ -201,6 +201,10 @@ def _admission(
 def _text_only(db: sqlite3.Connection, turn: TurnRecord, checkpoint: str | None) -> bool:
     if checkpoint is None:
         return not turn_has_attachments(db, turn)
+    if db.execute(
+        "SELECT 1 FROM managed_tool_calls WHERE turn_id = ? LIMIT 1", (turn.turn_id,)
+    ).fetchone():
+        return False
     inputs = ExecutionCheckpoint.decode(checkpoint).inputs
     return all(
         isinstance(item, Message) and all(b.type == "text" for b in item.blocks) for item in inputs

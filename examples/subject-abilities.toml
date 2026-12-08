@@ -190,6 +190,7 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
     "project_agent_execution_configure",
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "project_agent_message_send", "project_agent_message_get",
+    "project_agent_managed_message_commit",
 ]
 
 [[access]]
@@ -208,7 +209,7 @@ resource = "subject"
 actions = [
     "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
     "workspace_permission_preview", "workspace_shell_execute", "room_attachment_read",
-    "project_agent_turn_admission",
+    "project_agent_turn_admission", "project_agent_managed_message_send",
 ]
 
 [[access]]

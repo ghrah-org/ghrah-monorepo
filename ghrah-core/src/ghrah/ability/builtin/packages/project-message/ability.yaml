@@ -1,0 +1,61 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity:
+  namespace: ghrah
+  name: project_message
+  version: 0.1.0
+title: Project Messages
+description: Send a durable directed message to an independent branch in the current Project.
+members:
+- namespace: ghrah
+  name: project_message
+  member: ghrah.project_message.send
+  type: operation
+  version: null
+  ability_type: kernel
+  axes:
+    visible: true
+    bind: true
+  data:
+    title: Send to Branch
+    description: Send a request or notification to an independent branch of a Project Agent.
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [target_agent_id, branch_id, text]
+      properties:
+        target_agent_id:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
+        branch_id:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        kind:
+          type: string
+          enum: [request, notification]
+          default: request
+    output_schema:
+      type: object
+      additionalProperties: false
+      required: [message_id, delivery_id, turn_id, branch_id]
+      properties:
+        message_id: {type: string}
+        delivery_id: {type: string}
+        turn_id: {type: string}
+        branch_id: {type: string}
+    tags: [communication]
+    effects: ['project:message']
+    permissions: {}
+    resources: {}
+    execution:
+      mode: request
+      timeout_ms: 5000
+      cancellation: unsupported
+      on_revoke: drain
+      retry: never
+    expose: true
+    path: ghrah/project_message/operations/send.py

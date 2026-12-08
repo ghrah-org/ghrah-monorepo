@@ -61,6 +61,8 @@ class AbilityAccess:
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._skills: set[ToolRef] = set()
         self._conversations: frozenset[ToolRef] = frozenset()
+        self._readonly: frozenset[ToolRef] = frozenset()
+        self._effects: frozenset[ToolRef] = frozenset()
         self.catalog = AbilityCatalog(db)
 
     def replace_package_members(
@@ -69,11 +71,23 @@ class AbilityAccess:
         skills: Iterable[ToolRef],
         *,
         conversations: Iterable[ToolRef] = (),
+        readonly: Iterable[ToolRef] = (),
+        managed_effects: Iterable[ToolRef] = (),
     ) -> None:
         """替换由当前宿主能力包发布的执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
         self._skills = set(skills)
         self._conversations = frozenset(conversations)
+        self._readonly = frozenset(readonly) & handlers.keys()
+        self._effects = frozenset(managed_effects) & handlers.keys()
+
+    def trusted_managed(self, ref: ToolRef) -> bool:
+        """检查当前是否装配经验证的受管入口。"""
+        return ref in self._readonly or ref in self._effects
+
+    def trusted_managed_effect(self, ref: ToolRef) -> bool:
+        """检查当前是否装配有独立提交边界的受管效果入口。"""
+        return ref in self._effects
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
         if self.conversation_available(ref):
@@ -229,9 +243,14 @@ class AbilityAccess:
         return tuple(tool for tool in bound if self.executable(tool.ref))
 
     async def execute(
-        self, run: AgentRun, bound: BoundTool, arguments: dict[str, JsonValue]
+        self,
+        run: AgentRun,
+        bound: BoundTool,
+        arguments: dict[str, JsonValue],
+        *,
+        managed: bool = False,
     ) -> ToolOutcome:
-        """重新核定精确绑定后，由注入的效果宿主执行工具。"""
+        """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
         require_run(self._db, run)
         row = self._db.execute(
             VISIBLE_TOOLS + " AND b.binding_id = ?", (run.agent_id, bound.binding_id)
@@ -239,6 +258,8 @@ class AbilityAccess:
         if row is None:
             raise CoreError("ABILITY_DENIED", "工具绑定已失效")
         ref = ToolRef(row["package"], row["version"], row["member"])
+        if managed and (ref != bound.ref or not self.trusted_managed(ref)):
+            raise CoreError("ABILITY_DENIED", "受管工具执行入口已变更")
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(

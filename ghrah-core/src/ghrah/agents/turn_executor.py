@@ -1,7 +1,8 @@
 """Core 的结构化模型与工具循环，不依赖具体模型后端。"""
 
 import asyncio
-from collections.abc import Callable, Coroutine
+import sqlite3
+from collections.abc import Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -12,21 +13,29 @@ from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.managed_tools import (
+    LogicalToolCall,
+    ManagedToolLedger,
+    managed_tool_error,
+    managed_tools,
+)
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
-from ghrah.agents.turn_contracts import ModelInputBudget
+from ghrah.agents.turn_budget import TurnBudget
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
 from ghrah.chat.actor import Message, ModelError
+from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
+from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
 
 MAX_TOOL_CALLS = 8
-_COMPACTION_WATERMARK = 85
 
 
 class _HardPauseError(Exception):
@@ -68,6 +77,7 @@ class _ActiveCall:
     claim: DeliveryClaim
     visible_text: str
     previous_text: str
+    address: ManagedCallAddress | None = None
 
 
 @dataclass(slots=True)
@@ -94,16 +104,19 @@ class TurnExecutor:
 
     def __init__(
         self,
+        db: sqlite3.Connection,
         messages: MessageService,
         abilities: AbilityAccess,
         usage: ModelUsage,
-        compactions: BranchCompactions | None = None,
+        compactions: BranchCompactions,
     ) -> None:
+        self._db = db
+        self._ledger = ManagedToolLedger(db)
         self._messages = messages
         self._chains = messages.action_chains
         self._abilities = abilities
         self._usage = usage
-        self._compactions = compactions
+        self._budget = TurnBudget(messages, compactions, usage)
         self._current: ContextVar[_ActiveCall | None] = ContextVar("ability_call", default=None)
 
     def active_session(self, run: AgentRun) -> str | None:
@@ -120,6 +133,14 @@ class TurnExecutor:
             return None
         self._messages.require_claim(current.claim)
         return current.visible_text, current.previous_text
+
+    def active_managed_call(self, run: AgentRun) -> ManagedCallAddress | None:
+        """读取当前受管工具的可信地址并重新核对领取。"""
+        current = self._current.get()
+        if current is None or current.claim.run != run:
+            return None
+        self._messages.require_claim(current.claim)
+        return current.address
 
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """领取并推进一个待处理轮次，调用之间重新校验领取与授权。"""
@@ -171,9 +192,11 @@ class TurnExecutor:
         inputs: list[ModelInput] = (
             [Message("system", config.system_prompt)] if config.system_prompt else []
         )
+        start = len(inputs)
         inputs.extend(self._messages.context(claim))
+        history = (start, len(inputs))
         inputs.append(claim.turn.message.prompt())
-        return ExecutionCheckpoint(inputs)
+        return ExecutionCheckpoint(inputs, uncompressed_history=history)
 
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
         claim, state = execution.claim, execution.state
@@ -192,15 +215,27 @@ class TurnExecutor:
             ),
             "",
         )
+        managed = getattr(model, "managed_tool_calls", False) is True
+        if managed:
+            previous_text = await self._resume_tool_batch(execution, signal, previous_text)
         seen = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
         budget = claim.configuration.configuration.max_iterations
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             if budget >= 0 and state.iterations >= budget:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
-            tools = self._abilities.tools(claim.run) if claim.turn.delivery.exclusive else ()
+            if managed:
+                tools = (
+                    managed_tools(self._abilities, claim)
+                    if getattr(model, "supports_tool_calls", False) is True
+                    else ()
+                )
+            else:
+                tools = self._abilities.tools(claim.run) if claim.turn.delivery.exclusive else ()
             call_id = uuid4().hex
-            if state.iterations == 0 and not tools:
-                await self._prepare_budget(execution, model, signal, call_id)
+            if managed or (state.iterations == 0 and not tools):
+                await self._budget.prepare(
+                    execution, model, signal, tools, call_id, managed=managed
+                )
                 if self._messages.require_claim(claim).delivery.pause_mode:
                     return
             self._step(execution, "model_requested", call_id=call_id)
@@ -213,12 +248,22 @@ class TurnExecutor:
             if receipt:
                 if receipt.error is not None:
                     raise ModelError(receipt.error)
+                if receipt.tool_calls:
+                    if not managed or not tools:
+                        raise CoreError("ABILITY_DENIED", "模型未获得受管工具声明")
+                    self._plan_tool_batch(execution, receipt.tool_calls, tools, seen)
+                    previous_text = await self._resume_tool_batch(execution, signal, previous_text)
+                    continue
                 answer = receipt.text
             if isinstance(answer, str):
                 self._require_conversation(claim, model)
                 state.reply = answer
                 return
-            if not isinstance(answer, ToolCall) or not isinstance(answer.visible_text, str):
+            if (
+                managed
+                or not isinstance(answer, ToolCall)
+                or not isinstance(answer.visible_text, str)
+            ):
                 raise CoreError("INVALID_MODEL_OUTPUT", "模型返回了无效的轮次动作")
             identifier(answer.call_id, "工具调用标识")
             if answer.call_id in seen or len(seen) >= MAX_TOOL_CALLS:
@@ -235,91 +280,132 @@ class TurnExecutor:
             seen.add(answer.call_id)
             state.inputs.extend((answer, ToolResult(answer.call_id, result)))
 
-    async def _prepare_budget(
+    def _plan_tool_batch(
         self,
         execution: _Execution,
-        model: ToolModel,
-        signal: TurnSignal,
-        call_id: str,
+        calls: tuple[ToolCall, ...],
+        tools: tuple[BoundTool, ...],
+        seen: set[str],
     ) -> None:
-        claim, state = execution.claim, execution.state
-        measure = getattr(model, "measure_input", None)
-        inputs = tuple(item for item in state.inputs if isinstance(item, Message))
-        if not callable(measure) or len(inputs) != len(state.inputs):
-            return
-        budget = measure(inputs, (), call_id)
-        if self._compactions is not None:
-            self._messages.require_claim(claim)
-            self._compactions.observations.record_budget(claim, budget)
-            if budget.near_limit(_COMPACTION_WATERMARK):
-                budget = await self._compact_text(
-                    execution,
-                    model,
-                    signal,
-                    inputs,
-                    budget,
-                    lambda value: measure(value, (), call_id),
-                )
-                if self._messages.require_claim(claim).delivery.pause_mode:
-                    return
-        if not budget.fits_ipc:
-            raise ModelError("MODEL_INPUT_TOO_LARGE")
-        if budget.fits_model_context is False:
-            raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
+        ids = {call.call_id for call in calls}
+        if len(ids) != len(calls) or ids & seen or len(seen) + len(ids) > MAX_TOOL_CALLS:
+            raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复或超出轮次预算")
+        for call in calls:
+            identifier(call.call_id, "工具调用标识")
+        self._ledger.plan(
+            execution.claim,
+            execution.state.iterations,
+            calls,
+            tools,
+            execution.state.endpoint_revision,
+        )
+        seen.update(ids)
 
-    async def _compact_text(
-        self,
-        execution: _Execution,
-        model: ToolModel,
-        signal: TurnSignal,
-        inputs: tuple[Message, ...],
-        budget: ModelInputBudget,
-        measure: Callable[[tuple[Message, ...]], ModelInputBudget],
-    ) -> ModelInputBudget:
+    async def _resume_tool_batch(
+        self, execution: _Execution, signal: TurnSignal, previous_text: str
+    ) -> str:
         claim, state = execution.claim, execution.state
-        compactions = self._compactions
-        compaction_model = getattr(model, "for_compaction", None)
-        if (
-            compactions is None
-            or claim.checkpoint is not None
-            or not callable(compaction_model)
-            or any(block.type != "text" for item in inputs for block in item.blocks)
-        ):
-            return budget
-        observations = compactions.observations
-        observations.record_automatic(claim, "running")
-        try:
-            preview = await signal.work(
-                compactions.preview_for_turn(
-                    claim,
-                    execution.head,
-                    compaction_model(claim.configuration.configuration.model_endpoint),
-                    inputs,
-                    state.endpoint_revision,
-                )
-            )
+        batch = self._ledger.batch(claim, state.iterations)
+        adopted = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
+        if not batch or batch[0].call.call_id in adopted:
+            return previous_text
+        results: list[ToolResult] = []
+        for item in batch:
             if self._messages.require_claim(claim).delivery.pause_mode:
-                return budget
-            if preview is None:
-                observations.record_automatic(claim, "unchanged", "NO_COMPRESSIBLE_HISTORY")
-                return budget
-            revised = measure(preview.inputs)
-            if not revised.fits_ipc or revised.fits_model_context is False:
-                observations.record_automatic(claim, "unchanged", "SUMMARY_OVER_BUDGET")
-                return budget
-            if revised.encoded_bytes >= budget.encoded_bytes:
-                observations.record_automatic(claim, "unchanged", "SUMMARY_NOT_SHORTER")
-                return budget
-            head = compactions.adopt_for_turn(claim, preview, revised)
-        except (CoreError, ModelError) as exc:
-            if self._messages.require_claim(claim).delivery.pause_mode is None:
-                observations.record_automatic(claim, "failed", exc.code)
-            return budget
-        if head is None:
-            return budget
+                return previous_text
+            value = item.value
+            if item.state != "returned":
+                value = await self._run_logical_tool(execution, signal, item, previous_text)
+            results.append(ToolResult(item.call.call_id, value))
+            if item.call.visible_text.strip():
+                previous_text = item.call.visible_text
+        state.inputs.extend(item.call for item in batch)
+        state.inputs.extend(results)
+        return previous_text
+
+    async def _run_logical_tool(
+        self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, previous_text: str
+    ) -> JsonValue:
+        claim, call = execution.claim, item.call
+        error: str | None
+        if item.state == "running":
+            error = "TOOL_INTERRUPTED"
+            value: JsonValue = {"error": error, "effect": "unknown"}
+            return self._settle_managed_tool(execution, item, value, error)
+        tool = next(
+            (tool for tool in managed_tools(self._abilities, claim) if tool.name == call.name),
+            None,
+        )
+        error = managed_tool_error(item, tool)
+        with transaction(self._db):
+            self._ledger.start(claim, item)
+            head = self._chains.step(
+                claim,
+                "tool_requested",
+                expected_head=execution.head,
+                call_id=call.call_id,
+                tool_name=call.name,
+            )
         execution.head = head
-        state.inputs = list(preview.inputs)
-        return revised
+        if error is not None:
+            value = {"error": error}
+        else:
+            assert tool is not None
+            address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
+            token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
+            try:
+                result = await signal.work(self._invoke_managed_tool(claim, tool, call))
+                if isinstance(result, TurnCompletion):
+                    raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
+                value = result
+            except _HardPauseError:
+                error = "TOOL_INTERRUPTED"
+                self._settle_managed_tool(
+                    execution, item, {"error": error, "effect": "unknown"}, error
+                )
+                raise
+            except CoreError as exc:
+                if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
+                    raise
+                error = exc.code
+                value = (
+                    {"error": error, "effect": "unknown"}
+                    if error == "TOOL_EFFECT_UNKNOWN"
+                    else {"error": error}
+                )
+            finally:
+                self._current.reset(token)
+        return self._settle_managed_tool(execution, item, value, error)
+
+    async def _invoke_managed_tool(
+        self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall
+    ) -> JsonValue | TurnCompletion:
+        self._messages.require_claim(claim)
+        return await self._abilities.execute(claim.run, tool, call.arguments, managed=True)
+
+    def _settle_managed_tool(
+        self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None
+    ) -> JsonValue:
+        with transaction(self._db):
+            committed = effect_receipt(
+                self._db,
+                execution.claim.turn.turn_id,
+                item.step,
+                item.position,
+            )
+            if committed is not None:
+                value, error = committed, None
+            self._ledger.finish(execution.claim, item, value, error)
+            head = self._chains.step(
+                execution.claim,
+                "tool_returned",
+                expected_head=execution.head,
+                call_id=item.call.call_id,
+                tool_name=item.call.name,
+                error_code=error,
+            )
+        execution.head = head
+        return value
 
     async def _tool(
         self,

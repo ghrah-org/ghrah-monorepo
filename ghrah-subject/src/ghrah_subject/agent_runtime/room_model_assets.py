@@ -37,7 +37,7 @@ class RoomModelAssets:
 
     @staticmethod
     def addresses(messages: tuple[Message, ...]) -> dict[str, tuple[str, str]]:
-        """无需建立租约即可判断模型步骤是否引用了 Room 附件。"""
+        """计算步骤中的附件地址，无需建立租约。"""
         return {
             block.value: message.room
             for message in messages
