@@ -69,7 +69,6 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         caller = LocalCoreCaller(ProjectAgents(core, abilities, None))
         protocol = ProjectProtocol(
             db,
-            [str(tmp_path)],
             data_dir=tmp_path,
             agent_management=(
                 caller,

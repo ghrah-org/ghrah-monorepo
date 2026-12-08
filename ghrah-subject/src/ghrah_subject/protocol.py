@@ -152,10 +152,9 @@ class ProjectProtocol:
     def __init__(
         self,
         db: sqlite3.Connection,
-        roots: list[str],
         protected: list[str] | None = None,
-        shell_timeout: float = DEFAULT_TIMEOUT,
         *,
+        shell_timeout: float = DEFAULT_TIMEOUT,
         data_dir: Path,
         project_data_root: Path | None = None,
         attachments_enabled: bool = False,
@@ -166,7 +165,7 @@ class ProjectProtocol:
         self._projects = Projects(db)
         self._rooms = Rooms(db)
         self.attachments = room_attachments.RoomAttachments(db, data_dir)
-        self.workspaces = Workspaces(db, roots, protected, project_data_root=project_data_root)
+        self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
         runs = WorkspaceRuns(self.workspaces)
         effects = WorkspaceEffects(runs, shell_timeout)
         self.workspace_effects = effects

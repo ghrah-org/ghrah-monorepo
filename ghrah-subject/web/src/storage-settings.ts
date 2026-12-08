@@ -17,7 +17,7 @@ interface Directory {
 interface StorageSettings {
   manifest: string | null;
   paths: Directory[];
-  workspace: { allowed: Location[]; protected: Location[] };
+  workspace: { protected: Location[] };
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -52,7 +52,7 @@ function decode(value: unknown): StorageSettings {
         path: row.path === null ? null : string(row.path), sources: list(row.sources, string),
       };
     }),
-    workspace: { allowed: list(workspace.allowed, location), protected: list(workspace.protected, location) },
+    workspace: { protected: list(workspace.protected, location) },
   };
 }
 
@@ -118,8 +118,7 @@ export const StorageSettingsPage = defineComponent({
         ]),
         h("section", { class: "instance-storage-group", "aria-label": "Workspace 授权范围" }, [
           h("h2", "Workspace 授权范围"),
-          h("p", "关联目录须位于允许根内，且不得与保护项重叠。Agent 的实际读写权限还受项目挂载和 Agent 授权约束。"),
-          scope("允许关联的目录根", data.workspace.allowed, "未配置允许根，当前不能关联目录。"),
+          h("p", "关联目录须与保护项互不重叠。Agent 的读写范围由项目挂载和显式授权共同限定。"),
           scope("受保护的目录和文件", data.workspace.protected, "未配置保护项。"),
         ]),
       ]);

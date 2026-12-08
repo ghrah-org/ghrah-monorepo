@@ -23,14 +23,14 @@ CONVERSATION = {
 
 
 @asynccontextmanager
-async def _edition(manifest: Path, environment: dict[str, str]):
+async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | None = None):
     process = await asyncio.create_subprocess_exec(
         str(Path(sys.executable).with_name("ghrah-init")),
         "--manifest",
         str(manifest),
         "--control-socket",
         str(manifest.with_name("control.sock")),
-        cwd=manifest.parent if environment else ROOT,
+        cwd=cwd or (manifest.parent if environment else ROOT),
         env={
             **{
                 key: value
@@ -217,7 +217,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                 "GHRAH_SUBJECT_LOG_LEVEL": "WARNING",
             }
             source = re.sub(
-                r"^(?:agentconf_db_path|ability_install_root|workspace_roots) = .*\n",
+                r"^(?:agentconf_db_path|ability_install_root) = .*\n",
                 "",
                 manifest.read_text(),
                 flags=re.M,
@@ -249,15 +249,16 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                 tmp_path / "core/core.sqlite3"
             )
             if legacy_environment:
-                assert storage["workspace"]["allowed"] == [
-                    {"path": str(workspace), "sources": ["环境变量 · GHRAH_SUBJECT_WORKSPACE_ROOT"]}
-                ]
+                managed = paths["托管 Workspace 根", "subject"]
+                assert managed["path"] == str(workspace)
+                assert managed["sources"] == ["环境变量 · GHRAH_SUBJECT_WORKSPACE_ROOT"]
                 assert paths["Agentconf 数据库", "agentconf-client"]["sources"] == [
                     "环境变量 · GHRAH_SUBJECT_AGENTCONF_DB_PATH"
                 ]
                 assert paths["能力包安装根", "core-abilities"]["sources"] == [
                     "环境变量 · GHRAH_SUBJECT_ABILITY_INSTALL_ROOT"
                 ]
+            assert set(storage["workspace"]) == {"protected"}
             assert "test-provider" not in json.dumps(storage, ensure_ascii=False)
             scope, rooms = await _create_agent(call, workspace)
             if legacy_environment:

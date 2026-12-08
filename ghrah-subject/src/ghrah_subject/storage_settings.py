@@ -90,16 +90,6 @@ def report(
     ):
         paths.append(directory("能力包配置根", service, config.ability_install_root, ability))
 
-    declared_roots = {
-        Path(value).expanduser().resolve() for value in settings.get("workspace_roots", [])
-    }
-    allowed = []
-    for root in workspaces.allowed_roots:
-        sources = [*managed] if root == config.managed_workspace_root else []
-        if root in declared_roots:
-            sources.append(manifest_source(f"settings.{service}.workspace_roots"))
-        allowed.append({"path": str(root), "sources": sources})
-
     explicit = {
         Path(value).expanduser().resolve()
         for value in settings.get("workspace_protected_roots", [])
@@ -124,5 +114,5 @@ def report(
     return {
         "manifest": metadata.get("manifest"),
         "paths": paths,
-        "workspace": {"allowed": allowed, "protected": protected},
+        "workspace": {"protected": protected},
     }

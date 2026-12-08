@@ -52,7 +52,7 @@ async def test_agent_search_and_live_filter_scan_past_the_first_page(tmp_path):
         control.statuses.side_effect = statuses
         directory = ProjectAgents(
             AgentStore(db),
-            WorkspaceRuns(Workspaces(db, [])),
+            WorkspaceRuns(Workspaces(db)),
             Mock(spec=KernelClient),
             "",
             control,

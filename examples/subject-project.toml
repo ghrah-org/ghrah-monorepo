@@ -10,7 +10,6 @@ components = [
 
 [settings.subject]
 data_dir = ".ghrah-data/subject-project"
-workspace_roots = ["."]
 
 [settings.observer]
 web_root = "ghrah-observer-web/dist"

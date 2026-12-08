@@ -88,7 +88,6 @@ class SubjectConfig:
     database: Path
     project_data_root: Path
     managed_workspace_root: Path | None
-    workspace_roots: tuple[Path, ...]
     workspace_protected_roots: tuple[Path, ...]
     ability_install_root: Path | None
     agentconf_db_path: Path | None
@@ -129,9 +128,6 @@ class SubjectConfig:
             "workspace_root",
             WORKSPACE_ROOT,
         )
-        workspace_roots = _paths(settings, "workspace_roots")
-        if managed_root is not None:
-            workspace_roots = tuple(dict.fromkeys((managed_root, *workspace_roots)))
         ability_root = _choose(
             _configured_path(settings, "ability_install_root"),
             _env_path(environment, ABILITY_ROOT),
@@ -154,7 +150,6 @@ class SubjectConfig:
             database,
             project_root,
             managed_root,
-            workspace_roots,
             tuple(dict.fromkeys(protected)),
             ability_root,
             agentconf,

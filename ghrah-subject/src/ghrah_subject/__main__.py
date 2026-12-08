@@ -79,6 +79,11 @@ async def run() -> None:
         config = worker.configuration
         subject_config = SubjectConfig.from_env(config, os.environ)
         logging.basicConfig(level=subject_config.log_level)
+        if "workspace_roots" in config:
+            logging.getLogger(__name__).warning(
+                "workspace_roots 已退役，目录关联按 Project 权限和保护路径判断。"
+                "Agent 读写仍须显式授权。"
+            )
         service = config["service_id"]
         ability_catalog = config.get("ability_catalog")
         if ability_catalog is not None and (
@@ -171,12 +176,11 @@ async def run() -> None:
         with open_database(subject_config.database) as db, ExitStack() as lifetime:
             protocol = ProjectProtocol(
                 db,
-                list(map(str, subject_config.workspace_roots)),
                 [
                     *map(str, subject_config.workspace_protected_roots),
                     *instance_storage.get("init_protected", []),
                 ],
-                config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
+                shell_timeout=config.get("workspace_shell_timeout_seconds", DEFAULT_TIMEOUT),
                 data_dir=subject_config.database.parent,
                 project_data_root=subject_config.project_data_root,
                 attachments_enabled=attachments_enabled,

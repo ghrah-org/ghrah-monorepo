@@ -395,13 +395,6 @@ export const styles = `
   .subject-project .project-agent-detail { grid-column: 2; }
 }
 .subject-project .project-path { max-inline-size: 100%; color: var(--project-muted); }
-.subject-project .project-workspace-roots {
-  display: grid;
-  gap: 0.375rem;
-  overflow-wrap: anywhere;
-  color: var(--project-muted);
-}
-.subject-project .project-workspace-roots ul { margin: 0; padding-inline-start: 1.25rem; }
 .subject-project :where(.project-management-views, .project-create-dialog) .project-error {
   margin-block: 0.5rem;
   color: var(--project-danger);

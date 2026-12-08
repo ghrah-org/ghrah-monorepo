@@ -66,7 +66,9 @@ pnpm -r build
 uv run --locked ghrah-init --manifest examples/subject-project.toml
 ```
 
-打开启动回执里的 `services.observer.details.observer_url`。Workspace 表单接受已有本地目录的绝对路径。通过清单里的 `workspace_roots` 配置允许挂载的目录根，并用 `workspace_protected_roots` 保护其他组件的数据和凭据。选择与受保护位置互不重叠的工作目录。解除关联保留原目录。Project 管理记录保存在 `.ghrah-data/subject-project/project.sqlite3`，Workspace 挂载和 Agent 工作目录保存在各 Project 数据根中的 `.ghrah-workspaces.sqlite3`。
+打开启动回执里的 `services.observer.details.observer_url`。有 Workspace 管理权限的操作者可直接关联服务端已有目录，填写绝对路径并避开受保护的数据位置。清单中的 `workspace_protected_roots` 可追加保护项。关联完成后，Agent 的读写范围由其显式授权决定。解除关联保留原目录。Project 管理记录保存在 `.ghrah-data/subject-project/project.sqlite3`，Workspace 挂载和 Agent 工作目录保存在各 Project 数据根中的 `.ghrah-workspaces.sqlite3`。
+
+旧清单可以移除 `workspace_roots`。原先仅被该设置屏蔽的项目挂载和已保存授权会按当前路径规则重新生效。若仍需限制其访问，请在升级前显式撤销 Agent 授权或解除项目挂载。升级前批准且尚未执行的受管文件写入需要重新申请审批。
 
 Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通过发行版配置挂入 Project 根节点的 `project` 插槽，通过 `@ghrah/subject-web/project-slot` 引用选中项目的参数类型。
 

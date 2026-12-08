@@ -44,9 +44,6 @@ def model_edition(root: Path, port: int, *, slots: int = 1) -> Path:
     sample = (ROOT / "examples/subject-abilities.toml").read_text()
     source = sample.replace("../ghrah-", f"{ROOT}/ghrah-")
     source = re.sub(r'"ghrah-[^"]+/dist"', lambda _: json.dumps(str(assets)), source)
-    source = source.replace(
-        'workspace_roots = ["."]', f"workspace_roots = [{json.dumps(str(root))}]"
-    )
     for original, path in (
         (".ghrah-data/subject-project", root / "subject"),
         (".ghrah-data/core-management", root / "core"),

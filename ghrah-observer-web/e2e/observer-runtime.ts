@@ -17,7 +17,6 @@ export async function writeAgentconfManifest(directory: string, database: string
     .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
     .replace('".ghrah-data/core-management"', JSON.stringify(join(directory, "core")))
     .replace('".ghrah-data/abilities"', JSON.stringify(join(directory, "installed")))
-    .replace('workspace_roots = ["."]', "workspace_roots = [" + JSON.stringify(directory) + "]")
     .replace("[settings.agentconf-client]\n", "[settings.agentconf-client]\n" + dbSetting + "\n")
     .replace("[settings.core-abilities]\n", "[settings.core-abilities]\n" + dbSetting + "\n")
     + "\n[settings.project-agent-runtime]\n" + dbSetting + "\n");

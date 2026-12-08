@@ -1,5 +1,5 @@
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, ref, shallowRef } from "vue";
+import { defineComponent, h, onMounted, ref } from "vue";
 import type { ManagementApi } from "./api.ts";
 import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
 
@@ -10,33 +10,20 @@ export const WorkspacePanel = defineComponent({
     archived: { type: Boolean, required: true },
   },
   setup(props) {
-    const allowedRoots = shallowRef<string[] | null>(null);
     const name = ref("");
     const path = ref("");
-    const list = usePage(async (cursor, signal) => {
-      const result = await props.api.workspaces(props.projectId, cursor, signal, cursor === null);
-      if (!signal.aborted && cursor === null) allowedRoots.value = result.allowedRoots;
-      return result;
-    });
+    const list = usePage((cursor, signal) => props.api.workspaces(props.projectId, cursor, signal));
     const command = useCommands(props.api, () => list.read());
     onMounted(() => { void list.read(); });
 
     return () => {
       const { items, revision, next } = list.data.value;
       const writable = !props.archived && revision !== null;
-      const roots = allowedRoots.value;
       const key = { project_id: props.projectId, expected_revision: revision };
       return h("section", { class: "project-panel", "aria-label": "Workspace 管理" }, [
         h("h3", "Workspace 管理"),
         notice(list.error.value || command.error.value),
-        roots !== null && h("section", { class: "project-workspace-roots", "aria-label": "允许的目录根" }, [
-          h("h4", "允许的目录根"),
-          roots.length ? h("ul", roots.map((path) => h("li", { key: path }, h("code", path))))
-            : h("p", "当前发行版尚未配置允许的目录根。"),
-          h("p", "请输入服务端上已存在的绝对目录。目录须在允许的根内，且与受保护的组件数据互不重叠。"),
-          h("p", ["目录范围由发行版清单中的 ", h("code", "settings.subject.workspace_roots"), " 配置。"]),
-        ]),
-        writable && roots?.length !== 0 && h("form", { onSubmit: (event: Event) => submit(event, (data) =>
+        writable && h("form", { onSubmit: (event: Event) => submit(event, (data) =>
           command.run("workspace-attach", {
             ...key, name: fieldValue(data, "name"), path: fieldValue(data, "path"),
           }, () => { name.value = ""; path.value = ""; }, true)) }, [
@@ -48,6 +35,7 @@ export const WorkspacePanel = defineComponent({
             name: "path", value: path.value, required: true, disabled: command.busy.value,
             onInput: (event: Event) => { path.value = (event.currentTarget as HTMLInputElement).value; },
           })]),
+          h("p", "选择服务端已有目录，避开受保护的位置。Agent 读写权限在关联后单独授予。"),
           h("button", { type: "submit", disabled: command.busy.value }, "关联目录"),
         ]),
         h("ul", { class: "project-records" }, items.map((workspace) => {

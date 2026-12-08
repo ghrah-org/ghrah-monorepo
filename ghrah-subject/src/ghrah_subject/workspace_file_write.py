@@ -13,6 +13,9 @@ from ghrah.ability.builtin.fs_tools import WorkspaceFileScope
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+# 目录关联策略变更后，旧计划的批准失效。
+_PLAN_VERSION = 2
+
 
 def _file_identity(info: os.stat_result | None) -> tuple | None:
     if info is None:
@@ -113,6 +116,7 @@ def _write(
         "overwrite": previous is not None,
     }
     fingerprint = (
+        _PLAN_VERSION,
         plan,
         str(scope.cwd),
         str(root),

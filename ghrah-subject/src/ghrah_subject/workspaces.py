@@ -39,19 +39,15 @@ class Workspaces:
     def __init__(
         self,
         db: sqlite3.Connection,
-        roots: list[str],
         protected: list[str] | None = None,
         *,
         project_data_root: Path | None = None,
     ) -> None:
-        if not isinstance(roots, list) or any(not isinstance(root, str) for root in roots):
-            raise ValueError("workspace_roots 必须是目录列表")
         protected = [] if protected is None else protected
         if not isinstance(protected, list) or any(not isinstance(root, str) for root in protected):
             raise ValueError("workspace_protected_roots 必须是目录列表")
         self._db = db
         self._project_data_root = project_data_root or project_data_base(db)
-        self._roots = tuple(Path(root).resolve(strict=True) for root in roots)
         database = Path(db.execute("PRAGMA database_list").fetchone()["file"])
         self.protected = (
             self._project_data_root,
@@ -61,13 +57,6 @@ class Workspaces:
             Path(str(database) + "-shm"),
             *(Path(root).expanduser().resolve() for root in protected),
         )
-        if any(not root.is_dir() for root in self._roots):
-            raise ValueError("Workspace 根必须是目录")
-
-    @property
-    def allowed_roots(self) -> tuple[Path, ...]:
-        """返回启动时经校验的允许目录根。"""
-        return self._roots
 
     def open(
         self, project_id: str, *, writable: bool = False
@@ -76,7 +65,7 @@ class Workspaces:
         return open_workspace(self._db, project_id, base=self._project_data_root, writable=writable)
 
     def location(self, path: str) -> Path:
-        """取得部署允许的本地目录，并排除组件内部数据。"""
+        """核定一个存在的本地目录，排除受保护的位置。"""
         if not isinstance(path, str) or not path or "\0" in path or len(path) > 4096:
             raise SubjectError("INVALID_ARGUMENT", "Workspace 路径无效")
         source = Path(path)
@@ -92,10 +81,6 @@ class Workspaces:
             raise SubjectError("WORKSPACE_UNAVAILABLE", "Workspace 目录不可用") from exc
         if not exists:
             raise SubjectError("WORKSPACE_UNAVAILABLE", "Workspace 路径必须是目录")
-        if not any(location.is_relative_to(root) for root in self._roots):
-            raise WorkspacePathError(
-                "WORKSPACE_PATH_OUTSIDE_ROOTS", "目录不在发行版允许的 Workspace 根内"
-            )
         if any(
             location.is_relative_to(root) or root.is_relative_to(location)
             for root in self.protected
@@ -133,12 +118,9 @@ class Workspaces:
         project_id: str,
         cursor: str | None = None,
         limit: int = PAGE_SIZE,
-        include_roots: bool = False,
     ) -> dict:
-        """分页读取项目挂载及修订，按需报告允许关联的目录根。"""
+        """分页读取项目挂载及修订。"""
         after, count = page_args(cursor, limit)
-        if type(include_roots) is not bool:
-            raise SubjectError("INVALID_ARGUMENT", "目录范围选项无效")
         with self.open(project_id) as db:
             number = current_revision(db)
             rows = db.execute(
@@ -148,10 +130,7 @@ class Workspaces:
             items = [self._view(project_id, row, number) for row in rows]
             for item in items:
                 del item["revision"]
-            result = {**page(items, limit, "workspace_id"), "revision": number}
-            if include_roots:
-                result["allowed_roots"] = list(dict.fromkeys(map(str, self._roots)))
-            return result
+            return {**page(items, limit, "workspace_id"), "revision": number}
 
     def get(self, *, project_id: str, workspace_id: str) -> dict:
         """读取一条项目挂载和用于条件写的项目挂载修订。"""

@@ -17,7 +17,6 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
       .replace('".ghrah-data/core-management"', JSON.stringify(join(directory, "core")))
       .replace('".ghrah-data/abilities"', JSON.stringify(join(directory, "installed")))
-      .replace('workspace_roots = ["."]', `workspace_roots = [${JSON.stringify(directory)}]`)
       + '\n[settings.project-agent-runtime]\nmodel_mode = "offline"\n');
     runtime = await start(manifest, join(directory, "control.sock"));
     const url = runtime.url;

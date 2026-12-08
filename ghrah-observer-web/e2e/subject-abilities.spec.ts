@@ -123,9 +123,7 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(locations.getByText(installRoot, { exact: true })).toBeVisible();
     await expect(locations.getByText("发行版清单 · settings.subject.data_dir", { exact: true })).toBeVisible();
     await expect(dialog.getByText(manifest, { exact: true })).toBeVisible();
-    const allowed = dialog.getByRole("region", { name: "允许关联的目录根" });
-    await expect(allowed.getByText(root.slice(0, -1), { exact: true })).toBeVisible();
-    await expect(allowed.getByText("发行版清单 · settings.subject.workspace_roots", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("region", { name: "允许关联的目录根" })).toHaveCount(0);
     const protectedRoots = dialog.getByRole("region", { name: "受保护的目录和文件" });
     await expect(protectedRoots.getByText("自动保护 · Init 运行意图库").first()).toBeVisible();
     const content = dialog.locator(".instance-settings-content");

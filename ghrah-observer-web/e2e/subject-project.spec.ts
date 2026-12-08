@@ -26,8 +26,8 @@ test("Project 根节点管理直属 Room 与 Workspace，切换项目和重启�
     const manifest = join(directory, "test.toml");
     const configured = sample.replaceAll("../ghrah-", `${root}ghrah-`)
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject-data")))
-      .replace('workspace_roots = ["."]',
-        `workspace_roots = ${JSON.stringify([allowed])}\nworkspace_protected_roots = ${JSON.stringify([protectedDir])}`)
+      .replace("[settings.subject]\n",
+        `[settings.subject]\nworkspace_roots = ${JSON.stringify([join(allowed, "旧根已删除")])}\nworkspace_protected_roots = ${JSON.stringify([protectedDir])}\n`)
       .replace(`"${root}ghrah-subject/component.toml",`,
         `"${root}ghrah-subject/component.toml", ${JSON.stringify(join(probe, "component.toml"))},`)
       .replace('subject = "ghrah-subject/web/dist"',
@@ -48,6 +48,7 @@ resource = "probe"
 actions = ["read"]
 `);
     runtime = await start(manifest, socket);
+    await expect.poll(() => runtime?.logs().split("workspace_roots 已退役").length).toBe(2);
     await page.goto(runtime.url);
     const manager = page.getByRole("region", { name: "Project 管理" });
     const navigation = manager.getByRole("navigation", { name: "项目列表" });
@@ -93,21 +94,17 @@ actions = ["read"]
     await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
 
     await views.getByRole("button", { name: "Workspace 管理" }).click();
-    const limits = workspaces.getByRole("region", { name: "允许的目录根" });
-    await expect(limits.getByText(allowed, { exact: true })).toBeVisible();
+    await expect(workspaces.getByRole("region", { name: "允许的目录根" })).toHaveCount(0);
     const pathField = workspaces.getByRole("textbox", { name: "本地目录的绝对路径" });
     await workspaces.getByRole("textbox", { name: "新 Workspace 名称" }).fill("待关联");
-    for (const [path, message] of [
-      [outside, "目录不在发行版允许的范围内"],
-      [allowed, "目录与受保护的组件数据重叠"],
-    ]) {
+    for (const path of [protectedDir, allowed]) {
       await pathField.fill(path);
       await workspaces.getByRole("button", { name: "关联目录" }).click();
-      await expect(workspaces.getByRole("alert")).toContainText(message);
+      await expect(workspaces.getByRole("alert")).toContainText("目录与受保护的组件数据重叠");
       await expect(pathField).toHaveValue(path);
       await expect(workspaces.getByRole("textbox", { name: "新 Workspace 名称" })).toHaveValue("待关联");
     }
-    for (const [name, path] of [["原目录", original], ["共享目录", shared]]) {
+    for (const [name, path] of [["原目录", original], ["共享目录", shared], ["外部目录", outside]]) {
       await workspaces.getByRole("textbox", { name: "新 Workspace 名称" }).fill(name);
       await workspaces.getByRole("textbox", { name: "本地目录的绝对路径" }).fill(path);
       await workspaces.getByRole("button", { name: "关联目录" }).click();

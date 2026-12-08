@@ -63,7 +63,7 @@ def test_workspace_grant_removal_survives_an_unavailable_saved_directory(tmp_pat
     missing.mkdir(parents=True)
     output.mkdir()
     with open_database(tmp_path / "project.sqlite3") as db:
-        workspaces = Workspaces(db, [str(workspace)])
+        workspaces = Workspaces(db)
         runs = WorkspaceRuns(workspaces)
         project_id = (
             Projects(db).create("admin", request_id="project", name="项目").value["project_id"]
@@ -115,7 +115,7 @@ def test_workspace_scope_default_and_atomic_detach(tmp_path):
 
     with open_database(path) as db:
         projects = Projects(db)
-        workspaces = Workspaces(db, [str(allowed)])
+        workspaces = Workspaces(db, protected=[str(outside)])
         first = projects.create("caller", request_id="p1", name="项目甲").value["project_id"]
         second = projects.create("caller", request_id="p2", name="项目乙").value["project_id"]
         with pytest.raises(SubjectError) as denied:
@@ -181,7 +181,7 @@ def test_workspace_scope_default_and_atomic_detach(tmp_path):
         )
         assert note.read_text() == "保留"
     with open_database(path) as db:
-        workspaces = Workspaces(db, [str(allowed)])
+        workspaces = Workspaces(db, protected=[str(outside)])
         two.rmdir()
         [mounted] = workspaces.list(project_id=first)["items"]
         assert mounted["is_default"] and not mounted["available"]
@@ -226,7 +226,7 @@ def test_legacy_workspace_import_preserves_identity_revision_and_replay(tmp_path
         db.execute("UPDATE projects SET workspace_revision = 1 WHERE project_id = ?", (project_id,))
         once(db, "caller", "workspace_attach", "old", args, lambda: old)
     with open_database(path) as db:
-        workspaces = Workspaces(db, [str(tmp_path)])
+        workspaces = Workspaces(db)
         assert workspaces.get(project_id=project_id, workspace_id=workspace_id) == old
         replay = workspaces.attach("caller", request_id="old", **args)
         assert replay.value == old and not replay.changed
@@ -239,7 +239,7 @@ def test_legacy_workspace_import_preserves_identity_revision_and_replay(tmp_path
         )
     with open_database(path) as db:
         assert db.execute("SELECT count(*) FROM project_workspaces").fetchone()[0] == 1
-        assert Workspaces(db, [str(tmp_path)]).list(project_id=project_id) == {
+        assert Workspaces(db).list(project_id=project_id) == {
             "items": [],
             "next_cursor": None,
             "revision": 2,

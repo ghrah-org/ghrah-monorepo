@@ -28,7 +28,6 @@ agentconf-client = ["observer"]
 template_management = true
 room_chat = true
 data_dir = ".ghrah-data/subject-project"
-workspace_roots = ["."]
 workspace_protected_roots = [".ghrah-data", ".agentconf", "~/.agentconf"]
 ability_catalog = "/scheme/ability/default"
 agentconf_catalog = "/scheme/agentconf/default"

@@ -273,15 +273,8 @@ export function managementApi(host: ObserverHost) {
       room(await call("room-get", { project_id, room_id, include_member_summary: true }, signal)),
     roomMembers: async (project_id: string, room_id: string, cursor: string | null, signal: AbortSignal) =>
       page(await call("room-member-list", { project_id, room_id, cursor }, signal), roomMember),
-    workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal, include_roots = false) => {
-      const data = record(await call("workspace-list", {
-        project_id, cursor, ...(include_roots ? { include_roots } : {}),
-      }, signal));
-      return {
-        ...page(data, workspace, true),
-        allowedRoots: Array.isArray(data.allowed_roots) ? data.allowed_roots.map(string) : null,
-      };
-    },
+    workspaces: async (project_id: string, cursor: string | null, signal: AbortSignal) =>
+      page(await call("workspace-list", { project_id, cursor }, signal), workspace, true),
     agentWorkspace: async (project_id: string, agent_id: string, signal: AbortSignal) =>
       workspaceConfig(await call("workspace-agent-get", { project_id, agent_id }, signal)),
     agents: async (project_id: string, cursor: string | null, signal: AbortSignal, filters?: AgentFilters) =>

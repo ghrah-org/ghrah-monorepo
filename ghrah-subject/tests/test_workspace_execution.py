@@ -46,8 +46,8 @@ async def test_workspace_sandbox_and_preview_through_core_kernel_and_subject(tmp
         )
         .replace('".ghrah-data/subject-project"', json.dumps(str(tmp_path / "data")))
         .replace(
-            'workspace_roots = ["."]',
-            f"workspace_roots = {json.dumps([str(tmp_path)])}\nworkspace_shell_timeout_seconds = 4",
+            "[settings.subject]\n",
+            "[settings.subject]\nworkspace_shell_timeout_seconds = 4\n",
         )
         .replace('"ghrah-observer-web/dist"', json.dumps(str(assets)))
         .replace('"ghrah-subject/web/dist"', json.dumps(str(assets)))
