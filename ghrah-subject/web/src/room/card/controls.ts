@@ -9,7 +9,7 @@ import {
   ref,
   useId,
 } from "vue";
-import type { PropType } from "vue";
+import type { PropType, VNode } from "vue";
 import { firstLine } from "./model.ts";
 import type { Translate } from "./model.ts";
 import type { RoomCardActions, TurnCardView, WaitRequest } from "./types.ts";
@@ -17,7 +17,7 @@ import type { RoomCardActions, TurnCardView, WaitRequest } from "./types.ts";
 type Attributes = Readonly<Record<string, unknown>>;
 
 export function cardButton(
-  label: string,
+  label: string | VNode,
   variant: "ghost" | "primary" | "secondary" | "danger",
   attrs: Attributes,
   small = true,

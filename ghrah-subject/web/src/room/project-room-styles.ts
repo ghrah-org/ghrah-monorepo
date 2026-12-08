@@ -122,6 +122,60 @@ export const projectRoomStyles = `
     overflow-wrap: anywhere;
   }
 
+  .project-room-turn-controls {
+    margin-block-start: var(--spacing-2);
+  }
+
+  .project-room-turn-controls > .project-room-turn-button {
+    box-sizing: border-box;
+    inline-size: 2rem;
+    padding: 0;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+  }
+
+  .turn-icon-pause {
+    box-sizing: border-box;
+    inline-size: 0.625rem;
+    block-size: 0.75rem;
+    border-inline: 0.1875rem solid currentColor;
+  }
+
+  .turn-icon-play {
+    inline-size: 0;
+    block-size: 0;
+    border-block: 0.4375rem solid transparent;
+    border-inline-start: 0.625rem solid currentColor;
+    margin-inline-start: 0.125rem;
+  }
+
+  .project-room-turn-controls > .project-error {
+    margin: 0.375rem 0 0;
+    color: var(--color-danger);
+    font-size: var(--font-ui-note);
+    overflow-wrap: anywhere;
+  }
+
+  .project-room-turn-status {
+    display: flex;
+    align-items: baseline;
+    gap: 0.375rem;
+    margin: 0.375rem 0 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-ui-note);
+    overflow-wrap: anywhere;
+  }
+
+  .project-room-turn-status::before {
+    content: "";
+    flex: none;
+    align-self: center;
+    inline-size: 0.375rem;
+    block-size: 0.375rem;
+    border-radius: 50%;
+    background: var(--color-warn);
+  }
+
   .project-room-composer { padding-block: 0.375rem var(--spacing-3); }
 
   .project-room-width-handle {

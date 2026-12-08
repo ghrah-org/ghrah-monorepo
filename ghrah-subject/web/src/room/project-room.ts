@@ -141,11 +141,14 @@ function turnRow(
     h(RoomCard, {
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
       detail: { turn, nodes },
+    }, {
+      turnControls: () => [
+        ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
+          class: "project-room-turn-status", role: "status",
+        }, [turnStateLabels[row.state], row.error ? " · " + (turnControlErrors[row.error] ?? row.error) : ""]),
+        controls,
+      ],
     }),
-    ["pausing", "paused", "resume_queued"].includes(row.state) && h("p", {
-      class: "project-room-meta", role: "status",
-    }, [turnStateLabels[row.state], row.error ? " · " + (turnControlErrors[row.error] ?? row.error) : ""]),
-    controls,
   ]);
 }
 
@@ -327,10 +330,9 @@ export default defineComponent({
               current && !turns.value.length && h("p", { class: "project-room-empty" }, "暂无消息。"),
               h("ol", { class: "project-room-entries", role: "list" },
                 turns.value.map((row) => turnRow(row, address, now.value, host,
-                  props.scope.turnControlEnabled && verified.value && current
+                  props.scope.turnControlEnabled && verified.value && current && !current.read_only
                     ? h(TurnControls, {
-                        api, projectId: address.projectId, target: row,
-                        abortOnly: current.read_only,
+                        api, projectId: address.projectId, target: row, surface: "room",
                         refresh: async () => {
                           await pending;
                           await refresh();

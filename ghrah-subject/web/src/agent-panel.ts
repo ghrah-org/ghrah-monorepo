@@ -334,7 +334,7 @@ export const AgentPanel = defineComponent({
             turn.error && " · " + (turnControlErrors[turn.error] ?? turn.error),
           ]),
           props.turnControlEnabled && !error.value && h(TurnControls, {
-            api: props.api, projectId: props.projectId, target: turn,
+            api: props.api, projectId: props.projectId, target: turn, surface: "management",
             abortOnly: !editable,
             refresh: () => readDetail(true),
           }),

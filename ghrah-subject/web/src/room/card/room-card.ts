@@ -312,6 +312,7 @@ export const RoomCard = defineComponent({
                   })
                 : null,
             ),
+            slots.turnControls?.(),
             inserts.value.injected || inserts.value.waiting
               ? h(
                   "p",

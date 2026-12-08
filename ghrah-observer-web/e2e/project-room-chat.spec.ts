@@ -24,6 +24,8 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
   ].join("\n\n");
   let releaseReply = () => {};
   const release = new Promise<void>((resolve) => { releaseReply = resolve; });
+  const stopText = "从 Agent 管理器停止这一轮";
+  const heldForStop = Promise.withResolvers<void>();
   const model = createServer(async (incoming, response) => {
     if (incoming.method !== "POST" || incoming.url !== "/v1/chat/completions") {
       response.writeHead(404).end();
@@ -35,6 +37,7 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
       const input = JSON.parse(raw);
       prompts.push(input);
       await release;
+      if (input.messages?.at(-1)?.content === stopText) await heldForStop.promise;
       const summarizing = input.messages?.[0]?.content?.startsWith("压缩以下已完成的对话");
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
         choices: [{ message: { content: summarizing ? "另一间 Room 摘要" : prompts.length === 1
@@ -308,14 +311,35 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
       expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
       const activeTurn = detail.getByRole("list", { name: "活动与挂起轮次" });
-      const roomTurn = room.locator('[data-room-turn="' + receipt.deliveries[0].turn_id + '"]');
-      await roomTurn.getByRole("button", { name: "软暂停" }).click();
-      await expect(roomTurn.getByText("正在暂停", { exact: true })).toBeVisible();
+      const turnControls = card.getByRole("group", { name: "轮次控制" });
+      const pause = turnControls.getByRole("button", { name: "暂停", exact: true });
+      const resume = turnControls.getByRole("button", { name: "继续", exact: true });
+      await expect(turnControls.getByRole("button")).toHaveCount(1);
+      await expect(activeTurn.getByRole("button", { name: "停止", exact: true })).toBeEnabled();
+      await expect(pause).toBeEmpty();
+      await expect(pause.locator(".turn-icon-pause")).toHaveCSS("border-inline-start-style", "solid");
+      await expect(pause.locator(".turn-icon-pause")).toHaveCSS("border-inline-end-style", "solid");
+      const lightButton = await pause.evaluate((button) => getComputedStyle(button).backgroundColor);
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(pause).not.toHaveCSS("background-color", lightButton);
+      await page.setViewportSize({ width: 390, height: 680 });
+      await expect(pause).toBeVisible();
+      expect(await turnControls.evaluate((group) => group.scrollWidth <= group.clientWidth)).toBe(true);
+      await page.setViewportSize({ width: 1600, height: 760 });
+      await page.emulateMedia({ colorScheme: "light" });
+      const pauseRequest = page.waitForRequest((value) => value.url().endsWith("/project-agent-turn-pause"));
+      await pause.press("Enter");
+      expect((await pauseRequest).postDataJSON()).toMatchObject({ mode: "soft", turn_id: executing.turn_id });
+      await expect(card.getByRole("status").filter({ hasText: /^正在暂停$/ })).toBeVisible();
+      await expect(pause).toBeDisabled();
       await expect(activeTurn.getByText("正在暂停", { exact: false })).toBeVisible();
       releaseReply();
-      await expect(activeTurn.getByRole("button", { name: "继续轮次" })).toBeVisible();
-      await activeTurn.getByRole("button", { name: "继续轮次" }).click();
+      await expect(turnControls.getByRole("button")).toHaveCount(1);
+      await expect(resume).toBeEmpty();
+      await expect(resume.locator(".turn-icon-play")).toHaveCSS("border-inline-start-style", "solid");
+      await resume.click();
       await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
+      await expect(turnControls).toHaveCount(0);
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前没有执行中的会话。");
       await expect(picker).toHaveValue(secondMember.session_id);
       await sessions.getByText("ActionChain", { exact: true }).click();
@@ -625,11 +649,25 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect((await readSession(secondMember.session_id)).turns).toEqual(expect.arrayContaining([
         expect.objectContaining({ text: "另一间 Room 的文本" }),
       ]));
+      const heldTurn = await sendSecond(stopText);
+      const stopping = controls.getByRole("list", { name: "活动与挂起轮次" });
+      await expect.poll(() => prompts.at(-1)).toMatchObject({
+        messages: expect.arrayContaining([{ role: "user", content: stopText }]),
+      });
+      const stopResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-turn-pause"));
+      await stopping.getByRole("button", { name: "停止", exact: true }).click();
+      const stopped = await stopResponse;
+      expect(stopped.ok(), await stopped.text()).toBe(true);
+      expect(stopped.request().postDataJSON()).toMatchObject({
+        mode: "hard", turn_id: heldTurn.deliveries[0].turn_id,
+      });
+      await expect(stopping.getByText(/已暂停/)).toBeVisible();
     } finally {
       await controls.close();
     }
   } finally {
     releaseReply();
+    heldForStop.resolve();
     await runtime?.stop();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });

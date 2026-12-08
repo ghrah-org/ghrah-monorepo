@@ -2,7 +2,7 @@ import type { PropType } from "vue";
 import { defineComponent, h, shallowRef } from "vue";
 import type { ManagementApi } from "../api.ts";
 import { notice, useCommands } from "../controls.ts";
-import { CardConfirmation } from "./card/controls.ts";
+import { CardConfirmation, cardButton } from "./card/controls.ts";
 import type { TurnControlTarget } from "./turn-data.ts";
 
 export const turnControlErrors: Readonly<Record<string, string>> = {
@@ -19,6 +19,7 @@ export const TurnControls = defineComponent({
     api: { type: Object as PropType<ManagementApi>, required: true },
     projectId: { type: String, required: true },
     target: { type: Object as PropType<TurnControlTarget>, required: true },
+    surface: { type: String as PropType<"room" | "management">, required: true },
     refresh: { type: Function as PropType<() => Promise<void>>, required: true },
     receipt: { type: Function as PropType<(value: unknown) => void> },
     abortOnly: Boolean,
@@ -36,11 +37,14 @@ export const TurnControls = defineComponent({
       }, props.receipt, true);
     }
 
-    function button(label: string, action: "pause" | "resume", mode?: "soft" | "hard") {
-      return h("button", {
-        type: "button", disabled: command.busy.value,
+    function button(
+      label: string, variant: Parameters<typeof cardButton>[1],
+      action: "pause" | "resume", mode?: "soft" | "hard", title?: string,
+    ) {
+      return cardButton(label, variant, {
+        title, disabled: command.busy.value,
         onClick: () => run(props.target, action, mode),
-      }, label);
+      }, false);
     }
     return () => {
       const { state, pause_mode } = props.target;
@@ -48,17 +52,38 @@ export const TurnControls = defineComponent({
       const held = state === "paused" || state === "resume_queued";
       const target = confirmation.value;
       if (!executing && !held && !command.error.value && !target) return null;
-      return h("div", { class: "project-agent-actions", "aria-label": "轮次控制" }, [
-        !props.abortOnly && state === "processing" && button("软暂停", "pause", "soft"),
-        !props.abortOnly && executing && pause_mode !== "hard" && button("硬暂停", "pause", "hard"),
-        !props.abortOnly && state === "paused" && button("继续轮次", "resume"),
-        (executing || held) && h("button", {
-          type: "button", disabled: command.busy.value,
+
+      if (props.surface === "room") {
+        const label = held ? "继续" : "暂停";
+        return h("div", { class: "project-room-turn-controls", role: "group", "aria-label": "轮次控制" }, [
+          (executing || held) && cardButton(h("span", {
+            class: held ? "turn-icon-play" : "turn-icon-pause",
+            "aria-hidden": "true",
+          }), "secondary", {
+            class: "project-room-turn-button",
+            "aria-label": label, title: label,
+            disabled: command.busy.value || state === "pausing" || state === "resume_queued",
+            onClick: () => held ? run(props.target, "resume") : run(props.target, "pause", "soft"),
+          }, false),
+          notice(command.error.value),
+        ]);
+      }
+
+      return h("div", {
+        class: "project-agent-actions", role: "group", "aria-label": "轮次控制",
+      }, [
+        !props.abortOnly && state === "processing" &&
+          button("暂停", "secondary", "pause", "soft", "当前步骤结束后暂停"),
+        !props.abortOnly && executing && pause_mode !== "hard" &&
+          button("停止", "danger", "pause", "hard", "立即停止当前执行，之后可以继续"),
+        !props.abortOnly && state === "paused" && button("继续轮次", "primary", "resume"),
+        (executing || held) && cardButton("中止轮次", "danger", {
+          disabled: command.busy.value, "aria-haspopup": "dialog",
           onClick: (event: MouseEvent) => {
             if (event.currentTarget instanceof HTMLButtonElement) abortButton = event.currentTarget;
             confirmation.value = props.target;
           },
-        }, "中止轮次"),
+        }, false),
         target && h(CardConfirmation, {
           title: "中止轮次", message: "该轮次将结束并释放分支队首。", label: "确认中止", cancel: "取消", danger: true,
           onCancel: () => {
