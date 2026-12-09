@@ -3,6 +3,17 @@ schema = 3
 id = "ghrah-core"
 version = "0.3.0-alpha.0"
 
+[build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-core/src",
+    "ghrah-core/LICENSES",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+
 [tasks.wheel]
 phase = "build"
 backend = "uv"

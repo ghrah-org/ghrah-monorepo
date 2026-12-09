@@ -4,6 +4,17 @@ id = "ghrah-observer-backend"
 version = "0.1.0-alpha.0"
 
 [build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-observer-backend/src",
+    "ghrah-observer-backend/LICENSES",
+    "examples/subject-project-v2/check-inputs.py",
+    "examples/subject-project-v2/services/observer.toml",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-kernel"]
 
 [tasks.verify-inputs]

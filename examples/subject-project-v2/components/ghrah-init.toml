@@ -4,6 +4,17 @@ id = "ghrah-init"
 version = "0.1.0-alpha.0"
 
 [build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-init/src",
+    "ghrah-init/LICENSES",
+    "ghrah-init/README.md",
+    "examples/subject-project-v2/check-inputs.py",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-kernel"]
 
 [tasks.verify-inputs]

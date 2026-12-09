@@ -3,6 +3,19 @@ schema = 3
 id = "ghrah-kernel"
 version = "0.1.0-alpha.0"
 
+[build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-kernel/src",
+    "ghrah-kernel/LICENSES",
+    "ghrah-kernel/README.md",
+    "examples/subject-project-v2/services/names.toml",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+
 [tasks.wheel]
 phase = "build"
 backend = "uv"
