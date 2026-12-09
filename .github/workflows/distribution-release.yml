@@ -11,6 +11,10 @@ on:
         description: Full toolchain commit SHA
         required: true
         type: string
+      baseline_run:
+        description: Successful release run ID for upgrade and rollback verification
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -180,4 +184,70 @@ jobs:
           name: release-summary
           path: ${{ runner.temp }}/release-summary.json
           if-no-files-found: error
+          overwrite: true
+
+  upgrade-and-rollback:
+    if: ${{ inputs.baseline_run != '' }}
+    needs: release-summary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      BASELINE_RUN: ${{ inputs.baseline_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PRODUCT_COMMIT }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.5'
+      - name: 验证基线运行身份与结论
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          [[ $BASELINE_RUN =~ ^[0-9]+$ ]]
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$BASELINE_RUN" \
+            | jq -e '.conclusion == "success" and .path == ".github/workflows/distribution-release.yml"'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          name: release-full
+          path: ${{ runner.temp }}/baseline/full
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          name: release-summary
+          path: ${{ runner.temp }}/baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-full
+          path: ${{ runner.temp }}/candidate/full
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-summary
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-toolchain
+          path: ${{ runner.temp }}/toolchain
+      - run: uv python install 3.15.1
+      - name: 验收首装、升级和三种回退
+        run: |
+          mkdir "$RUNNER_TEMP/upgrade"
+          bash scripts/distribution_release.sh upgrade "$RUNNER_TEMP/baseline" \
+            "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" \
+            "$RUNNER_TEMP/upgrade" "$RUNNER_TEMP/upgrade-evidence"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: evidence-upgrade-and-rollback
+          path: ${{ runner.temp }}/upgrade-evidence
+          if-no-files-found: warn
           overwrite: true
