@@ -1,0 +1,63 @@
+import { defineComponent, h, ref } from "vue";
+import type { PropType } from "vue";
+import type { ApprovalAnswer, WorkspaceShellInput, WorkspaceWriteInput } from "./human-input-data.ts";
+
+export const WorkspaceApproval = defineComponent({
+  props: {
+    request: { type: Object as PropType<WorkspaceWriteInput | WorkspaceShellInput>, required: true },
+    canRespond: Boolean,
+    respond: { type: Function as PropType<(approval: ApprovalAnswer) => Promise<void>>, required: true },
+  },
+  setup(props) {
+    const busy = ref(false);
+    const done = ref(false);
+    const error = ref("");
+
+    async function submit(approve: boolean) {
+      if (!props.canRespond || busy.value || done.value) return;
+      busy.value = true;
+      error.value = "";
+      try {
+        await props.respond({ approve });
+        done.value = true;
+      } catch (failure) {
+        const code = failure instanceof Error && "code" in failure ? failure.code : null;
+        error.value = code === "IDEMPOTENCY_CONFLICT" ? "此调用已有审批结果。"
+          : code === "ROOM_READ_ONLY" || code === "ACCESS_DENIED" ? "当前无法审批此调用。"
+          : "暂时无法提交审批，请重试。";
+      } finally {
+        busy.value = false;
+      }
+    }
+
+    return () => {
+      const request = props.request;
+      const shell = request.kind === "workspace_shell";
+      const action = shell ? "执行" : "写入";
+      return h("section", {
+        class: "room-human-input",
+        "aria-label": shell ? "审批 Workspace Shell 执行" : "审批 Workspace 文件写入",
+      }, [
+        ...(shell ? [
+          h("pre", { "aria-label": "Shell 命令" }, request.command),
+          h("p", ["工作目录 ", h("code", request.cwd)]),
+          h("p", ["读取范围 ", h("code", request.read_roots.join("、"))]),
+          h("p", ["可写范围 ", request.write_roots.length ? h("code", request.write_roots.join("、")) : "无"]),
+          h("p", `禁用网络，最长 ${request.timeout_ms / 1000} 秒`),
+        ] : [
+          h("p", [request.overwrite ? "覆盖文件 " : "创建文件 ", h("code", request.file_path)]),
+          h("p", `写入 ${request.bytes} 字节`),
+          request.preview && h("pre", request.preview),
+          request.truncated && h("p", "仅显示开头 240 个字符"),
+        ]),
+        props.canRespond && h("div", { class: "project-agent-actions" }, [
+          h("button", { type: "button", disabled: busy.value || done.value, onClick: () => void submit(true) },
+            `批准${action}`),
+          h("button", { type: "button", disabled: busy.value || done.value, onClick: () => void submit(false) },
+            `拒绝${action}`),
+        ]),
+        error.value && h("p", { role: "alert" }, error.value),
+      ]);
+    };
+  },
+});

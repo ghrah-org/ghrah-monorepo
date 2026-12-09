@@ -7,9 +7,9 @@ import { object } from "./attachment-data.ts";
 import { AttachmentView } from "./attachment-view.ts";
 import { formatClock } from "./card/model.ts";
 import { useConversationWidth } from "./conversation-width.ts";
-import type { AskAnswer, HumanInput, WriteApproval } from "./human-input-data.ts";
+import type { ApprovalAnswer, AskAnswer, HumanInput } from "./human-input-data.ts";
 import { HumanInputForm } from "./human-input-form.ts";
-import { WorkspaceWriteApproval } from "./workspace-write-approval.ts";
+import { WorkspaceApproval } from "./workspace-approval.ts";
 import { projectRoomStyles } from "./project-room-styles.ts";
 import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
@@ -89,12 +89,12 @@ const attachmentErrors: Readonly<Record<string, string>> = {
 const toolErrors: Readonly<Record<string, string>> = {
   ABILITY_DENIED: "工具授权不可用",
   ACCESS_DENIED: "路径或工具授权不可用",
-  APPROVAL_DENIED: "写入审批已拒绝",
-  APPROVAL_EXPIRED: "写入审批已到期",
+  APPROVAL_DENIED: "审批已拒绝",
+  APPROVAL_EXPIRED: "审批已到期",
   INVALID_TOOL_ARGUMENTS: "工具参数无效",
   TOOL_INTERRUPTED: "工具调用中断",
-  TOOL_EFFECT_UNKNOWN: "写入结果待确认",
-  WORKSPACE_PLAN_CHANGED: "写入计划已改变",
+  TOOL_EFFECT_UNKNOWN: "工具执行结果待确认",
+  WORKSPACE_PLAN_CHANGED: "执行计划已改变",
 };
 
 function turnRow(
@@ -275,7 +275,7 @@ export default defineComponent({
       return pending;
     }
 
-    async function respond(row: Turn, request: HumanInput, answers: AskAnswer[] | WriteApproval | null) {
+    async function respond(row: Turn, request: HumanInput, answers: AskAnswer[] | ApprovalAnswer | null) {
       try {
         await host.request("/api/project-room/respond", "POST", {
           body: {
@@ -293,10 +293,10 @@ export default defineComponent({
     function inputCard(row: Turn, canRespond: boolean) {
       const request = row.human_input;
       if (!request || row.state !== "paused" || row.error !== "WAITING_HUMAN_INPUT") return null;
-      const props = { key: request.request_id, canRespond, respond: (answers: AskAnswer[] | WriteApproval | null) =>
+      const props = { key: request.request_id, canRespond, respond: (answers: AskAnswer[] | ApprovalAnswer | null) =>
         respond(row, request, answers) };
-      return request.kind === "workspace_write"
-        ? h(WorkspaceWriteApproval, { ...props, request })
+      return request.kind === "workspace_write" || request.kind === "workspace_shell"
+        ? h(WorkspaceApproval, { ...props, request })
         : h(HumanInputForm, { ...props, request });
     }
 

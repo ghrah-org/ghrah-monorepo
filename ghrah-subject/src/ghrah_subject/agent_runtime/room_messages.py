@@ -3,7 +3,12 @@
 from inspect import signature
 
 from ghrah.agents.ask import ASK_KIND, ask_answers
-from ghrah.agents.workspace_write import WORKSPACE_WRITE_KIND, write_approval
+from ghrah.agents.workspace_approval import (
+    APPROVAL_KINDS,
+    WORKSPACE_SHELL_KIND,
+    WORKSPACE_WRITE_KIND,
+    approval_answer,
+)
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
@@ -217,21 +222,22 @@ class RoomMessages:
             }
             for turn_id, request in asks.items()
         }
-        approvals = self._messages.human_inputs.pending(room, turn_ids, kind=WORKSPACE_WRITE_KIND)
-        inputs.update(
-            {
-                turn_id: {
-                    "kind": WORKSPACE_WRITE_KIND,
-                    "request_id": request["request_id"],
-                    "expires_at": request["expires_at"],
-                    **{
-                        key: request["prompt"][key]
-                        for key in ("file_path", "bytes", "overwrite", "preview", "truncated")
-                    },
+        for kind, fields in (
+            (WORKSPACE_WRITE_KIND, ("file_path", "bytes", "overwrite", "preview", "truncated")),
+            (WORKSPACE_SHELL_KIND, ("command", "cwd", "read_roots", "write_roots", "timeout_ms")),
+        ):
+            approvals = self._messages.human_inputs.pending(room, turn_ids, kind=kind)
+            inputs.update(
+                {
+                    turn_id: {
+                        "kind": kind,
+                        "request_id": request["request_id"],
+                        "expires_at": request["expires_at"],
+                        **{key: request["prompt"][key] for key in fields},
+                    }
+                    for turn_id, request in approvals.items()
                 }
-                for turn_id, request in approvals.items()
-            }
-        )
+            )
         page = turn_page(rows, tools=tools, inputs=inputs).value
         return ProviderResult(
             {
@@ -259,9 +265,9 @@ class RoomMessages:
         kind: str = ASK_KIND,
     ) -> ProviderResult:
         """提交答复并按原分支队首预约继续。"""
-        if kind not in (ASK_KIND, WORKSPACE_WRITE_KIND):
+        if kind != ASK_KIND and kind not in APPROVAL_KINDS.values():
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
-        if kind == WORKSPACE_WRITE_KIND and answers is None:
+        if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
         value, changed = self._messages.human_inputs.respond(
             RoomAddress(project_id, room_id),
@@ -270,6 +276,6 @@ class RoomMessages:
             request_id,
             answers,
             kind=kind,
-            normalize=ask_answers if kind == ASK_KIND else write_approval,
+            normalize=ask_answers if kind == ASK_KIND else approval_answer,
         )
         return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

@@ -5,11 +5,19 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
+from time import time
 
 from ghrah.ability.builtin.fs_tools import WorkspaceFileScope
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
-from .linux_sandbox import Mounts, backend_available, execute_linux_shell, prepare_mounts
+from .linux_sandbox import (
+    MountChangedError,
+    Mounts,
+    backend_available,
+    execute_linux_shell,
+    prepare_mounts,
+)
 from .storage import SubjectError
 from .validation import request_key, text
 from .workspace_file_write import file_write
@@ -25,6 +33,22 @@ class Plan:
 
     view: dict
     mounts: Mounts | None = None
+    directory_ids: dict[Path, tuple[int, int]] | None = None
+
+
+def _command(value: str) -> str:
+    text(value, 8192)
+    if len(value.encode("utf-8")) > 8192:
+        raise SubjectError("INVALID_ARGUMENT", "Shell 命令超过长度限制")
+    return value
+
+
+def _shell_denied(receipt: dict, code: str, message: str, *, managed: bool) -> ProviderResult:
+    if managed:
+        raise ProviderFault(code, message, effect="NO_EFFECT")
+    return ProviderResult(
+        {**receipt, "outcome": "denied", "reason": {"code": code, "message": message}}, "NO_EFFECT"
+    )
 
 
 class WorkspaceEffects:
@@ -42,7 +66,14 @@ class WorkspaceEffects:
         self._active: dict[tuple[str, str, str], set[asyncio.Task]] = {}
 
     def _plan(
-        self, owner: str, project: str, agent: str, instance: str, working_dir: str | None
+        self,
+        owner: str,
+        project: str,
+        agent: str,
+        instance: str,
+        working_dir: str | None,
+        *,
+        command: str | None = None,
     ) -> Plan:
         self._runs.require(owner, project, agent, instance)
         base = {
@@ -60,6 +91,7 @@ class WorkspaceEffects:
                 tuple(map(str, scope.write)),
                 tuple(map(str, scope.excluded)),
             )
+            directory_ids = mounts.directory_identities() if command is not None else None
         except SubjectError as exc:
             if exc.code == "INVALID_ARGUMENT":
                 raise
@@ -97,7 +129,17 @@ class WorkspaceEffects:
             "requires_approval": True,
             "timeout_ms": math.ceil(self._timeout * 1000),
         }
-        encoded = json.dumps(preview, sort_keys=True, ensure_ascii=False).encode()
+        evidence = preview
+        if command is not None:
+            assert directory_ids is not None
+            # 新运行仍须通过归属校验。原批准绑定命令和实际路径计划，可跨重启复核。
+            evidence = {key: value for key, value in preview.items() if key != "instance_id"} | {
+                "command_sha256": hashlib.sha256(command.encode()).hexdigest(),
+                "directory_ids": {str(path): identity for path, identity in directory_ids.items()},
+                "runtime_mounts": mounts.runtime,
+                "version": 1,
+            }
+        encoded = json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()
         if len(encoded) > 8000:
             return Plan(
                 {
@@ -110,7 +152,7 @@ class WorkspaceEffects:
                 }
             )
         fingerprint = hashlib.sha256(encoded).hexdigest()
-        return Plan({**preview, "plan_id": fingerprint}, mounts)
+        return Plan({**preview, "plan_id": fingerprint}, mounts, directory_ids)
 
     def file_scope(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> dict:
         """返回文件工具使用的同一份当前工作目录与授权根。"""
@@ -130,9 +172,14 @@ class WorkspaceEffects:
         agent_id: str,
         instance_id: str,
         working_dir: str | None = None,
+        command: str | None = None,
     ) -> dict:
         """返回预计挂载范围与计划标识，供审批和执行复核。"""
-        return self._plan(owner, project_id, agent_id, instance_id, working_dir).view
+        if command is not None:
+            _command(command)
+        return self._plan(
+            owner, project_id, agent_id, instance_id, working_dir, command=command
+        ).view
 
     def file_write_plan(
         self, owner: str, *, project_id: str, agent_id: str, instance_id: str, arguments: dict
@@ -201,13 +248,22 @@ class WorkspaceEffects:
         plan_id: str,
         command: str,
         working_dir: str | None = None,
+        expires_at: int | None = None,
     ) -> ProviderResult:
         """复核批准时的范围，执行后按实际启动证据生成回执。"""
         request_key(call_id)
-        text(command, 8192)
-        if len(command.encode("utf-8")) > 8192:
-            raise SubjectError("INVALID_ARGUMENT", "Shell 命令超过长度限制")
-        plan = self._plan(owner, project_id, agent_id, instance_id, working_dir)
+        _command(command)
+        managed = expires_at is not None
+        if managed and (type(expires_at) is not int or not isinstance(plan_id, str)):
+            raise SubjectError("INVALID_ARGUMENT", "Shell 审批凭据无效")
+        plan = self._plan(
+            owner,
+            project_id,
+            agent_id,
+            instance_id,
+            working_dir,
+            command=command if managed else None,
+        )
         view = plan.view
         receipt = {
             "project_id": project_id,
@@ -221,21 +277,18 @@ class WorkspaceEffects:
             "plan_id": view.get("plan_id"),
         }
         if not plan.mounts:
-            return ProviderResult(
-                {**receipt, "outcome": "denied", "reason": view["reason"]}, "NO_EFFECT"
+            return _shell_denied(
+                receipt, view["reason"]["code"], view["reason"]["message"], managed=managed
             )
         if plan_id != view["plan_id"]:
-            return ProviderResult(
-                {
-                    **receipt,
-                    "outcome": "denied",
-                    "reason": {
-                        "code": "WORKSPACE_SCOPE_CHANGED",
-                        "message": "执行范围已改变，请重新试算",
-                    },
-                },
-                "NO_EFFECT",
+            return _shell_denied(
+                receipt,
+                "WORKSPACE_PLAN_CHANGED" if managed else "WORKSPACE_SCOPE_CHANGED",
+                "执行范围已改变，请重新试算",
+                managed=managed,
             )
+        if managed and expires_at <= time():
+            raise ProviderFault("APPROVAL_EXPIRED", "Shell 审批已经到期", effect="NO_EFFECT")
         key = project_id, agent_id, instance_id
         task = asyncio.current_task()
         assert task is not None
@@ -243,9 +296,19 @@ class WorkspaceEffects:
         active.add(task)
         try:
             execution = await execute_linux_shell(
-                command, plan.mounts, timeout=self._timeout, max_output_bytes=OUTPUT_LIMIT
+                command,
+                plan.mounts,
+                timeout=self._timeout,
+                max_output_bytes=OUTPUT_LIMIT,
+                expected_dirs=plan.directory_ids,
             )
         except (OSError, RuntimeError, ValueError) as exc:
+            if managed:
+                if isinstance(exc, MountChangedError):
+                    raise ProviderFault(
+                        "WORKSPACE_PLAN_CHANGED", str(exc), effect="NO_EFFECT"
+                    ) from exc
+                raise ProviderFault("TOOL_EFFECT_UNKNOWN", "未能确认 Shell 执行结果") from exc
             return ProviderResult(
                 {
                     **receipt,
@@ -262,6 +325,8 @@ class WorkspaceEffects:
             if not active:
                 self._active.pop(key, None)
         if not execution.started:
+            if managed:
+                raise ProviderFault("SANDBOX_START_FAILED", execution.stderr, effect="NO_EFFECT")
             return ProviderResult(
                 {
                     **receipt,

@@ -15,7 +15,7 @@ from typing import Literal
 import regex
 from ghrah.ability.records import JsonValue, ToolHandler, ToolRef
 from ghrah.agents.directory import AgentRun
-from ghrah.agents.workspace_write import WORKSPACE_WRITE, WORKSPACE_WRITE_KIND, approved_plan
+from ghrah.agents.workspace_approval import WORKSPACE_WRITE, WORKSPACE_WRITE_KIND, approved_plan
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from jsonschema import Draft202012Validator, ValidationError

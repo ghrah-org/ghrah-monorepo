@@ -4,12 +4,15 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from ghrah.ability.builtin.fs_tools import WorkspaceFileScope
 from ghrah.ability.records import JsonValue, ToolHandler, ToolRef
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.workspace_approval import WORKSPACE_SHELL_KIND, approved_plan
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.client import RemoteError
@@ -26,7 +29,7 @@ async def call_provider(
     payload: dict,
     *,
     timeout_ms: int,
-    may_write: bool = False,
+    effectful: bool = False,
 ) -> dict:
     """调用有界的受信端口，按 Kernel 等待预算读取结果。"""
     submitted = False
@@ -53,20 +56,20 @@ async def call_provider(
         finally:
             await caller.close(handle)
     except (RemoteError, OSError, TimeoutError) as exc:
-        if submitted and may_write:
-            raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认 Workspace 写入结果") from exc
+        if submitted and effectful:
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认 Workspace 工具执行结果") from exc
         raise CoreError("WORKSPACE_UNAVAILABLE", "Workspace 服务不可用") from exc
     delivered = reply.delivery_status == "DELIVERED" and isinstance(reply.value, dict)
     no_effect = reply.effect_evidence in ("NOT_DISPATCHED", "PROVIDER_REPORTED_NO_EFFECT")
-    if may_write:
+    if effectful:
         if (reply.error or not delivered) and not no_effect:
-            raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认 Workspace 写入结果")
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认 Workspace 工具执行结果")
         if (
             delivered
             and reply.error is None
             and reply.effect_evidence != "PROVIDER_REPORTED_EFFECT"
         ):
-            raise CoreError("TOOL_EFFECT_UNKNOWN", "Workspace 写入回执缺少效果证据")
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "Workspace 工具回执缺少效果证据")
     if reply.error is not None:
         raise CoreError(reply.error.code, reply.error.message)
     if not delivered:
@@ -78,17 +81,23 @@ class WorkspaceClient:
     """供受信 Agent 宿主在就绪时接入 Project Workspace。"""
 
     def __init__(
-        self, caller: KernelClient, mount: str, approve_shell: ShellApproval | None = None
+        self,
+        caller: KernelClient,
+        mount: str,
+        approve_shell: ShellApproval | None = None,
+        *,
+        shell_room_approval: bool = False,
     ) -> None:
         self._caller = caller
         self._mount = mount.rstrip("/")
         self._approve = approve_shell
+        self.shell_room_approval = shell_room_approval
         self._runs: dict[AgentRun, str] = {}
 
     @property
     def shell_enabled(self) -> bool:
-        """Shell 工具须有独立的人工批准端口。"""
-        return self._approve is not None
+        """Shell 工具须有可用的人工批准入口。"""
+        return self.shell_room_approval or self._approve is not None
 
     def active(self, agent_id: str) -> bool:
         """当前宿主是否已经为该 Agent 建立项目运行绑定。"""
@@ -131,7 +140,7 @@ class WorkspaceClient:
         arguments: dict,
         *,
         timeout_ms: int = 3000,
-        may_write: bool = False,
+        effectful: bool = False,
     ) -> dict:
         project = self._runs.get(run)
         if project is None:
@@ -145,7 +154,7 @@ class WorkspaceClient:
             action,
             {"instance_id": run.instance_id, **arguments},
             timeout_ms=timeout_ms,
-            may_write=may_write,
+            effectful=effectful,
         )
 
     async def file_scope(self, run: AgentRun) -> WorkspaceFileScope:
@@ -174,8 +183,51 @@ class WorkspaceClient:
             run,
             "workspace_file_write_execute",
             {"arguments": arguments, "plan_id": plan_id, "expires_at": expires_at},
-            may_write=True,
+            effectful=True,
         )
+
+    async def shell_plan(self, run: AgentRun, arguments: dict[str, JsonValue]) -> dict:
+        """试算持久批准所绑定的命令、目录和实际挂载。"""
+        command = arguments["command"]
+        view = await self._invoke(
+            run,
+            "workspace_permission_preview",
+            {"working_dir": arguments.get("working_dir"), "command": command},
+        )
+        if view["decision"] != "allow":
+            reason = view["reason"]
+            raise CoreError(reason["code"], reason["message"])
+        return {
+            "command": command,
+            **{
+                key: view[key]
+                for key in ("cwd", "plan_id", "read_roots", "write_roots", "timeout_ms")
+            },
+        }
+
+    async def _execute_approved_shell(
+        self, core: Core, call: ManagedCallAddress, run: AgentRun, arguments: dict[str, JsonValue]
+    ) -> JsonValue:
+        decision = core.messages.human_inputs.decision(
+            call.turn_id, call.model_step, call.position, kind=WORKSPACE_SHELL_KIND
+        )
+        plan_id, expires_at = approved_plan(decision)
+        assert decision is not None
+        call_id = sha256(f"{call.turn_id}:{call.model_step}:{call.position}".encode()).hexdigest()
+        result = await self._invoke(
+            run,
+            "workspace_shell_execute",
+            {
+                "command": arguments["command"],
+                "working_dir": arguments.get("working_dir"),
+                "call_id": call_id,
+                "plan_id": plan_id,
+                "expires_at": expires_at,
+            },
+            timeout_ms=decision["prompt"]["timeout_ms"] + 5000,
+            effectful=True,
+        )
+        return _shell_result(arguments["command"], result)
 
     def shell_handler(self, core: Core, ref: ToolRef, schema: dict) -> ToolHandler:
         """将 Shell 内核件的工具调用接到审批和 Workspace。"""
@@ -186,6 +238,11 @@ class WorkspaceClient:
                 validator.validate(arguments)
             except ValidationError as exc:
                 raise CoreError("INVALID_ARGUMENT", "Shell 调用参数不符合定义") from exc
+            managed_call = core.active_managed_call(run)
+            if managed_call is not None and self.shell_room_approval:
+                return await self._execute_approved_shell(core, managed_call, run, arguments)
+            if self._approve is None:
+                raise CoreError("HUMAN_INPUT_UNAVAILABLE", "Shell 调用需要 Room 审批入口")
             command = arguments["command"]
             if (
                 not command.strip()
@@ -210,7 +267,6 @@ class WorkspaceClient:
                         "reason": preview["reason"],
                     },
                 )
-            assert self._approve is not None
             try:
                 async with asyncio.timeout(60):
                     approved = await self._approve(
@@ -265,18 +321,23 @@ def _shell_result(command: str, result: dict) -> dict:
 
 
 def workspace_client(config: dict, caller: KernelClient) -> WorkspaceClient | None:
-    """从发行版声明装配可选 Workspace 及独立 Shell 审批端口。"""
+    """从发行版声明装配可选 Workspace 和 Shell 审批入口。"""
     mount, approval = config.get("workspace_mount"), config.get("shell_approval")
+    room_approval = config.get("workspace_shell_approval", False)
+    if type(room_approval) is not bool:
+        raise ValueError("workspace_shell_approval 必须是布尔值")
     for key, value in (("workspace_mount", mount), ("shell_approval", approval)):
         if value is not None and (not isinstance(value, str) or not value.startswith("/")):
             raise ValueError(f"{key} 必须是绝对 Scheme 路径")
     if not mount:
-        if approval:
-            raise ValueError("shell_approval 需要 workspace_mount")
+        if approval or room_approval:
+            raise ValueError("Shell 审批需要 workspace_mount")
         return None
 
     async def approve(payload: dict) -> bool:
         result = await call_provider(caller, approval, "approve_shell", payload, timeout_ms=55_000)
         return result.get("approved") is True
 
-    return WorkspaceClient(caller, mount, approve if approval else None)
+    return WorkspaceClient(
+        caller, mount, approve if approval else None, shell_room_approval=room_approval
+    )

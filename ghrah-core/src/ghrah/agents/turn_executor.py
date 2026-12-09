@@ -29,7 +29,7 @@ from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
-from ghrah.agents.workspace_write import WORKSPACE_WRITE
+from ghrah.agents.workspace_approval import APPROVAL_KINDS
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
@@ -353,7 +353,7 @@ class TurnExecutor:
         tool = self._live_tool(claim, call.name)
         error = managed_tool_error(item, tool)
         answer = None
-        if error is None and tool is not None and tool.ref in (ASK, WORKSPACE_WRITE):
+        if error is None and tool is not None and (tool.ref == ASK or tool.ref in APPROVAL_KINDS):
             answer, error = await self._prepare_tool_input(execution, signal, item, tool)
         ready = {"error": error} if error is not None else answer
         with transaction(self._db):

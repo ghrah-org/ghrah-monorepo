@@ -12,25 +12,37 @@ const conversation = {
   package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation",
 };
 const write = { package: "ghrah.fs", version: "0.1.0", member: "write_file" };
+const shell = { package: "ghrah.shell", version: "0.1.0", member: "execute_command" };
 
-test("正式 Room 卡内可在重启后批准 Workspace 写入，也可拒绝写入", async ({ page, request }) => {
-  const directory = await mkdtemp(join(tmpdir(), "ghrah-room-write-"));
+for (const tool of [write, shell]) test(`正式 Room 重启后可卡内批准和拒绝 ${tool.member}`, async ({ page, request }) => {
+  const isShell = tool === shell;
+  if (isShell && !process.env.GHRAH_REQUIRE_BUBBLEWRAP) {
+    const available = process.platform === "linux" && await execute("bwrap", ["--version"]).then(
+      () => true, () => false,
+    );
+    test.skip(!available, "需要 Linux Bubblewrap");
+  }
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-room-workspace-"));
   const socket = join(directory, "control.sock");
   const database = join(directory, "agentconf.db");
   const workspace = join(directory, "workspace");
   const results: { tool_call_id: string; content: string }[] = [];
   const content = "批准后的正文\n";
+  const command = (name: string) => `printf '%s\\n' '批准后的正文' >> ${name}.txt`;
+  const kind = isShell ? "workspace_shell" : "workspace_write";
+  const decision = isShell ? "执行" : "写入";
   const model = createServer(async (incoming, response) => {
     try {
       let raw = "";
       for await (const chunk of incoming) raw += chunk;
       const last = JSON.parse(raw).messages.at(-1);
       const name = last.content === "请求批准" ? "approved" : "denied";
-      const message = last.role === "tool" ? { content: "原写入调用已结算。" } : {
+      const message = last.role === "tool" ? { content: "原工具调用已结算。" } : {
         content: null,
         tool_calls: [{
           id: name, type: "function", function: {
-            name: "write_file", arguments: JSON.stringify({ file_path: `${name}.txt`, content }),
+            name: tool.member,
+            arguments: JSON.stringify(isShell ? { command: command(name) } : { file_path: `${name}.txt`, content }),
           },
         }],
       };
@@ -87,15 +99,15 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       read_roots: [workspace], write_roots: [workspace],
     });
     await project("project-agent-start", agent);
-    await project("project-agent-ability-grant", { ...agent, ref: write });
-    await project("project-agent-ability-bind", { ...agent, ref: write, name: "write_file" });
+    await project("project-agent-ability-grant", { ...agent, ref: tool });
+    await project("project-agent-ability-bind", { ...agent, ref: tool, name: tool.member });
     const { items: [branch] } = await project("project-agent-chain-branches", { ...agent, session_id });
     const scope = { ...agent, session_id, branch_id: branch.branch_id };
     const baseline = await project("project-agent-branch-configuration", scope);
     await project("project-agent-branch-configure", {
       ...scope, request_id: "write", expected_head: baseline.head_node_id,
       configuration: {
-        ...baseline.configuration, abilities: [write], bindings: [{ name: "write_file", ref: write }],
+        ...baseline.configuration, abilities: [tool], bindings: [{ name: tool.member, ref: tool }],
       },
     });
     const send = (text: string, client_request_id: string) =>
@@ -103,7 +115,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const { deliveries: [{ turn_id }] } = await send("请求批准", "approve");
     const transcript = () => call("project-room/transcript", { project_id, room_id });
     await expect.poll(transcript).toMatchObject({
-      turns: [{ turn_id, state: "paused", human_input: { kind: "workspace_write", preview: content } }],
+      turns: [{ turn_id, state: "paused", human_input: isShell
+        ? { kind, command: command("approved"), cwd: workspace, write_roots: [workspace] }
+        : { kind, preview: content } }],
     });
     const original = (await transcript()).turns[0].human_input;
     const written = join(workspace, "approved.txt");
@@ -121,20 +135,33 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       .filter({ hasText: "文件 Room" }).click();
 
     const card = (id: string) => page.locator(`[data-turn-id="${id}"]`);
-    const approval = (id: string) => card(id).getByRole("region", { name: "审批 Workspace 文件写入" });
+    const approval = (id: string) => card(id).getByRole("region", {
+      name: isShell ? "审批 Workspace Shell 执行" : "审批 Workspace 文件写入",
+    });
     await expect(card(turn_id)).toHaveAttribute("data-status", "waiting_human_input");
-    await expect(approval(turn_id)).toContainText(written);
+    await expect(approval(turn_id)).toContainText(isShell ? command("approved") : written);
     await expect(approval(turn_id)).toContainText(content.trim());
-    await approval(turn_id).getByRole("button", { name: "批准写入" }).click();
+    await approval(turn_id).getByRole("button", { name: `批准${decision}` }).click();
     await expect(card(turn_id)).toHaveAttribute("data-status", "closed");
     await expect(approval(turn_id)).toHaveCount(0);
-    expect(await readFile(written, "utf8")).toBe(content);
     expect(results).toHaveLength(1);
     expect(results[0]?.tool_call_id).toBe("approved");
-    expect(JSON.parse(results[0]!.content)).toEqual({ file_path: written, bytes_written: Buffer.byteLength(content) });
+    const returned = JSON.parse(results[0]!.content);
+    if (!process.env.GHRAH_REQUIRE_BUBBLEWRAP && isShell && returned.error === "SANDBOX_START_FAILED") {
+      test.skip(true, "宿主禁止 Bubblewrap 创建命名空间");
+    }
+    expect(await readFile(written, "utf8")).toBe(content);
+    if (isShell) {
+      expect(returned).toMatchObject({
+        exit_code: 0, command: command("approved"),
+        receipt: { started: true, backend: "bubblewrap", actual: { write_roots: [workspace] } },
+      });
+    } else {
+      expect(returned).toEqual({ file_path: written, bytes_written: Buffer.byteLength(content) });
+    }
 
     const { deliveries: [{ turn_id: denied }] } = await send("请求拒绝", "deny");
-    await approval(denied).getByRole("button", { name: "拒绝写入" }).click();
+    await approval(denied).getByRole("button", { name: `拒绝${decision}` }).click();
     await expect(card(denied)).toHaveAttribute("data-status", "closed");
     await expect(stat(join(workspace, "denied.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(results).toHaveLength(2);

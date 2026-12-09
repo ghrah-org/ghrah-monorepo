@@ -45,6 +45,21 @@ class Mounts:
         """列出沙箱提供的只读运行环境路径。"""
         return ["/proc", "/dev", *(target for _, _, target in self.runtime)]
 
+    def directory_identities(self) -> dict[Path, tuple[int, int]]:
+        """读取审批计划固定的工作目录和授权挂载目录身份。"""
+        return {
+            path: _identity(path.stat())
+            for path in dict.fromkeys((self.directory, *self.read, *self.write))
+        }
+
+
+class MountChangedError(ValueError):
+    """沙箱启动前的目录身份已与计划不符。"""
+
+
+def _identity(info: os.stat_result) -> tuple[int, int]:
+    return info.st_dev, info.st_ino
+
 
 @dataclass(frozen=True, slots=True)
 class ShellExecution:
@@ -205,6 +220,7 @@ async def execute_linux_shell(
     *,
     timeout: float,
     max_output_bytes: int,
+    expected_dirs: dict[Path, tuple[int, int]] | None = None,
 ) -> ShellExecution:
     """按调用创建 Bubblewrap 沙箱，在其中执行完整 Shell 文本。"""
     bwrap = shutil.which("bwrap", path=os.defpath) if sys.platform == "linux" else None
@@ -257,8 +273,12 @@ async def execute_linux_shell(
         ):
             fd = os.open(root, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
             stack.callback(os.close, fd)
-            if os.readlink(f"/proc/self/fd/{fd}") != str(root):
-                raise ValueError("Linux sandbox mount root changed before it could be mounted")
+            if os.readlink(f"/proc/self/fd/{fd}") != str(root) or (
+                expected_dirs is not None and _identity(os.fstat(fd)) != expected_dirs[root]
+            ):
+                raise MountChangedError(
+                    "Linux sandbox mount root changed before it could be mounted"
+                )
             fds.append(fd)
             argv.extend((mount_option, str(fd), str(root)))
         for key, value in _ENV.items():
@@ -266,6 +286,8 @@ async def execute_linux_shell(
         argv.extend(
             ("--remount-ro", "/", "--chdir", str(mounts.directory), "--", "/bin/sh", "-c", command)
         )
+        if expected_dirs is not None and mounts.directory_identities() != expected_dirs:
+            raise MountChangedError("Linux sandbox directory changed before launch")
         launch = asyncio.create_task(
             asyncio.create_subprocess_exec(
                 *argv,

@@ -5,6 +5,7 @@ import secrets
 import shlex
 from multiprocessing import Pipe
 from pathlib import Path
+from time import time
 from uuid import uuid4
 
 import pytest
@@ -24,7 +25,7 @@ from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 from ghrah_subject.agent_runtime.ability_settings import ability_ports
-from ghrah_subject.agent_runtime.workspace import WorkspaceClient
+from ghrah_subject.agent_runtime.workspace import WorkspaceClient, call_provider
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "/scheme/project/default"
@@ -252,6 +253,37 @@ actions = [
             assert ok["receipt"]["revision"] == updated["revision"]
             assert (output / "result").read_text() == "yes"
             assert not (cwd / "outside").exists() and not (source / "root").exists()
+
+            command = "printf yes > durable"
+            identity = {"instance_id": run.instance_id, "working_dir": "out"}
+            durable = await call_provider(
+                host,
+                path,
+                "workspace_permission_preview",
+                {**identity, "command": command},
+                timeout_ms=3000,
+            )
+            for actual, expires_at, code in (
+                ("printf no > durable", int(time()) + 60, "WORKSPACE_PLAN_CHANGED"),
+                (command, 1, "APPROVAL_EXPIRED"),
+            ):
+                with pytest.raises(CoreError) as rejected:
+                    await call_provider(
+                        host,
+                        path + "/shell",
+                        "workspace_shell_execute",
+                        {
+                            **identity,
+                            "call_id": uuid4().hex,
+                            "plan_id": durable["plan_id"],
+                            "command": actual,
+                            "expires_at": expires_at,
+                        },
+                        timeout_ms=3000,
+                        effectful=True,
+                    )
+                assert rejected.value.code == code
+            assert not (output / "durable").exists()
             failed = await execute("exit 7")
             assert failed["exit_code"] == 7 and failed["receipt"]["outcome"] == "command_failed"
             timed = await execute("sleep 30 & wait")

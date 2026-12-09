@@ -42,6 +42,7 @@ data_dir = ".ghrah-data/core-management"
 ability_install_root = ".ghrah-data/abilities"
 workspace_mount = "/scheme/project/default"
 workspace_write_approval = true
+workspace_shell_approval = true
 publish_web = true
 
 [settings.observer]

@@ -10,7 +10,7 @@ from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
 from ghrah.agents.ask import ASK
 from ghrah.agents.managed_effects import DIRECTED_SEND
-from ghrah.agents.workspace_write import WORKSPACE_WRITE
+from ghrah.agents.workspace_approval import WORKSPACE_SHELL, WORKSPACE_WRITE
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -20,6 +20,7 @@ from .profile import profile
 from .sources import PackageVersion, capture_packages
 
 if TYPE_CHECKING:
+    from ghrah.ability.access import ToolPlanner
     from ghrah.mcp.runtime import McpTools
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
@@ -37,6 +38,7 @@ class AbilityLibrary:
         filesystem: FilesystemTools | None = None,
         mcp: McpTools | None = None,
         shell: Callable[[Core, ToolRef, dict], ToolHandler] | None = None,
+        shell_planner: ToolPlanner | None = None,
     ) -> None:
         self._core = core
         self._root = root
@@ -45,6 +47,7 @@ class AbilityLibrary:
         self._filesystem = filesystem
         self._mcp = mcp
         self._shell = shell
+        self._shell_planner = shell_planner
         self._available = False
         self._rows: dict[tuple[str, str], PackageVersion] = {}
         self.reload()
@@ -102,13 +105,16 @@ class AbilityLibrary:
             if project_package is not None and project_package.origin == "builtin"
             else ()
         )
-        write_package = loaded.get((WORKSPACE_WRITE.package, WORKSPACE_WRITE.version))
-        planner = self._filesystem.write_planner if self._filesystem else None
-        planners = (
-            {WORKSPACE_WRITE: planner}
-            if planner and write_package and write_package.origin == "builtin"
-            else {}
-        )
+        planners = {
+            ref: planner
+            for ref, planner in (
+                (WORKSPACE_WRITE, self._filesystem.write_planner if self._filesystem else None),
+                (WORKSPACE_SHELL, self._shell_planner),
+            )
+            if planner
+            and (package := loaded.get((ref.package, ref.version)))
+            and package.origin == "builtin"
+        }
         self._core.abilities.replace_package_members(
             handlers,
             skills,

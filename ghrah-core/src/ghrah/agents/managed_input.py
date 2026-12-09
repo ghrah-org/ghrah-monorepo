@@ -8,7 +8,7 @@ from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool
 from ghrah.agents.ask import ASK, ASK_KIND, check_questions
 from ghrah.agents.managed_tools import LogicalToolCall
-from ghrah.agents.workspace_write import WORKSPACE_WRITE_KIND, approved_plan
+from ghrah.agents.workspace_approval import APPROVAL_KINDS, approved_plan
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
@@ -45,17 +45,18 @@ async def prepare_input(
         check_questions(questions)
         return InputRequest(ASK_KIND, {"questions": questions})
 
-    decision = waits.decision(*key, kind=WORKSPACE_WRITE_KIND)
+    kind = APPROVAL_KINDS[tool.ref]
+    decision = waits.decision(*key, kind=kind)
     plan_id = approved_plan(decision)[0] if decision is not None else None
     await _require_room(claim, check)
     planner = abilities.managed_planner(tool.ref)
     if planner is None:
-        raise CoreError("ABILITY_DENIED", "Workspace 写入试算入口已失效")
+        raise CoreError("ABILITY_DENIED", "Workspace 试算入口已失效")
     prompt = await planner(claim.run, item.call.arguments)
     if plan_id is None:
-        return InputRequest(WORKSPACE_WRITE_KIND, prompt)
+        return InputRequest(kind, prompt)
     if prompt["plan_id"] != plan_id:
-        raise CoreError("WORKSPACE_PLAN_CHANGED", "Workspace 写入计划已改变")
+        raise CoreError("WORKSPACE_PLAN_CHANGED", "Workspace 执行计划已改变")
     approved_plan(decision)
     return None
 

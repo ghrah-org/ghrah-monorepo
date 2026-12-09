@@ -94,6 +94,9 @@ async def run() -> None:
                 filesystem=filesystem,
                 mcp=mcp,
                 shell=workspace.shell_handler if workspace and workspace.shell_enabled else None,
+                shell_planner=workspace.shell_plan
+                if workspace and workspace.shell_room_approval
+                else None,
             )
             api = AbilityApi(core, library)
             room_messages = RoomMessages(core)
