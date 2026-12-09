@@ -14,7 +14,7 @@ from ghrah.subject.evolution.core import (
     apply_patch,
     apply_patches,
 )
-from ghrah.subject.evolution.core.patches.synthesis import load_member_files, synthesize_member
+from ghrah.subject.evolution.core.patches.synthesis import load_member_files, run_synthesis_stage
 
 
 def _files() -> dict[str, str]:
@@ -94,29 +94,36 @@ def test_apply_patches_keeps_good_and_rejects_bad() -> None:
 
 
 def test_synthesize_member_with_static_judge_is_no_patch() -> None:
-    result = synthesize_member(
+    result = run_synthesis_stage(
         "demo_skill",
-        "# Demo",
         [],
-        StaticPatchJudge(),
+        task_id="task-1",
         base_files=_files(),
+        member_text="# Demo",
+        judge=StaticPatchJudge(),
     )
     assert result["proposed"] == 0
     assert result["patch_changes"] == 0
-    assert result["files"] == _files()
+    assert result["changed_files"] == {}
 
 
 def test_synthesize_member_applies_patch() -> None:
     class Judge:
-        def propose(self, member_key, member_text, records):
+        def propose(self, member_key, member_text, records, cluster=None):
             return (Patch(file="SKILL.md", op="replace", before="- old", after="- new"),)
 
-    result = synthesize_member(
+    record = {
+        "record_id": "traj-1__demo_skill",
+        "member_key": "demo_skill",
+        "success_memory": [{"title": "补充步骤"}],
+    }
+    result = run_synthesis_stage(
         "demo_skill",
-        "# Demo",
-        [],
-        Judge(),
+        [record],
+        task_id="task-1",
         base_files=_files(),
+        member_text="# Demo",
+        judge=Judge(),
     )
     assert result["patch_changes"] == 1
-    assert "- new" in result["files"]["SKILL.md"]
+    assert "- new" in result["changed_files"]["SKILL.md"]

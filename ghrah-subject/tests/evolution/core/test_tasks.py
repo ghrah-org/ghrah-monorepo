@@ -13,16 +13,15 @@ from pathlib import Path
 from ghrah.subject.evolution.core import (
     AbilityBase,
     GoalDecision,
+    Label,
     MemberBase,
     Patch,
     StaticGoalJudge,
+    StaticLabelJudge,
     StaticMemberJudge,
     StaticPatchJudge,
     TaskStore,
-    aggregate_task,
     create_task,
-    run_member_subtask,
-    run_member_synthesis,
     run_task,
     run_task_end_to_end,
 )
@@ -213,12 +212,13 @@ def _ability(tmp_path: Path) -> AbilityBase:
     )
 
 
-def test_create_and_run_task_reaches_pending_subtask(tmp_path: Path) -> None:
-    source = _create_source(tmp_path)
-    ability = _ability(tmp_path)
-    out_root = tmp_path / "tasks"
-    task = create_task(
-        task_id="task-1",
+def _store(out_root: Path) -> TaskStore:
+    return TaskStore(out_root / "evolution.db")
+
+
+def _create(out_root: Path, source: Path, ability: AbilityBase, task_id: str = "task-1"):
+    return create_task(
+        task_id=task_id,
         ability=ability,
         source=source,
         check_report={
@@ -230,14 +230,10 @@ def test_create_and_run_task_reaches_pending_subtask(tmp_path: Path) -> None:
         out_root=out_root,
         created_at="2026-11-26T01:00:00+00:00",
     )
-    assert task.status == "created"
-    task_dir = out_root / "task-1"
-    snapshot = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
-    assert snapshot["pool"]["count"] == 1
-    assert snapshot["members"][0]["key"] == "demo-skill"
 
-    traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
-    judge = StaticGoalJudge(
+
+def _goal_judge(traj_id: str) -> StaticGoalJudge:
+    return StaticGoalJudge(
         {
             traj_id: GoalDecision(
                 relevant=True,
@@ -247,212 +243,133 @@ def test_create_and_run_task_reaches_pending_subtask(tmp_path: Path) -> None:
             )
         }
     )
+
+
+def _label_judge(traj_id: str) -> StaticLabelJudge:
+    return StaticLabelJudge({traj_id: Label(status="fail", basis="attestation", confidence="high")})
+
+
+class _PatchJudge:
+    def propose(self, member_key, member_text, records, *, cluster=None):
+        return (Patch(file="SKILL.md", op="replace", before="- old", after="- new"),)
+
+
+def test_create_task_persists_context_without_task_directory(tmp_path: Path) -> None:
+    source = _create_source(tmp_path)
+    ability = _ability(tmp_path)
+    out_root = tmp_path / "tasks"
+    task = _create(out_root, source, ability)
+    assert task.status == "created"
+    assert not (out_root / "task-1").exists()
+    with _store(out_root) as store:
+        context = store.get_context("task-1")
+        assert context.context["pool"]["count"] == 1
+        assert context.context["members"][0]["key"] == "demo-skill"
+        assert store.get_task("task-1").status == "created"
+
+
+def test_run_task_returns_ingest_objects_without_writing_files(tmp_path: Path) -> None:
+    source = _create_source(tmp_path)
+    ability = _ability(tmp_path)
+    out_root = tmp_path / "tasks"
+    _create(out_root, source, ability)
+    traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
     result = run_task(
         "task-1",
         out_root=out_root,
-        judge=judge,
+        judge=_goal_judge(traj_id),
         now="2026-11-26T02:00:00+00:00",
     )
     assert result["status"] == "running"
-    assert (task_dir / "trajectories" / traj_id / "goal.json").is_file()
-    assert (task_dir / "ingest" / "relevance.jsonl").is_file()
-    assert (task_dir / "ingest" / "excluded.jsonl").is_file()
-    assert (task_dir / "ingest" / "outcomes" / f"{traj_id}.json").is_file()
-    assert (task_dir / "ingest" / "participation.json").is_file()
-    assert (task_dir / "ingest" / "eval_split.json").is_file()
-    with TaskStore(task_dir / "evolution.db") as store:
-        subtasks = store.list_subtasks("task-1")
-        assert len(subtasks) == 1
-        assert subtasks[0].member_key == "demo-skill"
-        assert subtasks[0].status == "pending"
+    assert result["labels"]
+    assert not (out_root / "task-1").exists()
+    with _store(out_root) as store:
+        assert len(store.list_subtasks("task-1")) == 1
         assert store.get_task("task-1").status == "running"
 
-    member_result = run_member_subtask(
-        "task-1",
-        root=out_root,
-        member_key="demo-skill",
-        judge=StaticMemberJudge(),
-        now="2026-11-26T03:00:00+00:00",
-    )
-    assert member_result["run"]["member_key"] == "demo-skill"
-    assert (task_dir / "members" / "demo-skill" / "records.json").is_file()
-    synthesis = run_member_synthesis(
-        "task-1",
-        root=out_root,
-        member_key="demo-skill",
-        judge=StaticPatchJudge(),
-    )
-    assert synthesis["patch_changes"] == 0
-    assert (task_dir / "members" / "demo-skill" / "patch" / "files" / "SKILL.md").is_file()
-    member_outcome = json.loads(
-        (task_dir / "members" / "demo-skill" / "outcome.json").read_text(encoding="utf-8")
-    )
-    assert member_outcome["status"] == "no_patch"
 
-
-def test_end_to_end_pipeline_reaches_candidate(tmp_path: Path) -> None:
+def test_end_to_end_records_five_stages_and_no_files(tmp_path: Path) -> None:
     source = _create_source(tmp_path)
     ability = _ability(tmp_path)
     out_root = tmp_path / "tasks"
-    create_task(
-        task_id="task-e2e",
-        ability=ability,
-        source=source,
-        check_report={
-            "check_id": "check-1",
-            "sha256": "sha256:report",
-            "admissible_for_evolution": True,
-            "verdict": "admit",
-        },
-        out_root=out_root,
-        created_at="2026-11-26T01:00:00+00:00",
-    )
+    _create(out_root, source, ability)
+    assert all(path.name.startswith("evolution.db") for path in out_root.iterdir())
     traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
-    goal_judge = StaticGoalJudge(
-        {
-            traj_id: GoalDecision(
-                relevant=True,
-                main_goal="请处理任务",
-                task_type="qa",
-                confidence="high",
-            )
-        }
-    )
-    member_judge = StaticMemberJudge()
-
-    class _PatchJudge:
-        def propose(self, member_key, member_text, records):
-            return (Patch(file="SKILL.md", op="replace", before="- old", after="- new"),)
-
     result = run_task_end_to_end(
-        "task-e2e",
+        "task-1",
         root=out_root,
-        goal_judge=goal_judge,
-        member_judge=member_judge,
+        goal_judge=_goal_judge(traj_id),
+        member_judge=StaticMemberJudge(),
         patch_judge=_PatchJudge(),
+        label_judge=_label_judge(traj_id),
         now="2026-11-26T02:00:00+00:00",
     )
     assert result["decision"] == "manual_review"
     assert result["status"] == "done"
-    task_dir = out_root / "task-e2e"
-    assert (task_dir / "candidate" / "ability.yaml").is_file()
-    assert (task_dir / "delta.yaml").is_file()
-    assert (task_dir / "evaluation.yaml").is_file()
-    assert (task_dir / "report.json").is_file()
-    report = json.loads((task_dir / "report.json").read_text(encoding="utf-8"))
-    assert report["status"] == "done"
-    assert report["decision"] == "manual_review"
-    assert report["verification"]["ok"] is True
-    assert report["changes"]
+    assert not (out_root / "task-1").exists()
+    assert all(path.name.startswith("evolution.db") for path in out_root.iterdir())
+    with _store(out_root) as store:
+        stages = {state.stage: state.status for state in store.list_states("task-1")}
+        assert stages == {
+            "ingest": "succeeded",
+            "analysis": "succeeded",
+            "synthesis": "succeeded",
+            "aggregate": "succeeded",
+            "evaluation": "succeeded",
+        }
+        assert store.get_task("task-1").status == "done"
 
 
-def test_zero_patch_member_is_not_aggregated(tmp_path: Path) -> None:
+def test_zero_patch_is_rejected_without_candidate(tmp_path: Path) -> None:
     source = _create_source(tmp_path)
     ability = _ability(tmp_path)
     out_root = tmp_path / "tasks"
-    create_task(
-        task_id="task-zero",
-        ability=ability,
-        source=source,
-        check_report={
-            "check_id": "check-1",
-            "sha256": "sha256:report",
-            "admissible_for_evolution": True,
-            "verdict": "admit",
-        },
-        out_root=out_root,
-        created_at="2026-11-26T01:00:00+00:00",
-    )
+    _create(out_root, source, ability, task_id="task-zero")
     traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
-    run_task(
-        "task-zero",
-        out_root=out_root,
-        judge=StaticGoalJudge(
-            {
-                traj_id: GoalDecision(
-                    relevant=True,
-                    main_goal="请处理任务",
-                    task_type="qa",
-                    confidence="high",
-                )
-            }
-        ),
-    )
-    run_member_subtask(
+    result = run_task_end_to_end(
         "task-zero",
         root=out_root,
-        member_key="demo-skill",
-        judge=StaticMemberJudge(),
+        goal_judge=_goal_judge(traj_id),
+        member_judge=StaticMemberJudge(),
+        patch_judge=StaticPatchJudge(),
+        label_judge=_label_judge(traj_id),
+        now="2026-11-26T02:00:00+00:00",
     )
-    run_member_synthesis(
-        "task-zero",
-        root=out_root,
-        member_key="demo-skill",
-        judge=StaticPatchJudge(),
-    )
-    result = aggregate_task("task-zero", root=out_root)
     assert result["status"] == "no_patch"
-    assert not (out_root / "task-zero" / "candidate").exists()
-    with TaskStore(out_root / "task-zero" / "evolution.db") as store:
+    assert not (out_root / "task-zero").exists()
+    with _store(out_root) as store:
         assert store.get_task("task-zero").status == "rejected"
 
 
-def test_end_to_end_auto_adopts_verified_candidate(tmp_path: Path) -> None:
+def test_end_to_end_auto_adopts_and_records_adoption(tmp_path: Path) -> None:
     source = _create_source(tmp_path)
     ability = _ability(tmp_path)
     out_root = tmp_path / "tasks"
     install_root = tmp_path / "installed"
-    create_task(
-        task_id="task-auto",
-        ability=ability,
-        source=source,
-        check_report={
-            "check_id": "check-1",
-            "sha256": "sha256:report",
-            "admissible_for_evolution": True,
-            "verdict": "admit",
-        },
-        out_root=out_root,
-        created_at="2026-11-26T01:00:00+00:00",
-    )
+    _create(out_root, source, ability, task_id="task-auto")
     traj_id = trajectory_id(SESSION_ID, BRANCH_ID, STARTED_AT)
-    goal_judge = StaticGoalJudge(
-        {
-            traj_id: GoalDecision(
-                relevant=True,
-                main_goal="请处理任务",
-                task_type="qa",
-                confidence="high",
-            )
-        }
-    )
-
-    class _PatchJudge:
-        def propose(self, member_key, member_text, records):
-            return (Patch(file="SKILL.md", op="replace", before="- old", after="- new"),)
-
     result = run_task_end_to_end(
         "task-auto",
         root=out_root,
-        goal_judge=goal_judge,
+        goal_judge=_goal_judge(traj_id),
         member_judge=StaticMemberJudge(),
         patch_judge=_PatchJudge(),
         install_root=install_root,
         auto_adopt=True,
+        label_judge=_label_judge(traj_id),
         now="2026-11-26T02:00:00+00:00",
     )
     assert result["decision"] == "adopt"
     assert result["status"] == "done"
-    task_dir = out_root / "task-auto"
-    adoption = json.loads((task_dir / "adoption.json").read_text(encoding="utf-8"))
-    assert adoption["version"] == "1.0.1"
-    assert Path(adoption["root"]).is_dir()
-    report = json.loads((task_dir / "report.json").read_text(encoding="utf-8"))
-    assert report["version"]["adopted"] is True
-    assert report["version"]["installed_version"] == "1.0.1"
+    with _store(out_root) as store:
+        state = store.get_state("task-auto", "evaluation")
+        adoption = state.payload["adoption"]
+        assert adoption["version"] == "1.0.1"
+        assert Path(adoption["root"]).is_dir()
+        assert store.get_task("task-auto").result_version == "1.0.1"
 
 
-def test_create_and_run_task_across_projects(tmp_path: Path) -> None:
+def test_create_task_across_projects_keeps_both_sources(tmp_path: Path) -> None:
     source_one = _create_source(tmp_path)
     source_two = tmp_path / "two" / "action-chains.sqlite3"
     source_two.parent.mkdir(parents=True)
@@ -484,48 +401,8 @@ def test_create_and_run_task_across_projects(tmp_path: Path) -> None:
             {"project_id": "p2", "session_id": "s2", "source_db": str(source_two)},
         ],
     )
-    task_dir = out_root / "multi-task"
-    snapshot = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
-    assert snapshot["pool"]["count"] == 2
-    assert {item["project_id"] for item in snapshot["sources"]} == {"p1", "p2"}
-    assert {ref["project_id"] for ref in snapshot["pool"]["refs"]} == {"p1", "p2"}
-
-    traj_one = trajectory_id("s1", "b1", STARTED_AT)
-    traj_two = trajectory_id("s2", "b2", STARTED_AT)
-    judge = StaticGoalJudge(
-        {
-            traj_one: GoalDecision(
-                relevant=True,
-                main_goal="test",
-                task_type="qa",
-                confidence="high",
-            ),
-            traj_two: GoalDecision(
-                relevant=True,
-                main_goal="test",
-                task_type="qa",
-                confidence="high",
-            ),
-        }
-    )
-    result = run_task(
-        "multi-task",
-        out_root=out_root,
-        judge=judge,
-        now="2026-11-26T02:00:00+00:00",
-    )
-    assert result["status"] == "running"
-    assert (task_dir / "trajectories" / traj_one / "goal.json").is_file()
-    assert (task_dir / "trajectories" / traj_two / "goal.json").is_file()
-    member_summary = result["participation"]["members"][0]
-    assert member_summary["participating_trajectories"] == 2
-
-    member = run_member_subtask(
-        "multi-task",
-        root=out_root,
-        member_key="demo-skill",
-        judge=StaticMemberJudge(),
-        now="2026-11-26T03:00:00+00:00",
-    )
-    assert member["run"]["member_key"] == "demo-skill"
-    assert (task_dir / "members" / "demo-skill" / "records.json").is_file()
+    with _store(out_root) as store:
+        context = store.get_context("multi-task").context
+    assert context["pool"]["count"] == 2
+    assert {item["project_id"] for item in context["sources"]} == {"p1", "p2"}
+    assert {ref["project_id"] for ref in context["pool"]["refs"]} == {"p1", "p2"}

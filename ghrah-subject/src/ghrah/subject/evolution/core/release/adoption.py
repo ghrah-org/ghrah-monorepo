@@ -5,63 +5,60 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-import yaml
 from ghrah.ability.package.installer import AbilityInstaller
 
 from ghrah.subject.evolution.core.domain.errors import TaskStateError
-from ghrah.subject.evolution.core.domain.layout import TaskLayout
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
-__all__ = ["adopt_task", "rollback_task"]
+__all__ = ["adopt_task", "install_package", "rollback_task"]
 
 
-def _evaluation(layout: TaskLayout) -> dict[str, Any]:
-    if not layout.evaluation_yaml.is_file():
-        raise TaskStateError("评测文件不存在")
-    payload = yaml.safe_load(layout.evaluation_yaml.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise TaskStateError("评测文件不是映射")
-    return payload
+def _store(root: str | Path) -> TaskStore:
+    return TaskStore(Path(root) / "evolution.db")
 
 
-def adopt_task(
-    task_id: str,
+def install_package(
+    package_root: str | Path,
     *,
-    root: str | Path,
     install_root: str | Path,
 ) -> dict[str, Any]:
-    """把候选版本安装到目标存储；非 adopt 决策拒绝。"""
-    layout = TaskLayout(Path(root) / task_id)
-    evaluation = _evaluation(layout)
-    if evaluation.get("decision") != "adopt":
-        raise TaskStateError(f"评测决策不是 adopt: {evaluation.get('decision')!r}")
-    if not layout.candidate.is_dir():
-        raise TaskStateError(f"候选版本不存在: {layout.candidate}")
-    installer = AbilityInstaller(install_root)
-    installed = installer.install(layout.candidate)
-    payload = {
-        "task_id": task_id,
+    """把已组装好的临时包安装到目标存储，返回安装事实。"""
+    installer = AbilityInstaller(Path(install_root))
+    installed = installer.install(Path(package_root))
+    return {
         "full_name": installed.full_name,
         "version": installed.version,
         "root": str(installed.root),
         "package_digest": installed.package_digest,
         "already_installed": installed.already_installed,
     }
-    (layout.root / "adoption.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
+
+
+def adopt_task(
+    task_id: str,
+    *,
+    root: str | Path,
+    package_root: str | Path,
+    install_root: str | Path,
+) -> dict[str, Any]:
+    """在评测 decision=adopt 后安装临时包，并记录任务结果版本。"""
+    store = _store(root)
+    try:
+        evaluation = store.get_state(task_id, "evaluation")
+    except TaskStateError as exc:
+        raise TaskStateError("任务缺少 evaluation 阶段状态") from exc
+    if evaluation.payload.get("decision") != "adopt":
+        raise TaskStateError(f"评测决策不是 adopt: {evaluation.payload.get('decision')!r}")
+    installed = install_package(package_root, install_root=install_root)
+    store.update_task(
+        task_id,
+        status="done",
+        result_version=str(installed["version"]),
     )
-    with TaskStore(layout.task_db) as store:
-        store.update_task(
-            task_id,
-            status="done",
-            result_version=installed.version,
-        )
-    return payload
+    return {"task_id": task_id, **installed}
 
 
 def rollback_task(
@@ -71,24 +68,23 @@ def rollback_task(
     install_root: str | Path,
 ) -> dict[str, Any]:
     """卸载已采纳版本；基线版本目录不动。"""
-    layout = TaskLayout(Path(root) / task_id)
-    with TaskStore(layout.task_db) as store:
-        task = store.get_task(task_id)
+    store = _store(root)
+    task = store.get_task(task_id)
     if task.result_version is None:
         raise TaskStateError("任务没有已采纳版本")
-    installer = AbilityInstaller(install_root)
-    removed = installer.uninstall(task.ability_full_name, task.result_version, confirm=True)
-    payload = {
+    context = store.get_context(task_id)
+    full_name = str(context.context["ability"]["full_name"])
+    installer = AbilityInstaller(Path(install_root))
+    removed = installer.uninstall(full_name, task.result_version, confirm=True)
+    store.update_task(
+        task_id,
+        status="rejected",
+        result_version=None,
+        error_code="rolled_back",
+    )
+    return {
         "task_id": task_id,
-        "full_name": task.ability_full_name,
+        "full_name": full_name,
         "version": task.result_version,
         "removed": [item.version for item in removed.removed],
     }
-    with TaskStore(layout.task_db) as store:
-        store.update_task(
-            task_id,
-            status="rejected",
-            result_version=None,
-            error_code="rolled_back",
-        )
-    return payload

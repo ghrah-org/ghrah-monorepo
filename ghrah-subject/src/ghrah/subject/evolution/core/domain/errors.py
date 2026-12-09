@@ -15,6 +15,7 @@ __all__ = [
     "GoalDecisionError",
     "GoalJudgeError",
     "LabelError",
+    "LabelJudgeError",
     "LayoutError",
     "PackageWriteError",
     "PatchError",
@@ -62,6 +63,10 @@ class GoalJudgeError(EvolutionError):
 
 class GoalDecisionError(EvolutionError):
     """P0 输出不符合契约；单条失败降级为 needs_review，不直接剔除。"""
+
+
+class LabelJudgeError(EvolutionError):
+    """未知 label 的模型判定端口调用失败。"""
 
 
 class TaskNotFoundError(EvolutionError):

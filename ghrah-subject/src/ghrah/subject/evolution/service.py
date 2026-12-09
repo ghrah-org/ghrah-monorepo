@@ -3,18 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Evolution 管理面服务。
 
-把 ``ghrah.subject.evolution.core`` 的任务能力包装成 Web 可用的创建/启动/查询接口；任务在
-后台线程执行，HTTP 只返回句柄。默认只跑采集链（轨迹 → 目标识别 → 参与分析），
-完整补丁/评测留给后续切片。
+把 ``ghrah.subject.evolution.core`` 的任务能力包装成 Web 可用的创建/启动/查询接口。
+任务事实统一落在 ``<root>/evolution.db``：``tasks`` 负责任务管理，``task_context``
+保存公共输入，``task_state`` 保存五个阶段的中间产物。服务层不再读写任务目录。
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
-import shutil
 import threading
 import time
 import uuid
@@ -30,26 +28,27 @@ from ghrah.subject.evolution.core import (
     AbilityBase,
     ChatFormatCompletion,
     MemberBase,
+    ModelClusterJudge,
+    ModelLabelJudge,
     ModelMemberJudge,
     ModelPatchJudge,
+    ModelPatchReducer,
     P0Judge,
-    TaskLayout,
     TaskNotFoundError,
     TaskStore,
-    adopt_task,
     create_task,
     rollback_task,
-    run_task,
     run_task_end_to_end,
 )
-from ghrah.subject.evolution.core.domain.errors import EvolutionError
-from ghrah.subject.evolution.core.tasks.report import write_task_report
+from ghrah.subject.evolution.core.domain.errors import EvolutionError, TaskStateError
+from ghrah.subject.evolution.core.tasks.report import build_report_from_states
 
 __all__ = ["EvolutionConfig", "EvolutionService"]
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "deepseek-v4.1-flash-阿里云"
+_ACTIVE_STATUSES = frozenset({"ingesting", "analyzing", "running", "aggregating", "evaluating"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +230,10 @@ class EvolutionService:
             ability_roots=config.ability_roots,
         )
 
-    def _write_request(
+    def _store(self) -> TaskStore:
+        return TaskStore(self.config.root / "evolution.db")
+
+    def _save_request(
         self,
         task_id: str,
         *,
@@ -242,29 +244,25 @@ class EvolutionService:
         selections: list[dict[str, str]] | None = None,
         mode: str | None = None,
     ) -> None:
-        layout = TaskLayout(self.config.root / task_id)
-        layout.root.mkdir(parents=True, exist_ok=True)
+        """把执行参数写进公共上下文；任务开始后上下文只读。"""
         payload_selections = list(selections or [])
         sources = list(dict.fromkeys(str(item["source_db"]) for item in payload_selections)) or [
             str(source)
         ]
-        (layout.root / "api_request.json").write_text(
-            json.dumps(
-                {
-                    "source_db": str(source),
-                    "sources": sources,
-                    "ability_root": str(package_root),
-                    "model_endpoint": model_endpoint or self.config.default_model,
-                    "session_ids": list(session_ids or ()),
-                    "selections": payload_selections,
-                    "mode": mode or self.config.mode,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+        request = {
+            "source_db": str(source),
+            "sources": sources,
+            "ability_root": str(package_root),
+            "model_endpoint": model_endpoint or self.config.default_model,
+            "session_ids": list(session_ids or ()),
+            "selections": payload_selections,
+            "mode": mode or self.config.mode,
+        }
+        with self._store() as store:
+            context_record = store.get_context(task_id)
+            context = dict(context_record.context)
+            context["request"] = request
+            store.update_context(task_id, context)
 
     def create(
         self,
@@ -300,7 +298,7 @@ class EvolutionService:
             out_root=self.config.root,
             created_at=_now(),
         )
-        self._write_request(
+        self._save_request(
             resolved_task_id,
             source=source,
             package_root=package_root,
@@ -355,7 +353,7 @@ class EvolutionService:
             session_ids=tuple(item.session_id for item in trajectories),
             selections=selected,
         )
-        self._write_request(
+        self._save_request(
             resolved_task_id,
             source=source,
             package_root=package_root,
@@ -415,83 +413,98 @@ class EvolutionService:
         ]
 
     def list_tasks(self) -> list[dict[str, Any]]:
-        if not self.config.root.is_dir():
+        if not (self.config.root / "evolution.db").is_file():
             return []
         items: list[dict[str, Any]] = []
-        for directory in sorted(self.config.root.iterdir()):
-            if not directory.is_dir() or not (directory / "task.json").is_file():
-                continue
+        with self._store() as store:
+            tasks = store.list_tasks()
+        for task in tasks:
             try:
-                items.append(self.get(directory.name))
+                items.append(self.get(task.task_id))
             except TaskNotFoundError, ValueError, OSError:
                 continue
         items.sort(key=lambda item: str(item.get("created_at", "")), reverse=True)
         return items
 
     def get(self, task_id: str) -> dict[str, Any]:
-        layout = TaskLayout(self.config.root / task_id)
-        if not layout.task_json.is_file():
-            raise TaskNotFoundError(f"任务不存在: {task_id}")
-        with TaskStore(layout.task_db) as store:
-            task = store.get_task(task_id)
-            subtasks = store.list_subtasks(task_id)
-        snapshot = json.loads(layout.task_json.read_text(encoding="utf-8"))
-        goals = _read_json(layout.ingest / "goal_report.json")
-        participation = _read_json(layout.participation_json)
-        eval_split = _read_json(layout.eval_split_json)
-        outcomes = len(list(layout.outcomes.glob("*.json"))) if layout.outcomes.is_dir() else 0
-        run_result = _read_json(layout.root / "run_result.json")
-        report = _read_json(layout.root / "report.json")
-        run_error = _read_json(layout.root / "run_error.json")
-        evaluation = _read_yaml(layout.evaluation_yaml)
+        with self._store() as store:
+            bundle = store.get_task_bundle(task_id)
+        task = bundle.task
+        context = bundle.context.context
+        states = {item.stage: item.payload for item in bundle.states}
+        ingest = states.get("ingest") or {}
+        analysis = states.get("analysis")
+        synthesis = states.get("synthesis")
+        aggregate = states.get("aggregate")
+        evaluation = states.get("evaluation")
+        adoption = (evaluation or {}).get("adoption") if isinstance(evaluation, dict) else None
+        goal_report = ingest.get("goal_report") if isinstance(ingest, dict) else {}
         goal_records: list[dict[str, Any]] = []
-        for ref in (snapshot.get("pool") or {}).get("refs", []):
-            traj_id = str(ref.get("traj_id") or "")
-            if not traj_id:
+        for item in (goal_report or {}).get("records", []):
+            if not isinstance(item, dict):
                 continue
-            payload = _read_json(layout.trajectories / traj_id / "goal.json")
-            if not isinstance(payload, dict):
-                continue
+            decision = item.get("decision") if isinstance(item.get("decision"), dict) else {}
             goal_records.append(
                 {
-                    "traj_id": traj_id,
-                    "session_id": ref.get("session_id"),
-                    "relevant": payload.get("relevant"),
-                    "filter_status": payload.get("filter_status"),
-                    "task_type": payload.get("task_type"),
-                    "confidence": payload.get("confidence"),
-                    "main_goal": payload.get("main_goal"),
-                    "rationale": payload.get("rationale"),
+                    "traj_id": item.get("traj_id"),
+                    "relevant": decision.get("relevant"),
+                    "filter_status": item.get("filter_status"),
+                    "task_type": decision.get("task_type"),
+                    "confidence": decision.get("confidence"),
+                    "main_goal": decision.get("main_goal"),
+                    "rationale": decision.get("rationale"),
                 }
             )
-        candidate_files = (
-            sorted(path.name for path in layout.candidate.iterdir() if path.is_file())
-            if layout.candidate.is_dir()
-            else []
-        )
-        artifact_files = [
-            {
-                "path": path.relative_to(layout.root).as_posix(),
-                "size": path.stat().st_size,
-            }
-            for path in sorted(layout.root.rglob("*"))
-            if path.is_file()
-        ][:200]
+        mode = str((context.get("request") or {}).get("mode") or self.config.mode)
+        decision = (evaluation or {}).get("decision") if isinstance(evaluation, dict) else None
+        try:
+            report = build_report_from_states(
+                task_id,
+                context=context,
+                ingest=ingest,
+                analysis=analysis,
+                synthesis=synthesis,
+                aggregate=aggregate,
+                evaluation=evaluation,
+                adoption=adoption,
+                mode=mode,
+                status=task.status,
+                decision=decision,
+                error=task.error_detail,
+            )
+        except ValueError, TypeError:
+            report = None
         job = self._jobs.get(task_id)
+        run_result = None
+        if task.status in {"done", "rejected", "failed"}:
+            run_result = {
+                "mode": mode,
+                "status": task.status,
+                "decision": decision,
+                "finished_at": task.finished_at,
+            }
+        run_error = None
+        if task.status == "failed":
+            run_error = {
+                "error": task.error_code,
+                "message": task.error_detail,
+            }
         return {
             "task_id": task.task_id,
             "status": task.status,
             "error_code": task.error_code,
-            "ability": snapshot.get("ability", {}),
+            "ability": context.get("ability", {}),
             "created_at": task.created_at,
             "started_at": task.started_at,
             "result_version": task.result_version,
-            "pool": snapshot.get("pool", {}),
-            "goal_report": goals,
+            "pool": context.get("pool", {}),
+            "goal_report": goal_report,
             "goal_records": goal_records,
-            "participation": participation,
-            "eval_split": eval_split,
-            "outcome_count": outcomes,
+            "participation": ingest.get("participation", {}) if isinstance(ingest, dict) else {},
+            "eval_split": ingest.get("eval_split", {}) if isinstance(ingest, dict) else {},
+            "outcome_count": len(ingest.get("label_records", []))
+            if isinstance(ingest, dict)
+            else 0,
             "subtasks": [
                 {
                     "member_key": item.member_key,
@@ -500,35 +513,35 @@ class EvolutionService:
                     "attempts": item.attempts,
                     "last_error": item.last_error,
                 }
-                for item in subtasks
+                for item in bundle.subtasks
             ],
             "job": "running" if job is not None and not job.done() else "idle",
             "run_result": run_result,
             "report": report,
             "run_error": run_error,
-            "run_cancelled": _read_json(layout.root / "run_cancelled.json"),
-            "adoption": _read_json(layout.root / "adoption.json"),
-            "candidate": layout.candidate.is_dir(),
-            "candidate_files": candidate_files,
-            "artifacts": artifact_files,
+            "run_cancelled": (
+                {"cancelled": True, "at": task.finished_at}
+                if task.error_code == "cancelled"
+                else None
+            ),
+            "adoption": adoption,
+            "candidate": aggregate is not None and aggregate.get("status") == "ready",
+            "candidate_files": [],
+            "artifacts": [],
             "evaluation": evaluation,
-            "decision": (evaluation or {}).get("decision")
-            if isinstance(evaluation, dict)
-            else None,
+            "decision": decision,
         }
 
     async def start(self, task_id: str) -> dict[str, Any]:
-        layout = TaskLayout(self.config.root / task_id)
-        if not layout.task_json.is_file():
-            raise TaskNotFoundError(f"任务不存在: {task_id}")
         logger.info("[evolution:%s] start requested", task_id)
         existing = self._jobs.get(task_id)
         if existing is not None and not existing.done():
             return {"task_id": task_id, "job": "running"}
-        with TaskStore(layout.task_db) as store:
+        with self._store() as store:
             task = store.get_task(task_id)
             if task.status == "created":
-                store.enqueue_task(task_id)
+                if not store.enqueue_task(task_id):
+                    task = store.get_task(task_id)
             elif task.status != "queued":
                 return {
                     "task_id": task_id,
@@ -536,16 +549,9 @@ class EvolutionService:
                     "status": task.status,
                 }
         if not self.claim_task(task_id):
-            with TaskStore(layout.task_db) as store:
+            with self._store() as store:
                 status = store.get_task(task_id).status
-            if status in {
-                "queued",
-                "ingesting",
-                "analyzing",
-                "running",
-                "aggregating",
-                "evaluating",
-            }:
+            if status in _ACTIVE_STATUSES:
                 return {"task_id": task_id, "job": "queued", "status": status}
             return {"task_id": task_id, "job": "not_pending", "status": status}
         asyncio.create_task(self.execute_claim(task_id))
@@ -554,117 +560,59 @@ class EvolutionService:
 
     async def retry(self, task_id: str) -> dict[str, Any]:
         """原地重置 failed 任务并重新启动。"""
-        layout = TaskLayout(self.config.root / task_id)
-        if not layout.task_json.is_file():
-            raise TaskNotFoundError(f"任务不存在: {task_id}")
         logger.info("[evolution:%s] retry requested", task_id)
         existing = self._jobs.get(task_id)
         if existing is not None and not existing.done():
             return {"task_id": task_id, "job": "running"}
-        with TaskStore(layout.task_db) as store:
+        with self._store() as store:
             task = store.get_task(task_id)
             if task.status != "failed":
                 return {"task_id": task_id, "job": "not_pending", "status": task.status}
             if not store.reset_failed_task(task_id):
                 return {"task_id": task_id, "job": "not_pending"}
-        self._clear_retry_artifacts(layout)
+            store.delete_states(task_id)
         logger.info("[evolution:%s] retry reset complete", task_id)
         return await self.start(task_id)
 
-    @staticmethod
-    def _clear_retry_artifacts(layout: TaskLayout) -> None:
-        """删除上次失败留下的阶段产物，保留 task.json / api_request.json / db。"""
-        paths = (
-            layout.outcomes,
-            layout.relevance_jsonl,
-            layout.excluded_jsonl,
-            layout.goal_report,
-            layout.participation_json,
-            layout.eval_split_json,
-            layout.trajectories,
-            layout.members,
-            layout.pending,
-            layout.candidate,
-            layout.delta_yaml,
-            layout.evaluation_yaml,
-            layout.root / "adoption.json",
-            layout.root / "run_result.json",
-            layout.root / "run_error.json",
-            layout.root / "run_cancelled.json",
-        )
-        for path in paths:
-            if path.is_dir():
-                shutil.rmtree(path)
-            elif path.exists():
-                path.unlink()
-        layout.ensure()
-
     def claim_task(self, task_id: str) -> bool:
         """把 queued 任务原子地置为 ingesting；worker 与启动接口共用。"""
-        layout = TaskLayout(self.config.root / task_id)
-        if not layout.task_db.is_file():
+        try:
+            with self._store() as store:
+                return store.claim_task(task_id, started_at=_now())
+        except TaskNotFoundError, ValueError, OSError:
             return False
-        with TaskStore(layout.task_db) as store:
-            return store.claim_task(task_id, started_at=_now())
 
     def claim_next(self) -> str | None:
-        """扫描持久化任务库，返回并领取一个待执行任务。"""
-        if not self.config.root.is_dir():
+        """扫描任务库，返回并领取一个待执行任务。"""
+        if not (self.config.root / "evolution.db").is_file():
             return None
-        for directory in sorted(self.config.root.iterdir()):
-            if not directory.is_dir() or not (directory / "task.json").is_file():
+        with self._store() as store:
+            queued = store.list_tasks(status="queued")
+        for task in queued:
+            if task.task_id in self._jobs and not self._jobs[task.task_id].done():
                 continue
-            task_id = directory.name
-            if task_id in self._jobs and not self._jobs[task_id].done():
-                continue
-            try:
-                if self.claim_task(task_id):
-                    return task_id
-            except TaskNotFoundError, ValueError, OSError:
-                continue
+            if self.claim_task(task.task_id):
+                return task.task_id
         return None
 
     def recover_orphans(self) -> int:
-        """把上次进程留下的中间状态任务重新放回 queued。
-
-        单进程 worker 启动时没有活动执行者，``ingesting`` 到 ``evaluating``
-        都是孤儿；放回队列后由 worker 继续执行。
-        """
-        if not self.config.root.is_dir():
+        """把上次进程留下的中间状态任务重新放回 queued。"""
+        if not (self.config.root / "evolution.db").is_file():
             return 0
         recovered = 0
-        for directory in sorted(self.config.root.iterdir()):
-            if not directory.is_dir() or not (directory / "task.json").is_file():
-                continue
-            task_db = directory / "evolution.db"
-            if not task_db.is_file():
-                continue
-            if any(
-                (directory / name).is_file()
-                for name in ("run_result.json", "run_error.json", "run_cancelled.json")
-            ):
-                continue
-            try:
-                with TaskStore(task_db) as store:
-                    task = store.get_task(directory.name)
-                    if task.status in {
-                        "ingesting",
-                        "analyzing",
-                        "running",
-                        "aggregating",
-                        "evaluating",
-                    }:
-                        store.update_task(
-                            directory.name,
-                            status="queued",
-                            started_at=None,
-                            finished_at=None,
-                            running_since=None,
-                            error_code="worker_restarted",
-                        )
-                        recovered += 1
-            except TaskNotFoundError, ValueError, OSError:
-                continue
+        with self._store() as store:
+            for task in store.list_tasks():
+                if task.status not in _ACTIVE_STATUSES:
+                    continue
+                store.update_task(
+                    task.task_id,
+                    status="queued",
+                    started_at=None,
+                    finished_at=None,
+                    running_since=None,
+                    error_code="worker_restarted",
+                )
+                recovered += 1
         return recovered
 
     async def execute_claim(self, task_id: str) -> None:
@@ -678,14 +626,22 @@ class EvolutionService:
             self._jobs.pop(task_id, None)
 
     async def adopt(self, task_id: str) -> dict[str, Any]:
-        if self.config.install_root is None:
-            raise ValueError("未配置 install_root，无法采纳")
-        return await asyncio.to_thread(
-            adopt_task,
-            task_id,
-            root=self.config.root,
-            install_root=self.config.install_root,
+        """返回评测阶段已记录的安装事实；安装本身由评测阶段自动完成。"""
+        with self._store() as store:
+            task = store.get_task(task_id)
+            evaluation = store.get_state(task_id, "evaluation")
+        adoption = (
+            evaluation.payload.get("adoption") if isinstance(evaluation.payload, dict) else None
         )
+        if isinstance(adoption, dict) and adoption:
+            return {"task_id": task_id, **adoption}
+        if task.result_version:
+            return {
+                "task_id": task_id,
+                "version": task.result_version,
+                "already_installed": True,
+            }
+        raise TaskStateError("评测阶段未自动安装，任务没有可采纳的候选包")
 
     async def rollback(self, task_id: str) -> dict[str, Any]:
         if self.config.install_root is None:
@@ -697,18 +653,7 @@ class EvolutionService:
             install_root=self.config.install_root,
         )
 
-    def artifact_path(self, task_id: str, relative: str) -> Path:
-        """解析任务产物路径；拒绝越界访问。"""
-        root = (self.config.root / task_id).resolve()
-        target = (root / relative).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            raise TaskNotFoundError(f"产物不存在: {relative}")
-        return target
-
     async def cancel(self, task_id: str) -> dict[str, Any]:
-        layout = TaskLayout(self.config.root / task_id)
-        if not layout.task_json.is_file():
-            raise TaskNotFoundError(f"任务不存在: {task_id}")
         event = self._cancel_events.get(task_id)
         job = self._jobs.get(task_id)
         if event is None or job is None or job.done():
@@ -717,8 +662,9 @@ class EvolutionService:
         return {"task_id": task_id, "cancelled": True}
 
     def _run_sync(self, task_id: str) -> None:
-        layout = TaskLayout(self.config.root / task_id)
-        request = _read_json(layout.root / "api_request.json") or {}
+        with self._store() as store:
+            context = store.get_context(task_id).context
+        request = context.get("request") or {}
         endpoint = str(request.get("model_endpoint") or self.config.default_model)
         mode = str(request.get("mode") or self.config.mode)
         cancel_event = self._cancel_events.get(task_id) or threading.Event()
@@ -730,124 +676,42 @@ class EvolutionService:
             resolved = AgentsConfig().resolve_model_endpoint(endpoint)
             chat_format = LLMFactory.create(resolved)
             completion = ChatFormatCompletion(chat_format)
-            goal_judge = P0Judge(completion, model=chat_format.model)
-            if mode == "full":
-                result = run_task_end_to_end(
-                    task_id,
-                    root=self.config.root,
-                    goal_judge=goal_judge,
-                    member_judge=ModelMemberJudge(completion, model=chat_format.model),
-                    patch_judge=ModelPatchJudge(completion, model=chat_format.model),
-                    should_cancel=cancel_event.is_set,
-                    install_root=self.config.install_root,
-                    auto_adopt=True,
-                )
-                summary = {
-                    "mode": "full",
-                    "status": result.get("status"),
-                    "decision": result.get("decision"),
-                    "aggregate": _aggregate_summary(result.get("aggregate")),
-                    "evaluation": _evaluation_summary(result.get("evaluation")),
-                    "finished_at": _now(),
-                }
-            else:
-                result = run_task(task_id, out_root=self.config.root, judge=goal_judge)
-                ingest_status = str(result.get("status") or "rejected")
-                if ingest_status == "running":
-                    with TaskStore(layout.task_db) as store:
-                        store.update_task(task_id, status="done")
-                    ingest_status = "done"
-                    result["status"] = ingest_status
-                write_task_report(
-                    task_id,
-                    root=self.config.root,
-                    mode="ingest",
-                    status=ingest_status,
-                    decision=ingest_status,
-                )
-                summary = {
-                    "mode": "ingest",
-                    "status": ingest_status,
-                    "goal_report": _goal_summary(result.get("goal_report")),
-                    "participation": (result.get("participation") or {}).get("summary"),
-                    "finished_at": _now(),
-                }
+            result = run_task_end_to_end(
+                task_id,
+                root=self.config.root,
+                goal_judge=P0Judge(completion, model=chat_format.model),
+                member_judge=ModelMemberJudge(completion, model=chat_format.model),
+                patch_judge=ModelPatchJudge(completion, model=chat_format.model),
+                label_judge=ModelLabelJudge(completion, model=chat_format.model),
+                cluster_judge=ModelClusterJudge(completion, model=chat_format.model),
+                patch_reducer=ModelPatchReducer(completion, model=chat_format.model),
+                should_cancel=cancel_event.is_set,
+                install_root=self.config.install_root,
+                auto_adopt=True,
+                mode=mode,
+            )
             logger.info(
                 "[evolution:%s] run finished status=%s decision=%s",
                 task_id,
                 result.get("status"),
                 result.get("decision"),
             )
-            (layout.root / "run_result.json").write_text(
-                json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
         except Exception as exc:  # noqa: BLE001 - 后台任务必须留痕
             logger.exception("[evolution:%s] run failed: %s", task_id, exc)
-            if cancel_event.is_set():
-                (layout.root / "run_cancelled.json").write_text(
-                    json.dumps({"cancelled": True, "at": _now()}, ensure_ascii=False, indent=2)
-                    + "\n",
-                    encoding="utf-8",
-                )
-                try:
-                    with TaskStore(layout.task_db) as store:
-                        store.update_task(
-                            task_id,
-                            status="rejected",
-                            error_code="cancelled",
-                        )
-                except EvolutionError:
-                    pass
-                write_task_report(
-                    task_id,
-                    root=self.config.root,
-                    mode=mode,
-                    status="rejected",
-                    decision="cancelled",
-                    error="任务已取消",
-                )
-                return
-            (layout.root / "run_error.json").write_text(
-                json.dumps(
-                    {"error": type(exc).__name__, "message": str(exc), "at": _now()},
-                    ensure_ascii=False,
-                    indent=2,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+            cancelled = cancel_event.is_set()
             try:
-                with TaskStore(layout.task_db) as store:
-                    store.update_task(task_id, status="failed", error_code="run_error")
+                with self._store() as store:
+                    store.update_task(
+                        task_id,
+                        status="rejected" if cancelled else "failed",
+                        finished_at=_now(),
+                        error_code="cancelled" if cancelled else "run_error",
+                        error_detail=(
+                            "任务已取消" if cancelled else f"{type(exc).__name__}: {exc}"
+                        ),
+                    )
             except EvolutionError:
                 pass
-            write_task_report(
-                task_id,
-                root=self.config.root,
-                mode=mode,
-                status="failed",
-                decision="failed",
-                error=f"{type(exc).__name__}: {exc}",
-            )
-
-
-def _read_json(path: Path) -> Any:
-    if not path.is_file():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return None
-
-
-def _read_yaml(path: Path) -> Any:
-    if not path.is_file():
-        return None
-    try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError:
-        return None
 
 
 def _goal_summary(report: Any) -> dict[str, Any] | None:
@@ -861,24 +725,4 @@ def _goal_summary(report: Any) -> dict[str, Any] | None:
         "status": report.status,
         "error_code": report.error_code,
         "excluded_ratio": report.excluded_ratio,
-    }
-
-
-def _aggregate_summary(aggregate: Any) -> dict[str, Any] | None:
-    if not isinstance(aggregate, dict):
-        return None
-    return {
-        key: aggregate.get(key)
-        for key in ("status", "error_code", "candidate_dir", "decision")
-        if key in aggregate
-    }
-
-
-def _evaluation_summary(evaluation: Any) -> dict[str, Any] | None:
-    if not isinstance(evaluation, dict):
-        return None
-    return {
-        key: evaluation.get(key)
-        for key in ("decision", "score", "status", "error_code", "gates")
-        if key in evaluation
     }

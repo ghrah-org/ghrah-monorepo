@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from ghrah.subject.evolution.core import EvolutionError, TaskNotFoundError
@@ -65,7 +65,7 @@ def create_router(
         return {
             "root": str(resolved.config.root),
             "default_model": resolved.config.default_model,
-            "mode": "ingest",
+            "mode": resolved.config.mode,
         }
 
     @router.get("/catalog/trajectories")
@@ -165,12 +165,11 @@ def create_router(
         )
 
     @router.get("/tasks/{task_id}/artifacts/{artifact_path:path}")
-    async def download_artifact(task_id: str, artifact_path: str) -> FileResponse:
-        try:
-            path = resolved.artifact_path(task_id, artifact_path)
-        except TaskNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return FileResponse(path, filename=path.name)
+    async def download_artifact(task_id: str, artifact_path: str) -> dict[str, Any]:
+        raise HTTPException(
+            status_code=404,
+            detail=f"任务产物已改为数据库状态，不再提供文件下载: {task_id}/{artifact_path}",
+        )
 
     return router
 

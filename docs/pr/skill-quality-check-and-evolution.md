@@ -27,7 +27,7 @@ ghrah-protocol/src/ghrah/protocol/
 ghrah-subject/src/ghrah/subject/
 ├── quality/                 # /api/v1/quality + 能力包定位 + worker
 └── evolution/               # /api/v1/evolution + worker + 目录 + 核心流水线
-    ├── core/ingest/         # P0 目标、M3a outcome、参与分析
+    ├── core/ingest/         # P0 目标、label 判定、参与分析
     ├── core/members/        # P2/P3 成员分析
     ├── core/patches/        # P10 补丁合成
     ├── core/release/        # 候选聚合 / T1 校验 / 评测 / 采纳
@@ -44,7 +44,7 @@ ghrah-observer-webui/packages/observer-web/src/
 ```text
 POST /api/v1/evolution/tasks
   → 冻结 selections / pool / source / label snapshot
-  → task.json + evolution.db(status=created)
+  → tasks + task_context（全局 evolution.db，status=created）
   → 不执行
 
 POST /api/v1/evolution/tasks/{id}/start
@@ -65,16 +65,19 @@ run_task_end_to_end
   ├─ run_task
   │    ├─ 按 source_db 分组重建轨迹
   │    ├─ P0 逐轨迹判定
-  │    ├─ M3a outcome
+  │    ├─ derive_labels（规则 label + unknown 模型兜底）
   │    ├─ participation / eval split
-  │    └─ pending 成员子任务
-  ├─ run_pending_subtasks（P2/P3）
-  ├─ P10 补丁合成
-  ├─ aggregate（候选版本 + delta.yaml）
+  │    └─ 创建成员子任务
+  ├─ analysis（P2/P3，按参与轨迹）
+  ├─ synthesis
+  │    ├─ P8 跨轨迹机制聚类
+  │    ├─ 每个 cluster 调 P10
+  │    └─ P11 合并提案，只在内存应用补丁
+  ├─ aggregate（临时完整包 + 摘要）
   ├─ verify_candidate（T1 完整性）
   ├─ evaluation
-  ├─ adopt（验证通过后自动落版本）
-  └─ report.json
+  ├─ adopt（验证通过后直接安装临时包）
+  └─ report（从 tasks/context/task_state 生成，不落盘）
 ```
 
 终态：
@@ -100,13 +103,14 @@ cancelled 用户取消（rejected + error_code=cancelled）
 ```
 
 - 选择键为 `(project_id, session_id)`，避免同名 session 冲突。
-- task.json 同时记录 `sources`、`selections` 与带 `project_id/source_db` 的 pool refs。
+- `task_context` 同时记录 `sources`、`selections` 与带 `project_id/source_db` 的 pool refs。
 - 旧任务仍兼容单 `source`；旧客户端仍可发送 `session_ids`。
 - ability 版本未在 action-chain 中存储，当前统一使用用户选择的 ability 版本，后续再精细化。
 
 ### 结束报告
 
-任务结束写 `<task>/report.json`：
+任务结束不再写 `report.json`；`GET /tasks/{id}` 由 `build_report_from_states` 从
+`tasks` + `task_context` + `task_state` 现场生成同结构报告：
 
 ```json
 {
@@ -136,8 +140,8 @@ Web overview 直接展示「识别到的问题 / 修改点 / 验证修改 / Abil
 ```text
 POST /api/v1/evolution/tasks/{id}/retry
   → 仅 failed
-  → 清理旧阶段产物与 subtasks
-  → 保留 task.json / api_request.json / evolution.db / label_snapshot
+  → reset_failed_task + delete_states（清空阶段状态）
+  → 保留 task_context / evolution.db / label_snapshot
   → status=created → /start
 ```
 
@@ -148,10 +152,10 @@ POST /api/v1/evolution/tasks/{id}/retry
 | 创建 ≠ 执行 | 页面可先创建，用户显式启动后才消耗模型 |
 | 一个任务聚合多个 project | 自迭代只关心轨迹证据，来源 project 仅作审计 |
 | 结束自动落版本 | 验证通过后直接安装 candidate，减少人工步骤 |
-| `report.json` 作为结束视图 | 问题、修改、验证、版本同源可审计 |
+| 报告从数据库状态生成 | 问题、修改、验证、版本同源可审计，且不额外落盘 |
 | 失败任务原地重试 | 保留 task_id 与快照，清理旧阶段产物后重跑 |
 | Worker 只领取 queued | 避免创建即执行，支持显式启动与崩溃恢复 |
-| 零补丁不聚合 | `patch_changes=0` 的成员即使有基础文件快照也不进入候选，避免自动安装 no-op 版本 |
+| 零补丁不聚合 | 成员 `changed_files` 为空时不进入候选，避免自动安装 no-op 版本 |
 | 端口显式继承 | 包内实现使用 `ABC + @abstractmethod`，读者可直接看到端口与实现关系；跨包/第三方适配仍可按需使用 Protocol |
 
 ## Evidence
@@ -160,7 +164,7 @@ POST /api/v1/evolution/tasks/{id}/retry
 
 | 项 | 命令 | 结果 |
 |---|---|---|
-| Python Evolution/Subject 全量 | `uv run pytest ghrah-subject -q` | **1043 passed, 23 skipped** |
+| Python Evolution/Subject 全量 | `uv run pytest ghrah-subject -q` | **1054 passed, 23 skipped**；另有 1 个本机 `connection_refused` 文案断言失败，与 Evolution 无关 |
 | Evolution 前端 | `pnpm --filter @ghrah/observer-web exec vitest run src/pages/evolution.spec.ts` | **9 passed** |
 | Web 类型 | `pnpm --filter @ghrah/observer-web type-check` | exit 0 |
 | Web lint | `pnpm --filter @ghrah/observer-web lint` | exit 0（仅既有 warning） |
@@ -227,22 +231,22 @@ report.version.installed_version = 1.0.1
   - 创建/启动/重试状态完整写回；ingest、manual_review、no_patch、exception 都有明确终态。
   - 零补丁成员不再被聚合为候选，避免自动安装没有实际修改的 no-op 版本。
   - full 模式验证通过自动采纳并安装新 ability 版本。
-  - `report.json` + overview 报告卡片展示问题、修改、验证、版本。
+  - 报告由数据库状态生成，overview 报告卡片展示问题、修改、验证、版本。
   - 跨 project 创建、失败重试、阶段日志、5173↔4212 CORS 均可用。
 
 ## Merge Danger
 
 **Door:** two-way
 
-代码可整体 revert；新增能力、路由、页面均为增量。数据侧会留下 `quality.db`、`evolution.db` 与任务目录，revert 不删除，但位于实例数据目录，不影响 Core 权威库。**注意**：自动落版本会实际写入实例 ability 根目录；若不希望自动安装，需先关闭自动采纳或 revert 后手动回退版本。
+代码可整体 revert；新增能力、路由、页面均为增量。数据侧会留下 `quality.db` 与全局 `evolution.db`，revert 不删除，但位于实例数据目录，不影响 Core 权威库。**注意**：自动落版本会实际写入实例 ability 根目录；若不希望自动安装，需先关闭自动采纳或 revert 后手动回退版本。
 
 **Blast Radius:** broad
 
 - **协议面**：新增 quality 检查 wire 视图与轨迹目录视图；TS 契约需双侧同步，改动协议需重新导出。
 - **Core 装配**：新增 quality 能力与 `sessions.trajectories` 读面；接口与 handler/catalog 同步，漏注册会 fail-fast。
 - **Subject 启动路径**：quality/evolution 两个 router 与后台 worker 挂在 Observer FastAPI app 的 lifespan 上；多实例部署需显式设置外部 Worker。
-- **任务目录默认值**：Evolution 默认 `~/.ghrah/evolution`，多实例需显式设 `GHRAH_EVOLUTION_ROOT`；debug_v3 联调使用独立数据根。
-- **UI 可见性**：Evolution 工作区页签与任务报告卡片；旧任务无 `report.json` 时不显示报告。
+- **数据根默认值**：Evolution 默认 `~/.ghrah/evolution`，多实例需显式设 `GHRAH_EVOLUTION_ROOT`；debug_v3 联调使用独立数据根。
+- **UI 可见性**：Evolution 工作区页签与任务报告卡片；报告由 `task_state` 现场生成。
 - **运行行为**：full 任务验证通过会自动采纳并安装候选版本，这是本 PR 最大的行为变化；零补丁已被聚合守卫拦截，但真实补丁仍会写入实例 ability 根目录。
 - **独立验证入口**：`D:\codeWorkSpace\evolution-standalone` 是仓库外本地项目，自带独立依赖和 venv，不参与本仓构建、测试和部署；仅用于算法调试，不能当作生产发布物。
 - **部署生效**：已安装实例需执行 `ghrah update` / `ghrah dev run` 重新构建；仅 `ghrah restart` 仍会运行旧 generation。debug_v3 的 `distro.ref` 应指向新分支。

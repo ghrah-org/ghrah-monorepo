@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,6 @@ import pytest
 from ghrah.subject.evolution.core import (
     LabelError,
     SubtaskRecord,
-    TaskLayout,
     TaskNotFoundError,
     TaskRecord,
     TaskStateError,
@@ -21,21 +19,24 @@ from ghrah.subject.evolution.core import (
     append_label_event,
     label_snapshot,
     project_outcome,
-    write_label_snapshot,
 )
 
 
 def _task(task_id: str = "task-1") -> TaskRecord:
     return TaskRecord(
         task_id=task_id,
-        ability_full_name="ghrah.core",
-        base_version="0.1.0",
-        base_digest="sha256:base",
-        pool_sha256="sha256:pool",
-        report_sha256="sha256:report",
         status="created",
         created_at="2026-11-26T00:00:00+00:00",
     )
+
+
+def _context(task_id: str = "task-1") -> dict[str, object]:
+    return {
+        "task_id": task_id,
+        "ability": {"full_name": "ghrah.core", "version": "0.1.0"},
+        "pool": {"count": 1},
+        "members": [],
+    }
 
 
 def _outcome_event(at: str, status: str = "fail") -> dict[str, object]:
@@ -44,8 +45,8 @@ def _outcome_event(at: str, status: str = "fail") -> dict[str, object]:
         "traj_id": "t1",
         "at": at,
         "source": "human",
-        "kind": "outcome",
-        "outcome": {
+        "kind": "label",
+        "label": {
             "status": status,
             "basis": "attestation",
             "confidence": "high",
@@ -55,25 +56,9 @@ def _outcome_event(at: str, status: str = "fail") -> dict[str, object]:
     }
 
 
-def test_layout_creates_expected_dirs(tmp_path: Path) -> None:
-    layout = TaskLayout(tmp_path / "task-1").ensure()
-    assert layout.task_json.parent == layout.root
-    assert layout.ingest.is_dir()
-    assert layout.trajectories.is_dir()
-    assert layout.members.is_dir()
-    assert layout.outcomes == layout.ingest / "outcomes"
-    assert layout.member_dir("demo").name == "demo"
-
-
-def test_layout_rejects_unsafe_member_key(tmp_path: Path) -> None:
-    layout = TaskLayout(tmp_path / "task-1").ensure()
-    with pytest.raises(Exception):
-        layout.member_dir("../outside")
-
-
 def test_task_store_lifecycle(tmp_path: Path) -> None:
     with TaskStore(tmp_path / "evolution.db") as store:
-        created = store.create_task(_task())
+        created = store.create_task(_task(), _context())
         assert created.status == "created"
         assert store.get_task("task-1").task_id == "task-1"
         updated = store.update_task("task-1", status="ingesting")
@@ -81,21 +66,41 @@ def test_task_store_lifecycle(tmp_path: Path) -> None:
         with pytest.raises(TaskStateError):
             store.update_task("task-1", status="bogus")
         with pytest.raises(TaskStateError):
-            store.create_task(_task())
+            store.create_task(_task(), _context())
         with pytest.raises(TaskNotFoundError):
             store.get_task("missing")
 
 
+def test_task_store_stage_order_and_delete_from(tmp_path: Path) -> None:
+    with TaskStore(tmp_path / "evolution.db") as store:
+        store.create_task(_task(), _context())
+        for index, stage in enumerate(
+            ("ingest", "analysis", "synthesis", "aggregate", "evaluation")
+        ):
+            store.record_stage("task-1", stage, {"index": index})
+        assert [state.stage for state in store.list_states("task-1")] == [
+            "ingest",
+            "analysis",
+            "synthesis",
+            "aggregate",
+            "evaluation",
+        ]
+        assert store.delete_states("task-1", from_stage="synthesis") == 3
+        assert [state.stage for state in store.list_states("task-1")] == [
+            "ingest",
+            "analysis",
+        ]
+
+
 def test_task_store_subtasks(tmp_path: Path) -> None:
     with TaskStore(tmp_path / "evolution.db") as store:
-        store.create_task(_task())
+        store.create_task(_task(), _context())
         record = SubtaskRecord(
             task_id="task-1",
             member_key="demo",
             member_type="skill",
             member_sha256="sha256:demo",
             status="pending",
-            run_dir="members/demo",
             attempts=0,
         )
         store.create_subtask(record)
@@ -125,7 +130,7 @@ def test_label_retraction_returns_unknown(tmp_path: Path) -> None:
             "traj_id": "t1",
             "at": "2026-11-26T02:00:00+00:00",
             "source": "human",
-            "kind": "outcome_retracted",
+            "kind": "label_retracted",
             "evidence": {"kind": "review", "ref": "correction"},
         },
     )
@@ -134,7 +139,7 @@ def test_label_retraction_returns_unknown(tmp_path: Path) -> None:
     assert outcome["basis"] == "none"
 
 
-def test_label_snapshot_is_stable_and_writable(tmp_path: Path) -> None:
+def test_label_snapshot_is_stable(tmp_path: Path) -> None:
     label_root = tmp_path / "label_events"
     append_label_event(label_root, _outcome_event("2026-11-26T00:00:00+00:00", "pass"))
     first = label_snapshot(
@@ -149,10 +154,7 @@ def test_label_snapshot_is_stable_and_writable(tmp_path: Path) -> None:
     )
     assert first == second
     assert first["count"] == 1
-    path = tmp_path / "ingest" / "label_snapshot.json"
-    write_label_snapshot(path, first)
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["entries"][0]["traj_id"] == "t1"
+    assert first["entries"][0]["traj_id"] == "t1"
 
 
 def test_invalid_label_event_rejected(tmp_path: Path) -> None:

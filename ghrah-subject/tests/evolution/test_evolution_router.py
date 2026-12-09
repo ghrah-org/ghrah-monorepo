@@ -134,6 +134,5 @@ def test_router_contract(tmp_path: Path) -> None:
     assert client.post("/api/v1/evolution/tasks/t1/rollback").status_code == 202
     assert client.post("/api/v1/evolution/tasks/t1/cancel").status_code == 202
     artifact = client.get("/api/v1/evolution/tasks/t1/artifacts/task.json")
-    assert artifact.status_code == 200
-    assert artifact.content == b"{}\n"
+    assert artifact.status_code == 404
     assert client.get("/api/v1/evolution/config").status_code == 200

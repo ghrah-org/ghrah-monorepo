@@ -197,7 +197,7 @@ def derive_outcomes(
 ) -> tuple[OutcomeRecord, ...]:
     """只对 ``included`` 轨迹派生 outcome；其余不产生结论文件。"""
     records = tuple(
-        OutcomeRecord(trajectory=item.trajectory, outcome=derive_outcome(item.trajectory))
+        OutcomeRecord(trajectory=item.trajectory, label=derive_outcome(item.trajectory))
         for item in report.included
     )
     if outcome_root is not None:

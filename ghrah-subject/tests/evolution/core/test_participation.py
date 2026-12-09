@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ghrah.subject.evolution.core import (
     AbilityUse,
     GoalDecision,
@@ -18,8 +16,6 @@ from ghrah.subject.evolution.core import (
     TranscriptLine,
     build_eval_split,
     build_participation,
-    write_eval_split,
-    write_participation,
 )
 
 
@@ -77,7 +73,7 @@ def _record(trajectory: SessionTrajectory) -> GoalRecord:
     return GoalRecord(trajectory=trajectory, decision=decision, filter_status="included")
 
 
-def test_participation_counts_and_statuses(tmp_path: Path) -> None:
+def test_participation_counts_and_statuses() -> None:
     trajectories = [
         _trajectory("t1", session_id="s1", loaded=1, called=2, failed=1),
         _trajectory("t2", session_id="s2", loaded=0, called=1),
@@ -103,11 +99,9 @@ def test_participation_counts_and_statuses(tmp_path: Path) -> None:
     assert members["demo_mcp"]["status"] == "external_mcp"
     assert members["demo_kernel"]["status"] == "kernel_immutable"
     assert report["summary"]["evolvable"] == 1
-    write_participation(tmp_path / "participation.json", report)
-    assert (tmp_path / "participation.json").is_file()
 
 
-def test_eval_split_groups_sessions_and_is_deterministic(tmp_path: Path) -> None:
+def test_eval_split_groups_sessions_and_is_deterministic() -> None:
     records = [
         _record(_trajectory("t1", session_id="s1")),
         _record(_trajectory("t2", session_id="s1")),
@@ -125,5 +119,3 @@ def test_eval_split_groups_sessions_and_is_deterministic(tmp_path: Path) -> None
         if record.trajectory.session_id in eval_sessions:
             assert record.trajectory.traj_id in first["eval_ids"]
     assert set(first["eval_ids"]).issubset({record.trajectory.traj_id for record in records})
-    write_eval_split(tmp_path / "eval_split.json", first)
-    assert (tmp_path / "eval_split.json").is_file()

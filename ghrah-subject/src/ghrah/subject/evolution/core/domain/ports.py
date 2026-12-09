@@ -14,14 +14,15 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from ghrah.subject.evolution.core.domain.errors import GoalJudgeError
 from ghrah.subject.evolution.core.domain.models import (
     GoalDecision,
+    Label,
     MemberExtraction,
-    Outcome,
     Patch,
     SessionTrajectory,
 )
@@ -29,15 +30,35 @@ from ghrah.subject.evolution.core.domain.models import (
 __all__ = [
     "CallableCompletion",
     "CallableGoalJudge",
+    "ClusterJudge",
     "Completion",
     "GoalJudge",
+    "LabelJudge",
     "MemberJudge",
     "PatchJudge",
+    "PatchReducer",
     "ReplayJudge",
+    "StaticClusterJudge",
+    "StaticGoalJudge",
+    "StaticLabelJudge",
     "StaticMemberJudge",
     "StaticPatchJudge",
-    "StaticGoalJudge",
+    "StaticPatchReducer",
 ]
+
+
+def _messages_as_two_parts(messages: Sequence[Mapping[str, str]]) -> tuple[str, str]:
+    """把标准消息列表压成两段式文本，供只支持 ``system/user`` 的完成器使用。"""
+    system_parts: list[str] = []
+    dialogue: list[str] = []
+    for message in messages:
+        role = str(message.get("role", "")).strip() or "user"
+        content = str(message.get("content", ""))
+        if role == "system":
+            system_parts.append(content)
+        else:
+            dialogue.append(f"{role}: {content}")
+    return "\n\n".join(system_parts), "\n\n".join(dialogue)
 
 
 class Completion(ABC):
@@ -46,6 +67,10 @@ class Completion(ABC):
     @abstractmethod
     def complete(self, system: str, user: str) -> str:
         """返回模型原始文本；失败时抛 ``GoalJudgeError``。"""
+
+    @abstractmethod
+    def complete_messages(self, messages: Sequence[Mapping[str, str]]) -> str:
+        """按标准 ``role`` / ``content`` 消息列表调用模型。"""
 
 
 class CallableCompletion(Completion):
@@ -57,6 +82,11 @@ class CallableCompletion(Completion):
     def complete(self, system: str, user: str) -> str:
         """调用注入函数。"""
         return self._function(system, user)
+
+    def complete_messages(self, messages: Sequence[Mapping[str, str]]) -> str:
+        """把消息列表压成两段式后调用注入函数。"""
+        system, dialogue = _messages_as_two_parts(messages)
+        return self._function(system, dialogue)
 
 
 class GoalJudge(ABC):
@@ -92,6 +122,65 @@ class CallableGoalJudge(GoalJudge):
         return self._function(trajectory)
 
 
+class LabelJudge(ABC):
+    """规则无法判定的会话 label 的模型判定端口。"""
+
+    @abstractmethod
+    def judge_batch(self, trajectories: Sequence[SessionTrajectory]) -> Mapping[str, Label]:
+        """对一批轨迹返回 ``traj_id -> Label``。
+
+        返回里缺少某个 ``traj_id`` 表示模型仍无法判定；调用方会丢弃这条轨迹，
+        而不是把它继续当成 unknown 传给下游。
+        """
+
+
+class StaticLabelJudge(LabelJudge):
+    """按 ``traj_id`` 返回预置 label 的确定性替身。"""
+
+    def __init__(self, labels: Mapping[str, Label]) -> None:
+        self._labels = dict(labels)
+
+    def judge_batch(self, trajectories: Sequence[SessionTrajectory]) -> Mapping[str, Label]:
+        """只返回预置且请求过的 label。"""
+        return {
+            trajectory.traj_id: label
+            for trajectory in trajectories
+            if (label := self._labels.get(trajectory.traj_id)) is not None
+        }
+
+
+class ClusterJudge(ABC):
+    """P8 端口：把成员级 records 按失败/成功机制聚成 cluster。"""
+
+    @abstractmethod
+    def cluster(
+        self,
+        member_key: str,
+        records: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """返回 cluster 列表。
+
+        每个 cluster 至少包含 ``record_ids``；``title``/``mechanism`` 用于说明
+        共性。调用方会把未覆盖的 records 补进确定性 fallback cluster，避免 P10
+        漏看记录。
+        """
+
+
+class StaticClusterJudge(ClusterJudge):
+    """返回预置 cluster 的确定性替身，用于测试。"""
+
+    def __init__(self, clusters: Sequence[Mapping[str, Any]]) -> None:
+        self._clusters = [dict(cluster) for cluster in clusters]
+
+    def cluster(
+        self,
+        member_key: str,
+        records: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """忽略输入，返回预置 cluster。"""
+        return [dict(cluster) for cluster in self._clusters]
+
+
 class MemberJudge(ABC):
     """成员级 P2/P3 端口；失败与成功分别调用。"""
 
@@ -100,7 +189,7 @@ class MemberJudge(ABC):
         self,
         trajectory: SessionTrajectory,
         member_key: str,
-        outcome: Outcome,
+        label: Label,
         *,
         member_text: str = "",
     ) -> MemberExtraction:
@@ -111,7 +200,7 @@ class MemberJudge(ABC):
         self,
         trajectory: SessionTrajectory,
         member_key: str,
-        outcome: Outcome,
+        label: Label,
         *,
         member_text: str = "",
     ) -> MemberExtraction:
@@ -125,7 +214,7 @@ class StaticMemberJudge(MemberJudge):
         self,
         trajectory: SessionTrajectory,
         member_key: str,
-        outcome: Outcome,
+        label: Label,
         *,
         member_text: str = "",
     ) -> MemberExtraction:
@@ -136,7 +225,7 @@ class StaticMemberJudge(MemberJudge):
         self,
         trajectory: SessionTrajectory,
         member_key: str,
-        outcome: Outcome,
+        label: Label,
         *,
         member_text: str = "",
     ) -> MemberExtraction:
@@ -145,7 +234,7 @@ class StaticMemberJudge(MemberJudge):
 
 
 class PatchJudge(ABC):
-    """P10/P11 补丁提案端口；只提案，不落盘。"""
+    """P10 补丁提案端口；只提案，不落盘。"""
 
     @abstractmethod
     def propose(
@@ -153,8 +242,26 @@ class PatchJudge(ABC):
         member_key: str,
         member_text: str,
         records: tuple[dict[str, object], ...] | list[dict[str, object]],
+        *,
+        cluster: Mapping[str, Any] | None = None,
     ) -> tuple[Patch, ...]:
-        """返回补丁列表；无可用锚点时返回空。"""
+        """返回补丁列表；无可用锚点时返回空。
+
+        ``cluster`` 是该次 P10 调用对应的 P8 cluster；不传时兼容旧的“整批
+        records 直接提案”行为。
+        """
+
+
+class PatchReducer(ABC):
+    """P11 端口：合并同一成员多个 cluster 的补丁提案。"""
+
+    @abstractmethod
+    def reduce(
+        self,
+        member_key: str,
+        patches: tuple[Patch, ...] | list[Patch],
+    ) -> tuple[Patch, ...]:
+        """返回合并/裁剪后的补丁列表。"""
 
 
 class StaticPatchJudge(PatchJudge):
@@ -165,9 +272,23 @@ class StaticPatchJudge(PatchJudge):
         member_key: str,
         member_text: str,
         records: tuple[dict[str, object], ...] | list[dict[str, object]],
+        *,
+        cluster: Mapping[str, Any] | None = None,
     ) -> tuple[Patch, ...]:
         """返回空补丁集合。"""
         return ()
+
+
+class StaticPatchReducer(PatchReducer):
+    """不合并、原样返回的确定性替身。"""
+
+    def reduce(
+        self,
+        member_key: str,
+        patches: tuple[Patch, ...] | list[Patch],
+    ) -> tuple[Patch, ...]:
+        """原样返回补丁。"""
+        return tuple(patches)
 
 
 class ReplayJudge(ABC):

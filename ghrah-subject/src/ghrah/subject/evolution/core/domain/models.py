@@ -23,6 +23,8 @@ __all__ = [
     "GoalDecision",
     "GoalFilterReport",
     "GoalRecord",
+    "Label",
+    "LabelRecord",
     "MemberBase",
     "MemberExtraction",
     "MemberUse",
@@ -34,7 +36,12 @@ __all__ = [
     "SessionRef",
     "SessionTrajectory",
     "SourceInfo",
+    "StateRecord",
+    "StateView",
     "SubtaskRecord",
+    "SubtaskView",
+    "TaskBundle",
+    "TaskContextRecord",
     "TaskRecord",
     "ToolBinding",
     "ToolCall",
@@ -61,6 +68,14 @@ SUBTASK_STATUSES: frozenset[str] = frozenset(
     {"pending", "running", "succeeded", "failed", "skipped"}
 )
 """成员子任务状态机。"""
+
+STATE_STAGES: frozenset[str] = frozenset(
+    {"ingest", "analysis", "synthesis", "aggregate", "evaluation"}
+)
+"""任务阶段；成功路径恰好五行。"""
+
+STATE_STATUSES: frozenset[str] = frozenset({"running", "succeeded", "failed", "skipped"})
+"""阶段状态机。"""
 
 TASK_TYPES: frozenset[str] = frozenset(
     {"retrieval", "generation", "analysis", "operation", "qa", "other"}
@@ -237,14 +252,9 @@ class AbilityBase:
 
 @dataclass(frozen=True, slots=True)
 class TaskRecord:
-    """``tasks`` 表的一行。"""
+    """``tasks`` 表的一行；只承担任务管理，不存 ability 与上下文。"""
 
     task_id: str
-    ability_full_name: str
-    base_version: str
-    base_digest: str
-    pool_sha256: str
-    report_sha256: str
     status: str
     created_at: str
     started_at: str | None = None
@@ -252,6 +262,8 @@ class TaskRecord:
     running_since: str | None = None
     result_version: str | None = None
     error_code: str | None = None
+    error_detail: str | None = None
+    revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,9 +275,63 @@ class SubtaskRecord:
     member_type: str
     member_sha256: str
     status: str
-    run_dir: str
-    attempts: int
+    attempts: int = 0
     last_error: str | None = None
+    updated_at: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TaskContextRecord:
+    """``task_context`` 表的一行；保存任务公共输入。"""
+
+    task_id: str
+    schema_version: int
+    context: dict[str, Any]
+    context_sha256: str
+    revision: int
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class StateRecord:
+    """``task_state`` 表的一行；一个任务一个阶段一行。"""
+
+    task_id: str
+    stage: str
+    status: str
+    revision: int
+    schema_version: int
+    payload: dict[str, Any]
+    payload_sha256: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskBundle:
+    """任务及其上下文、子任务、阶段状态的聚合视图。"""
+
+    task: TaskRecord
+    context: TaskContextRecord
+    subtasks: tuple[SubtaskRecord, ...]
+    states: tuple[StateRecord, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SubtaskView:
+    """子任务反查到的父任务视图。"""
+
+    task: TaskRecord
+    subtask: SubtaskRecord
+
+
+@dataclass(frozen=True, slots=True)
+class StateView:
+    """阶段状态反查到的父任务视图。"""
+
+    task: TaskRecord
+    state: StateRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,12 +431,25 @@ class Outcome:
     evidence: tuple[dict[str, Any], ...] = ()
 
 
+# 新代码统一使用 Label；Outcome 是旧名字，保留别名以兼容未迁移的装配层。
+Label = Outcome
+
+
 @dataclass(frozen=True, slots=True)
 class OutcomeRecord:
-    """一条 included 轨迹的会话 outcome。"""
+    """一条 included 轨迹的会话结论（旧名，等价于 ``LabelRecord``）。"""
 
     trajectory: SessionTrajectory
-    outcome: Outcome
+    label: Label
+
+    @property
+    def outcome(self) -> Label:
+        """兼容旧装配层的字段名；新代码统一用 ``label``。"""
+        return self.label
+
+
+# 新代码统一使用 LabelRecord；旧名字保留为别名。
+LabelRecord = OutcomeRecord
 
 
 @dataclass(frozen=True, slots=True)

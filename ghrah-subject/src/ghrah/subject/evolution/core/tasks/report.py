@@ -1,40 +1,15 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""演化任务结束报告：问题、修改点、验证与版本落成。"""
+"""演化任务结束报告：从阶段状态汇总问题、修改点、验证与版本落成。"""
 
 from __future__ import annotations
 
-import json
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-import yaml
-
-from ghrah.subject.evolution.core.domain.layout import TaskLayout
-
-__all__ = ["build_task_report", "write_task_report"]
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    if not path.is_file():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, json.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _read_yaml(path: Path) -> dict[str, Any] | None:
-    if not path.is_file():
-        return None
-    try:
-        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except OSError, yaml.YAMLError:
-        return None
-    return payload if isinstance(payload, dict) else None
+__all__ = ["build_report_from_states"]
 
 
 def _titles(value: Any, *, kind: str) -> list[dict[str, str]]:
@@ -46,7 +21,7 @@ def _titles(value: Any, *, kind: str) -> list[dict[str, str]]:
     for item in value:
         if isinstance(item, str) and item.strip():
             title = item.strip()
-        elif isinstance(item, dict):
+        elif isinstance(item, Mapping):
             title = str(
                 item.get("title")
                 or item.get("summary")
@@ -61,26 +36,29 @@ def _titles(value: Any, *, kind: str) -> list[dict[str, str]]:
     return items
 
 
-def _collect_problems(layout: TaskLayout) -> tuple[list[dict[str, Any]], int]:
+def _collect_problems(
+    analysis: Mapping[str, Any] | None,
+) -> tuple[list[dict[str, Any]], int]:
     problems: list[dict[str, Any]] = []
     records_count = 0
-    if not layout.members.is_dir():
+    if not analysis:
         return problems, records_count
     seen: set[str] = set()
-    for member_dir in sorted(layout.members.iterdir()):
-        if not member_dir.is_dir():
+    for member in analysis.get("members", []):
+        if not isinstance(member, Mapping):
             continue
-        payload = _read_json(member_dir / "records.json")
-        if payload is None:
-            continue
-        records = payload.get("records")
+        records = member.get("records")
         if not isinstance(records, list):
             continue
         records_count += len(records)
+        member_key = str(member.get("member_key") or "")
         for record in records:
-            if not isinstance(record, dict):
+            if not isinstance(record, Mapping):
                 continue
-            confidence = str((record.get("outcome") or {}).get("confidence") or "low")
+            label = record.get("label") or record.get("outcome") or {}
+            confidence = str(
+                (label.get("confidence") if isinstance(label, Mapping) else None) or "low"
+            )
             for key in ("failure_causes", "failure_memory"):
                 for item in _titles(record.get(key), kind=key):
                     title = item["title"]
@@ -89,7 +67,7 @@ def _collect_problems(layout: TaskLayout) -> tuple[list[dict[str, Any]], int]:
                     seen.add(title)
                     problems.append(
                         {
-                            "member_key": member_dir.name,
+                            "member_key": member_key,
                             "kind": item["kind"],
                             "title": title,
                             "confidence": confidence,
@@ -99,92 +77,89 @@ def _collect_problems(layout: TaskLayout) -> tuple[list[dict[str, Any]], int]:
     return problems[:100], records_count
 
 
-def _collect_changes(layout: TaskLayout, delta: dict[str, Any]) -> list[dict[str, Any]]:
-    changes: dict[str, dict[str, Any]] = {}
-    raw_members = delta.get("member_changes")
-    if isinstance(raw_members, list):
-        for item in raw_members:
-            if not isinstance(item, dict):
-                continue
-            key = str(item.get("member_key") or "")
-            if not key:
-                continue
-            changes[key] = {
-                "member_key": key,
-                "files": int(item.get("files") or 0),
-                "proposed": 0,
-                "applied": 0,
-                "rejected": 0,
-                "patches": [],
+def _collect_changes(synthesis: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    changes: list[dict[str, Any]] = []
+    if not synthesis:
+        return changes
+    for member in synthesis.get("members", []):
+        if not isinstance(member, Mapping):
+            continue
+        changed_files = member.get("changed_files")
+        files = changed_files if isinstance(changed_files, Mapping) else {}
+        applied = member.get("applied")
+        applied_items = applied if isinstance(applied, list) else []
+        rejected = member.get("rejected")
+        rejected_items = rejected if isinstance(rejected, list) else []
+        if not files and not applied_items and not rejected_items:
+            continue
+        changes.append(
+            {
+                "member_key": str(member.get("member_key") or ""),
+                "files": len(files),
+                "proposed": int(member.get("proposed") or 0),
+                "applied": len(applied_items),
+                "rejected": len(rejected_items),
+                "patches": [
+                    {
+                        "file": str(item.get("file") or ""),
+                        "op": str(item.get("op") or ""),
+                    }
+                    for item in applied_items[:20]
+                    if isinstance(item, Mapping)
+                ],
             }
-    if layout.members.is_dir():
-        for member_dir in sorted(layout.members.iterdir()):
-            if not member_dir.is_dir():
-                continue
-            payload = _read_json(member_dir / "patch" / "changes.json")
-            if payload is None:
-                continue
-            entry = changes.setdefault(
-                member_dir.name,
-                {
-                    "member_key": member_dir.name,
-                    "files": 0,
-                    "proposed": 0,
-                    "applied": 0,
-                    "rejected": 0,
-                    "patches": [],
-                },
-            )
-            entry["proposed"] = int(payload.get("proposed") or 0)
-            entry["applied"] = len(payload.get("applied") or [])
-            entry["rejected"] = len(payload.get("rejected") or [])
-            entry["patches"] = [
-                {"file": str(patch.get("file") or ""), "op": str(patch.get("op") or "")}
-                for patch in (payload.get("applied") or [])
-                if isinstance(patch, dict)
-            ][:20]
-    return [
-        item for item in changes.values() if item["files"] or item["applied"] or item["proposed"]
-    ]
+        )
+    return changes
 
 
-def build_task_report(
+def _as_mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _as_sequence(value: Any) -> Sequence[Any]:
+    return value if isinstance(value, Sequence) and not isinstance(value, (str, bytes)) else []
+
+
+def build_report_from_states(
     task_id: str,
     *,
-    root: str | Path,
-    mode: str,
-    status: str,
+    context: Mapping[str, Any],
+    ingest: Mapping[str, Any] | None,
+    analysis: Mapping[str, Any] | None,
+    synthesis: Mapping[str, Any] | None,
+    aggregate: Mapping[str, Any] | None,
+    evaluation: Mapping[str, Any] | None,
+    adoption: Mapping[str, Any] | None = None,
+    mode: str = "full",
+    status: str = "done",
     decision: str | None = None,
-    adoption: dict[str, Any] | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
-    """从任务目录汇总结束后可展示的报告。"""
-    layout = TaskLayout(Path(root) / task_id)
-    snapshot = _read_json(layout.task_json) or {}
-    ability = snapshot.get("ability") if isinstance(snapshot.get("ability"), dict) else {}
-    goal = _read_json(layout.goal_report) or {}
-    participation = _read_json(layout.participation_json) or {}
-    eval_split = _read_json(layout.eval_split_json) or {}
-    delta = _read_yaml(layout.delta_yaml) or {}
-    evaluation = _read_yaml(layout.evaluation_yaml) or {}
-    if adoption is None:
-        adoption = _read_json(layout.root / "adoption.json")
+    """从内存阶段对象生成 ``report.json`` 等价报告，不读写任务目录。"""
+    ability = _as_mapping(context.get("ability"))
+    ingest_payload = _as_mapping(ingest)
+    goal_report = _as_mapping(ingest_payload.get("goal_report"))
+    participation = _as_mapping(ingest_payload.get("participation"))
+    eval_split = _as_mapping(ingest_payload.get("eval_split"))
+    evaluation_payload = _as_mapping(evaluation)
+    aggregate_payload = _as_mapping(aggregate)
+    release_ability = _as_mapping(aggregate_payload.get("ability"))
     if decision is None:
-        decision = str(evaluation.get("decision") or "")
-
-    problems, records_count = _collect_problems(layout)
-    changes = _collect_changes(layout, delta)
-    verification = evaluation.get("verification")
-    if not isinstance(verification, dict):
-        verification = {}
-
-    candidate_version = str(delta.get("candidate_version") or evaluation.get("candidate") or "")
-    base_version = str(delta.get("base_version") or ability.get("version") or "")
+        decision = str(evaluation_payload.get("decision") or "")
+    problems, records_count = _collect_problems(analysis)
+    changes = _collect_changes(synthesis)
+    verification = _as_mapping(evaluation_payload.get("verification"))
+    participating = _as_mapping(participation.get("summary"))
+    base_version = str(release_ability.get("base_version") or ability.get("version") or "")
+    candidate_version = str(
+        release_ability.get("new_version") or evaluation_payload.get("candidate") or ""
+    )
+    adopted = adoption is not None
     version = {
         "base_version": base_version,
         "candidate_version": candidate_version,
-        "candidate_digest": delta.get("candidate_digest") or "",
-        "adopted": adoption is not None,
+        "candidate_digest": str(release_ability.get("package_digest") or ""),
+        "adopted": adopted,
         "installed_version": str((adoption or {}).get("version") or ""),
         "installed_root": str((adoption or {}).get("root") or ""),
     }
@@ -199,10 +174,6 @@ def build_task_report(
         notices.append("评测为人工复核；自动落版本未执行")
     if error:
         notices.append(error)
-
-    participating = participation.get("summary") if isinstance(participation, dict) else {}
-    if not isinstance(participating, dict):
-        participating = {}
     return {
         "task_id": task_id,
         "generated_at": datetime.now(UTC).isoformat(),
@@ -215,56 +186,26 @@ def build_task_report(
             "digest": ability.get("digest"),
         },
         "summary": {
-            "trajectories": int(goal.get("total") or 0),
-            "included": int(goal.get("included") or 0),
-            "excluded": int(goal.get("excluded") or 0),
-            "needs_review": int(goal.get("needs_review") or 0),
+            "trajectories": int(goal_report.get("total") or 0),
+            "included": int(goal_report.get("included_count") or 0),
+            "excluded": int(goal_report.get("excluded_count") or 0),
+            "needs_review": int(goal_report.get("needs_review_count") or 0),
             "participating": int(participating.get("participating") or 0),
             "evolvable": int(participating.get("evolvable") or 0),
             "records": records_count,
             "changes": len(changes),
             "verification_ok": bool(verification.get("ok")),
-            "eval_cases": len(evaluation.get("cases") or []),
+            "eval_cases": len(_as_sequence(evaluation_payload.get("cases"))),
             "eval_set": eval_split.get("set_id") or "",
         },
         "problems": problems,
         "changes": changes,
         "verification": {
             "ok": bool(verification.get("ok")),
-            "checks": verification.get("checks") or [],
-            "violations": verification.get("violations") or [],
+            "checks": list(_as_sequence(verification.get("checks"))),
+            "violations": list(_as_sequence(verification.get("violations"))),
         },
         "version": version,
         "notices": notices,
         "error": error,
     }
-
-
-def write_task_report(
-    task_id: str,
-    *,
-    root: str | Path,
-    mode: str,
-    status: str,
-    decision: str | None = None,
-    adoption: dict[str, Any] | None = None,
-    error: str | None = None,
-) -> dict[str, Any]:
-    """生成并写 ``<task>/report.json``。"""
-    report = build_task_report(
-        task_id,
-        root=root,
-        mode=mode,
-        status=status,
-        decision=decision,
-        adoption=adoption,
-        error=error,
-    )
-    layout = TaskLayout(Path(root) / task_id)
-    layout.root.mkdir(parents=True, exist_ok=True)
-    (layout.root / "report.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    return report

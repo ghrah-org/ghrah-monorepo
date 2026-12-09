@@ -84,7 +84,6 @@ def test_analyze_member_splits_failure_and_success() -> None:
         trajectories,
         outcomes,
         task_id="task-1",
-        ability_full_name="ghrah.core",
         member_key="demo_skill",
         member_type="skill",
         member_sha256="sha256:skill",
@@ -102,17 +101,16 @@ def test_analyze_member_splits_failure_and_success() -> None:
     assert result["member_text_chars"] == len("skill body")
 
 
-def test_analyze_member_skips_unknown_and_non_participants() -> None:
+def test_analyze_member_skips_unknown_labels() -> None:
     trajectories = [_trajectory("t1"), _trajectory("t2", called=0)]
     outcomes = {
         "t1": Outcome(status="unknown", basis="none", confidence="low"),
-        "t2": Outcome(status="fail", basis="attestation", confidence="high"),
+        "t2": Outcome(status="unknown", basis="none", confidence="low"),
     }
     result = analyze_member(
         trajectories,
         outcomes,
         task_id="task-1",
-        ability_full_name="ghrah.core",
         member_key="demo_skill",
         member_type="skill",
         member_sha256="sha256:skill",
@@ -121,8 +119,7 @@ def test_analyze_member_skips_unknown_and_non_participants() -> None:
         created_at="2026-11-26T02:00:00+00:00",
     )
     assert result["records"] == []
-    assert result["run"]["stats"]["unknown"] == 1
-    assert result["run"]["stats"]["skipped_not_involved"] == 1
+    assert result["run"]["stats"]["unknown"] == 2
     assert result["run"]["label_mode"] == "no_extraction"
 
 
