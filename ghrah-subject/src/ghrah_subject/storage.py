@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -123,6 +123,12 @@ ALTER TABLE projects ADD COLUMN on_restart TEXT NOT NULL DEFAULT 'resume'
 
 
 ROOM_BRANCH_UPGRADE = "ALTER TABLE room_members ADD COLUMN default_branch_id TEXT;"
+AGENT_DELETION_UPGRADE = """
+CREATE TABLE agent_deletions (
+    agent_id TEXT PRIMARY KEY REFERENCES project_agents(agent_id),
+    finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1))
+);
+"""
 
 
 class SubjectError(ValueError):
@@ -162,7 +168,8 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 db.executescript(
                     f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
                     f"{ROOM_MEMBERS_SCHEMA} {ROOM_ATTACHMENTS_SCHEMA} {PROJECT_RECOVERY_UPGRADE} "
-                    f"{ROOM_BRANCH_UPGRADE} PRAGMA application_id = {APPLICATION_ID}; "
+                    f"{ROOM_BRANCH_UPGRADE} {AGENT_DELETION_UPGRADE} "
+                    f"PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif owner == APPLICATION_ID and 1 <= version < SCHEMA_VERSION:
@@ -171,9 +178,11 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 member_upgrade = ROOM_MEMBERS_SCHEMA if version <= 3 else ""
                 attachment_upgrade = ROOM_ATTACHMENTS_SCHEMA if version <= 4 else ""
                 recovery_upgrade = PROJECT_RECOVERY_UPGRADE if version <= 5 else ""
+                branch_upgrade = ROOM_BRANCH_UPGRADE if version <= 6 else ""
                 db.executescript(
                     f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {member_upgrade} "
-                    f"{attachment_upgrade} {recovery_upgrade} {ROOM_BRANCH_UPGRADE} "
+                    f"{attachment_upgrade} {recovery_upgrade} {branch_upgrade} "
+                    f"{AGENT_DELETION_UPGRADE} "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):

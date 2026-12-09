@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from ghrah.agents.branch_configuration import BranchConfiguration
 from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
+from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_executor import ToolModel
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.queries import TURN_VIEW, turn_record
@@ -157,6 +158,7 @@ class ContextOperations:
             replay = self._replay(agent_id, request_id, "configure_branch", signature)
             if replay is not None:
                 return replay, False
+            require_live_agent(self._db, agent_id)
             snapshot, changed = self._messages.action_chains.configure(
                 session_id, branch_id, expected_head, config
             )
@@ -177,6 +179,7 @@ class ContextOperations:
             replay = self._replay(run.agent_id, request_id, "compact", signature)
             if replay is not None:
                 return None, replay, False
+            require_live_agent(self._db, run.agent_id)
             if (
                 self._messages.active_turns(run)
                 or self._db.execute(

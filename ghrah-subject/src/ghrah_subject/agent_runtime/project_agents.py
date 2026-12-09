@@ -17,6 +17,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
+from ..agent_deletion import CORE_RETIRE
 from ..agent_manager_contract import EXECUTION_CONFIGURE, MANAGER_ACTIONS
 from ..agent_messages import CORE_GET, CORE_MANAGED_SEND, CORE_SEND
 from .ability_api import AbilityApi
@@ -36,7 +37,7 @@ _AGENT_ACTIONS = (
     "project_agent_sessions",
     "project_agent_session_history",
 )
-ACTIONS = (*_AGENT_ACTIONS, *MANAGER_ACTIONS, CORE_SEND, CORE_GET, CORE_MANAGED_SEND)
+ACTIONS = (*_AGENT_ACTIONS, *MANAGER_ACTIONS, CORE_SEND, CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE)
 
 
 def _id(value: str) -> str:
@@ -91,6 +92,7 @@ class ProjectAgents:
             }
         )
         self._handlers[EXECUTION_CONFIGURE] = self.configure_execution
+        self._handlers[CORE_RETIRE] = self.retire
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """严格分发受信 Agent 请求。"""
@@ -327,6 +329,13 @@ class ProjectAgents:
             },
             "EFFECT_OCCURRED" if created else "NO_EFFECT",
         )
+
+    def retire(self, *, project_id: str, agent_id: str, finish: bool) -> ProviderResult:
+        """由受信 Subject 请求创建删除屏障或在离线时收尾。"""
+        if type(finish) is not bool:
+            raise CoreError("INVALID_ARGUMENT", "删除阶段无效")
+        changed = self._core.agents.retire(_id(project_id), _id(agent_id), finish=finish)
+        return ProviderResult({"changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
 
     def configure(
         self,

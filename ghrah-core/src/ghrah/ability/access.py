@@ -17,6 +17,7 @@ from ghrah.ability.records import (
     encode_tool_json,
 )
 from ghrah.agents.directory import AgentRun, require_agent, require_run
+from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
@@ -132,6 +133,7 @@ class AbilityAccess:
     def _admin_decision(self, agent_id: str, ref: ToolRef, allowed: bool) -> bool:
         with transaction(self._db) as db:
             require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
             require_member(db, ref)
             changed = (
                 db.execute(
@@ -194,6 +196,7 @@ class AbilityAccess:
         desired = set(refs)
         with transaction(self._db) as db:
             require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
             for ref in desired:
                 require_member(db, ref)
             db.execute(
@@ -215,6 +218,7 @@ class AbilityAccess:
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
         with transaction(self._db) as db:
+            require_live_agent(db, agent_id)
             if not self.explain(agent_id, ref).allowed:
                 raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
             existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()

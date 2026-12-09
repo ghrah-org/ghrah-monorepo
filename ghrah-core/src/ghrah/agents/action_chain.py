@@ -11,6 +11,7 @@ from ghrah.agents.branch_configuration import (
     ConfigurationSnapshot,
 )
 from ghrah.agents.directory import require_run, require_session
+from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
@@ -111,6 +112,7 @@ class ActionChains:
     ) -> ActionBranch:
         """将新分支头指向来源分支中的真实节点，原分支继续执行。"""
         require_session(self._db, agent_id, session_id)
+        require_live_agent(self._db, agent_id)
         identifier(node_id, "节点标识")
         identifier(source_branch_id, "来源分支标识")
         text_value(name, "分支名称", max_length=128)

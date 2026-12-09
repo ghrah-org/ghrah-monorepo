@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from uuid import uuid4
 
+from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import TURN_VIEW, turn_record
 from ghrah.communication.records import (
     BranchTarget,
@@ -103,6 +104,10 @@ class MessageAcceptance:
         addresses = tuple(self._resolve(target) for target in targets)
         if len(set(addresses)) != len(addresses):
             raise InputError("INVALID_ARGUMENT", "接收目标解析到同一分支")
+        for agent_id, _, _ in addresses:
+            require_live_agent(self._db, agent_id)
+        if sender.is_agent:
+            require_live_agent(self._db, sender.sender_id)
         return self._insert(sender, addresses, submission, kind, room, explicit)
 
     def _resolve(self, target: MessageTarget) -> tuple[str, str, str]:

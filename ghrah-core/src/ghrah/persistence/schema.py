@@ -3,6 +3,7 @@
 import sqlite3
 
 from ghrah.agents.directory import AgentSession
+from ghrah.agents.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
 from ghrah.persistence.action_chain_schema import (
@@ -37,7 +38,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -219,6 +220,7 @@ SCHEMA = (
     MANAGED_TOOL_SCHEMA,
     MANAGED_MESSAGE_SCHEMA,
     *HUMAN_INPUT_SCHEMA,
+    AGENT_RETIREMENT_SCHEMA,
 )
 
 
@@ -236,7 +238,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
-        if not _has_table(db, "human_input_requests"):
+        if not all(_has_table(db, table) for table in ("human_input_requests", "retired_agents")):
             raise ValueError("Core 数据库来自未合并的迁移分支")
         return
     if owner == APPLICATION_ID and 2 <= version < SCHEMA_VERSION:
@@ -264,6 +266,7 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
     db.execute("PRAGMA foreign_keys = OFF")
     try:
         with transaction(db):
+            db.execute(AGENT_RETIREMENT_SCHEMA)
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
             if version <= 3:

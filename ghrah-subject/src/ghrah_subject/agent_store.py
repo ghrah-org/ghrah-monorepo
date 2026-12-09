@@ -14,7 +14,10 @@ from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, re
 
 
 def _view(row: sqlite3.Row) -> dict:
-    return {**dict(row), "archived": bool(row["archived"])}
+    result = {**dict(row), "archived": bool(row["archived"])}
+    if result.get("deletion_state") is None:
+        result.pop("deletion_state", None)
+    return result
 
 
 class AgentStore:
@@ -28,7 +31,10 @@ class AgentStore:
     def get(self, *, project_id: str, agent_id: str) -> dict:
         """校验项目归属，读取本地记录。"""
         row = self._db.execute(
-            "SELECT * FROM project_agents WHERE project_id = ? AND agent_id = ?",
+            """SELECT a.*, CASE d.finished WHEN 0 THEN 'deleting' WHEN 1 THEN 'deleted' END
+                   AS deletion_state
+               FROM project_agents a LEFT JOIN agent_deletions d USING (agent_id)
+               WHERE a.project_id = ? AND a.agent_id = ?""",
             (resource_id(project_id), resource_id(agent_id)),
         ).fetchone()
         if row is None:
@@ -55,6 +61,7 @@ class AgentStore:
         needle = text(query, 320, empty=True).casefold()
         rows = self._db.execute(
             """SELECT * FROM project_agents WHERE project_id = :project AND agent_id > :after
+            AND agent_id NOT IN (SELECT agent_id FROM agent_deletions WHERE finished = 1)
             AND (:all_states OR archived = :archive)
             AND (:needle = '' OR instr(ghrah_casefold(name), :needle)
                  OR instr(ghrah_casefold(description), :needle) OR instr(agent_id, :needle))
@@ -74,9 +81,18 @@ class AgentStore:
         """核对 Project 和 Agent 均处于可编辑状态。"""
         require_project(self._db, project, writable=True)
         row = self.get(project_id=project, agent_id=agent)
+        if row.get("deletion_state"):
+            raise SubjectError("AGENT_RETIRED", "Agent 已进入删除流程")
         if row["archived"]:
             raise SubjectError("AGENT_ARCHIVED", "请先恢复 Agent")
         return row
+
+    def require_not_retired(self, agent_id: str) -> None:
+        """允许独立 Workspace 使用，拒绝为历史身份重新配置或启动。"""
+        if self._db.execute(
+            "SELECT 1 FROM agent_deletions WHERE agent_id = ?", (agent_id,)
+        ).fetchone():
+            raise SubjectError("AGENT_RETIRED", "Agent 已进入删除流程")
 
     def startup_policy(self, project: str, agent: str) -> str:
         """读取当前 Agent 归属所允许的项目开机恢复策略。"""
@@ -224,6 +240,8 @@ class AgentStore:
         with transaction(self._db):
             require_project(self._db, project_id, writable=True)
             old = self.get(project_id=project_id, agent_id=agent_id)
+            if old.get("deletion_state"):
+                raise SubjectError("AGENT_RETIRED", "Agent 已进入删除流程")
             revision(expected_revision, old["revision"])
             if old["archived"] == archived:
                 return Write(old, False)

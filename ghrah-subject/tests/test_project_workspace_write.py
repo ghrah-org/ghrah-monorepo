@@ -218,7 +218,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
 
         async with _edition(manifest, {}) as call:
             with closing(sqlite3.connect(database)) as db:
-                assert db.execute("PRAGMA user_version").fetchone() == (21,)
+                assert db.execute("PRAGMA user_version").fetchone() == (22,)
                 assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             restored = await read_turn(call, waiting["turn_id"], other)
             assert restored["human_input"] == waiting["human_input"]

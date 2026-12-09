@@ -15,6 +15,7 @@ export interface Project {
   revision: number;
   on_restart: RestartPolicy;
   agent_management?: boolean;
+  agent_delete?: boolean;
   agent_usage?: boolean;
   agent_sessions?: boolean;
   agent_action_chain?: boolean;
@@ -46,6 +47,7 @@ export interface ProjectAgent {
   archived: boolean;
   revision: number;
   runtime?: AgentRuntimeSummary;
+  deletion_state?: "deleting" | "deleted";
 }
 
 export interface AgentFilters {
@@ -165,6 +167,7 @@ export function project(value: unknown): Project {
     agent_management: row.agent_management === true,
     agent_usage: row.agent_usage === true,
     agent_sessions: row.agent_sessions === true,
+    agent_delete: row.agent_delete === true,
     agent_action_chain: row.agent_action_chain === true,
     agent_context_write: row.agent_context_write === true,
     agent_branch_configuration: row.agent_branch_configuration === true,

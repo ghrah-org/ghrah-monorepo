@@ -48,7 +48,7 @@ class ProjectAgentAccess:
         try:
             policy = self._agents.startup_policy(arguments["project_id"], arguments["agent_id"])
         except SubjectError as exc:
-            if exc.code in {"NOT_FOUND", "PROJECT_ARCHIVED", "AGENT_ARCHIVED"}:
+            if exc.code in {"NOT_FOUND", "PROJECT_ARCHIVED", "AGENT_ARCHIVED", "AGENT_RETIRED"}:
                 return {"allowed": False}
             raise
         if policy == "resume":

@@ -12,6 +12,7 @@ from ghrah.agents.execution_policy import (
     read_slot_policy,
     write_slot_policy,
 )
+from ghrah.agents.retirement import require_live_agent, retire
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_schema import ensure_main_root
 from ghrah.persistence.database import transaction
@@ -246,8 +247,16 @@ class AgentDirectory:
     def list(self) -> tuple[AgentRecord, ...]:
         """按名称读取集群 Agent 目录。"""
         return tuple(
-            AgentRecord(**dict(row)) for row in self._db.execute(AGENT_VIEW + " ORDER BY a.name")
+            AgentRecord(**dict(row))
+            for row in self._db.execute(
+                AGENT_VIEW
+                + " WHERE a.agent_id NOT IN (SELECT agent_id FROM retired_agents) ORDER BY a.name"
+            )
         )
+
+    def retire(self, project_id: str, agent_id: str, *, finish: bool) -> bool:
+        """冻结 Project Agent 的工作入口或在离线后清理配置。"""
+        return retire(self._db, project_id, agent_id, finish=finish)
 
     def update_config(
         self,
@@ -262,6 +271,7 @@ class AgentDirectory:
         if type(expected_revision) is not int or not 0 <= expected_revision <= 2**63 - 1:
             raise CoreError("INVALID_ARGUMENT", "Agent 配置修订无效")
         require_agent(self._db, agent_id)
+        require_live_agent(self._db, agent_id)
         cursor = self._db.execute(
             """
             UPDATE agents SET model_endpoint = ?, system_prompt = ?,
@@ -290,12 +300,14 @@ class AgentDirectory:
         """原子校验修订并保存 Agent 的并发覆盖值。"""
         with transaction(self._db) as db:
             require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
             return write_slot_policy(db, agent_id, configured_slots, expected_revision, limits)
 
     def create_session(self, agent_id: str, name: str) -> AgentSession:
         """为已有 Agent 创建独立的会话。"""
         text_value(name, "会话名称", max_length=128)
         require_agent(self._db, agent_id)
+        require_live_agent(self._db, agent_id)
         session = AgentSession(agent_id, uuid4().hex, name)
         cursor = self._db.execute(
             """
@@ -363,6 +375,7 @@ class AgentDirectory:
         identifier(instance_id, "运行实例标识")
         with transaction(self._db) as db:
             agent = self.get(agent_id)
+            require_live_agent(db, agent_id)
             if agent.instance_id == instance_id:
                 return AgentRun(agent_id, instance_id)
             if agent.instance_id is not None:

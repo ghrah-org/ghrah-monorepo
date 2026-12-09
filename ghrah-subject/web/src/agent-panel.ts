@@ -100,6 +100,7 @@ export const AgentPanel = defineComponent({
     api: { type: Object as PropType<ManagementApi>, required: true },
     projectId: { type: String, required: true },
     archived: { type: Boolean, required: true },
+    deleteEnabled: Boolean,
     usageEnabled: Boolean,
     sessionsEnabled: Boolean,
     actionChainEnabled: Boolean,
@@ -166,6 +167,11 @@ export const AgentPanel = defineComponent({
         const next = value as Detail;
         const previous = live.value;
         live.value = next;
+        if (next.deletion_state === "deleted") {
+          closeDetail();
+          void list.read();
+          return;
+        }
         if (!statusOnly || !detail.value) detail.value = next;
         const page = list.data.value;
         const row = page.items.find((item) => item.agent_id === next.agent_id);
@@ -252,7 +258,7 @@ export const AgentPanel = defineComponent({
 
     function detailView(item: Detail, current: Detail) {
       const scope = { project_id: item.project_id, agent_id: item.agent_id };
-      const editable = !props.archived && !current.archived;
+      const editable = !props.archived && !current.archived && !current.deletion_state;
       const state = current.runtime;
       const policy = current.core?.execution_policy;
       const formPolicy = item.core?.execution_policy;
@@ -292,12 +298,22 @@ export const AgentPanel = defineComponent({
                 type: "button", disabled: busy || !!error.value, onClick: () => changeLifecycle("stop", item),
               }, "停止 Agent"),
               h("button", { type: "button", onClick: refreshDetail }, "刷新详情"),
-              !props.archived && h("button", {
+              !props.archived && !current.deletion_state && h("button", {
                 type: "button", disabled: busy,
                 onClick: () => command.run("project-agent-archive", {
                   ...scope, expected_revision: current.revision, archived: !current.archived,
                 }),
               }, current.archived ? "恢复 Agent" : "归档 Agent"),
+              props.deleteEnabled && !props.archived && h("button", {
+                type: "button", disabled: busy || state.busy === true,
+                onClick: () => {
+                  if (current.deletion_state !== "deleting" &&
+                      !window.confirm(`永久删除「${item.name}」？会停止 Agent 并移除其授权及 Room 成员关系。历史消息会保留。`)) return;
+                  void command.run("project-agent-delete", {
+                    ...scope, expected_revision: current.revision, confirm: true,
+                  }, closeDetail);
+                },
+              }, current.deletion_state === "deleting" ? "继续删除 Agent" : "永久删除 Agent"),
             ]),
             editable && h("form", {
               key: item.revision, onSubmit: (event: Event) => submit(event, (data) =>

@@ -13,6 +13,7 @@ from ghrah_kernel.provider import ProviderResult
 
 from . import agent_messages, room_attachments
 from .agent_access import ProjectAgentAccess
+from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
@@ -97,7 +98,7 @@ SCOPES += (
     (PROJECT + r"/agents", COLLECTION),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
-        (*MEMBER, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION),
+        (*MEMBER, DELETE, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION),
     ),
 )
 REQUEST_ACTIONS = frozenset(
@@ -121,6 +122,8 @@ ADMISSION_WRITES = frozenset(
         "project_archive",
         "project_restore",
         "project_agent_archive",
+        DELETE,
+        "workspace_agent_configure",
         *ABILITY_WRITES,
         *CONTEXT_WRITES,
         BRANCH_CONFIGURE,
@@ -170,6 +173,7 @@ class ProjectProtocol:
         effects = WorkspaceEffects(runs, shell_timeout)
         self.workspace_effects = effects
         self._agents = AgentStore(db)
+        self.agent_deletions: AgentDeletions | None = None
         self.agent_access = ProjectAgentAccess(self._agents)
         candidates = {
             **self.attachments.handlers(),
@@ -213,6 +217,8 @@ class ProjectProtocol:
                 human_input_enabled=human_input_enabled,
             )
             candidates.update(agents.handlers())
+            self.agent_deletions = agents.deletions(db, self.workspaces)
+            candidates[DELETE] = self.agent_deletions.delete
             members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
             candidates.update(members.handlers())
             chat = RoomChat(
@@ -290,16 +296,27 @@ class ProjectProtocol:
             handler_signature.bind(*positional, **parameters)
         except TypeError as exc:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
-        if path == BROWSER and action in WORKSPACE_CONFIG:
-            project_id, agent_id = parameters["project_id"], parameters["agent_id"]
-            if action == "workspace_agent_configure":
-                self._agents.writable(project_id, agent_id)
-            else:
-                self._agents.get(project_id=project_id, agent_id=agent_id)
+        if path == BROWSER and action == "workspace_agent_get":
+            self._agents.get(project_id=parameters["project_id"], agent_id=parameters["agent_id"])
+        if action == "workspace_run_start":
+            self._agents.require_not_retired(parameters["agent_id"])
         if action in ADMISSION_WRITES:
             async with self._admission:
+                if action == "workspace_agent_configure":
+                    if path == BROWSER:
+                        self._agents.writable(parameters["project_id"], parameters["agent_id"])
+                    else:
+                        self._agents.require_not_retired(parameters["agent_id"])
                 return await self._dispatch(handler, positional, parameters)
         return await self._dispatch(handler, positional, parameters)
+
+    async def recover_agent_deletions(self) -> None:
+        """与正常写动作串行恢复尚未完成的 Agent 删除。"""
+        if self.agent_deletions is not None:
+            while True:
+                await asyncio.sleep(1)
+                async with self._admission:
+                    await self.agent_deletions.recover_next()
 
     @staticmethod
     async def _dispatch(

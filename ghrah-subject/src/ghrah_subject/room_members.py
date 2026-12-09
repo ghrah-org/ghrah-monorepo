@@ -48,6 +48,7 @@ class RoomMembers:
             SELECT m.agent_id, m.session_id, m.default_branch_id, m.active, a.name, a.archived
             FROM room_members m JOIN project_agents a ON m.agent_id = a.agent_id
             WHERE m.room_id = ? AND a.project_id = ? AND m.agent_id > ? AND (? OR m.active)
+              AND m.agent_id NOT IN (SELECT agent_id FROM agent_deletions)
             ORDER BY m.agent_id LIMIT ?
             """,
             (room_id, project_id, after, include_removed, count),
@@ -77,7 +78,7 @@ class RoomMembers:
         return (
             member["session_id"],
             member["default_branch_id"],
-            bool(member["active"] and not agent["archived"]),
+            bool(member["active"] and not agent["archived"] and not agent.get("deletion_state")),
         )
 
     def _writable_room(self, project_id: str, room_id: str, expected: int) -> dict:

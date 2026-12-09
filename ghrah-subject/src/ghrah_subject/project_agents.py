@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import sqlite3
 from contextlib import suppress
 
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import MANAGER_ACTIONS, TURN_ADMISSION
 from .agent_store import AgentStore
@@ -15,6 +17,7 @@ from .rooms import Rooms
 from .storage import SubjectError, Write
 from .validation import PAGE_SIZE, page, page_args, resource_id
 from .workspace_runs import WorkspaceRuns
+from .workspaces import Workspaces
 
 COLLECTION = ("project_agent_list", "project_agent_create")
 MEMBER = (
@@ -29,7 +32,7 @@ USAGE = "project_agent_usage"
 SESSION_LIST = "project_agent_sessions"
 SESSION_HISTORY = "project_agent_session_history"
 SESSION_READS = (SESSION_LIST, SESSION_HISTORY)
-BASE_BROWSER_ACTIONS = (*COLLECTION, *MEMBER)
+BASE_BROWSER_ACTIONS = (*COLLECTION, *MEMBER, DELETE)
 ACTIONS = (*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION)
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
@@ -115,9 +118,13 @@ class ProjectAgents:
             self.session_history,
         )
         return {
-            **dict(zip((*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS), methods, strict=True)),
+            **dict(zip((*COLLECTION, *MEMBER, USAGE, *SESSION_READS), methods, strict=True)),
             **self._manager.handlers(),
         }
+
+    def deletions(self, db: sqlite3.Connection, workspaces: Workspaces) -> AgentDeletions:
+        """复用 Core 与 Init 控制通道协调删除。"""
+        return AgentDeletions(db, self._store, workspaces, self._core, self._control.request)
 
     async def _core(self, action: str, arguments: dict) -> dict:
         try:
@@ -135,6 +142,8 @@ class ProjectAgents:
                 "INVALID_ARGUMENT",
                 "NOT_FOUND",
                 "AGENT_NOT_FOUND",
+                "AGENT_BUSY",
+                "AGENT_RETIRED",
                 "ABILITY_UNAVAILABLE",
                 "IDEMPOTENCY_CONFLICT",
                 "AGENT_CONFIG_CONFLICT",

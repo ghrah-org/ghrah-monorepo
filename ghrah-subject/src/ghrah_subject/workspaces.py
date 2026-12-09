@@ -64,6 +64,12 @@ class Workspaces:
         """打开 Project 对应的 Workspace 存储。"""
         return open_workspace(self._db, project_id, base=self._project_data_root, writable=writable)
 
+    def forget_agent(self, project_id: str, agent_id: str) -> None:
+        """移除已退役 Agent 的工作目录和授权。"""
+        with self.open(project_id) as db, transaction(db):
+            if db.execute("DELETE FROM agents WHERE agent_id = ?", (agent_id,)).rowcount:
+                bump_revision(db)
+
     def location(self, path: str) -> Path:
         """核定一个存在的本地目录，排除受保护的位置。"""
         if not isinstance(path, str) or not path or "\0" in path or len(path) > 4096:

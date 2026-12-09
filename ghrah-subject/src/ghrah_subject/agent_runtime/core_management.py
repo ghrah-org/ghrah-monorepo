@@ -16,6 +16,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from ..agent_deletion import CORE_RETIRE
 from ..agent_messages import CORE_MANAGED_SEND
 from . import room_model_assets
 from .ability_api import AbilityApi
@@ -127,8 +128,12 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 actions = sorted(set(scheme["actions"]) & set(grant["allowed_actions"]))
-                if context.principal != _SUBJECT and CORE_MANAGED_SEND in actions:
-                    actions.remove(CORE_MANAGED_SEND)
+                if context.principal != _SUBJECT:
+                    actions = [
+                        action
+                        for action in actions
+                        if action not in (CORE_MANAGED_SEND, CORE_RETIRE)
+                    ]
                 if not actions:
                     raise ProviderFault(
                         "ACCESS_DENIED", "缺少 Ability 动作许可", effect="NO_EFFECT"

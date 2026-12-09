@@ -16,6 +16,7 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease, compacti
 from ghrah.agents.branch_context_observations import BranchContextObservations
 from ghrah.agents.directory import require_run, require_session
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
+from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.queries import adopted_summary, summary_history, turn_record
@@ -93,6 +94,7 @@ class BranchCompactions:
                 ):
                     raise CoreError("IDEMPOTENCY_CONFLICT", "请求标识已经用于另一项分支压缩")
                 return _receipt(previous), False
+            require_live_agent(db, agent_id)
             if head != expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新分支")
             row = db.execute(

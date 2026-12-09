@@ -51,7 +51,7 @@ actions = [
     "project_agent_execution_configure",
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "project_agent_message_send", "project_agent_message_get",
-    "project_agent_managed_message_commit",
+    "project_agent_managed_message_commit", "project_agent_retire",
 ]
 
 [providers.core-abilities.bindings.project-agents]

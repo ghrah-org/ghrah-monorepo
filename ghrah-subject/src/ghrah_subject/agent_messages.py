@@ -63,7 +63,7 @@ class AgentMessages:
                 "request_id": request_id,
                 "text": text,
                 "kind": kind,
-                "allow_new": not target["archived"],
+                "allow_new": not target["archived"] and not target.get("deletion_state"),
             },
         )
 

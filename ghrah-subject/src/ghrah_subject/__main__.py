@@ -20,6 +20,7 @@ from .agent_access import ACTION as RESOLVE_AGENT
 from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
+from .agent_deletion import DELETE
 from .agent_manager_contract import BRANCH_CONFIGURE, manager_browser_grants
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
@@ -397,6 +398,7 @@ async def run() -> None:
                     result = {
                         **result,
                         "agent_management": True,
+                        "agent_delete": DELETE in observer_actions,
                         "agent_workspace": workspace_access,
                         "agent_usage": usage_enabled,
                         "agent_sessions": sessions_enabled,
@@ -414,7 +416,12 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )
-            await provider.serve()
+            recovery = asyncio.create_task(protocol.recover_agent_deletions())
+            try:
+                await provider.serve()
+            finally:
+                recovery.cancel()
+                await asyncio.gather(recovery, return_exceptions=True)
 
 
 if __name__ == "__main__":
