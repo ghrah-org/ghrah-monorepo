@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ghrah_kernel.endpoint import managed_unix_ipc_default, unix_endpoint_factory
+from ghrah_kernel.integration.contracts import NAMESPACE_SCHEMES
 from ghrah_kernel.integration.grants import GrantLifetime
 from ghrah_kernel.integration.identity import (
     ResolutionScope,
@@ -29,7 +30,9 @@ from ghrah_kernel.worker import CALLER_IPC_ENV
 from . import subject_environment
 from .agent_intents import resolve_data_dir as resolve_intent_dir
 
-NAMESPACE_CONTRACT = "ghrah.namespace/v1"
+_NAMESPACE_SCHEME = NAMESPACE_SCHEMES[0]
+_NAMESPACE_ENTRY = "ghrah_kernel.integration.entry"
+NAMESPACE_CONTRACT = _NAMESPACE_SCHEME["contract"]
 LIFECYCLE_CONTRACT = "ghrah.service-lifecycle/v1"
 SCOPE = "system"
 
@@ -207,6 +210,50 @@ def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str,
     return tuple(key for key in order if key in initial)
 
 
+def _resolve_names(
+    providers: dict[str, dict], initial: tuple[str, ...], declared: str | None
+) -> str | None:
+    if not providers:
+        return None
+    roots = []
+    for key, provider in providers.items():
+        schemes = provider["schemes"]
+        if (
+            provider["provider"] == "namespace"
+            or provider["kind"] == "namespace"
+            or isinstance(schemes, dict)
+            and any(
+                isinstance(spec, dict) and spec.get("contract") == NAMESPACE_CONTRACT
+                for spec in schemes.values()
+            )
+        ):
+            roots.append(key)
+    if len(roots) != 1 or (declared is not None and roots != [declared]):
+        raise ValueError("system.names: 非空服务图须有唯一的命名根")
+    key = roots[0]
+    provider = providers[key]
+    if key not in initial or provider.get("requires_ready"):
+        raise ValueError(f"system.names: 命名根 {key} 须在开机集合内且没有启动硬依赖")
+    if (
+        provider["provider"] != "namespace"
+        or provider["kind"] != "namespace"
+        or provider["launch"] != {"module": _NAMESPACE_ENTRY}
+    ):
+        raise ValueError(f"system.names: 命名根 {key} 的入口、角色或域种类不符")
+    name = _NAMESPACE_SCHEME["name"]
+    schemes = provider["schemes"]
+    spec = schemes.get(name) if isinstance(schemes, dict) and len(schemes) == 1 else None
+    if (
+        not isinstance(spec, dict)
+        or spec.get("contract") != NAMESPACE_CONTRACT
+        or not isinstance(spec.get("actions"), list)
+        or any(not isinstance(action, str) for action in spec["actions"])
+        or sorted(spec["actions"]) != sorted(_NAMESPACE_SCHEME["actions"])
+    ):
+        raise ValueError(f"system.names: 命名根 {key} 的 {name} Scheme 或动作与 Kernel 契约不符")
+    return key
+
+
 def _python_caller_modes(raw: dict, providers: dict[str, dict]) -> dict[str, str]:
     services = {key for key, provider in providers.items() if provider["launch"]["module"]}
     default = raw.get("python_caller_ipc_default", managed_unix_ipc_default())
@@ -264,7 +311,11 @@ def _assemble_manifest(
     names_service: str | None = None,
 ) -> Distribution:
     version = raw["version"]
-    initial = _ordered(_strings(raw["services"]), providers)
+    requested = _strings(raw["services"])
+    names = _resolve_names(providers, requested, names_service)
+    initial = _ordered(requested, providers)
+    if names is not None:
+        initial = (names, *(key for key in initial if key != names))
     settings = raw.get("settings", {})
     if (
         not isinstance(settings, dict)
@@ -332,15 +383,6 @@ def _assemble_manifest(
             raise ValueError("Project Agent 启动模板须独立声明、提供 ready 且不含固定命名绑定")
         if services[subject].lifecycle_scheme("check_agent_start") is None:
             raise ValueError("Project Agent 管理服务须提供 check_agent_start")
-    names = [
-        key
-        for key, service in services.items()
-        if any(spec["contract"] == NAMESPACE_CONTRACT for spec in service.schemes)
-    ]
-    if providers and (len(names) != 1 or not initial or initial[0] != names[0]):
-        raise ValueError("初始服务须以唯一的命名服务开头")
-    if names_service is not None and names != [names_service]:
-        raise ValueError("system.names 与命名服务契约不一致")
     paths = [(item.scope, item.path) for service in services.values() for item in service.bindings]
     if len(paths) != len(set(paths)):
         raise ValueError("发行版有重复的命名挂载路径")
@@ -349,7 +391,7 @@ def _assemble_manifest(
         "launches": [asdict(service.launch) for service in services.values()],
         "callers": {"control": asdict(identity.bind(principal, SCOPE if providers else None))},
     }
-    return Distribution(version, initial, services, host, project_agents, names_service)
+    return Distribution(version, initial, services, host, project_agents, names)
 
 
 def _access(rules: list, providers: dict[str, dict]):

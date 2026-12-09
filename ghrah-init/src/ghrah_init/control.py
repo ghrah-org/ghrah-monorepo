@@ -22,8 +22,7 @@ async def _respond(
         async with asyncio.timeout(3):
             request = json.loads(await reader.readline())
         if request == {"action": "status"}:
-            async with manager.lock:
-                result = manager.status()
+            result = (await manager.snapshot()).services
         elif (
             isinstance(request, dict)
             and request.keys() == {"action", "service"}

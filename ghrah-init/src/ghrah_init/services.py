@@ -6,6 +6,7 @@
 
 import asyncio
 import secrets
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from ghrah_kernel.client import RemoteError
@@ -34,6 +35,14 @@ class Instance:
         return self.status["domain_id"]
 
 
+@dataclass(frozen=True, slots=True)
+class ServiceSnapshot:
+    """同一时点的受管实例数及旧管理协议使用的服务视图。"""
+
+    count: int
+    services: dict
+
+
 class ServiceManager:
     """串行变更本地服务图，并使用 Kernel 事实确认执行结果。"""
 
@@ -49,25 +58,40 @@ class ServiceManager:
         self.services = services.copy()
         self.agent_template = agent_template
         self.agent_intents = agent_intents
-        self.names = names
+        self._names = names
         self.agent_commands = asyncio.Lock()
         self.agent_recovery: dict[str, str] = {}
         self.agents: dict[str, dict] = {}
-        self.running: dict[str, Instance] = {}
+        self._running: dict[str, Instance] = {}
         self.failed: dict[str, str] = {}
-        self.lock = asyncio.Lock()
+        self._lock = asyncio.Lock()
         self.namespace: str | None = None
-        self.closing = False
+        self._booting = True
+        self._closing = False
 
-    def status(self) -> dict:
-        """返回可供控制端读取的服务状态。"""
-        return {key: self._status(key) for key in self.services if key != self.agent_template}
+    async def boot(self, initial: tuple[str, ...], *, agent_subject: str | None) -> None:
+        """按装配顺序启动初始服务，然后恢复仍获准运行的 Project Agent。"""
+        for key in initial:
+            await self.enable(key)
+        if agent_subject is not None:
+            await self._restore_agents(agent_subject)
+        if root := self._running.get(self._names):
+            self._check_names_exit(await self.client.status(root.domain_id))
+        self._booting = False
+
+    async def snapshot(self) -> ServiceSnapshot:
+        """在变更边界读取服务状态及实例数量。"""
+        async with self._lock:
+            services = {
+                key: self._status(key) for key in self.services if key != self.agent_template
+            }
+            return ServiceSnapshot(len(self._running), deepcopy(services))
 
     async def _hook(self, key: str, action: str, arguments: dict) -> dict:
         scheme = self.services[key].lifecycle_scheme(action)
         if scheme is None:
             return {}
-        result = await self.client.call(self.running[key].handles[scheme], action, arguments)
+        result = await self.client.call(self._running[key].handles[scheme], action, arguments)
         if not isinstance(result, dict):
             raise ValueError(f"服务生命周期回执不是对象：{key}/{action}")
         return result
@@ -94,7 +118,7 @@ class ServiceManager:
             return self._agent_status(key, identity)
         async with self.agent_commands:
             self._check_agent(key, identity)
-            if self.closing:
+            if self._closing:
                 raise ValueError("系统正在关闭")
             running = action == "start"
             changed = self.agent_intents.set_running(identity, running)
@@ -129,12 +153,11 @@ class ServiceManager:
             }
         return result
 
-    async def restore_agents(self, subject: str, stop: asyncio.Event) -> None:
-        """恢复期望运行且仍允许启动的 Agent，保留每个失败的启动诊断。"""
+    async def _restore_agents(self, subject: str) -> None:
         if self.agent_intents is None:
             return
         for identity in self.agent_intents.running():
-            if stop.is_set():
+            if self._closing:
                 return
             async with self.agent_commands:
                 if not self.agent_intents.is_running(identity):
@@ -150,9 +173,9 @@ class ServiceManager:
                     self.failed.setdefault(key, str(exc) or type(exc).__name__)
 
     def _status(self, key: str, *, changed: bool | None = None) -> dict:
-        instance = self.running.get(key)
+        instance = self._running.get(key)
         phase = instance.phase if instance else "disabled"
-        if key in self.failed and not (self.lock.locked() and phase in ("starting", "stopping")):
+        if key in self.failed and not (self._lock.locked() and phase in ("starting", "stopping")):
             phase = "failed"
         return {
             "phase": phase,
@@ -167,8 +190,8 @@ class ServiceManager:
 
     async def enable(self, key: str, *, agent: dict | None = None) -> dict:
         """启动许可中的服务，完成就绪检查和发布。"""
-        async with self.lock:
-            if self.closing:
+        async with self._lock:
+            if self._closing:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
             if agent is not None:
@@ -176,15 +199,15 @@ class ServiceManager:
                 self.services[key] = self.services[self.agent_template]
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
-            if key in self.running:
-                if self.running[key].phase != "ready":
+            if key in self._running:
+                if self._running[key].phase != "ready":
                     raise RuntimeError(f"{key} 尚有未确认退出的服务实例")
                 return self._status(key, changed=False if agent else None)
             service = self.services[key]
             missing = {
                 dependency
                 for dependency in service.dependencies
-                if dependency not in self.running or self.running[dependency].phase != "ready"
+                if dependency not in self._running or self._running[dependency].phase != "ready"
             }
             if missing:
                 reason = f"缺少就绪依赖：{', '.join(sorted(missing))}"
@@ -199,7 +222,7 @@ class ServiceManager:
                         key, service.launch.kind, spawn_key=spawn_key, entry_key=service.launch.key
                     )
                 )
-                self.running[key] = instance
+                self._running[key] = instance
                 record = await self.client.register(instance.domain_id, service.schemes, "initial")
                 instance.handles = record["scheme_handles"]
                 for scheme in service.schemes:
@@ -262,8 +285,8 @@ class ServiceManager:
                         (x for x in snapshot["domains"] if x["spawn_key"] == spawn_key), None
                     )
                     if status is not None:
-                        self.running[key] = Instance(status)
-                if key in self.running:
+                        self._running[key] = Instance(status)
+                if key in self._running:
                     await self._remove(key)
                 raise
             self.failed.pop(key, None)
@@ -271,21 +294,21 @@ class ServiceManager:
 
     async def disable(self, key: str, *, agent: dict | None = None) -> dict:
         """撤回发布并回收实例，拒绝仍有运行中依赖者的操作。"""
-        async with self.lock:
-            if self.closing:
+        async with self._lock:
+            if self._closing:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
             if agent is not None and key not in self.agents:
                 return self._status(key, changed=self.failed.pop(key, None) is not None)
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
-            if key == self.names:
+            if key == self._names:
                 raise ValueError("运行期禁止单独停止命名根")
-            dependents = [name for name in self.running if key in self.services[name].dependencies]
+            dependents = [name for name in self._running if key in self.services[name].dependencies]
             if dependents:
                 raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
-            changed = key in self.running or key in self.failed
-            if key in self.running:
+            changed = key in self._running or key in self.failed
+            if key in self._running:
                 try:
                     await self._remove(key)
                 except (RuntimeError, OSError) as exc:
@@ -295,7 +318,7 @@ class ServiceManager:
             return self._status(key, changed=changed if agent else None)
 
     async def _remove(self, key: str) -> None:
-        instance = self.running[key]
+        instance = self._running[key]
         instance.phase = "stopping"
         errors = []
         identity = self.agents.get(key)
@@ -303,7 +326,7 @@ class ServiceManager:
         if identity and "instance_id" in instance.ready:
             withdrawal.update(identity, instance_id=instance.ready["instance_id"])
         for dependency in reversed(self.services[key].dependencies):
-            if dependency in self.running and not self.running[dependency].status["reaped"]:
+            if dependency in self._running and not self._running[dependency].status["reaped"]:
                 try:
                     await self._hook(dependency, "withdraw", withdrawal)
                 except (ValueError, RuntimeError, OSError) as exc:
@@ -331,35 +354,45 @@ class ServiceManager:
             except RemoteError as exc:
                 if exc.code != "INVALID_HANDLE":
                     errors.append(str(exc))
-        del self.running[key]
+        del self._running[key]
         if errors:
             raise RuntimeError("；".join(errors))
 
+    def _check_names_exit(self, domain: dict) -> None:
+        if domain["reaped"]:
+            self._closing = True
+            raise RuntimeError(
+                f"命名根意外退出：{self._names}，域 {domain['domain_id']}，"
+                f"退出码 {domain['exit_code']}"
+            )
+
     async def watch(self) -> None:
-        """在内核通知后核对退出事实，并撤回已退出实例的发布。"""
-        while not self.closing:
+        """从引导起监督命名根，就绪后归并普通服务退出。"""
+        while not self._closing:
             try:
                 await self.client.wait_supervision(timeout_ms=200)
             except RemoteError as exc:
                 if exc.code != "WAIT_TIMEOUT":
                     raise
-            async with self.lock:
-                if self.closing or not self.running:
-                    continue
-                snapshot = await self.client.process_snapshot()
-                by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
-                if (
-                    self.names in self.running
-                    and by_id[self.running[self.names].domain_id]["reaped"]
-                ):
-                    self.namespace = None
-                    for instance in self.running.values():
-                        instance.status = by_id[instance.domain_id]
-                    raise RuntimeError("命名根意外退出，正在收束整实例")
+            if self._closing or not self._running:
+                continue
+            snapshot = await self.client.process_snapshot()
+            by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
+            # 就绪钩子可能占着锁，命名根退出须能打断正在执行的引导。
+            root = self._running.get(self._names)
+            if root is not None and root.domain_id in by_id:
+                self._check_names_exit(by_id[root.domain_id])
+            if self._booting:
+                continue
+            async with self._lock:
+                if self._closing:
+                    return
                 retired = set()
-                for key, instance in self.running.items():
-                    domain = by_id[instance.domain_id]
-                    if not domain["reaped"] and retired.isdisjoint(self.services[key].dependencies):
+                for key, instance in self._running.items():
+                    domain = by_id.get(instance.domain_id)
+                    if domain is None or (
+                        not domain["reaped"] and retired.isdisjoint(self.services[key].dependencies)
+                    ):
                         continue
                     instance.status = domain
                     retired.add(key)
@@ -368,23 +401,31 @@ class ServiceManager:
                         if domain["reaped"]
                         else "服务就绪依赖已退出"
                     )
-                for key in reversed(self.running.copy()):
+                for key in reversed(self._running.copy()):
                     if key not in retired:
                         continue
                     try:
                         await self._remove(key)
                     except (RuntimeError, OSError) as exc:
-                        if key in self.running:
+                        if key in self._running:
                             raise
                         self.failed[key] += f"，撤回反馈：{exc}"
 
     async def shutdown(self) -> list[str]:
         """按成功启动的反序收束所有服务。"""
-        self.closing = True
-        async with self.lock:
+        self._closing = True
+        async with self._lock:
+            if self._running:
+                snapshot = await self.client.process_snapshot()
+                by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
+                for instance in self._running.values():
+                    instance.status = by_id[instance.domain_id]
+                root = self._running.get(self._names)
+                if root is not None and root.status["reaped"]:
+                    self.namespace = None
             errors = []
             stopped = []
-            for key in reversed(self.running.copy()):
+            for key in reversed(self._running.copy()):
                 try:
                     await self._remove(key)
                     stopped.append(key)

@@ -14,7 +14,6 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from .manifest import (
-    NAMESPACE_CONTRACT,
     Distribution,
     _assemble_manifest,
     _fields,
@@ -178,38 +177,17 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
     return provider
 
 
-def _check_names(
-    names: str | None, services: dict, providers: dict, system: dict, boot: list
-) -> None:
+def _check_names(names: str | None, services: dict, providers: dict, system: dict) -> None:
     if not providers:
         if names is not None:
             raise ValueError("system.names: 空服务图不可声明命名根")
         return
-    if names not in services or names not in boot or providers[names]["requires_ready"]:
-        raise ValueError("system.names: 命名根须是开机集合中无依赖的普通服务")
-    service = services[names]
-    scheme = service["schemes"].get("ns", {})
     if (
-        service["provider"] != "namespace"
-        or service["kind"] != "namespace"
-        or service["entry"]
-        != {
-            "type": "python-module",
-            "path": system["kernel"],
-            "module": "ghrah_kernel.integration.entry",
-        }
-        or scheme.get("contract") != NAMESPACE_CONTRACT
-        or {"bind", "unbind", "inspect"} != set(scheme.get("actions", []))
+        not isinstance(names, str)
+        or names not in services
+        or services[names]["entry"]["path"] != system["kernel"]
     ):
-        raise ValueError("system.names: 命名根入口与受信 Kernel 契约不符")
-    for key, provider in providers.items():
-        if key != names and (
-            provider["kind"] == "namespace"
-            or any(
-                scheme["contract"] == NAMESPACE_CONTRACT for scheme in provider["schemes"].values()
-            )
-        ):
-            raise ValueError(f"system.names: 额外命名根 {key}")
+        raise ValueError("system.names: 命名根须是入口来自同代 Kernel 制品的普通服务")
 
 
 def load_runtime_plan(
@@ -289,7 +267,7 @@ def _load_runtime_plan(
         if not set(providers[key]["requires_ready"]) <= services.keys():
             raise ValueError(f"services.{key}: 依赖须引用普通服务")
         settings[key] = _settings(key, instance, files, roots)
-    _check_names(names, services, providers, system, boot)
+    _check_names(names, services, providers, system)
     access = []
     for rule in plan["access"]:
         _fields(rule, {"subject", "resource", "actions", "sources"})

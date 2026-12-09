@@ -14,11 +14,50 @@ from pathlib import Path
 import pytest
 from ghrah_init.agent_intents import open_agent_intents, resolve_data_dir
 
+WORKSPACE = Path(__file__).resolve().parents[2]
+
 
 @pytest.fixture
 def manifest(tmp_path):
     path = tmp_path / "empty.toml"
     path.write_text('schema = 1\nversion = "0.3.0-test"\nservices = []\n', encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def service_manifest(tmp_path):
+    names = tmp_path / "names.toml"
+    names.write_text(
+        (WORKSPACE / "ghrah-kernel/component.toml")
+        .read_text()
+        .replace("providers.names", "providers.registry"),
+        encoding="utf-8",
+    )
+    observer = tmp_path / "observer.toml"
+    observer.write_text(
+        (WORKSPACE / "ghrah-observer-backend/component.toml")
+        .read_text()
+        .replace('requires_ready = ["names"]', 'requires_ready = ["registry"]'),
+        encoding="utf-8",
+    )
+    shell = tmp_path / "web"
+    shell.mkdir()
+    for asset in ("index.html", "app.js", "style.css", "vue.js"):
+        (shell / asset).touch()
+    path = tmp_path / "services.toml"
+    path.write_text(
+        f"""
+schema = 1
+version = "0.3.0-test"
+services = ["registry", "observer"]
+components = ["names.toml", "observer.toml"]
+
+[settings.observer]
+web_root = {json.dumps(str(shell))}
+asset_roots = {{}}
+""",
+        encoding="utf-8",
+    )
     return path
 
 
@@ -33,7 +72,7 @@ def test_init_intent_store_requires_exclusive_owner(tmp_path):
 
 
 @asynccontextmanager
-async def start_init(manifest, *, inject=None):
+async def start_init(manifest, *, inject=None, control=None):
     """启动真实 Init 子进程，测试失败时清理它的控制连接。"""
     command = (
         (str(Path(sys.executable).with_name("ghrah-init")),)
@@ -44,6 +83,7 @@ async def start_init(manifest, *, inject=None):
         *command,
         "--manifest",
         str(manifest),
+        *(("--control-socket", str(control)) if control is not None else ()),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -56,10 +96,14 @@ async def start_init(manifest, *, inject=None):
             await asyncio.wait_for(process.communicate(), 10)
 
 
-async def read_ready(process):
+async def read_event(process):
     line = await asyncio.wait_for(process.stdout.readline(), 10)
     assert line, (await asyncio.wait_for(process.stderr.read(), 5)).decode()
-    event = json.loads(line)
+    return json.loads(line)
+
+
+async def read_ready(process):
+    event = await read_event(process)
     assert event == {
         "event": "ready",
         "version": "0.3.0-test",
@@ -209,3 +253,172 @@ async def test_init_death_ends_kernel_on_control_eof(manifest):
         )
         status, _ = await asyncio.wait_for(probe.communicate(), 5)
         assert not status.strip() or status.strip().startswith(b"Z"), status
+
+
+@pytest.mark.parametrize(
+    ("filename", "old", "new"),
+    [
+        (
+            "services.toml",
+            'components = ["names.toml", "observer.toml"]',
+            'components = ["observer.toml"]',
+        ),
+        ("services.toml", 'services = ["registry", "observer"]', 'services = ["observer"]'),
+        ("names.toml", 'kind = "namespace"', 'kind = "namespace"\nrequires_ready = ["observer"]'),
+        ("names.toml", 'provider = "namespace"', 'provider = "other"'),
+        ("names.toml", 'kind = "namespace"', 'kind = "other"'),
+        (
+            "names.toml",
+            'module = "ghrah_kernel.integration.entry"',
+            'module = "ghrah_observer_backend"',
+        ),
+        ("names.toml", "schemes.ns]", "schemes.other]"),
+        ("names.toml", '"bind", "unbind", "inspect"', '"bind", "unbind"'),
+        ("observer.toml", 'kind = "observer"', 'kind = "namespace"'),
+    ],
+)
+async def test_reject_invalid_names_before_launch(service_manifest, filename, old, new):
+    source = service_manifest.with_name(filename)
+    contents = source.read_text()
+    assert old in contents
+    source.write_text(contents.replace(old, new), encoding="utf-8")
+    async with start_init(service_manifest) as process:
+        [failed] = await read_result(process, 1)
+        assert failed["event"] == "failed" and failed["phase"] == "manifest"
+        assert "system.names" in failed["error"]
+        assert "kernel_pid" not in failed
+
+
+async def _legacy_command(path, action, *service, exit_code=0):
+    process = await asyncio.create_subprocess_exec(
+        str(Path(sys.executable).with_name("ghrah-initctl")),
+        "--socket",
+        str(path),
+        action,
+        *service,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await asyncio.wait_for(process.communicate(), 5)
+    assert process.returncode == exit_code, (stdout, stderr)
+    return json.loads(stdout)
+
+
+def _assert_reaped(pids):
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+async def test_nonempty_startup_preserves_legacy_service_commands(service_manifest, tmp_path):
+    control = tmp_path / "init.sock"
+    async with start_init(service_manifest, control=control) as process:
+        ready = await read_event(process)
+        assert ready["event"] == "ready" and ready["service_count"] == 2
+        services = ready["services"]
+        assert services["observer"]["details"]["observer_url"].startswith("http://127.0.0.1:")
+        assert (await _legacy_command(control, "status"))["result"] == services
+        assert (await _legacy_command(control, "disable", "observer"))["result"][
+            "phase"
+        ] == "disabled"
+        refused = await _legacy_command(control, "disable", "registry", exit_code=1)
+        assert refused == {"ok": False, "error": "运行期禁止单独停止命名根"}
+        root = (await _legacy_command(control, "status"))["result"]["registry"]
+        assert root == services["registry"]
+        observer = (await _legacy_command(control, "enable", "observer"))["result"]
+        assert (
+            observer["phase"] == "ready"
+            and observer["instance_id"] != services["observer"]["instance_id"]
+        )
+        process.terminate()
+        [stopped] = await read_result(process, 0)
+        assert stopped["event"] == "stopped" and stopped["kernel_exit_code"] == 0
+        assert stopped["services_stopped"] == ["observer", "registry"]
+        assert not control.exists()
+        _assert_reaped(
+            [ready["kernel_pid"], root["pid"], observer["pid"], services["observer"]["pid"]]
+        )
+
+
+@pytest.mark.parametrize("trigger", ["names", "signal"])
+async def test_interrupted_boot_reaps_partial_graph(
+    service_manifest, tmp_path, monkeypatch, trigger
+):
+    observer = service_manifest.with_name("observer.toml")
+    observer.write_text(observer.read_text().replace('requires_ready = ["registry"]', ""))
+    state = tmp_path / "boot.json"
+    monkeypatch.setenv("GHRAH_TEST_BOOT_STATE", str(state))
+    inject = """
+import asyncio
+import json
+import os
+from pathlib import Path
+from ghrah_init.__main__ import main
+from ghrah_init.services import ServiceManager
+
+hook = ServiceManager._hook
+
+async def pause(self, key, action, arguments):
+    if key == "observer" and action == "ready":
+        domains = await self.client.process_snapshot()
+        path = Path(os.environ["GHRAH_TEST_BOOT_STATE"])
+        written = path.with_suffix(".tmp")
+        written.write_text(json.dumps({d["service_key"]: d["pid"] for d in domains["domains"]}))
+        written.replace(path)
+        await asyncio.Event().wait()
+    return await hook(self, key, action, arguments)
+
+ServiceManager._hook = pause
+raise SystemExit(main())
+"""
+    control = tmp_path / "init.sock"
+    async with start_init(service_manifest, inject=inject, control=control) as process:
+        async with asyncio.timeout(10):
+            while not state.exists():
+                await asyncio.sleep(0.01)
+        pids = json.loads(state.read_text())
+        assert pids.keys() == {"registry", "observer"}
+        if trigger == "names":
+            os.kill(pids["registry"], signal.SIGKILL)
+            [terminal] = await read_result(process, 1)
+            assert terminal["event"] == "failed" and terminal["phase"] == "startup"
+            assert "命名根意外退出：registry" in terminal["error"]
+            assert f"退出码 {-signal.SIGKILL}" in terminal["error"]
+        else:
+            process.terminate()
+            [terminal] = await read_result(process, 0)
+            assert terminal["event"] == "stopped"
+            assert terminal["services_stopped"] == ["observer", "registry"]
+        assert terminal["kernel_exit_code"] == 0 and not control.exists()
+        _assert_reaped([terminal["kernel_pid"], *pids.values()])
+
+
+async def test_supervision_failure_reaps_nonempty_graph(service_manifest, tmp_path, monkeypatch):
+    trigger = tmp_path / "fail-watch"
+    monkeypatch.setenv("GHRAH_TEST_FAIL_WATCH", str(trigger))
+    inject = """
+import asyncio
+import os
+from pathlib import Path
+from ghrah_init.__main__ import main
+from ghrah_init.services import ServiceManager
+
+async def fail(self):
+    trigger = Path(os.environ["GHRAH_TEST_FAIL_WATCH"])
+    while not trigger.exists():
+        await asyncio.sleep(0.01)
+    raise LookupError("test supervision failure")
+
+ServiceManager.watch = fail
+raise SystemExit(main())
+"""
+    control = tmp_path / "init.sock"
+    async with start_init(service_manifest, inject=inject, control=control) as process:
+        ready = await read_event(process)
+        assert ready["event"] == "ready" and control.exists()
+        trigger.touch()
+        [failed] = await read_result(process, 1)
+        assert failed["event"] == "failed" and failed["phase"] == "running"
+        assert "test supervision failure" in failed["error"] and failed["kernel_exit_code"] == 0
+        assert not control.exists()
+        _assert_reaped([ready["kernel_pid"], *(s["pid"] for s in ready["services"].values())])
