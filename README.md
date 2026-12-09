@@ -27,6 +27,12 @@ Observer WebUI (vite :5173) ──/ws、/api/v1──> ghrah-subject (:4112, 内
 Runtime `/v1` 管理契约与验证宿主**已退役**（M7，`872abfc`）；历史交付边界见
 [Runtime 管理契约与验证链路交付说明（历史）](ghrah-subject/docs/runtime-management-contract.md)。
 
+## 安装 v0.3.0 Linux x86_64 候选
+
+产品与工具链共用 [验收批次 48369066572](https://github.com/ghrah-org/ghrah-monorepo/actions/runs/48369066572)。用同一次运行的 `release-toolchain`、`release-summary` 和所选发行包。汇总清单记录 wheel、发布归档、运行描述和安装代的身份。 [工具链安装步骤](https://github.com/ghrah-org/ghrah-toolchain/tree/ci/t2-release#安装已验收的-v030-候选)
+
+维护者可从默认分支的 [Distribution release verification](https://github.com/ghrah-org/ghrah-monorepo/actions/workflows/distribution-release.yml) 启动手动验收，填写 v0.3.0 产品候选和工具链候选的完整提交 SHA。工作流从这两个提交构建 wheel 和四份发行版并上传验收回执。默认分支的源码快速开始仍对应下文的运行时。
+
 ## 快速开始
 
 推荐借助九夏的工具链完成安装与部署，需要先安装uv:
