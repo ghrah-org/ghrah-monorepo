@@ -144,7 +144,12 @@ jobs:
           path: ${{ runner.temp }}/downloaded
       - run: uv python install 3.15.1
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @ghrah/observer-web exec playwright install --with-deps chromium
+      - name: 安装 Chromium
+        timeout-minutes: 5
+        run: |
+          pnpm --filter @ghrah/observer-web exec playwright install chromium
+          pnpm --filter @ghrah/observer-web exec node -e 'require("@playwright/test").chromium.launch().then(browser => browser.close())' \
+            || pnpm --filter @ghrah/observer-web exec playwright install-deps chromium
       - name: 验证下载包并运行安装代
         run: |
           mkdir "$RUNNER_TEMP/accept"
@@ -191,7 +196,7 @@ jobs:
 
   upgrade-and-rollback:
     if: ${{ github.event_name == 'push' || inputs.baseline_run != '' }}
-    needs: release-summary
+    needs: build-distributions
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -233,10 +238,6 @@ jobs:
           path: ${{ runner.temp }}/candidate/full
       - uses: actions/download-artifact@v4
         with:
-          name: release-summary
-          path: ${{ runner.temp }}/candidate
-      - uses: actions/download-artifact@v4
-        with:
           name: release-toolchain
           path: ${{ runner.temp }}/toolchain
       - run: uv python install 3.15.1
@@ -244,7 +245,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/upgrade"
           bash scripts/distribution_release.sh upgrade "$RUNNER_TEMP/baseline" \
-            "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" \
+            "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" "$PRODUCT_COMMIT" \
             "$RUNNER_TEMP/upgrade" "$RUNNER_TEMP/upgrade-evidence"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

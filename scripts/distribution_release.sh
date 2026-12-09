@@ -121,26 +121,27 @@ summary() {
 }
 
 unpack_full() {
-  local summary=$1 input=$2 output=$3
-  jq -e --slurpfile candidate "$input/candidate.json" \
-    '(.distributions[] | select(.id == "full") | del(.generation, .ready_services, .final_state))
-      == $candidate[0]' "$summary" >/dev/null
+  local input=$1 output=$2
   [[ $(digest "$input/full-linux-x86_64.tar.gz") == "$(jq -r .archive_sha256 "$input/candidate.json")" ]]
   mkdir -- "$output"
   tar -C "$output" -xzf "$input/full-linux-x86_64.tar.gz"
   [[ $(digest "$output/runtime-plan.json") == "$(jq -r .runtime_plan_sha256 "$input/candidate.json")" ]]
+  [[ $(digest "$output/build-receipt.json") == "$(jq -r .build_receipt_sha256 "$input/candidate.json")" ]]
 }
 
 upgrade() {
-  local a=$1 b=$2 tool=$3 tool_commit=$4 scratch=$5 output=$6
+  local a=$1 b=$2 tool=$3 tool_commit=$4 product_commit=$5 scratch=$6 output=$7
   local wheel
   install_tool "$tool" "$tool_commit" "$scratch/tool-env"
   wheel=$(jq -r .wheel_sha256 "$tool/toolchain.json")
-  jq -e --arg wheel "$wheel" --arg commit "$tool_commit" \
-    '.toolchain.wheel_sha256 == $wheel and .toolchain.commit == $commit' \
-    "$b/release-summary.json" >/dev/null
-  unpack_full "$a/release-summary.json" "$a/full" "$scratch/a"
-  unpack_full "$b/release-summary.json" "$b/full" "$scratch/b"
+  jq -e --arg wheel "$wheel" --arg tool "$tool_commit" --arg product "$product_commit" \
+    '.id == "full" and .wheel_sha256 == $wheel and .toolchain_commit == $tool and .product_commit == $product' \
+    "$b/full/candidate.json" >/dev/null
+  jq -e --slurpfile candidate "$a/full/candidate.json" \
+    '(.distributions[] | select(.id == "full" and .final_state == "stopped")
+      | del(.generation, .ready_services, .final_state)) == $candidate[0]' "$a/release-summary.json" >/dev/null
+  unpack_full "$a/full" "$scratch/a"
+  unpack_full "$b/full" "$scratch/b"
   mkdir -p -- "$output"
   jq -n --slurpfile a "$a/full/candidate.json" --slurpfile b "$b/full/candidate.json" \
     --arg wheel "$wheel" '{baseline:$a[0], candidate:$b[0], validating_wheel_sha256:$wheel}' \
