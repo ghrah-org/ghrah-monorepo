@@ -20,55 +20,55 @@ def test_directed_messages_keep_per_agent_fifo_and_correlate_offline_replies(tmp
         run_a = core.agents.attach_run(a.agent_id, "run-a")
         run_b = core.agents.attach_run(b.agent_id, "run-b")
 
-        first = core.messages.send(
-            run_a, a_session.session_id, b.agent_id, b_session.session_id, Submission("one", "问题")
-        )
-        repeated = core.messages.send(
-            run_a, a_session.session_id, b.agent_id, b_session.session_id, Submission("one", "问题")
-        )
-        assert not repeated.created and repeated.turn == first.turn
-        with pytest.raises(CoreError) as conflict:
+        source = core.messages.default_target(a.agent_id, a_session.session_id)
+        destination = core.messages.default_target(b.agent_id, b_session.session_id)
+        secondary = core.messages.default_target(b.agent_id, second_session.session_id)
+        incoming = core.messages.accept_external("room", source, Submission("one", "外部请求"))
+        claim_a = core.messages.claim(run_a)
+        first = core.messages.send_from(claim_a, (destination,), Submission("one", "问题"))
+        repeated = core.messages.send_from(claim_a, (destination,), Submission("one", "问题"))
+        assert not repeated.created and repeated.turns == first.turns
+        with pytest.raises(CoreError) as retired:
             core.messages.send(
                 run_a,
                 a_session.session_id,
                 b.agent_id,
-                second_session.session_id,
-                Submission("one", "问题"),
+                b_session.session_id,
+                Submission("new-via-session", "旧入口"),
             )
+        assert retired.value.code == "TARGET_READ_ONLY"
+        with pytest.raises(CoreError) as conflict:
+            core.messages.send_from(claim_a, (secondary,), Submission("one", "问题"))
         assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
         with pytest.raises(CoreError, match="会话不存在"):
             core.messages.mailbox(a.agent_id, b_session.session_id)
-        notice = core.messages.send(
-            run_a,
-            a_session.session_id,
-            b.agent_id,
-            second_session.session_id,
+        notice = core.messages.send_from(
+            claim_a,
+            (secondary,),
             Submission("two", "通知"),
             kind=MessageKind.NOTIFICATION,
         )
-        incoming = core.messages.accept_external(
-            "room", a.agent_id, a_session.session_id, Submission("one", "外部请求")
-        )
+        (first_turn,) = first.turns
+        (notice_turn,) = notice.turns
         claim_b = core.messages.claim(run_b)
-        assert claim_b.turn.turn_id == first.turn.turn_id
+        assert claim_b.turn.turn_id == first_turn.turn_id
         assert core.messages.claim(run_b) is None
-        claim_a = core.messages.claim(run_a)
         assert claim_a.turn.turn_id == incoming.turn.turn_id
         core.messages.complete(claim_a, "答复外部")
         completed = core.messages.complete(claim_b, "来自乙")
         assert completed.reply.kind == MessageKind.RESPONSE
-        assert completed.reply.reply_to == first.turn.message.message_id
+        assert completed.reply.reply_to == first_turn.message.message_id
         second_claim = core.messages.claim(run_b)
-        assert second_claim.turn.turn_id == notice.turn.turn_id
+        assert second_claim.turn.turn_id == notice_turn.turn_id
         assert core.messages.context(second_claim) == ()
         assert core.messages.complete(second_claim).reply is None
-        assert core.messages.abort(b.agent_id, first.turn.turn_id) == completed
+        assert core.messages.abort(b.agent_id, first_turn.turn_id) == completed
 
         core.agents.detach_run(run_b)
         assert core.messages.mailbox(b.agent_id, b_session.session_id) == (completed,)
         assert [turn.turn_id for turn in core.messages.sent(a.agent_id, a_session.session_id)] == [
-            first.turn.turn_id,
-            notice.turn.turn_id,
+            first_turn.turn_id,
+            notice_turn.turn_id,
         ]
         assert (
             core.messages.sent(a.agent_id, a_session.session_id, limit=1)[0].reply.text == "来自乙"
@@ -77,7 +77,7 @@ def test_directed_messages_keep_per_agent_fifo_and_correlate_offline_replies(tmp
             core.messages.sent(a.agent_id, a_session.session_id, after=completed.delivery.sequence)[
                 0
             ].turn_id
-            == notice.turn.turn_id
+            == notice_turn.turn_id
         )
 
 
@@ -89,7 +89,9 @@ def test_aborted_or_retired_claim_cannot_settle_and_pending_work_survives(tmp_pa
         run = core.agents.attach_run(agent.agent_id, "original")
         for key in ("aborted", "interrupted", "pending"):
             core.messages.accept_external(
-                "room", agent.agent_id, session.session_id, Submission(key, "内容")
+                "room",
+                core.messages.default_target(agent.agent_id, session.session_id),
+                Submission(key, "内容"),
             )
         aborted = core.messages.claim(run)
         assert core.messages.abort(agent.agent_id, aborted.turn.turn_id).delivery.error == (
@@ -127,12 +129,16 @@ def test_acceptance_and_reply_roll_back_on_failed_related_write(tmp_path):
             """)
             with pytest.raises(sqlite3.IntegrityError, match="no acceptance"):
                 core.messages.accept_external(
-                    "room", agent.agent_id, session.session_id, Submission("one", "问题")
+                    "room",
+                    core.messages.default_target(agent.agent_id, session.session_id),
+                    Submission("one", "问题"),
                 )
             assert writer.execute("SELECT count(*) FROM messages").fetchone() == (0,)
             writer.execute("DROP TRIGGER reject_delivery")
             core.messages.accept_external(
-                "room", agent.agent_id, session.session_id, Submission("one", "问题")
+                "room",
+                core.messages.default_target(agent.agent_id, session.session_id),
+                Submission("one", "问题"),
             )
             claim = core.messages.claim(run)
             writer.execute("""

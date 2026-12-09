@@ -122,7 +122,11 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
             "configure",
         )
         run = core.agents.attach_run(sender, "instance")
-        core.messages.accept_external("viewer", sender, source_session, Submission("request", "发"))
+        core.messages.accept_external(
+            "viewer",
+            core.messages.default_target(sender, source_session),
+            Submission("request", "发"),
+        )
         claim = core.claim_next(run, 1)
         signal = TurnSignal()
         args = (address.branch_id, claim.turn.turn_id, claim.turn.delivery.delivery_id, 1)

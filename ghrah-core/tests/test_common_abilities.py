@@ -118,7 +118,9 @@ async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_
                 with pytest.raises(CoreError, match="没有工具入口"):
                     core.abilities.bind(agent.agent_id, "conversation", conversation)
             core.messages.accept_external(
-                "room", agent.agent_id, session.session_id, Submission(f"message-{index}", "开始")
+                "room",
+                core.messages.default_target(agent.agent_id, session.session_id),
+                Submission(f"message-{index}", "开始"),
             )
             turn = await core.run_next(run, Model(supports_conversation=capable))
             if granted and capable:
@@ -157,7 +159,9 @@ async def test_explicit_end_task_tool_and_alternative_completion_settle_once(tmp
 
         def submit(request_id):
             core.messages.accept_external(
-                "room", agent.agent_id, session.session_id, Submission(request_id, "开始")
+                "room",
+                core.messages.default_target(agent.agent_id, session.session_id),
+                Submission(request_id, "开始"),
             )
 
         for index, granted in enumerate((False, True)):

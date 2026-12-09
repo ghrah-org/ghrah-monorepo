@@ -14,7 +14,9 @@ from ghrah.errors import CoreError
 
 def _send(core, run, session_id, request_id, text):
     return core.messages.accept_external(
-        "viewer", run.agent_id, session_id, Submission(request_id, text)
+        "viewer",
+        core.messages.default_target(run.agent_id, session_id),
+        Submission(request_id, text),
     )
 
 

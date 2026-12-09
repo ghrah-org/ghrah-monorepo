@@ -15,6 +15,7 @@ from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTa
 from ghrah.communication.submission import Submission
 from ghrah.core import Core
 from ghrah.errors import CoreError
+from ghrah.validation import identifier
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderResult
 
@@ -167,18 +168,15 @@ class RoomMessages:
         session_id: str,
         client_request_id: str,
         allow_new: bool,
-        branch_id: str | None = None,
+        branch_id: str,
         explicit: bool = False,
         text: str = "",
         blocks: list | None = None,
     ) -> ProviderResult:
         """受理已核定的单收件人文本，或回放已提交的回执。"""
-        if (
-            type(allow_new) is not bool
-            or type(explicit) is not bool
-            or (explicit and branch_id is None)
-        ):
+        if type(allow_new) is not bool or type(explicit) is not bool:
             raise CoreError("INVALID_ARGUMENT", "Room 受理模式无效")
+        identifier(branch_id, "Room 投递分支标识")
         payload = content_blocks(blocks) if blocks is not None else ()
         if blocks is not None and (not payload or text):
             raise CoreError("INVALID_ARGUMENT", "请提交文本或内容块")

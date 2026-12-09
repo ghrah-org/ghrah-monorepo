@@ -102,7 +102,7 @@ class RoomChat:
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         allow_new = active and not (project["archived"] or room["archived"])
-        if selected is None and allow_new:
+        if selected is None:
             selected = await self._members.backfill_default_branch(
                 project_id, room_id, agent_id, session_id
             )

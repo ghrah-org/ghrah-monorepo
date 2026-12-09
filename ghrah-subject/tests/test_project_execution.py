@@ -285,7 +285,10 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             ):
                 room, target = rooms[room_index]
                 receipt = core.messages.accept_external_many(
-                    "viewer", (target,), Submission(f"request-{count}", text), room=room
+                    "viewer",
+                    (core.messages.default_target(target.agent_id, target.session_id),),
+                    Submission(f"request-{count}", text),
+                    room=room,
                 )
                 turns[text] = receipt.turns[0].turn_id
 

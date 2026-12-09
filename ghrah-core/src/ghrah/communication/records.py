@@ -45,7 +45,7 @@ class RoomAddress:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryTarget:
-    """旧会话地址，受理时解析为该会话的稳定主分支。"""
+    """会话历史读取与旧回执对账使用的地址。"""
 
     agent_id: str
     session_id: str
@@ -65,7 +65,7 @@ class RoomTarget:
 
     agent_id: str
     session_id: str
-    branch_id: str | None
+    branch_id: str
     explicit: bool = False
 
 

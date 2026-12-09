@@ -77,7 +77,9 @@ def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
         recipient = core.messages.default_target(receiver, receiver_session.session_id)
         run = core.agents.attach_run(source, "sender")
         core.messages.accept_external(
-            "viewer", source, source_session.session_id, Submission("work", "派发工作")
+            "viewer",
+            core.messages.default_target(source, source_session.session_id),
+            Submission("work", "派发工作"),
         )
         claim = core.messages.claim(run)
         submission = Submission("delegate", "委派消息")

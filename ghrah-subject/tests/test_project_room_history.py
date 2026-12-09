@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 from ghrah.agents.directory import AgentTemplate
-from ghrah.communication.records import DeliveryTarget, RoomAddress
+from ghrah.communication.records import RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah_subject.agent_runtime.room_messages import RoomMessages
@@ -21,7 +21,7 @@ def test_history_archives_complete_batches_and_reads_them_on_demand(tmp_path: Pa
         for name in ("甲", "乙"):
             agent = core.agents.create(name, "worker")
             (session,) = core.agents.sessions(agent.agent_id)
-            targets.append(DeliveryTarget(agent.agent_id, session.session_id))
+            targets.append(core.messages.default_target(agent.agent_id, session.session_id))
             runs.append(core.agents.attach_run(agent.agent_id, f"run-{agent.agent_id}"))
 
         def submit(number: int, address: RoomAddress = room) -> None:

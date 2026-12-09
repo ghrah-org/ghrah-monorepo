@@ -137,7 +137,9 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         assert idle.value.code == "STALE_DELIVERY"
 
         core.messages.accept_external(
-            "viewer", sender, sender_session.session_id, Submission("work", "开始")
+            "viewer",
+            core.messages.default_target(sender, sender_session.session_id),
+            Submission("work", "开始"),
         )
         source_claim = core.messages.claim(run)
         result = (await protocol.invoke(path, context, "message_send", payload)).value

@@ -3,16 +3,16 @@ from contextlib import closing
 
 import pytest
 from ghrah.agents.directory import AgentTemplate
-from ghrah.communication.records import DeliveryState, DeliveryTarget, MessageKind, RoomAddress
+from ghrah.communication.records import BranchTarget, DeliveryState, MessageKind, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
 
 
-def _target(core: Core, name: str) -> DeliveryTarget:
+def _target(core: Core, name: str) -> BranchTarget:
     agent = core.agents.create(name, "worker")
     (session,) = core.agents.sessions(agent.agent_id)
-    return DeliveryTarget(agent.agent_id, session.session_id)
+    return core.messages.default_target(agent.agent_id, session.session_id)
 
 
 def test_shared_input_keeps_independent_reply_and_context_after_restart(tmp_path):
@@ -106,19 +106,17 @@ def test_agent_batch_notifications_appear_in_sent_order_without_replies(tmp_path
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
         source, a, b = (_target(core, name) for name in ("发送者", "甲", "乙"))
         run = core.agents.attach_run(source.agent_id, "sender-run")
+        core.messages.accept_external("viewer", source, Submission("source", "派送"))
+        claim = core.messages.claim(run)
         request = Submission("notice", "通知")
-        batch = core.messages.send_many(
-            run, source.session_id, (a, b), request, kind=MessageKind.NOTIFICATION
-        )
-        replay = core.messages.send_many(
-            run, source.session_id, (a, b), request, kind=MessageKind.NOTIFICATION
-        )
+        batch = core.messages.send_from(claim, (a, b), request, kind=MessageKind.NOTIFICATION)
+        replay = core.messages.send_from(claim, (a, b), request, kind=MessageKind.NOTIFICATION)
         assert not replay.created and replay.turns == batch.turns
         for receiver in (a, b):
             active = core.agents.attach_run(receiver.agent_id, f"run-{receiver.agent_id}")
             completed = core.messages.complete(core.messages.claim(active))
             assert completed.delivery.state == DeliveryState.COMPLETED
             assert completed.reply is None
-        sent = core.messages.sent(source.agent_id, source.session_id)
+        sent = core.messages.sent(source.agent_id, claim.turn.delivery.session_id)
         assert [turn.delivery.agent_id for turn in sent] == [a.agent_id, b.agent_id]
         assert len({turn.message.message_id for turn in sent}) == 1

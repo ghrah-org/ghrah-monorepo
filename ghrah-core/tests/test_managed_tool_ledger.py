@@ -13,7 +13,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
-from ghrah.communication.records import DeliveryTarget, RoomAddress, TurnControlCommand
+from ghrah.communication.records import RoomAddress, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 
@@ -80,7 +80,11 @@ async def test_managed_workspace_requires_runtime_scope_and_current_binding(tmp_
                 "configure",
             )
             run = core.agents.attach_run(agent, "instance")
-            core.messages.accept_external("viewer", agent, session_id, Submission("request", "查"))
+            core.messages.accept_external(
+                "viewer",
+                core.messages.default_target(agent, session_id),
+                Submission("request", "查"),
+            )
             claim = core.claim_next(run, 1)
             async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
                 execution = tasks.create_task(core.run_claim(claim, Model(), TurnSignal()))
@@ -183,7 +187,10 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
         run = core.agents.attach_run(agent, "instance")
         room = RoomAddress("project", "room")
         core.messages.accept_external_many(
-            "viewer", (DeliveryTarget(agent, session_id),), Submission("request", "查"), room=room
+            "viewer",
+            (core.messages.default_target(agent, session_id),),
+            Submission("request", "查"),
+            room=room,
         )
         claim = core.claim_next(run, 2)
         signal = TurnSignal()

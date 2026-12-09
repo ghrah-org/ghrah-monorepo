@@ -10,7 +10,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.communication import human_input
-from ghrah.communication.records import DeliveryTarget, RoomAddress, TurnControlCommand
+from ghrah.communication.records import RoomAddress, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -104,7 +104,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         first, queued, independent = (
             core.messages.accept_external_many(
                 "viewer",
-                (DeliveryTarget(agent, target_session),),
+                (core.messages.default_target(agent, target_session),),
                 Submission(key, content),
                 room=scope,
             ).turns[0]

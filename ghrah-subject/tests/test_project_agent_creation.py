@@ -5,7 +5,7 @@ from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
-from ghrah.communication.records import DeliveryTarget, RoomAddress
+from ghrah.communication.records import RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -107,7 +107,7 @@ def test_project_session_reads_page_history_and_check_agent_and_room(tmp_path):
             session.session_id
         }
 
-        target = DeliveryTarget(agent_id, session.session_id)
+        target = core.messages.default_target(agent_id, session.session_id)
         for index in range(21):
             core.messages.accept_external_many(
                 "viewer",
@@ -123,7 +123,7 @@ def test_project_session_reads_page_history_and_check_agent_and_room(tmp_path):
         )
         core.messages.accept_external_many(
             "viewer",
-            (DeliveryTarget(agent_id, independent.session_id),),
+            (core.messages.default_target(agent_id, independent.session_id),),
             Submission("independent", "独立会话输入"),
         )
         recent = api.session_history(**scope, session_id=session.session_id, room_id=room_id)

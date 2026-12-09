@@ -197,7 +197,7 @@ def test_upgrade_shared_message_schema_preserves_legacy_receipts_and_order(tmp_p
         assert first.reply.reply_to == "input"
         assert pending.delivery.state == DeliveryState.PENDING
         seen = core.messages.accept_external(
-            "viewer", agent, session, Submission("first", "旧请求")
+            "viewer", core.messages.default_target(agent, session), Submission("first", "旧请求")
         )
         assert not seen.created and seen.turn == first
         run = core.agents.attach_run(agent, "migration-run")
@@ -276,7 +276,9 @@ def test_v8_upgrade_preserves_turn_history_and_starts_chain_on_new_execution(tmp
         (session,) = core.agents.sessions(agent.agent_id)
         run = core.agents.attach_run(agent.agent_id, "old-run")
         core.messages.accept_external(
-            "viewer", agent.agent_id, session.session_id, Submission("old", "旧请求")
+            "viewer",
+            core.messages.default_target(agent.agent_id, session.session_id),
+            Submission("old", "旧请求"),
         )
         old_turn = core.messages.complete(core.messages.claim(run), "旧回复")
     with closing(sqlite3.connect(database)) as db, db:
@@ -295,7 +297,9 @@ def test_v8_upgrade_preserves_turn_history_and_starts_chain_on_new_execution(tmp
         assert core.action_chains.branches(agent.agent_id, session.session_id) == ()
         run = core.agents.attach_run(agent.agent_id, "new-run")
         core.messages.accept_external(
-            "viewer", agent.agent_id, session.session_id, Submission("new", "新请求")
+            "viewer",
+            core.messages.default_target(agent.agent_id, session.session_id),
+            Submission("new", "新请求"),
         )
         claim = core.messages.claim(run)
         assert [message.text for message in core.messages.context(claim)] == ["旧请求", "旧回复"]
@@ -330,7 +334,9 @@ def test_v9_upgrade_preserves_chain_identity_and_enables_context_writes(tmp_path
         (session,) = core.agents.sessions(agent)
         run = core.agents.attach_run(agent, "old-run")
         core.messages.accept_external(
-            "viewer", agent, session.session_id, Submission("old", "旧请求")
+            "viewer",
+            core.messages.default_target(agent, session.session_id),
+            Submission("old", "旧请求"),
         )
         core.messages.complete(core.messages.claim(run), "旧回复")
         branches = core.action_chains.branches(agent, session.session_id)
@@ -361,9 +367,10 @@ def test_v10_branch_migration_preserves_history_pending_order_and_replay(tmp_pat
         sender = core.agents.create("旧发信者", "worker").agent_id
         (sender_session,) = core.agents.sessions(sender)
         run = core.agents.attach_run(agent, "old-run")
-        origin = core.agents.attach_run(sender, "old-origin")
         old_input = Submission("original", "旧消息")
-        core.messages.accept_external("viewer", agent, session.session_id, old_input)
+        core.messages.accept_external(
+            "viewer", core.messages.default_target(agent, session.session_id), old_input
+        )
         claim = core.messages.claim(run)
         core.usage.record(
             claim, MeteredReply("old-call", "test", "model", "旧回复", None, TokenUsage(4, 2))
@@ -380,19 +387,23 @@ def test_v10_branch_migration_preserves_history_pending_order_and_replay(tmp_pat
             "historic-fork",
         )
         pending_input = Submission("pending", "先到的排队请求")
-        pending = core.messages.accept_external("viewer", agent, pending_only, pending_input).turn
+        pending = core.messages.accept_external(
+            "viewer", core.messages.default_target(agent, pending_only), pending_input
+        ).turn
         notice = Submission("old-notice", "接着到达的通知")
-        outbound = core.messages.send(
-            origin,
-            sender_session.session_id,
-            agent,
-            session.session_id,
+        outbound = core.messages.accept_external(
+            "legacy-source",
+            core.messages.default_target(agent, session.session_id),
             notice,
-            kind=MessageKind.NOTIFICATION,
         ).turn
 
     with closing(sqlite3.connect(database)) as db, db:
         _use_v10_message_tables(db)
+        db.execute(
+            """UPDATE messages SET sender_id = ?, sender_is_agent = 1, sender_session_id = ?,
+                      kind = 'notification' WHERE message_id = ?""",
+            (sender, sender_session.session_id, outbound.message.message_id),
+        )
         # v10 对只有待处理投递的会话、只发送过的会话都还没有分支。
         db.execute("DELETE FROM action_chain_branches WHERE head_node_id IS NULL")
         db.execute(
@@ -465,7 +476,9 @@ def test_invalid_v10_references_roll_back_branch_migration(tmp_path):
         orphaned = core.agents.create_session(agent, "未使用").session_id
         run = core.agents.attach_run(agent, "run")
         core.messages.accept_external(
-            "viewer", agent, session.session_id, Submission("legacy", "旧消息")
+            "viewer",
+            core.messages.default_target(agent, session.session_id),
+            Submission("legacy", "旧消息"),
         )
         old = core.messages.complete(core.messages.claim(run), "旧回复")
 
@@ -503,7 +516,16 @@ def test_v11_room_receipt_replays_original_branch_after_upgrade(tmp_path):
         session, _ = core.contexts.create(agent, "现有上下文", "create")
         (main,) = core.action_chains.branches(agent, session["session_id"])
         first = core.messages.accept_external_many(
-            "viewer", (RoomTarget(agent, main.session_id, None),), request, room=room
+            "viewer",
+            (
+                RoomTarget(
+                    agent,
+                    main.session_id,
+                    core.messages.default_target(agent, main.session_id).branch_id,
+                ),
+            ),
+            request,
+            room=room,
         )
         fork, _ = core.contexts.fork(
             agent, main.session_id, main.branch_id, main.head_node_id, "新默认分支", "fork"
@@ -558,7 +580,11 @@ def test_upgrade_initializes_empty_rooms_and_backfills_dialogue_usage(tmp_path, 
         completed, _ = core.agents.ensure_room_session(project, agent, "d" * 32)
         queued_address = core.messages.default_target(agent, queued.session_id)
         run = core.agents.attach_run(agent, "instance")
-        core.messages.accept_external(agent, agent, completed.session_id, Submission("first", "一"))
+        core.messages.accept_external(
+            agent,
+            core.messages.default_target(agent, completed.session_id),
+            Submission("first", "一"),
+        )
         claim = core.messages.claim(run)
         assert claim is not None
         reply = MeteredReply("dialogue", "model", "model", "回复", None, TokenUsage(10, 4))
@@ -615,7 +641,9 @@ def test_upgrade_preserves_paused_checkpoint_and_existing_tool_history(tmp_path,
         (session,) = core.agents.sessions(agent)
         run = core.agents.attach_run(agent, "original")
         core.messages.accept_external(
-            "viewer", agent, session.session_id, Submission("first", "待继续")
+            "viewer",
+            core.messages.default_target(agent, session.session_id),
+            Submission("first", "待继续"),
         )
         claim = core.messages.claim(run)
         turn = claim.turn

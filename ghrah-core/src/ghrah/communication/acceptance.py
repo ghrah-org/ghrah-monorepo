@@ -5,8 +5,6 @@ import sqlite3
 from dataclasses import dataclass
 from uuid import uuid4
 
-from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.directory import require_session
 from ghrah.communication.queries import TURN_VIEW, turn_record
 from ghrah.communication.records import (
     BranchTarget,
@@ -55,8 +53,8 @@ def branch_session(db: sqlite3.Connection, target: BranchTarget) -> str:
 class MessageAcceptance:
     """保存同一消息、分支投递、轮次与幂等回执。"""
 
-    def __init__(self, db: sqlite3.Connection, chains: ActionChains) -> None:
-        self._db, self._chains = db, chains
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
 
     def accept(
         self,
@@ -110,14 +108,13 @@ class MessageAcceptance:
     def _resolve(self, target: MessageTarget) -> tuple[str, str, str]:
         if isinstance(target, BranchTarget):
             return target.agent_id, branch_session(self._db, target), target.branch_id
-        if isinstance(target, RoomTarget) and target.branch_id is not None:
+        if isinstance(target, RoomTarget):
             if branch_session(self._db, BranchTarget(target.agent_id, target.branch_id)) != (
                 target.session_id
             ):
                 raise CoreError("BRANCH_NOT_FOUND", "分支不属于 Room 成员的会话")
             return target.agent_id, target.session_id, target.branch_id
-        require_session(self._db, target.agent_id, target.session_id)
-        return target.agent_id, target.session_id, self._chains.reserve_main(target.session_id)
+        raise InputError("INVALID_ARGUMENT", "新投递需要明确的 Branch 地址")
 
     def _matches(self, turn: TurnRecord, target: MessageTarget) -> bool:
         delivery = turn.delivery

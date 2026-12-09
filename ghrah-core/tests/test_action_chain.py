@@ -48,7 +48,7 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         core.abilities.grant(agent_id, ToolRef("ghrah.core", "0.1.0", "conversation"))
         run = core.agents.attach_run(agent_id, "first-run")
         accepted = core.messages.accept_external(
-            "viewer", agent_id, session_id, Submission("1", "运行")
+            "viewer", core.messages.default_target(agent_id, session_id), Submission("1", "运行")
         )
         assert core.action_chains.branches(agent_id, session_id) == ()
 
@@ -92,7 +92,9 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         assert core.action_chains.branches(agent_id, session_id) == (branch,)
         assert core.action_chains.history(agent_id, session_id, branch.branch_id) == nodes[::-1]
         run = core.agents.attach_run(agent_id, "second-run")
-        core.messages.accept_external("viewer", agent_id, session_id, Submission("2", "继续"))
+        core.messages.accept_external(
+            "viewer", core.messages.default_target(agent_id, session_id), Submission("2", "继续")
+        )
         second = await core.run_next(run, Model())
         following = core.action_chains.history(agent_id, session_id, branch.branch_id)
         start = next(
@@ -124,7 +126,9 @@ async def test_retired_instance_cannot_append_late_tool_return(tmp_path):
         core.abilities.grant(agent.agent_id, TOOL)
         core.abilities.bind(agent.agent_id, "echo", TOOL)
         accepted = core.messages.accept_external(
-            "viewer", agent.agent_id, session.session_id, Submission("1", "等待工具")
+            "viewer",
+            core.messages.default_target(agent.agent_id, session.session_id),
+            Submission("1", "等待工具"),
         )
         pending = asyncio.create_task(core.run_next(run, Model()))
         try:

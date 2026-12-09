@@ -42,7 +42,9 @@ def test_fixed_chat_v1_upgrade_preserves_ids_history_and_queue(tmp_path):
         assert restored[0].reply.reply_to == completed.message_id
         assert restored[1].delivery.error == "TURN_INTERRUPTED"
         again = core.messages.accept_external(
-            "room", DEFAULT_AGENT_ID, DEFAULT_SESSION_ID, Submission("first", "旧消息")
+            "room",
+            core.messages.default_target(DEFAULT_AGENT_ID, DEFAULT_SESSION_ID),
+            Submission("first", "旧消息"),
         )
         assert not again.created and again.turn == restored[0]
         run = core.agents.attach_run(DEFAULT_AGENT_ID, "import-run")
@@ -71,7 +73,9 @@ def test_open_core_recovers_a_previous_owner_that_exited_without_cleanup(tmp_pat
         (session,) = core.agents.sessions(agent.agent_id)
         for key in ("claimed", "queued"):
             core.messages.accept_external(
-                "room", agent.agent_id, session.session_id, Submission(key, "问题")
+                "room",
+                core.messages.default_target(agent.agent_id, session.session_id),
+                Submission(key, "问题"),
             )
 
     subprocess.run(

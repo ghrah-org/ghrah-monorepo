@@ -55,7 +55,7 @@ class MessageService:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db, self.action_chains = db, ActionChains(db)
-        self._acceptance = MessageAcceptance(db, self.action_chains)
+        self._acceptance = MessageAcceptance(db)
         self.controls = TurnControl(db)
         self.human_inputs = HumanInputs(db)
 
@@ -77,12 +77,10 @@ class MessageService:
         return branch_session(self._db, target)
 
     def accept_external(
-        self, sender_id: str, agent_id: str, session_id: str, submission: Submission
+        self, sender_id: str, target: BranchTarget, submission: Submission
     ) -> MessageReceipt:
-        """受理来自宿主已验证身份的外部请求。"""
-        receipt = self.accept_external_many(
-            sender_id, (DeliveryTarget(agent_id, session_id),), submission
-        )
+        """向明确分支受理来自宿主已验证身份的外部请求。"""
+        receipt = self.accept_external_many(sender_id, (target,), submission)
         return MessageReceipt(receipt.turns[0], receipt.created)
 
     def accept_external_many(
@@ -116,7 +114,7 @@ class MessageService:
         *,
         kind: MessageKind = MessageKind.REQUEST,
     ) -> MessageReceipt:
-        """由当前 Agent 实例向另一会话发送请求或通知。"""
+        """回放旧会话发信的持久回执。"""
         receipt = self.send_many(
             run, sender_session, (DeliveryTarget(agent_id, session_id),), submission, kind=kind
         )
@@ -131,14 +129,16 @@ class MessageService:
         *,
         kind: MessageKind = MessageKind.REQUEST,
     ) -> MessageBatchReceipt:
-        """兼容按 Session 发信，发送来源固定到该会话的默认分支。"""
+        """回放 Session 发信回执。新发信由 send_from 绑定准确领取。"""
         with transaction(self._db) as db:
             require_run(db, run)
             require_session(db, run.agent_id, sender_session)
             source = Sender(
                 run.agent_id, sender_session, self.action_chains.reserve_main(sender_session)
             )
-            return self._acceptance.accept(source, tuple(targets), submission, kind)
+            return self._acceptance.accept(
+                source, tuple(targets), submission, kind, allow_new=False
+            )
 
     def send_from(
         self,

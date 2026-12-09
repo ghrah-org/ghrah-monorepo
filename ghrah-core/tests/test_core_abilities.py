@@ -66,14 +66,13 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
         return {"text": arguments["text"].upper()}
 
     async def send_to_peer(run, arguments):
-        receipt = core.messages.send(
-            run,
-            session_a.session_id,
-            b.agent_id,
-            session_b.session_id,
+        assert run == run_a
+        receipt = core.messages.send_from(
+            claim_a,
+            (core.messages.default_target(b.agent_id, session_b.session_id),),
             Submission("from-a", arguments["text"]),
         )
-        return {"accepted": receipt.turn.message.message_id}
+        return {"accepted": receipt.turns[0].message.message_id}
 
     class SenderModel:
         supports_conversation = True
@@ -122,11 +121,11 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
 
         core.messages.accept_external(
             "room",
-            a.agent_id,
-            session_a.session_id,
+            core.messages.default_target(a.agent_id, session_a.session_id),
             Submission("first", "ping"),
         )
-        turn_a = await core.run_next(run_a, SenderModel())
+        claim_a = core.messages.claim(run_a)
+        turn_a = await core.run_claim(claim_a, SenderModel(), TurnSignal())
         assert turn_a.reply.text == "已转交给乙"
         turn_b = await core.run_next(run_b, RecipientModel())
         assert turn_b.reply.text == "PONG"
@@ -161,8 +160,7 @@ async def test_revocation_while_model_is_awaiting_prevents_effect(tmp_path):
         stale_tool = core.abilities.bind(agent.agent_id, "echo", ECHO)
         core.messages.accept_external(
             "room",
-            agent.agent_id,
-            session.session_id,
+            core.messages.default_target(agent.agent_id, session.session_id),
             Submission("first", "调用工具"),
         )
         async with asyncio.TaskGroup() as tasks:
@@ -216,7 +214,9 @@ async def test_hard_pause_preserves_unconfirmed_tool_result_without_replaying_ef
         core.abilities.bind(agent, "echo", ECHO)
         run = core.agents.attach_run(agent, "instance")
         core.messages.accept_external(
-            "viewer", agent, session.session_id, Submission("test", "工具")
+            "viewer",
+            core.messages.default_target(agent, session.session_id),
+            Submission("test", "工具"),
         )
         claim = core.claim_next(run, 2)
         assert claim.turn.delivery.exclusive
