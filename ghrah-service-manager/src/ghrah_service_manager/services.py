@@ -353,7 +353,6 @@ class ServiceManager:
                             ),
                         },
                     )
-                await self._hook(key, "publish", {})
                 self._check_start_intent(key)
                 if service.bindings:
                     targets = {
@@ -366,6 +365,9 @@ class ServiceManager:
                     instance.publication = self._publisher.batch(targets)
                     await self._publisher.commit(instance.publication)
                     self._check_start_intent(key)
+                # 兼容 Observer 登记会打开本实例的路径并核对精确域。
+                await self._hook(key, "publish", {})
+                self._check_start_intent(key)
                 instance.phase = "ready"
             except (ValueError, RuntimeError, OSError) as exc:
                 self.failed[key] = str(exc)
