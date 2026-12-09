@@ -16,6 +16,7 @@ def model_edition(root: Path, port: int, *, slots: int = 1) -> Path:
         "index.html",
         "app.js",
         "style.css",
+        "theme.css",
         "vue.js",
         "project.js",
         "agent-manager.js",
