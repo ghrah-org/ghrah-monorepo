@@ -7,10 +7,29 @@ export const instanceStyles = `
     box-sizing: border-box;
     align-items: center;
     gap: 0.875rem;
-    padding: 0.75rem 0.625rem 0.75rem 0;
-    border-top: 1px solid var(--project-border);
-    border-right: 1px solid var(--project-border);
+    padding-block: var(--project-space-3, 0.75rem);
+    padding-inline: 0 0.625rem;
+    border-top: var(--project-border-width, 1px) solid var(--project-border);
+    border-right: var(--project-border-width, 1px) solid var(--project-border);
     background: var(--project-canvas);
+  }
+
+  :where(
+    .instance-display-name,
+    .instance-address,
+    .instance-name-input,
+    .instance-menu-item,
+    .instance-connection-action
+  ) {
+    font: inherit;
+  }
+
+  :where(.instance-address, .instance-menu-status, .instance-connection-popover code) {
+    font-size: var(--project-font-size-secondary, 0.8125rem);
+  }
+
+  :where(.instance-address, .instance-menu-status code, .instance-connection-popover code) {
+    font-family: var(--ghrah-ui-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   }
 
   .instance-avatar-button {
@@ -56,8 +75,8 @@ export const instanceStyles = `
     overflow: auto;
     overscroll-behavior: contain;
     box-sizing: border-box;
-    padding: 0.5rem;
-    border: 1px solid var(--project-border);
+    padding: var(--project-space-2, 0.5rem);
+    border: var(--project-border-width, 1px) solid var(--project-border);
     border-radius: 0.875rem;
     background: var(--project-profile-menu, var(--project-surface));
     box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 22%);
@@ -67,10 +86,10 @@ export const instanceStyles = `
     display: flex;
     min-width: 0;
     align-items: center;
-    gap: 0.5rem;
-    padding: 1rem 0.75rem;
+    gap: var(--project-space-2, 0.5rem);
+    padding: var(--project-space-4, 1rem) var(--project-space-3, 0.75rem);
     margin-bottom: 0.125rem;
-    border-bottom: 1px solid var(--project-border);
+    border-bottom: var(--project-border-width, 1px) solid var(--project-border);
   }
 
   .instance-menu-list {
@@ -87,7 +106,6 @@ export const instanceStyles = `
   .instance-menu-name {
     overflow: hidden;
     color: var(--project-text);
-    font-size: 1.1875rem;
     font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -99,14 +117,12 @@ export const instanceStyles = `
     align-items: center;
     gap: 0.3125rem;
     color: var(--project-muted);
-    font-size: 1rem;
   }
 
   .instance-menu-state { flex: 0 0 2.2em; }
 
   .instance-menu-status code {
     overflow: hidden;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -117,13 +133,12 @@ export const instanceStyles = `
     align-items: center;
     gap: 0.875rem;
     min-height: 3.125rem;
-    padding: 0.625rem 1rem;
+    padding: 0.625rem var(--project-space-4, 1rem);
     border: 0;
     border-radius: 0.4375rem;
     background: transparent;
     color: var(--project-text);
     cursor: pointer;
-    font-size: 1.125rem;
     text-align: left;
   }
 
@@ -149,8 +164,8 @@ export const instanceStyles = `
   }
 
   .instance-menu-separator {
-    height: 1px;
-    margin: 0.25rem 0.5rem;
+    height: var(--project-border-width, 1px);
+    margin: var(--project-space-1, 0.25rem) var(--project-space-2, 0.5rem);
     background: var(--project-border);
   }
 
@@ -188,7 +203,6 @@ export const instanceStyles = `
   .instance-display-name {
     overflow: hidden;
     color: var(--project-text);
-    font-size: 1.1875rem;
     font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -199,8 +213,6 @@ export const instanceStyles = `
     align-items: center;
     gap: 0.3125rem;
     color: var(--project-muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 1rem;
   }
 
   .instance-address > span:last-child {
@@ -213,12 +225,11 @@ export const instanceStyles = `
     min-width: 0;
     width: 100%;
     box-sizing: border-box;
-    padding: 0.125rem 0.25rem;
-    border: 1px solid var(--project-border-strong);
-    border-radius: 0.25rem;
+    padding: 0.125rem var(--project-space-1, 0.25rem);
+    border: var(--project-border-width, 1px) solid var(--project-border-strong);
+    border-radius: var(--project-radius-sm, 0.25rem);
     background: var(--project-surface);
     color: var(--project-text);
-    font-size: 0.875rem;
     font-weight: 700;
   }
 
@@ -246,8 +257,8 @@ export const instanceStyles = `
     width: min(23rem, calc(100vw - 1.25rem));
     box-sizing: border-box;
     gap: 0.625rem;
-    padding: 0.75rem;
-    border: 1px solid var(--project-border);
+    padding: var(--project-space-3, 0.75rem);
+    border: var(--project-border-width, 1px) solid var(--project-border);
     border-radius: 0.625rem;
     background: var(--project-surface);
     box-shadow: 0 0.75rem 2rem rgba(32, 38, 51, 0.18);
@@ -258,13 +269,11 @@ export const instanceStyles = `
     align-items: center;
     gap: 0.4375rem;
     color: var(--project-text);
-    font-size: 0.875rem;
   }
 
   .instance-connection-popover code {
     overflow-wrap: anywhere;
     color: var(--project-muted);
-    font-size: 0.75rem;
   }
 
   .instance-connection-action {
@@ -286,12 +295,12 @@ export const instanceStyles = `
     opacity: 0.65;
   }
   button:focus-visible, input:focus-visible {
-    outline: 2px solid #6875d8;
+    outline: 2px solid var(--project-focus, #6875d8);
     outline-offset: 2px;
   }
   .instance-connection-action {
-    padding: 0.375rem;
-    border: 1px solid var(--project-border-strong);
+    padding: var(--project-control-padding-block, 0.375rem);
+    border: var(--project-border-width, 1px) solid var(--project-border-strong);
     border-radius: 0.4375rem;
     background: var(--project-hover);
     color: var(--project-text);

@@ -2,7 +2,7 @@ export const cardStyles = `
 @scope (.core-ability-page) {
   .ability-package {
     min-width: 0;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-lg);
     background: var(--color-surface);
   }
@@ -36,7 +36,7 @@ export const cardStyles = `
     place-items: center;
     width: 2.125rem;
     height: 2.125rem;
-    border: 1px solid color-mix(in srgb, hsl(var(--pkg-hue) 45% 52%) 32%, var(--color-border));
+    border: var(--ghrah-ui-border-width, 1px) solid color-mix(in srgb, hsl(var(--pkg-hue) 45% 52%) 32%, var(--color-border));
     border-radius: 0.4375rem;
     background: color-mix(in srgb, hsl(var(--pkg-hue) 45% 52%) 15%, var(--color-surface-2));
     color: var(--color-text);
@@ -98,7 +98,7 @@ export const cardStyles = `
     gap: 0.25rem;
     height: 1.125rem;
     padding: 0 0.375rem;
-    border: 1px solid transparent;
+    border: var(--ghrah-ui-border-width, 1px) solid transparent;
     border-radius: 999px;
     background: var(--color-surface-3);
     color: var(--color-text-muted);
@@ -138,7 +138,7 @@ export const cardStyles = `
     flex-direction: column;
     gap: var(--spacing-2);
     padding: 0.875rem 0.875rem 1rem;
-    border-top: 1px solid var(--color-border);
+    border-top: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   }
 
   .ability-version-list {
@@ -163,7 +163,7 @@ export const cardStyles = `
     gap: var(--spacing-2);
     width: 100%;
     padding: var(--spacing-2);
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
     color: inherit;

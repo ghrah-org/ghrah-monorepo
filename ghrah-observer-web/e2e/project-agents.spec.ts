@@ -128,6 +128,13 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await page.getByLabel("运行状态").selectOption("disabled");
     await secondCard.press("Enter");
     const detailPanel = page.getByRole("region", { name: "Agent 详情" });
+    const theme = await page.addStyleTag({ content: `:root {
+      --ghrah-ui-border-width: 2px;
+      --ghrah-ui-font-size-body: 1rem;
+    }` });
+    await expect(secondCard).toHaveCSS("font-size", "16px");
+    await expect(detailPanel).toHaveCSS("border-top-width", "2px");
+    await theme.evaluate((element) => element.remove());
     const concurrency = detailPanel.locator('[aria-label="Agent 并发配置"]');
     const slotLimit = concurrency.getByLabel("并发槽位上限");
     const saveConcurrency = concurrency.getByRole("button", { name: "保存并发配置" });

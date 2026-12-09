@@ -49,6 +49,7 @@ actions = ["read"]
 `);
     runtime = await start(manifest, socket);
     await expect.poll(() => runtime?.logs().split("workspace_roots 已退役").length).toBe(2);
+    await page.emulateMedia({ colorScheme: "light" });
     await page.goto(runtime.url);
     const manager = page.getByRole("region", { name: "Project 管理" });
     const navigation = manager.getByRole("navigation", { name: "项目列表" });
@@ -73,6 +74,57 @@ actions = ["read"]
     await expect(detail.getByRole("heading", { name: "甲项目" })).toBeVisible();
     await expect(create).toBeHidden();
     await expect(navigation.getByRole("button", { name: "甲项目" })).toHaveAttribute("aria-pressed", "true");
+    await test.step("Project 在亮暗模式下消费独立主题，并响应变量覆盖", async () => {
+      const theme = await request.get(new URL("/shell/theme.css", page.url()).href);
+      await expect(theme).toBeOK();
+      expect(theme.headers()["content-type"]).toContain("text/css");
+      expect(await theme.text()).toBe(await readFile(join(root, "ghrah-web-style/dist/theme.css"), "utf8"));
+
+      const workspace = manager.locator(".project-workspace");
+      const profileControl = manager.locator(".instance-profile-control");
+      const navItem = views.getByRole("button", { name: "项目设置" });
+      const name = profileControl.locator(".instance-display-name");
+      const field = detail.getByRole("textbox", { name: "项目描述" });
+      await expect(workspace).toHaveCSS("background-color", "rgb(252, 250, 244)");
+      await expect(profileControl).toHaveCSS("background-color", "rgb(252, 250, 244)");
+      await expect(name).toHaveCSS("font-size", "14px");
+      await expect(field).toHaveCSS("font-size", "13px");
+      await expect(field).toHaveCSS("padding-inline-start", "10px");
+      await expect(field).toHaveCSS("border-top-width", "1px");
+
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(workspace).toHaveCSS("background-color", "rgb(16, 19, 18)");
+      await expect(profileControl).toHaveCSS("background-color", "rgb(16, 19, 18)");
+      await expect(field).toHaveCSS("border-top-color", "rgb(62, 68, 63)");
+
+      const override = await page.addStyleTag({ content: `:root {
+        --ghrah-ui-color-canvas: #ddeeff;
+        --ghrah-ui-font-family: serif;
+        --ghrah-ui-font-size-body: 1rem;
+        --ghrah-ui-font-size-secondary: 0.9375rem;
+        --ghrah-ui-border-width: 2px;
+        --ghrah-ui-space-control-inline: 1rem;
+        --ghrah-ui-space-2: 0.75rem;
+      }` });
+      for (const element of [workspace, profileControl]) {
+        await expect(element).toHaveCSS("background-color", "rgb(221, 238, 255)");
+        await expect(element).toHaveCSS("border-top-width", "2px");
+      }
+      await profileControl.locator(".instance-menu-trigger").click();
+      const menuItem = profileControl.getByRole("menuitem", { name: "用户设置" });
+      for (const element of [navItem, name, menuItem]) {
+        await expect(element).toHaveCSS("font-family", "serif");
+        await expect(element).toHaveCSS("font-size", "16px");
+      }
+      await expect(navItem).toHaveCSS("padding-inline-start", "12px");
+      await expect(field).toHaveCSS("font-family", "serif");
+      await expect(field).toHaveCSS("font-size", "15px");
+      await expect(field).toHaveCSS("border-top-width", "2px");
+      await expect(field).toHaveCSS("padding-inline-start", "16px");
+      await page.keyboard.press("Escape");
+      await override.evaluate((element) => element.remove());
+      await page.emulateMedia({ colorScheme: "light" });
+    });
     await runtime.control("enable", "probe");
     await expect(manager.getByText("选中项目：甲项目")).toBeVisible();
     const mounted = await (await request.get(`${runtime.url}/observer/directory`)).json();
@@ -167,8 +219,23 @@ actions = ["read"]
     await expect(connection).toHaveText("已连接");
     await expect(page.locator("footer")).toHaveCount(0);
     await expect.poll(() => manager.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 570 });
-    await profile.getByRole("button", { name: "连接详情" }).click();
-    await expect(profile.getByText(new URL("/observer/events", runtime.url).href).last()).toBeVisible();
+    const { fontSize, lineHeight } = await views.getByRole("button", { name: "项目设置" })
+      .evaluate((element) => {
+        const { fontSize, lineHeight } = getComputedStyle(element);
+        return { fontSize, lineHeight };
+      });
+    const secondarySize = await detail.getByText("项目描述", { exact: true })
+      .evaluate((element) => getComputedStyle(element).fontSize);
+    const nameButton = profile.getByRole("button", { name: "用户", exact: true });
+    await expect(nameButton).toHaveCSS("font-size", fontSize);
+    await expect(nameButton).toHaveCSS("line-height", lineHeight);
+    const connectionButton = profile.getByRole("button", { name: "连接详情" });
+    await expect(connectionButton).toHaveCSS("font-size", secondarySize);
+    await connectionButton.click();
+    const connectionUrl = profile.getByText(new URL("/observer/events", runtime.url).href).last();
+    await expect(connectionUrl).toBeVisible();
+    await expect(connectionUrl).toHaveCSS("font-size", secondarySize);
+    await expect(profile.getByRole("button", { name: "断开连接" })).toHaveCSS("font-size", fontSize);
     await profile.getByRole("button", { name: "断开连接" }).click();
     await expect(connection).toHaveText("已断开");
     await expect(detail.getByRole("textbox", { name: "项目描述" })).toHaveValue("保留项目描述");
@@ -176,9 +243,16 @@ actions = ["read"]
     await expect(connection).toHaveText("已连接");
     await page.keyboard.press("Escape");
     await profile.locator(".instance-menu-trigger").click();
-    await expect(profile.getByRole("menuitem", { name: "用户设置" })).toBeFocused();
+    const userSettings = profile.getByRole("menuitem", { name: "用户设置" });
+    await expect(userSettings).toBeFocused();
+    await expect(userSettings).toHaveCSS("font-size", fontSize);
+    await expect(userSettings).toHaveCSS("line-height", lineHeight);
+    await expect(profile.locator(".instance-menu-name")).toHaveCSS("font-size", fontSize);
+    await expect(profile.locator(".instance-menu-status")).toHaveCSS("font-size", secondarySize);
     await page.keyboard.press("Enter");
     const displayName = profile.getByRole("textbox", { name: "用户显示名称" });
+    await expect(displayName).toHaveCSS("font-size", fontSize);
+    await expect(displayName).toHaveCSS("line-height", lineHeight);
     await displayName.fill("工作台");
     await displayName.press("Enter");
     await expect(profile.getByRole("button", { name: "工作台" })).toBeVisible();

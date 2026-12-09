@@ -1,16 +1,18 @@
 export const shellStyles = `
 .core-ability-entry {
   inline-size: 100%;
-  padding: 0.3125rem 0.5rem;
-  border: 1px solid currentColor;
-  border-radius: 0.4rem;
+  padding: 0.3125rem var(--ghrah-ui-space-2, 0.5rem);
+  border: var(--ghrah-ui-border-width, 1px) solid currentColor;
+  border-radius: var(--ghrah-ui-radius-sm, 0.4rem);
   background: transparent;
-  color: inherit;
-  font: inherit;
+  color: var(--ghrah-ui-color-text, inherit);
+  font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
+    var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
   text-align: start;
   white-space: nowrap;
   cursor: pointer;
 }
+.core-ability-entry:focus-visible { outline: 2px solid var(--ghrah-ui-color-focus, #6875d8); outline-offset: 2px; }
 
 .core-ability-overlay {
   position: fixed;
@@ -24,25 +26,27 @@ export const shellStyles = `
   padding: 0;
   border: 0;
   overflow: hidden;
-  background: #fcfaf4;
-  color: #1b1a17;
-  font: 0.875rem/1.45 system-ui, sans-serif;
+  background: var(--ghrah-ui-color-canvas, light-dark(#fcfaf4, #101312));
+  color: var(--ghrah-ui-color-text, light-dark(#1b1a17, #ecede8));
+  color-scheme: light dark;
+  font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
+    var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 .core-ability-overlay[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .core-ability-overlay .ability-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--ghrah-ui-space-4, 1rem);
   padding: 0.75rem clamp(1rem, 4vw, 3rem);
-  background: #f0ede4;
-  border-block-end: 1px solid #e2ded2;
+  background: var(--ghrah-ui-color-chrome, light-dark(#f0ede4, #0a0d0c));
+  border-block-end: var(--ghrah-ui-border-width, 1px) solid var(--ghrah-ui-color-border, light-dark(#e2ded2, #2b302c));
 }
-.core-ability-overlay .ability-header h1 { font-size: 1.375rem; margin: 0; }
+.core-ability-overlay .ability-header h1 {
+  font-size: var(--ghrah-ui-font-size-page-title, 1.25rem);
+  line-height: var(--ghrah-ui-line-height-title, 1.25);
+  margin: 0;
+}
 .core-ability-overlay .ability-header button { font: inherit; cursor: pointer; }
 .core-ability-overlay .core-ability-page { overflow: auto; }
-@media (prefers-color-scheme: dark) {
-  .core-ability-overlay { background: #101312; color: #ecede8; color-scheme: dark; }
-  .core-ability-overlay .ability-header { background: #0a0d0c; border-color: #2b302c; }
-}
 `;

@@ -125,6 +125,19 @@ test("中间栏创建并打开 Room，标签按项目隔离，关闭时激活相
     await sidebar.getByRole("button", { name: "管理 Room", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: "Room 详情" });
     await expect(drawer).toBeVisible();
+    const tab = tabs.getByRole("tab", { name: "同名讨论", selected: true });
+    const title = drawer.getByRole("heading", { name: "Room 详情" });
+    await expect(drawer).toHaveCSS("background-color", "rgb(16, 19, 18)");
+    await expect(tab).toHaveCSS("font-size", "14px");
+    const override = await page.addStyleTag({ content: `:root {
+      --ghrah-ui-color-canvas: #17223a;
+      --ghrah-ui-font-size-body: 1rem;
+      --ghrah-ui-font-size-section-title: 1.125rem;
+    }` });
+    await expect(drawer).toHaveCSS("background-color", "rgb(23, 34, 58)");
+    await expect(tab).toHaveCSS("font-size", "16px");
+    await expect(title).toHaveCSS("font-size", "18px");
+    await override.evaluate((element) => element.remove());
     await drawer.getByRole("button", { name: "归档 Room", exact: true }).click();
     const confirm = page.getByRole("dialog", { name: "归档 Room" });
     await confirm.getByRole("button", { name: "确认归档" }).click();

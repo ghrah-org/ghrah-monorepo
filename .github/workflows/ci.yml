@@ -43,7 +43,7 @@ jobs:
       - run: uv sync --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
-      - run: pnpm --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
+      - run: pnpm --filter @ghrah/web-style --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
       - run: pnpm --filter @ghrah/kernel-node test
       - run: pnpm --filter @ghrah/observer-web exec playwright install --with-deps chromium
       - run: pnpm --filter @ghrah/observer-web exec playwright test

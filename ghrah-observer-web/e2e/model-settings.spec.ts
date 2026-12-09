@@ -52,6 +52,18 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(nav.getByRole("button", { name: "模型与 MCP" })).toHaveAttribute("aria-current", "page");
     await settings.getByRole("button", { name: "新建提供商" }).click();
     const provider = settings.getByRole("dialog", { name: "提供商详情" });
+    const theme = await page.addStyleTag({ content: `:root {
+      --ghrah-ui-color-surface: #f3f5f7;
+      --ghrah-ui-color-field: #d6e1ed;
+      --ghrah-ui-font-size-body: 1rem;
+      --ghrah-ui-border-width: 2px;
+    }` });
+    await expect(provider).toHaveCSS("background-color", "rgb(243, 245, 247)");
+    const providerName = provider.getByLabel("名称", { exact: true });
+    await expect(providerName).toHaveCSS("background-color", "rgb(214, 225, 237)");
+    await expect(providerName).toHaveCSS("font-size", "16px");
+    await expect(providerName).toHaveCSS("border-top-width", "2px");
+    await theme.evaluate((element) => element.remove());
     await provider.getByLabel("名称", { exact: true }).fill("本机提供方");
     await provider.getByLabel("提供方类型").fill("openai");
     await provider.getByLabel("基础地址").fill(origin + "/v1");

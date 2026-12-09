@@ -1,0 +1,9 @@
+schema = 1
+id = "ghrah-web-style"
+version = "0.1.0a0"
+
+[build]
+backend = "pnpm"
+member = "@ghrah/web-style"
+depends_on = []
+outputs = ["dist/theme.css", "dist/tokens.json"]

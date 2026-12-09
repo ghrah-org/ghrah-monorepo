@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const origin = "http://room-card.test";
 let browserModule: string;
 let vueModule: string;
+let themeCss: string;
 
 test.beforeAll(async () => {
   const fixture = fileURLToPath(
@@ -22,6 +23,7 @@ test.beforeAll(async () => {
     external: ["/shell/vue.js"],
   });
   browserModule = built.outputFiles[0]!.text;
+  themeCss = await readFile(new URL("../../ghrah-web-style/dist/theme.css", import.meta.url), "utf8");
   vueModule = await readFile(
     fileURLToPath(
       new URL(
@@ -39,8 +41,10 @@ async function show(page: Page, scenario: string, extras = "") {
       case "/":
         return route.fulfill({
           contentType: "text/html",
-          body: '<!doctype html><html lang="en"><div id="app"></div><script type="module" src="/fixture.js"></script>',
+          body: '<!doctype html><html lang="en"><head><link rel="stylesheet" href="/theme.css"></head><body><div id="app"></div><script type="module" src="/fixture.js"></script></body></html>',
         });
+      case "/theme.css":
+        return route.fulfill({ contentType: "text/css", body: themeCss });
       case "/fixture.js":
         return route.fulfill({
           contentType: "text/javascript",
@@ -239,11 +243,17 @@ test("压缩轮次保留卡头徽标、用量摘要和快照展开", async ({ pa
   await expect(page.locator(".node-detail")).toContainText("Snapshot text");
 });
 
-for (const theme of ["light", "dark"]) {
+for (const theme of ["light", "dark"] as const) {
   test(`${theme} 保留消息行、头像与节点语义色，窄屏和 110% 字号无横向溢出`, async ({
     page,
   }) => {
+    await page.emulateMedia({ colorScheme: theme === "dark" ? "light" : "dark" });
     await show(page, "summary", `&theme=${theme}`);
+    const surface = page.locator(".room-card-surface");
+    await expect(surface).toHaveCSS("color", theme === "dark" ? "rgb(236, 237, 232)" : "rgb(27, 26, 23)");
+    const override = await page.addStyleTag({ content: ":root { --ghrah-ui-color-text: #49596b }" });
+    await expect(surface).toHaveCSS("color", "rgb(73, 89, 107)");
+    await override.evaluate((element) => element.remove());
     await page.locator(".tc-toggle").click();
     for (const [width, scale] of [
       [1600, 100],

@@ -21,17 +21,22 @@ const FAILURES: Readonly<Record<string, string>> = {
 
 const styles = `
 .room-chat { --room-gutter:clamp(8px,2dvh,24px); display:grid; gap:clamp(8px,2dvh,16px);
-  grid-template-rows:auto minmax(0,1fr); background:#fff; color:#152320;
-  border:1px solid #dee8e5; border-radius:12px; box-sizing:border-box;
+  grid-template-rows:auto minmax(0,1fr); background:var(--ghrah-ui-color-surface, light-dark(#fff, #171a18)); color:var(--ghrah-ui-color-text, light-dark(#152320, #ecede8));
+  border:var(--ghrah-ui-border-width, 1px) solid var(--ghrah-ui-color-border, light-dark(#dee8e5, #2b302c));
+  border-radius:var(--ghrah-ui-radius-lg, 0.75rem); box-sizing:border-box;
   padding:clamp(8px,3dvh,32px) clamp(12px,4vw,32px);
   block-size:calc(100% - 2 * var(--room-gutter)); inline-size:calc(100% - 2 * var(--room-gutter));
-  max-inline-size:62rem; margin:var(--room-gutter) auto; font-family:system-ui,sans-serif }
+  max-inline-size:62rem; margin:var(--room-gutter) auto; color-scheme:light dark;
+  font-family:var(--ghrah-ui-font-family, system-ui, sans-serif) }
 .room-chat h2,.room-chat p { margin:0 }
+.room-chat h2 { font-size:var(--ghrah-ui-font-size-page-title, 1.25rem); line-height:var(--ghrah-ui-line-height-title, 1.25) }
 .room-chat .room-history { overflow-y:auto; overscroll-behavior-y:contain }
-.room-chat .room-turn { display:grid; gap:10px; padding:12px 0; border-bottom:1px solid #e5ece9 }
+.room-chat .room-turn { display:grid; gap:10px; padding:var(--ghrah-ui-space-3, 0.75rem) 0;
+  border-bottom:var(--ghrah-ui-border-width, 1px) solid var(--ghrah-ui-color-border, light-dark(#e5ece9, #2b302c)) }
 .room-chat .room-message { white-space:pre-wrap; overflow-wrap:anywhere }
-.room-chat .room-who { font-size:.82rem; font-weight:600; color:#49635b; margin-bottom:4px }
-.room-chat .room-state { font-size:.88rem; color:#49635b }
+.room-chat .room-who { font-size:var(--ghrah-ui-font-size-secondary, 0.8125rem); font-weight:600;
+  color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)); margin-bottom:var(--ghrah-ui-space-1, 0.25rem) }
+.room-chat .room-state { font-size:var(--ghrah-ui-font-size-body, 0.875rem); color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)) }
 `;
 
 function turnRow(turn: ChatTurn, agent: string) {

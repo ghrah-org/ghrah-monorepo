@@ -16,12 +16,17 @@ from .registry import DEFAULT_REQUEST_BODY_BYTES, Registry
 from .uploads import upload
 
 
-def application(registry: Registry, shell: Path) -> web.Application:
+def application(registry: Registry, shell: Path, theme_css: Path | None = None) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
     app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
 
     async def index(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(shell / "index.html")
+
+    async def theme(_request: web.Request) -> web.StreamResponse:
+        if theme_css is None:
+            return web.Response(text="", content_type="text/css")
+        return web.FileResponse(theme_css, headers={"Content-Type": "text/css"})
 
     async def static(request: web.Request) -> web.FileResponse:
         asset = request.match_info["asset"]
@@ -101,6 +106,7 @@ def application(registry: Registry, shell: Path) -> web.Application:
             publication.release()
 
     app.router.add_get("/", index)
+    app.router.add_get("/shell/theme.css", theme)
     app.router.add_get("/shell/{asset}", static)
     app.router.add_get("/components/{component}/{asset}", module)
     app.router.add_get("/observer/directory", directory)

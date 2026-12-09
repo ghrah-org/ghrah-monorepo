@@ -4,7 +4,7 @@ export const templateStyles = `
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--ghrah-ui-space-4, 1rem);
   color: var(--color-text);
   font-size: var(--font-ui-body);
   overflow-wrap: anywhere;
@@ -16,14 +16,14 @@ export const templateStyles = `
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
+  gap: var(--ghrah-ui-space-3, 0.75rem) var(--ghrah-ui-space-4, 1rem);
 }
 
 .templates-heading {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--ghrah-ui-space-1, 0.25rem);
 }
 
 .templates-head h2,
@@ -43,14 +43,14 @@ export const templateStyles = `
 .templates-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: var(--ghrah-ui-space-2, 0.5rem);
 }
 
 .templates-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem 1rem;
+  gap: var(--ghrah-ui-space-3, 0.75rem) var(--ghrah-ui-space-4, 1rem);
 }
 
 .templates-search {
@@ -58,7 +58,7 @@ export const templateStyles = `
   max-inline-size: 33rem;
   min-block-size: 3.125rem;
   padding: 0.4375rem 0.625rem;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
@@ -78,8 +78,8 @@ export const templateStyles = `
 .templates-notice,
 .templates-state {
   margin: 0;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--color-border);
+  padding: var(--ghrah-ui-space-3, 0.75rem) var(--ghrah-ui-space-4, 1rem);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-md);
   font-size: var(--font-ui-note);
   line-height: 1.5;
@@ -117,8 +117,8 @@ export const templateStyles = `
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
-  padding: 1rem;
-  border: 1px solid var(--color-border);
+  padding: var(--ghrah-ui-space-4, 1rem);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
@@ -137,12 +137,12 @@ export const templateStyles = `
 
 .templates-prompt {
   margin: 0;
-  padding: 0.625rem 0.75rem;
+  padding: 0.625rem var(--ghrah-ui-space-3, 0.75rem);
   max-height: 14rem;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-bg);
-  font-family: var(--font-mono, ui-monospace);
+  font-family: var(--ghrah-ui-font-family-mono, ui-monospace);
   font-size: var(--font-ui-note);
   line-height: 1.5;
   overflow: auto;
@@ -155,7 +155,7 @@ export const templateStyles = `
   flex-direction: column;
   gap: 0.625rem;
   padding: clamp(0.875rem, 1.5vw, 1.25rem) clamp(1rem, 1.5vw, 1.5rem);
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
   cursor: pointer;
@@ -183,7 +183,7 @@ export const templateStyles = `
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--ghrah-ui-space-3, 0.75rem);
 }
 
 .template-card-titles {
@@ -212,7 +212,7 @@ export const templateStyles = `
 .template-card-version {
   flex: none;
   padding: 0.0625rem 0.375rem;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-size: var(--font-ui-note);
@@ -222,13 +222,13 @@ export const templateStyles = `
 .template-card-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: var(--ghrah-ui-space-1, 0.25rem);
   min-height: 1.25rem;
 }
 
 .template-card-badge {
   padding: 0 0.375rem;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-size: var(--font-ui-note);
@@ -244,7 +244,7 @@ export const templateStyles = `
   display: flex;
   flex-wrap: wrap;
   margin: 0;
-  gap: 0.25rem 0.875rem;
+  gap: var(--ghrah-ui-space-1, 0.25rem) 0.875rem;
   color: var(--color-text-muted);
   font-size: var(--font-ui-note);
 }
@@ -260,7 +260,7 @@ export const templateStyles = `
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--ghrah-ui-space-4, 1rem);
   overflow-wrap: anywhere;
 }
 
@@ -284,7 +284,7 @@ export const templateStyles = `
 .template-form-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--ghrah-ui-space-1, 0.25rem);
   font-size: var(--font-ui-note);
 }
 
@@ -298,8 +298,8 @@ export const templateStyles = `
 .template-form-field select,
 .template-form-field input,
 .template-form-field textarea {
-  padding: 0.5rem;
-  border: 1px solid var(--color-border);
+  padding: var(--ghrah-ui-space-2, 0.5rem);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
@@ -314,7 +314,7 @@ export const templateStyles = `
 .template-form-check {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--ghrah-ui-space-2, 0.5rem);
   font-size: var(--font-ui-note);
 }
 
@@ -323,24 +323,27 @@ export const templateStyles = `
 }
 
 :scope {
-  --color-text: var(--settings-text);
-  --color-text-muted: var(--settings-muted);
-  --color-text-subtle: var(--settings-muted);
-  --color-border: var(--settings-border);
-  --color-border-strong: var(--settings-border);
-  --color-accent: var(--settings-focus);
-  --color-surface: var(--settings-card);
-  --color-surface-2: var(--settings-toolbar);
-  --color-danger: #b53e3e;
-  --color-warn: #925c23;
-  --font-ui-body: clamp(1rem, 1.25vw, 1.25rem);
-  --font-ui-note: clamp(0.875rem, 1.1vw, 1.0625rem);
-  --font-ui-code: 0.8125rem;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
+  --color-text: var(--ghrah-ui-color-text, light-dark(#272b38, #eef0f5));
+  --color-text-muted: var(--ghrah-ui-color-text-muted, light-dark(#626c7e, #a4aab6));
+  --color-text-subtle: var(--color-text-muted);
+  --color-border: var(--ghrah-ui-color-border, light-dark(#dfe3ea, #343943));
+  --color-border-strong: var(--ghrah-ui-color-border-strong, var(--color-border));
+  --color-accent: var(--ghrah-ui-color-focus, light-dark(#3d718a, #86b8c5));
+  --color-surface: var(--ghrah-ui-color-surface, light-dark(#fff, #1d211f));
+  --color-surface-2: var(--ghrah-ui-color-field, light-dark(#fff, #21262e));
+  --color-danger: var(--ghrah-ui-color-danger, light-dark(#b53e3e, #eca59a));
+  --color-warn: light-dark(#925c23, #d0ab76);
+  --font-ui-body: var(--ghrah-ui-font-size-body, 0.875rem);
+  --font-ui-note: var(--ghrah-ui-font-size-secondary, 0.8125rem);
+  --radius-sm: var(--ghrah-ui-radius-sm, 0.25rem);
+  --radius-md: var(--ghrah-ui-radius-md, 0.5rem);
+  color-scheme: light dark;
+  color: var(--color-text);
+  font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
+    var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
   max-inline-size: 76rem;
 }
-.templates-list { display: grid; gap: clamp(0.875rem, 1.25vw, 1.25rem); }
+.templates-list { display: grid; gap: var(--ghrah-ui-space-4, 1rem); }
 :where(button, input, select, textarea) {
   box-sizing: border-box;
   max-inline-size: 100%;
@@ -349,45 +352,42 @@ export const templateStyles = `
 }
 :scope button {
   padding: 0.35rem 0.625rem;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--settings-active);
+  background: var(--ghrah-ui-color-selected, light-dark(#e2e8f3, #1d211f));
   cursor: pointer;
 }
 :scope button:disabled { opacity: 0.55; cursor: default; }
-:scope button.template-primary { background: var(--settings-text); color: var(--settings-bg); font-weight: 650; }
+:scope button.template-primary { background: var(--ghrah-ui-color-accent, var(--color-text)); color: var(--ghrah-ui-color-on-accent, light-dark(#f4f6f9, #181d22)); font-weight: 650; }
 :scope button.template-card-open { display: inline; padding: 0; border: 0; background: transparent; font-weight: 700; text-align: start; }
 :scope button.template-card-open:hover { text-decoration: underline; }
 .templates-detail :where(p, ul, pre, h4, dd, dl) { margin: 0; }
 .templates-prompt { white-space: pre-wrap; }
 .template-editor {
   display: grid;
-  gap: 0.75rem;
+  gap: var(--ghrah-ui-space-3, 0.75rem);
   max-inline-size: 53rem;
   padding: clamp(0.625rem, 2vw, 1.25rem);
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
 }
-.template-editor h2 { font-size: 1.125rem; margin: 0; }
+.template-editor h2 { font-size: var(--ghrah-ui-font-size-section-title, 1rem); margin: 0; }
 .template-form { min-inline-size: 0; }
 .template-form-group { min-inline-size: 0; }
 .template-form-field :where(input, select, textarea) {
   inline-size: 100%;
   min-inline-size: 0;
-  background: var(--settings-toolbar);
-  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
-  padding: 0.375rem 0.5rem;
+  padding: 0.375rem var(--ghrah-ui-space-2, 0.5rem);
 }
-.template-choice-tools, .template-selected li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.template-choice-tools input { flex: 1 1 10rem; background: var(--settings-toolbar); border: 1px solid var(--color-border); padding: 0.375rem; }
-.template-selected { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; }
-.template-choice-list { display: grid; gap: 0.25rem; max-block-size: 19rem; overflow: auto; }
-.template-choice-list details { padding: 0.375rem; border: 1px solid var(--color-border); }
+.template-choice-tools, .template-selected li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ghrah-ui-space-2, 0.5rem); }
+.template-choice-tools input { flex: 1 1 10rem; background: var(--color-surface-2); border: var(--ghrah-ui-border-width, 1px) solid var(--color-border); padding: 0.375rem; }
+.template-selected { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--ghrah-ui-space-1, 0.25rem); }
+.template-choice-list { display: grid; gap: var(--ghrah-ui-space-1, 0.25rem); max-block-size: 19rem; overflow: auto; }
+.template-choice-list details { padding: 0.375rem; border: var(--ghrah-ui-border-width, 1px) solid var(--color-border); }
 .template-choice-list summary { cursor: pointer; }
-@media (prefers-color-scheme: dark) {
-  :scope { --color-danger: #eca59a; --color-warn: #d0ab76; }
-}
 }
 `;

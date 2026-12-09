@@ -8,6 +8,7 @@ components = [
     "../ghrah-kernel/component.toml",
     "../ghrah-observer-backend/component.toml",
     "../ghrah-observer-web/component.toml",
+    "../ghrah-web-style/component.toml",
     "../ghrah-subject/component.toml",
     "../ghrah-subject/agent-management.toml",
     "../ghrah-subject/instance-management.toml",
@@ -47,6 +48,7 @@ publish_web = true
 
 [settings.observer]
 web_root = "ghrah-observer-web/dist"
+style_root = "ghrah-web-style/dist"
 
 [settings.observer.asset_roots]
 subject = "ghrah-subject/web/dist"

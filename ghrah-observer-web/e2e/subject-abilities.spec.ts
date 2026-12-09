@@ -111,6 +111,28 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(nav.getByRole("button")).toHaveCount(4);
     await expect(nav.getByRole("button", { name: "模型与 MCP", exact: true })).toBeEnabled();
     expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
+    await test.step("实例设置弹窗和嵌入页同步消费公共字号及配色", async () => {
+      const theme = await page.addStyleTag({ content: `:root {
+        --ghrah-ui-color-canvas: #182534;
+        --ghrah-ui-color-surface: #f3f5f7;
+        --ghrah-ui-font-family: serif;
+        --ghrah-ui-font-size-body: 1rem;
+        --ghrah-ui-font-size-page-title: 1.5rem;
+      }` });
+      const heading = dialog.locator(".instance-settings-toolbar h1");
+      const ability = dialog.getByRole("region", { name: "能力管理", exact: true });
+      await expect(dialog).toHaveCSS("background-color", "rgb(24, 37, 52)");
+      await expect(heading).toHaveCSS("font-size", "24px");
+      await expect(ability).toHaveCSS("font-family", "serif");
+      await expect(ability).toHaveCSS("font-size", "16px");
+      await expect(dialog.locator(".ability-package").first()).toHaveCSS("background-color", "rgb(243, 245, 247)");
+      await templateNav.click();
+      const templates = dialog.getByRole("region", { name: "Agent 模板管理" });
+      await expect(templates).toHaveCSS("font-family", "serif");
+      await expect(templates).toHaveCSS("font-size", "16px");
+      await abilityNav.click();
+      await theme.evaluate((element) => element.remove());
+    });
     for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 570 }]) {
       await page.setViewportSize(size);
       await expect.poll(() => dialog.boundingBox()).toEqual({ ...size, x: 0, y: 0 });
@@ -334,6 +356,7 @@ components = [
     "${root}ghrah-kernel/component.toml",
     "${root}ghrah-observer-backend/component.toml",
     "${root}ghrah-observer-web/component.toml",
+    "${root}ghrah-web-style/component.toml",
     "${root}ghrah-subject/core-management.toml",
 ]
 
@@ -346,6 +369,7 @@ publish_web = true
 
 [settings.observer]
 web_root = "ghrah-observer-web/dist"
+style_root = "ghrah-web-style/dist"
 
 [settings.observer.asset_roots]
 core-abilities = "ghrah-core/web/dist"
@@ -365,11 +389,22 @@ actions = [
 ]
 `);
     runtime = await start(manifest, join(directory, "control.sock"));
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(runtime.url);
     const open = page.getByRole("button", { name: "能力管理", exact: true });
+    await expect(open).toHaveCSS("font-size", "14px");
     await open.click();
     const dialog = page.getByRole("dialog", { name: "能力管理", exact: true });
     await expect(dialog.getByText("ghrah.core", { exact: true })).toBeVisible();
+    expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
+    await expect(dialog).toHaveCSS("background-color", "rgb(16, 19, 18)");
+    await expect(dialog.locator(".core-ability-page")).toHaveCSS("font-size", "14px");
+    await page.addStyleTag({ content: `:root {
+      --ghrah-ui-color-canvas: #182534;
+      --ghrah-ui-font-size-body: 1rem;
+    }` });
+    await expect(dialog).toHaveCSS("background-color", "rgb(24, 37, 52)");
+    await expect(dialog.locator(".core-ability-page")).toHaveCSS("font-size", "16px");
     await expect(dialog.getByRole("button", { name: "导入能力包" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

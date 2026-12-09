@@ -21,7 +21,7 @@ ${surfaceStyles}
   place-items: center;
   inline-size: var(--room-avatar-size);
   block-size: var(--room-avatar-size);
-  border: 1px solid var(--room-avatar-ring, var(--color-text-subtle));
+  border: var(--ghrah-ui-border-width, 1px) solid var(--room-avatar-ring, var(--color-text-subtle));
   border-radius: 50%;
   color: var(--color-text);
   font-weight: 600;
@@ -153,7 +153,7 @@ ${surfaceStyles}
   block-size: 1.75rem;
   margin-inline-start: auto;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-muted);
@@ -164,8 +164,8 @@ ${surfaceStyles}
 .tc-chevron {
   inline-size: 0.4375rem;
   block-size: 0.4375rem;
-  border-inline-end: 1px solid currentColor;
-  border-block-end: 1px solid currentColor;
+  border-inline-end: var(--ghrah-ui-border-width, 1px) solid currentColor;
+  border-block-end: var(--ghrah-ui-border-width, 1px) solid currentColor;
   transform: rotate(45deg);
 }
 .tc-toggle[aria-expanded="true"] .tc-chevron {
@@ -341,14 +341,14 @@ ${contentStyles}
   inline-size: min(25rem, calc(100% - 3rem));
   max-block-size: min(52rem, calc(100vh - 3rem));
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: 0.875rem;
   color: var(--color-text);
   background: var(--color-surface);
   box-shadow: 0 1.5rem 4rem rgba(18, 24, 38, 0.24);
 }
 .room-card-dialog::backdrop { background: rgba(24, 28, 38, 0.48); }
-.room-card-dialog header { padding: 1.125rem 1.25rem 1rem; border-bottom: 1px solid var(--color-border); }
+.room-card-dialog header { padding: 1.125rem 1.25rem 1rem; border-bottom: var(--ghrah-ui-border-width, 1px) solid var(--color-border); }
 .room-card-dialog h2 { margin: 0; font-size: 1rem; font-weight: 400; line-height: 1.5; }
 .room-card-dialog p { margin: 0; padding: 1.25rem; color: var(--room-dialog-message); font-size: var(--font-ui-body); line-height: 1.6; }
 .room-card-dialog footer {
@@ -357,7 +357,7 @@ ${contentStyles}
   justify-content: flex-end;
   gap: 0.625rem;
   padding: 0.875rem 1.25rem;
-  border-top: 1px solid var(--color-border);
+  border-top: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   background: var(--color-surface-2);
 }
 }

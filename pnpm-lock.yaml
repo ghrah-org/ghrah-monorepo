@@ -82,6 +82,15 @@ importers:
         specifier: 3.5.42
         version: 3.5.42(typescript@5.9.3)
 
+  ghrah-web-style:
+    devDependencies:
+      postcss:
+        specifier: 8.5.26
+        version: 8.5.26
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
 packages:
 
   '@babel/helper-string-parser@7.29.7':

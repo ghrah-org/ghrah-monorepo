@@ -1,11 +1,11 @@
 export const actionChainCanvasStyles = `
 .agent-chain .ac-canvas {
-  contain: inline-size; min-inline-size: 0; border: 1px solid var(--project-border); border-radius: 0.5rem;
+  contain: inline-size; min-inline-size: 0; border: var(--project-border-width) solid var(--project-border); border-radius: var(--project-radius-md);
   background: var(--project-canvas);
 }
 .agent-chain .ac-legend {
   display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; padding: 0.375rem 0.75rem;
-  border-block-end: 1px solid var(--project-border); color: var(--project-muted); font-size: 0.75rem;
+  border-block-end: var(--project-border-width) solid var(--project-border); color: var(--project-muted); font-size: var(--project-font-size-caption);
 }
 .agent-chain .ac-legend-item { display: inline-flex; align-items: center; gap: 0.25rem; }
 .agent-chain .ac-legend-item i { inline-size: 0.625rem; block-size: 0.625rem; border-radius: 50%; background: var(--ac-tint); }
@@ -20,12 +20,12 @@ export const actionChainCanvasStyles = `
 .agent-chain .ac-node { cursor: pointer; }
 .agent-chain .ac-node-box { fill: var(--project-surface); stroke: var(--project-border-strong); }
 .agent-chain .ac-node[aria-pressed="true"] .ac-node-box,
-.agent-chain .ac-node:focus-visible .ac-node-box { stroke: var(--project-accent); stroke-width: 2; }
+.agent-chain .ac-node:focus-visible .ac-node-box { stroke: var(--project-focus); stroke-width: 2; }
 .agent-chain .ac-node-tint { fill: var(--ac-tint); }
-.agent-chain .ac-node-time { fill: var(--project-text); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
-.agent-chain .ac-node-caption { fill: var(--project-muted); font-size: 0.75rem; }
+.agent-chain .ac-node-time { fill: var(--project-text); font-size: var(--project-font-size-caption); font-variant-numeric: tabular-nums; }
+.agent-chain .ac-node-caption { fill: var(--project-muted); font-size: var(--project-font-size-caption); }
 .agent-chain .ac-kind-problem .ac-node-caption { fill: var(--project-danger); }
 .agent-chain .ac-head-badge {
-  fill: light-dark(#2c765a, #78c8a7); font-size: 0.75rem; font-weight: 700; text-anchor: end;
+  fill: light-dark(#2c765a, #78c8a7); font-size: var(--project-font-size-caption); font-weight: 700; text-anchor: end;
 }
 `;

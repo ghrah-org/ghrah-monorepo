@@ -39,17 +39,17 @@ export const roomWorkspaceStyles = `
 .subject-project .room-sidebar-panel nav {
   flex: none;
   padding: 0.625rem;
-  border-block-start: 1px solid var(--project-border);
+  border-block-start: var(--project-border-width) solid var(--project-border);
 }
 .subject-project .room-sidebar-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.25rem;
+  gap: var(--project-space-1);
   margin-block-end: 0.4375rem;
 }
-.subject-project .room-sidebar-heading h2 { margin: 0; font-size: 0.875rem; }
-.subject-project .room-sidebar-empty { color: var(--project-muted); margin: 0.5rem; }
+.subject-project .room-sidebar-heading h2 { margin: 0; font-size: var(--project-font-size-body); }
+.subject-project .room-sidebar-empty { color: var(--project-muted); margin: var(--project-space-2); }
 .subject-project :where(.room-sidebar-head, .room-sidebar-scroll, .workspace-tabs-scroll) button {
   border: 0;
   background: transparent;
@@ -63,30 +63,30 @@ export const roomWorkspaceStyles = `
 }
 .subject-project :where(.room-sidebar-scroll, .room-sidebar-head) button:focus-visible,
 .subject-project .workspace-tabs-scroll button:focus-visible {
-  outline: 2px solid #6875d8;
+  outline: 2px solid var(--project-focus);
   outline-offset: -2px;
 }
 .subject-project .room-sidebar-toggle { inline-size: 1.75rem; block-size: 1.75rem; border-radius: 0.375rem; }
 .subject-project .room-sidebar-toggle:hover { background: var(--project-hover); }
 .subject-project .room-sidebar-heading .room-sidebar-create,
 .subject-project .room-sidebar-create-form button[type=submit] {
-  padding: 0.25rem 0.4375rem;
+  padding: var(--project-space-1) 0.4375rem;
   border-radius: 0.375rem;
-  background: #5b6ee1;
-  color: #fff;
-  font-size: 0.75rem;
+  background: var(--project-highlight);
+  color: var(--project-on-highlight);
+  font-size: var(--project-font-size-caption);
   white-space: nowrap;
 }
 .subject-project .room-sidebar-create-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 0.25rem;
-  margin-block-end: 0.5rem;
+  gap: var(--project-space-1);
+  margin-block-end: var(--project-space-2);
 }
 .subject-project .room-sidebar-create-form input {
   min-inline-size: 0;
-  padding: 0.25rem;
-  border: 1px solid var(--project-border-strong);
+  padding: var(--project-space-1);
+  border: var(--project-border-width) solid var(--project-border-strong);
   border-radius: 0.375rem;
   background: var(--project-surface);
   color: inherit;
@@ -101,7 +101,7 @@ export const roomWorkspaceStyles = `
   gap: 0.1875rem 0.375rem;
   inline-size: 100%;
   min-block-size: 2rem;
-  padding: 0.3125rem 2rem 0.3125rem 0.5rem;
+  padding: 0.3125rem 2rem 0.3125rem var(--project-space-2);
   border-radius: 0.625rem;
   text-align: start;
 }
@@ -109,8 +109,8 @@ export const roomWorkspaceStyles = `
 .subject-project .room-row-actions > button:hover,
 .subject-project .room-row-menu button:hover { background: var(--project-hover); }
 .subject-project .room-list-row[aria-current=page] {
-  background: var(--project-surface);
-  box-shadow: inset 0.125rem 0 #5b6ee1;
+  background: var(--project-selected);
+  box-shadow: inset 0.125rem 0 var(--project-highlight);
   font-weight: 700;
 }
 .subject-project .room-list-title, .subject-project .workspace-tab-label {
@@ -119,7 +119,7 @@ export const roomWorkspaceStyles = `
   white-space: nowrap;
 }
 .subject-project .room-list-icon, .subject-project .workspace-tab-mark { color: #6875d8; font-weight: 800; }
-.subject-project .room-member-count { color: var(--project-muted); font-size: 0.75rem; }
+.subject-project .room-member-count { color: var(--project-muted); font-size: var(--project-font-size-caption); }
 .subject-project .room-member-stack { display: flex; grid-column: 2 / 4; gap: 0.1875rem; }
 .subject-project .room-member-stack span {
   display: grid;
@@ -138,13 +138,16 @@ export const roomWorkspaceStyles = `
   z-index: 1;
   display: grid;
   min-inline-size: max-content;
-  padding: 0.25rem;
-  border: 1px solid var(--project-border);
-  border-radius: 0.5rem;
+  padding: var(--project-space-1);
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-md);
   background: var(--project-surface);
   box-shadow: 0 0.375rem 1rem rgb(0 0 0 / 12%);
 }
-.subject-project .room-row-menu button { padding: 0.375rem 0.625rem; text-align: start; }
+.subject-project .room-row-menu button {
+  padding: var(--project-control-padding-block) var(--project-control-padding-inline);
+  text-align: start;
+}
 .subject-project .room-sidebar-scroll .project-error { color: var(--project-danger); overflow-wrap: anywhere; }
 .subject-project .project-workspace-bar:has(.workspace-tabs-scroll) { padding: 0; min-inline-size: 0; }
 .subject-project .workspace-tabs-scroll {
@@ -161,17 +164,17 @@ export const roomWorkspaceStyles = `
   flex: 0 0 8.75rem;
   align-items: center;
   min-inline-size: 0;
-  border-inline-end: 1px solid var(--project-border);
+  border-inline-end: var(--project-border-width) solid var(--project-border);
   background: var(--project-chrome);
   color: var(--project-muted);
 }
-.subject-project .workspace-tab--active { background: var(--project-surface); color: var(--project-text); }
+.subject-project .workspace-tab--active { background: var(--project-selected); color: var(--project-text); }
 .subject-project .workspace-tab--active::after {
   position: absolute;
   inset: auto 0.625rem 0;
   block-size: 0.125rem;
   border-radius: 0.125rem 0.125rem 0 0;
-  background: #5b6ee1;
+  background: var(--project-highlight);
   content: "";
 }
 .subject-project .workspace-tab [role=tab] {
@@ -180,13 +183,13 @@ export const roomWorkspaceStyles = `
   align-items: center;
   align-self: stretch;
   min-inline-size: 0;
-  padding: 0 0.25rem 0 0.625rem;
+  padding: 0 var(--project-space-1) 0 0.625rem;
   gap: 0.4375rem;
   text-align: start;
 }
-.subject-project .workspace-tab-close { flex: none; padding: 0.25rem 0.5rem; }
+.subject-project .workspace-tab-close { flex: none; padding: var(--project-space-1) var(--project-space-2); }
 .subject-project .workspace-tab-close:hover { background: var(--project-hover); }
-.subject-project .room-editor { display: grid; justify-items: start; gap: 0.5rem; min-inline-size: 0; }
+.subject-project .room-editor { display: grid; justify-items: start; gap: var(--project-space-2); min-inline-size: 0; }
 .subject-project .room-details-drawer {
   position: fixed;
   inset: 0 0 0 auto;
@@ -198,7 +201,7 @@ export const roomWorkspaceStyles = `
   margin: 0;
   padding: 0;
   border: 0;
-  border-inline-start: 1px solid var(--project-border);
+  border-inline-start: var(--project-border-width) solid var(--project-border);
   background: var(--project-canvas);
   color: var(--project-text);
   box-shadow: -0.5rem 0 2rem rgb(0 0 0 / 20%);
@@ -213,13 +216,13 @@ export const roomWorkspaceStyles = `
   display: flex;
   align-items: start;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--project-space-3);
   padding: 0.875rem;
-  border-block-end: 1px solid var(--project-border);
+  border-block-end: var(--project-border-width) solid var(--project-border);
   background: var(--project-surface);
 }
 .subject-project .room-details-head :where(h2,p) { margin: 0; overflow-wrap: anywhere; }
-.subject-project .room-details-head h2 { font-size: 1rem; }
+.subject-project .room-details-head h2 { font-size: var(--ghrah-ui-font-size-section-title, 1rem); }
 .subject-project .room-details-head p { color: var(--project-muted); }
 .subject-project .room-details-body { overflow: auto; padding: 0.875rem; }
 .subject-project .room-details-body .room-editor { gap: 0.875rem; }
@@ -228,9 +231,9 @@ export const roomWorkspaceStyles = `
 .subject-project .room-details-body label { display: grid; gap: 0.3125rem; }
 .subject-project .room-details-drawer :where(input,select,button) {
   max-inline-size: 100%;
-  border: 1px solid var(--project-border-strong);
+  border: var(--project-border-width) solid var(--project-border-strong);
   border-radius: 0.375rem;
-  padding: 0.375rem 0.625rem;
+  padding: var(--project-control-padding-block) var(--project-control-padding-inline);
   color: inherit;
   background: var(--project-surface);
   font: inherit;
@@ -239,7 +242,7 @@ export const roomWorkspaceStyles = `
 @media (width <= 48rem) {
   .subject-project .subject-navigation-contents { align-items: stretch; }
   .subject-project .room-sidebar-scroll { max-block-size: min(23dvh, 9rem); }
-  .subject-project .room-sidebar-panel nav { padding-block: 0.25rem; overflow-x: auto; }
+  .subject-project .room-sidebar-panel nav { padding-block: var(--project-space-1); overflow-x: auto; }
   .subject-project .room-sidebar-head { min-block-size: 1.75rem; }
   .subject-project .room-navigation--collapsed .room-sidebar-head { justify-content: flex-end; }
   .subject-project .room-sidebar-panel nav ul { display: flex; }

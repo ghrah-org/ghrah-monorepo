@@ -74,6 +74,9 @@ ${callerMode}
     await expect.poll(() => ready, { message: "初始服务图应就绪" }).toBeDefined();
     const url = ready.services.observer.details.observer_url;
     await page.goto(url);
+    const theme = await request.get(`${url}/shell/theme.css`);
+    await expect(theme).toBeOK();
+    expect(await theme.text()).toBe("");
     await expect(page.locator("main > *")).toHaveCount(0);
     await expect(page.locator("footer")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Observer" })).toHaveCount(0);

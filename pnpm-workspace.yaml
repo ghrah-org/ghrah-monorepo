@@ -1,5 +1,6 @@
 packages:
   - ghrah-observer-web
+  - ghrah-web-style
   - ghrah-kernel-node
   - ghrah-subject/web
   - ghrah-agentconf-client/web

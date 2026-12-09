@@ -5,6 +5,7 @@ components = [
     "../ghrah-kernel/component.toml",
     "../ghrah-observer-backend/component.toml",
     "../ghrah-observer-web/component.toml",
+    "../ghrah-web-style/component.toml",
     "../ghrah-subject/component.toml",
 ]
 
@@ -13,6 +14,7 @@ data_dir = ".ghrah-data/subject-project"
 
 [settings.observer]
 web_root = "ghrah-observer-web/dist"
+style_root = "ghrah-web-style/dist"
 
 [settings.observer.asset_roots]
 subject = "ghrah-subject/web/dist"

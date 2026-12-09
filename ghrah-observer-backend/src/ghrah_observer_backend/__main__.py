@@ -35,13 +35,18 @@ async def run() -> None:
         for asset in ("index.html", "app.js", "style.css", "vue.js"):
             if not (shell / asset).is_file():
                 raise ValueError(f"缺少 Observer 构建产物：{asset}")
+        theme_css = None
+        if "style_root" in config:
+            theme_css = Path(config["style_root"]).resolve() / "theme.css"
+            if not theme_css.is_file():
+                raise ValueError(f"缺少样式组件构建产物：{theme_css}")
         assets = {
             key: Path(value).resolve(strict=True) for key, value in config["asset_roots"].items()
         }
         if any(not path.is_dir() for path in assets.values()):
             raise ValueError("构件产物目录无效")
         registry = Registry(worker.caller, assets, config.get("placements"))
-        runner = web.AppRunner(application(registry, shell), shutdown_timeout=0.25)
+        runner = web.AppRunner(application(registry, shell, theme_css), shutdown_timeout=0.25)
         await runner.setup()
         try:
             await web.TCPSite(runner, "127.0.0.1", config.get("port", 0)).start()

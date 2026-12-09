@@ -6,6 +6,7 @@ components = [
     "../ghrah-subject/fixed-agent.toml",
     "../ghrah-observer-backend/component.toml",
     "../ghrah-observer-web/component.toml",
+    "../ghrah-web-style/component.toml",
     "../ghrah-subject/fixed-room.toml",
     "../ghrah-subject/fixed-composer.toml",
 ]
@@ -15,6 +16,7 @@ data_dir = ".ghrah-data/agent-room"
 
 [settings.observer]
 web_root = "ghrah-observer-web/dist"
+style_root = "ghrah-web-style/dist"
 
 [settings.observer.asset_roots]
 room = "ghrah-subject/web/dist"

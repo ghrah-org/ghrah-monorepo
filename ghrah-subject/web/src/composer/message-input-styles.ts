@@ -5,7 +5,7 @@ export const messageInputStyles = `
     gap: var(--spacing-2);
     box-sizing: border-box;
     min-inline-size: 0;
-    border: 1px solid var(--color-border-strong);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-chat-card);
     padding: 0.625rem var(--spacing-3);
     background: var(--color-surface);
@@ -14,7 +14,7 @@ export const messageInputStyles = `
 
   :scope:focus-within {
     border-color: var(--color-selected-line);
-    outline: 1px solid var(--color-selected-line);
+    outline: var(--ghrah-ui-border-width, 1px) solid var(--color-selected-line);
   }
 
   .room-message-input-label {
@@ -42,7 +42,7 @@ export const messageInputStyles = `
     color: inherit;
     resize: none;
     font: inherit;
-    line-height: 1.5;
+    line-height: var(--ghrah-ui-line-height-body, 1.5);
   }
 
   textarea:focus { outline: none; }
@@ -70,7 +70,7 @@ export const messageInputStyles = `
     align-items: center;
     gap: 0.25rem;
     min-inline-size: 0;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     padding: 0.25rem;
     background: var(--color-surface-2);
@@ -83,7 +83,7 @@ export const messageInputStyles = `
 
   :is(select, button) {
     box-sizing: border-box;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     padding: 0.25rem 0.5rem;
     background: var(--color-surface-2);

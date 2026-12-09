@@ -86,7 +86,7 @@ export const detailStyles = `
     flex-direction: column;
     gap: 0.375rem;
     padding: 0.75rem 0;
-    border-top: 1px solid var(--color-border);
+    border-top: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   }
 
   .ability-ops > .ability-op:first-child {
@@ -104,7 +104,7 @@ export const detailStyles = `
 
   .ability-op-key {
     padding: 0 0.3125rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: 0.25rem;
     background: var(--color-surface-2);
     color: var(--color-text-muted);
@@ -190,7 +190,7 @@ export const detailStyles = `
     align-items: center;
     gap: 0.1875rem;
     padding: 0 0.3125rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: 0.25rem;
     background: var(--color-surface-2);
     color: var(--color-text-muted);
@@ -231,7 +231,7 @@ export const detailStyles = `
     align-items: baseline;
     gap: 0.1875rem;
     padding: 0 0.3125rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: 0.25rem;
     color: var(--color-text-muted);
     font-size: 0.6875rem;

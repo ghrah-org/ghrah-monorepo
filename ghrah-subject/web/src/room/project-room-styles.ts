@@ -20,9 +20,9 @@ export const projectRoomStyles = `
     gap: var(--spacing-3);
     min-inline-size: 0;
     min-block-size: 3rem;
-    padding: 0.375rem var(--spacing-3);
+    padding: var(--ghrah-ui-space-control-block, 0.375rem) var(--spacing-3);
     box-sizing: border-box;
-    border-block-end: 1px solid var(--color-border);
+    border-block-end: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   }
 
   .project-room-header-main { min-inline-size: 0; }
@@ -33,7 +33,11 @@ export const projectRoomStyles = `
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .project-room-header h2 { font: 600 1rem/1.4 system-ui, sans-serif; }
+  .project-room-header h2 {
+    font-size: var(--ghrah-ui-font-size-section-title, 1rem);
+    line-height: var(--ghrah-ui-line-height-title, 1.25);
+    font-weight: 600;
+  }
   .project-room-header p { color: var(--color-text-muted); font-size: var(--font-ui-note); }
 
   .room-human-input, .room-human-input fieldset {
@@ -42,7 +46,7 @@ export const projectRoomStyles = `
     min-inline-size: 0;
   }
   .room-human-input fieldset {
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     margin: 0;
     padding: var(--spacing-2);
@@ -57,14 +61,14 @@ export const projectRoomStyles = `
     font: inherit;
     color: var(--color-text);
     background: var(--color-surface);
-    border: 1px solid var(--color-border-strong);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     padding: var(--spacing-2);
   }
 
   :is(.project-room-header, .project-room-pager) button {
     flex: none;
-    border: 1px solid var(--color-border-strong);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-md);
     padding: 0.25rem 0.625rem;
     background: var(--color-surface);
@@ -156,7 +160,7 @@ export const projectRoomStyles = `
     box-sizing: border-box;
     inline-size: 2rem;
     padding: 0;
-    border: 1px solid var(--color-border-strong);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-md);
   }
 
