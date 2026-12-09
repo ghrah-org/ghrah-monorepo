@@ -73,6 +73,7 @@ async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
     async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
         config = worker.configuration
+        publish_action = "publish_ui" if "observer_publication" in config else "publish"
         service = config["service_id"]
         identities = StaticIdentityConfig.from_dict(config["identities"])
         install_root = config.get("ability_install_root")
@@ -148,9 +149,13 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
-                if action == "publish":
+                if action == publish_action:
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    if action == "publish_ui":
+                        from ghrah_observer_backend.publication import publish_ui
+
+                        return await publish_ui(worker.caller, config, arguments)
                     if not config.get("publish_web", False):
                         return ProviderResult({"published": False}, "NO_EFFECT")
                     handle = await worker.caller.open("/observer", actions=["register"])
@@ -220,7 +225,16 @@ async def run() -> None:
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
-                SCHEMES,
+                [
+                    {
+                        **spec,
+                        "actions": [
+                            publish_action if action == "publish" else action
+                            for action in spec["actions"]
+                        ],
+                    }
+                    for spec in SCHEMES
+                ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )

@@ -45,7 +45,9 @@ async def run() -> None:
         }
         if any(not path.is_dir() for path in assets.values()):
             raise ValueError("构件产物目录无效")
-        registry = Registry(worker.caller, assets, config.get("placements"))
+        registry = Registry(
+            worker.caller, assets, config.get("placements"), config.get("observer_publications")
+        )
         runner = web.AppRunner(application(registry, shell, theme_css), shutdown_timeout=0.25)
         await runner.setup()
         try:
@@ -66,19 +68,35 @@ async def run() -> None:
 
             async def invoke(context: ProviderContext, action: str, args: dict) -> ProviderResult:
                 if action == "register":
-                    await registry.publish(context, args)
-                    return ProviderResult({"registered": True}, "EFFECT_OCCURRED")
+                    changed = await registry.publish(context, args)
+                    return ProviderResult(
+                        {
+                            "registered": True,
+                            **({"changed": changed} if "generation" in args else {}),
+                        },
+                        "EFFECT_OCCURRED" if changed else "NO_EFFECT",
+                    )
                 if context.principal != config["administrator"]:
                     raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
                 if action == "ready":
                     return ProviderResult({"observer_url": url}, "NO_EFFECT")
                 if action == "admit":
-                    admitted = registry.admit(args["service"], args["domain_id"])
+                    if "generation" in args:
+                        admitted = await registry.admit_managed(
+                            args["service"], args["domain_id"], args["generation"]
+                        )
+                    else:
+                        admitted = registry.admit(args["service"], args["domain_id"])
                     return ProviderResult(
                         {"admitted": admitted}, "EFFECT_OCCURRED" if admitted else "NO_EFFECT"
                     )
                 if action == "withdraw":
-                    withdrawn = await registry.withdraw(args["domain_id"])
+                    if "generation" in args:
+                        withdrawn = await registry.withdraw_managed(
+                            args["service"], args["domain_id"], args["generation"]
+                        )
+                    else:
+                        withdrawn = await registry.withdraw(args["domain_id"])
                     return ProviderResult(
                         {"withdrawn": withdrawn}, "EFFECT_OCCURRED" if withdrawn else "NO_EFFECT"
                     )

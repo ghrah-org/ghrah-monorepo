@@ -79,6 +79,9 @@ async def run() -> None:
     """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
     async with connect_worker() as worker:
         config = worker.configuration
+        publish_action = "publish_ui" if "observer_publication" in config else "publish"
+        observer = (config.get("observer_publication") or {}).get("target", "observer")
+        observer_principal = Subject("ghrah", observer, "service").ref
         subject_config = SubjectConfig.from_env(config, os.environ)
         logging.basicConfig(level=subject_config.log_level)
         if "workspace_roots" in config:
@@ -124,7 +127,9 @@ async def run() -> None:
             raise ValueError("agentconf_api_formats 必须是非空接口格式列表")
         identities = StaticIdentityConfig.from_dict(config["identities"])
         try:
-            observer_actions = identities.grant(OBSERVER, "system", service)["allowed_actions"]
+            observer_actions = identities.grant(observer_principal, "system", service)[
+                "allowed_actions"
+            ]
         except ValueError:
             observer_actions = []
         usage_enabled = bool(agent_routes) and AGENT_USAGE in observer_actions
@@ -214,7 +219,7 @@ async def run() -> None:
                     resource = path
                 else:
                     raise ProviderFault("NOT_FOUND", "Subject 管理资源不存在", effect="NO_EFFECT")
-                if resource == BROWSER and context.principal != OBSERVER:
+                if resource == BROWSER and context.principal != observer_principal:
                     raise ProviderFault(
                         "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
                     )
@@ -287,9 +292,13 @@ async def run() -> None:
                     return (
                         ProviderResult(workspace.value, "EFFECT_OCCURRED") if changed else workspace
                     )
-                if action == "publish":
+                if action == publish_action:
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    if action == "publish_ui":
+                        from ghrah_observer_backend.publication import publish_ui
+
+                        return await publish_ui(worker.caller, config, arguments)
                     handle = await worker.caller.open("/observer", actions=["register"])
                     try:
                         await worker.caller.call(
@@ -345,7 +354,10 @@ async def run() -> None:
                     finally:
                         await worker.caller.close(handle)
                     return ProviderResult({"published": True}, "EFFECT_OCCURRED")
-                if context.provider_object_id == BROWSER and context.principal != OBSERVER:
+                if (
+                    context.provider_object_id == BROWSER
+                    and context.principal != observer_principal
+                ):
                     raise ProviderFault(
                         "ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT"
                     )
@@ -417,7 +429,16 @@ async def run() -> None:
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
-                SCHEMES,
+                [
+                    {
+                        **spec,
+                        "actions": [
+                            publish_action if action == "publish" else action
+                            for action in spec["actions"]
+                        ],
+                    }
+                    for spec in SCHEMES
+                ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )

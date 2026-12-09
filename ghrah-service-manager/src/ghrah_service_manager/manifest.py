@@ -27,6 +27,7 @@ from ghrah_kernel.worker import CALLER_IPC_ENV
 
 from . import subject_environment
 from .agent_intents import resolve_data_dir as resolve_intent_dir
+from .recovery import StartPolicy
 
 _NAMESPACE_SCHEME = NAMESPACE_SCHEMES[0]
 _NAMESPACE_ENTRY = "ghrah_kernel.integration.entry"
@@ -44,6 +45,8 @@ class Service:
     schemes: list[dict]
     bindings: tuple[ServiceBinding, ...]
     definition: tuple[str, str] | None = None
+    start_policy: StartPolicy = StartPolicy()
+    observer_target: str | None = None
 
     def lifecycle_scheme(self, action: str) -> str | None:
         """返回声明了某生命周期动作的方案名。"""
@@ -318,7 +321,10 @@ def _service(
         "entry_grants",
         "agent_control",
     }
-    if (reserved | {"component_config", "instance_storage"}) & settings.keys():
+    if (
+        reserved
+        | {"component_config", "instance_storage", "observer_publication", "observer_publications"}
+    ) & settings.keys():
         raise ValueError("服务设置不能覆盖装配器持有的身份与入口字段")
     schemes = []
     if not isinstance(raw["schemes"], dict) or not isinstance(raw.get("bindings", {}), dict):
@@ -353,9 +359,19 @@ def _service(
         "service_id": key,
         "administrator": administrator,
     }
-    for field in ("component_config", "instance_storage"):
+    for field in (
+        "component_config",
+        "instance_storage",
+        "observer_publication",
+        "observer_publications",
+    ):
         if field in raw:
             configuration[field] = raw[field]
+    if any(
+        spec["contract"] == LIFECYCLE_CONTRACT and "publish_ui" in spec["actions"]
+        for spec in schemes
+    ):
+        configuration.setdefault("observer_publication", None)
     direct = raw["launch"]["module"] is None
     if direct:
         principals = {
@@ -380,4 +396,6 @@ def _service(
         schemes,
         tuple(bindings),
         raw.get("definition"),
+        raw.get("start_policy", StartPolicy()),
+        raw.get("observer_target"),
     )

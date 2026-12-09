@@ -15,8 +15,15 @@ actions = ["list"]
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish"]
+actions = ["publish_ui"]
 
 [dependencies.agent-runtime]
 
-[dependencies.observer]
+[observer.web]
+module = "room.js"
+node = "room.default"
+slots = ["composer"]
+scheme = "room"
+
+[observer.web.routes]
+list = { method = "GET", path = "/api/room/chat", action = "list" }

@@ -20,6 +20,8 @@ from .manifest import (
     _name,
     _python_caller_modes,
 )
+from .observer_plan import install_publications
+from .recovery import StartPolicy
 from .release_files import ReleaseFiles, release_path
 
 _RESERVED_SETTINGS = {
@@ -135,7 +137,7 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
             "configuration",
             "projections",
         },
-        {"python_caller_ipc"},
+        {"python_caller_ipc", "lifecycle", "restart"},
     )
     definition = service["definition"]
     _fields(definition, {"component", "id", "path"})
@@ -167,6 +169,9 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
     provider = {
         "definition": (definition["component"], definition["id"]),
         "provider": service["provider"],
+        "start_policy": StartPolicy.from_plan(
+            service.get("lifecycle", {}), service.get("restart", {"policy": "never"})
+        ),
         "kind": service["kind"],
         "schemes": service["schemes"],
         "bindings": service["bindings"],
@@ -231,7 +236,7 @@ def _load_runtime_plan(
             "templates",
             "access",
         },
-        {"project_agents"},
+        {"project_agents", "observer_publications"},
     )
     if plan["kind"] != "runtime-plan" or type(plan["schema"]) is not int or plan["schema"] != 2:
         raise ValueError("需要正式的 runtime-plan Schema 2，请重新构建发行版")
@@ -240,8 +245,14 @@ def _load_runtime_plan(
         raise ValueError(f"运行描述的目标与当前平台 {target} 不一致")
     system = plan["system"]
     _fields(
-        system, {"manager", "kernel", "python"}, {"names", "python_version", "python_caller_ipc"}
+        system,
+        {"manager", "kernel", "python"},
+        {"names", "python_version", "python_caller_ipc", "startup_timeout_ms"},
     )
+    if "startup_timeout_ms" in system and (
+        type(system["startup_timeout_ms"]) is not int or system["startup_timeout_ms"] <= 0
+    ):
+        raise ValueError("system.startup_timeout_ms 须为正整数")
     if system["python"] != platform.python_version():
         raise ValueError("运行描述要求不同版本的 Python")
     wheels = plan["wheels"]
@@ -279,6 +290,14 @@ def _load_runtime_plan(
             raise ValueError(f"services.{key}: 依赖须引用普通服务")
         settings[key] = _settings(key, instance, files, roots)
     _check_names(names, services, providers, system)
+    if any(providers[key]["start_policy"].max_attempts for key in templates):
+        raise ValueError("Project Agent 模板使用独立的恢复策略")
+    if names is not None and providers[names]["start_policy"].max_attempts:
+        raise ValueError("命名根随整实例恢复")
+    publications = plan.get("observer_publications", {})
+    if not isinstance(publications, dict) or not publications.keys() <= services.keys():
+        raise ValueError("observer_publications 只接受普通服务登记")
+    install_publications(publications, providers, settings, files)
     access = []
     for rule in plan["access"]:
         _fields(rule, {"subject", "resource", "actions", "sources"})

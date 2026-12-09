@@ -17,3 +17,6 @@ contract = "ghrah.service-lifecycle/v1"
 actions = [
     "ready", "admit", "withdraw",
 ]
+
+[restart]
+policy = "on-failure"

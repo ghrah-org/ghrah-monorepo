@@ -86,11 +86,16 @@ async def run() -> None:
     async with connect_worker() as worker:
         caller = worker.caller
         config = worker.configuration
+        publish_action = "publish_ui" if "observer_publication" in config else "publish"
         service_id = config["service_id"]
         surface = SURFACES[config["provider"]]
         schemes = [
             {"name": surface.scheme, "contract": surface.contract, "actions": [surface.action]},
-            {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["publish"]},
+            {
+                "name": "lifecycle",
+                "contract": "ghrah.service-lifecycle/v1",
+                "actions": [publish_action],
+            },
         ]
         identities = StaticIdentityConfig.from_dict(config["identities"])
 
@@ -113,10 +118,14 @@ async def run() -> None:
             }
 
         async def invoke(context: ProviderContext, action: str, args: dict) -> ProviderResult:
-            if action != "publish":
+            if action != publish_action:
                 return await _forward(caller, context, action, args)
             if context.principal != config["administrator"]:
                 raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+            if action == "publish_ui":
+                from ghrah_observer_backend.publication import publish_ui
+
+                return await publish_ui(caller, config, args)
             handle = await caller.open("/observer", actions=["register"])
             try:
                 await caller.call(

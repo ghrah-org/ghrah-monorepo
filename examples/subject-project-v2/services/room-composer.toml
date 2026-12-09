@@ -15,8 +15,17 @@ actions = ["append"]
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish"]
+actions = ["publish_ui"]
 
-[dependencies.observer]
+[dependencies.agent-runtime]
 
-[dependencies.room]
+[observer.web]
+module = "composer.js"
+node = "room.composer"
+scheme = "composer"
+
+[observer.web.routes]
+append = { method = "POST", path = "/api/room/chat", action = "append" }
+
+[restart]
+policy = "on-failure"

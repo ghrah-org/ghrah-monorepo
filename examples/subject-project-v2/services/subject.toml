@@ -4,7 +4,6 @@ id = "subject"
 provider = "project"
 service_kind = "project"
 entry = { type = "python-module", artifact = "wheel", module = "ghrah_subject" }
-dependencies.observer = { definition = "observer", component = "ghrah-observer-backend" }
 
 [schemes.project]
 contract = "ghrah.projects/v1"
@@ -45,7 +44,7 @@ actions = [
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
 actions = [
-    "publish", "admit", "withdraw",
+    "publish_ui", "admit", "withdraw",
     "check_agent_start",
 ]
 
@@ -62,3 +61,116 @@ contract = "ghrah.project-agent-access/v1"
 actions = [
     "resolve",
 ]
+
+[observer.project]
+module = "project.js"
+node = "project.management"
+slots = ["project", "navigation", "room", "agent-manager"]
+scheme = "project"
+resource = "/browser"
+
+[observer.project.routes]
+project-list = { method = "POST", path = "/api/subject/project/project-list", action = "project_list" }
+project-create = { method = "POST", path = "/api/subject/project/project-create", action = "project_create" }
+project-get = { method = "POST", path = "/api/subject/project/project-get", action = "project_get" }
+project-update = { method = "POST", path = "/api/subject/project/project-update", action = "project_update" }
+project-archive = { method = "POST", path = "/api/subject/project/project-archive", action = "project_archive" }
+project-restore = { method = "POST", path = "/api/subject/project/project-restore", action = "project_restore" }
+room-list = { method = "POST", path = "/api/subject/project/room-list", action = "room_list" }
+room-create = { method = "POST", path = "/api/subject/project/room-create", action = "room_create" }
+room-get = { method = "POST", path = "/api/subject/project/room-get", action = "room_get" }
+room-update = { method = "POST", path = "/api/subject/project/room-update", action = "room_update" }
+room-archive = { method = "POST", path = "/api/subject/project/room-archive", action = "room_archive" }
+room-restore = { method = "POST", path = "/api/subject/project/room-restore", action = "room_restore" }
+workspace-list = { method = "POST", path = "/api/subject/project/workspace-list", action = "workspace_list" }
+workspace-attach = { method = "POST", path = "/api/subject/project/workspace-attach", action = "workspace_attach" }
+workspace-set-default = { method = "POST", path = "/api/subject/project/workspace-set-default", action = "workspace_set_default" }
+workspace-get = { method = "POST", path = "/api/subject/project/workspace-get", action = "workspace_get" }
+workspace-update = { method = "POST", path = "/api/subject/project/workspace-update", action = "workspace_update" }
+workspace-detach = { method = "POST", path = "/api/subject/project/workspace-detach", action = "workspace_detach" }
+
+[observer.abilities]
+module = "project.js"
+node = "project.management"
+slots = ["project", "navigation", "room", "agent-manager"]
+scheme = "project"
+resource = "/browser"
+
+[observer.abilities.routes]
+project-list = { method = "POST", path = "/api/subject/project/project-list", action = "project_list" }
+project-create = { method = "POST", path = "/api/subject/project/project-create", action = "project_create" }
+project-get = { method = "POST", path = "/api/subject/project/project-get", action = "project_get" }
+project-update = { method = "POST", path = "/api/subject/project/project-update", action = "project_update" }
+project-archive = { method = "POST", path = "/api/subject/project/project-archive", action = "project_archive" }
+project-restore = { method = "POST", path = "/api/subject/project/project-restore", action = "project_restore" }
+room-list = { method = "POST", path = "/api/subject/project/room-list", action = "room_list" }
+room-create = { method = "POST", path = "/api/subject/project/room-create", action = "room_create" }
+room-get = { method = "POST", path = "/api/subject/project/room-get", action = "room_get" }
+room-update = { method = "POST", path = "/api/subject/project/room-update", action = "room_update" }
+room-archive = { method = "POST", path = "/api/subject/project/room-archive", action = "room_archive" }
+room-restore = { method = "POST", path = "/api/subject/project/room-restore", action = "room_restore" }
+workspace-list = { method = "POST", path = "/api/subject/project/workspace-list", action = "workspace_list" }
+workspace-attach = { method = "POST", path = "/api/subject/project/workspace-attach", action = "workspace_attach" }
+workspace-set-default = { method = "POST", path = "/api/subject/project/workspace-set-default", action = "workspace_set_default" }
+workspace-get = { method = "POST", path = "/api/subject/project/workspace-get", action = "workspace_get" }
+workspace-update = { method = "POST", path = "/api/subject/project/workspace-update", action = "workspace_update" }
+workspace-detach = { method = "POST", path = "/api/subject/project/workspace-detach", action = "workspace_detach" }
+ability-choices = { method = "POST", path = "/api/subject/project/ability-choices", action = "ability_choices" }
+project-agent-list = { method = "POST", path = "/api/subject/project/project-agent-list", action = "project_agent_list", timeout_ms = 12000 }
+project-agent-create = { method = "POST", path = "/api/subject/project/project-agent-create", action = "project_agent_create", timeout_ms = 12000 }
+project-agent-get = { method = "POST", path = "/api/subject/project/project-agent-get", action = "project_agent_get", timeout_ms = 12000 }
+project-agent-update = { method = "POST", path = "/api/subject/project/project-agent-update", action = "project_agent_update", timeout_ms = 12000 }
+project-agent-archive = { method = "POST", path = "/api/subject/project/project-agent-archive", action = "project_agent_archive", timeout_ms = 12000 }
+project-agent-configure = { method = "POST", path = "/api/subject/project/project-agent-configure", action = "project_agent_configure", timeout_ms = 12000 }
+project-agent-start = { method = "POST", path = "/api/subject/project/project-agent-start", action = "project_agent_start", timeout_ms = 12000 }
+project-agent-stop = { method = "POST", path = "/api/subject/project/project-agent-stop", action = "project_agent_stop", timeout_ms = 12000 }
+project-agent-delete = { method = "POST", path = "/api/subject/project/project-agent-delete", action = "project_agent_delete", timeout_ms = 12000 }
+room-member-list = { method = "POST", path = "/api/subject/project/room-member-list", action = "room_member_list" }
+room-member-add = { method = "POST", path = "/api/subject/project/room-member-add", action = "room_member_add" }
+room-member-remove = { method = "POST", path = "/api/subject/project/room-member-remove", action = "room_member_remove" }
+project-agent-usage = { method = "POST", path = "/api/subject/project/project-agent-usage", action = "project_agent_usage", timeout_ms = 12000 }
+project-agent-sessions = { method = "POST", path = "/api/subject/project/project-agent-sessions", action = "project_agent_sessions", timeout_ms = 12000 }
+project-agent-session-history = { method = "POST", path = "/api/subject/project/project-agent-session-history", action = "project_agent_session_history", timeout_ms = 12000 }
+project-agent-chain-branches = { method = "POST", path = "/api/subject/project/project-agent-chain-branches", action = "project_agent_chain_branches", timeout_ms = 12000 }
+project-agent-chain-history = { method = "POST", path = "/api/subject/project/project-agent-chain-history", action = "project_agent_chain_history", timeout_ms = 12000 }
+project-agent-chain-node = { method = "POST", path = "/api/subject/project/project-agent-chain-node", action = "project_agent_chain_node", timeout_ms = 12000 }
+project-agent-context-create = { method = "POST", path = "/api/subject/project/project-agent-context-create", action = "project_agent_context_create", timeout_ms = 12000 }
+project-agent-context-compact = { method = "POST", path = "/api/subject/project/project-agent-context-compact", action = "project_agent_context_compact", timeout_ms = 12000 }
+project-agent-chain-fork = { method = "POST", path = "/api/subject/project/project-agent-chain-fork", action = "project_agent_chain_fork", timeout_ms = 12000 }
+project-agent-context-status = { method = "POST", path = "/api/subject/project/project-agent-context-status", action = "project_agent_context_status", timeout_ms = 12000 }
+project-agent-branch-configuration = { method = "POST", path = "/api/subject/project/project-agent-branch-configuration", action = "project_agent_branch_configuration", timeout_ms = 12000 }
+project-agent-branch-configure = { method = "POST", path = "/api/subject/project/project-agent-branch-configure", action = "project_agent_branch_configure", timeout_ms = 12000, request_body_bytes = 393216 }
+project-agent-turn-pause = { method = "POST", path = "/api/subject/project/project-agent-turn-pause", action = "project_agent_turn_pause", timeout_ms = 12000 }
+project-agent-turn-resume = { method = "POST", path = "/api/subject/project/project-agent-turn-resume", action = "project_agent_turn_resume", timeout_ms = 12000 }
+project-agent-turn-abort = { method = "POST", path = "/api/subject/project/project-agent-turn-abort", action = "project_agent_turn_abort", timeout_ms = 12000 }
+project-agent-execution-configure = { method = "POST", path = "/api/subject/project/project-agent-execution-configure", action = "project_agent_execution_configure", timeout_ms = 12000 }
+project-agent-branch-compaction-status = { method = "POST", path = "/api/subject/project/project-agent-branch-compaction-status", action = "project_agent_branch_compaction_status", timeout_ms = 12000 }
+project-agent-branch-compact = { method = "POST", path = "/api/subject/project/project-agent-branch-compact", action = "project_agent_branch_compact", timeout_ms = 12000 }
+project-agent-ability-list = { method = "POST", path = "/api/subject/project/project-agent-ability-list", action = "project_agent_ability_list", timeout_ms = 12000 }
+project-agent-ability-grant = { method = "POST", path = "/api/subject/project/project-agent-ability-grant", action = "project_agent_ability_grant", timeout_ms = 12000 }
+project-agent-ability-revoke = { method = "POST", path = "/api/subject/project/project-agent-ability-revoke", action = "project_agent_ability_revoke", timeout_ms = 12000 }
+project-agent-ability-bind = { method = "POST", path = "/api/subject/project/project-agent-ability-bind", action = "project_agent_ability_bind", timeout_ms = 12000 }
+project-agent-ability-unbind = { method = "POST", path = "/api/subject/project/project-agent-ability-unbind", action = "project_agent_ability_unbind", timeout_ms = 12000 }
+workspace-agent-get = { method = "POST", path = "/api/subject/project/workspace-agent-get", action = "workspace_agent_get" }
+workspace-agent-configure = { method = "POST", path = "/api/subject/project/workspace-agent-configure", action = "workspace_agent_configure" }
+template-list = { method = "POST", path = "/api/subject/agent-templates/list", action = "template_list" }
+template-get = { method = "POST", path = "/api/subject/agent-templates/get", action = "template_get" }
+template-revisions = { method = "POST", path = "/api/subject/agent-templates/revisions", action = "template_revisions" }
+template-create = { method = "POST", path = "/api/subject/agent-templates/create", action = "template_create" }
+template-update = { method = "POST", path = "/api/subject/agent-templates/update", action = "template_update" }
+template-archive = { method = "POST", path = "/api/subject/agent-templates/archive", action = "template_archive" }
+template-endpoints = { method = "POST", path = "/api/subject/agent-templates/endpoints", action = "template_endpoints" }
+room-attachment-reserve = { method = "POST", path = "/api/project-room/attachment-reserve", action = "room_attachment_reserve" }
+room-attachment-read = { method = "POST", path = "/api/project-room/attachment-read", action = "room_attachment_read" }
+room-attachment-begin = { method = "POST", path = "/api/project-room/attachment-upload", action = "room_attachment_begin", upload = { append = "room_attachment_append", finish = "room_attachment_finish", abort = "room_attachment_abort", max_bytes = 8388608, requires_upload_token = true } }
+appearance-read = { method = "GET", path = "/api/subject/appearance", action = "appearance_read" }
+appearance-save = { method = "POST", path = "/api/subject/appearance/save", action = "appearance_save" }
+appearance-image-read = { method = "POST", path = "/api/subject/appearance/image", action = "appearance_image_read" }
+appearance-upload-abort = { method = "POST", path = "/api/subject/appearance/discard", action = "appearance_upload_abort" }
+appearance-upload-begin = { method = "POST", path = "/api/subject/appearance/upload", action = "appearance_upload_begin", upload = { append = "appearance_upload_append", finish = "appearance_upload_finish", abort = "appearance_upload_abort", max_bytes = 8388608 } }
+room-chat-read = { method = "POST", path = "/api/project-room/transcript", action = "room_chat_read" }
+room-chat-send = { method = "POST", path = "/api/project-room/messages", action = "room_chat_send" }
+room-member-set-default-branch = { method = "POST", path = "/api/project-room/default-branch", action = "room_member_set_default_branch" }
+room-chat-archive-history = { method = "POST", path = "/api/project-room/transcript/archive", action = "room_chat_archive_history" }
+room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond" }
+instance-storage-read = { method = "GET", path = "/api/subject/instance-storage", action = "instance_storage_read" }

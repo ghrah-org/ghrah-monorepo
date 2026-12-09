@@ -67,7 +67,6 @@ definition = "room"
 
 [services.room.dependencies]
 agent-runtime = "agent-runtime"
-observer = "observer"
 
 [services.room.bindings.chat]
 path = "/room/default"
@@ -78,16 +77,11 @@ component = "ghrah-subject"
 definition = "room-composer"
 
 [services.room-composer.dependencies]
-observer = "observer"
-room = "room"
+agent-runtime = "agent-runtime"
 
 [services.room-composer.bindings.composer]
 path = "/room/composer"
 scheme = "composer"
-
-[settings.observer.placements.room-composer]
-parent = "room"
-slot = "composer"
 
 [projections.observer.web-root]
 kind = "artifact"
@@ -101,18 +95,6 @@ component = "subject-project-web"
 artifact = "style"
 to = "/style_root"
 
-[projections.observer.room]
-kind = "artifact"
-component = "subject-project-web"
-artifact = "subject"
-to = "/asset_roots/room"
-
-[projections.observer.room-composer]
-kind = "artifact"
-component = "subject-project-web"
-artifact = "subject"
-to = "/asset_roots/room-composer"
-
 [projections.agent-runtime.data-dir]
 kind = "instance-path"
 base = "data"
@@ -120,33 +102,9 @@ path = "agent-room"
 to = "/data_dir"
 
 [[access]]
-subject = "observer"
-resource = "room"
-actions = ["list"]
-reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
-
-[[access]]
-subject = "room"
-resource = "observer"
-actions = ["register"]
-reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
-
-[[access]]
 subject = "room"
 resource = "agent-runtime"
 actions = ["list"]
-reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
-
-[[access]]
-subject = "observer"
-resource = "room-composer"
-actions = ["append"]
-reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
-
-[[access]]
-subject = "room-composer"
-resource = "observer"
-actions = ["register"]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 
 [[access]]
@@ -154,3 +112,18 @@ subject = "room-composer"
 resource = "agent-runtime"
 actions = ["append"]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[integrations.observer.room]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+assets = { component = "subject-project-web", artifact = "subject" }
+binding = "chat"
+
+[integrations.observer.room-composer]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+assets = { component = "subject-project-web", artifact = "subject" }
+binding = "composer"
+placement = { parent = "room", slot = "composer" }

@@ -24,6 +24,9 @@ async def run() -> None:
     """装配受信配置源，按句柄分离管理和只读目录。"""
     async with connect_worker() as worker:
         configuration = worker.configuration
+        publish_action = "publish_ui" if "observer_publication" in configuration else "publish"
+        observer = (configuration.get("observer_publication") or {}).get("target", "observer")
+        observer_principal = Subject("ghrah", observer, "service").ref
         service = configuration["service_id"]
         identities = StaticIdentityConfig.from_dict(configuration["identities"])
         database = configuration.get("agentconf_db_path")
@@ -40,7 +43,10 @@ async def run() -> None:
                 BROWSER,
             ):
                 raise ProviderFault("NOT_FOUND", "模型配置资源不存在", effect="NO_EFFECT")
-            if path == BROWSER and (not publish_web or context.principal != OBSERVER):
+            if path == BROWSER and (
+                not (publish_web or configuration.get("observer_publication"))
+                or context.principal != observer_principal
+            ):
                 raise ProviderFault("ACCESS_DENIED", "浏览器入口仅供 Observer", effect="NO_EFFECT")
             try:
                 grant = identities.grant(context.principal, "system", service)
@@ -60,12 +66,16 @@ async def run() -> None:
             }
 
         async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
-            if action == "publish":
+            if action == publish_action:
                 if context.principal != configuration["administrator"]:
                     raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                if action == "publish_ui":
+                    from ghrah_observer_backend.publication import publish_ui
+
+                    return await publish_ui(worker.caller, configuration, arguments)
                 if not publish_web:
                     return ProviderResult({"published": False}, "NO_EFFECT")
-                allowed = identities.grant(OBSERVER, "system", service)["allowed_actions"]
+                allowed = identities.grant(observer_principal, "system", service)["allowed_actions"]
                 routes = [
                     {
                         "method": "POST",
@@ -110,7 +120,16 @@ async def run() -> None:
         provider = Provider(
             worker.endpoint,
             worker.enrollment,
-            SCHEMES,
+            [
+                {
+                    **spec,
+                    "actions": [
+                        publish_action if action == "publish" else action
+                        for action in spec["actions"]
+                    ],
+                }
+                for spec in SCHEMES
+            ],
             open_handler=open_resource,
             invoke_handler=invoke,
         )

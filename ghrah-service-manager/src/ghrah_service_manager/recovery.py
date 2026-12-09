@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: Apache-2.0
+"""普通服务的单次启动期限和本次运行内的自动恢复预算。"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from ghrah_kernel.client import RemoteError
+
+if TYPE_CHECKING:
+    from .services import ServiceManager
+
+_TRANSIENT = {
+    "DEADLINE_EXCEEDED",
+    "DOMAIN_RETIRED",
+    "ENDPOINT_LOST",
+    "PROVIDER_UNAVAILABLE",
+    "STALE_REFERENCE",
+    "TIMEOUT",
+    "WAIT_TIMEOUT",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class StartPolicy:
+    """由安装代选定的启动与恢复策略。"""
+
+    timeout_ms: int = 30000
+    delay_ms: int = 1000
+    max_attempts: int = 0
+    reset_after_ms: int = 60000
+
+    @classmethod
+    def from_plan(cls, lifecycle: dict, restart: dict) -> StartPolicy:
+        """在预检和启动时都校验数值、字段和默认值。"""
+        if not isinstance(lifecycle, dict) or lifecycle.keys() - {"start_timeout_ms"}:
+            raise ValueError("lifecycle: 启动期限声明无效")
+        if not isinstance(restart, dict) or restart.get("policy") not in ("never", "on-failure"):
+            raise ValueError("restart: 需要 never 或 on-failure")
+        supported = {"policy", "delay_ms", "max_attempts", "reset_after_ms"}
+        if restart.keys() - supported or (restart["policy"] == "never" and len(restart) != 1):
+            raise ValueError("restart: 重试参数与策略不符")
+        values = (lifecycle.get("start_timeout_ms", 30000),) + tuple(
+            restart.get(key, default)
+            for key, default in (("delay_ms", 1000), ("max_attempts", 3), ("reset_after_ms", 60000))
+        )
+        if any(type(value) is not int or value <= 0 for value in values):
+            raise ValueError("服务启动与重试参数须为正整数")
+        timeout, delay, attempts, reset = values
+        return cls(timeout, delay, attempts if restart["policy"] == "on-failure" else 0, reset)
+
+
+def retryable(error: BaseException) -> bool:
+    """只对可核对的暂时性故障安排自动重试。"""
+    if isinstance(error, RemoteError):
+        return error.code in _TRANSIENT
+    return isinstance(error, (TimeoutError, ConnectionError))
+
+
+@dataclass(slots=True)
+class Recovery:
+    """一个逻辑服务的连续重试状态。"""
+
+    attempts: int = 0
+    ready_at: float | None = None
+    next_at: float | None = None
+    last_error: str | None = None
+    wake: asyncio.Event | None = None
+
+    def mark_failure(self, policy: StartPolicy, reason: str) -> None:
+        """只在旧业务域稳定存活达到要求时重置预算。"""
+        now = asyncio.get_running_loop().time()
+        if self.ready_at is not None and (now - self.ready_at) * 1000 >= policy.reset_after_ms:
+            self.attempts = 0
+        self.ready_at = None
+        self.last_error = reason
+
+    async def backoff(self, policy: StartPolicy) -> bool:
+        """在图锁外等待，停止请求打断退避。"""
+        if self.attempts >= policy.max_attempts:
+            return False
+        delay = policy.delay_ms / 1000
+        self.wake = asyncio.Event()
+        self.next_at = asyncio.get_running_loop().time() + delay
+        try:
+            async with asyncio.timeout(delay):
+                await self.wake.wait()
+        except TimeoutError:
+            return True
+        finally:
+            self.wake = None
+            self.next_at = None
+        return False
+
+    def snapshot(self) -> dict:
+        """投影运行期重试状态，等待时间使用单调时钟。"""
+        remaining = (
+            max(0, round((self.next_at - asyncio.get_running_loop().time()) * 1000))
+            if self.next_at is not None
+            else None
+        )
+        return {
+            "restart_attempts": self.attempts,
+            "next_retry_in_ms": remaining,
+            "last_failure": self.last_error,
+        }
+
+
+async def start_job(manager: ServiceManager, key: str, recovering: bool) -> dict:
+    try:
+        manager._check_agent(key, None)
+        if key not in manager.services:
+            raise ValueError(f"未知服务：{key}")
+        recovery = manager._recovery.setdefault(key, Recovery())
+        policy = manager.services[key].start_policy
+        if not recovering and key not in manager._running:
+            recovery.attempts = 0
+        automatic = recovering
+        while True:
+            if automatic:
+                if not await recovery.backoff(policy):
+                    raise RuntimeError(recovery.last_error or f"服务恢复已取消：{key}")
+                manager._check_start_intent(key)
+            try:
+                result = await manager.enable(key, modern=True, automatic=automatic)
+            except (ValueError, RuntimeError, OSError) as exc:
+                recovery.mark_failure(policy, manager.failed.get(key) or str(exc))
+                if (
+                    not retryable(exc)
+                    or key in manager._running
+                    or key in manager._unconfirmed
+                    or manager._desired.get(key) != "running"
+                    or manager._closing
+                    or recovery.attempts >= policy.max_attempts
+                ):
+                    if retryable(exc) and recovery.attempts:
+                        raise RuntimeError(
+                            f"{key} 启动失败，自动重试 {recovery.attempts} 次："
+                            f"{recovery.last_error}"
+                        ) from exc
+                    raise
+                automatic = True
+            else:
+                if result["changed"]:
+                    recovery.ready_at = asyncio.get_running_loop().time()
+                return {**manager._runtime_status(key), "changed": result["changed"]}
+    finally:
+        manager._starts.pop(key, None)

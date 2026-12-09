@@ -23,8 +23,39 @@ actions = [
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish"]
+actions = ["publish_ui"]
 
-[dependencies.observer]
+[observer.web]
+module = "connections.js"
+node = "agentconf.connections"
+scheme = "agentconf"
+resource = "/browser"
 
-[dependencies.subject-settings]
+[observer.web.routes]
+status = { method = "POST", path = "/api/agentconf/status", action = "status" }
+provider-list = { method = "POST", path = "/api/agentconf/provider-list", action = "provider_list" }
+provider-get = { method = "POST", path = "/api/agentconf/provider-get", action = "provider_get" }
+provider-create = { method = "POST", path = "/api/agentconf/provider-create", action = "provider_create" }
+provider-update = { method = "POST", path = "/api/agentconf/provider-update", action = "provider_update" }
+provider-delete = { method = "POST", path = "/api/agentconf/provider-delete", action = "provider_delete" }
+provider-references = { method = "POST", path = "/api/agentconf/provider-references", action = "provider_references" }
+endpoint-list = { method = "POST", path = "/api/agentconf/endpoint-list", action = "endpoint_list" }
+endpoint-get = { method = "POST", path = "/api/agentconf/endpoint-get", action = "endpoint_get" }
+endpoint-create = { method = "POST", path = "/api/agentconf/endpoint-create", action = "endpoint_create" }
+endpoint-update = { method = "POST", path = "/api/agentconf/endpoint-update", action = "endpoint_update" }
+endpoint-delete = { method = "POST", path = "/api/agentconf/endpoint-delete", action = "endpoint_delete" }
+endpoint-resolve = { method = "POST", path = "/api/agentconf/endpoint-resolve", action = "endpoint_resolve" }
+capability-list = { method = "POST", path = "/api/agentconf/capability-list", action = "capability_list" }
+capability-get = { method = "POST", path = "/api/agentconf/capability-get", action = "capability_get" }
+mcp-provider-list = { method = "POST", path = "/api/agentconf/mcp-provider-list", action = "mcp_provider_list" }
+mcp-provider-get = { method = "POST", path = "/api/agentconf/mcp-provider-get", action = "mcp_provider_get" }
+mcp-provider-create = { method = "POST", path = "/api/agentconf/mcp-provider-create", action = "mcp_provider_create" }
+mcp-provider-update = { method = "POST", path = "/api/agentconf/mcp-provider-update", action = "mcp_provider_update" }
+mcp-provider-delete = { method = "POST", path = "/api/agentconf/mcp-provider-delete", action = "mcp_provider_delete" }
+mcp-provider-references = { method = "POST", path = "/api/agentconf/mcp-provider-references", action = "mcp_provider_references" }
+mcp-server-list = { method = "POST", path = "/api/agentconf/mcp-server-list", action = "mcp_server_list" }
+mcp-server-get = { method = "POST", path = "/api/agentconf/mcp-server-get", action = "mcp_server_get" }
+mcp-server-create = { method = "POST", path = "/api/agentconf/mcp-server-create", action = "mcp_server_create" }
+mcp-server-update = { method = "POST", path = "/api/agentconf/mcp-server-update", action = "mcp_server_update" }
+mcp-server-delete = { method = "POST", path = "/api/agentconf/mcp-server-delete", action = "mcp_server_delete" }
+mcp-server-resolve = { method = "POST", path = "/api/agentconf/mcp-server-resolve", action = "mcp_server_resolve" }

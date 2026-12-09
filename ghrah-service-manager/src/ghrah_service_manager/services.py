@@ -7,36 +7,18 @@
 import asyncio
 import secrets
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 
+from .activation import Instance, activate
 from .agent_intents import AgentIntents
-from .bindings import BindingBatch, BindingPublisher, PublicationConflictError
-from .manifest import NAMESPACE_CONTRACT, SCOPE, Service
+from .bindings import BindingPublisher, PublicationConflictError
+from .manifest import Service
+from .observer_publication import ObserverPublications
+from .recovery import Recovery, retryable, start_job
 from .service_policy import BootPolicy
-
-PROJECT_MODEL_CONTRACT = "ghrah.project-agent-model/v1"
-PROJECT_CORE_AGENTS_CONTRACT = "ghrah.project-core-agents/v1"
-
-
-@dataclass(slots=True)
-class Instance:
-    """一次受管启动的精确内核实例和已完成的装配步骤。"""
-
-    status: dict
-    handles: dict[str, str] = field(default_factory=dict)
-    bound: list[tuple[str, str]] = field(default_factory=list)
-    publication: BindingBatch | None = None
-    withdrawal: BindingBatch | None = None
-    ready: dict = field(default_factory=dict)
-    phase: str = "starting"
-
-    @property
-    def domain_id(self) -> str:
-        """返回本实例的内核标识。"""
-        return self.status["domain_id"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +59,17 @@ class ServiceManager:
         self._desired: dict[str, str] = {}
         self._starting: set[str] = set()
         self._starts: dict[str, asyncio.Task] = {}
+        self._activation: dict[str, asyncio.Task] = {}
+        self._unconfirmed: set[str] = set()
+        self._recovery: dict[str, Recovery] = {}
+        self._ui = ObserverPublications(
+            {
+                key: service.observer_target
+                for key, service in services.items()
+                if service.observer_target
+            },
+            self._hook,
+        )
         self._booting = True
         self._closing = False
 
@@ -89,20 +82,30 @@ class ServiceManager:
             if key != self.agent_template
         )
         for key in initial:
-            await self.enable(key)
+            await self.start(key)
             if key == self._names:
                 await self._reserve_paths()
         if agent_subject is not None:
             await self._restore_agents(agent_subject)
-        if root := self._running.get(self._names):
-            self._check_names_exit(await self.client.status(root.domain_id))
+        await self._ui.initial()
+        by_id = {
+            record["domain_id"]: record
+            for record in (await self.client.process_snapshot())["domains"]
+        }
+        for key in initial:
+            instance = self._running[key]
+            domain = by_id.get(instance.domain_id)
+            if domain is None or self._lost(domain):
+                raise RuntimeError(f"引导服务在系统就绪前退出：{key}")
         self._booting = False
 
     async def snapshot(self) -> ServiceSnapshot:
         """在变更边界读取服务状态及实例数量。"""
         async with self._lock:
             services = {
-                key: self._status(key) for key in self.services if key != self.agent_template
+                key: {**self._status(key), **self._ui.status(key)}
+                for key in self.services
+                if key != self.agent_template
             }
             return ServiceSnapshot(len(self._running), deepcopy(services))
 
@@ -135,8 +138,17 @@ class ServiceManager:
         enabled, source = (
             self._policy.status(key) if self._policy else (key in self._enabled, "manifest")
         )
+        recovery = self._recovery.get(key)
+        if (
+            recovery is not None
+            and recovery.next_at is not None
+            and self._desired.get(key) == "running"
+        ):
+            phase = "restart_wait"
         return {
             **status,
+            **(recovery or Recovery()).snapshot(),
+            **self._ui.status(key),
             "phase": phase,
             "enabled": enabled,
             "enabled_source": source,
@@ -156,19 +168,17 @@ class ServiceManager:
             }
         )
 
-    async def start(self, key: str) -> dict:
-        """启动服务，重复请求等待同一个正在执行的作业。"""
-
-        async def run() -> dict:
-            try:
-                result = await self.enable(key, modern=True)
-                return {**self._runtime_status(key), "changed": result["changed"]}
-            finally:
-                self._starts.pop(key, None)
-
+    def _job(self, key: str, *, recovering: bool = False) -> asyncio.Task:
         if key not in self._starts:
-            self._starts[key] = asyncio.create_task(run())
-        return await asyncio.shield(self._starts[key])
+            task = asyncio.create_task(start_job(self, key, recovering))
+            # 客户端可能先放弃等待，后台恢复也没有等待者。
+            task.add_done_callback(lambda job: None if job.cancelled() else job.exception())
+            self._starts[key] = task
+        return self._starts[key]
+
+    async def start(self, key: str) -> dict:
+        """启动服务，重复请求复用同一个正在执行或退避的作业。"""
+        return await asyncio.shield(self._job(key))
 
     async def stop(self, key: str) -> dict:
         """停止当前服务并返回协议 v2 状态。"""
@@ -185,11 +195,15 @@ class ServiceManager:
             changed = self._policy.set_enabled(key, enabled)
             return {**self._runtime_status(key), "changed": changed}
 
-    async def _hook(self, key: str, action: str, arguments: dict) -> dict:
+    async def _hook(
+        self, key: str, action: str, arguments: dict, instance: Instance | None = None
+    ) -> dict:
         scheme = self.services[key].lifecycle_scheme(action)
         if scheme is None:
             return {}
-        result = await self.client.call(self._running[key].handles[scheme], action, arguments)
+        result = await self.client.call(
+            (instance or self._running[key]).handles[scheme], action, arguments
+        )
         if not isinstance(result, dict):
             raise ValueError(f"服务生命周期回执不是对象：{key}/{action}")
         return result
@@ -286,12 +300,18 @@ class ServiceManager:
             **({"changed": changed} if changed is not None else {}),
         }
 
-    async def enable(self, key: str, *, agent: dict | None = None, modern: bool = False) -> dict:
+    async def enable(
+        self, key: str, *, agent: dict | None = None, modern: bool = False, automatic: bool = False
+    ) -> dict:
         """启动许可中的服务，完成就绪检查和发布。"""
         async with self._lock:
             if self._closing:
                 raise ValueError("系统正在关闭")
             self._check_agent(key, agent)
+            if automatic:
+                self._check_start_intent(key)
+            if key in self._unconfirmed:
+                raise RuntimeError(f"上一启动请求结果仍无法确认：{key}")
             if agent is not None:
                 self.agents[key] = agent
                 self.services[key] = self.services[self.agent_template]
@@ -317,97 +337,65 @@ class ServiceManager:
             if agent is None:
                 self._desired[key] = "running"
                 self._starting.add(key)
-            try:
-                instance = Instance(
-                    await self.client.spawn(
-                        key, service.launch.kind, spawn_key=spawn_key, entry_key=service.launch.key
-                    )
+            if automatic:
+                self._recovery[key].attempts += 1
+            spawn = asyncio.create_task(
+                self.client.spawn(
+                    key, service.launch.kind, spawn_key=spawn_key, entry_key=service.launch.key
                 )
-                self._running[key] = instance
-                record = await self.client.register(instance.domain_id, service.schemes, "initial")
-                instance.handles = record["scheme_handles"]
-                for scheme in service.schemes:
-                    if scheme["contract"] == NAMESPACE_CONTRACT:
-                        self.namespace = instance.handles[scheme["name"]]
-                        self._publisher.handle = self.namespace
-                identity = {**agent, "instance_id": secrets.token_hex(16)} if agent else {}
-                instance.ready = await self._hook(key, "ready", identity)
-                if agent and any(
-                    instance.ready.get(field) != value for field, value in identity.items()
-                ):
-                    raise RuntimeError("Agent 就绪回执与启动身份不一致")
-                model_binding = {}
-                if agent:
-                    model_scheme = next(
-                        (
-                            spec["name"]
-                            for spec in service.schemes
-                            if spec["contract"] == PROJECT_MODEL_CONTRACT
-                        ),
-                        None,
-                    )
-                    if model_scheme is not None:
-                        path = f"/scheme/agent-model/{identity['instance_id']}"
-                        target = {
-                            **record["scheme_refs"][model_scheme],
-                            "namespace_id": SCOPE,
-                        }
-                        await self._bind(instance, path, SCOPE, target)
-                        model_binding = {"model_path": path}
-                for dependency in service.dependencies:
-                    core_agents = any(
-                        spec["contract"] == PROJECT_CORE_AGENTS_CONTRACT
-                        for spec in self.services[dependency].schemes
-                    )
-                    await self._hook(
-                        dependency,
-                        "admit",
-                        {
-                            "service": key,
-                            "domain_id": instance.domain_id,
-                            **identity,
-                            **(model_binding if core_agents else {}),
-                            **(
-                                {"config_revision": instance.ready.get("config_revision")}
-                                if agent
-                                else {}
-                            ),
-                        },
-                    )
-                self._check_start_intent(key)
-                if service.bindings:
-                    targets = {
-                        item.path: {
-                            **record["scheme_refs"][item.scheme],
-                            "namespace_id": item.namespace,
-                        }
-                        for item in service.bindings
-                    }
-                    instance.publication = self._publisher.batch(targets)
-                    await self._publisher.commit(
-                        instance.publication, ensure_current=lambda: self._check_start_intent(key)
-                    )
-                    self._check_start_intent(key)
-                # 兼容 Observer 登记会打开本实例的路径并核对精确域。
-                await self._hook(key, "publish", {})
-                self._check_start_intent(key)
-                instance.phase = "ready"
-            except (ValueError, RuntimeError, OSError) as exc:
-                self.failed[key] = str(exc)
+            )
+            try:
+                async with asyncio.timeout(service.start_policy.timeout_ms / 1000):
+                    instance = Instance(await asyncio.shield(spawn))
+                    self._running[key] = instance
+                    operation = asyncio.create_task(activate(self, key, service, instance, agent))
+                    self._activation[key] = operation
+                    await operation
+            except (ValueError, RuntimeError, OSError, asyncio.CancelledError) as exc:
+                self.failed[key] = str(exc) or (
+                    "服务启动超时" if isinstance(exc, TimeoutError) else "服务启动已取消"
+                )
                 if instance is None:
-                    snapshot = await self.client.process_snapshot()
-                    status = next(
-                        (x for x in snapshot["domains"] if x["spawn_key"] == spawn_key), None
-                    )
-                    if status is not None:
-                        self._running[key] = Instance(status)
-                if key in self._running:
+                    await self._recover_spawn(key, spawn_key, spawn)
+                if key in self._running and not self._closing:
                     await self._remove(key)
+                if (
+                    isinstance(exc, asyncio.CancelledError)
+                    and not asyncio.current_task().cancelling()
+                ):
+                    raise RuntimeError(f"服务启动已取消：{key}") from exc
                 raise
             finally:
+                self._activation.pop(key, None)
                 self._starting.discard(key)
             self.failed.pop(key, None)
+            self._ui.ready(key, self._running[key])
             return self._status(key, changed=True if agent or modern else None)
+
+    async def _recover_spawn(self, key: str, spawn_key: str, spawn: asyncio.Task) -> None:
+        try:
+            async with asyncio.timeout(2):
+                self._running[key] = Instance(await asyncio.shield(spawn))
+        except (ValueError, RuntimeError, OSError) as exc:
+            if retryable(exc):
+                spawn.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+                try:
+                    async with asyncio.timeout(2):
+                        domains = (await self.client.process_snapshot())["domains"]
+                except RuntimeError, OSError:
+                    domains = []
+                if domain := next(
+                    (item for item in domains if item["spawn_key"] == spawn_key), None
+                ):
+                    self._running[key] = Instance(domain)
+                else:
+                    # 无法确定请求是否创建了域，保留停机收尾责任并拒绝创建替代。
+                    self._unconfirmed.add(key)
+                    self.failed[key] = f"无法确认启动操作：{key}：{exc}"
+
+    @staticmethod
+    def _lost(domain: dict) -> bool:
+        return domain["reaped"] or domain["state"] == "failed"
 
     def _check_start_intent(self, key: str) -> None:
         if self._closing or self._desired.get(key) == "stopped":
@@ -417,6 +405,9 @@ class ServiceManager:
         """撤回发布并回收实例，拒绝仍有运行中依赖者的操作。"""
         if agent is None and key in self._starting and key != self._names:
             self._desired[key] = "stopped"
+            if operation := self._activation.get(key):
+                if not operation.done():
+                    operation.cancel()
         async with self._lock:
             if self._closing:
                 raise ValueError("系统正在关闭")
@@ -432,6 +423,8 @@ class ServiceManager:
                 raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
             if agent is None:
                 self._desired[key] = "stopped"
+                if (recovery := self._recovery.get(key)) and recovery.wake is not None:
+                    recovery.wake.set()
             changed = key in self._running or key in self.failed
             if key in self._running:
                 try:
@@ -461,6 +454,7 @@ class ServiceManager:
     async def _remove(self, key: str) -> None:
         instance = self._running[key]
         instance.phase = "stopping"
+        self._ui.retire(key, instance)
         await self._withdraw_paths(instance)
         errors = []
         identity = self.agents.get(key)
@@ -502,7 +496,7 @@ class ServiceManager:
             raise RuntimeError("；".join(errors))
 
     def _check_names_exit(self, domain: dict) -> None:
-        if domain["reaped"]:
+        if self._lost(domain):
             self._closing = True
             raise RuntimeError(
                 f"命名根意外退出：{self._names}，域 {domain['domain_id']}，"
@@ -531,32 +525,57 @@ class ServiceManager:
                 if self._closing:
                     return
                 retired = set()
+                recoverable = set()
                 for key, instance in self._running.items():
                     domain = by_id.get(instance.domain_id)
                     if domain is None or (
-                        not domain["reaped"] and retired.isdisjoint(self.services[key].dependencies)
+                        not self._lost(domain)
+                        and retired.isdisjoint(self.services[key].dependencies)
                     ):
                         continue
                     instance.status = domain
+                    if self._lost(domain):
+                        code = domain["exit_code"]
+                        self.failed[key] = (
+                            f"服务意外退出，退出码 {code}" if domain["reaped"] else "服务端点断开"
+                        )
+                        if code != 0 and retired.isdisjoint(self.services[key].dependencies):
+                            recoverable.add(key)
+                    else:
+                        self.failed[key] = "服务就绪依赖已退出"
                     retired.add(key)
-                    self.failed[key] = (
-                        f"服务意外退出，退出码 {domain['exit_code']}"
-                        if domain["reaped"]
-                        else "服务就绪依赖已退出"
-                    )
                 for key in reversed(self._running.copy()):
                     if key not in retired:
                         continue
+                    instance = self._running[key]
                     try:
                         await self._remove(key)
                     except (RuntimeError, OSError) as exc:
                         if key in self._running:
                             raise
                         self.failed[key] += f"，撤回反馈：{exc}"
+                    if (
+                        key in recoverable
+                        and instance.status["exit_code"] != 0
+                        and self._desired.get(key) == "running"
+                    ):
+                        policy = self.services[key].start_policy
+                        if policy.max_attempts:
+                            recovery = self._recovery.setdefault(key, Recovery())
+                            recovery.mark_failure(policy, self.failed[key])
+                            if recovery.attempts < policy.max_attempts:
+                                self._job(key, recovering=True)
 
     async def shutdown(self) -> list[str]:
         """按成功启动的反序收束所有服务。"""
         self._closing = True
+        await self._ui.close()
+        for recovery in self._recovery.values():
+            if recovery.wake is not None:
+                recovery.wake.set()
+        for operation in self._activation.values():
+            if not operation.done():
+                operation.cancel()
         async with self._lock:
             if self._running:
                 snapshot = await self.client.process_snapshot()

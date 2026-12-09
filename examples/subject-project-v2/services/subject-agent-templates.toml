@@ -11,8 +11,8 @@ module = "ghrah_subject.navigation_nodes"
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish"]
+actions = ["publish_ui"]
 
-[dependencies.observer]
-
-[dependencies.subject-settings]
+[observer.web]
+module = "template-page.js"
+node = "subject.agent-templates"

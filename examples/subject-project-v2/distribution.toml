@@ -31,7 +31,6 @@ bindings.registration = { path = "/observer", scheme = "observer" }
 [services.subject]
 component = "ghrah-subject"
 definition = "definition"
-dependencies.observer = "observer"
 bindings.project = { path = "/scheme/project/default", scheme = "project" }
 bindings.agent-templates = { path = "/scheme/agent-template/default", scheme = "agent-templates" }
 bindings.project-agent-access = { path = "/scheme/project-agent-access/default", scheme = "project-agent-access" }
@@ -54,29 +53,9 @@ component = "subject-project-web"
 artifact = "style"
 to = "/style_root"
 
-[projections.observer.subject]
-kind = "artifact"
-component = "subject-project-web"
-artifact = "subject"
-to = "/asset_roots/subject"
-
-[[access]]
-subject = "subject"
-resource = "observer"
-reason = "兼容 Subject Project 的现行 Observer 发布与路由许可"
-actions = [
-    "register",
-]
-
-[[access]]
-subject = "observer"
-resource = "subject"
-reason = "兼容 Subject Project 的现行 Observer 发布与路由许可"
-actions = [
-    "project_list", "project_create", "project_get",
-    "project_update", "project_archive", "project_restore",
-    "room_list", "room_create", "room_get",
-    "room_update", "room_archive", "room_restore",
-    "workspace_list", "workspace_attach", "workspace_set_default",
-    "workspace_get", "workspace_update", "workspace_detach",
-]
+[integrations.observer.subject]
+feature = "project"
+target = "observer"
+register_binding = "registration"
+assets = { component = "subject-project-web", artifact = "subject" }
+binding = "project"
