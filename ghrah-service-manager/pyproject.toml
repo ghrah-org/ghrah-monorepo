@@ -11,6 +11,7 @@ license-files = ["LICENSES/*"]
 [project.scripts]
 ghrah-init = "ghrah_service_manager.__main__:main"
 ghrah-initctl = "ghrah_service_manager.control:main"
+ghrah-servicectl = "ghrah_service_manager.control:service_main"
 
 [build-system]
 requires = ["hatchling"]

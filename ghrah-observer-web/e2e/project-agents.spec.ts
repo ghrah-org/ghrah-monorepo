@@ -252,7 +252,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     expect((await project("project-agent-get", secondScope)).runtime).toMatchObject({
       phase: "failed", desired_state: "running", instance_id: null,
     });
-    await runtime.control("enable", "core-abilities");
+    await runtime.control("start", "core-abilities");
     const beforeShutdown = await project("project-agent-start", scope);
     expect(beforeShutdown.phase).toBe("ready");
     expect((await project("project-agent-start", secondScope)).phase).toBe("ready");
@@ -327,9 +327,9 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await page.getByRole("button", { name: "迁移项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await expect(page.getByRole("region", { name: "Agent 管理", exact: true })).toBeVisible();
-    await runtime.control("disable", "subject-agent-manager");
+    await runtime.control("stop", "subject-agent-manager");
     await expect(page.getByText("AgentManager 暂不可用。")).toBeVisible();
-    await runtime.control("enable", "subject-agent-manager");
+    await runtime.control("start", "subject-agent-manager");
     await expect(page.getByRole("region", { name: "Agent 管理", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "重新命名的实例" })).toBeVisible();
   } finally {

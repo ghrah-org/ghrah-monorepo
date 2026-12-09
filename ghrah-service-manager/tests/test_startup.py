@@ -290,8 +290,12 @@ async def test_reject_invalid_names_before_launch(service_manifest, filename, ol
 
 
 async def _legacy_command(path, action, *service, exit_code=0):
+    return await _service_command("ghrah-initctl", path, action, *service, exit_code=exit_code)
+
+
+async def _service_command(command, path, action, *service, exit_code=0):
     process = await asyncio.create_subprocess_exec(
-        str(Path(sys.executable).with_name("ghrah-initctl")),
+        str(Path(sys.executable).with_name(command)),
         "--socket",
         str(path),
         action,
@@ -302,6 +306,69 @@ async def _legacy_command(path, action, *service, exit_code=0):
     stdout, stderr = await asyncio.wait_for(process.communicate(), 5)
     assert process.returncode == exit_code, (stdout, stderr)
     return json.loads(stdout)
+
+
+async def test_service_v2_cancels_start_while_publication_receipt_is_unknown(
+    service_manifest, tmp_path
+):
+    service_manifest.write_text(
+        service_manifest.read_text().replace(
+            'services = ["registry", "observer"]', 'services = ["registry"]'
+        )
+    )
+    progress = tmp_path / "published"
+    resume = tmp_path / "resume"
+    inject = f"""
+import asyncio
+from pathlib import Path
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_service_manager.__main__ import main
+
+original = KernelClient.call
+async def call(self, handle, action, arguments):
+    reply = await original(self, handle, action, arguments)
+    progress = Path({str(progress)!r})
+    if (action == 'replace_bindings' and not progress.exists()
+            and any(change['target'] for change in arguments['changes'])):
+        progress.touch()
+        while not Path({str(resume)!r}).exists():
+            await asyncio.sleep(0.01)
+        raise TimeoutError('injected lost receipt')
+    return reply
+KernelClient.call = call
+raise SystemExit(main())
+"""
+    control = tmp_path / "init.sock"
+
+    async def service(action, *ids, exit_code=0):
+        return await _service_command(
+            "ghrah-servicectl", control, action, *ids, exit_code=exit_code
+        )
+
+    async with start_init(service_manifest, inject=inject, control=control) as process:
+        assert (await read_event(process))["event"] == "ready"
+        observer = (await service("status"))["result"]["observer"]
+        assert observer["phase"] == "stopped" and not observer["enabled"]
+        start = asyncio.create_task(service("start", "observer", exit_code=1))
+        async with asyncio.timeout(5):
+            while not progress.exists():
+                await asyncio.sleep(0.01)
+        pending = (await service("status"))["result"]["observer"]
+        assert pending["phase"] == "starting" and pending["publication_pending"]
+        stop = asyncio.create_task(service("stop", "observer"))
+        async with asyncio.timeout(5):
+            while (await service("status"))["result"]["observer"]["desired_state"] != "stopped":
+                await asyncio.sleep(0.01)
+        resume.touch()
+        assert "启动已取消" in (await start)["error"]
+        assert (await stop)["result"]["phase"] == "stopped"
+        _assert_reaped([pending["pid"]])
+        restarted = (await service("start", "observer"))["result"]
+        assert restarted["phase"] == "ready" and restarted["instance_id"] != pending["instance_id"]
+        assert (await service("start", "observer"))["result"]["changed"] is False
+        assert "命名根" in (await service("stop", "registry", exit_code=1))["error"]
+        process.terminate()
+        assert (await read_result(process, 0))[-1]["event"] == "stopped"
 
 
 def _assert_reaped(pids):

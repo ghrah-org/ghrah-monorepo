@@ -443,12 +443,15 @@ def _service(
         if (
             not isinstance(item["path"], str)
             or not item["path"].startswith("/")
+            or "//" in item["path"]
+            or "\x00" in item["path"]
+            or {".", ".."}.intersection(item["path"].split("/"))
             or item["scheme"] not in {spec["name"] for spec in schemes}
             or item["scope"] != SCOPE
             or item["namespace"] != SCOPE
         ):
             raise ValueError(f"无效的命名绑定：{key}")
-        bindings.append(ServiceBinding(**item))
+        bindings.append(ServiceBinding(**{**item, "path": item["path"].rstrip("/") or "/"}))
     configuration = {
         **settings,
         "provider": _name(raw["provider"]),

@@ -8,5 +8,5 @@ entry = { type = "python-module", artifact = "wheel", module = "ghrah_kernel.int
 [schemes.ns]
 contract = "ghrah.namespace/v1"
 actions = [
-    "bind", "unbind", "inspect",
+    "bind", "unbind", "inspect", "replace_bindings", "binding_result",
 ]

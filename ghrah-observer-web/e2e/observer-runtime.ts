@@ -50,8 +50,8 @@ export async function start(manifest: string, socket: string) {
     terminate();
     expect(await closed, stderr).toBe(0);
   }
-  async function control(action: "enable" | "disable", service: string) {
-    await execute(join(root, ".venv/bin/ghrah-initctl"), ["--socket", socket, action, service]);
+  async function control(action: "start" | "stop", service: string) {
+    await execute(join(root, ".venv/bin/ghrah-servicectl"), ["--socket", socket, action, service]);
   }
   try {
     await expect.poll(() => ready?.event ?? (stderr || runtime.exitCode)).toBe("ready");

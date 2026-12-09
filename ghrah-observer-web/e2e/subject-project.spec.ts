@@ -126,7 +126,7 @@ actions = ["read"]
       await override.evaluate((element) => element.remove());
       await page.emulateMedia({ colorScheme: "light" });
     });
-    await runtime.control("enable", "probe");
+    await runtime.control("start", "probe");
     await expect(manager.getByText("选中项目：甲项目")).toBeVisible();
     const mounted = await (await request.get(`${runtime.url}/observer/directory`)).json();
     expect(mounted.nodes).toContainEqual(expect.objectContaining({
@@ -198,11 +198,11 @@ actions = ["read"]
     await rooms.getByRole("button", { name: "恢复 Room" }).click();
     await expect(rooms.getByText("已归档", { exact: true })).toHaveCount(0);
 
-    await runtime.control("disable", "subject");
+    await runtime.control("stop", "subject");
     await expect(manager).toHaveCount(0);
     expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).status())
       .toBe(404);
-    await runtime.control("enable", "subject");
+    await runtime.control("start", "subject");
     await expect(navigation.getByRole("button", { name: "甲项目", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
     await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();

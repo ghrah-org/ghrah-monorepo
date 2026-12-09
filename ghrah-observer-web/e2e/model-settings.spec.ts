@@ -204,11 +204,11 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await entry.click();
     await page.getByRole("menuitem", { name: "模型与 MCP 管理" }).click();
 
-    await runtime.control("disable", "agentconf-client");
+    await runtime.control("stop", "agentconf-client");
     await expect(nav.getByRole("button", { name: "模型与 MCP" })).toBeDisabled();
     const gone = await request.post(url + "/api/agentconf/status", { data: {} });
     expect(gone.ok()).toBe(false);
-    await runtime.control("enable", "agentconf-client");
+    await runtime.control("start", "agentconf-client");
     await expect(nav.getByRole("button", { name: "模型与 MCP" })).toBeEnabled();
     expect(await post("subject/agent-templates/endpoints")).toMatchObject({ items: [endpointName] });
 

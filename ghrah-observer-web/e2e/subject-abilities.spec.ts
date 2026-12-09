@@ -296,11 +296,11 @@ description: Test notes
     await templatePage.getByRole("checkbox", { name: "显示已归档" }).check();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();
 
-    await runtime.control("disable", "subject-agent-templates");
+    await runtime.control("stop", "subject-agent-templates");
     await expect(templateNav).toBeDisabled();
     await expect(abilityNav).toHaveAttribute("aria-current", "page");
     await expect(templatePage).toHaveCount(0);
-    await runtime.control("enable", "subject-agent-templates");
+    await runtime.control("start", "subject-agent-templates");
     await expect(templateNav).toBeEnabled();
     await expect(abilityNav).toHaveAttribute("aria-current", "page");
     await dialog.getByRole("button", { name: "关闭实例设置" }).click();
@@ -309,8 +309,8 @@ description: Test notes
     await expect(templateNav).toHaveAttribute("aria-current", "page");
     await abilityNav.click();
 
-    await runtime.control("disable", "subject-agent-templates");
-    await runtime.control("disable", "subject-settings");
+    await runtime.control("stop", "subject-agent-templates");
+    await runtime.control("stop", "subject-settings");
     await expect(dialog).toBeHidden();
     await expect(entry).toBeVisible();
     await entry.click();
@@ -318,12 +318,12 @@ description: Test notes
     await page.keyboard.press("Escape");
     expect((await request.post(coreCatalog, { data: {} })).status()).toBe(404);
     expect(await choices()).toEqual(updatedChoices);
-    await runtime.control("enable", "subject-settings");
-    await runtime.control("enable", "subject-agent-templates");
+    await runtime.control("start", "subject-settings");
+    await runtime.control("start", "subject-agent-templates");
     await openAbility();
     await expect(dialog.getByText("example.report", { exact: true })).toBeVisible();
 
-    await runtime.control("disable", "core-abilities");
+    await runtime.control("stop", "core-abilities");
     await expect(dialog).toBeVisible();
     await expect(abilityNav).toBeDisabled();
     await expect(templateNav).toHaveAttribute("aria-current", "page");
@@ -331,7 +331,7 @@ description: Test notes
     expect(unavailable.status()).toBe(503);
     expect(await unavailable.json()).toMatchObject({ error: "PROVIDER_UNAVAILABLE" });
     expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).ok()).toBe(true);
-    await runtime.control("enable", "core-abilities");
+    await runtime.control("start", "core-abilities");
     expect(await choices()).toEqual(updatedChoices);
     await expect(abilityNav).toBeEnabled();
     await abilityNav.click();

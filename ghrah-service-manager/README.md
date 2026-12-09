@@ -20,6 +20,13 @@ services = []
 
 带受管服务的运行示例见[启动固定 Agent 聊天](../README.md#启动固定-agent-聊天)。指定 `--control-socket` 后，`ghrah-initctl` 可以查询状态或临时启停已声明的服务。
 
+独立管理客户端 `ghrah-servicectl` 在同一套接字上使用协议 v2。`status` 显示清单开机选择、本次运行期望和实际阶段，`start` 与 `stop` 操作当次运行的普通服务。
+
+```sh
+ghrah-servicectl --socket /path/to/init.sock status
+ghrah-servicectl --socket /path/to/init.sock start room-composer
+```
+
 ## 启动新版发行版
 
 工具链构建 [Subject Project 新版发行版](../examples/subject-project-v2/distribution.toml) 后，发布目录中包含 `runtime-plan.json` 和 `components/`。安装并运行具名实例使用 `ghrah distro install <实例名> --release <发布目录>` 和 `ghrah start <实例名>`。发行版 Schema 2 的 `system.init` 已弃用，兼容期内仍须填入本组件的 wheel 引用。

@@ -13,6 +13,7 @@ from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 
 from .agent_intents import AgentIntents
+from .bindings import BindingBatch, BindingPublisher, PublicationConflictError
 from .manifest import NAMESPACE_CONTRACT, SCOPE, Service
 
 PROJECT_MODEL_CONTRACT = "ghrah.project-agent-model/v1"
@@ -26,6 +27,8 @@ class Instance:
     status: dict
     handles: dict[str, str] = field(default_factory=dict)
     bound: list[tuple[str, str]] = field(default_factory=list)
+    publication: BindingBatch | None = None
+    withdrawal: BindingBatch | None = None
     ready: dict = field(default_factory=dict)
     phase: str = "starting"
 
@@ -66,13 +69,21 @@ class ServiceManager:
         self.failed: dict[str, str] = {}
         self._lock = asyncio.Lock()
         self.namespace: str | None = None
+        self._publisher = BindingPublisher(client)
+        self._enabled: set[str] = set()
+        self._desired: dict[str, str] = {}
+        self._starting: set[str] = set()
+        self._starts: dict[str, asyncio.Task] = {}
         self._booting = True
         self._closing = False
 
     async def boot(self, initial: tuple[str, ...], *, agent_subject: str | None) -> None:
         """按装配顺序启动初始服务，然后恢复仍获准运行的 Project Agent。"""
+        self._enabled = set(initial)
         for key in initial:
             await self.enable(key)
+            if key == self._names:
+                await self._reserve_paths()
         if agent_subject is not None:
             await self._restore_agents(agent_subject)
         if root := self._running.get(self._names):
@@ -86,6 +97,72 @@ class ServiceManager:
                 key: self._status(key) for key in self.services if key != self.agent_template
             }
             return ServiceSnapshot(len(self._running), deepcopy(services))
+
+    async def _reserve_paths(self) -> None:
+        for service in self.services.values():
+            paths = {
+                item.path: None
+                for item in service.bindings
+                if item.path not in self._publisher.revisions
+            }
+            if paths:
+                await self._publisher.commit(self._publisher.batch(paths))
+
+    def _runtime_status(self, key: str) -> dict:
+        status = self._status(key)
+        phase = status["phase"]
+        if key in self._starting:
+            phase = "starting"
+        elif phase == "disabled":
+            phase = "stopped"
+        instance = self._running.get(key)
+        pending = (
+            any(
+                batch is not None and batch.requested and batch.receipt is None
+                for batch in (instance.publication, instance.withdrawal)
+            )
+            if instance
+            else False
+        )
+        return {
+            **status,
+            "phase": phase,
+            "enabled": key in self._enabled,
+            "enabled_source": "manifest",
+            "desired_state": self._desired.get(
+                key, "running" if key in self._enabled else "stopped"
+            ),
+            "publication_pending": pending,
+        }
+
+    def runtime_status(self) -> dict:
+        """在事件循环的一次读取中复制一致的运行期状态。"""
+        return deepcopy(
+            {
+                key: self._runtime_status(key)
+                for key in self.services
+                if key != self.agent_template and key not in self.agents
+            }
+        )
+
+    async def start(self, key: str) -> dict:
+        """启动服务，重复请求等待同一个正在执行的作业。"""
+
+        async def run() -> dict:
+            try:
+                result = await self.enable(key, modern=True)
+                return {**self._runtime_status(key), "changed": result["changed"]}
+            finally:
+                self._starts.pop(key, None)
+
+        if key not in self._starts:
+            self._starts[key] = asyncio.create_task(run())
+        return await asyncio.shield(self._starts[key])
+
+    async def stop(self, key: str) -> dict:
+        """停止当前服务并返回协议 v2 状态。"""
+        result = await self.disable(key, modern=True)
+        return {**self._runtime_status(key), "changed": result["changed"]}
 
     async def _hook(self, key: str, action: str, arguments: dict) -> dict:
         scheme = self.services[key].lifecycle_scheme(action)
@@ -188,7 +265,7 @@ class ServiceManager:
             **({"changed": changed} if changed is not None else {}),
         }
 
-    async def enable(self, key: str, *, agent: dict | None = None) -> dict:
+    async def enable(self, key: str, *, agent: dict | None = None, modern: bool = False) -> dict:
         """启动许可中的服务，完成就绪检查和发布。"""
         async with self._lock:
             if self._closing:
@@ -200,9 +277,9 @@ class ServiceManager:
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
             if key in self._running:
-                if self._running[key].phase != "ready":
-                    raise RuntimeError(f"{key} 尚有未确认退出的服务实例")
-                return self._status(key, changed=False if agent else None)
+                if self._running[key].phase == "ready":
+                    return self._status(key, changed=False if agent or modern else None)
+                await self._remove(key)
             service = self.services[key]
             missing = {
                 dependency
@@ -216,6 +293,9 @@ class ServiceManager:
                 raise ValueError(f"{key} {reason}")
             spawn_key = secrets.token_hex(16)
             instance = None
+            if agent is None:
+                self._desired[key] = "running"
+                self._starting.add(key)
             try:
                 instance = Instance(
                     await self.client.spawn(
@@ -228,9 +308,7 @@ class ServiceManager:
                 for scheme in service.schemes:
                     if scheme["contract"] == NAMESPACE_CONTRACT:
                         self.namespace = instance.handles[scheme["name"]]
-                for item in service.bindings:
-                    target = {**record["scheme_refs"][item.scheme], "namespace_id": item.namespace}
-                    await self._bind(instance, item.path, item.scope, target)
+                        self._publisher.handle = self.namespace
                 identity = {**agent, "instance_id": secrets.token_hex(16)} if agent else {}
                 instance.ready = await self._hook(key, "ready", identity)
                 if agent and any(
@@ -276,6 +354,18 @@ class ServiceManager:
                         },
                     )
                 await self._hook(key, "publish", {})
+                self._check_start_intent(key)
+                if service.bindings:
+                    targets = {
+                        item.path: {
+                            **record["scheme_refs"][item.scheme],
+                            "namespace_id": item.namespace,
+                        }
+                        for item in service.bindings
+                    }
+                    instance.publication = self._publisher.batch(targets)
+                    await self._publisher.commit(instance.publication)
+                    self._check_start_intent(key)
                 instance.phase = "ready"
             except (ValueError, RuntimeError, OSError) as exc:
                 self.failed[key] = str(exc)
@@ -289,11 +379,19 @@ class ServiceManager:
                 if key in self._running:
                     await self._remove(key)
                 raise
+            finally:
+                self._starting.discard(key)
             self.failed.pop(key, None)
-            return self._status(key, changed=True if agent else None)
+            return self._status(key, changed=True if agent or modern else None)
 
-    async def disable(self, key: str, *, agent: dict | None = None) -> dict:
+    def _check_start_intent(self, key: str) -> None:
+        if self._closing or self._desired.get(key) == "stopped":
+            raise RuntimeError(f"服务启动已取消：{key}")
+
+    async def disable(self, key: str, *, agent: dict | None = None, modern: bool = False) -> dict:
         """撤回发布并回收实例，拒绝仍有运行中依赖者的操作。"""
+        if agent is None and key in self._starting and key != self._names:
+            self._desired[key] = "stopped"
         async with self._lock:
             if self._closing:
                 raise ValueError("系统正在关闭")
@@ -307,6 +405,8 @@ class ServiceManager:
             dependents = [name for name in self._running if key in self.services[name].dependencies]
             if dependents:
                 raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
+            if agent is None:
+                self._desired[key] = "stopped"
             changed = key in self._running or key in self.failed
             if key in self._running:
                 try:
@@ -315,11 +415,28 @@ class ServiceManager:
                     self.failed[key] = str(exc)
                     raise
             self.failed.pop(key, None)
-            return self._status(key, changed=changed if agent else None)
+            return self._status(key, changed=changed if agent or modern else None)
+
+    async def _withdraw_paths(self, instance: Instance) -> None:
+        if self._publisher.handle is None or instance.publication is None:
+            return
+        if instance.withdrawal is None:
+            published = await self._publisher.cancel(instance.publication)
+            if not published:
+                return
+            instance.withdrawal = self._publisher.batch(
+                dict.fromkeys(published), revision=published, domain=instance.domain_id
+            )
+        try:
+            await self._publisher.commit(instance.withdrawal)
+        except PublicationConflictError:
+            # 原域和修订已失效，旧实例的清理不能撤回后来发布的入口。
+            pass
 
     async def _remove(self, key: str) -> None:
         instance = self._running[key]
         instance.phase = "stopping"
+        await self._withdraw_paths(instance)
         errors = []
         identity = self.agents.get(key)
         withdrawal = {"domain_id": instance.domain_id}
@@ -349,6 +466,7 @@ class ServiceManager:
         for handle in instance.handles.values():
             if handle == self.namespace:
                 self.namespace = None
+                self._publisher.handle = None
             try:
                 await self.client.close(handle)
             except RemoteError as exc:
@@ -423,6 +541,7 @@ class ServiceManager:
                 root = self._running.get(self._names)
                 if root is not None and root.status["reaped"]:
                     self.namespace = None
+                    self._publisher.handle = None
             errors = []
             stopped = []
             for key in reversed(self._running.copy()):
