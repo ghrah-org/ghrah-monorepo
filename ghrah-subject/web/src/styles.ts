@@ -311,10 +311,8 @@ export const styles = `
   gap: var(--project-space-3);
 }
 .subject-project .project-agent-detail-head { justify-content: end; }
-.subject-project .project-agent-sessions { padding-block: var(--project-space-2); }
-.subject-project .project-agent-sessions summary { cursor: pointer; font-weight: 650; }
 .subject-project .project-agent-session-controls {
-  display: flex; flex-wrap: wrap; align-items: end; gap: var(--project-space-2); margin-block: var(--project-space-2);
+  display: flex; flex-wrap: wrap; align-items: end; gap: var(--project-space-2);
 }
 .subject-project .project-agent-session-controls label { min-inline-size: 0; }
 .subject-project .project-agent-session-controls select { max-inline-size: 100%; }
@@ -325,16 +323,47 @@ export const styles = `
   display: flex; flex-wrap: wrap; gap: var(--ghrah-ui-space-text-4, 0.5em); color: var(--project-muted); overflow-wrap: anywhere;
 }
 .subject-project .project-agent-session-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.subject-project :where(.agent-chain, .agent-abilities) { padding-block: var(--project-space-2); }
-.subject-project :where(.agent-chain, .agent-abilities) summary { cursor: pointer; font-weight: 650; }
 .subject-project .agent-ability-members { list-style: none; margin: 0; padding: 0; }
 .subject-project .agent-chain-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--project-space-1) 0.75rem; }
 .subject-project .agent-chain-detail dd { margin: 0; overflow-wrap: anywhere; }
-.subject-project .agent-ability-members > li { border-block-start: var(--project-border-width) solid var(--project-border); padding-block: 0.65rem; }
-.subject-project .agent-ability-members h5 { margin: 0; overflow-wrap: anywhere; }
-.subject-project .project-agent-usage { padding-block: var(--project-space-2); }
-.subject-project .project-agent-usage summary { cursor: pointer; font-weight: 650; }
-.subject-project .project-agent-usage-body { display: grid; gap: var(--project-space-2); }
+.subject-project .agent-ability-package {
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-md);
+}
+.subject-project .agent-ability-package > h5 {
+  padding: var(--project-space-2) var(--project-space-3);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+  background: var(--project-field);
+}
+.subject-project .project-agent-block h5 { margin: 0; }
+.subject-project .agent-ability-members > li {
+  display: grid;
+  justify-items: start;
+  gap: var(--project-space-2);
+  border-block-start: var(--project-border-width) solid var(--project-border);
+  padding: var(--project-space-3);
+}
+.subject-project .agent-ability-member-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-self: stretch;
+  gap: var(--project-space-2) var(--project-space-3);
+}
+.subject-project .agent-ability-member-main {
+  display: grid;
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+  gap: var(--project-space-1);
+}
+.subject-project .agent-ability-member-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ghrah-ui-space-text-4, 0.5em);
+}
+.subject-project .agent-ability-member-head h6 { margin: 0; font-size: var(--project-font-size-body); }
 .subject-project .project-agent-usage-options { display: flex; flex-wrap: wrap; gap: var(--project-space-2); align-items: end; }
 .subject-project .project-agent-usage-counts {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: var(--project-space-2);
@@ -408,39 +437,54 @@ export const styles = `
   display: grid;
   grid-row: 1;
   min-inline-size: 0;
-  gap: 0.625rem;
-  padding: 0.875rem;
-  border: var(--project-border-width) solid var(--project-border);
-  border-radius: 0.625rem;
+  gap: var(--project-space-4);
   overflow-wrap: anywhere;
 }
+.subject-project :where(.project-agent-block, .project-agent-stack, .project-agent-subsection) {
+  display: grid;
+  min-inline-size: 0;
+  justify-items: start;
+  gap: var(--project-space-3);
+}
+.subject-project .project-agent-stack { justify-items: stretch; }
+.subject-project .project-agent-block {
+  padding: var(--project-space-4);
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-lg);
+  background: var(--project-surface);
+}
+.subject-project :where(.agent-ability-package, .project-agent-stack, .project-agent-subsection, .project-agent-block-head) {
+  justify-self: stretch;
+}
+.subject-project .project-agent-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--project-space-2);
+}
+.subject-project .project-agent-subsection {
+  border-block-start: var(--project-border-width) solid var(--project-border);
+  padding-block-start: var(--project-space-3);
+}
+.subject-project .project-agent-config-form {
+  display: grid;
+  justify-self: stretch;
+  inline-size: min(100%, 58rem);
+}
+.subject-project .project-agent-config-form input { inline-size: min(100%, 28rem); }
+.subject-project .project-agent-config-form textarea { inline-size: 100%; resize: vertical; }
+.subject-project .project-agent-config-form button { justify-self: start; }
 .subject-project :where(.project-agent-identity, .project-agent-empty) { color: var(--project-muted); }
 .subject-project :where(.project-agent-status, .project-agent-actions) {
   display: flex;
   flex-wrap: wrap;
   gap: 0.375rem;
 }
-.subject-project .project-agent-workspace {
-  border: var(--project-border-width) solid var(--project-border);
-  border-radius: var(--project-radius-md);
-}
-.subject-project .project-agent-workspace summary {
-  padding: 0.625rem;
-  font-weight: 650;
-  cursor: pointer;
-}
-.subject-project .project-agent-workspace-body {
-  display: grid;
-  justify-items: start;
-  gap: 0.625rem;
-  padding: var(--project-space-3);
-  border-block-start: var(--project-border-width) solid var(--project-border);
-}
-.subject-project .project-agent-workspace-body h5 { font-size: var(--project-font-size-body); }
-.subject-project .project-agent-workspace-body li { grid-template-columns: minmax(0, 1fr); }
+.subject-project .project-agent-workspace li { grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 45rem) {
   .subject-project .project-agent-layout.is-detail-open {
-    grid-template-columns: minmax(16rem, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(16rem, 24%) minmax(0, 1fr);
   }
   .subject-project .project-agent-detail { grid-column: 2; }
 }

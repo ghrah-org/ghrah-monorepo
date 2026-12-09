@@ -162,7 +162,6 @@ test("中间栏创建并打开 Room，标签按项目隔离，关闭时激活相
   }
 });
 
-
 test("重新打开时恢复项目和跨项目标签，Room 链接可激活指定标签", async ({ page, context, request }) => {
   const directory = await mkdtemp(join(tmpdir(), "ghrah-workspace-restore-"));
   const socket = join(directory, "control.sock");

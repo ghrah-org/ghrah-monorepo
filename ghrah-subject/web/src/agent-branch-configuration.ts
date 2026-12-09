@@ -1,5 +1,5 @@
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, useId, watch } from "vue";
 import { branchConfiguration } from "./agent-manager-client.ts";
 import type { BranchConfigurationSnapshot, SessionScope } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
@@ -10,62 +10,91 @@ export const BranchConfigurationEditor = defineComponent({
     api: { type: Object as PropType<ManagementApi>, required: true },
     scope: { type: Object as PropType<SessionScope>, required: true },
     branchId: { type: String, required: true },
+    expectedHead: { type: String, required: true },
+    modelNames: { type: Array as PropType<string[] | null>, default: null },
     editable: Boolean,
   },
-  emits: { saved: () => true },
+  emits: { observed: (_head: string) => true },
   setup(props, { emit }) {
     const state = shallowRef<BranchConfigurationSnapshot | null>(null);
     const reading = ref(false);
     const error = ref("");
-    const lifetime = new AbortController();
-    const commands = useCommands(props.api, async () => { emit("saved"); });
-    onUnmounted(() => lifetime.abort());
+    const listId = useId();
+    const headId = useId();
+    let request: AbortController | undefined;
+    const commands = useCommands(props.api, async () => {});
+    onUnmounted(() => request?.abort());
+
+    function show(value: unknown) {
+      const snapshot = branchConfiguration(value, props.branchId);
+      state.value = snapshot;
+      emit("observed", snapshot.head_node_id);
+    }
 
     async function read() {
-      if (reading.value) return;
+      request?.abort();
+      const current = new AbortController();
+      request = current;
       reading.value = true;
       error.value = "";
       try {
         const value = await props.api.call(
-          "project-agent-branch-configuration", { ...props.scope, branch_id: props.branchId }, lifetime.signal,
+          "project-agent-branch-configuration", { ...props.scope, branch_id: props.branchId }, current.signal,
         );
-        if (!lifetime.signal.aborted) state.value = branchConfiguration(value, props.branchId);
+        if (!current.signal.aborted) show(value);
       } catch {
-        if (!lifetime.signal.aborted) error.value = "无法读取分支配置。";
+        if (!current.signal.aborted) error.value = "无法读取分支配置。";
       } finally {
-        reading.value = false;
+        if (!current.signal.aborted) reading.value = false;
       }
     }
     onMounted(read);
+    watch(() => props.expectedHead, (head) => {
+      if (state.value?.head_node_id !== head) void read();
+    });
 
     return () => {
       const snapshot = state.value;
-      return h("section", { "aria-label": "分支配置", "aria-busy": reading.value }, [
-        h("h5", "分支配置"),
+      return h("section", { class: "project-agent-stack", "aria-label": "分支配置", "aria-busy": reading.value }, [
+        h("div", { class: "project-agent-actions" }, [
+          snapshot && h("p", { id: headId, class: "project-agent-identity" }, ["Branch Head ", h("code", snapshot.head_node_id)]),
+          h("button", {
+            type: "button", disabled: reading.value || commands.busy.value,
+            onClick: () => {
+              commands.error.value = "";
+              void read();
+            },
+          }, "刷新分支配置"),
+        ]),
         notice(error.value || commands.error.value),
-        h("button", { type: "button", disabled: reading.value || commands.busy.value, onClick: read }, "刷新分支配置"),
+        reading.value && !snapshot && h("p", { role: "status" }, "正在读取分支配置…"),
         snapshot && h("form", {
           key: snapshot.head_node_id,
-          onSubmit: (event: Event) => submit(event, (data) => commands.run("project-agent-branch-configure", {
-            ...props.scope, branch_id: props.branchId, expected_head: snapshot.head_node_id,
-            configuration: {
-              ...snapshot.configuration, model_endpoint: fieldValue(data, "endpoint") || null,
-              system_prompt: fieldValue(data, "prompt"),
-            },
-          }, (value) => { state.value = branchConfiguration(value, props.branchId); }, true)),
+          class: "project-agent-config-form",
+          "aria-describedby": headId,
+          onSubmit: (event: Event) => submit(event, async (data) => {
+            if (!props.editable || reading.value || error.value) return;
+            await commands.run("project-agent-branch-configure", {
+              ...props.scope, branch_id: props.branchId, expected_head: snapshot.head_node_id,
+              configuration: {
+                ...snapshot.configuration, model_endpoint: fieldValue(data, "endpoint") || null,
+                system_prompt: fieldValue(data, "prompt"),
+              },
+            }, show, true);
+          }),
         }, [
           h("label", ["分支模型端点", h("input", {
-            name: "endpoint", readonly: !props.editable, maxlength: 256,
-            value: snapshot.configuration.model_endpoint ?? "",
+            name: "endpoint", readonly: !props.editable, maxlength: 256, list: listId,
+            defaultValue: snapshot.configuration.model_endpoint ?? "",
           })]),
+          h("datalist", { id: listId }, (props.modelNames ?? []).map((name) => h("option", { value: name }))),
           h("label", ["分支系统提示词", h("textarea", {
-            name: "prompt", readonly: !props.editable, value: snapshot.configuration.system_prompt,
+            name: "prompt", rows: 8, readonly: !props.editable, defaultValue: snapshot.configuration.system_prompt,
           })]),
           props.editable && h("button", {
-            type: "submit", disabled: reading.value || commands.busy.value,
+            type: "submit", disabled: reading.value || commands.busy.value || !!error.value,
           }, "保存分支配置"),
         ]),
-        snapshot && h("p", "提示词用于该分支后续轮次。模型调用目前使用受管实例的启动端点。"),
       ]);
     };
   },

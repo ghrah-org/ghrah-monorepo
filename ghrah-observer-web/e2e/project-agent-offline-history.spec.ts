@@ -64,9 +64,7 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       await view.getByRole("button", { name: "Agent 管理", exact: true }).click();
       await view.getByRole("button", { name: "历史协作者", exact: true }).click();
       const agent = view.getByRole("region", { name: "Agent 详情" });
-      await agent.getByText("Session 会话", { exact: true }).click();
-      await agent.getByLabel("查看会话").selectOption(session_id);
-      await agent.getByText("ActionChain", { exact: true }).click();
+      await agent.getByLabel("配置范围").selectOption(session_id);
       return agent;
     }
 
@@ -90,8 +88,7 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       const offline = await openHistory(cold);
       await expect(offline.getByRole("button", { name: "启动 Agent", exact: true })).toBeVisible();
       const history = offline.getByRole("region", { name: "ActionChain" });
-      const branch = offline.getByRole("region", { name: "会话与分支" }).getByLabel("分支");
-      await expect(branch.locator("option:checked")).toHaveText("main");
+      await expect(offline.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main");
       await history.getByRole("button", { name: "轮次完成", exact: true }).click();
       await expect(history.getByRole("region", { name: "节点详情" })
         .getByText(firstTurn, { exact: true })).toBeVisible();
@@ -113,6 +110,38 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
     await expect(completed).toHaveCount(2);
     await completed.last().click();
     await expect(nodeDetail.getByText(secondTurn, { exact: true })).toBeVisible();
+
+    const configuration = agent.getByRole("region", { name: "分支配置" });
+    const prompt = configuration.getByRole("textbox", { name: "分支系统提示词" });
+    const head = configuration.locator("code");
+    const scope = { ...identity, session_id };
+    const { items: [main] } = await project("project-agent-chain-branches", scope);
+    const branch = { ...scope, branch_id: main.branch_id };
+    const baseline = await project("project-agent-branch-configuration", branch);
+    await expect(head).toHaveText(baseline.head_node_id);
+    const concurrent = await project("project-agent-branch-configure", {
+      ...branch, request_id: "concurrent-config", expected_head: baseline.head_node_id,
+      configuration: { ...baseline.configuration, system_prompt: "另一窗口更新的提示词" },
+    });
+    await prompt.fill("基于上一个 Head 的修改");
+    await configuration.getByRole("button", { name: "保存分支配置" }).click();
+    await expect(configuration.getByRole("alert")).toHaveText("分支已新增节点，请刷新分支配置后重试。");
+    await expect(prompt).toHaveValue("基于上一个 Head 的修改");
+    await configuration.getByRole("button", { name: "刷新分支配置" }).click();
+    await expect(head).toHaveText(concurrent.head_node_id);
+    await expect(prompt).toHaveValue("另一窗口更新的提示词");
+
+    for (const width of [1600, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const fontSize of ["100%", "110%"]) {
+        await page.evaluate((size) => { document.documentElement.style.fontSize = size; }, fontSize);
+        await expect(prompt).toBeVisible();
+        expect(await prompt.evaluate((input) => {
+          const block = input.closest(".project-agent-block")!;
+          return input.getBoundingClientRect().height >= 120 && block.scrollWidth <= block.clientWidth;
+        })).toBe(true);
+      }
+    }
   } finally {
     await runtime?.stop();
     await rm(directory, { recursive: true, force: true });

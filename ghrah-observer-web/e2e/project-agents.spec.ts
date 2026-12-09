@@ -78,10 +78,16 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
 
     expect((await inspect(converse)).allowed).toBe(true);
     expect((await inspect(end)).allowed).toBe(false);
-    await page.getByText("能力管理", { exact: true }).click();
     const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
-    const endMember = managerAbilities.locator(".agent-ability-members > li").filter({
-      has: page.getByRole("heading", { name: /ghrah\.core\.end_task/ }),
+        const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
+    const fsPackage = managerAbilities.getByRole("region", { name: "ghrah.fs", exact: true });
+    await expect(corePackage.getByRole("heading", { name: "conversation", exact: true })).toBeVisible();
+    await expect(fsPackage.getByRole("heading", { name: "list_directory", exact: true })).toBeVisible();
+    await managerAbilities.getByRole("button", { name: "加载更多" }).click();
+    await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
+    await expect(fsPackage).toHaveCount(1);
+    const endMember = corePackage.locator(".agent-ability-members > li").filter({
+      has: page.getByRole("heading", { name: "end_task", exact: true }),
     });
     async function findEndTask() {
       await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
@@ -135,7 +141,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     }` });
     await expect(secondCard).toHaveCSS("font-size", "16px");
     await expect(secondCard).toHaveCSS("column-gap", "16px");
-    await expect(detailPanel).toHaveCSS("border-top-width", "2px");
+    await expect(detailPanel.getByRole("region", { name: "Agent 概览" })).toHaveCSS("border-top-width", "2px");
     await theme.evaluate((element) => element.remove());
     const concurrency = detailPanel.locator('[aria-label="Agent 并发配置"]');
     const slotLimit = concurrency.getByLabel("并发槽位上限");
@@ -206,7 +212,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await expect(page.getByText("期望状态 · 保持停止")).toBeVisible();
     expect((await detail()).workspace.current).toBeNull();
     await page.getByLabel("系统提示词").fill("下次启动使用");
-    await page.getByRole("button", { name: "保存下次启动配置" }).click();
+    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect.poll(async () => (await detail()).core.system_prompt).toBe("下次启动使用");
     await page.getByRole("button", { name: "归档 Agent" }).click();
     await expect(page.getByRole("button", { name: "恢复 Agent" })).toBeVisible();
@@ -378,11 +384,9 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "只读 Agent", exact: true }).click();
     await expect(page.getByRole("button", { name: "保存并发配置" })).toHaveCount(0);
-    await page.getByText("能力管理", { exact: true }).click();
     const abilities = page.getByRole("region", { name: "Agent 能力管理" });
     await expect(abilities.getByRole("heading").first()).toBeVisible();
     await expect(abilities.getByRole("button", { name: /授予|绑定/ })).toHaveCount(0);
-    await page.getByText("Session 会话", { exact: true }).click();
     const sessions = page.getByRole("region", { name: "Session 浏览" });
     await sessions.getByLabel("查看会话").selectOption(session.session_id);
     await expect(sessions.getByRole("region", { name: "会话历史" })).toBeVisible();

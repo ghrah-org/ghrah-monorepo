@@ -1,5 +1,5 @@
 import type { PropType } from "vue";
-import { defineComponent, h, onUnmounted, ref, shallowRef } from "vue";
+import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import type {
   AgentWorkspaceConfig, AgentWorkspaceStatus, ManagementApi, Workspace, WorkspaceLocation,
 } from "./api.ts";
@@ -77,6 +77,7 @@ export const AgentWorkspace = defineComponent({
         loading.value = false;
       }
     }
+    onMounted(() => { void load(); });
 
     const command = useCommands(props.api, async () => {
       await Promise.all([load(), props.refreshAgent()]);
@@ -216,33 +217,31 @@ export const AgentWorkspace = defineComponent({
       const projectDefault = mounts.value.find((item) => item.is_default);
       const { runtime, editable } = props;
       const disabled = loading.value || command.busy.value || !!readError.value;
-      return h("details", { class: "project-agent-workspace", onToggle: (event: Event) => {
-        if ((event.currentTarget as HTMLDetailsElement).open && !config.value) void load();
-      } }, [
-        h("summary", "路径授权"),
-        h("div", { class: "project-agent-workspace-body" }, [
-          h("p", `当前工作目录 ${runtime.current ?? "未绑定"}`),
-          h("p", `下次启动工作目录 ${runtime.next_start ?? "未配置"}`),
-          runtime.problem && notice(runtime.problem.message),
-          notice(readError.value || command.error.value || inputError.value),
-          saved.value && h("p", { role: "status" }, saved.value),
-          (current || readError.value) && h("button", { type: "button", disabled: loading.value || command.busy.value,
-            onClick: () => { void Promise.all([load(), props.refreshAgent()]); } }, "重新读取路径配置"),
-          loading.value && h("p", { role: "status" }, "正在读取路径配置…"),
-          current && [
-            h("p", `项目默认 Workspace ${projectDefault?.name ?? "未配置"}`),
-            h("p", `已保存的工作目录配置 ${locationText(mounts.value, current.override)}`),
-            editable && directoryForm(current, disabled),
-            h("h5", "显式路径授权"),
-            grantList(current, disabled),
-            editable && [
-              h("p", "上级目录的授权也覆盖子目录。保存后，新的文件和 Shell 操作会重新核对权限。"),
-              grantForm(disabled),
-              h("button", { type: "button", disabled: disabled || !grantDraft.value.size,
-                onClick: () => save("grants") }, "保存路径授权"),
-            ],
+      return h("section", {
+        class: "project-agent-block project-agent-workspace", "aria-label": "路径授权", "aria-busy": loading.value,
+      }, [
+        h("h4", "路径授权"),
+        h("p", `当前工作目录 ${runtime.current ?? "未绑定"}`),
+        h("p", `下次启动工作目录 ${runtime.next_start ?? "未配置"}`),
+        runtime.problem && notice(runtime.problem.message),
+        notice(readError.value || command.error.value || inputError.value),
+        saved.value && h("p", { role: "status" }, saved.value),
+        (current || readError.value) && h("button", { type: "button", disabled: loading.value || command.busy.value,
+          onClick: () => { void Promise.all([load(), props.refreshAgent()]); } }, "重新读取路径配置"),
+        loading.value && h("p", { role: "status" }, "正在读取路径配置…"),
+        current && [
+          h("p", `项目默认 Workspace ${projectDefault?.name ?? "未配置"}`),
+          h("p", `已保存的工作目录配置 ${locationText(mounts.value, current.override)}`),
+          editable && directoryForm(current, disabled),
+          h("h5", "显式路径授权"),
+          grantList(current, disabled),
+          editable && [
+            h("p", "上级目录的授权也覆盖子目录。保存后，新的文件和 Shell 操作会重新核对权限。"),
+            grantForm(disabled),
+            h("button", { type: "button", disabled: disabled || !grantDraft.value.size,
+              onClick: () => save("grants") }, "保存路径授权"),
           ],
-        ]),
+        ],
       ]);
     };
   },

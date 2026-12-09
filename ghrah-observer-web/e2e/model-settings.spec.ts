@@ -196,10 +196,10 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(page.getByLabel("模型端点")).toHaveValue(endpointName);
     await expect(page.locator("datalist option")).toHaveAttribute("value", endpointName);
     await page.getByLabel("模型端点").fill(unsupported.name);
-    await page.getByRole("button", { name: "保存下次启动配置" }).click();
+    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect(page.getByText("当前端点不在可选目录中。", { exact: false })).toBeVisible();
     await page.getByLabel("模型端点").fill(endpointName);
-    await page.getByRole("button", { name: "保存下次启动配置" }).click();
+    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect(page.getByText("当前端点不在可选目录中。", { exact: false })).toBeHidden();
     await entry.click();
     await page.getByRole("menuitem", { name: "模型与 MCP 管理" }).click();

@@ -104,8 +104,7 @@ export const AgentUsage = defineComponent({
     agentId: { type: String, required: true },
   },
   setup(props) {
-    const expanded = ref(false);
-    const window = ref("7d");
+    const period = ref("7d");
     const room = ref("");
     const rooms = shallowRef<Report["rooms"]>([]);
     const report = shallowRef<Report>();
@@ -122,7 +121,7 @@ export const AgentUsage = defineComponent({
       error.value = false;
       try {
         const result = decode(await props.api.call("project-agent-usage", {
-          project_id: props.projectId, agent_id: props.agentId, window: window.value, room_id: room.value || null,
+          project_id: props.projectId, agent_id: props.agentId, window: period.value, room_id: room.value || null,
         }, current.signal));
         if (!current.signal.aborted) {
           report.value = result;
@@ -135,36 +134,30 @@ export const AgentUsage = defineComponent({
       }
     }
 
-    watch([expanded, window, room], ([open]) => {
-      if (open) void read();
-      else request?.abort();
-    });
+    watch([period, room], () => { void read(); }, { immediate: true });
     onUnmounted(() => { request?.abort(); });
 
-    return () => h("details", {
-      class: "project-agent-usage",
-      onToggle: (event: Event) => { expanded.value = (event.currentTarget as HTMLDetailsElement).open; },
+    return () => h("section", {
+      class: "project-agent-block", "aria-label": "Token 用量", "aria-busy": loading.value,
     }, [
-      h("summary", "Token 用量"),
-      expanded.value ? h("section", { class: "project-agent-usage-body", "aria-label": "Token 用量", "aria-busy": loading.value }, [
-        h("div", { class: "project-agent-usage-options" }, [
-          h("label", ["统计时段", h("select", {
-            value: window.value,
-            onChange: (event: Event) => { window.value = (event.target as HTMLSelectElement).value; },
-          }, windows.map(({ value, title }) => h("option", { value }, title)))]),
-          h("label", ["Room 会话", h("select", {
-            value: room.value,
-            onChange: (event: Event) => { room.value = (event.target as HTMLSelectElement).value; },
-          }, [
-            h("option", { value: "" }, "全部会话"),
-            ...rooms.value.map(({ name, room_id }) => h("option", { key: room_id, value: room_id }, name)),
-          ])]),
-          h("button", { type: "button", disabled: loading.value, onClick: read }, "刷新用量"),
-        ]),
-        loading.value && h("p", { role: "status" }, "正在读取 Token 用量…"),
-        error.value && h("p", { role: "alert" }, "无法读取 Token 用量，可点击刷新重试。"),
-        report.value && renderReport(report.value),
-      ]) : null,
+      h("h4", "Token 用量"),
+      h("div", { class: "project-agent-usage-options" }, [
+        h("label", ["统计时段", h("select", {
+          value: period.value,
+          onChange: (event: Event) => { period.value = (event.target as HTMLSelectElement).value; },
+        }, windows.map(({ value, title }) => h("option", { value }, title)))]),
+        h("label", ["Room 会话", h("select", {
+          value: room.value,
+          onChange: (event: Event) => { room.value = (event.target as HTMLSelectElement).value; },
+        }, [
+          h("option", { value: "" }, "全部会话"),
+          ...rooms.value.map(({ name, room_id }) => h("option", { key: room_id, value: room_id }, name)),
+        ])]),
+        h("button", { type: "button", disabled: loading.value, onClick: read }, "刷新用量"),
+      ]),
+      loading.value && h("p", { role: "status" }, "正在读取 Token 用量…"),
+      error.value && h("p", { role: "alert" }, "无法读取 Token 用量，可点击刷新重试。"),
+      report.value && renderReport(report.value),
     ]);
   },
 });

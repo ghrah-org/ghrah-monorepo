@@ -1,13 +1,10 @@
-import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
-import { BranchConfigurationEditor } from "./agent-branch-configuration.ts";
-import { BranchCompaction } from "./agent-branch-compaction.ts";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
-import type { ChainBranch, ChainNode, RoomBranchDelivery, SessionScope } from "./agent-manager-client.ts";
+import type { ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
 import { agentManagerApi, forkedBranch, nodeLabels } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
-import { errorText, fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
+import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 
 const scopeProps = {
   api: { type: Object as PropType<ManagementApi>, required: true },
@@ -52,7 +49,7 @@ const ChainNodeDetail = defineComponent({
   },
 });
 
-const BranchHistory = defineComponent({
+export const BranchHistory = defineComponent({
   props: {
     ...scopeProps,
     branch: { type: Object as PropType<ChainBranch>, required: true },
@@ -95,128 +92,5 @@ const BranchHistory = defineComponent({
       ]),
       notice(create.error.value),
     ]);
-  },
-});
-
-export const AgentActionChain = defineComponent({
-  props: {
-    ...scopeProps, editable: Boolean, configurationEnabled: Boolean, configurationEditable: Boolean,
-    compactionEnabled: Boolean, compactionEditable: Boolean,
-    host: { type: Object as PropType<ObserverHost>, required: true },
-    roomId: String,
-    roomDefaultBranchEditable: Boolean,
-  },
-  setup(props) {
-    const api = agentManagerApi(props.api);
-    const branches = shallowRef<ChainBranch[] | null>(null);
-    const delivery = shallowRef<RoomBranchDelivery | null>(null);
-    const branchId = ref("");
-    const error = ref("");
-    const reading = ref(false);
-    const savingDefault = ref(false);
-    const defaultIssue = ref("");
-    const expanded = ref(false);
-    const version = ref(0);
-    const lifetime = new AbortController();
-    onMounted(read);
-    onUnmounted(() => lifetime.abort());
-
-    async function read() {
-      if (reading.value) return;
-      reading.value = true;
-      error.value = "";
-      try {
-        const loaded = await api.branches(props.scope, lifetime.signal);
-        if (lifetime.signal.aborted) return;
-        branches.value = loaded.items;
-        delivery.value = loaded.delivery?.roomId === props.roomId ? loaded.delivery : null;
-        version.value += 1;
-      } catch {
-        if (!lifetime.signal.aborted) error.value = "无法读取 ActionChain 分支。";
-      } finally {
-        reading.value = false;
-      }
-    }
-
-    async function setRoomDefault(branch: ChainBranch, room: RoomBranchDelivery) {
-      if (savingDefault.value || reading.value) return;
-      const { project_id, agent_id } = props.scope;
-      branchId.value = branch.branch_id;
-      savingDefault.value = true;
-      defaultIssue.value = "";
-      try {
-        await props.host.request("/api/project-room/default-branch", "POST", {
-          body: { project_id, agent_id, room_id: room.roomId, branch_id: branch.branch_id, expected_revision: room.revision },
-          signal: lifetime.signal,
-        });
-      } catch (error) {
-        if (!lifetime.signal.aborted) {
-          defaultIssue.value = errorText(error, "无法确认 Room 默认分支，请核对后重试。");
-        }
-      } finally {
-        if (!lifetime.signal.aborted) await read();
-        savingDefault.value = false;
-      }
-    }
-
-    return () => {
-      const list = branches.value ?? [];
-      const room = delivery.value;
-      const defaultBranch = room?.defaultBranchId
-        ? list.find((item) => item.branch_id === room.defaultBranchId)
-        : list.find((item) => item.name === "main");
-      const branch = list.find((item) => item.branch_id === branchId.value) ?? defaultBranch ?? list[0];
-      return [
-        h("section", { "aria-label": "会话与分支", "aria-busy": reading.value }, [
-          h("div", { class: "project-agent-session-controls" }, [
-            branch && h("label", ["分支", h("select", {
-              value: branch.branch_id,
-              onChange: (event: Event) => { branchId.value = (event.currentTarget as HTMLSelectElement).value; },
-            }, list.map((item) => h("option", { value: item.branch_id, key: item.branch_id }, item.name)))]),
-            room && defaultBranch && h("span", { role: "status" }, "Room 默认分支 · " + defaultBranch.name),
-            branch && room?.active && props.roomDefaultBranchEditable && h("button", {
-              type: "button", disabled: savingDefault.value || reading.value || !!error.value ||
-                branch.branch_id === defaultBranch?.branch_id,
-              onClick: () => setRoomDefault(branch, room),
-            }, "设为 Room 默认分支"),
-            (error.value || !branch && !reading.value) &&
-              h("button", { type: "button", disabled: reading.value || savingDefault.value, onClick: read }, "刷新分支"),
-          ]),
-          notice(error.value),
-          notice(defaultIssue.value),
-          reading.value && !branch && h("p", { role: "status" }, "正在读取分支…"),
-          branches.value?.length === 0 && h("p", "此会话尚无已记录的执行链。"),
-        ]),
-        h("details", {
-          class: "agent-chain", onToggle: (event: Event) => {
-            expanded.value = (event.currentTarget as HTMLDetailsElement).open;
-          },
-        }, [
-          h("summary", "ActionChain"),
-          expanded.value && h("section", { "aria-label": "ActionChain", "aria-busy": reading.value }, [
-            h("div", { class: "project-agent-session-controls" }, [
-              h("button", { type: "button", disabled: reading.value || savingDefault.value, onClick: read }, "刷新 ActionChain"),
-            ]),
-            branch && props.configurationEnabled && h(BranchConfigurationEditor, {
-              key: branch.branch_id, api: props.api, scope: props.scope, branchId: branch.branch_id,
-              editable: props.configurationEditable,
-              onSaved: () => { void read(); },
-            }),
-            branch && props.compactionEnabled && h(BranchCompaction, {
-              key: branch.branch_id, api: props.api, scope: { ...props.scope, branch_id: branch.branch_id },
-              expectedHead: branch.head_node_id, refreshVersion: version.value, editable: props.compactionEditable,
-              onSettled: () => { void read(); },
-            }),
-            branch && h(BranchHistory, {
-              key: `${branch.branch_id}:${version.value}`, api: props.api, scope: props.scope, branch, editable: props.editable,
-              onForked: (created) => {
-                branches.value = [...(branches.value ?? []).filter((item) => item.branch_id !== created.branch_id), created];
-                branchId.value = created.branch_id;
-              },
-            }),
-          ]),
-        ]),
-      ];
-    };
   },
 });

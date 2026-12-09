@@ -54,7 +54,6 @@ test("Agent 详情按修订保存工作目录与路径授权，并拒绝越权",
       await page.getByRole("button", { name: "源项目", exact: true }).click();
       await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
       await page.getByRole("button", { name: "路径助手" }).click();
-      await detail.getByText("路径授权", { exact: true }).click();
     }
     await openAgentWorkspace();
     await expect(detail.getByText("项目默认 Workspace 默认工作区")).toBeVisible();
