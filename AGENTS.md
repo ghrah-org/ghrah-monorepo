@@ -1,7 +1,7 @@
 # ghrah v0.3.0 工作区
 
 - [ghrah-kernel](ghrah-kernel/README.md) 提供微内核、服务监督者和结构化消息 SDK。
-- [ghrah-init](ghrah-init/README.md) 提供系统启动和关闭入口。
+- [ghrah-service-manager](ghrah-service-manager/README.md) 提供系统引导、服务生命周期和停机收尾。
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
 - `ghrah-core/` 持有 Agent 与消息事实。
@@ -20,10 +20,10 @@
 
 ```sh
 uv sync --locked
-uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
-uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
-uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
-uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff check ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff format --check ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run pytest ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
 uv build --all-packages
 pnpm install --frozen-lockfile
 pnpm -r build

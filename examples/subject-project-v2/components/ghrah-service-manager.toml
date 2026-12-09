@@ -1,6 +1,6 @@
 kind = "component"
 schema = 3
-id = "ghrah-init"
+id = "ghrah-service-manager"
 version = "0.1.0-alpha.0"
 
 [build]
@@ -9,9 +9,9 @@ source_inputs = [
     "pyproject.toml",
     "uv.lock",
     "ghrah-*/pyproject.toml",
-    "ghrah-init/src",
-    "ghrah-init/LICENSES",
-    "ghrah-init/README.md",
+    "ghrah-service-manager/src",
+    "ghrah-service-manager/LICENSES",
+    "ghrah-service-manager/README.md",
     "examples/subject-project-v2/check-inputs.py",
 ]
 uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
@@ -25,8 +25,8 @@ argv = ["python3.15", "examples/subject-project-v2/check-inputs.py", "ghrah-kern
 [tasks.wheel]
 phase = "build"
 backend = "uv"
-cwd = "ghrah-init"
-member = "ghrah-init"
+cwd = "ghrah-service-manager"
+member = "ghrah-service-manager"
 depends_on = ["verify-inputs"]
 
 [artifacts.wheel]

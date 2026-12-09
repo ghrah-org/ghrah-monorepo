@@ -47,7 +47,10 @@ async def _run(
 
 def main() -> int:
     """运行清单指定的系统，并返回退出状态。"""
-    parser = argparse.ArgumentParser(description="启动 ghrah 发行版")
+    parser = argparse.ArgumentParser(
+        description="启动 ghrah 发行版",
+        epilog="直接启动命令 ghrah-init 已弃用。已安装的发行版请使用 ghrah start <实例名>。",
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--manifest", type=Path, help="旧版发行版启动清单")
     source.add_argument("--runtime-plan", type=Path, help="已构建的 runtime-plan.json")

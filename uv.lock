@@ -6,10 +6,10 @@ requires-python = "==3.15.*"
 members = [
     "ghrah-agentconf-client",
     "ghrah-core",
-    "ghrah-init",
     "ghrah-kernel",
     "ghrah-monorepo",
     "ghrah-observer-backend",
+    "ghrah-service-manager",
     "ghrah-subject",
 ]
 
@@ -313,23 +313,6 @@ requires-dist = [
 ]
 
 [[package]]
-name = "ghrah-init"
-version = "0.1.0a0"
-source = { editable = "ghrah-init" }
-dependencies = [
-    { name = "ghrah-kernel" },
-    { name = "jsonschema" },
-    { name = "referencing" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "ghrah-kernel", editable = "ghrah-kernel" },
-    { name = "jsonschema", specifier = ">=4.26,<5" },
-    { name = "referencing", specifier = ">=0.36" },
-]
-
-[[package]]
 name = "ghrah-kernel"
 version = "0.1.0a0"
 source = { editable = "ghrah-kernel" }
@@ -347,9 +330,9 @@ source = { virtual = "." }
 dependencies = [
     { name = "ghrah-agentconf-client" },
     { name = "ghrah-core" },
-    { name = "ghrah-init" },
     { name = "ghrah-kernel" },
     { name = "ghrah-observer-backend" },
+    { name = "ghrah-service-manager" },
     { name = "ghrah-subject" },
 ]
 
@@ -364,9 +347,9 @@ dev = [
 requires-dist = [
     { name = "ghrah-agentconf-client", editable = "ghrah-agentconf-client" },
     { name = "ghrah-core", editable = "ghrah-core" },
-    { name = "ghrah-init", editable = "ghrah-init" },
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "ghrah-observer-backend", editable = "ghrah-observer-backend" },
+    { name = "ghrah-service-manager", editable = "ghrah-service-manager" },
     { name = "ghrah-subject", editable = "ghrah-subject" },
 ]
 
@@ -390,6 +373,23 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp", specifier = "==3.14.5" },
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
+]
+
+[[package]]
+name = "ghrah-service-manager"
+version = "0.1.0a0"
+source = { editable = "ghrah-service-manager" }
+dependencies = [
+    { name = "ghrah-kernel" },
+    { name = "jsonschema" },
+    { name = "referencing" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ghrah-kernel", editable = "ghrah-kernel" },
+    { name = "jsonschema", specifier = ">=4.26,<5" },
+    { name = "referencing", specifier = ">=0.36" },
 ]
 
 [[package]]

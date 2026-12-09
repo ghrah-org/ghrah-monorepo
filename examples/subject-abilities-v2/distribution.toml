@@ -9,8 +9,8 @@ manifest = "../subject-project-v2/components/ghrah-agentconf-client.toml"
 [components.ghrah-core]
 manifest = "../subject-project-v2/components/ghrah-core.toml"
 
-[components.ghrah-init]
-manifest = "../subject-project-v2/components/ghrah-init.toml"
+[components.ghrah-service-manager]
+manifest = "../subject-project-v2/components/ghrah-service-manager.toml"
 
 [components.ghrah-kernel]
 manifest = "../subject-project-v2/components/ghrah-kernel.toml"
@@ -31,7 +31,7 @@ manifest = "../subject-project-v2/components/subject-abilities-web.toml"
 names = "names"
 
 [system.init]
-component = "ghrah-init"
+component = "ghrah-service-manager"
 artifact = "wheel"
 
 [system.kernel]

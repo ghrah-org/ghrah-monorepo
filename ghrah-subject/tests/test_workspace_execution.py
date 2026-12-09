@@ -15,8 +15,6 @@ from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentTemplate
 from ghrah.core import open_core
 from ghrah.errors import CoreError
-from ghrah_init.manifest import load_manifest
-from ghrah_init.services import ServiceManager
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration
@@ -24,6 +22,8 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
+from ghrah_service_manager.manifest import load_manifest
+from ghrah_service_manager.services import ServiceManager
 from ghrah_subject.agent_runtime.ability_settings import ability_ports
 from ghrah_subject.agent_runtime.workspace import WorkspaceClient, call_provider
 

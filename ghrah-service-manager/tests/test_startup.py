@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from ghrah_init.agent_intents import open_agent_intents, resolve_data_dir
+from ghrah_service_manager.agent_intents import open_agent_intents, resolve_data_dir
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 
@@ -167,7 +167,7 @@ async def test_nonempty_manifest_does_not_launch_kernel(manifest):
 
 async def test_handshake_failure_reaps_kernel_without_reporting_ready(manifest):
     inject = """
-from ghrah_init.__main__ import main
+from ghrah_service_manager.__main__ import main
 from ghrah_kernel.kernel_client import KernelClient
 
 hello = KernelClient.hello
@@ -188,7 +188,7 @@ async def test_unresponsive_kernel_is_reaped_after_startup_timeout(manifest):
     inject = """
 import asyncio
 import sys
-from ghrah_init.__main__ import main
+from ghrah_service_manager.__main__ import main
 
 spawn = asyncio.create_subprocess_exec
 
@@ -209,7 +209,7 @@ async def test_stop_during_handshake_reaps_kernel_without_reporting_ready(manife
 import asyncio
 import os
 import signal
-from ghrah_init import __main__ as entry
+from ghrah_service_manager import __main__ as entry
 from ghrah_kernel.kernel_client import KernelClient
 
 run = entry.run_empty_system
@@ -353,8 +353,8 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from ghrah_init.__main__ import main
-from ghrah_init.services import ServiceManager
+from ghrah_service_manager.__main__ import main
+from ghrah_service_manager.services import ServiceManager
 
 hook = ServiceManager._hook
 
@@ -400,8 +400,8 @@ async def test_supervision_failure_reaps_nonempty_graph(service_manifest, tmp_pa
 import asyncio
 import os
 from pathlib import Path
-from ghrah_init.__main__ import main
-from ghrah_init.services import ServiceManager
+from ghrah_service_manager.__main__ import main
+from ghrah_service_manager.services import ServiceManager
 
 async def fail(self):
     trigger = Path(os.environ["GHRAH_TEST_FAIL_WATCH"])

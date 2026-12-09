@@ -241,12 +241,15 @@ def _load_runtime_plan(
     _fields(system, {"init", "kernel", "python"}, {"names", "python_version", "python_caller_ipc"})
     if system["python"] != platform.python_version():
         raise ValueError("运行描述要求不同版本的 Python")
+    wheels = plan["wheels"]
+    if wheels.get("ghrah-service-manager") != system["init"] or "ghrah-init" in wheels:
+        raise ValueError("system.init: 引导 wheel 须唯一锁定到 ghrah-service-manager")
+    if wheels.get("ghrah-kernel") != system["kernel"]:
+        raise ValueError("system.kernel: 引导 wheel 未锁定")
     files = ReleaseFiles(path.parent, plan["components"])
-    files.verify_wheels(plan["wheels"])
-    for role, module in (("init", "ghrah_init"), ("kernel", "ghrah_kernel")):
-        if plan["wheels"].get(f"ghrah-{role}") != system[role]:
-            raise ValueError(f"system.{role}: 引导 wheel 未锁定")
-        files.module(system[role], module)
+    files.verify_wheels(wheels)
+    files.module(system["init"], "ghrah_service_manager")
+    files.module(system["kernel"], "ghrah_kernel")
     roots = {}
     for key, directory in (("data", data_root), ("instance", instance_root)):
         if directory is not None:

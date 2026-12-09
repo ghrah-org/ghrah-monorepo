@@ -43,7 +43,7 @@ def _init(plan: Path, directory: Path) -> Iterator[tuple[subprocess.Popen[bytes]
         [
             sys.executable,
             "-m",
-            "ghrah_init",
+            "ghrah_service_manager",
             "--runtime-plan",
             str(plan),
             "--data-root",

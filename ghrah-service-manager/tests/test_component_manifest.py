@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from ghrah_init.manifest import load_manifest
 from ghrah_kernel.integration.assembly import host_configuration
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.worker import CALLER_IPC_ENV
+from ghrah_service_manager.manifest import load_manifest
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 

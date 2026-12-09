@@ -4,17 +4,29 @@
 
 v0.3.0 正在独立的推进实施，
 
-当前提供 [ghrah-kernel](ghrah-kernel/README.md)、[ghrah-init](ghrah-init/README.md)，以及 Observer 和 Counter 运行示例。内核负责进程与访问机制，Init 启动和关闭系统。
+当前提供 [ghrah-kernel](ghrah-kernel/README.md)、[ghrah-service-manager](ghrah-service-manager/README.md)，以及 Observer 和 Counter 运行示例。内核负责进程与访问机制，服务管理器负责引导、服务生命周期和整实例收尾。
 
 使用 Python 3.15.x 和 uv，在仓库根目录执行：
 
 ```sh
 uv sync --locked
-uv run pytest ghrah-kernel ghrah-init -q
+uv run pytest ghrah-kernel ghrah-service-manager -q
 uv build --all-packages
 ```
 
-[空服务图启动说明](ghrah-init/README.md)提供最小清单和运行命令。跨进程测试使用 Unix 本地 IPC。
+[空服务图启动说明](ghrah-service-manager/README.md)提供最小清单和运行命令。跨进程测试使用 Unix 本地 IPC。
+
+## 从发布目录启动
+
+使用支持 `ghrah-service-manager` 制品的工具链，在已验收的发布目录上安装并启动具名实例。
+
+```sh
+ghrah distro install subject-project --release ./dist/subject-project
+ghrah start subject-project
+ghrah distro status subject-project --json
+```
+
+固定 Agent Room 和完整 Subject Ability 使用各自的发布目录。下文的源码启动示例沿用已弃用的 `ghrah-init` 兼容入口。
 
 ## Observer 与树外组件
 

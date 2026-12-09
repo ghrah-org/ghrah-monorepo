@@ -1,7 +1,7 @@
 [project]
-name = "ghrah-init"
+name = "ghrah-service-manager"
 version = "0.1.0a0"
-description = "ghrah 系统启动和关闭入口"
+description = "ghrah 系统引导与服务生命周期管理"
 readme = "README.md"
 requires-python = "==3.15.*"
 dependencies = ["ghrah-kernel==0.1.0a0", "jsonschema>=4.26,<5", "referencing>=0.36"]
@@ -9,15 +9,15 @@ license = "Apache-2.0"
 license-files = ["LICENSES/*"]
 
 [project.scripts]
-ghrah-init = "ghrah_init.__main__:main"
-ghrah-initctl = "ghrah_init.control:main"
+ghrah-init = "ghrah_service_manager.__main__:main"
+ghrah-initctl = "ghrah_service_manager.control:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ghrah_init"]
+packages = ["src/ghrah_service_manager"]
 
 [tool.hatch.build.targets.sdist]
 exclude = ["**/__pycache__", "**/.pytest_cache", "**/.mypy_cache", "**/.ruff_cache"]

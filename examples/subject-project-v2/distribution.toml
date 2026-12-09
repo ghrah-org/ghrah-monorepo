@@ -4,7 +4,7 @@ id = "subject-project"
 version = "0.3.0-alpha.0"
 
 [system]
-init = { component = "ghrah-init", artifact = "wheel" }
+init = { component = "ghrah-service-manager", artifact = "wheel" }
 kernel = { component = "ghrah-kernel", artifact = "wheel" }
 names = "names"
 
@@ -13,7 +13,7 @@ enabled = ["names", "observer", "subject"]
 
 [components]
 ghrah-kernel.manifest = "components/ghrah-kernel.toml"
-ghrah-init.manifest = "components/ghrah-init.toml"
+ghrah-service-manager.manifest = "components/ghrah-service-manager.toml"
 ghrah-core.manifest = "components/ghrah-core.toml"
 ghrah-subject.manifest = "components/ghrah-subject.toml"
 ghrah-observer-backend.manifest = "components/ghrah-observer-backend.toml"

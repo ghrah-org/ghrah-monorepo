@@ -5,18 +5,18 @@ description = "ghrah v0.3.0 工作区"
 readme = "README.md"
 requires-python = "==3.15.*"
 dependencies = [
-    "ghrah-init", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
+    "ghrah-service-manager", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
     "ghrah-subject", "ghrah-agentconf-client",
 ]
 
 [tool.uv.workspace]
 members = [
-    "ghrah-init", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
+    "ghrah-service-manager", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
     "ghrah-subject", "ghrah-agentconf-client",
 ]
 
 [tool.uv.sources]
-ghrah-init = { workspace = true }
+ghrah-service-manager = { workspace = true }
 ghrah-kernel = { workspace = true }
 ghrah-observer-backend = { workspace = true }
 ghrah-core = { workspace = true }

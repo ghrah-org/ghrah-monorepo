@@ -1,6 +1,10 @@
-# ghrah-init
+# ghrah-service-manager
 
-`ghrah-init` 在前台启动并监督一个真实内核进程。发行版的 `services` 列表选择开机服务。空服务图可用于单独验证启动、就绪和正常关闭。
+服务管理器负责启动、监督和回收发行版服务。Init 在同一进程内管理系统引导和独立 Kernel 进程。具名实例由 `ghrah start <实例名>` 或 `ghrah distro start <实例名>` 启动。
+
+## 直接启动兼容入口
+
+`ghrah-init` 已弃用，兼容期内仍可在前台运行开发清单。空服务图可用于单独验证启动、就绪和正常关闭。
 
 在 `empty.toml` 中写入：
 
@@ -14,14 +18,16 @@ services = []
 
 内核提前退出、握手失败或关闭结果无法确认时，Init 以非零状态退出，并写入 `failed` 记录。标准输出上的事件各占一行，包含可确认的内核 PID 和退出状态。
 
-带受管服务的运行示例见[运行 Observer 与 Counter](../README.md#运行-observer-与-counter)。指定 `--control-socket` 后，`ghrah-initctl` 可以查询状态并启用或停用已声明的服务。
+带受管服务的运行示例见[启动固定 Agent 聊天](../README.md#启动固定-agent-聊天)。指定 `--control-socket` 后，`ghrah-initctl` 可以查询状态或临时启停已声明的服务。
 
 ## 启动新版发行版
 
-工具链构建 [Subject Project 新版发行版](../examples/subject-project-v2/distribution.toml) 后，发布目录中包含 `runtime-plan.json` 和 `components/`。在满足锁定 Python 版本并安装了本代 wheel 与其依赖的环境中运行以下命令。使用实例目录以外的数据盘时，可将其直接传给 `--data-root`。
+工具链构建 [Subject Project 新版发行版](../examples/subject-project-v2/distribution.toml) 后，发布目录中包含 `runtime-plan.json` 和 `components/`。安装并运行具名实例使用 `ghrah distro install <实例名> --release <发布目录>` 和 `ghrah start <实例名>`。发行版 Schema 2 的 `system.init` 已弃用，兼容期内仍须填入本组件的 wheel 引用。
+
+以下是安装代内部启动模块的诊断用法，需在已安装该代 wheel 和依赖的环境中运行。
 
 ```sh
-python -m ghrah_init --runtime-plan /path/to/release/runtime-plan.json \
+python -m ghrah_service_manager --runtime-plan /path/to/release/runtime-plan.json \
   --data-root /path/to/subject-data --control-socket /path/to/init.sock
 ```
 
