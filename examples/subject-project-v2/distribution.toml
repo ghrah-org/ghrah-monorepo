@@ -1,10 +1,9 @@
 kind = "distribution"
-schema = 2
+schema = 3
 id = "subject-project"
 version = "0.3.0-alpha.0"
 
 [system]
-init = { component = "ghrah-service-manager", artifact = "wheel" }
 kernel = { component = "ghrah-kernel", artifact = "wheel" }
 names = "names"
 

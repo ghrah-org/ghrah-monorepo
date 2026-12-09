@@ -9,6 +9,7 @@ from time import time
 from uuid import uuid4
 
 import pytest
+from fixture_manifest import load_manifest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
@@ -22,7 +23,6 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
-from ghrah_service_manager.manifest import load_manifest
 from ghrah_service_manager.services import ServiceManager
 from ghrah_subject.agent_runtime.ability_settings import ability_ports
 from ghrah_subject.agent_runtime.workspace import WorkspaceClient, call_provider

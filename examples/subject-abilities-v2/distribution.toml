@@ -1,5 +1,5 @@
 kind = "distribution"
-schema = 2
+schema = 3
 id = "subject-abilities"
 version = "0.3.0-alpha.0"
 
@@ -29,10 +29,6 @@ manifest = "../subject-project-v2/components/subject-abilities-web.toml"
 
 [system]
 names = "names"
-
-[system.init]
-component = "ghrah-service-manager"
-artifact = "wheel"
 
 [system.kernel]
 component = "ghrah-kernel"

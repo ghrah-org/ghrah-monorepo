@@ -5,6 +5,7 @@ from multiprocessing import Pipe
 from pathlib import Path
 
 import pytest
+from fixture_manifest import load_manifest
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration
@@ -12,7 +13,6 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
-from ghrah_service_manager.manifest import load_manifest
 from ghrah_service_manager.services import ServiceManager
 
 ROOT = Path(__file__).resolve().parents[2]

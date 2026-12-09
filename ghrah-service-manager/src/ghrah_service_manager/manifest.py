@@ -7,8 +7,6 @@
 import json
 import os
 import re
-import shutil
-import tomllib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -45,6 +43,7 @@ class Service:
     dependencies: tuple[str, ...]
     schemes: list[dict]
     bindings: tuple[ServiceBinding, ...]
+    definition: tuple[str, str] | None = None
 
     def lifecycle_scheme(self, action: str) -> str | None:
         """返回声明了某生命周期动作的方案名。"""
@@ -77,6 +76,7 @@ class Distribution:
     host: dict
     project_agents: ProjectAgentPolicy | None = None
     names: str | None = None
+    policy_dir: Path | None = None
 
 
 def _identity(key: str) -> Subject:
@@ -104,93 +104,14 @@ def _strings(value: list) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _providers(path: Path, components: list) -> dict[str, dict]:
-    providers = {}
-    component_ids = set()
-    for name in _strings(components):
-        component_path = path.parent / name
-        with component_path.open("rb") as stream:
-            component = tomllib.load(stream)
-        _fields(component, {"schema", "id", "version", "build"}, {"providers"})
-        component_id = _name(component["id"])
-        version = component["version"]
-        if (
-            component_id in component_ids
-            or type(component["schema"]) is not int
-            or component["schema"] != 1
-            or not isinstance(version, str)
-            or not version.strip()
-            or not isinstance(component["build"], dict)
-            or not isinstance(component.get("providers", {}), dict)
-        ):
-            raise ValueError(f"组件声明无效或重复：{name}")
-        component_ids.add(component_id)
-        for key, provider in component.get("providers", {}).items():
-            if _name(key) in providers or key == "init":
-                raise ValueError(f"服务标识重复或保留：{key}")
-            _fields(
-                provider,
-                {"provider", "kind", "schemes"},
-                {"module", "exec", "requires_ready", "bindings", "config"},
-            )
-            directory = component_path.parent
-            providers[key] = {**provider, "launch": _launch_entry(provider, directory)}
-            if "config" in provider:
-                providers[key]["component_config"] = str(
-                    _component_file(directory, provider["config"], "config")
-                )
-    return providers
-
-
-def _component_file(directory: Path, entry: str, label: str) -> Path:
-    if not isinstance(entry, str) or not entry or "\x00" in entry or Path(entry).is_absolute():
-        raise ValueError(f"{label} 必须是组件目录内的相对路径")
-    resolved = (directory / entry).resolve()
-    if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
-        raise ValueError(f"{label} 必须指向组件目录内的文件")
-    return resolved
-
-
-def _launch_entry(provider: dict, directory: Path) -> dict:
-    if ("module" in provider) == ("exec" in provider):
-        raise ValueError("服务必须声明 module 或 exec，且只能选择一种")
-    if "module" in provider:
-        if not isinstance(provider["module"], str):
-            raise ValueError("服务 module 必须为字符串")
-        return {"module": provider["module"]}
-
-    spec = provider["exec"]
-    _fields(spec, {"program"}, {"entry", "args"})
-    program = spec["program"]
-    if not isinstance(program, str) or not program or "\x00" in program:
-        raise ValueError("exec.program 必须为非空程序路径或名称")
-    executable = shutil.which(str(directory / program) if "/" in program else program)
-    if executable is None:
-        raise ValueError(f"找不到可执行程序：{program}")
-    arguments = spec.get("args", [])
-    if not isinstance(arguments, list) or any(not isinstance(arg, str) for arg in arguments):
-        raise ValueError("exec.args 必须是字符串列表")
-    if "entry" in spec:
-        resolved = _component_file(directory, spec["entry"], "exec.entry")
-        arguments = [str(resolved), *arguments]
-    return {
-        "module": None,
-        "executable": str(Path(executable).absolute()),
-        "arguments": tuple(arguments),
-    }
-
-
-def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str, ...]:
-    dependencies = {
-        key: _strings(value.get("requires_ready", [])) for key, value in providers.items()
-    }
+def _ordered(initial: tuple[str, ...], dependencies: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     order: list[str] = []
     visiting: set[str] = set()
 
     def visit(key: str) -> None:
         if key in visiting:
             raise ValueError(f"服务依赖成环：{key}")
-        if key not in providers:
+        if key not in dependencies:
             raise ValueError(f"未知服务依赖：{key}")
         if key in order:
             return
@@ -200,13 +121,14 @@ def _ordered(initial: tuple[str, ...], providers: dict[str, dict]) -> tuple[str,
         visiting.remove(key)
         order.append(key)
 
-    for key in providers:
+    for key in dependencies:
         visit(key)
-    if not set(initial) <= providers.keys():
+    if not set(initial) <= dependencies.keys():
         raise ValueError("初始服务必须已获启动许可")
+    enabled = set(initial)
     for key in initial:
-        if not set(dependencies[key]) <= set(initial):
-            raise ValueError(f"初始服务缺少就绪依赖：{key}")
+        if missing := set(dependencies[key]) - enabled:
+            raise ValueError(f"{key} 开机缺少硬依赖：{', '.join(sorted(missing))}")
     return tuple(key for key in order if key in initial)
 
 
@@ -266,41 +188,6 @@ def _python_caller_modes(raw: dict, providers: dict[str, dict]) -> dict[str, str
     return {key: overrides.get(key, default) for key in services}
 
 
-def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -> Distribution:
-    """读取组件及发行版清单，校验依赖并生成内核配置。"""
-    with path.open("rb") as stream:
-        raw = tomllib.load(stream)
-    _fields(
-        raw,
-        {"schema", "version", "services"},
-        {
-            "components",
-            "settings",
-            "access",
-            "ready_dependencies",
-            "project_agents",
-            "python_caller_ipc",
-            "python_caller_ipc_default",
-        },
-    )
-    version = raw["version"]
-    if type(raw["schema"]) is not int or raw["schema"] != 1:
-        raise ValueError("清单 schema 必须是整数 1")
-    if not isinstance(version, str) or not version.strip() or "\0" in version:
-        raise ValueError("发行版版本必须是非空字符串")
-    providers = _providers(path, raw.get("components", []))
-    caller_modes = _python_caller_modes(raw, providers)
-    additional = raw.get("ready_dependencies", {})
-    if not isinstance(additional, dict) or not additional.keys() <= providers.keys():
-        raise ValueError("发行版的就绪依赖须对应已声明服务")
-    for key, requirements in additional.items():
-        if not isinstance(requirements, list):
-            raise ValueError("发行版的就绪依赖须为服务列表")
-        current = providers[key].get("requires_ready", [])
-        providers[key]["requires_ready"] = list(dict.fromkeys((*current, *_strings(requirements))))
-    return _assemble_manifest(path, raw, providers, caller_modes, environment)
-
-
 def _assemble_manifest(
     path: Path,
     raw: dict,
@@ -309,11 +196,15 @@ def _assemble_manifest(
     environment: Mapping[str, str] | None,
     *,
     names_service: str | None = None,
+    policy_dir: Path | None = None,
 ) -> Distribution:
     version = raw["version"]
     requested = _strings(raw["services"])
     names = _resolve_names(providers, requested, names_service)
-    initial = _ordered(requested, providers)
+    initial = _ordered(
+        requested,
+        {key: _strings(value.get("requires_ready", [])) for key, value in providers.items()},
+    )
     if names is not None:
         initial = (names, *(key for key in initial if key != names))
     settings = raw.get("settings", {})
@@ -353,6 +244,10 @@ def _assemble_manifest(
             subject_environment.record_intents(
                 providers[subject], intent_dir, subject_dir, "data_dir" in policy
             )
+    if policy_dir is not None:
+        for provider in providers.values():
+            if storage := provider.get("instance_storage"):
+                storage.setdefault("init_protected", []).append(str(policy_dir))
     principal = _identity("init").ref
     identity = StaticIdentityConfig(
         (_identity("init"), *(_identity(key) for key in providers)),
@@ -391,7 +286,7 @@ def _assemble_manifest(
         "launches": [asdict(service.launch) for service in services.values()],
         "callers": {"control": asdict(identity.bind(principal, SCOPE if providers else None))},
     }
-    return Distribution(version, initial, services, host, project_agents, names)
+    return Distribution(version, initial, services, host, project_agents, names, policy_dir)
 
 
 def _access(rules: list, providers: dict[str, dict]):
@@ -479,4 +374,10 @@ def _service(
         environment=environment,
         **raw["launch"],
     )
-    return Service(launch, _strings(raw.get("requires_ready", [])), schemes, tuple(bindings))
+    return Service(
+        launch,
+        _strings(raw.get("requires_ready", [])),
+        schemes,
+        tuple(bindings),
+        raw.get("definition"),
+    )

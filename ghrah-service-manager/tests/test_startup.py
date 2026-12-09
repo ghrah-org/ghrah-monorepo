@@ -75,13 +75,17 @@ def test_init_intent_store_requires_exclusive_owner(tmp_path):
 async def start_init(manifest, *, inject=None, control=None):
     """启动真实 Init 子进程，测试失败时清理它的控制连接。"""
     command = (
-        (str(Path(sys.executable).with_name("ghrah-init")),)
+        (sys.executable, str(Path(__file__).with_name("fixture_runtime.py")))
         if inject is None
-        else (sys.executable, "-c", inject)
+        else (
+            sys.executable,
+            "-c",
+            f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r})\n{inject}",
+        )
     )
     process = await asyncio.create_subprocess_exec(
         *command,
-        "--manifest",
+        "--fixture",
         str(manifest),
         *(("--control-socket", str(control)) if control is not None else ()),
         stdout=asyncio.subprocess.PIPE,
@@ -167,7 +171,7 @@ async def test_nonempty_manifest_does_not_launch_kernel(manifest):
 
 async def test_handshake_failure_reaps_kernel_without_reporting_ready(manifest):
     inject = """
-from ghrah_service_manager.__main__ import main
+from fixture_runtime import main
 from ghrah_kernel.kernel_client import KernelClient
 
 hello = KernelClient.hello
@@ -188,7 +192,7 @@ async def test_unresponsive_kernel_is_reaped_after_startup_timeout(manifest):
     inject = """
 import asyncio
 import sys
-from ghrah_service_manager.__main__ import main
+from fixture_runtime import main
 
 spawn = asyncio.create_subprocess_exec
 
@@ -209,7 +213,7 @@ async def test_stop_during_handshake_reaps_kernel_without_reporting_ready(manife
 import asyncio
 import os
 import signal
-from ghrah_service_manager import __main__ as entry
+import fixture_runtime as entry
 from ghrah_kernel.kernel_client import KernelClient
 
 run = entry.run_empty_system
@@ -289,10 +293,6 @@ async def test_reject_invalid_names_before_launch(service_manifest, filename, ol
         assert "kernel_pid" not in failed
 
 
-async def _legacy_command(path, action, *service, exit_code=0):
-    return await _service_command("ghrah-initctl", path, action, *service, exit_code=exit_code)
-
-
 async def _service_command(command, path, action, *service, exit_code=0):
     process = await asyncio.create_subprocess_exec(
         str(Path(sys.executable).with_name(command)),
@@ -323,7 +323,7 @@ async def test_service_v2_cancels_start_while_publication_receipt_is_unknown(
 import asyncio
 from pathlib import Path
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_service_manager.__main__ import main
+from fixture_runtime import main
 
 original = KernelClient.call
 async def call(self, handle, action, arguments):
@@ -379,22 +379,34 @@ def _assert_reaped(pids):
             os.kill(pid, 0)
 
 
-async def test_nonempty_startup_preserves_legacy_service_commands(service_manifest, tmp_path):
+async def test_nonempty_startup_uses_versioned_service_commands(service_manifest, tmp_path):
     control = tmp_path / "init.sock"
     async with start_init(service_manifest, control=control) as process:
         ready = await read_event(process)
         assert ready["event"] == "ready" and ready["service_count"] == 2
         services = ready["services"]
         assert services["observer"]["details"]["observer_url"].startswith("http://127.0.0.1:")
-        assert (await _legacy_command(control, "status"))["result"] == services
-        assert (await _legacy_command(control, "disable", "observer"))["result"][
+        reader, writer = await asyncio.open_unix_connection(control)
+        writer.write(b'{"action":"disable","service":"observer"}\n')
+        await writer.drain()
+        rejected = json.loads(await reader.readline())
+        writer.close()
+        await writer.wait_closed()
+        assert rejected["ok"] is False and "协议版本 2" in rejected["error"]
+        current = (await _service_command("ghrah-servicectl", control, "status"))["result"]
+        assert current["observer"]["instance_id"] == services["observer"]["instance_id"]
+        assert (await _service_command("ghrah-servicectl", control, "stop", "observer"))["result"][
             "phase"
-        ] == "disabled"
-        refused = await _legacy_command(control, "disable", "registry", exit_code=1)
-        assert refused == {"ok": False, "error": "运行期禁止单独停止命名根"}
-        root = (await _legacy_command(control, "status"))["result"]["registry"]
-        assert root == services["registry"]
-        observer = (await _legacy_command(control, "enable", "observer"))["result"]
+        ] == "stopped"
+        refused = await _service_command(
+            "ghrah-servicectl", control, "stop", "registry", exit_code=1
+        )
+        assert refused == {"version": 2, "ok": False, "error": "运行期禁止单独停止命名根"}
+        root = (await _service_command("ghrah-servicectl", control, "status"))["result"]["registry"]
+        assert root["instance_id"] == services["registry"]["instance_id"]
+        observer = (await _service_command("ghrah-servicectl", control, "start", "observer"))[
+            "result"
+        ]
         assert (
             observer["phase"] == "ready"
             and observer["instance_id"] != services["observer"]["instance_id"]
@@ -422,7 +434,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from ghrah_service_manager.__main__ import main
+from fixture_runtime import main
 from ghrah_service_manager.services import ServiceManager
 
 hook = ServiceManager._hook
@@ -469,7 +481,7 @@ async def test_supervision_failure_reaps_nonempty_graph(service_manifest, tmp_pa
 import asyncio
 import os
 from pathlib import Path
-from ghrah_service_manager.__main__ import main
+from fixture_runtime import main
 from ghrah_service_manager.services import ServiceManager
 
 async def fail(self):

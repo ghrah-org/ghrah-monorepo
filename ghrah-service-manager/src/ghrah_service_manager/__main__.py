@@ -2,43 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""读取发行版启动清单并运行 Init。"""
+"""通过已核验安装代的运行描述启动或预检 Init。"""
 
 import argparse
 import asyncio
 import signal
 from pathlib import Path
 
-from .manifest import load_manifest
-from .runtime import emit, run_empty_system, run_system
+from .manifest import Distribution
+from .runtime import emit, run_system
 from .runtime_plan import load_runtime_plan
+from .service_policy import preflight
 
 
-async def _run(
-    manifest: Path | None,
-    control_socket: Path | None,
-    runtime_plan: Path | None,
-    data_root: Path | None,
-    instance_root: Path | None,
-) -> int:
+async def _run(distribution: Distribution, control_socket: Path | None) -> int:
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
     signals = (signal.SIGTERM, signal.SIGINT)
     for signum in signals:
         loop.add_signal_handler(signum, stop.set)
     try:
-        try:
-            if runtime_plan is not None:
-                distribution = load_runtime_plan(
-                    runtime_plan, data_root=data_root, instance_root=instance_root
-                )
-            else:
-                distribution = load_manifest(manifest)
-        except (OSError, ValueError) as exc:
-            emit("failed", phase="manifest", error=str(exc))
-            return 1
-        if not distribution.services and control_socket is None:
-            return await run_empty_system(distribution.version, stop)
         return await run_system(distribution, stop, control_socket=control_socket)
     finally:
         for signum in signals:
@@ -46,29 +29,27 @@ async def _run(
 
 
 def main() -> int:
-    """运行清单指定的系统，并返回退出状态。"""
-    parser = argparse.ArgumentParser(
-        description="启动 ghrah 发行版",
-        epilog="直接启动命令 ghrah-init 已弃用。已安装的发行版请使用 ghrah start <实例名>。",
-    )
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--manifest", type=Path, help="旧版发行版启动清单")
-    source.add_argument("--runtime-plan", type=Path, help="已构建的 runtime-plan.json")
-    parser.add_argument("--data-root", type=Path, help="运行描述所需的数据根")
-    parser.add_argument("--instance-root", type=Path, help="运行描述所需的实例根")
-    parser.add_argument("--control-socket", type=Path, help="运行期管理套接字")
-    arguments = parser.parse_args()
-    if arguments.manifest and (arguments.data_root or arguments.instance_root):
-        parser.error("--data-root 和 --instance-root 仅用于 --runtime-plan")
-    return asyncio.run(
-        _run(
-            arguments.manifest,
-            arguments.control_socket,
-            arguments.runtime_plan,
-            arguments.data_root,
-            arguments.instance_root,
+    """接收代内引导输入，返回明确的预检或运行回执。"""
+    parser = argparse.ArgumentParser(description="ghrah 安装代内部引导")
+    parser.add_argument("--runtime-plan", type=Path, required=True)
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--instance-root", type=Path, required=True)
+    parser.add_argument("--control-socket", type=Path)
+    parser.add_argument("--check", action="store_true", help="只读预检运行描述和实例开机策略")
+    args = parser.parse_args()
+    try:
+        distribution = load_runtime_plan(
+            args.runtime_plan, data_root=args.data_root, instance_root=args.instance_root
         )
-    )
+        if args.check:
+            preflight(distribution)
+            return 0
+    except (OSError, ValueError) as exc:
+        if args.check:
+            parser.exit(1, f"{exc}\n")
+        emit("failed", phase="manifest", error=str(exc))
+        return 1
+    return asyncio.run(_run(distribution, args.control_socket))
 
 
 if __name__ == "__main__":

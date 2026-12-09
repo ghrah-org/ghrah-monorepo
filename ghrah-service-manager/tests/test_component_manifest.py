@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from fixture_manifest import load_manifest
 from ghrah_kernel.integration.assembly import host_configuration
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.worker import CALLER_IPC_ENV
-from ghrah_service_manager.manifest import load_manifest
 
 WORKSPACE = Path(__file__).resolve().parents[2]
 
@@ -150,7 +150,7 @@ def test_manifest_rejects_missing_initial_dependency(manifests):
         'services = ["names", "observer"]', 'services = ["names", "probe"]'
     )
     manifests.write_text(data, encoding="utf-8")
-    with pytest.raises(ValueError, match="初始服务缺少就绪依赖"):
+    with pytest.raises(ValueError, match="开机缺少硬依赖：observer"):
         load_manifest(manifests)
 
 

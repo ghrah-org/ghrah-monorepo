@@ -48,6 +48,8 @@ def _init(plan: Path, directory: Path) -> Iterator[tuple[subprocess.Popen[bytes]
             str(plan),
             "--data-root",
             str(directory / "data"),
+            "--instance-root",
+            str(directory),
             "--control-socket",
             str(control),
         ],
@@ -74,7 +76,7 @@ def _disable_names(control: Path) -> dict:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(5)
         connection.connect(str(control))
-        connection.sendall(b'{"action":"disable","service":"names"}\n')
+        connection.sendall(b'{"version":2,"action":"disable","service":"names"}\n')
         with connection.makefile("rb") as stream:
             return json.loads(stream.readline())
 
@@ -116,7 +118,7 @@ def test_subject_project_release_starts_serves_and_stops(release, tmp_path):
         listed = json.loads(_http(url, "/api/subject/project/project-list", {}))
         assert [item["name"] for item in listed["items"]] == ["发布代验收 Project"]
         refused = _disable_names(control)
-        assert refused["ok"] is False and "禁止单独停止命名根" in refused["error"]
+        assert refused["ok"] is False and "必需的引导服务" in refused["error"]
         process.send_signal(signal.SIGTERM)
         stopped = _event(process)
         assert stopped["event"] == "stopped", stopped

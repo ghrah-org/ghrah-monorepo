@@ -15,6 +15,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from .agent_intents import AgentIntents
 from .bindings import BindingBatch, BindingPublisher, PublicationConflictError
 from .manifest import NAMESPACE_CONTRACT, SCOPE, Service
+from .service_policy import BootPolicy
 
 PROJECT_MODEL_CONTRACT = "ghrah.project-agent-model/v1"
 PROJECT_CORE_AGENTS_CONTRACT = "ghrah.project-core-agents/v1"
@@ -56,12 +57,14 @@ class ServiceManager:
         agent_template: str | None = None,
         agent_intents: AgentIntents | None = None,
         names: str | None = None,
+        policy: BootPolicy | None = None,
     ) -> None:
         self.client = client
         self.services = services.copy()
         self.agent_template = agent_template
         self.agent_intents = agent_intents
         self._names = names
+        self._policy = policy
         self.agent_commands = asyncio.Lock()
         self.agent_recovery: dict[str, str] = {}
         self.agents: dict[str, dict] = {}
@@ -80,6 +83,11 @@ class ServiceManager:
     async def boot(self, initial: tuple[str, ...], *, agent_subject: str | None) -> None:
         """按装配顺序启动初始服务，然后恢复仍获准运行的 Project Agent。"""
         self._enabled = set(initial)
+        self._desired.update(
+            (key, "running" if key in self._enabled else "stopped")
+            for key in self.services
+            if key != self.agent_template
+        )
         for key in initial:
             await self.enable(key)
             if key == self._names:
@@ -124,11 +132,14 @@ class ServiceManager:
             if instance
             else False
         )
+        enabled, source = (
+            self._policy.status(key) if self._policy else (key in self._enabled, "manifest")
+        )
         return {
             **status,
             "phase": phase,
-            "enabled": key in self._enabled,
-            "enabled_source": "manifest",
+            "enabled": enabled,
+            "enabled_source": source,
             "desired_state": self._desired.get(
                 key, "running" if key in self._enabled else "stopped"
             ),
@@ -163,6 +174,16 @@ class ServiceManager:
         """停止当前服务并返回协议 v2 状态。"""
         result = await self.disable(key, modern=True)
         return {**self._runtime_status(key), "changed": result["changed"]}
+
+    async def set_boot_policy(self, key: str, enabled: bool) -> dict:
+        """持久化下次开机选择并返回提交后的状态。"""
+        async with self._lock:
+            if self._closing:
+                raise ValueError("系统正在关闭")
+            if self._policy is None:
+                raise ValueError("当前实例没有开机策略库")
+            changed = self._policy.set_enabled(key, enabled)
+            return {**self._runtime_status(key), "changed": changed}
 
     async def _hook(self, key: str, action: str, arguments: dict) -> dict:
         scheme = self.services[key].lifecycle_scheme(action)

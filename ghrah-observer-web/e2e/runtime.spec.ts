@@ -50,7 +50,7 @@ actions = ["read"]
 ${callerMode}
 `);
 
-  const runtime = spawn(join(bin, "ghrah-init"), ["--manifest", manifest, "--control-socket", socket], {
+  const runtime = spawn(join(bin, "python"), [join(workspace, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket], {
     cwd: directory,
     stdio: ["ignore", "pipe", "pipe"],
   });

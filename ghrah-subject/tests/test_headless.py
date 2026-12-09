@@ -6,6 +6,7 @@ from multiprocessing import Pipe
 from pathlib import Path
 
 import pytest
+from fixture_manifest import load_manifest
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration
@@ -13,7 +14,6 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
-from ghrah_service_manager.manifest import load_manifest
 from ghrah_service_manager.services import ServiceManager
 
 WORKSPACE = Path(__file__).resolve().parents[2]
@@ -36,10 +36,10 @@ data_dir = {json.dumps(str(tmp_path), ensure_ascii=False)}
 """,
         encoding="utf-8",
     )
-    init = str(Path(sys.executable).with_name("ghrah-init"))
     process = await asyncio.create_subprocess_exec(
-        init,
-        "--manifest",
+        sys.executable,
+        str(WORKSPACE / "ghrah-service-manager/tests/fixture_runtime.py"),
+        "--fixture",
         str(path),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

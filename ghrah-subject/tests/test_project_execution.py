@@ -25,8 +25,9 @@ CONVERSATION = {
 @asynccontextmanager
 async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | None = None):
     process = await asyncio.create_subprocess_exec(
-        str(Path(sys.executable).with_name("ghrah-init")),
-        "--manifest",
+        sys.executable,
+        str(ROOT / "ghrah-service-manager/tests/fixture_runtime.py"),
+        "--fixture",
         str(manifest),
         "--control-socket",
         str(manifest.with_name("control.sock")),

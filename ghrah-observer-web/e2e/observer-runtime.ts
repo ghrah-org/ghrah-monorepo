@@ -29,8 +29,8 @@ interface Ready {
 }
 
 export async function start(manifest: string, socket: string) {
-  const runtime = spawn(join(root, ".venv/bin/ghrah-init"), [
-    "--manifest", manifest, "--control-socket", socket,
+  const runtime = spawn(join(root, ".venv/bin/python"), [
+    join(root, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket,
   ], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   let ready: Ready | undefined;

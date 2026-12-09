@@ -11,15 +11,12 @@ import secrets
 import sqlite3
 import sys
 from contextlib import AsyncExitStack, ExitStack
-from dataclasses import asdict
 from multiprocessing import Pipe
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
-from ghrah_kernel.integration.grants import GrantLifetime
-from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 
@@ -27,6 +24,7 @@ from .agent_control import configure, serve_agents
 from .agent_intents import open_agent_intents
 from .control import serve_control
 from .manifest import Distribution
+from .service_policy import open_policy
 from .services import ServiceManager
 from .subject_environment import PREFIX
 
@@ -102,18 +100,6 @@ async def _reap_kernel(process: asyncio.subprocess.Process) -> None:
         await asyncio.wait_for(process.wait(), timeout=2)
 
 
-async def run_empty_system(version: str, stop: asyncio.Event) -> int:
-    """运行空服务图，确认内核退出后返回状态。"""
-    subject = Subject("ghrah", "init", "service")
-    identities = StaticIdentityConfig((subject,), (), (), (), GrantLifetime("instance"))
-    host = {
-        "identities": identities.to_dict(),
-        "launches": [],
-        "callers": {"control": asdict(identities.bind(subject.ref, None))},
-    }
-    return await run_system(Distribution(version, (), {}, host), stop)
-
-
 async def run_system(
     distribution: Distribution, stop: asyncio.Event, *, control_socket: Path | None = None
 ) -> int:
@@ -123,7 +109,12 @@ async def run_system(
     process = None
     with ExitStack() as resources:
         try:
-            root = Path(resources.enter_context(TemporaryDirectory(prefix="ghrah-init-")))
+            policy = (
+                resources.enter_context(open_policy(distribution))
+                if distribution.policy_dir
+                else None
+            )
+            root = Path(resources.enter_context(TemporaryDirectory(prefix="ghrah-manager-")))
             agent_socket = root / "agents.sock"
             agent_token = None
             agent_policy = distribution.project_agents
@@ -183,6 +174,7 @@ async def run_system(
                         agent_policy.template if agent_policy else None,
                         agent_intents,
                         distribution.names,
+                        policy,
                     )
                     async with AsyncExitStack() as stack:
                         if agent_token:
@@ -197,7 +189,7 @@ async def run_system(
                             if not stop.is_set():
                                 boot = asyncio.create_task(
                                     manager.boot(
-                                        distribution.initial,
+                                        policy.initial if policy else distribution.initial,
                                         agent_subject=agent_policy.subject
                                         if agent_policy
                                         else None,

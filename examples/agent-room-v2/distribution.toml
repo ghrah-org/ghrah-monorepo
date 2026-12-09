@@ -1,5 +1,5 @@
 kind = "distribution"
-schema = 2
+schema = 3
 id = "agent-room"
 version = "0.3.0-alpha.0"
 
@@ -23,10 +23,6 @@ manifest = "../subject-project-v2/components/subject-project-web.toml"
 
 [system]
 names = "names"
-
-[system.init]
-component = "ghrah-service-manager"
-artifact = "wheel"
 
 [system.kernel]
 component = "ghrah-kernel"

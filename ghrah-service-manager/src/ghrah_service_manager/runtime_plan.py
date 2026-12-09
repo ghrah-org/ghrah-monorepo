@@ -165,6 +165,7 @@ def _provider(key: str, service: dict, files: ReleaseFiles) -> dict:
     else:
         raise ValueError(f"services.{key}.entry: 当前 Init 不支持此入口类型")
     provider = {
+        "definition": (definition["component"], definition["id"]),
         "provider": service["provider"],
         "kind": service["kind"],
         "schemes": service["schemes"],
@@ -232,23 +233,30 @@ def _load_runtime_plan(
         },
         {"project_agents"},
     )
-    if plan["kind"] != "runtime-plan" or type(plan["schema"]) is not int or plan["schema"] != 1:
-        raise ValueError("需要 runtime-plan Schema 1")
+    if plan["kind"] != "runtime-plan" or type(plan["schema"]) is not int or plan["schema"] != 2:
+        raise ValueError("需要正式的 runtime-plan Schema 2，请重新构建发行版")
     target = f"{platform.system().lower()}-{platform.machine().lower()}"
     if plan["target"] != target:
         raise ValueError(f"运行描述的目标与当前平台 {target} 不一致")
     system = plan["system"]
-    _fields(system, {"init", "kernel", "python"}, {"names", "python_version", "python_caller_ipc"})
+    _fields(
+        system, {"manager", "kernel", "python"}, {"names", "python_version", "python_caller_ipc"}
+    )
     if system["python"] != platform.python_version():
         raise ValueError("运行描述要求不同版本的 Python")
     wheels = plan["wheels"]
-    if wheels.get("ghrah-service-manager") != system["init"] or "ghrah-init" in wheels:
-        raise ValueError("system.init: 引导 wheel 须唯一锁定到 ghrah-service-manager")
+    manager = system["manager"]
+    if (
+        wheels.get("ghrah-service-manager") != manager
+        or "ghrah-init" in wheels
+        or not manager.startswith("components/ghrah-service-manager/")
+    ):
+        raise ValueError("system.manager: 引导 wheel 须唯一锁定到 ghrah-service-manager")
     if wheels.get("ghrah-kernel") != system["kernel"]:
         raise ValueError("system.kernel: 引导 wheel 未锁定")
     files = ReleaseFiles(path.parent, plan["components"])
     files.verify_wheels(wheels)
-    files.module(system["init"], "ghrah_service_manager")
+    files.module(system["manager"], "ghrah_service_manager")
     files.module(system["kernel"], "ghrah_kernel")
     roots = {}
     for key, directory in (("data", data_root), ("instance", instance_root)):
@@ -306,4 +314,7 @@ def _load_runtime_plan(
     elif templates:
         raise ValueError("templates: 需要 project_agents 策略")
     modes = _python_caller_modes(raw, providers)
-    return _assemble_manifest(path, raw, providers, modes, environment, names_service=names)
+    policy_dir = roots["data"] / "init" if "data" in roots else None
+    return _assemble_manifest(
+        path, raw, providers, modes, environment, names_service=names, policy_dir=policy_dir
+    )
