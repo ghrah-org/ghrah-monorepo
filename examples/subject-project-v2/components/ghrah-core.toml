@@ -1,0 +1,16 @@
+kind = "component"
+schema = 3
+id = "ghrah-core"
+version = "0.3.0-alpha.0"
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-core"
+member = "ghrah-core"
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"

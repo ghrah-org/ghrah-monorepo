@@ -1,0 +1,83 @@
+kind = "distribution"
+schema = 2
+id = "subject-project"
+version = "0.3.0-alpha.0"
+
+[system]
+init = { component = "ghrah-init", artifact = "wheel" }
+kernel = { component = "ghrah-kernel", artifact = "wheel" }
+names = "names"
+
+[boot]
+enabled = ["names", "observer", "subject"]
+
+[components]
+ghrah-kernel.manifest = "components/ghrah-kernel.toml"
+ghrah-init.manifest = "components/ghrah-init.toml"
+ghrah-core.manifest = "components/ghrah-core.toml"
+ghrah-subject.manifest = "components/ghrah-subject.toml"
+ghrah-observer-backend.manifest = "components/ghrah-observer-backend.toml"
+subject-project-web.manifest = "components/subject-project-web.toml"
+
+[services.names]
+component = "ghrah-kernel"
+definition = "definition"
+
+[services.observer]
+component = "ghrah-observer-backend"
+definition = "definition"
+dependencies.names = "names"
+bindings.registration = { path = "/observer", scheme = "observer" }
+
+[services.subject]
+component = "ghrah-subject"
+definition = "definition"
+dependencies.observer = "observer"
+bindings.project = { path = "/scheme/project/default", scheme = "project" }
+bindings.agent-templates = { path = "/scheme/agent-template/default", scheme = "agent-templates" }
+bindings.project-agent-access = { path = "/scheme/project-agent-access/default", scheme = "project-agent-access" }
+
+[projections.subject.data]
+kind = "instance-path"
+base = "data"
+path = "subject-project"
+to = "/data_dir"
+
+[projections.observer.shell]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "shell"
+to = "/web_root"
+
+[projections.observer.style]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "style"
+to = "/style_root"
+
+[projections.observer.subject]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "subject"
+to = "/asset_roots/subject"
+
+[[access]]
+subject = "subject"
+resource = "observer"
+reason = "兼容 Subject Project 的现行 Observer 发布与路由许可"
+actions = [
+    "register",
+]
+
+[[access]]
+subject = "observer"
+resource = "subject"
+reason = "兼容 Subject Project 的现行 Observer 发布与路由许可"
+actions = [
+    "project_list", "project_create", "project_get",
+    "project_update", "project_archive", "project_restore",
+    "room_list", "room_create", "room_get",
+    "room_update", "room_archive", "room_restore",
+    "workspace_list", "workspace_attach", "workspace_set_default",
+    "workspace_get", "workspace_update", "workspace_detach",
+]

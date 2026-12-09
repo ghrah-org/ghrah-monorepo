@@ -1,0 +1,62 @@
+kind = "service"
+schema = 1
+id = "subject"
+provider = "project"
+service_kind = "project"
+entry = { type = "python-module", artifact = "wheel", module = "ghrah_subject" }
+dependencies.observer = { definition = "observer", component = "ghrah-observer-backend" }
+
+[schemes.project]
+contract = "ghrah.projects/v1"
+actions = [
+    "project_list", "project_create", "project_get",
+    "project_update", "project_archive", "project_restore",
+    "room_list", "room_create", "room_get",
+    "room_update", "room_archive", "room_restore",
+    "workspace_list", "workspace_attach", "workspace_set_default",
+    "workspace_get", "workspace_update", "workspace_detach",
+    "ability_choices", "template_list", "template_get",
+    "template_revisions", "template_create", "template_update",
+    "template_archive", "template_endpoints", "workspace_agent_get",
+    "workspace_agent_configure", "workspace_run_start", "workspace_run_stop",
+    "workspace_file_scope", "workspace_file_write_plan", "workspace_file_write_execute",
+    "workspace_permission_preview", "workspace_shell_execute", "project_agent_list",
+    "project_agent_create", "project_agent_get", "project_agent_update",
+    "project_agent_archive", "project_agent_configure", "project_agent_start",
+    "project_agent_stop", "project_agent_delete", "project_agent_usage",
+    "project_agent_sessions", "project_agent_session_history", "project_agent_chain_branches",
+    "project_agent_chain_history", "project_agent_chain_node", "project_agent_ability_list",
+    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
+    "project_agent_ability_unbind", "project_agent_context_create", "project_agent_context_compact",
+    "project_agent_chain_fork", "project_agent_context_status", "project_agent_branch_configuration",
+    "project_agent_branch_configure", "project_agent_turn_pause", "project_agent_turn_resume",
+    "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
+    "project_agent_branch_compaction_status", "project_agent_turn_admission", "room_member_list",
+    "room_member_add", "room_member_remove", "room_chat_send",
+    "room_chat_read", "room_member_set_default_branch", "room_chat_archive_history",
+    "room_human_input_respond", "message_send", "message_get",
+    "project_agent_managed_message_send", "room_attachment_reserve", "room_attachment_begin",
+    "room_attachment_append", "room_attachment_finish", "room_attachment_abort",
+    "room_attachment_read", "instance_storage_read",
+]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = [
+    "publish", "admit", "withdraw",
+    "check_agent_start",
+]
+
+[schemes.agent-templates]
+contract = "ghrah.agent-templates/v1"
+actions = [
+    "template_list", "template_get", "template_revisions",
+    "template_create", "template_update", "template_archive",
+    "template_endpoints",
+]
+
+[schemes.project-agent-access]
+contract = "ghrah.project-agent-access/v1"
+actions = [
+    "resolve",
+]

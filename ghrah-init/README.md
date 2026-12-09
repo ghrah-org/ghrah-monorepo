@@ -16,6 +16,17 @@ services = []
 
 带受管服务的运行示例见[运行 Observer 与 Counter](../README.md#运行-observer-与-counter)。指定 `--control-socket` 后，`ghrah-initctl` 可以查询状态并启用或停用已声明的服务。
 
+## 启动新版发行版
+
+工具链构建 [Subject Project 新版发行版](../examples/subject-project-v2/distribution.toml) 后，发布目录中包含 `runtime-plan.json` 和 `components/`。在满足锁定 Python 版本并安装了本代 wheel 与其依赖的环境中运行以下命令。使用实例目录以外的数据盘时，可将其直接传给 `--data-root`。
+
+```sh
+python -m ghrah_init --runtime-plan /path/to/release/runtime-plan.json \
+  --data-root /path/to/subject-data --control-socket /path/to/init.sock
+```
+
+Init 在创建内核进程前核验组件摘要、安装的 wheel 和命名根声明。发布目录可整体移动。命名根随整实例启动和关闭，单独停用会被拒绝，意外退出时 Init 收束整实例。Subject Project 继续使用现有的 Observer 发布和路由。
+
 ## IPC 模式
 
 在 Linux x86_64 上，内核和受管 Python Caller 默认使用非阻塞 Unix 流端点。其他已支持的宿主平台使用线程式缺省，Linux 的其他架构可显式选择非阻塞模式。内核通过 `GHRAH_KERNEL_IPC` 独立选用 `threaded` 或 `nonblocking`，在下一次受控重启时生效。

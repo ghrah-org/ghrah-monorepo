@@ -318,10 +318,16 @@ version = "0.1.0a0"
 source = { editable = "ghrah-init" }
 dependencies = [
     { name = "ghrah-kernel" },
+    { name = "jsonschema" },
+    { name = "referencing" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ghrah-kernel", editable = "ghrah-kernel" }]
+requires-dist = [
+    { name = "ghrah-kernel", editable = "ghrah-kernel" },
+    { name = "jsonschema", specifier = ">=4.26,<5" },
+    { name = "referencing", specifier = ">=0.36" },
+]
 
 [[package]]
 name = "ghrah-kernel"

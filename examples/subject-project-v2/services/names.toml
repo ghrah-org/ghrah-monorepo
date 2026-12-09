@@ -1,0 +1,12 @@
+kind = "service"
+schema = 1
+id = "names"
+provider = "namespace"
+service_kind = "namespace"
+entry = { type = "python-module", artifact = "wheel", module = "ghrah_kernel.integration.entry" }
+
+[schemes.ns]
+contract = "ghrah.namespace/v1"
+actions = [
+    "bind", "unbind", "inspect",
+]

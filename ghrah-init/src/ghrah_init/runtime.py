@@ -152,6 +152,7 @@ async def run_system(
                         distribution.services,
                         agent_policy.template if agent_policy else None,
                         agent_intents,
+                        distribution.names,
                     )
                     async with AsyncExitStack() as stack:
                         if agent_token:
@@ -169,6 +170,7 @@ async def run_system(
                         monitor = (
                             asyncio.create_task(manager.watch()) if distribution.services else None
                         )
+                        failure = None
                         try:
                             if not stop.is_set():
                                 phase = "running"
@@ -183,6 +185,10 @@ async def run_system(
                                     **details,
                                 )
                             await _wait_for_stop(stop, disconnected, process, monitor)
+                        except RuntimeError as exc:
+                            if distribution.names is None or disconnected.is_set():
+                                raise
+                            failure = exc
                         finally:
                             if monitor is not None:
                                 monitor.cancel()
@@ -194,6 +200,9 @@ async def run_system(
                             exit_code = await process.wait()
                         if exit_code != 0 or report["clean"] is not True:
                             raise RuntimeError("内核退出结果未确认服务图已关闭")
+                        if failure is not None:
+                            phase = "running"
+                            raise failure
                 finally:
                     await client.aclose()
             details = {"services_stopped": stopped} if distribution.services else {}

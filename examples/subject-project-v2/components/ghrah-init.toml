@@ -1,0 +1,25 @@
+kind = "component"
+schema = 3
+id = "ghrah-init"
+version = "0.1.0-alpha.0"
+
+[build]
+depends_on = ["ghrah-kernel"]
+
+[tasks.verify-inputs]
+phase = "prepare"
+backend = "command"
+argv = ["python3.15", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-init"
+member = "ghrah-init"
+depends_on = ["verify-inputs"]
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"

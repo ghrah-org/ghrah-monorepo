@@ -43,11 +43,13 @@ class ServiceManager:
         services: dict[str, Service],
         agent_template: str | None = None,
         agent_intents: AgentIntents | None = None,
+        names: str | None = None,
     ) -> None:
         self.client = client
         self.services = services.copy()
         self.agent_template = agent_template
         self.agent_intents = agent_intents
+        self.names = names
         self.agent_commands = asyncio.Lock()
         self.agent_recovery: dict[str, str] = {}
         self.agents: dict[str, dict] = {}
@@ -277,6 +279,8 @@ class ServiceManager:
                 return self._status(key, changed=self.failed.pop(key, None) is not None)
             if key not in self.services:
                 raise ValueError(f"未知服务：{key}")
+            if key == self.names:
+                raise ValueError("运行期禁止单独停止命名根")
             dependents = [name for name in self.running if key in self.services[name].dependencies]
             if dependents:
                 raise ValueError(f"{key} 仍有运行中的依赖者：{', '.join(dependents)}")
@@ -344,6 +348,14 @@ class ServiceManager:
                     continue
                 snapshot = await self.client.process_snapshot()
                 by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
+                if (
+                    self.names in self.running
+                    and by_id[self.running[self.names].domain_id]["reaped"]
+                ):
+                    self.namespace = None
+                    for instance in self.running.values():
+                        instance.status = by_id[instance.domain_id]
+                    raise RuntimeError("命名根意外退出，正在收束整实例")
                 retired = set()
                 for key, instance in self.running.items():
                     domain = by_id[instance.domain_id]

@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: Apache-2.0
+"""用真实发布代验证 Init、Observer 与 Subject Project。"""
+
+import json
+import os
+import selectors
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+import pytest
+
+
+@pytest.fixture
+def release() -> Path:
+    value = os.environ.get("GHRAH_SUBJECT_PROJECT_PLAN")
+    if not value:
+        pytest.skip("需要 GHRAH_SUBJECT_PROJECT_PLAN 指向已构建且已安装 wheel 的发布代")
+    return Path(value)
+
+
+def _event(process: subprocess.Popen[bytes]) -> dict:
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        if not selector.select(timeout=30):
+            pytest.fail("未收到 Init 生命周期回执")
+        line = process.stdout.readline()
+    if not line:
+        pytest.fail(process.stderr.read().decode())
+    return json.loads(line)
+
+
+@contextmanager
+def _init(plan: Path, directory: Path) -> Iterator[tuple[subprocess.Popen[bytes], Path]]:
+    control = directory / "init.sock"
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "ghrah_init",
+            "--runtime-plan",
+            str(plan),
+            "--data-root",
+            str(directory / "data"),
+            "--control-socket",
+            str(control),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+        env={
+            key: value for key, value in os.environ.items() if not key.startswith("GHRAH_SUBJECT_")
+        },
+    ) as process:
+        try:
+            yield process, control
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
+def _disable_names(control: Path) -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(5)
+        connection.connect(str(control))
+        connection.sendall(b'{"action":"disable","service":"names"}\n')
+        with connection.makefile("rb") as stream:
+            return json.loads(stream.readline())
+
+
+def _http(url: str, path: str, body: dict | None = None) -> bytes:
+    request = Request(
+        url + path,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=5) as response:
+        return response.read()
+
+
+def _assert_reaped(ready: dict, control: Path) -> None:
+    for pid in [ready["kernel_pid"], *(s["pid"] for s in ready["services"].values())]:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    assert not control.exists()
+
+
+def test_subject_project_release_starts_serves_and_stops(release, tmp_path):
+    with _init(release, tmp_path) as (process, control):
+        ready = _event(process)
+        assert ready["event"] == "ready", ready
+        assert ready["service_count"] == 3
+        assert set(ready["services"]) == {"names", "observer", "subject"}
+        url = ready["services"]["observer"]["details"]["observer_url"]
+        assert _http(url, "/shell/app.js")
+        assert _http(url, "/shell/theme.css")
+        assert _http(url, "/components/subject/project.js")
+        listed = json.loads(_http(url, "/api/subject/project/project-list", {}))
+        assert listed["items"] == []
+        _http(
+            url,
+            "/api/subject/project/project-create",
+            {"name": "发布代验收 Project", "request_id": "release-test"},
+        )
+        listed = json.loads(_http(url, "/api/subject/project/project-list", {}))
+        assert [item["name"] for item in listed["items"]] == ["发布代验收 Project"]
+        refused = _disable_names(control)
+        assert refused["ok"] is False and "禁止单独停止命名根" in refused["error"]
+        process.send_signal(signal.SIGTERM)
+        stopped = _event(process)
+        assert stopped["event"] == "stopped", stopped
+        assert stopped["services_stopped"] == ["subject", "observer", "names"]
+        assert stopped["service_count"] == 0 and stopped["kernel_exit_code"] == 0
+        assert process.wait(timeout=5) == 0
+        _assert_reaped(ready, control)
+
+
+def test_subject_project_loses_names_and_reaps_whole_system(release, tmp_path):
+    with _init(release, tmp_path) as (process, control):
+        ready = _event(process)
+        assert ready["event"] == "ready", ready
+        os.kill(ready["services"]["names"]["pid"], signal.SIGKILL)
+        failed = _event(process)
+        assert failed["event"] == "failed", failed
+        assert "命名根意外退出" in failed["error"]
+        assert failed["kernel_exit_code"] == 0
+        assert process.wait(timeout=5) == 1
+        _assert_reaped(ready, control)
+
+
+def test_subject_project_rejects_a_modified_artifact_before_launch(release, tmp_path):
+    copied = tmp_path / "tampered"
+    shutil.copytree(release.parent, copied, symlinks=True)
+    asset = copied / "components/subject-project-web/artifacts/subject/assets/project.js"
+    with asset.open("ab") as stream:
+        stream.write(b"\n/* modified */")
+    with _init(copied / release.name, tmp_path) as (process, control):
+        failed = _event(process)
+        assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
+        assert "制品内容、权限或摘要不一致" in failed["error"]
+        assert "kernel_pid" not in failed and not control.exists()
+        assert process.wait(timeout=5) == 1
+
+
+def test_subject_project_rejects_an_invalid_names_role_before_launch(release, tmp_path):
+    copied = tmp_path / "wrong-names"
+    shutil.copytree(release.parent, copied, symlinks=True)
+    changed = copied / release.name
+    plan = json.loads(changed.read_text())
+    plan["system"]["names"] = "observer"
+    changed.write_text(json.dumps(plan))
+    with _init(changed, tmp_path) as (process, control):
+        failed = _event(process)
+        assert failed["event"] == "failed" and failed["phase"] == "manifest", failed
+        assert "system.names" in failed["error"]
+        assert "kernel_pid" not in failed and not control.exists()
+        assert process.wait(timeout=5) == 1

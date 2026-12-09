@@ -11,9 +11,16 @@ from pathlib import Path
 
 from .manifest import load_manifest
 from .runtime import emit, run_empty_system, run_system
+from .runtime_plan import load_runtime_plan
 
 
-async def _run(manifest: Path, control_socket: Path | None) -> int:
+async def _run(
+    manifest: Path | None,
+    control_socket: Path | None,
+    runtime_plan: Path | None,
+    data_root: Path | None,
+    instance_root: Path | None,
+) -> int:
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
     signals = (signal.SIGTERM, signal.SIGINT)
@@ -21,7 +28,12 @@ async def _run(manifest: Path, control_socket: Path | None) -> int:
         loop.add_signal_handler(signum, stop.set)
     try:
         try:
-            distribution = load_manifest(manifest)
+            if runtime_plan is not None:
+                distribution = load_runtime_plan(
+                    runtime_plan, data_root=data_root, instance_root=instance_root
+                )
+            else:
+                distribution = load_manifest(manifest)
         except (OSError, ValueError) as exc:
             emit("failed", phase="manifest", error=str(exc))
             return 1
@@ -36,10 +48,24 @@ async def _run(manifest: Path, control_socket: Path | None) -> int:
 def main() -> int:
     """运行清单指定的系统，并返回退出状态。"""
     parser = argparse.ArgumentParser(description="启动 ghrah 发行版")
-    parser.add_argument("--manifest", required=True, type=Path, help="发行版启动清单")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--manifest", type=Path, help="旧版发行版启动清单")
+    source.add_argument("--runtime-plan", type=Path, help="已构建的 runtime-plan.json")
+    parser.add_argument("--data-root", type=Path, help="运行描述所需的数据根")
+    parser.add_argument("--instance-root", type=Path, help="运行描述所需的实例根")
     parser.add_argument("--control-socket", type=Path, help="运行期管理套接字")
     arguments = parser.parse_args()
-    return asyncio.run(_run(arguments.manifest, arguments.control_socket))
+    if arguments.manifest and (arguments.data_root or arguments.instance_root):
+        parser.error("--data-root 和 --instance-root 仅用于 --runtime-plan")
+    return asyncio.run(
+        _run(
+            arguments.manifest,
+            arguments.control_socket,
+            arguments.runtime_plan,
+            arguments.data_root,
+            arguments.instance_root,
+        )
+    )
 
 
 if __name__ == "__main__":

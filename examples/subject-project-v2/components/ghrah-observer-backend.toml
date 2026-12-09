@@ -1,0 +1,30 @@
+kind = "component"
+schema = 3
+id = "ghrah-observer-backend"
+version = "0.1.0-alpha.0"
+
+[build]
+depends_on = ["ghrah-kernel"]
+
+[tasks.verify-inputs]
+phase = "prepare"
+backend = "command"
+argv = ["python3.15", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-observer-backend"
+member = "ghrah-observer-backend"
+depends_on = ["verify-inputs"]
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"
+
+[artifacts.definition]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/subject-project-v2/services/observer.toml"

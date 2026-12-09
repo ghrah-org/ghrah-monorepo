@@ -1,0 +1,19 @@
+kind = "service"
+schema = 1
+id = "observer"
+provider = "observer"
+service_kind = "observer"
+entry = { type = "python-module", artifact = "wheel", module = "ghrah_observer_backend" }
+dependencies.names = { definition = "names", component = "ghrah-kernel" }
+
+[schemes.observer]
+contract = "ghrah.observer.registry/v1"
+actions = [
+    "register",
+]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = [
+    "ready", "admit", "withdraw",
+]

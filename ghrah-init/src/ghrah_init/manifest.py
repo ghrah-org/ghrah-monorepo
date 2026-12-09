@@ -73,6 +73,7 @@ class Distribution:
     services: dict[str, Service]
     host: dict
     project_agents: ProjectAgentPolicy | None = None
+    names: str | None = None
 
 
 def _identity(key: str) -> Subject:
@@ -250,6 +251,19 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
             raise ValueError("发行版的就绪依赖须为服务列表")
         current = providers[key].get("requires_ready", [])
         providers[key]["requires_ready"] = list(dict.fromkeys((*current, *_strings(requirements))))
+    return _assemble_manifest(path, raw, providers, caller_modes, environment)
+
+
+def _assemble_manifest(
+    path: Path,
+    raw: dict,
+    providers: dict[str, dict],
+    caller_modes: dict[str, str],
+    environment: Mapping[str, str] | None,
+    *,
+    names_service: str | None = None,
+) -> Distribution:
+    version = raw["version"]
     initial = _ordered(_strings(raw["services"]), providers)
     settings = raw.get("settings", {})
     if (
@@ -325,6 +339,8 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
     ]
     if providers and (len(names) != 1 or not initial or initial[0] != names[0]):
         raise ValueError("初始服务须以唯一的命名服务开头")
+    if names_service is not None and names != [names_service]:
+        raise ValueError("system.names 与命名服务契约不一致")
     paths = [(item.scope, item.path) for service in services.values() for item in service.bindings]
     if len(paths) != len(set(paths)):
         raise ValueError("发行版有重复的命名挂载路径")
@@ -333,7 +349,7 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
         "launches": [asdict(service.launch) for service in services.values()],
         "callers": {"control": asdict(identity.bind(principal, SCOPE if providers else None))},
     }
-    return Distribution(version, initial, services, host, project_agents)
+    return Distribution(version, initial, services, host, project_agents, names_service)
 
 
 def _access(rules: list, providers: dict[str, dict]):

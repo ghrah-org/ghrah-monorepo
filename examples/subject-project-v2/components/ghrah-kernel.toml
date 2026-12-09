@@ -1,0 +1,21 @@
+kind = "component"
+schema = 3
+id = "ghrah-kernel"
+version = "0.1.0-alpha.0"
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-kernel"
+member = "ghrah-kernel"
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"
+
+[artifacts.definition]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/subject-project-v2/services/names.toml"
