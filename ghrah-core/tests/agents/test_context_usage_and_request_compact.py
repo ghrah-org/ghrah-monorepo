@@ -335,9 +335,11 @@ class TestRequestCompact:
 
         original_action = agent._action
 
-        async def _spy_action(accumulated: dict[str, Any]) -> dict[str, Any]:
+        async def _spy_action(
+            accumulated: dict[str, Any], delivery_context: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
             observed.append(agent._drive_active)
-            return await original_action(accumulated)
+            return await original_action(accumulated, delivery_context)
 
         agent._action = _spy_action  # type: ignore[method-assign]
 

@@ -12,11 +12,13 @@ from test_message_sessions import agent_for
 from test_turn_rollback import send, snapshot, turn_control_port
 
 from ghrah.ability.execution.hooks import HookPoint, HookResult
-from ghrah.chat.content import ToolCallBlock
+from ghrah.chat.content import TextBlock, ToolCallBlock
+from ghrah.chat.format import LLMResponse, LLMStreamEvent
 from ghrah.chat.message import ChatMessage
 from ghrah.communication import MessageManager
 from ghrah.context.persistence.sqlite_backend import SqliteBackend
 from ghrah.core.api.errors import CoreApiError
+from ghrah.core.events import GenerationPreviewEvent
 from ghrah.types.results import ActionOutcome, ActionResult
 
 pytest_plugins = ["test_turn_rollback"]
@@ -32,6 +34,77 @@ async def test_idle_pause_does_not_write_or_block(rollback_runtime):
     assert len(await mm.get_replies(request.message_id)) == 1
 
 
+async def test_hard_pause_cancels_native_preview_and_resume_starts_new_generation(
+    rollback_runtime, monkeypatch
+):
+    agent, backend, mm, port = rollback_runtime
+    entered = asyncio.Event()
+    previews = []
+    publish = agent._event_publisher.publish
+
+    async def observe(event):
+        if isinstance(event, GenerationPreviewEvent):
+            previews.append(event)
+        await publish(event)
+
+    class Model:
+        calls = 0
+        closed = 0
+
+        async def stream(self, messages):
+            self.calls += 1
+            try:
+                if self.calls == 1:
+                    yield LLMStreamEvent(block=TextBlock(text="partial"))
+                    entered.set()
+                    await asyncio.Future()
+                yield LLMStreamEvent(block=TextBlock(text="resumed answer"))
+                yield LLMStreamEvent(
+                    response=LLMResponse(content_blocks=[TextBlock(text="resumed answer")])
+                )
+            finally:
+                self.closed += 1
+
+    model = Model()
+    monkeypatch.setattr(agent, "_llm", model)
+    monkeypatch.setattr(agent._event_publisher, "publish", observe)
+    request = await mm.send_external(
+        sender="user",
+        recipient_ids=("agent",),
+        content="stream a reply",
+        idempotency_key="stream-pause",
+        metadata={"room_id": "stream-room"},
+    )
+    dispatch = asyncio.create_task(mm.dispatch_pending())
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        turn_id = agent._context_manager.active_turn_id
+        receipt = await port.turns.pause(agent_id="agent", turn_id=turn_id, mode="hard")
+        await asyncio.wait_for(dispatch, 3)
+    finally:
+        if not dispatch.done():
+            dispatch.cancel()
+        await asyncio.gather(dispatch, return_exceptions=True)
+
+    assert model.closed == 1
+    assert (await port.turns.get(agent_id="agent", turn_id=turn_id)).status == "paused"
+    assert [event.status for event in previews] == ["open", "cancelled"]
+    assert all(event.delivery_context["room_id"] == "stream-room" for event in previews)
+    assert not await mm.get_replies(request.message_id)
+    (delivery,) = await mm.get_deliveries(request.message_id)
+    checkpoint = await backend.load_node("agent", delivery.consumed_node_id)
+    assert all("partial" not in message.text for message in checkpoint.messages_delta)
+
+    await port.turns.resume(agent_id="agent", turn_id=turn_id, pause_attempt=receipt.pause_attempt)
+    await asyncio.wait_for(mm.dispatch_pending(), 3)
+    assert (await port.turns.get(agent_id="agent", turn_id=turn_id)).status == "closed"
+    assert model.calls == model.closed == 2
+    assert [event.status for event in previews] == ["open", "cancelled", "open", "completed"]
+    assert previews[0].generation_id != previews[-1].generation_id
+    (reply,) = await mm.get_replies(request.message_id)
+    assert reply.content == "resumed answer"
+
+
 async def test_soft_pause_reopen_resume_preserves_turn_and_queue(rollback_runtime, monkeypatch):
     agent, backend, mm, port = rollback_runtime
     cm = agent._context_manager
@@ -39,7 +112,7 @@ async def test_soft_pause_reopen_resume_preserves_turn_and_queue(rollback_runtim
     calls = []
     monkeypatch.setattr(agent.config, "max_iterations", 2)
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         calls.append((cm.active_turn_id, agent._iteration_state.iteration))
         if len(calls) == 1:
             entered.set()
@@ -92,7 +165,7 @@ async def test_soft_pause_reopen_resume_preserves_turn_and_queue(rollback_runtim
         fresh_cm = fresh._context_manager
         monkeypatch.setattr(fresh.config, "max_iterations", 3)
 
-        async def resumed_action(_):
+        async def resumed_action(_, delivery_context=None):
             calls.append((fresh_cm.active_turn_id, fresh._iteration_state.iteration))
             return {"results": []}
 
@@ -155,7 +228,7 @@ async def test_soft_pause_preserves_iteration_limit_finalization(
     calls = []
     monkeypatch.setattr(agent.config, "max_iterations", 1)
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         calls.append("action")
         if pause_during == "action":
             entered.set()
@@ -213,7 +286,7 @@ async def test_hard_pause_does_not_replay_cancelled_closing_ability(rollback_run
     monkeypatch.setattr(agent.config, "max_iterations", 1)
     result = ActionResult(outcome=ActionOutcome.SUCCESS, data={"response": "committed"})
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         calls.append("action")
         return {"results": [{"ability_name": "conversation", "action_result": result}]}
 
@@ -275,7 +348,7 @@ async def test_hard_pause_keeps_input_rolls_back_state_and_closes_tool_call(
     calls = 0
     monkeypatch.setattr(agent.config, "max_iterations", 1)
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -321,10 +394,10 @@ async def test_explicit_abort_releases_paused_opener(rollback_runtime, monkeypat
     entered = asyncio.Event()
     original = agent._action
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         entered.set()
         await asyncio.Future()
-        return await original(data)
+        return await original(data, delivery_context)
 
     monkeypatch.setattr(agent, "_action", action)
     request = await send(mm, "A")
@@ -380,7 +453,7 @@ async def test_failed_suspend_rolls_back_checkpoint_and_input(rollback_runtime, 
     parent = cm.active_head.id
     entered = asyncio.Event()
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         entered.set()
         await asyncio.Future()
 
@@ -418,7 +491,7 @@ async def test_hard_pause_keeps_in_progress_commit(rollback_runtime, monkeypatch
         await release.wait()
         return await commit(*args, **kwargs)
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         cm.apply_state_changes({"won": True})
         return {"results": []}
 
@@ -452,7 +525,7 @@ async def test_pause_while_waiting_for_approval(rollback_runtime, monkeypatch, m
     cm = agent._context_manager
     waiting, release = asyncio.Event(), asyncio.Event()
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         await cm.open_hitl_request(
             promise_id="approval",
             ability_name="tool",
@@ -500,7 +573,7 @@ async def test_resume_rejects_changed_branch(rollback_runtime, monkeypatch, chan
     branch_id = cm.get_active_session_branch().branch_id
     entered = asyncio.Event()
 
-    async def action(_):
+    async def action(_, delivery_context=None):
         entered.set()
         await asyncio.Future()
 

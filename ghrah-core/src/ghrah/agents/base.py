@@ -40,6 +40,8 @@ import asyncio
 import copy
 import json
 import logging
+import time
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
@@ -61,6 +63,7 @@ from ghrah.ability.surface.assembly import SurfaceAssemblyError
 from ghrah.agents.runner import AgentRunner
 from ghrah.chat.content import ContentBlock, TextBlock, block_to_dict, blocks_from_dicts
 from ghrah.chat.message import ChatMessage
+from ghrah.chat.stream_fold import PREVIEW_CHARS, PREVIEW_INTERVAL_S, StreamFold, iter_llm_events
 from ghrah.context import recovery
 from ghrah.context.action_session import ActionSession
 from ghrah.context.assembly.clock import CURRENT_TIME, read_clock
@@ -122,6 +125,7 @@ from ghrah.core.events import (
     BranchDeletedEvent,
     ContextUsageUpdatedEvent,
     CoreEvent,
+    GenerationPreviewEvent,
     SessionActivatedEvent,
     SessionArchivedEvent,
     SessionCreatedEvent,
@@ -1433,7 +1437,9 @@ class ActorAgent:
                     for incoming in inputs:
                         registrar(incoming.metadata["delivery_id"])
                 # 3. 执行 _action（包含 LLM 调用 + tool 执行）
-                action_output = await self._turn_work(self._action(accumulated_data))
+                action_output = await self._turn_work(
+                    self._action(accumulated_data, delivery_context)
+                )
                 action_results = action_output["results"]
                 llm_meta_for_node = action_output.get("llm_metadata", {})
 
@@ -1989,7 +1995,94 @@ class ActorAgent:
                 return UserTurnContext(number, "waiting_for_approval", pending)
         return UserTurnContext(number, state)
 
-    async def _action(self, accumulated_data: dict[str, Any]) -> dict[str, Any]:
+    async def _stream_model_response(
+        self,
+        llm: Any,
+        messages: list[Any],
+        delivery_context: dict[str, Any] | None,
+    ) -> Any:
+        """消费一次模型调用并发布临时生成预览。
+
+        适配器有原生流时，按时间或文本长度合并模型正文/推理并发出独立字段的快照。没有原生流时
+        不发快照，整段响应仍走原来的提交路径。取消时关闭流并不把半截正文落账。
+        """
+        generation_id = uuid.uuid4().hex
+        fold = StreamFold()
+        cursor = 0
+        last_emit = 0.0
+        last_text = ""
+        last_reasoning = ""
+
+        async def emit(status: str, text: str, reasoning: str) -> None:
+            nonlocal cursor, last_emit, last_text, last_reasoning
+            now = time.monotonic()
+            grown = max(0, len(text) - len(last_text)) + max(
+                0, len(reasoning) - len(last_reasoning)
+            )
+            if status == "open" and (
+                not (text or reasoning)
+                or (text == last_text and reasoning == last_reasoning)
+                or (cursor > 0 and (now - last_emit) < PREVIEW_INTERVAL_S and grown < PREVIEW_CHARS)
+            ):
+                return
+            cursor += 1
+            last_emit = now
+            last_text = text
+            last_reasoning = reasoning
+            try:
+                await self._event_publisher.publish(
+                    GenerationPreviewEvent(
+                        agent_name=self.config.name,
+                        generation_id=generation_id,
+                        delivery_context=dict(delivery_context or {}),
+                        cursor=cursor,
+                        text=text,
+                        reasoning=reasoning,
+                        status=status,
+                    )
+                )
+            except Exception:
+                logger.warning(
+                    "ActorAgent[%s]: failed to publish generation preview: %s",
+                    self.config.name,
+                    status,
+                    exc_info=True,
+                )
+
+        try:
+            async for event in iter_llm_events(llm, messages):
+                fold.add(event)
+                if event.response is None:
+                    await emit("open", fold.visible_text, fold.visible_reasoning)
+            response = fold.finish()
+            if cursor > 0:
+                # 仅推理的响应会被补全重试或空正文替代，必须先撤销其临时预览。
+                status = (
+                    "completed" if response.tool_calls or response.text.strip() else "cancelled"
+                )
+                if status == "completed":
+                    # 关联 ID 随响应元数据进入 Core 节点；正式 Room 消息引用同一 ID。
+                    response.response_metadata["generation_id"] = generation_id
+                await emit(status, response.text or "", fold.visible_reasoning)
+            return response
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None:
+                while task.cancelling():
+                    task.uncancel()
+            if cursor > 0:
+                await emit("cancelled", fold.visible_text, fold.visible_reasoning)
+            raise
+        except Exception:
+            if cursor > 0:
+                await emit("failed", fold.visible_text, fold.visible_reasoning)
+            raise
+
+    async def _action(
+        self,
+        accumulated_data: dict[str, Any],
+        delivery_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """执行一次 action：调用 LLM → 解析响应 → 执行 abilities。
 
         多个 tool_calls 使用 asyncio.gather 并行执行，
@@ -2043,7 +2136,9 @@ class ActorAgent:
         messages = assembly.messages
         request_history = cm.request_history()
         envelope = assembly.envelope(request_history, self._bound_tools)
-        llm_response: LLMResponseProtocol = await llm.generate(messages)
+        llm_response: LLMResponseProtocol = await self._stream_model_response(
+            llm, messages, delivery_context
+        )
         self._assembly.acknowledge(session_id, assembly)
         self._user_turn_started_at = None
         self._assembly.discard(session_id, CURRENT_TIME.name)
@@ -2089,7 +2184,7 @@ class ActorAgent:
             if refreshed.budget is not None:
                 retry_record["budget"] = refreshed.budget
             envelope["retries"].append(retry_record)
-            llm_response = await llm.generate(retry_messages)
+            llm_response = await self._stream_model_response(llm, retry_messages, delivery_context)
             llm_responses.append(llm_response)
 
         # 2.5 提取 LLM 响应 metadata

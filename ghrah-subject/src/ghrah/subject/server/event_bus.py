@@ -75,6 +75,9 @@ class EventBus:
         self._running = False
         self.event_store = EventStore(capacity=event_store_capacity)
         self._agent_project_resolver = agent_project_resolver
+        # 进行中的生成预览：每个 project+agent 只留最后一帧全文。终态不保留，
+        # 避免重连时和已经落账的房间日志叠成两份。
+        self._generation_previews: dict[str, dict[str, Any]] = {}
         # Agent 作用域事件缺失 project_id/agent_id 被丢弃的计数（诊断口径，
         # 供健康检查/metrics 消费；正常应为 0，增长说明存在漏归属的生产者）。
         self.dropped_unattributed_events = 0
@@ -201,6 +204,61 @@ class EventBus:
         if project_id:
             fill_attribution(payload, project_id)
         return project_id
+
+    async def broadcast_ephemeral(self, event: Message) -> int:
+        """把生成预览推给当前订阅者，不写入 EventStore，也不分配 seq_id。
+
+        进行中的快照按 agent 覆盖。``completed`` / ``cancelled`` / ``failed``
+        只通知当前连接，随后丢掉保留帧。
+        """
+        from ghrah.protocol.types import BaseModel
+
+        payload = event.payload
+        if isinstance(payload, BaseModel):
+            payload = payload.model_dump()
+        if not isinstance(payload, dict):
+            return 0
+        if not await self._attribute(payload) or not payload.get("agent_id"):
+            return 0
+        event = Message(type=event.type, payload=payload)
+        agent_name = str(payload.get("agent_name") or "")
+        if not agent_name:
+            return 0
+        message_dict = event.model_dump_with_timestamp()
+        message_dict.pop("seq_id", None)
+        key = f"{payload.get('project_id') or ''}:{agent_name}"
+        if payload.get("status") == "open":
+            self._generation_previews[key] = message_dict
+        else:
+            self._generation_previews.pop(key, None)
+        logger.debug(
+            "Ephemeral '%s' for agent=%s status=%s cursor=%s",
+            event.type,
+            agent_name,
+            payload.get("status"),
+            payload.get("cursor"),
+        )
+        return await self._connection_manager.broadcast(
+            message=message_dict,
+            agent_name=agent_name,
+            event_type=str(event.type),
+        )
+
+    def generation_preview_frames(
+        self,
+        agent_names: list[str] | None = None,
+        event_types: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """订阅建立后应补发的进行中预览。终态帧不在这里。"""
+        if event_types is not None and EventType.GENERATION_PREVIEW.value not in event_types:
+            return []
+        frames: list[dict[str, Any]] = []
+        for frame in self._generation_previews.values():
+            payload = frame.get("payload") or {}
+            name = payload.get("agent_name")
+            if agent_names is None or "*" in agent_names or name in agent_names:
+                frames.append(frame)
+        return frames
 
     async def emit_core_event(self, event: Message) -> int:
         """转发来自 Core 的事件到 Observer。

@@ -356,7 +356,7 @@ async def test_waiting_hitl_injection_consumes_only_after_approval(runtime, monk
 
     executor.update_event_publisher(SimpleNamespace(publish=publish))
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -691,7 +691,7 @@ async def test_failed_or_cancelled_execution_settles_consumed_injection(
         await run.wait()
         return await ensure()
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         nonlocal count
         count += 1
         if count == 2:

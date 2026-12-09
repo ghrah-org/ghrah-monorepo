@@ -70,7 +70,7 @@ async def test_abort_live_waiting_hitl_installs_recovery_and_releases_queue(
     monkeypatch.setattr(agent._event_publisher, "publish", events)
     calls = 0
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -313,7 +313,7 @@ async def test_failure_converges_from_last_committed_member(rollback_runtime, mo
     completed_actions = 0
     observed_closures = []
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         nonlocal completed_actions
         completed_actions += 1
         if completed_actions > 1:
@@ -513,7 +513,7 @@ async def test_worker_failure_write_rollback_is_recovered_in_place(rollback_runt
     original = agent._action
     checkpointed = False
 
-    async def fail_after_checkpoint(data):
+    async def fail_after_checkpoint(data, delivery_context=None):
         nonlocal checkpointed
         if not checkpointed:
             checkpointed = True
@@ -616,7 +616,7 @@ async def test_consecutive_failures_do_not_pick_previous_diagnosis(rollback_runt
     cm = agent._context_manager
     calls = 0
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         nonlocal calls
         calls += 1
         if calls % 2 == 1:
@@ -726,7 +726,7 @@ async def test_zero_node_failure_records_phase_without_diagnosis(rollback_runtim
     """首个提交前失败：只写轮次终态与原因，不建诊断节点/恢复分支。"""
     agent, backend, mm, _ = rollback_runtime
 
-    async def action(data):
+    async def action(data, delivery_context=None):
         raise RuntimeError("first call failed")
 
     monkeypatch.setattr(agent, "_action", action)
