@@ -20,7 +20,7 @@ export const projectRoomStyles = `
     gap: var(--spacing-3);
     min-inline-size: 0;
     min-block-size: 3rem;
-    padding: var(--ghrah-ui-space-control-block, 0.375rem) var(--spacing-3);
+    padding: var(--ghrah-ui-space-text-3, var(--ghrah-ui-space-control-block, 0.375rem)) var(--spacing-3);
     box-sizing: border-box;
     border-block-end: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   }
@@ -52,7 +52,7 @@ export const projectRoomStyles = `
     padding: var(--spacing-2);
   }
   .room-human-input :is(legend, label) { overflow-wrap: anywhere; }
-  .room-human-input label { display: flex; align-items: start; gap: var(--spacing-2); }
+  .room-human-input label { display: flex; align-items: start; gap: var(--ghrah-ui-space-text-4, 0.5em); }
   .room-human-input small { display: block; color: var(--color-text-muted); }
   .room-human-input :is(p, pre) { margin: 0; overflow-wrap: anywhere; }
   .room-human-input pre { white-space: pre-wrap; }
@@ -63,14 +63,14 @@ export const projectRoomStyles = `
     background: var(--color-surface);
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-md);
-    padding: var(--spacing-2);
+    padding: var(--ghrah-ui-space-text-4, 0.5em);
   }
 
   :is(.project-room-header, .project-room-pager) button {
     flex: none;
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-md);
-    padding: 0.25rem 0.625rem;
+    padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-6, 0.75em);
     background: var(--color-surface);
     color: var(--color-text);
     font: inherit;

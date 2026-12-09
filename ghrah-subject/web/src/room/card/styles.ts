@@ -282,7 +282,7 @@ ${contentStyles}
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: var(--spacing-2);
+  column-gap: var(--ghrah-ui-space-text-5, 0.625em);
   overflow-wrap: anywhere;
 }
 .delivery-name {
@@ -318,16 +318,16 @@ ${contentStyles}
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 2rem;
-  padding: 0 0.75rem;
+  min-block-size: 2rem;
+  padding: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-6, 0.75em);
   border: none;
   border-radius: 0.25rem;
   color: var(--color-text);
   cursor: pointer;
-  font-family: inherit; font-size: 0.75rem; font-weight: 500; line-height: 1;
+  font-family: inherit; font-size: var(--ghrah-ui-font-size-caption, 0.75rem); font-weight: 500; line-height: 1;
   white-space: nowrap;
 }
-.ui-button.btn-xs { height: 1.375rem; padding-inline: 0.5rem; }
+.ui-button.btn-xs { min-block-size: 1.375rem; padding-inline: var(--ghrah-ui-space-text-5, 0.625em); }
 .btn-ghost { background: transparent; }
 .btn-secondary { background: var(--color-surface-2); }
 .btn-ghost:hover, .btn-secondary:hover { background: var(--color-surface-3); }
@@ -355,7 +355,7 @@ ${contentStyles}
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.625rem;
+  gap: var(--ghrah-ui-space-text-6, 0.75em);
   padding: 0.875rem 1.25rem;
   border-top: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   background: var(--color-surface-2);

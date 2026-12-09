@@ -9,16 +9,18 @@ const CHAT = "/api/room/chat";
 const DRAFT = "ghrah.room.default.draft";
 
 const styles = `
-.room-composer { display:grid; gap:var(--ghrah-ui-space-2, 0.5rem); justify-items:start }
+.room-composer { display:grid; gap:var(--ghrah-ui-space-text-4, 0.5em); justify-items:start }
 .room-composer label { font-weight:600 }
 .room-composer textarea { display:block; width:100%; box-sizing:border-box;
   block-size:clamp(3rem,15dvh,5rem); max-block-size:min(35dvh,12rem);
   resize:vertical; border:var(--ghrah-ui-border-width, 1px) solid var(--ghrah-ui-color-border-strong, #aebfb8);
   border-radius:var(--ghrah-ui-radius-md, 0.5rem); font:inherit;
-  font-size:var(--ghrah-ui-font-size-body, 0.875rem); padding:var(--ghrah-ui-space-control-inline, 0.625rem) }
+  font-size:var(--ghrah-ui-font-size-body, 0.875rem);
+  padding:var(--ghrah-ui-space-text-6, var(--ghrah-ui-space-control-inline, 0.625rem)) }
 .room-composer button { color:var(--ghrah-ui-color-on-accent, #fff); background:var(--ghrah-ui-color-accent, #135b49);
   border:0; border-radius:var(--ghrah-ui-radius-md, 0.5rem);
-  padding:var(--ghrah-ui-space-2, 0.5rem) 18px; font:inherit; font-size:var(--ghrah-ui-font-size-body, 0.875rem) }
+  padding:var(--ghrah-ui-space-text-4, 0.5em) var(--ghrah-ui-space-text-6, 0.75em);
+  font:inherit; font-size:var(--ghrah-ui-font-size-body, 0.875rem) }
 .room-composer button:disabled { opacity:.5 }
 .room-composer p { margin:0; font-size:var(--ghrah-ui-font-size-secondary, 0.8125rem); color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)) }
 `;

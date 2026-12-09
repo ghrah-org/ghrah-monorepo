@@ -39,17 +39,18 @@ export const connectionsStyles = `
   gap: var(--ghrah-ui-space-2, 0.5rem);
   min-height: 0;
 }
-.connections-field, .connections fieldset { display: grid; gap: var(--ghrah-ui-space-2, 0.5rem); }
+.connections-field, .connections fieldset { display: grid; gap: var(--ghrah-ui-space-text-4, 0.5em); }
 .connections fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 .connections-body > .connections-note { margin: 0; }
 .connections-note, .connections-field small, .connections-capabilities dt { color: var(--connections-muted); }
-.connections-nav, .connections-toolbar { display: flex; flex-wrap: wrap; gap: var(--ghrah-ui-space-2, 0.5rem); align-items: end; }
+.connections-nav, .connections-toolbar { display: flex; flex-wrap: wrap; gap: var(--ghrah-ui-space-text-4, 0.5em); align-items: end; }
 .connections button, .connections input, .connections select, .connections textarea {
   box-sizing: border-box;
   min-width: 0;
   border: var(--ghrah-ui-border-width, 1px) solid var(--connections-border);
   border-radius: var(--ghrah-ui-radius-sm, 0.25rem);
-  padding: var(--ghrah-ui-space-control-block, 0.375rem) var(--ghrah-ui-space-control-inline, 0.625rem);
+  padding: var(--ghrah-ui-space-text-3, var(--ghrah-ui-space-control-block, 0.375rem))
+    var(--ghrah-ui-space-text-6, var(--ghrah-ui-space-control-inline, 0.625rem));
   color: inherit;
   background: var(--connections-field);
   font: inherit;
@@ -67,7 +68,7 @@ export const connectionsStyles = `
 .connections-table-wrap { min-width: 0; min-height: 0; overflow: auto; }
 .connections-table { width: 100%; border-collapse: collapse; }
 .connections-table th, .connections-table td {
-  padding: 0.35rem var(--ghrah-ui-space-2, 0.5rem);
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-4, 0.5em);
   border-bottom: var(--ghrah-ui-border-width, 1px) solid var(--connections-border);
   text-align: start;
   overflow-wrap: anywhere;
@@ -120,7 +121,7 @@ export const connectionsStyles = `
   font-size: var(--ghrah-ui-font-size-section-title, 1rem);
   font-weight: 600;
 }
-.connections-check { display: flex; gap: 0.4rem; align-items: center; }
+.connections-check { display: flex; gap: var(--ghrah-ui-space-text-4, 0.5em); align-items: center; }
 .connections-capability-block { display: grid; gap: var(--ghrah-ui-space-2, 0.5rem); }
 .connections-capabilities {
   display: grid;

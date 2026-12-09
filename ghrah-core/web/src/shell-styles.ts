@@ -1,7 +1,7 @@
 export const shellStyles = `
 .core-ability-entry {
   inline-size: 100%;
-  padding: 0.3125rem var(--ghrah-ui-space-2, 0.5rem);
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-6, 0.75em);
   border: var(--ghrah-ui-border-width, 1px) solid currentColor;
   border-radius: var(--ghrah-ui-radius-sm, 0.4rem);
   background: transparent;

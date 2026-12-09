@@ -35,7 +35,7 @@ const styles = `
   border-bottom:var(--ghrah-ui-border-width, 1px) solid var(--ghrah-ui-color-border, light-dark(#e5ece9, #2b302c)) }
 .room-chat .room-message { white-space:pre-wrap; overflow-wrap:anywhere }
 .room-chat .room-who { font-size:var(--ghrah-ui-font-size-secondary, 0.8125rem); font-weight:600;
-  color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)); margin-bottom:var(--ghrah-ui-space-1, 0.25rem) }
+  color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)); margin-bottom:var(--ghrah-ui-space-text-2, 0.25em) }
 .room-chat .room-state { font-size:var(--ghrah-ui-font-size-body, 0.875rem); color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)) }
 `;
 

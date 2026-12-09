@@ -70,7 +70,7 @@ export const roomWorkspaceStyles = `
 .subject-project .room-sidebar-toggle:hover { background: var(--project-hover); }
 .subject-project .room-sidebar-heading .room-sidebar-create,
 .subject-project .room-sidebar-create-form button[type=submit] {
-  padding: var(--project-space-1) 0.4375rem;
+  padding: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-5, 0.625em);
   border-radius: 0.375rem;
   background: var(--project-highlight);
   color: var(--project-on-highlight);
@@ -85,7 +85,7 @@ export const roomWorkspaceStyles = `
 }
 .subject-project .room-sidebar-create-form input {
   min-inline-size: 0;
-  padding: var(--project-space-1);
+  padding: var(--ghrah-ui-space-text-3, 0.375em);
   border: var(--project-border-width) solid var(--project-border-strong);
   border-radius: 0.375rem;
   background: var(--project-surface);
@@ -98,10 +98,11 @@ export const roomWorkspaceStyles = `
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.1875rem 0.375rem;
+  gap: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-3, 0.375em);
   inline-size: 100%;
   min-block-size: 2rem;
-  padding: 0.3125rem 2rem 0.3125rem var(--project-space-2);
+  padding-block: var(--ghrah-ui-space-text-3, 0.375em);
+  padding-inline: var(--ghrah-ui-space-text-5, 0.625em) 2rem;
   border-radius: 0.625rem;
   text-align: start;
 }
@@ -145,7 +146,8 @@ export const roomWorkspaceStyles = `
   box-shadow: 0 0.375rem 1rem rgb(0 0 0 / 12%);
 }
 .subject-project .room-row-menu button {
-  padding: var(--project-control-padding-block) var(--project-control-padding-inline);
+  padding: var(--ghrah-ui-space-text-3, var(--project-control-padding-block))
+    var(--ghrah-ui-space-text-6, var(--project-control-padding-inline));
   text-align: start;
 }
 .subject-project .room-sidebar-scroll .project-error { color: var(--project-danger); overflow-wrap: anywhere; }
@@ -183,8 +185,8 @@ export const roomWorkspaceStyles = `
   align-items: center;
   align-self: stretch;
   min-inline-size: 0;
-  padding: 0 var(--project-space-1) 0 0.625rem;
-  gap: 0.4375rem;
+  padding-inline: var(--ghrah-ui-space-text-6, 0.75em) var(--ghrah-ui-space-text-2, 0.25em);
+  gap: var(--ghrah-ui-space-text-4, 0.5em);
   text-align: start;
 }
 .subject-project .workspace-tab-close { flex: none; padding: var(--project-space-1) var(--project-space-2); }
@@ -243,7 +245,8 @@ export const roomWorkspaceStyles = `
   max-inline-size: 100%;
   border: var(--project-border-width) solid var(--project-border-strong);
   border-radius: 0.375rem;
-  padding: var(--project-control-padding-block) var(--project-control-padding-inline);
+  padding: var(--ghrah-ui-space-text-3, var(--project-control-padding-block))
+    var(--ghrah-ui-space-text-6, var(--project-control-padding-inline));
   color: inherit;
   background: var(--project-surface);
   font: inherit;

@@ -207,6 +207,9 @@ test("逐收件人投递按选择顺序去重，定位、取消和确认重试�
   await show(page, "delivery");
   const rows = page.locator(".delivery-recipient");
   await expect(rows.locator(".delivery-name")).toHaveText(["@A", "@B"]);
+  const spacing = await page.addStyleTag({ content: ":root { --ghrah-ui-space-text-5: 1em }" });
+  await expect(rows.first()).toHaveCSS("column-gap", "13px");
+  await spacing.evaluate((element) => element.remove());
   await rows
     .last()
     .getByRole("button", { name: "Go to the turn for B" })

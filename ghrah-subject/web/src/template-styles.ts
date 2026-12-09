@@ -351,7 +351,7 @@ export const templateStyles = `
   font: inherit;
 }
 :scope button {
-  padding: 0.35rem 0.625rem;
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-6, 0.75em);
   border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--ghrah-ui-color-selected, light-dark(#e2e8f3, #1d211f));
@@ -381,10 +381,10 @@ export const templateStyles = `
   background: var(--color-surface-2);
   border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
-  padding: 0.375rem var(--ghrah-ui-space-2, 0.5rem);
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-4, 0.5em);
 }
-.template-choice-tools, .template-selected li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ghrah-ui-space-2, 0.5rem); }
-.template-choice-tools input { flex: 1 1 10rem; background: var(--color-surface-2); border: var(--ghrah-ui-border-width, 1px) solid var(--color-border); padding: 0.375rem; }
+.template-choice-tools, .template-selected li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ghrah-ui-space-text-4, 0.5em); }
+.template-choice-tools input { flex: 1 1 10rem; background: var(--color-surface-2); border: var(--ghrah-ui-border-width, 1px) solid var(--color-border); padding: var(--ghrah-ui-space-text-3, 0.375em); }
 .template-selected { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--ghrah-ui-space-1, 0.25rem); }
 .template-choice-list { display: grid; gap: var(--ghrah-ui-space-1, 0.25rem); max-block-size: 19rem; overflow: auto; }
 .template-choice-list details { padding: 0.375rem; border: var(--ghrah-ui-border-width, 1px) solid var(--color-border); }

@@ -122,8 +122,8 @@ export const catalogStyles = `
 
   .ability-filter {
     display: inline-flex;
-    gap: 0.125rem;
-    padding: 0.125rem;
+    gap: var(--ghrah-ui-space-text-1, 0.125em);
+    padding: var(--ghrah-ui-space-text-1, 0.125em);
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
@@ -134,7 +134,7 @@ export const catalogStyles = `
   }
 
   .ability-filter-button {
-    padding: 0.125rem 0.5rem;
+    padding: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-5, 0.625em);
     border: none;
     border-radius: 0.25rem;
     background: transparent;
@@ -177,7 +177,7 @@ export const catalogStyles = `
   }
 
   .ability-sort-button {
-    padding: 0 0.3125rem;
+    padding: 0 var(--ghrah-ui-space-text-3, 0.375em);
     border: none;
     border-radius: 0.25rem;
     background: transparent;

@@ -133,9 +133,11 @@ test("中间栏创建并打开 Room，标签按项目隔离，关闭时激活相
       --ghrah-ui-color-canvas: #17223a;
       --ghrah-ui-font-size-body: 1rem;
       --ghrah-ui-font-size-section-title: 1.125rem;
+      --ghrah-ui-space-text-6: 1em;
     }` });
     await expect(drawer).toHaveCSS("background-color", "rgb(23, 34, 58)");
     await expect(tab).toHaveCSS("font-size", "16px");
+    await expect(tab).toHaveCSS("padding-inline-start", "16px");
     await expect(title).toHaveCSS("font-size", "18px");
     await override.evaluate((element) => element.remove());
     await drawer.getByRole("button", { name: "归档 Room", exact: true }).click();

@@ -61,7 +61,8 @@ export const styles = `
 .core-ability-page :where(button, select, input, textarea) {
   box-sizing: border-box;
   max-inline-size: 100%;
-  padding: var(--ghrah-ui-space-control-block, 0.375rem) var(--ghrah-ui-space-control-inline, 0.625rem);
+  padding: var(--ghrah-ui-space-text-3, var(--ghrah-ui-space-control-block, 0.375rem))
+    var(--ghrah-ui-space-text-6, var(--ghrah-ui-space-control-inline, 0.625rem));
   border: var(--ghrah-ui-border-width, 1px) solid var(--ability-border);
   border-radius: 0.4rem;
   background: var(--ability-surface);
@@ -73,7 +74,7 @@ export const styles = `
 .core-ability-page :focus-visible { outline: 2px solid var(--ghrah-ui-color-focus, #6875d8); outline-offset: 2px; }
 .core-ability-page button[aria-pressed=true] { background: var(--ability-selected); box-shadow: inset 0.125rem 0 currentColor; }
 .core-ability-page button:disabled { opacity: 0.55; cursor: default; }
-.core-ability-page :where(form, label, .ability-access) { display: grid; gap: var(--ghrah-ui-space-2, 0.5rem); }
+.core-ability-page :where(form, label, .ability-access) { display: grid; gap: var(--ghrah-ui-space-text-4, 0.5em); }
 .core-ability-page details form { margin-block-start: var(--ghrah-ui-space-2, 0.5rem); }
 .core-ability-page .ability-access li { display: flex; align-items: center; justify-content: space-between; gap: var(--ghrah-ui-space-2, 0.5rem); }
 .core-ability-page .ability-error { margin: 0 auto 0.75rem; max-inline-size: 74rem; color: var(--ability-danger); }

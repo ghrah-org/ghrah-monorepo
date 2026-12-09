@@ -131,8 +131,10 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     const theme = await page.addStyleTag({ content: `:root {
       --ghrah-ui-border-width: 2px;
       --ghrah-ui-font-size-body: 1rem;
+      --ghrah-ui-space-text-6: 1em;
     }` });
     await expect(secondCard).toHaveCSS("font-size", "16px");
+    await expect(secondCard).toHaveCSS("column-gap", "16px");
     await expect(detailPanel).toHaveCSS("border-top-width", "2px");
     await theme.evaluate((element) => element.remove());
     const concurrency = detailPanel.locator('[aria-label="Agent 并发配置"]');

@@ -90,7 +90,7 @@ actions = ["read"]
       await expect(profileControl).toHaveCSS("background-color", "rgb(252, 250, 244)");
       await expect(name).toHaveCSS("font-size", "14px");
       await expect(field).toHaveCSS("font-size", "13px");
-      await expect(field).toHaveCSS("padding-inline-start", "10px");
+      await expect(field).toHaveCSS("padding-inline-start", "9.75px");
       await expect(field).toHaveCSS("border-top-width", "1px");
 
       await page.emulateMedia({ colorScheme: "dark" });
@@ -104,8 +104,8 @@ actions = ["read"]
         --ghrah-ui-font-size-body: 1rem;
         --ghrah-ui-font-size-secondary: 0.9375rem;
         --ghrah-ui-border-width: 2px;
-        --ghrah-ui-space-control-inline: 1rem;
-        --ghrah-ui-space-2: 0.75rem;
+        --ghrah-ui-space-text-5: 0.75em;
+        --ghrah-ui-space-text-6: 1em;
       }` });
       for (const element of [workspace, profileControl]) {
         await expect(element).toHaveCSS("background-color", "rgb(221, 238, 255)");
@@ -121,7 +121,7 @@ actions = ["read"]
       await expect(field).toHaveCSS("font-family", "serif");
       await expect(field).toHaveCSS("font-size", "15px");
       await expect(field).toHaveCSS("border-top-width", "2px");
-      await expect(field).toHaveCSS("padding-inline-start", "16px");
+      await expect(field).toHaveCSS("padding-inline-start", "15px");
       await page.keyboard.press("Escape");
       await override.evaluate((element) => element.remove());
       await page.emulateMedia({ colorScheme: "light" });
@@ -283,6 +283,16 @@ actions = ["read"]
       expect(await url.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
       await scale.evaluate((element) => element.remove());
       await expect(userSettings).toHaveCSS("font-size", fontSize);
+
+      const spacing = await page.addStyleTag({ content: `:root {
+        --ghrah-ui-space-text-4: 0.75em;
+        --ghrah-ui-space-text-5: 0.875em;
+      }` });
+      await expect(userSettings).toHaveCSS("font-size", fontSize);
+      const spaced = await rowMetrics();
+      expect(spaced.padding).toBeGreaterThan(original.padding);
+      expect(spaced.gap).toBeGreaterThan(original.gap);
+      await spacing.evaluate((element) => element.remove());
     });
     await page.keyboard.press("Enter");
     const displayName = profile.getByRole("textbox", { name: "用户显示名称" });

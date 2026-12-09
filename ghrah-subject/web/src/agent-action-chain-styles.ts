@@ -4,10 +4,12 @@ export const actionChainCanvasStyles = `
   background: var(--project-canvas);
 }
 .agent-chain .ac-legend {
-  display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; padding: 0.375rem 0.75rem;
+  display: flex; flex-wrap: wrap;
+  gap: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-6, 0.75em);
+  padding: var(--ghrah-ui-space-text-4, 0.5em) var(--ghrah-ui-space-text-6, 0.75em);
   border-block-end: var(--project-border-width) solid var(--project-border); color: var(--project-muted); font-size: var(--project-font-size-caption);
 }
-.agent-chain .ac-legend-item { display: inline-flex; align-items: center; gap: 0.25rem; }
+.agent-chain .ac-legend-item { display: inline-flex; align-items: center; gap: var(--ghrah-ui-space-text-3, 0.375em); }
 .agent-chain .ac-legend-item i { inline-size: 0.625rem; block-size: 0.625rem; border-radius: 50%; background: var(--ac-tint); }
 .agent-chain .ac-kind-model { --ac-tint: light-dark(#5753ae, #a39df0); }
 .agent-chain .ac-kind-tool { --ac-tint: light-dark(#8b591d, #e7b468); }

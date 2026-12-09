@@ -30,9 +30,11 @@ test("Room 子节点可装卸，父节点恢复后继续同一对话", async ({ 
       --ghrah-ui-color-surface: #f3f5f7;
       --ghrah-ui-font-size-body: 1rem;
       --ghrah-ui-border-width: 2px;
+      --ghrah-ui-space-text-6: 1em;
     }` });
     await expect(room).toHaveCSS("background-color", "rgb(243, 245, 247)");
     await expect(composer).toHaveCSS("font-size", "16px");
+    await expect(composer).toHaveCSS("padding-inline-start", "16px");
     await expect(composer).toHaveCSS("border-top-width", "2px");
     await theme.evaluate((element) => element.remove());
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();

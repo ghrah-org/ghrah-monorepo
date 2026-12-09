@@ -150,14 +150,14 @@ export const styles = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subject-project .project-navigation ul { display: grid; gap: 0.1875rem; }
+.subject-project .project-navigation ul { display: grid; gap: var(--ghrah-ui-space-text-2, 0.25em); }
 .subject-project .project-navigation-row {
   display: flex;
   align-items: center;
-  gap: 0.4375rem;
+  gap: var(--ghrah-ui-space-text-4, 0.5em);
   inline-size: 100%;
   min-block-size: 2rem;
-  padding: 0.3125rem var(--project-space-2);
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-5, 0.625em);
   border-radius: 0.625rem;
   text-align: start;
 }
@@ -207,7 +207,7 @@ export const styles = `
 }
 .subject-project .project-panel-header h2 { font-size: var(--ghrah-ui-font-size-page-title, 1.25rem); }
 .subject-project .project-status-chip {
-  padding: 0.125rem var(--project-space-2);
+  padding: var(--ghrah-ui-space-text-1, 0.125em) var(--ghrah-ui-space-text-4, 0.5em);
   border-radius: 999px;
   background: var(--project-hover);
   color: var(--project-muted);
@@ -264,7 +264,7 @@ export const styles = `
 .subject-project :where(.project-settings-form, .project-create-form) button[type=submit] { justify-self: end; }
 .subject-project :where(.project-management-views, .project-create-dialog) label {
   display: grid;
-  gap: 0.3125rem;
+  gap: var(--ghrah-ui-space-text-3, 0.375em);
   min-inline-size: 0;
   color: var(--project-muted);
   font-size: var(--project-font-size-secondary);
@@ -272,7 +272,8 @@ export const styles = `
 .subject-project :where(.project-management-views, .project-create-dialog) :where(button, input, textarea, select) {
   box-sizing: border-box;
   max-inline-size: 100%;
-  padding: var(--project-control-padding-block) var(--project-control-padding-inline);
+  padding: var(--ghrah-ui-space-text-3, var(--project-control-padding-block))
+    var(--ghrah-ui-space-text-6, var(--project-control-padding-inline));
   border: var(--project-border-width) solid var(--project-border-strong);
   border-radius: 0.4375rem;
   background: var(--project-field);
@@ -321,7 +322,7 @@ export const styles = `
 .subject-project .project-agent-session-history ol { list-style: none; margin: 0; padding: 0; }
 .subject-project .project-agent-session-turn { border-block-start: var(--project-border-width) solid var(--project-border); padding: var(--project-space-3) 0; }
 .subject-project .project-agent-session-meta {
-  display: flex; flex-wrap: wrap; gap: var(--project-space-2); color: var(--project-muted); overflow-wrap: anywhere;
+  display: flex; flex-wrap: wrap; gap: var(--ghrah-ui-space-text-4, 0.5em); color: var(--project-muted); overflow-wrap: anywhere;
 }
 .subject-project .project-agent-session-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .subject-project :where(.agent-chain, .agent-abilities) { padding-block: var(--project-space-2); }
@@ -364,10 +365,10 @@ export const styles = `
   display: grid;
   grid-template-columns: 2.5rem minmax(0, 1fr) auto;
   align-items: start;
-  gap: 0.625rem;
+  gap: var(--ghrah-ui-space-text-6, 0.75em);
   inline-size: 100%;
   block-size: 100%;
-  padding: 0.625rem;
+  padding: var(--ghrah-ui-space-text-6, 0.75em);
   text-align: start;
   background: var(--project-surface);
   border-color: var(--project-border);
@@ -389,7 +390,7 @@ export const styles = `
 }
 .subject-project .project-agent-card-content {
   display: grid;
-  gap: 0.375rem;
+  gap: var(--ghrah-ui-space-text-3, 0.375em);
   overflow-wrap: anywhere;
 }
 .subject-project .project-agent-card-description {

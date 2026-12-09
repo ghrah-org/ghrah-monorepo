@@ -2,12 +2,12 @@ export const messageInputStyles = `
 @scope (.room-message-input) {
   :scope {
     display: grid;
-    gap: var(--spacing-2);
+    gap: var(--ghrah-ui-space-text-4, 0.5em);
     box-sizing: border-box;
     min-inline-size: 0;
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
     border-radius: var(--radius-chat-card);
-    padding: 0.625rem var(--spacing-3);
+    padding: var(--ghrah-ui-space-text-6, 0.75em) var(--spacing-3);
     background: var(--color-surface);
     color: var(--color-text);
   }
@@ -34,7 +34,7 @@ export const messageInputStyles = `
     max-block-size: min(12rem, 25dvh);
     margin: 0;
     border: 0;
-    padding: 0.1875rem 0;
+    padding: var(--ghrah-ui-space-text-2, 0.25em) 0;
     overflow: hidden auto;
     scrollbar-width: thin;
     scrollbar-color: var(--color-border-strong) transparent;
@@ -52,7 +52,7 @@ export const messageInputStyles = `
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.375rem;
+    gap: var(--ghrah-ui-space-text-3, 0.375em);
     min-inline-size: 0;
   }
 
@@ -68,11 +68,11 @@ export const messageInputStyles = `
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem;
+    gap: var(--ghrah-ui-space-text-2, 0.25em);
     min-inline-size: 0;
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
-    padding: 0.25rem;
+    padding: var(--ghrah-ui-space-text-2, 0.25em);
     background: var(--color-surface-2);
     overflow-wrap: anywhere;
   }
@@ -85,7 +85,7 @@ export const messageInputStyles = `
     box-sizing: border-box;
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
-    padding: 0.25rem 0.5rem;
+    padding: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-5, 0.625em);
     background: var(--color-surface-2);
     color: inherit;
     font: inherit;
@@ -128,7 +128,7 @@ export const messageInputStyles = `
   p[role="alert"] { color: var(--color-danger); }
 
   @media (height < 36rem) {
-    :scope { padding-block: 0.3125rem; }
+    :scope { padding-block: var(--ghrah-ui-space-text-3, 0.375em); }
   }
 }
 `;

@@ -15,7 +15,7 @@ export const cardStyles = `
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0.75rem;
+    gap: var(--ghrah-ui-space-text-6, 0.75em);
     width: 100%;
     padding: 0.625rem 0.75rem;
     border: none;
@@ -74,7 +74,7 @@ export const cardStyles = `
     display: flex;
     min-width: 0;
     align-items: center;
-    gap: 0.375rem;
+    gap: var(--ghrah-ui-space-text-3, 0.375em);
     color: var(--color-text-subtle);
     font-size: 0.75rem;
   }
@@ -95,9 +95,9 @@ export const cardStyles = `
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 0.25rem;
-    height: 1.125rem;
-    padding: 0 0.375rem;
+    gap: var(--ghrah-ui-space-text-2, 0.25em);
+    min-block-size: 1.125rem;
+    padding: var(--ghrah-ui-space-text-1, 0.125em) var(--ghrah-ui-space-text-4, 0.5em);
     border: var(--ghrah-ui-border-width, 1px) solid transparent;
     border-radius: 999px;
     background: var(--color-surface-3);

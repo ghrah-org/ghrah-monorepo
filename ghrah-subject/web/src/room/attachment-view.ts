@@ -6,14 +6,14 @@ import { readAttachment, readPart } from "./attachment-data.ts";
 import type { ProjectRoomAddress } from "./composer-slot.ts";
 
 const styles = `
-.room-attachment-view { position:relative; display:grid; gap:var(--ghrah-ui-space-1, 0.25rem); justify-items:start; min-inline-size:0; }
+.room-attachment-view { position:relative; display:grid; gap:var(--ghrah-ui-space-text-2, 0.25em); justify-items:start; min-inline-size:0; }
 .room-attachment-view figure { margin:0; inline-size:fit-content; max-inline-size:100%; }
 .room-attachment-view img { display:block; border-radius:var(--ghrah-ui-radius-md, 0.5rem); max-inline-size:100%; max-block-size:22rem; }
 .room-attachment-view--draft img { inline-size:3rem; block-size:3rem; object-fit:cover; }
 .room-attachment-view button { color:inherit; overflow-wrap:anywhere; font:inherit; cursor:pointer; }
 .room-attachment-view p { margin:0; font-size:var(--ghrah-ui-font-size-caption, 0.75rem); }
 .room-attachment-view [role=alert] { color:var(--color-danger); }
-.room-image-menu { position:fixed; inset:auto; margin:0; padding:var(--ghrah-ui-space-1, 0.25rem);
+.room-image-menu { position:fixed; inset:auto; margin:0; padding:var(--ghrah-ui-space-text-2, 0.25em);
   border:var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius:var(--ghrah-ui-radius-sm, 0.375rem); background:var(--color-surface); color:var(--color-text); }
 `;
