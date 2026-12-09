@@ -304,17 +304,26 @@ class ProjectAgents:
         room = _id(room_id) if room_id is not None else None
         return ProviderResult(self._core.usage.summary(agent_id, window, room), "NO_EFFECT")
 
-    def room_session(self, *, project_id: str, room_id: str, agent_id: str) -> ProviderResult:
-        """为已归属当前 Project 的 Agent 建立 Room 会话。"""
-        session, created = self._core.agents.ensure_room_session(
-            _id(project_id), _id(agent_id), _id(room_id)
-        )
+    def room_session(
+        self, *, project_id: str, room_id: str, agent_id: str, session_id: str | None = None
+    ) -> ProviderResult:
+        """建立 Room 投递地址，或核对存量会话并取回同一主分支。"""
+        if session_id is None:
+            session, created = self._core.agents.ensure_room_session(
+                _id(project_id), _id(agent_id), _id(room_id)
+            )
+            session_id = session.session_id
+        else:
+            session_room(self._core, project_id, agent_id, session_id, room_id)
+            created = False
+        target = self._core.messages.default_target(agent_id, session_id)
         return ProviderResult(
             {
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
-                "session_id": session.session_id,
+                "session_id": session_id,
+                "branch_id": target.branch_id,
             },
             "EFFECT_OCCURRED" if created else "NO_EFFECT",
         )

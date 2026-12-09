@@ -34,7 +34,7 @@ BASE = "/scheme/project/default"
 async def test_workspace_sandbox_and_preview_through_core_kernel_and_subject(tmp_path):
     assets = tmp_path / "assets"
     assets.mkdir()
-    for name in ("index.html", "style.css", "app.js", "vue.js", "project.js"):
+    for name in ("index.html", "style.css", "theme.css", "app.js", "vue.js", "project.js"):
         (assets / name).touch()
     document = (
         (ROOT / "examples/subject-project.toml")
@@ -51,6 +51,7 @@ async def test_workspace_sandbox_and_preview_through_core_kernel_and_subject(tmp
             "[settings.subject]\nworkspace_shell_timeout_seconds = 4\n",
         )
         .replace('"ghrah-observer-web/dist"', json.dumps(str(assets)))
+        .replace('"ghrah-web-style/dist"', json.dumps(str(assets)))
         .replace('"ghrah-subject/web/dist"', json.dumps(str(assets)))
         .replace(
             '"workspace_update", "workspace_detach",',

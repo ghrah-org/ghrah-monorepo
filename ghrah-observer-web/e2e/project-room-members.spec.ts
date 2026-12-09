@@ -116,11 +116,13 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
       revision: 1,
     });
     expect(first.session_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(first.default_branch_id).toMatch(/^[a-f0-9]{32}$/);
     expect(await add(1)).toEqual(first);
     expect((await read()).items).toEqual([
       {
         agent_id,
         session_id: first.session_id,
+        default_branch_id: first.default_branch_id,
         archived: false,
         name: "成员",
         active: true,
@@ -145,6 +147,7 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
       expected_revision: 0,
     });
     expect(distinct.session_id).not.toBe(first.session_id);
+    expect(distinct.default_branch_id).not.toBe(first.default_branch_id);
 
     const removed = page.waitForResponse((response) =>
       response.url().endsWith("/room-member-remove"),

@@ -23,13 +23,14 @@ TEMPLATES = "/scheme/agent-template/default"
 async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp_path):
     assets = tmp_path / "assets"
     assets.mkdir()
-    for name in ("index.html", "style.css", "app.js", "vue.js", "project.js"):
+    for name in ("index.html", "style.css", "theme.css", "app.js", "vue.js", "project.js"):
         (assets / name).touch()
     demo = (ROOT / "examples/subject-project.toml").read_text()
     document = (
         demo.replace("../ghrah-", f"{ROOT}/ghrah-")
         .replace('".ghrah-data/subject-project"', json.dumps(str(tmp_path / "data")))
         .replace('"ghrah-observer-web/dist"', json.dumps(str(assets)))
+        .replace('"ghrah-web-style/dist"', json.dumps(str(assets)))
         .replace('"ghrah-subject/web/dist"', json.dumps(str(assets)))
         .replace(
             '"workspace_update", "workspace_detach",',

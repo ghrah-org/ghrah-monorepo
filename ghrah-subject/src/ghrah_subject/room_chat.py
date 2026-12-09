@@ -101,6 +101,11 @@ class RoomChat:
                     kind = "image" if attachment["mime"].startswith("image/") else "file"
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
+        allow_new = active and not (project["archived"] or room["archived"])
+        if selected is None and allow_new:
+            selected = await self._members.backfill_default_branch(
+                project_id, room_id, agent_id, session_id
+            )
         return await call_message_port(
             self._caller,
             context,
@@ -116,7 +121,7 @@ class RoomChat:
                 "client_request_id": client_request_id,
                 "text": text,
                 **({"blocks": blocks} if blocks is not None else {}),
-                "allow_new": active and not (project["archived"] or room["archived"]),
+                "allow_new": allow_new,
             },
         )
 

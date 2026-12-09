@@ -400,6 +400,19 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             agent, ((room_a, session), (room_b, _)) = await _create_agent(call, workspace)
             session_scope = {**agent, "session_id": session.session_id}
             (main,) = (await call("project/project-agent-chain-branches", session_scope))["items"]
+            room = {**agent, "room_id": room_a.room_id}
+            other_room = {**agent, "room_id": room_b.room_id}
+
+            async def member(call, room_id):
+                (item,) = (
+                    await call(
+                        "project/room-member-list",
+                        {"project_id": room_a.project_id, "room_id": room_id},
+                    )
+                )["items"]
+                return item
+
+            assert (await member(call, room_a.room_id))["default_branch_id"] == main["branch_id"]
             chain = {**session_scope, "branch_id": main["branch_id"]}
             original_config = await call("project/project-agent-branch-configuration", chain)
             first_prompt = "首轮提示\n" + "x" * 18000
@@ -428,7 +441,6 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             )
             assert edited["configuration"]["system_prompt"] == first_prompt
             await call("project/project-agent-start", agent)
-            room = {**agent, "room_id": room_a.room_id}
             route = "/api/project-room/messages"
 
             async def send(text, scope=room, **extra):
@@ -445,12 +457,14 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             ancestry = await call("project/project-agent-chain-history", chain)
             base = next(node for node in ancestry["items"] if node["kind"] == "turn_completed")
 
-            for text, scope in (
-                ("基点以后的主线", room),
-                ("另一个 Room", {**agent, "room_id": room_b.room_id}),
-            ):
-                (delivery,) = (await send(text, scope))["deliveries"]
+            (later_main,) = (await send("基点以后的主线"))["deliveries"]
+            other_receipt = await send("另一个 Room", other_room)
+            (other_delivery,) = other_receipt["deliveries"]
+            for delivery in (later_main, other_delivery):
                 await _wait_state(database, delivery["turn_id"], "completed")
+            assert (await member(call, room_b.room_id))["default_branch_id"] == (
+                other_delivery["branch_id"]
+            )
 
             fork = await call(
                 "project/project-agent-chain-fork",
@@ -481,11 +495,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 {**room, "branch_id": branch_id, "expected_revision": 1},
             )
             assert switched["default_branch_id"] == branch_id
-            members = await call(
-                "project/room-member-list",
-                {"project_id": room_a.project_id, "room_id": room_a.room_id},
-            )
-            assert members["items"][0]["default_branch_id"] == branch_id
+            assert (await member(call, room_a.room_id))["default_branch_id"] == branch_id
 
             replay = await send("共同基点")
             assert not replay["created"] and replay["message_id"] == initial["message_id"]
@@ -529,7 +539,30 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 original["branch_id"],
                 branch_id,
             }
+        with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db, db:
+            db.execute(
+                "UPDATE room_members SET default_branch_id = NULL WHERE room_id = ?",
+                (room_b.room_id,),
+            )
         async with _edition(manifest, {}) as call:
+            assert "default_branch_id" not in await member(call, room_b.room_id)
+            restored = await call(
+                "/api/project-room/messages",
+                {
+                    **other_room,
+                    "text": "另一个 Room",
+                    "client_request_id": "另一个 Room".encode().hex(),
+                },
+            )
+            assert not restored["created"] and restored["message_id"] == other_receipt["message_id"]
+            assert restored["deliveries"] == [{**other_delivery, "state": "completed"}]
+            assert (await member(call, room_b.room_id))["default_branch_id"] == (
+                other_delivery["branch_id"]
+            )
+            repeated = await call("project/room-member-add", {**other_room, "expected_revision": 1})
+            assert repeated["revision"] == 1
+            assert repeated["default_branch_id"] == other_delivery["branch_id"]
+            assert (await member(call, room_a.room_id))["default_branch_id"] == branch_id
             after_restart = await call(
                 "/api/project-room/messages",
                 {**room, "text": "共同基点", "client_request_id": "共同基点".encode().hex()},

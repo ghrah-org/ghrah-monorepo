@@ -20,7 +20,7 @@ class RoomMembers:
         db: sqlite3.Connection,
         rooms: Rooms,
         agents: AgentStore,
-        ensure_session: Callable[[str, str, str], Awaitable[str]],
+        ensure_session: Callable[[str, str, str, str | None], Awaitable[tuple[str, str]]],
     ) -> None:
         self._db = db
         self._rooms = rooms
@@ -91,27 +91,54 @@ class RoomMembers:
     async def add(
         self, *, project_id: str, room_id: str, agent_id: str, expected_revision: int
     ) -> Write:
-        """校验项目归属并关联同一 Room 的持久会话。"""
+        """校验项目归属并保存 Room 的会话与默认投递分支。"""
         self._writable_room(project_id, room_id, expected_revision)
         self._agents.writable(project_id, agent_id)
         current = self._member(room_id, agent_id)
-        session_id = (
-            current["session_id"]
-            if current
-            else await self._ensure_session(project_id, room_id, agent_id)
-        )
+        session_id = current["session_id"] if current else None
+        branch_id = current["default_branch_id"] if current else None
+        if branch_id is None:
+            session_id, branch_id = await self._ensure_session(
+                project_id, room_id, agent_id, session_id
+            )
         with transaction(self._db):
             room = self._writable_room(project_id, room_id, expected_revision)
             self._agents.writable(project_id, agent_id)
             current = self._member(room_id, agent_id)
-            if current and current["active"]:
-                return self._result(room, agent_id, current["session_id"], True, changed=False)
+            changed = current is None or not current["active"]
+            needs_write = changed or current["default_branch_id"] is None
+            if needs_write:
+                self._db.execute(
+                    """INSERT INTO room_members
+                       (room_id, agent_id, session_id, default_branch_id, active)
+                       VALUES (?, ?, ?, ?, 1)
+                       ON CONFLICT (room_id, agent_id) DO UPDATE SET
+                           active = 1,
+                           default_branch_id = COALESCE(
+                               room_members.default_branch_id, excluded.default_branch_id)""",
+                    (room_id, agent_id, session_id, branch_id),
+                )
+            if current and current["default_branch_id"] is not None:
+                branch_id = current["default_branch_id"]
+            result = self._result(room, agent_id, session_id, branch_id, True, changed=changed)
+            return Write(result.value, needs_write)
+
+    async def backfill_default_branch(
+        self, project_id: str, room_id: str, agent_id: str, session_id: str
+    ) -> str:
+        """将 Core 确认的旧会话主分支补入成员记录，保留已有默认选择。"""
+        _, branch_id = await self._ensure_session(project_id, room_id, agent_id, session_id)
+        with transaction(self._db):
             self._db.execute(
-                """INSERT INTO room_members (room_id, agent_id, session_id, active)
-                VALUES (?, ?, ?, 1) ON CONFLICT (room_id, agent_id) DO UPDATE SET active = 1""",
-                (room_id, agent_id, session_id),
+                """UPDATE room_members SET default_branch_id = ?
+                   WHERE room_id = ? AND agent_id = ? AND session_id = ?
+                         AND default_branch_id IS NULL""",
+                (branch_id, room_id, agent_id, session_id),
             )
-            return self._result(room, agent_id, session_id, True, changed=True)
+            current = self._member(room_id, agent_id)
+            if current is None or current["session_id"] != session_id:
+                raise SubjectError("NOT_FOUND", "Room 成员的会话引用已变更")
+            return current["default_branch_id"]
 
     def remove(
         self, *, project_id: str, room_id: str, agent_id: str, expected_revision: int
@@ -129,7 +156,14 @@ class RoomMembers:
                     "UPDATE room_members SET active = 0 WHERE room_id = ? AND agent_id = ?",
                     (room_id, agent_id),
                 )
-            return self._result(room, agent_id, current["session_id"], False, changed=changed)
+            return self._result(
+                room,
+                agent_id,
+                current["session_id"],
+                current["default_branch_id"],
+                False,
+                changed=changed,
+            )
 
     def set_default_branch(
         self, project_id: str, room_id: str, agent_id: str, branch_id: str, expected_revision: int
@@ -147,8 +181,7 @@ class RoomMembers:
                     "WHERE room_id = ? AND agent_id = ?",
                     (branch_id, room_id, agent_id),
                 )
-            result = self._result(room, agent_id, session_id, True, changed=changed)
-            return Write({**result.value, "default_branch_id": branch_id}, result.changed)
+            return self._result(room, agent_id, session_id, branch_id, True, changed=changed)
 
     def _member(self, room_id: str, agent_id: str) -> sqlite3.Row | None:
         return self._db.execute(
@@ -158,7 +191,14 @@ class RoomMembers:
         ).fetchone()
 
     def _result(
-        self, room: dict, agent_id: str, session_id: str, active: bool, *, changed: bool
+        self,
+        room: dict,
+        agent_id: str,
+        session_id: str,
+        branch_id: str | None,
+        active: bool,
+        *,
+        changed: bool,
     ) -> Write:
         room_id = resource_id(room["room_id"])
         if changed:
@@ -170,6 +210,7 @@ class RoomMembers:
                 "room_id": room_id,
                 "agent_id": agent_id,
                 "session_id": session_id,
+                **({"default_branch_id": branch_id} if branch_id is not None else {}),
                 "active": active,
                 "revision": room["revision"] + int(changed),
             },

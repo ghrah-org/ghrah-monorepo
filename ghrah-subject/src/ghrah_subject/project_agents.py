@@ -164,14 +164,18 @@ class ProjectAgents:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果格式无效")
         return result
 
-    async def room_session(self, project_id: str, room_id: str, agent_id: str) -> str:
-        """建立并验证属于指定 Room 和 Agent 的 Core 会话回执。"""
+    async def room_session(
+        self, project_id: str, room_id: str, agent_id: str, session_id: str | None
+    ) -> tuple[str, str]:
+        """建立或核对 Core 会话，并取得已确认归属的主分支地址。"""
         scope = {"project_id": project_id, "room_id": room_id, "agent_id": agent_id}
+        if session_id is not None:
+            scope["session_id"] = session_id
         receipt = await self._core("project_room_session", scope)
         if any(receipt.get(key) != value for key, value in scope.items()):
             raise ProviderFault("CORE_UNAVAILABLE", "Core 会话回执归属不符")
         try:
-            return resource_id(receipt.get("session_id"))
+            return resource_id(receipt.get("session_id")), resource_id(receipt.get("branch_id"))
         except SubjectError as exc:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 会话回执无效") from exc
 
