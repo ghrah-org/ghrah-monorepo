@@ -402,6 +402,7 @@ async def run() -> None:
                         "agent_sessions": sessions_enabled,
                         **manager_flags,
                         "room_chat": room_chat_enabled,
+                        "room_default_branch_write": room_chat_enabled and set_default,
                         "room_history_archive": archive_history,
                     }
                 return ProviderResult(result, "NO_EFFECT")

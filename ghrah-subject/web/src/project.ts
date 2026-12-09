@@ -266,7 +266,9 @@ export default defineComponent({
             ? [h(ProjectRoom, {
                 host, scope: roomScope, historyArchiveTarget: detailsOpen ? historyArchiveTarget.value : null,
               }, {
-                composer: (scope: ProjectComposerScope) => h(ProjectComposer, { host, scope }),
+                composer: (scope: ProjectComposerScope) => h(ProjectComposer, {
+                  host, scope, branchSelectionEnabled: viewed.agent_action_chain,
+                }),
               })]
             : slots.room?.({ ...roomScope }))
         : null;

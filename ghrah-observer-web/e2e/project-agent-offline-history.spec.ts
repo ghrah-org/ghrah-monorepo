@@ -90,7 +90,8 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       const offline = await openHistory(cold);
       await expect(offline.getByRole("button", { name: "启动 Agent", exact: true })).toBeVisible();
       const history = offline.getByRole("region", { name: "ActionChain" });
-      await expect(history.getByLabel("分支").locator("option:checked")).toHaveText("main");
+      const branch = offline.getByRole("region", { name: "会话与分支" }).getByLabel("分支");
+      await expect(branch.locator("option:checked")).toHaveText("main");
       await history.getByRole("button", { name: "轮次完成", exact: true }).click();
       await expect(history.getByRole("region", { name: "节点详情" })
         .getByText(firstTurn, { exact: true })).toBeVisible();

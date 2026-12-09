@@ -4,7 +4,11 @@ import { AttachmentView } from "../room/attachment-view.ts";
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { ProjectComposerScope } from "../room/composer-slot.ts";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, useId, vModelSelect, watch, withDirectives } from "vue";
+import { computed, defineComponent, h, onMounted, onUnmounted, ref, useId, vModelSelect, watch, withDirectives } from "vue";
+import { agentManagerApi } from "../agent-manager-client.ts";
+import type { ChainBranch } from "../agent-manager-client.ts";
+import { managementApi } from "../api.ts";
+import { usePage } from "../controls.ts";
 import type { Attempt } from "./draft.ts";
 import { decodeDraft } from "./draft.ts";
 import { MessageInput } from "./message-input.ts";
@@ -15,12 +19,14 @@ const SEND = "/api/project-room/messages";
 
 interface SendAttempt extends Attempt {
   readonly recipient: string;
+  readonly branch: string;
   readonly attachments: readonly string[];
 }
 
 interface Member {
   readonly agent_id: string;
   readonly name: string;
+  readonly session_id: string;
 }
 
 function record(input: unknown): input is Record<string, unknown> {
@@ -35,13 +41,15 @@ function restored(key: string) {
     return {
       text: draft.text,
       recipient: record(raw) && typeof raw.recipient === "string" ? raw.recipient : "",
+      branch: record(raw) && typeof raw.branch === "string" ? raw.branch : "",
       attempt: draft.attempt && record(pending) && typeof pending.recipient === "string"
         ? { ...draft.attempt, recipient: pending.recipient,
+            branch: typeof pending.branch === "string" ? pending.branch : "",
             attachments: Array.isArray(pending.attachments) ? pending.attachments.filter(attachmentId) : [],
           } : null,
     };
   } catch {
-    return { text: "", recipient: "", attempt: null };
+    return { text: "", recipient: "", branch: "", attempt: null };
   }
 }
 
@@ -51,12 +59,14 @@ const sendErrors: Readonly<Record<string, string>> = {
   ROOM_READ_ONLY: "该 Room 或收件 Agent 当前无法接收新消息。",
   ACCESS_DENIED: "该 Agent 已不是此 Room 的成员。",
   NOT_FOUND: "找不到该 Room 或收件 Agent。",
+  BRANCH_NOT_FOUND: "该分支当前无法接收消息，请重新选择。",
 };
 
 export default defineComponent({
   props: {
     host: { type: Object as PropType<ObserverHost>, required: true },
     scope: { type: Object as PropType<ProjectComposerScope>, required: true },
+    branchSelectionEnabled: Boolean,
   },
   setup(props) {
     const { projectId, roomId } = props.scope;
@@ -66,6 +76,7 @@ export default defineComponent({
     const uploads = useRoomUploads(props.host, props.scope, key);
     const draft = ref(saved.text);
     const recipient = ref(saved.recipient);
+    const branch = ref(saved.branch);
     const attempt = ref<SendAttempt | null>(saved.attempt);
     const members = ref<Member[]>([]);
     const membersIssue = ref("");
@@ -77,10 +88,31 @@ export default defineComponent({
     const label = useId();
     let memberRequest: AbortController | undefined;
 
-    watch([draft, recipient, attempt], () => {
+    const member = computed(() => members.value.find((item) => item.agent_id === recipient.value));
+    const defaultBranchId = ref<string | null>(null);
+    const agentApi = agentManagerApi(managementApi(props.host));
+    const branches = usePage<ChainBranch>(async (_cursor, signal) => {
+      const target = member.value;
+      if (!props.branchSelectionEnabled || !target) return { items: [], next: null, revision: null };
+      const result = await agentApi.branches({
+        project_id: projectId, agent_id: target.agent_id, session_id: target.session_id,
+      }, signal);
+      if (result.delivery?.roomId !== roomId) throw new TypeError("分支的 Room 归属不匹配");
+      if (!signal.aborted) defaultBranchId.value = result.delivery.defaultBranchId;
+      return { items: result.items, next: null, revision: null };
+    });
+
+    watch([() => props.branchSelectionEnabled, () => member.value?.session_id], () => {
+      defaultBranchId.value = null;
+      branches.data.value = { items: [], next: null, revision: null };
+      void branches.read();
+    });
+    watch(() => props.scope.memberRevision, () => { void branches.read(); });
+
+    watch([draft, recipient, branch, attempt], () => {
       try {
         sessionStorage.setItem(key, JSON.stringify({
-          text: draft.value, recipient: recipient.value, attempt: attempt.value,
+          text: draft.value, recipient: recipient.value, branch: branch.value, attempt: attempt.value,
         }));
       } catch {
         // 当前页面仍可使用输入框。
@@ -90,7 +122,9 @@ export default defineComponent({
     function confirm(id: string) {
       const sent = attempt.value;
       if (sent?.id !== id) return;
-      if (draft.value === sent.text && recipient.value === sent.recipient) draft.value = "";
+      if (draft.value === sent.text && recipient.value === sent.recipient && branch.value === sent.branch) {
+        draft.value = "";
+      }
       uploads.remove(sent.attachments);
       attempt.value = null;
       notice.value = "";
@@ -122,11 +156,14 @@ export default defineComponent({
           }
           for (const member of input.items as unknown[]) {
             if (!record(member) || typeof member.agent_id !== "string" || typeof member.name !== "string"
+                || typeof member.session_id !== "string"
                 || typeof member.active !== "boolean" || typeof member.archived !== "boolean") {
               throw new TypeError("无法读取 Room 成员");
             }
             if (member.active && !member.archived) {
-              current.set(member.agent_id, { agent_id: member.agent_id, name: member.name });
+              current.set(member.agent_id, {
+                agent_id: member.agent_id, name: member.name, session_id: member.session_id,
+              });
             }
           }
           nextCursor = input.next_cursor;
@@ -149,18 +186,20 @@ export default defineComponent({
       return !props.scope.readOnly && !loading.value && !sending.value
         && (draft.value.trim().length > 0 || items.length > 0)
         && items.every((item) => item.status === "ready")
-        && members.value.some((member) => member.agent_id === recipient.value);
+        && !!member.value
+        && (!branch.value || (props.branchSelectionEnabled && !!explicitTarget.value));
     }
 
     async function send() {
       if (!canSend()) return;
       const text = draft.value;
       const agent_id = recipient.value;
+      const branch_id = branch.value;
       const ready = uploads.ready();
       const attachments = ready.map(({ attachment_id }) => attachment_id);
-      if (attempt.value?.text !== text || attempt.value.recipient !== agent_id
+      if (attempt.value?.text !== text || attempt.value.recipient !== agent_id || attempt.value.branch !== branch_id
           || JSON.stringify(attempt.value.attachments) !== JSON.stringify(attachments)) {
-        attempt.value = { id: crypto.randomUUID(), text, recipient: agent_id, attachments };
+        attempt.value = { id: crypto.randomUUID(), text, recipient: agent_id, branch: branch_id, attachments };
       }
       const blocks: RoomBlock[] = [
         ...(text.trim() ? [{ type: "text" as const, text }] : []),
@@ -173,13 +212,15 @@ export default defineComponent({
       notice.value = "";
       try {
         const receipt = await props.host.request(SEND, "POST", {
-          body: { ...address, agent_id, client_request_id: id, ...(ready.length ? { blocks } : { text }) },
+          body: { ...address, agent_id, client_request_id: id, ...(branch_id ? { branch_id } : {}),
+            ...(ready.length ? { blocks } : { text }) },
           signal: lifetime.signal,
         });
         if (!record(receipt) || receipt.client_request_id !== id || typeof receipt.message_id !== "string"
             || !Array.isArray(receipt.deliveries) || receipt.deliveries.length !== 1
             || !receipt.deliveries.some((delivery: unknown) => record(delivery)
-              && delivery.agent_id === agent_id && typeof delivery.turn_id === "string")) {
+              && delivery.agent_id === agent_id && (!branch_id || delivery.branch_id === branch_id)
+              && typeof delivery.turn_id === "string")) {
           throw new TypeError("无法确认 Room 投递回执");
         }
         confirm(id);
@@ -189,6 +230,7 @@ export default defineComponent({
         notice.value = Object.hasOwn(sendErrors, code) ? sendErrors[code]!
           : "投递结果待确认，可再次发送同一条消息。";
         if (["ROOM_READ_ONLY", "ACCESS_DENIED", "NOT_FOUND"].includes(code)) void readMembers();
+        if (code === "BRANCH_NOT_FOUND") void branches.read();
       } finally {
         sending.value = false;
         if (!lifetime.signal.aborted) void props.scope.refresh();
@@ -200,6 +242,15 @@ export default defineComponent({
       lifetime.abort();
       memberRequest?.abort();
     });
+
+    const defaultTarget = computed(() => {
+      const targets = branches.data.value.items;
+      return defaultBranchId.value
+        ? targets.find((item) => item.branch_id === defaultBranchId.value)
+        : targets.find((item) => item.name === "main");
+    });
+    const explicitTarget = computed(() =>
+      branches.data.value.items.find((item) => item.branch_id === branch.value));
 
     return () => h(MessageInput, {
       text: draft.value, readOnly: props.scope.readOnly, sending: sending.value,
@@ -225,12 +276,35 @@ export default defineComponent({
       tools: () => h("div", { class: "pc-target" }, [
         h("label", { for: `${label}-recipient` }, "收件 Agent"),
         withDirectives(h("select", {
-          id: `${label}-recipient`, disabled: props.scope.readOnly,
-          "onUpdate:modelValue": (value: string) => { recipient.value = value; },
+          id: `${label}-recipient`, disabled: props.scope.readOnly || sending.value,
+          "onUpdate:modelValue": (value: string) => {
+            if (recipient.value === value) return;
+            recipient.value = value;
+            branch.value = "";
+            notice.value = "";
+          },
         }, [
           h("option", { value: "", disabled: true }, "选择成员"),
           ...members.value.map((member) => h("option", { key: member.agent_id, value: member.agent_id }, member.name)),
         ]), [[vModelSelect, recipient.value]]),
+        (props.branchSelectionEnabled || !!branch.value) && member.value && [
+          h("label", { for: `${label}-branch` }, "目标分支"),
+          withDirectives(h("select", {
+            id: `${label}-branch`, disabled: props.scope.readOnly || sending.value,
+            "aria-busy": branches.loading.value,
+            onFocus: () => { if (!branches.loading.value) void branches.read(); },
+            "onUpdate:modelValue": (value: string) => {
+              branch.value = value;
+              notice.value = "";
+            },
+          }, [
+            h("option", { value: "" }, defaultTarget.value ? `Room 默认（${defaultTarget.value.name}）` : "Room 默认"),
+            ...branches.data.value.items.map((item) => h("option", { key: item.branch_id, value: item.branch_id }, item.name)),
+            branch.value && !explicitTarget.value && h("option", { value: branch.value, disabled: true },
+              branches.loading.value ? "正在读取所选分支…" : "所选分支暂不可用"),
+          ]), [[vModelSelect, branch.value]]),
+          branches.error.value && h("button", { type: "button", onClick: () => branches.read() }, "重试读取分支"),
+        ],
         cursor.value && h("button", { type: "button", disabled: loading.value,
           onClick: () => readMembers(true) }, "更多成员"),
         membersIssue.value && h("button", { type: "button", disabled: loading.value,
@@ -240,6 +314,7 @@ export default defineComponent({
       status: () => [
         uploads.issue.value && h("p", { role: "alert" }, uploads.issue.value),
         membersIssue.value && h("p", { role: "alert" }, membersIssue.value),
+        branches.error.value && h("p", { role: "alert" }, "暂时无法读取目标分支。"),
         notice.value && h("p", { role: "alert" }, notice.value),
       ],
     });

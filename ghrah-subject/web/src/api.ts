@@ -26,6 +26,7 @@ export interface Project {
   agent_execution_write?: boolean;
   agent_abilities?: "read" | "write";
   room_chat?: boolean;
+  room_default_branch_write?: boolean;
   room_history_archive?: boolean;
   agent_workspace?: "read" | "write";
 }
@@ -173,6 +174,7 @@ export function project(value: unknown): Project {
     agent_execution_write: row.agent_execution_write === true,
     agent_abilities: row.agent_abilities === "read" || row.agent_abilities === "write" ? row.agent_abilities : undefined,
     room_chat: row.room_chat === true,
+    room_default_branch_write: row.room_default_branch_write === true,
     room_history_archive: row.room_history_archive === true,
     agent_workspace: row.agent_workspace === "read" || row.agent_workspace === "write" ? row.agent_workspace : undefined,
   };

@@ -20,6 +20,13 @@ export interface ChainBranch {
   head_node_id: string;
 }
 
+export interface RoomBranchDelivery {
+  roomId: string;
+  revision: number;
+  active: boolean;
+  defaultBranchId: string | null;
+}
+
 export const nodeLabels: Readonly<Record<string, string>> = {
   root: "会话起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
   tool_requested: "请求工具", tool_returned: "工具回执", turn_completed: "轮次完成",
@@ -151,7 +158,16 @@ export function agentManagerApi(api: ManagementApi) {
   return {
     async branches(scope: SessionScope, signal: AbortSignal) {
       const result = record(await api.call("project-agent-chain-branches", { ...scope }, signal));
-      return rows(result.items, (item) => branch(item, scope));
+      const room = result.room_delivery == null ? null : record(result.room_delivery);
+      if (room && (typeof room.active !== "boolean" || typeof room.archived !== "boolean")) {
+        throw new TypeError("Room 分支投递状态无效");
+      }
+      const delivery: RoomBranchDelivery | null = room && {
+        roomId: text(room.room_id), revision: count(room.revision),
+        active: room.active === true && room.archived === false,
+        defaultBranchId: nullable(room.default_branch_id),
+      };
+      return { items: rows(result.items, (item) => branch(item, scope)), delivery };
     },
     async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode>> {
       const result = record(await api.call("project-agent-chain-history", { ...scope, branch_id, before }, signal));

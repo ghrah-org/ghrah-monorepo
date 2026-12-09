@@ -20,6 +20,7 @@ export default defineComponent({
         workspaceAccess: project.agent_workspace, usageEnabled: project.agent_usage,
         sessionsEnabled: project.agent_sessions, actionChainEnabled: project.agent_action_chain,
         contextWriteEnabled: project.agent_context_write,
+        roomDefaultBranchWrite: project.room_default_branch_write,
         branchConfigurationEnabled: project.agent_branch_configuration,
         branchCompactionEnabled: project.agent_branch_compaction_read,
         branchCompactionEditable: project.agent_branch_compaction_write,

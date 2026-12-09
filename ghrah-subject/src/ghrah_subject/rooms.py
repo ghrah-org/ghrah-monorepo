@@ -87,17 +87,32 @@ class Rooms:
         return room
 
     def agent_session_room(
-        self, project_id: str, agent_id: str, session_id: str, *, active: bool = False
+        self,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        *,
+        active: bool = False,
+        include_delivery: bool = False,
     ) -> dict | None:
         """解析 Agent 会话的持久 Room 绑定，包括已移除成员保留的历史。"""
         row = self._db.execute(
-            """SELECT r.room_id, r.name, r.archived
+            """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
                FROM room_members m JOIN rooms r USING (room_id)
                WHERE r.project_id = ? AND m.agent_id = ? AND m.session_id = ?
                  AND (NOT ? OR m.active)""",
             (project_id, agent_id, session_id, active),
         ).fetchone()
-        return _room(row) if row is not None else None
+        if row is None:
+            return None
+        room = {"room_id": row["room_id"], "name": row["name"], "archived": bool(row["archived"])}
+        if include_delivery:
+            room.update(
+                revision=row["revision"],
+                active=bool(row["active"]),
+                default_branch_id=row["default_branch_id"],
+            )
+        return room
 
     def create(self, principal: str, /, *, request_id: str, project_id: str, name: str) -> Write:
         """在有效项目下幂等创建 Room。"""

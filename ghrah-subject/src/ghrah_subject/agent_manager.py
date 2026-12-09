@@ -12,6 +12,7 @@ from .agent_manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
+    CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_READS,
     CONTEXT_COMPACT,
@@ -74,7 +75,14 @@ class AgentManager:
     ) -> dict:
         """复用持久 Room 绑定转发 Session 和 ActionChain 的只读动作。"""
         scope = self._session_scope(project_id, agent_id, session_id, arguments)
-        return await self._core(action, {**arguments, **scope})
+        result = await self._core(action, {**arguments, **scope})
+        if action == CHAIN_BRANCHES and scope["room_id"]:
+            room = self._rooms.agent_session_room(
+                project_id, agent_id, session_id, include_delivery=True
+            )
+            if room is not None:
+                return {**result, "room_delivery": room}
+        return result
 
     def _session_scope(
         self,

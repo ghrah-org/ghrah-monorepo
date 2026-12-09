@@ -79,6 +79,7 @@ export const AgentSessions = defineComponent({
     executionKnown: { type: Boolean, required: true },
     actionChainEnabled: Boolean,
     contextEditable: Boolean,
+    roomDefaultBranchEditable: Boolean,
     branchConfigurationEnabled: Boolean,
     branchConfigurationEditable: Boolean,
     branchCompactionEnabled: Boolean,
@@ -152,6 +153,15 @@ export const AgentSessions = defineComponent({
             }, "加载更多会话"),
           ]),
           session && scope && h("section", { key: session.session_id, "aria-label": "Session 详情" }, [
+            props.actionChainEnabled && h(AgentActionChain, {
+              host: props.host, api: props.api, scope, editable: contextEditable,
+              roomId: session.room?.room_id,
+              roomDefaultBranchEditable: props.roomDefaultBranchEditable && !session.room?.archived,
+              configurationEnabled: props.branchConfigurationEnabled,
+              configurationEditable: props.branchConfigurationEditable && !session.room?.archived,
+              compactionEnabled: props.branchCompactionEnabled,
+              compactionEditable: props.branchCompactionEditable && !session.room?.archived,
+            }),
             h(SessionHistory, {
               host: props.host, api: props.api, projectId: props.projectId, agentId: props.agentId, session,
             }),
@@ -159,13 +169,6 @@ export const AgentSessions = defineComponent({
               api: props.api, scope, instanceId: contextEditable ? props.idleInstanceId : null,
               initialReceipt: receipts.get(session.session_id),
               onReceipt: (receipt) => { receipts.set(session.session_id, receipt); },
-            }),
-            props.actionChainEnabled && h(AgentActionChain, {
-              api: props.api, scope, editable: contextEditable,
-              configurationEnabled: props.branchConfigurationEnabled,
-              configurationEditable: props.branchConfigurationEditable && !session.room?.archived,
-              compactionEnabled: props.branchCompactionEnabled,
-              compactionEditable: props.branchCompactionEditable && !session.room?.archived,
             }),
           ]),
         ]),
