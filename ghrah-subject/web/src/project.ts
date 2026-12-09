@@ -44,6 +44,7 @@ export default defineComponent({
     const workspace = ref<HTMLDivElement | null>(null);
     const roomArchive = shallowRef<Room | null>(null);
     const roomDetails = shallowRef<{ projectId: string; roomId: string } | null>(null);
+    const historyArchiveTarget = shallowRef<HTMLElement | null>(null);
     let detailsTrigger: HTMLElement | null = null;
     const archiveDialog = ref<HTMLDialogElement | null>(null);
     const changedRoomProject = ref<string | null>(null);
@@ -241,6 +242,8 @@ export default defineComponent({
       const roomInDrawer = roomDetails.value && rooms.get(roomDetails.value.projectId, roomDetails.value.roomId);
       const projectInDrawer = roomDetails.value && details.get(roomDetails.value.projectId);
       const shownRoom = tab?.kind === "room" ? rooms.get(tab.projectId, tab.roomId) : undefined;
+      const detailsOpen = Boolean(roomInDrawer && projectInDrawer && tab?.kind === "room"
+        && tab.projectId === roomInDrawer.project_id && tab.roomId === roomInDrawer.room_id);
       const scope: ProjectSlotScope = { project };
       const navigation: ProjectNavigationScope = {
         project, view: tab?.projectId === selected.value && tab.kind !== "room" ? tab.kind : null,
@@ -255,12 +258,14 @@ export default defineComponent({
         turnControlEnabled: viewed?.agent_turn_control,
         historyArchiveEnabled: viewed?.room_history_archive,
         memberRevision: shownRoom?.revision, memberCount: shownRoom?.member_summary?.count,
-        detailsId: drawerId, detailsOpen: Boolean(roomInDrawer && projectInDrawer),
+        detailsId: drawerId, detailsOpen,
         openDetails: () => openDetails(tab.projectId, tab.roomId),
       } : undefined;
       const chat = tab && roomScope && (viewed?.room_chat || slots.room)
         ? h("div", { key: tabKey(tab), class: "project-chat-host" }, viewed?.room_chat
-            ? [h(ProjectRoom, { host, scope: roomScope }, {
+            ? [h(ProjectRoom, {
+                host, scope: roomScope, historyArchiveTarget: detailsOpen ? historyArchiveTarget.value : null,
+              }, {
                 composer: (scope: ProjectComposerScope) => h(ProjectComposer, { host, scope }),
               })]
             : slots.room?.({ ...roomScope }))
@@ -324,6 +329,8 @@ export default defineComponent({
           key: roomInDrawer.room_id, dialogId: drawerId, api, room: roomInDrawer, project: projectInDrawer,
           directory: rooms, onRoomChange: applyRoom, onArchive: askArchive, onClosed: closeDetails,
           error: changedRoomProject.value === roomInDrawer.project_id ? roomWrite.error.value : "",
+        }, {
+          historyActions: () => h("div", { ref: historyArchiveTarget }),
         }),
         roomArchive.value && h("dialog", {
           ref: archiveDialog, class: "project-create-dialog", "aria-label": "归档 Room",

@@ -17,7 +17,7 @@ export const RoomDetails = defineComponent({
     onArchive: { type: Function as PropType<(room: Room) => void>, required: true },
   },
   emits: ["closed"],
-  setup(props, { emit }) {
+  setup(props, { emit, slots }) {
     const dialog = ref<HTMLDialogElement | null>(null);
     const titleId = `${props.dialogId}-title`;
 
@@ -43,6 +43,7 @@ export const RoomDetails = defineComponent({
         ]),
         h("div", { class: "room-details-body" }, [
           notice(props.error),
+          slots.historyActions?.(),
           h(RoomEditor, {
             room: props.room, api: props.api, directory: props.directory,
             projectArchived: props.project.archived, agentManagement: props.project.agent_management,

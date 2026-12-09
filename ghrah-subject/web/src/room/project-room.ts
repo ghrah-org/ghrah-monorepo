@@ -1,6 +1,8 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, useId } from "vue";
+import {
+  Teleport, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, useId,
+} from "vue";
 import { managementApi } from "../api.ts";
 import type { ProjectComposerScope, ProjectRoomAddress, ProjectRoomScope } from "./composer-slot.ts";
 import { object } from "./attachment-data.ts";
@@ -173,6 +175,7 @@ export default defineComponent({
   props: {
     host: { type: Object as PropType<ObserverHost>, required: true },
     scope: { type: Object as PropType<ProjectRoomScope>, required: true },
+    historyArchiveTarget: Object as PropType<HTMLElement | null>,
   },
   setup(props, { slots }) {
     const { host, scope } = props;
@@ -377,6 +380,8 @@ export default defineComponent({
       const current = snapshot.value;
       const archivedNext = current && current.archive_through !== "0" && before.value
         && BigInt(before.value) <= BigInt(current.archive_through) + 1n;
+      const canArchive = props.scope.historyArchiveEnabled && verified.value && current && !current.read_only
+        && turns.value.length > 0;
       const composer: ProjectComposerScope = {
         ...address,
         memberRevision: props.scope.memberRevision,
@@ -396,19 +401,22 @@ export default defineComponent({
             props.scope.memberCount !== undefined && h("p", { class: "project-room-meta" }, `${props.scope.memberCount} 位成员`),
             current?.read_only && h("p", "此 Room 只读。"),
             issue.value && h("p", { role: "status" }, issue.value),
-            archiveStatus.value && h("p", { role: archiveFailed.value ? "alert" : "status" },
-              archiveStatus.value),
           ]),
-          props.scope.historyArchiveEnabled && verified.value && current && !current.read_only
-            && turns.value.length > 0 && h("button", {
-              type: "button", disabled: archivingHistory.value || loadingOlder.value,
-              onClick: archiveHistory,
-            }, "归档较早消息"),
           current && props.scope.openDetails && h("button", {
             type: "button", "aria-haspopup": "dialog", "aria-controls": props.scope.detailsId,
             "aria-expanded": props.scope.detailsOpen, onClick: props.scope.openDetails,
           }, "详情"),
         ]),
+        props.historyArchiveTarget && (canArchive || archiveStatus.value)
+          && h(Teleport, { to: props.historyArchiveTarget }, [
+            h("div", { class: "room-history-actions" }, [
+              canArchive && h("button", {
+                type: "button", disabled: archivingHistory.value || loadingOlder.value,
+                onClick: archiveHistory,
+              }, "归档较早消息"),
+              archiveStatus.value && h("p", { role: archiveFailed.value ? "alert" : "status" }, archiveStatus.value),
+            ]),
+          ]),
         h("div", { class: "project-room-flow", ref: flow }, [
           h("div", {
             id: historyId, class: "project-room-history", ref: history, "data-room-scroll": "",

@@ -225,6 +225,16 @@ export const roomWorkspaceStyles = `
 .subject-project .room-details-head h2 { font-size: var(--ghrah-ui-font-size-section-title, 1rem); }
 .subject-project .room-details-head p { color: var(--project-muted); }
 .subject-project .room-details-body { overflow: auto; padding: 0.875rem; }
+.subject-project .room-history-actions {
+  display: grid;
+  justify-items: start;
+  gap: var(--project-space-2);
+  margin-block-end: 0.875rem;
+  padding-block-end: 0.875rem;
+  border-block-end: var(--project-border-width) solid var(--project-border);
+}
+.subject-project .room-history-actions p { margin: 0; color: var(--project-muted); }
+.subject-project .room-history-actions [role="alert"] { color: var(--project-danger); }
 .subject-project .room-details-body .room-editor { gap: 0.875rem; }
 .subject-project .room-details-body .project-error { color: var(--project-danger); }
 .subject-project .room-details-body form { display: grid; justify-items: start; gap: 0.375rem; }

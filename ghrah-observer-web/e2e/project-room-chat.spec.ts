@@ -673,9 +673,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       const secondUrl = new URL(previous.pathname + previous.search, runtime.url);
       secondUrl.searchParams.set("room", secondRoom.room_id);
       await page.goto(secondUrl.href);
-      const archiveButton = room.getByRole("button", { name: "归档较早消息" });
+      const roomDetails = room.getByRole("button", { name: "详情", exact: true });
+      await expect(roomDetails).toBeVisible();
+      await expect(page.getByRole("button", { name: "归档较早消息" })).toHaveCount(0);
+      await roomDetails.click();
+      const drawer = page.getByRole("dialog", { name: "Room 详情" });
+      const archiveButton = drawer.getByRole("button", { name: "归档较早消息" });
       await archiveButton.click();
-      await expect(room.getByText("已归档较早的历史。")).toBeVisible();
+      await expect(drawer.getByText("已归档较早的历史。")).toBeVisible();
+      await drawer.getByRole("button", { name: "关闭 Room 详情" }).click();
+      await expect(roomDetails).toBeFocused();
       const archivedMessage = room.getByText("近期一", { exact: true });
       await expect(archivedMessage).toHaveCount(0);
       await expect(room.getByText("归档验收 6", { exact: true })).toBeAttached();
