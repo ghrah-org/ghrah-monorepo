@@ -1,0 +1,18 @@
+kind = "service"
+schema = 1
+id = "subject-agent-manager"
+provider = "agent-manager"
+service_kind = "agent-manager"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_subject.navigation_nodes"
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[dependencies.observer]
+
+[dependencies.subject]

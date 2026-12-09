@@ -1,0 +1,22 @@
+kind = "service"
+schema = 1
+id = "room"
+provider = "room"
+service_kind = "room"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_subject.room"
+
+[schemes.room]
+contract = "ghrah.room-chat/v1"
+actions = ["list"]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[dependencies.agent-runtime]
+
+[dependencies.observer]

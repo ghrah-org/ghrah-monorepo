@@ -1,0 +1,30 @@
+kind = "service"
+schema = 1
+id = "agentconf-client"
+provider = "agentconf"
+service_kind = "agentconf"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_agentconf_client"
+
+[schemes.agentconf]
+contract = "ghrah.agentconf/v1"
+actions = [
+    "status", "provider_list", "provider_get", "provider_create", "provider_update",
+    "provider_delete", "provider_references", "endpoint_list", "endpoint_get", "endpoint_create",
+    "endpoint_update", "endpoint_delete", "endpoint_resolve", "capability_list", "capability_get",
+    "mcp_provider_list", "mcp_provider_get", "mcp_provider_create", "mcp_provider_update",
+    "mcp_provider_delete", "mcp_provider_references", "mcp_server_list", "mcp_server_get",
+    "mcp_server_create", "mcp_server_update", "mcp_server_delete", "mcp_server_resolve",
+    "model_endpoint_names",
+]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[dependencies.observer]
+
+[dependencies.subject-settings]

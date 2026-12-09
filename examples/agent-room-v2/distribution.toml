@@ -1,0 +1,160 @@
+kind = "distribution"
+schema = 2
+id = "agent-room"
+version = "0.3.0-alpha.0"
+
+[components.ghrah-core]
+manifest = "../subject-project-v2/components/ghrah-core.toml"
+
+[components.ghrah-init]
+manifest = "../subject-project-v2/components/ghrah-init.toml"
+
+[components.ghrah-kernel]
+manifest = "../subject-project-v2/components/ghrah-kernel.toml"
+
+[components.ghrah-observer-backend]
+manifest = "../subject-project-v2/components/ghrah-observer-backend.toml"
+
+[components.ghrah-subject]
+manifest = "../subject-project-v2/components/ghrah-subject.toml"
+
+[components.subject-project-web]
+manifest = "../subject-project-v2/components/subject-project-web.toml"
+
+[system]
+names = "names"
+
+[system.init]
+component = "ghrah-init"
+artifact = "wheel"
+
+[system.kernel]
+component = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = ["names", "agent-runtime", "observer", "room", "room-composer"]
+
+[services.names]
+component = "ghrah-kernel"
+definition = "definition"
+
+[services.agent-runtime]
+component = "ghrah-subject"
+definition = "agent-runtime"
+
+[services.agent-runtime.dependencies]
+names = "names"
+
+[services.agent-runtime.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
+
+[services.agent-runtime.bindings.message]
+path = "/scheme/message/default"
+scheme = "message"
+
+[services.observer]
+component = "ghrah-observer-backend"
+definition = "definition"
+
+[services.observer.dependencies]
+names = "names"
+
+[services.observer.bindings.registration]
+path = "/observer"
+scheme = "observer"
+
+[services.room]
+component = "ghrah-subject"
+definition = "room"
+
+[services.room.dependencies]
+agent-runtime = "agent-runtime"
+observer = "observer"
+
+[services.room.bindings.chat]
+path = "/room/default"
+scheme = "room"
+
+[services.room-composer]
+component = "ghrah-subject"
+definition = "room-composer"
+
+[services.room-composer.dependencies]
+observer = "observer"
+room = "room"
+
+[services.room-composer.bindings.composer]
+path = "/room/composer"
+scheme = "composer"
+
+[settings.observer.placements.room-composer]
+parent = "room"
+slot = "composer"
+
+[projections.observer.web-root]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "shell"
+to = "/web_root"
+
+[projections.observer.style-root]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "style"
+to = "/style_root"
+
+[projections.observer.room]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "subject"
+to = "/asset_roots/room"
+
+[projections.observer.room-composer]
+kind = "artifact"
+component = "subject-project-web"
+artifact = "subject"
+to = "/asset_roots/room-composer"
+
+[projections.agent-runtime.data-dir]
+kind = "instance-path"
+base = "data"
+path = "agent-room"
+to = "/data_dir"
+
+[[access]]
+subject = "observer"
+resource = "room"
+actions = ["list"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "room"
+resource = "observer"
+actions = ["register"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "room"
+resource = "agent-runtime"
+actions = ["list"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "observer"
+resource = "room-composer"
+actions = ["append"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "room-composer"
+resource = "observer"
+actions = ["register"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
+
+[[access]]
+subject = "room-composer"
+resource = "agent-runtime"
+actions = ["append"]
+reason = "保留 v0.3.0 既有服务和 Observer 发布许可"

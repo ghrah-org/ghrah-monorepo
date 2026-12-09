@@ -1,0 +1,22 @@
+kind = "service"
+schema = 1
+id = "project-agent-runtime"
+provider = "project-agent"
+service_kind = "agent"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_subject.agent_runtime.project_worker"
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["ready"]
+
+[schemes.project-agent-model]
+contract = "ghrah.project-agent-model/v1"
+actions = ["step"]
+
+[dependencies.core-abilities]
+
+[dependencies.subject]

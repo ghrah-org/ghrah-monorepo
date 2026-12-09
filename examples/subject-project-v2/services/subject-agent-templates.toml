@@ -1,0 +1,18 @@
+kind = "service"
+schema = 1
+id = "subject-agent-templates"
+provider = "templates"
+service_kind = "agent-templates"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_subject.navigation_nodes"
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish"]
+
+[dependencies.observer]
+
+[dependencies.subject-settings]
