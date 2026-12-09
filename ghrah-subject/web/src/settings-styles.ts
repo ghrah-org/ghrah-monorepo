@@ -23,7 +23,7 @@ export const settingsStyles = `
   overflow: hidden;
   background: var(--settings-bg);
   color: var(--settings-text);
-  color-scheme: light dark;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
     var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
 }

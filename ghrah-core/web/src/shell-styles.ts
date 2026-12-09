@@ -28,7 +28,7 @@ export const shellStyles = `
   overflow: hidden;
   background: var(--ghrah-ui-color-canvas, light-dark(#fcfaf4, #101312));
   color: var(--ghrah-ui-color-text, light-dark(#1b1a17, #ecede8));
-  color-scheme: light dark;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
     var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
 }

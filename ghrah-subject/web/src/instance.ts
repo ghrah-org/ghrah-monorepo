@@ -1,7 +1,7 @@
 import type { ObserverConnectionState, ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { Comment, Teleport, defineComponent, h, nextTick, onMounted, onUnmounted, ref, useId } from "vue";
-import type { InstanceSettingsScope, SettingsRoute } from "./settings-contract.ts";
+import type { InstanceScope, InstanceSettingsScope, SettingsRoute } from "./settings-contract.ts";
 import { instanceStyles } from "./instance-styles.ts";
 
 const nameKey = "ghrah.instance-profile.display-name";
@@ -9,10 +9,6 @@ const statusText: Record<ObserverConnectionState, string> = {
   connecting: "正在连接", connected: "已连接", reconnecting: "正在重连",
   disconnected: "已断开", invalid: "目录数据无效",
 };
-
-interface InstanceScope {
-  readonly target: HTMLElement | null;
-}
 
 function displayName() {
   try {
@@ -127,6 +123,8 @@ export default defineComponent({
       const settings: InstanceSettingsScope = {
         open: settingsOpen.value,
         route: settingsRoute.value,
+        target: props.scope?.settingsTarget,
+        appearance: props.scope?.appearance,
         close() {
           settingsOpen.value = false;
           const last = trigger;

@@ -6,6 +6,7 @@ import {
 } from "vue";
 import type { Project, ProjectNavigationScope, RestartPolicy, Room, ProjectSlotScope } from "./api.ts";
 import { managementApi, project, room } from "./api.ts";
+import { useAppearance } from "./appearance.ts";
 import ProjectComposer from "./composer/project-composer.ts";
 import Instance from "./instance.ts";
 import { notice, useCommands, usePage } from "./controls.ts";
@@ -41,6 +42,8 @@ export default defineComponent({
     const selected = ref(initial.selected);
     let selectionVersion = 0;
     const profileTarget = shallowRef<HTMLElement | null>(null);
+    const settingsTarget = shallowRef<HTMLElement | null>(null);
+    const appearance = useAppearance(host);
     const workspace = ref<HTMLDivElement | null>(null);
     const roomArchive = shallowRef<Room | null>(null);
     const roomDetails = shallowRef<{ projectId: string; roomId: string } | null>(null);
@@ -247,7 +250,8 @@ export default defineComponent({
       const scope: ProjectSlotScope = { project };
       const navigation: ProjectNavigationScope = {
         project, view: tab?.projectId === selected.value && tab.kind !== "room" ? tab.kind : null,
-        rooms, profileTarget: profileTarget.value, selectView, openRoom, manageRoom,
+        rooms, profileTarget: profileTarget.value, settingsTarget: settingsTarget.value, appearance,
+        selectView, openRoom, manageRoom,
         archiveRoom: askArchive, createRoom,
         creatingRoom: roomWrite.busy.value,
         creationError: changedRoomProject.value === selected.value ? roomWrite.error.value : "",
@@ -272,7 +276,13 @@ export default defineComponent({
               })]
             : slots.room?.({ ...roomScope }))
         : null;
-      return h("section", { class: "subject-project", "aria-label": "Project 管理" }, [
+      const visual = appearance.view.value;
+      return h("section", {
+        class: "subject-project", "aria-label": "Project 管理",
+        "data-ghrah-color-mode": visual.mode === "system" ? undefined : visual.mode,
+        "data-ghrah-text-scale": visual.text_scale === 100 ? undefined : "",
+        style: { "--ghrah-text-scale": visual.text_scale / 100 },
+      }, [
         h("style", styles + roomWorkspaceStyles),
         h(ProjectSelector, {
           projects: projectItems, selected: selected.value ?? undefined, error: creation.error.value,
@@ -282,16 +292,24 @@ export default defineComponent({
         h("aside", { class: "project-navigation" }, [
           renderSlot(slots, "navigation", { ...navigation }, () => [
             h(RoomNavigation, { key: project?.project_id, scope: navigation }),
-            h(Instance, { host, scope: { target: profileTarget.value } }),
+            h(Instance, { host, scope: { target: profileTarget.value, settingsTarget: settingsTarget.value, appearance } }),
           ]),
         ]),
         h("div", { ref: profileTarget, class: "project-profile" }),
-        h("div", { class: "project-workspace" }, [
+        h("div", { ref: settingsTarget, class: "project-settings-layer" }),
+        h("div", {
+          class: "project-workspace",
+          "data-visible-background": visual.imageUrl && visual.transparency < 100 ? "" : undefined,
+        }, [
           h("header", { class: "project-workspace-bar" }, [
             tabs.tabs.value.length ? h(WorkspaceTabStrip, {
               tabs: tabs.tabs.value, active: tabs.activeKey.value, panelId, tabLabel, activate, close,
             }) : h("h1", "Project 管理"),
           ]),
+          visual.imageUrl && h("img", {
+            class: "project-workspace-background", src: visual.imageUrl, alt: "", "aria-hidden": "true",
+            style: { opacity: 1 - visual.transparency / 100 },
+          }),
           h("div", {
             ref: workspace, id: panelId, role: tab ? "tabpanel" : undefined, tabindex: -1,
             "aria-labelledby": tab ? `${panelId}-${tabKey(tab)}` : undefined,

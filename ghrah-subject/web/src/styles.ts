@@ -16,25 +16,25 @@ export const styles = `
   --project-rail-width: 4rem;
   --project-nav-width: 13.5rem;
   --project-avatar-size: 2.875rem;
-  --project-chrome: var(--ghrah-ui-color-chrome, #f0ede4);
-  --project-canvas: var(--ghrah-ui-color-canvas, #fcfaf4);
-  --project-surface: var(--ghrah-ui-color-surface, #fff);
-  --project-field: var(--ghrah-ui-color-field, #f4f1e8);
-  --project-hover: var(--ghrah-ui-color-hover, #ebe7db);
+  --project-chrome: var(--ghrah-ui-color-chrome, light-dark(#f0ede4, #0a0d0c));
+  --project-canvas: var(--ghrah-ui-color-canvas, light-dark(#fcfaf4, #101312));
+  --project-surface: var(--ghrah-ui-color-surface, light-dark(#fff, #171a18));
+  --project-field: var(--ghrah-ui-color-field, light-dark(#f4f1e8, #1f2320));
+  --project-hover: var(--ghrah-ui-color-hover, light-dark(#ebe7db, #262b27));
   --project-selected: var(--ghrah-ui-color-selected, var(--project-surface));
-  --project-profile-menu: var(--ghrah-ui-color-popover, var(--project-surface));
+  --project-profile-menu: var(--ghrah-ui-color-popover, light-dark(#fff, #1d201d));
   --project-highlight: var(--ghrah-ui-color-highlight, #5b6ee1);
   --project-on-highlight: var(--ghrah-ui-color-on-highlight, #fff);
   --project-focus: var(--ghrah-ui-color-focus, #6875d8);
-  --project-border: var(--ghrah-ui-color-border, #e2ded2);
-  --project-border-strong: var(--ghrah-ui-color-border-strong, #c9c5b7);
-  --project-text: var(--ghrah-ui-color-text, #1b1a17);
-  --project-muted: var(--ghrah-ui-color-text-muted, #56544e);
-  --project-accent: var(--ghrah-ui-color-accent, #1b1a17);
-  --project-on-accent: var(--ghrah-ui-color-on-accent, #fbfbf7);
-  --project-danger: var(--ghrah-ui-color-danger, #b23a2e);
-  --project-dialog-border: var(--ghrah-ui-color-dialog-border, #d8dde6);
-  --project-dialog-overlay: var(--ghrah-ui-color-dialog-overlay, rgb(15 23 42 / 32%));
+  --project-border: var(--ghrah-ui-color-border, light-dark(#e2ded2, #2b302c));
+  --project-border-strong: var(--ghrah-ui-color-border-strong, light-dark(#c9c5b7, #3e443f));
+  --project-text: var(--ghrah-ui-color-text, light-dark(#1b1a17, #ecede8));
+  --project-muted: var(--ghrah-ui-color-text-muted, light-dark(#56544e, #a9ada6));
+  --project-accent: var(--ghrah-ui-color-accent, light-dark(#1b1a17, #e9eae4));
+  --project-on-accent: var(--ghrah-ui-color-on-accent, light-dark(#fbfbf7, #141614));
+  --project-danger: var(--ghrah-ui-color-danger, light-dark(#b23a2e, #e08a80));
+  --project-dialog-border: var(--ghrah-ui-color-dialog-border, light-dark(#d8dde6, #3e443f));
+  --project-dialog-overlay: var(--ghrah-ui-color-dialog-overlay, light-dark(rgb(15 23 42 / 32%), rgb(0 0 0 / 55%)));
 
   display: grid;
   grid-template-columns: var(--project-rail-width) var(--project-nav-width) minmax(0, 1fr);
@@ -43,7 +43,7 @@ export const styles = `
   min-inline-size: 0;
   background: var(--project-chrome);
   color: var(--project-text);
-  color-scheme: light dark;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   font: var(--project-font-size-body) / var(--ghrah-ui-line-height-body, 1.4)
     var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
 }
@@ -169,6 +169,8 @@ export const styles = `
 }
 .subject-project .project-navigation-mark { color: #6875d8; font-weight: 800; }
 .subject-project .project-workspace {
+  position: relative;
+  isolation: isolate;
   grid-area: 1 / 3 / 3;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -179,6 +181,26 @@ export const styles = `
   border: var(--project-border-width) solid var(--project-border);
   border-radius: var(--project-radius-lg);
   background: var(--project-canvas);
+}
+.subject-project .project-settings-layer { display: contents; }
+.subject-project .project-workspace-background {
+  position: absolute;
+  grid-area: 2 / 1;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  z-index: -1;
+}
+.subject-project .project-workspace[data-visible-background] :where(.project-room-header, .turn-card) {
+  background-color: var(--project-surface);
+}
+.subject-project .project-workspace[data-visible-background] :where(.project-empty, .project-room-empty) {
+  inline-size: fit-content;
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-6, 0.75em);
+  border-radius: var(--project-radius-sm);
+  background-color: var(--project-surface);
 }
 .subject-project .project-workspace-bar {
   display: flex;
@@ -543,24 +565,5 @@ export const styles = `
   .subject-project .project-navigation-row { white-space: nowrap; }
   .subject-project .project-workspace { margin: 0.375rem; }
   .subject-project .project-create-dialog { inset: 0; margin: auto; max-block-size: calc(100dvh - 2rem); }
-}
-@media (prefers-color-scheme: dark) {
-  .subject-project {
-    --project-chrome: var(--ghrah-ui-color-chrome, #0a0d0c);
-    --project-canvas: var(--ghrah-ui-color-canvas, #101312);
-    --project-surface: var(--ghrah-ui-color-surface, #171a18);
-    --project-profile-menu: var(--ghrah-ui-color-popover, #1d201d);
-    --project-field: var(--ghrah-ui-color-field, #1f2320);
-    --project-hover: var(--ghrah-ui-color-hover, #262b27);
-    --project-border: var(--ghrah-ui-color-border, #2b302c);
-    --project-border-strong: var(--ghrah-ui-color-border-strong, #3e443f);
-    --project-text: var(--ghrah-ui-color-text, #ecede8);
-    --project-muted: var(--ghrah-ui-color-text-muted, #a9ada6);
-    --project-accent: var(--ghrah-ui-color-accent, #e9eae4);
-    --project-on-accent: var(--ghrah-ui-color-on-accent, #141614);
-    --project-danger: var(--ghrah-ui-color-danger, #e08a80);
-    --project-dialog-border: var(--ghrah-ui-color-dialog-border, #3e443f);
-    --project-dialog-overlay: var(--ghrah-ui-color-dialog-overlay, rgb(0 0 0 / 55%));
-  }
 }
 `;

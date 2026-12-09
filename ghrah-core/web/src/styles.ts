@@ -12,15 +12,15 @@ export const styles = `
   --color-border: var(--ability-border);
   --color-border-strong: var(--ghrah-ui-color-border-strong, light-dark(#b5afa1, #454c47));
   --color-danger: var(--ability-danger);
-  --color-success: #367345;
+  --color-success: light-dark(#367345, #83c49a);
   --color-surface: var(--ability-surface);
   --color-surface-2: var(--ability-bg);
   --color-surface-3: var(--ability-selected);
   --color-text: var(--ability-text);
   --color-text-muted: var(--ability-muted);
   --color-text-subtle: var(--ability-muted);
-  --color-warn: #845417;
-  --color-ac-converse: #565d9b;
+  --color-warn: light-dark(#845417, #d0ab76);
+  --color-ac-converse: light-dark(#565d9b, #a6aef5);
   --font-ui-body: var(--ghrah-ui-font-size-body, 0.875rem);
   --font-ui-code: var(--ghrah-ui-font-size-caption, 0.75rem);
   --font-ui-eyebrow: var(--ghrah-ui-font-size-caption, 0.75rem);
@@ -33,7 +33,7 @@ export const styles = `
   --spacing-3: var(--ghrah-ui-space-3, 0.75rem);
   --spacing-4: var(--ghrah-ui-space-4, 1rem);
   color: var(--ability-text);
-  color-scheme: light dark;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
     var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
 }
@@ -78,11 +78,4 @@ export const styles = `
 .core-ability-page details form { margin-block-start: var(--ghrah-ui-space-2, 0.5rem); }
 .core-ability-page .ability-access li { display: flex; align-items: center; justify-content: space-between; gap: var(--ghrah-ui-space-2, 0.5rem); }
 .core-ability-page .ability-error { margin: 0 auto 0.75rem; max-inline-size: 74rem; color: var(--ability-danger); }
-@media (prefers-color-scheme: dark) {
-  .core-ability-page {
-    --color-success: #83c49a;
-    --color-warn: #d0ab76;
-    --color-ac-converse: #a6aef5;
-  }
-}
 `;

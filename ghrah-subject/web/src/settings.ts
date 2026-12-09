@@ -1,6 +1,7 @@
 import type { ObserverHost, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { Comment, Teleport, defineComponent, h, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { AppearanceSettingsPage } from "./appearance-settings.ts";
 import type { InstanceSettingsScope, SettingsRoute } from "./settings-contract.ts";
 import { settingsStyles } from "./settings-styles.ts";
 import { StorageSettingsPage } from "./storage-settings.ts";
@@ -10,6 +11,7 @@ const pages = [
   { id: "ability", title: "Ability 配置", mark: "A" },
   { id: "connections", title: "模型与 MCP", mark: "C" },
   { id: "storage", title: "目录与存储", mark: "D" },
+  { id: "appearance", title: "外观", mark: "◐" },
 ] as const;
 
 export default defineComponent({
@@ -30,6 +32,7 @@ export default defineComponent({
       ability: { dirty: ref(false), pending: ref(false) },
       connections: { dirty: ref(false), pending: ref(false) },
       storage: { dirty: ref(false), pending: ref(false) },
+      appearance: { dirty: ref(false), pending: ref(false) },
     };
     const scopes = Object.fromEntries(Object.entries(guards).map(([id, guard]) => [id, {
       setDirty(value: boolean) { guard.dirty.value = value; },
@@ -83,7 +86,10 @@ export default defineComponent({
 
     return () => {
       const views = pages.flatMap(({ id }) => {
-        const view = id === "storage" ? [h(StorageSettingsPage, { host: props.host })] : slots[id]?.(scopes[id]);
+        const view = id === "storage" ? [h(StorageSettingsPage, { host: props.host })]
+          : id === "appearance" ? props.scope.appearance && [
+            h(AppearanceSettingsPage, { appearance: props.scope.appearance, guard: scopes.appearance }),
+          ] : slots[id]?.(scopes[id]);
         return view?.some((vnode) => vnode.type !== Comment) ? [{ id, view }] : [];
       });
       const available = views.map(({ id }) => id);
@@ -112,7 +118,8 @@ export default defineComponent({
       }
       const pending = active ? guards[active].pending.value : false;
 
-      return h(Teleport, { to: "body" }, [h("dialog", {
+      if (props.scope.target === null) return null;
+      return h(Teleport, { to: props.scope.target ?? "body" }, [h("dialog", {
         ref: dialog, class: "instance-settings-dialog", "aria-label": "实例设置",
         onCancel: (event: Event) => {
           event.preventDefault();

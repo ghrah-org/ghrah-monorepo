@@ -14,7 +14,7 @@ const core = "ghrah-core/web/src/";
 const agentconf = "ghrah-agentconf-client/web/src/styles.ts";
 const templates = subject + "template-styles.ts";
 const migrated = [
-  ...["styles.ts", "instance-styles.ts", "room-workspace-styles.ts", "settings-styles.ts",
+  ...["styles.ts", "instance-styles.ts", "room-workspace-styles.ts", "settings-styles.ts", "appearance-styles.ts",
     "agent-action-chain-styles.ts", "composer/composer.ts", "composer/message-input-styles.ts",
     "room/room.ts", "room/project-room-styles.ts", "room/attachment-view.ts",
     "room/card/styles.ts", "room/card/surface-styles.ts"]

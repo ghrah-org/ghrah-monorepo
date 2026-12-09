@@ -13,7 +13,11 @@ export default defineComponent({
   },
   setup(props, { slots }) {
     return () => {
-      const scope = { target: props.scope.profileTarget };
+      const scope = {
+        target: props.scope.profileTarget,
+        settingsTarget: props.scope.settingsTarget,
+        appearance: props.scope.appearance,
+      };
       return h("div", { class: "subject-navigation-contents" }, [
         h(RoomNavigation, { key: props.scope.project?.project_id, scope: props.scope }),
         renderSlot(slots, "instance", scope, () => [h(Instance, { host: props.host, scope })]),

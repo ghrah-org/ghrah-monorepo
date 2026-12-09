@@ -26,7 +26,7 @@ const styles = `
   border-radius:var(--ghrah-ui-radius-lg, 0.75rem); box-sizing:border-box;
   padding:clamp(8px,3dvh,32px) clamp(12px,4vw,32px);
   block-size:calc(100% - 2 * var(--room-gutter)); inline-size:calc(100% - 2 * var(--room-gutter));
-  max-inline-size:62rem; margin:var(--room-gutter) auto; color-scheme:light dark;
+  max-inline-size:62rem; margin:var(--room-gutter) auto; color-scheme:var(--ghrah-ui-color-scheme, light dark);
   font-family:var(--ghrah-ui-font-family, system-ui, sans-serif) }
 .room-chat h2,.room-chat p { margin:0 }
 .room-chat h2 { font-size:var(--ghrah-ui-font-size-page-title, 1.25rem); line-height:var(--ghrah-ui-line-height-title, 1.25) }

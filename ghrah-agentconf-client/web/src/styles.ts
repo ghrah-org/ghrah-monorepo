@@ -10,7 +10,7 @@ export const connectionsStyles = `
   --connections-field: var(--ghrah-ui-color-field, var(--connections-surface));
   --connections-border: var(--ghrah-ui-color-border, light-dark(#dfe3ea, #343943));
   --connections-muted: var(--ghrah-ui-color-text-muted, light-dark(#626c7e, #a4aab6));
-  color-scheme: light dark;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   color: var(--ghrah-ui-color-text, light-dark(#272b38, #eef0f5));
   font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
     var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);

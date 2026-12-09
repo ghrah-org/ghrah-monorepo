@@ -108,9 +108,9 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(abilityEntry).toBeHidden();
     await openAbility();
     await expect(dialog).toBeVisible();
-    await expect(nav.getByRole("button")).toHaveCount(4);
+    await expect(nav.getByRole("button")).toHaveCount(5);
     await expect(nav.getByRole("button", { name: "模型与 MCP", exact: true })).toBeEnabled();
-    expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
+    expect(await dialog.evaluate((element) => element.parentElement?.matches(".subject-project > .project-settings-layer"))).toBe(true);
     await test.step("实例设置弹窗和嵌入页同步消费公共字号、间距及配色", async () => {
       const theme = await page.addStyleTag({ content: `:root {
         --ghrah-ui-color-canvas: #182534;

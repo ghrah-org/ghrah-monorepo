@@ -337,7 +337,7 @@ export const templateStyles = `
   --font-ui-note: var(--ghrah-ui-font-size-secondary, 0.8125rem);
   --radius-sm: var(--ghrah-ui-radius-sm, 0.25rem);
   --radius-md: var(--ghrah-ui-radius-md, 0.5rem);
-  color-scheme: light dark;
+  color-scheme: var(--ghrah-ui-color-scheme, light dark);
   color: var(--color-text);
   font: var(--ghrah-ui-font-size-body, 0.875rem) / var(--ghrah-ui-line-height-body, 1.4)
     var(--ghrah-ui-font-family, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif);
