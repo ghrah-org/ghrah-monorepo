@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ghrah_kernel.client import RemoteError
@@ -60,9 +61,11 @@ class BindingPublisher:
         )
         return response["result"]
 
-    async def _send(self, batch: BindingBatch) -> dict:
-        batch.requested = True
+    async def _send(self, batch: BindingBatch, ensure_current: Callable[[], None] | None) -> dict:
         for _ in range(2):
+            if ensure_current is not None:
+                ensure_current()
+            batch.requested = True
             try:
                 return await self.client.call(
                     self.handle,
@@ -92,10 +95,12 @@ class BindingPublisher:
         self.revisions.update(revisions)
         return revisions
 
-    async def commit(self, batch: BindingBatch) -> dict[str, int]:
+    async def commit(
+        self, batch: BindingBatch, *, ensure_current: Callable[[], None] | None = None
+    ) -> dict[str, int]:
         """确认一次操作的完整提交，在回执未知时以原 ID 查询或重试。"""
         if batch.receipt is None:
-            batch.receipt = await self._send(batch)
+            batch.receipt = await self._send(batch, ensure_current)
         return self._revisions(batch)
 
     async def cancel(self, batch: BindingBatch) -> dict[str, int]:

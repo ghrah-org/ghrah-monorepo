@@ -308,8 +308,9 @@ async def _service_command(command, path, action, *service, exit_code=0):
     return json.loads(stdout)
 
 
+@pytest.mark.parametrize("committed", (False, True))
 async def test_service_v2_cancels_start_while_publication_receipt_is_unknown(
-    service_manifest, tmp_path
+    service_manifest, tmp_path, committed
 ):
     service_manifest.write_text(
         service_manifest.read_text().replace(
@@ -326,15 +327,16 @@ from ghrah_service_manager.__main__ import main
 
 original = KernelClient.call
 async def call(self, handle, action, arguments):
-    reply = await original(self, handle, action, arguments)
     progress = Path({str(progress)!r})
     if (action == 'replace_bindings' and not progress.exists()
             and any(change['target'] for change in arguments['changes'])):
+        if {committed!r}:
+            await original(self, handle, action, arguments)
         progress.touch()
         while not Path({str(resume)!r}).exists():
             await asyncio.sleep(0.01)
         raise TimeoutError('injected lost receipt')
-    return reply
+    return await original(self, handle, action, arguments)
 KernelClient.call = call
 raise SystemExit(main())
 """

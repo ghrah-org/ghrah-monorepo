@@ -363,7 +363,9 @@ class ServiceManager:
                         for item in service.bindings
                     }
                     instance.publication = self._publisher.batch(targets)
-                    await self._publisher.commit(instance.publication)
+                    await self._publisher.commit(
+                        instance.publication, ensure_current=lambda: self._check_start_intent(key)
+                    )
                     self._check_start_intent(key)
                 # 兼容 Observer 登记会打开本实例的路径并核对精确域。
                 await self._hook(key, "publish", {})
