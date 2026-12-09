@@ -6,9 +6,9 @@ export const instanceStyles = `
     min-width: 0;
     box-sizing: border-box;
     align-items: center;
-    gap: 0.875rem;
-    padding-block: var(--project-space-3, 0.75rem);
-    padding-inline: 0 0.625rem;
+    gap: 0.5em;
+    padding-block: 0.375em;
+    padding-inline: 0 0.5em;
     border-top: var(--project-border-width, 1px) solid var(--project-border);
     border-right: var(--project-border-width, 1px) solid var(--project-border);
     background: var(--project-canvas);
@@ -66,16 +66,16 @@ export const instanceStyles = `
 
   .instance-menu {
     position: absolute;
-    bottom: calc(100% + 0.5rem);
+    bottom: calc(100% + 0.375em);
     left: 0;
     z-index: 45;
     display: grid;
-    width: min(24rem, calc(100vw - 1.25rem));
+    inline-size: min(24em, calc(100vw - 1.25rem));
     max-height: calc(100dvh - 6rem);
     overflow: auto;
     overscroll-behavior: contain;
     box-sizing: border-box;
-    padding: var(--project-space-2, 0.5rem);
+    padding: 0.375em;
     border: var(--project-border-width, 1px) solid var(--project-border);
     border-radius: 0.875rem;
     background: var(--project-profile-menu, var(--project-surface));
@@ -86,21 +86,22 @@ export const instanceStyles = `
     display: flex;
     min-width: 0;
     align-items: center;
-    gap: var(--project-space-2, 0.5rem);
-    padding: var(--project-space-4, 1rem) var(--project-space-3, 0.75rem);
-    margin-bottom: 0.125rem;
+    gap: 0.625em;
+    padding: 0.5em 0.625em;
+    margin-block-end: 0.125em;
     border-bottom: var(--project-border-width, 1px) solid var(--project-border);
   }
 
   .instance-menu-list {
     display: grid;
-    gap: 0.125rem;
+    gap: 0.125em;
   }
 
   .instance-menu-identity {
     display: grid;
     min-width: 0;
-    gap: 0.125rem;
+    flex: 1;
+    gap: 0.125em;
   }
 
   .instance-menu-name {
@@ -115,13 +116,17 @@ export const instanceStyles = `
     display: flex;
     min-width: 0;
     align-items: center;
-    gap: 0.3125rem;
+    gap: 0.375em;
     color: var(--project-muted);
   }
 
-  .instance-menu-state { flex: 0 0 2.2em; }
+  .instance-menu-state {
+    flex: none;
+    white-space: nowrap;
+  }
 
   .instance-menu-status code {
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -129,11 +134,11 @@ export const instanceStyles = `
 
   .instance-menu-item {
     display: flex;
-    width: 100%;
+    inline-size: 100%;
+    min-block-size: 2rem;
     align-items: center;
-    gap: 0.875rem;
-    min-height: 3.125rem;
-    padding: 0.625rem var(--project-space-4, 1rem);
+    gap: 0.625em;
+    padding: 0.5em 0.75em;
     border: 0;
     border-radius: 0.4375rem;
     background: transparent;
@@ -149,23 +154,20 @@ export const instanceStyles = `
 
   .instance-menu-glyph {
     display: grid;
-    width: 1.125rem;
-    flex: 0 0 1.125rem;
+    flex: 0 0 1.25em;
     place-items: center;
     color: var(--project-muted);
-    font-size: 0.75rem;
+    font-size: 0.875em;
   }
 
   .instance-menu-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
 
   .instance-menu-separator {
     height: var(--project-border-width, 1px);
-    margin: var(--project-space-1, 0.25rem) var(--project-space-2, 0.5rem);
+    margin: 0.25em 0.5em;
     background: var(--project-border);
   }
 
@@ -183,11 +185,17 @@ export const instanceStyles = `
     font-weight: 800;
   }
 
+  .instance-menu-header .instance-avatar {
+    inline-size: 2.375em;
+    block-size: 2.375em;
+    font-size: 1.125em;
+  }
+
   .instance-profile-copy {
     display: grid;
     min-width: 0;
     flex: 1;
-    gap: 0.125rem;
+    gap: 0.125em;
   }
 
   .instance-display-name,
@@ -211,7 +219,7 @@ export const instanceStyles = `
   .instance-address {
     display: flex;
     align-items: center;
-    gap: 0.3125rem;
+    gap: 0.375em;
     color: var(--project-muted);
   }
 
@@ -225,7 +233,7 @@ export const instanceStyles = `
     min-width: 0;
     width: 100%;
     box-sizing: border-box;
-    padding: 0.125rem var(--project-space-1, 0.25rem);
+    padding: 0.125em 0.375em;
     border: var(--project-border-width, 1px) solid var(--project-border-strong);
     border-radius: var(--project-radius-sm, 0.25rem);
     background: var(--project-surface);
@@ -250,14 +258,14 @@ export const instanceStyles = `
 
   .instance-connection-popover {
     position: absolute;
-    bottom: calc(100% + 0.5rem);
-    left: 0.625rem;
+    bottom: calc(100% + 0.375em);
+    left: 0.5em;
     z-index: 35;
     display: grid;
-    width: min(23rem, calc(100vw - 1.25rem));
+    inline-size: min(23em, calc(100vw - 1.25rem));
     box-sizing: border-box;
-    gap: 0.625rem;
-    padding: var(--project-space-3, 0.75rem);
+    gap: 0.5em;
+    padding: 0.75em;
     border: var(--project-border-width, 1px) solid var(--project-border);
     border-radius: 0.625rem;
     background: var(--project-surface);
@@ -267,7 +275,7 @@ export const instanceStyles = `
   .instance-connection-heading {
     display: flex;
     align-items: center;
-    gap: 0.4375rem;
+    gap: 0.375em;
     color: var(--project-text);
   }
 
@@ -299,7 +307,7 @@ export const instanceStyles = `
     outline-offset: 2px;
   }
   .instance-connection-action {
-    padding: var(--project-control-padding-block, 0.375rem);
+    padding: 0.375em;
     border: var(--project-border-width, 1px) solid var(--project-border-strong);
     border-radius: 0.4375rem;
     background: var(--project-hover);

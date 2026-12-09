@@ -204,7 +204,10 @@ export default defineComponent({
                     close();
                   }
                 },
-              }, [h("span", { class: "instance-menu-glyph", "aria-hidden": "true" }, glyph), h("span", label)]),
+              }, [
+                h("span", { class: "instance-menu-glyph", "aria-hidden": "true" }, glyph),
+                h("span", { class: "instance-menu-label" }, label),
+              ]),
             ])),
         ]),
         popover.value === "connection" && h("section", {

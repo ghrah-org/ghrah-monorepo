@@ -249,6 +249,38 @@ actions = ["read"]
     await expect(userSettings).toHaveCSS("line-height", lineHeight);
     await expect(profile.locator(".instance-menu-name")).toHaveCSS("font-size", fontSize);
     await expect(profile.locator(".instance-menu-status")).toHaveCSS("font-size", secondarySize);
+    await test.step("菜单间距随字号缩放，窄屏状态保持单行", async () => {
+      const menu = profile.locator(".instance-menu");
+      const state = menu.locator(".instance-menu-state");
+      const rowMetrics = () => userSettings.evaluate((element) => {
+        const { paddingBlockStart, columnGap } = getComputedStyle(element);
+        return {
+          height: element.getBoundingClientRect().height,
+          padding: parseFloat(paddingBlockStart),
+          gap: parseFloat(columnGap),
+        };
+      });
+      const original = await rowMetrics();
+      await expect(state).toHaveText("已连接");
+      await expect(state).toHaveCSS("white-space", "nowrap");
+      expect(original.height).toBeGreaterThanOrEqual(32);
+      expect(original.height).toBeLessThan(40);
+
+      const scale = await page.addStyleTag({ content: `:root {
+        --ghrah-ui-font-size-body: 1.125rem;
+        --ghrah-ui-font-size-secondary: 1rem;
+      }` });
+      await expect(userSettings).toHaveCSS("font-size", "18px");
+      const enlarged = await rowMetrics();
+      expect(enlarged.height).toBeGreaterThan(original.height);
+      expect(enlarged.padding).toBeGreaterThan(original.padding);
+      expect(enlarged.gap).toBeGreaterThan(original.gap);
+      await expect(menu).toBeInViewport({ ratio: 1 });
+      const url = menu.locator(".instance-menu-status code");
+      expect(await url.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+      await scale.evaluate((element) => element.remove());
+      await expect(userSettings).toHaveCSS("font-size", fontSize);
+    });
     await page.keyboard.press("Enter");
     const displayName = profile.getByRole("textbox", { name: "用户显示名称" });
     await expect(displayName).toHaveCSS("font-size", fontSize);
