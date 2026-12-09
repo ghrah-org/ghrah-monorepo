@@ -61,6 +61,7 @@ class ReleaseCheck:
         *,
         cleanup: bool = False,
         capture: bool = False,
+        environment: dict[str, str] | None = None,
     ) -> bytes:
         """限制命令执行时间，将输出写到运行目录之外。"""
         if not cleanup:
@@ -73,7 +74,11 @@ class ReleaseCheck:
             with destination as output:
                 offset = output.tell()
                 process = subprocess.Popen(
-                    argv, env=self.env, start_new_session=True, stdout=output, stderr=log
+                    argv,
+                    env=environment or self.env,
+                    start_new_session=True,
+                    stdout=output,
+                    stderr=log,
                 )
                 try:
                     while True:
@@ -148,10 +153,19 @@ class ReleaseCheck:
             self.args.install_timeout,
         )
         self.check_signal()
+        runtime_env = self.env.copy()
+        if self.args.prepare:
+            user_home = self.instance.parent.parent / "user"
+            user_home.mkdir()
+            runtime_env["HOME"] = str(user_home)
+            python = self.instance / "current" / "env" / ".venv" / "bin" / "python"
+            self.command(
+                "prepare", [str(python), "-I", str(self.args.prepare)], 30, environment=runtime_env
+            )
         with (self.args.evidence / "instance.log").open("wb") as log:
             self.runtime = subprocess.Popen(
                 [*self.ghrah, "start", self.instance.name, "--foreground"],
-                env={**self.env, "PYTHONUNBUFFERED": "1"},
+                env={**runtime_env, "PYTHONUNBUFFERED": "1"},
                 start_new_session=True,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -263,6 +277,9 @@ def main() -> int:
     )
     parser.add_argument("--install-timeout", type=int, default=600)
     parser.add_argument("--probe-timeout", type=int, default=300)
+    parser.add_argument(
+        "--prepare", type=lambda path: Path(path).resolve(), help="安装后用代内 Python 执行夹具"
+    )
     parser.add_argument("probe", nargs=argparse.REMAINDER, help="在 -- 后提供业务验收命令")
     args = parser.parse_args()
     args.probe = args.probe[1:] if args.probe[:1] == ["--"] else args.probe
