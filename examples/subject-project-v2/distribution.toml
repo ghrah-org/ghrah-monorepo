@@ -1,7 +1,7 @@
 kind = "distribution"
 schema = 3
 id = "subject-project"
-version = "0.3.0-alpha.0"
+version = "0.3.0-alpha.1"
 
 [system]
 kernel = { component = "ghrah-kernel", artifact = "wheel" }

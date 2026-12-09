@@ -1,7 +1,7 @@
 kind = "distribution"
 schema = 3
 id = "full"
-version = "0.3.0-alpha.0"
+version = "0.3.0-alpha.1"
 description = "完整运行时示例，包含 Project、固定 Agent Room、Ability、Agentconf 和 Observer。"
 
 [components.ghrah-agentconf-client]

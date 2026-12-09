@@ -18,7 +18,9 @@ uv build --all-packages
 
 ## 从发布目录启动
 
-使用支持 `ghrah-service-manager` 制品的工具链，在已验收的发布目录上安装并启动具名实例。
+Linux x86_64 候选使用与工具链仓相同的 [验收批次 48369066572](https://github.com/ghrah-org/ghrah-monorepo/actions/runs/48369066572)。下载该批的 `release-toolchain`、`release-summary` 与四份发布包中的任意一份。按汇总清单校验 wheel 和归档摘要，再安装 wheel、解包发行版。 [工具链安装步骤](https://github.com/ghrah-org/ghrah-toolchain/tree/ci/t2-release#安装已验收的-v030-候选)
+
+下面以解包到 `./dist/subject-project` 的发布目录为例。将该批 wheel 安装环境中的 `ghrah` 加入 `PATH` 后，在独立数据根启动具名实例。
 
 ```sh
 ghrah distro install subject-project --release ./dist/subject-project
@@ -26,7 +28,7 @@ ghrah start subject-project
 ghrah distro status subject-project --json
 ```
 
-固定 Agent Room、Subject Ability 和整仓组合使用各自的发行版清单。整仓组合包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer。可从仓库根构建并安装整仓组合。
+状态进入 `running` 后打开 `data.addresses.observer`。固定 Agent Room、Subject Ability 和整仓组合各有独立发布包。整仓组合包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer。下方源码构建命令用于开发复现。
 
 ```sh
 ghrah build --repo . --ref commit:HEAD \

@@ -120,7 +120,38 @@ summary() {
     "${records[@]}" > "$output"
 }
 
+unpack_full() {
+  local summary=$1 input=$2 output=$3
+  jq -e --slurpfile candidate "$input/candidate.json" \
+    '(.distributions[] | select(.id == "full") | del(.generation, .ready_services, .final_state))
+      == $candidate[0]' "$summary" >/dev/null
+  [[ $(digest "$input/full-linux-x86_64.tar.gz") == "$(jq -r .archive_sha256 "$input/candidate.json")" ]]
+  mkdir -- "$output"
+  tar -C "$output" -xzf "$input/full-linux-x86_64.tar.gz"
+  [[ $(digest "$output/runtime-plan.json") == "$(jq -r .runtime_plan_sha256 "$input/candidate.json")" ]]
+}
+
+upgrade() {
+  local a=$1 b=$2 tool=$3 tool_commit=$4 scratch=$5 output=$6
+  local wheel
+  install_tool "$tool" "$tool_commit" "$scratch/tool-env"
+  wheel=$(jq -r .wheel_sha256 "$tool/toolchain.json")
+  jq -e --arg wheel "$wheel" --arg commit "$tool_commit" \
+    '.toolchain.wheel_sha256 == $wheel and .toolchain.commit == $commit' \
+    "$b/release-summary.json" >/dev/null
+  unpack_full "$a/release-summary.json" "$a/full" "$scratch/a"
+  unpack_full "$b/release-summary.json" "$b/full" "$scratch/b"
+  mkdir -p -- "$output"
+  jq -n --slurpfile a "$a/full/candidate.json" --slurpfile b "$b/full/candidate.json" \
+    --arg wheel "$wheel" '{baseline:$a[0], candidate:$b[0], validating_wheel_sha256:$wheel}' \
+    > "$output/inputs.json"
+  export UV_PYTHON_INSTALL_DIR="$(uv python dir)"
+  uv run --no-project --python "$python_version" python "$script_dir/verify_release_upgrade.py" \
+    --ghrah "$scratch/tool-env/bin/ghrah" --a "$scratch/a" --b "$scratch/b" \
+    --evidence "$output" --temp-parent "${GHRAH_RELEASE_TMP_PARENT:-/tmp}"
+}
+
 case ${1:-} in
-  prepare|build|accept|summary) command_name=$1; shift; "$command_name" "$@" ;;
-  *) printf '%s\n' '用法: distribution_release.sh prepare|build|accept|summary …' >&2; exit 2 ;;
+  prepare|build|accept|summary|upgrade) command_name=$1; shift; "$command_name" "$@" ;;
+  *) printf '%s\n' '用法: distribution_release.sh prepare|build|accept|summary|upgrade …' >&2; exit 2 ;;
 esac
