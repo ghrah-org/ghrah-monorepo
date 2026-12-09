@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { start, writeAgentconfManifest } from "./observer-runtime.ts";
@@ -129,8 +129,9 @@ test("中间栏创建并打开 Room，标签按项目隔离，关闭时激活相
     const confirm = page.getByRole("dialog", { name: "归档 Room" });
     await confirm.getByRole("button", { name: "确认归档" }).click();
     await expect(drawer).toBeHidden();
+    await expect(tabs.getByRole("tab", { name: "同名讨论", exact: true })).toHaveAttribute("title", "同名讨论 · 项目甲");
+    await selectProject("项目乙");
     await expect(open("同名讨论")).toHaveCount(0);
-    await expect(tabs.getByRole("tab", { name: "同名讨论", exact: true })).toHaveCount(0);
     await page.getByRole("navigation", { name: "项目管理视图" }).getByRole("button", { name: "Room 管理", exact: true }).click();
     const archived = page.getByRole("region", { name: "Room 管理" }).getByRole("listitem").filter({ hasText: "同名讨论" });
     await archived.getByRole("button", { name: "打开聊天" }).click();
@@ -140,6 +141,81 @@ test("中间栏创建并打开 Room，标签按项目隔离，关闭时激活相
     await drawer.getByRole("button", { name: "关闭 Room 详情" }).click();
     await expect(chat.getByLabel("消息", { exact: true })).toBeEnabled();
     await expect(open("同名讨论")).toBeVisible();
+  } finally {
+    await runtime?.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("重新打开时恢复项目和跨项目标签，Room 链接可激活指定标签", async ({ page, context, request }) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-workspace-restore-"));
+  const socket = join(directory, "control.sock");
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+
+  try {
+    const manifest = await writeAgentconfManifest(directory, join(directory, "agentconf.db"));
+    runtime = await start(manifest, socket);
+    const home = new URL(runtime.url);
+    const source = await readFile(manifest, "utf8");
+    await writeFile(manifest, source.replace("[settings.observer]\n", `[settings.observer]\nport = ${home.port}\n`));
+
+    async function create(action: string, data: object) {
+      const response = await request.post(new URL(`/api/subject/project/${action}`, home).href, { data });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    }
+
+    const first = await create("project-create", { request_id: "first", name: "项目甲" });
+    await create("project-create", { request_id: "second", name: "项目乙" });
+    const discussion = await create("room-create", {
+      project_id: first.project_id, request_id: "room", name: "项目讨论",
+    });
+
+    await page.goto(home.href);
+    await page.getByRole("button", { name: "项目甲", exact: true }).click();
+    const room = page.locator(".room-list-row").filter({ hasText: "项目讨论" });
+    await expect(room).toBeVisible();
+    await expect(page.getByRole("tab")).toHaveCount(0);
+    await room.click();
+    await expect(page).toHaveURL(new RegExp(`room=${discussion.room_id}$`));
+    const roomUrl = page.url();
+    const sideProject = page.getByRole("button", { name: "项目乙", exact: true });
+    await sideProject.click();
+    await page.reload();
+    await expect(sideProject).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("tab", { name: "项目讨论" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("region", { name: "Project Room 聊天" })).toBeVisible();
+
+    const views = page.getByRole("navigation", { name: "项目管理视图" });
+    await views.getByRole("button", { name: "Workspace 管理", exact: true }).click();
+    await expect(page).toHaveURL(home.href);
+    await expect(page.getByRole("region", { name: "Workspace 管理" })).toBeVisible();
+    await page.close();
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    expect(runtime.url).toBe(home.origin);
+
+    const reopened = await context.newPage();
+    await reopened.goto(home.href);
+    const tabs = reopened.getByRole("tablist", { name: "工作台标签页" });
+    await expect(tabs.getByRole("tab")).toHaveCount(2);
+    await expect(tabs.getByRole("tab", { name: "项目讨论" })).toHaveAttribute("title", "项目讨论 · 项目甲");
+    await expect(tabs.getByRole("tab", { name: "Workspace 管理" })).toHaveAttribute("aria-selected", "true");
+    await expect(reopened.getByRole("button", { name: "项目乙", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(reopened.getByRole("region", { name: "Workspace 管理" })).toBeVisible();
+
+    await reopened.goto(roomUrl);
+    await expect(tabs.getByRole("tab")).toHaveCount(2);
+    await expect(tabs.getByRole("tab", { name: "项目讨论" })).toHaveAttribute("aria-selected", "true");
+    await expect(reopened.getByRole("button", { name: "项目甲", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+    const missingRoom = new URL(roomUrl);
+    missingRoom.searchParams.set("room", "0".repeat(32));
+    await reopened.goto(missingRoom.href);
+    await expect(tabs.getByRole("tab", { name: "Workspace 管理" })).toHaveAttribute("aria-selected", "true");
+    await expect(tabs.getByRole("tab")).toHaveCount(2);
   } finally {
     await runtime?.stop();
     await rm(directory, { recursive: true, force: true });

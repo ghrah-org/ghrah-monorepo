@@ -24,7 +24,11 @@ import { roomWorkspaceStyles } from "./room-workspace-styles.ts";
 import { WorkspacePanel } from "./workspace-panel.ts";
 import { WorkspaceTabStrip } from "./workspace-tab-strip.ts";
 import type { WorkspaceTab } from "./workspace-tabs.ts";
-import { roomTabFromUrl, tabKey, useWorkspaceTabs, writeRoomUrl } from "./workspace-tabs.ts";
+import { initialWorkspace, saveWorkspace, tabKey, useWorkspaceTabs, writeRoomUrl } from "./workspace-tabs.ts";
+
+function isMissing(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "NOT_FOUND";
+}
 
 export default defineComponent({
   props: { host: { type: Object as PropType<ObserverHost>, required: true } },
@@ -32,9 +36,9 @@ export default defineComponent({
     const api = managementApi(host);
     const projects = usePage(api.projects);
     const rooms = useRoomDirectory(api);
-    const initialRoom = roomTabFromUrl(new URL(window.location.href));
-    const tabs = useWorkspaceTabs(initialRoom);
-    const selected = ref<string | null>(initialRoom?.projectId ?? null);
+    const initial = initialWorkspace(new URL(window.location.href));
+    const tabs = useWorkspaceTabs(initial);
+    const selected = ref(initial.selected);
     let selectionVersion = 0;
     const profileTarget = shallowRef<HTMLElement | null>(null);
     const workspace = ref<HTMLDivElement | null>(null);
@@ -57,10 +61,27 @@ export default defineComponent({
       try {
         const result = project(await api.call("project-get", { project_id }, request.signal));
         if (!request.signal.aborted && result.project_id === project_id) details.set(project_id, result);
-      } catch {
-        if (!request.signal.aborted) detailErrors.set(project_id, "无法读取项目详情。");
+      } catch (error) {
+        if (request.signal.aborted) return;
+        if (isMissing(error)) {
+          details.delete(project_id);
+          for (const tab of tabs.tabs.value) {
+            if (tab.projectId === project_id) tabs.close(tab);
+          }
+          if (selected.value === project_id) selected.value = tabs.active.value?.projectId ?? null;
+        } else {
+          detailErrors.set(project_id, "无法读取项目详情。");
+        }
       } finally {
         if (detailRequests.get(project_id) === request) detailRequests.delete(project_id);
+      }
+    }
+
+    async function refreshTabRoom(tab: Extract<WorkspaceTab, { kind: "room" }>, signal: AbortSignal) {
+      try {
+        await rooms.refreshRoom(tab.projectId, tab.roomId, signal);
+      } catch (error) {
+        if (!signal.aborted && isMissing(error)) close(tab);
       }
     }
 
@@ -73,15 +94,29 @@ export default defineComponent({
     watch(tabs.active, (tab, _, onCleanup) => {
       writeRoomUrl(tab);
       if (workspace.value) workspace.value.scrollTop = 0;
+      if (tab && !details.has(tab.projectId) && !detailRequests.has(tab.projectId)) {
+        void readProject(tab.projectId);
+      }
       if (tab?.kind !== "room") return;
       const request = new AbortController();
       onCleanup(() => request.abort());
-      void rooms.refreshRoom(tab.projectId, tab.roomId, request.signal).catch(() => {});
+      void refreshTabRoom(tab, request.signal);
     }, { immediate: true });
+    watch([selected, tabs.tabs, tabs.activeKey], ([selected, tabs, activeKey]) => {
+      saveWorkspace({ selected, tabs, activeKey });
+    }, { immediate: true });
+    const restoreRequest = new AbortController();
     onUnmounted(() => {
+      restoreRequest.abort();
       for (const request of detailRequests.values()) request.abort();
     });
-    onMounted(() => { void projects.read(); });
+    onMounted(() => {
+      void projects.read();
+      for (const tab of initial.tabs) {
+        if (!details.has(tab.projectId) && !detailRequests.has(tab.projectId)) void readProject(tab.projectId);
+        if (tab.kind === "room" && tab !== tabs.active.value) void refreshTabRoom(tab, restoreRequest.signal);
+      }
+    });
 
     const command = useCommands(api, async () => {
       await projects.read();
@@ -98,7 +133,6 @@ export default defineComponent({
         void rooms.read(projectId);
       }
       selected.value = projectId;
-      if (!tabs.active.value) tabs.open({ kind: "settings", projectId });
     }
 
     function activate(tab: WorkspaceTab) {
@@ -199,6 +233,9 @@ export default defineComponent({
 
     return () => {
       const project = selected.value ? details.get(selected.value) ?? null : null;
+      const listed = projects.data.value.items;
+      const projectItems = project && !listed.some((item) => item.project_id === project.project_id)
+        ? [project, ...listed] : listed;
       const tab = tabs.active.value;
       const viewed = tab ? details.get(tab.projectId) : undefined;
       const roomInDrawer = roomDetails.value && rooms.get(roomDetails.value.projectId, roomDetails.value.roomId);
@@ -231,7 +268,7 @@ export default defineComponent({
       return h("section", { class: "subject-project", "aria-label": "Project 管理" }, [
         h("style", styles + roomWorkspaceStyles),
         h(ProjectSelector, {
-          projects: projects.data.value.items, selected: selected.value ?? undefined, error: creation.error.value,
+          projects: projectItems, selected: selected.value ?? undefined, error: creation.error.value,
           busy: creation.busy.value, loading: projects.loading.value, hasMore: projects.data.value.next !== null, create,
           onMore: () => projects.read(true), onSelect: selectProject,
         }),
@@ -254,7 +291,7 @@ export default defineComponent({
             class: ["project-workspace-content", chat && "project-workspace-content--chat"],
           }, chat ? [chat] : [
             h("div", { class: "project-management-views" }, [
-              notice(projects.error.value || detailErrors.get(tab?.projectId ?? "") || ""),
+              notice(projects.error.value || detailErrors.get(tab?.projectId ?? selected.value ?? "") || ""),
               !tab && h("p", { class: "project-empty" }, selected.value ? "从侧栏打开一个 Room 或管理视图。" : "选择项目，或新建项目。"),
               tab?.kind === "room" && h("p", "Room 构件暂不可用。"),
               viewed && tab?.kind === "settings" && h(ProjectSettings, {

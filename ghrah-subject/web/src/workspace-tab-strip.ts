@@ -1,4 +1,4 @@
-import { defineComponent, h, nextTick, watch } from "vue";
+import { defineComponent, h, nextTick, onMounted, watch } from "vue";
 import type { PropType } from "vue";
 import type { WorkspaceTab } from "./workspace-tabs.ts";
 import { tabKey } from "./workspace-tabs.ts";
@@ -23,9 +23,12 @@ export const WorkspaceTabStrip = defineComponent({
       return document.getElementById(`${props.panelId}-${props.active}`);
     }
 
-    watch(() => props.active, () => {
+    function showActiveTab() {
       activeElement()?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }, { flush: "post" });
+    }
+
+    onMounted(showActiveTab);
+    watch(() => props.active, showActiveTab, { flush: "post" });
 
     function focusTab() {
       void nextTick(() => {

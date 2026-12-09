@@ -148,8 +148,9 @@ actions = ["read"]
     expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).status())
       .toBe(404);
     await runtime.control("enable", "subject");
-    await expect(navigation.getByRole("button", { name: "甲项目", exact: true })).toBeVisible();
-    await expect(manager.getByText("未选中项目")).toBeVisible();
+    await expect(navigation.getByRole("button", { name: "甲项目", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect(rooms.getByRole("heading", { name: "讨论室" })).toBeVisible();
 
     await runtime.stop();
     runtime = undefined;
@@ -157,6 +158,7 @@ actions = ["read"]
     await page.goto(runtime.url);
     await page.setViewportSize({ width: 390, height: 570 });
     await navigation.getByRole("button", { name: "甲项目", exact: true }).click();
+    await views.getByRole("button", { name: "项目设置" }).click();
     await expect(navigation).toBeInViewport({ ratio: 1 });
     await expect(views).toBeInViewport({ ratio: 1 });
     const profile = manager.locator(".project-profile");
