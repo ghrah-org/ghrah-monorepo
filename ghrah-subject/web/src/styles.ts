@@ -219,7 +219,37 @@ export const styles = `
   border-radius: var(--project-radius-lg);
   background: var(--project-surface);
 }
+.subject-project .project-settings-details { display: grid; gap: var(--project-space-3); }
 .subject-project .project-settings-section { display: grid; gap: var(--project-space-4); justify-items: start; }
+.subject-project .project-danger-zone {
+  display: grid;
+  gap: var(--project-space-3);
+  padding: var(--project-space-4);
+  border: var(--project-border-width) solid color-mix(in srgb, var(--project-danger) 45%, var(--project-border));
+  border-radius: var(--project-radius-lg);
+  background: color-mix(in srgb, var(--project-danger) 8%, var(--project-surface));
+}
+.subject-project .project-danger-zone h3 {
+  color: var(--project-danger);
+  font-size: var(--ghrah-ui-font-size-section-title, 1rem);
+}
+.subject-project .project-danger-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--project-space-2) var(--project-space-3);
+}
+.subject-project .project-danger-row + .project-danger-row {
+  padding-block-start: var(--project-space-3);
+  border-block-start: var(--project-border-width) solid var(--project-border);
+}
+.subject-project .project-danger-row p { color: var(--project-muted); }
+.subject-project .project-danger-row .project-danger-action {
+  color: var(--project-danger);
+  border-color: currentColor;
+  background: transparent;
+}
 .subject-project :where(.project-management-views, .project-create-dialog) form {
   display: flex;
   flex-wrap: wrap;

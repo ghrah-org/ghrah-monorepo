@@ -56,6 +56,7 @@ actions = ["read"]
     const views = manager.getByRole("navigation", { name: "项目管理视图" });
     const create = page.getByRole("dialog", { name: "创建项目" });
     const detail = manager.getByRole("region", { name: "项目详情" });
+    const danger = manager.getByRole("region", { name: "危险区域" });
     const rooms = manager.getByRole("region", { name: "Room 管理" });
     const workspaces = manager.getByRole("region", { name: "Workspace 管理" });
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
@@ -184,13 +185,15 @@ actions = ["read"]
     await rooms.getByRole("button", { name: "归档 Room" }).click();
     await expect(rooms.getByText("已归档", { exact: true })).toBeVisible();
     await views.getByRole("button", { name: "项目设置" }).click();
-    await detail.getByRole("button", { name: "归档项目" }).click();
-    await expect(detail.getByRole("button", { name: "恢复项目" })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "归档项目" })).toHaveCount(0);
+    await expect(danger.getByRole("button", { name: "永久删除 Project" })).toBeDisabled();
+    await danger.getByRole("button", { name: "归档项目" }).click();
+    await expect(danger.getByRole("button", { name: "恢复项目" })).toBeVisible();
     await views.getByRole("button", { name: "Room 管理" }).click();
     await expect(rooms.getByRole("button", { name: "恢复 Room" })).toHaveCount(0);
     await views.getByRole("button", { name: "项目设置" }).click();
-    await detail.getByRole("button", { name: "恢复项目" }).click();
-    await expect(detail.getByRole("button", { name: "归档项目" })).toBeVisible();
+    await danger.getByRole("button", { name: "恢复项目" }).click();
+    await expect(danger.getByRole("button", { name: "归档项目" })).toBeVisible();
     await views.getByRole("button", { name: "Room 管理" }).click();
     await rooms.getByRole("button", { name: "恢复 Room" }).click();
     await expect(rooms.getByText("已归档", { exact: true })).toHaveCount(0);
