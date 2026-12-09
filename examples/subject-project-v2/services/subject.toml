@@ -38,6 +38,8 @@ actions = [
     "project_agent_managed_message_send", "room_attachment_reserve", "room_attachment_begin",
     "room_attachment_append", "room_attachment_finish", "room_attachment_abort",
     "room_attachment_read", "instance_storage_read",
+    "appearance_read", "appearance_save", "appearance_image_read", "appearance_upload_begin",
+    "appearance_upload_append", "appearance_upload_finish", "appearance_upload_abort",
 ]
 
 [schemes.lifecycle]

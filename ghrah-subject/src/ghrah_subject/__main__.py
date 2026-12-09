@@ -12,7 +12,7 @@ from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from ghrah_kernel.worker import connect_worker
 
-from . import agent_messages, room_attachments, room_chat, storage_settings
+from . import agent_messages, appearance, room_attachments, room_chat, storage_settings
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
@@ -55,6 +55,7 @@ SCHEMES = [
             *agent_messages.ACTIONS,
             *room_attachments.ACTIONS,
             storage_settings.ACTION,
+            *appearance.ACTIONS,
         ],
     },
     {"name": "agent-templates", "contract": TEMPLATE_CONTRACT, "actions": list(TEMPLATE_ACTIONS)},
@@ -166,12 +167,14 @@ async def run() -> None:
         attachment_routes = room_attachments.browser_routes() if attachments_enabled else []
         storage_enabled = storage_settings.ACTION in observer_actions
         storage_actions = (storage_settings.ACTION,) if storage_enabled else ()
+        appearance_routes = appearance.browser_routes(observer_actions)
         published_actions = (
             *browser_actions,
             *template_routes,
             *attachment_actions,
             *chat_actions,
             *storage_actions,
+            *(appearance.ACTIONS if appearance_routes else ()),
         )
         instance_storage = config.get("instance_storage", {})
         with open_database(subject_config.database) as db, ExitStack() as lifetime:
@@ -191,6 +194,7 @@ async def run() -> None:
                 else None,
             )
             lifetime.callback(protocol.attachments.close)
+            lifetime.callback(protocol.appearance.close)
             storage_report = (
                 storage_settings.report(subject_config, config, os.environ, protocol.workspaces)
                 if storage_enabled
@@ -326,6 +330,7 @@ async def run() -> None:
                                     for name in template_routes
                                 ]
                                 + attachment_routes
+                                + appearance_routes
                                 + chat_routes
                                 + [
                                     {

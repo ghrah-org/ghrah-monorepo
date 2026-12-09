@@ -155,6 +155,8 @@ actions = [
     "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
     "room_chat_read", "room_chat_send", "room_chat_archive_history", "room_human_input_respond",
     "instance_storage_read",
+    "appearance_read", "appearance_save", "appearance_image_read", "appearance_upload_begin",
+    "appearance_upload_append", "appearance_upload_finish", "appearance_upload_abort",
     "room_attachment_reserve", "room_attachment_begin", "room_attachment_append",
     "room_attachment_finish", "room_attachment_abort", "room_attachment_read",
     "room_member_list", "room_member_add", "room_member_remove", "room_member_set_default_branch",

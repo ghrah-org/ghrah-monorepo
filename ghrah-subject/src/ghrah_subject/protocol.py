@@ -11,7 +11,7 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
-from . import agent_messages, room_attachments
+from . import agent_messages, appearance, room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager_contract import (
@@ -139,6 +139,7 @@ def _resource(path: str) -> tuple[dict[str, str], tuple[str, ...]]:
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
             *room_attachments.ACTIONS,
+            *appearance.ACTIONS,
             *WORKSPACE_CONFIG,
             *CHAT_ACTIONS,
         )
@@ -168,6 +169,7 @@ class ProjectProtocol:
         self._projects = Projects(db)
         self._rooms = Rooms(db)
         self.attachments = room_attachments.RoomAttachments(db, data_dir)
+        self.appearance = appearance.Appearance(db)
         self.workspaces = Workspaces(db, protected, project_data_root=project_data_root)
         runs = WorkspaceRuns(self.workspaces)
         effects = WorkspaceEffects(runs, shell_timeout)
@@ -177,6 +179,7 @@ class ProjectProtocol:
         self.agent_access = ProjectAgentAccess(self._agents)
         candidates = {
             **self.attachments.handlers(),
+            **self.appearance.handlers(),
             "project_list": self._projects.list,
             "project_create": self._projects.create,
             "project_get": self._projects.get,

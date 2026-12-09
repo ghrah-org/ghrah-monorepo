@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -130,6 +130,23 @@ CREATE TABLE agent_deletions (
 );
 """
 
+APPEARANCE_UPGRADE = """
+CREATE TABLE instance_appearance (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    revision INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'system' CHECK (mode IN ('system', 'light', 'dark')),
+    text_scale INTEGER NOT NULL DEFAULT 100 CHECK (text_scale IN (90, 100, 110, 125)),
+    transparency INTEGER NOT NULL DEFAULT 65 CHECK (transparency BETWEEN 0 AND 100),
+    image_id TEXT,
+    filename TEXT,
+    mime TEXT,
+    width INTEGER,
+    height INTEGER,
+    content BLOB
+);
+INSERT INTO instance_appearance (singleton) VALUES (1);
+"""
+
 
 class SubjectError(ValueError):
     """可投影到 Scheme 和 Web 接口的领域错误。"""
@@ -168,7 +185,7 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 db.executescript(
                     f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
                     f"{ROOM_MEMBERS_SCHEMA} {ROOM_ATTACHMENTS_SCHEMA} {PROJECT_RECOVERY_UPGRADE} "
-                    f"{ROOM_BRANCH_UPGRADE} {AGENT_DELETION_UPGRADE} "
+                    f"{ROOM_BRANCH_UPGRADE} {AGENT_DELETION_UPGRADE} {APPEARANCE_UPGRADE} "
                     f"PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
@@ -179,10 +196,11 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 attachment_upgrade = ROOM_ATTACHMENTS_SCHEMA if version <= 4 else ""
                 recovery_upgrade = PROJECT_RECOVERY_UPGRADE if version <= 5 else ""
                 branch_upgrade = ROOM_BRANCH_UPGRADE if version <= 6 else ""
+                deletion_upgrade = AGENT_DELETION_UPGRADE if version <= 7 else ""
                 db.executescript(
                     f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {member_upgrade} "
                     f"{attachment_upgrade} {recovery_upgrade} {branch_upgrade} "
-                    f"{AGENT_DELETION_UPGRADE} "
+                    f"{deletion_upgrade} {APPEARANCE_UPGRADE} "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):
