@@ -15,6 +15,8 @@ export interface Member {
   available: boolean;
   registered: boolean;
   conversation: boolean;
+  declarable: boolean;
+  managedExecutorRegistered: boolean;
 }
 
 export interface PackageVersion {
@@ -113,6 +115,8 @@ function member(value: unknown): Member {
   return {
     type: row.type, data: record(row.data), executable: row.executable,
     available: row.available, registered: row.registered, conversation: row.conversation === true,
+    declarable: row.declarable === true,
+    managedExecutorRegistered: row.managed_executor_registered === true,
   };
 }
 

@@ -18,7 +18,7 @@ function errorText(error: unknown): string {
   switch (code) {
     case "ABILITY_DENIED": return "请先授予该能力成员。";
     case "TOOL_UNAVAILABLE": return "当前宿主未装配该成员，或安装版本已发生变化。";
-    case "TOOL_NAME_CONFLICT": return "此 Agent 已使用该工具名称。";
+    case "TOOL_NAME_CONFLICT": return error instanceof Error ? error.message : "工具名称冲突。";
     case "INVALID_ARGUMENT": return "请核对能力成员和工具名称。";
     default: return "能力管理请求失败，请重试。";
   }
@@ -223,8 +223,9 @@ export default defineComponent({
           h("p", { class: "ability-meta" }, `${ref.package} · ${ref.version} · ${item.type}`),
         ]),
         typeof item.data.description === "string" && h("p", item.data.description),
-        h("p", { class: "ability-meta" }, item.conversation ? "需显式授权，且模型须支持纯文本回复" : item.executable ? "已装配执行器"
-          : item.available ? "可授予技能内容" : "当前宿主未装配此成员"),
+        h("p", { class: "ability-meta" }, item.conversation ? "需显式授权，且模型须支持纯文本回复"
+          : item.declarable && !item.managedExecutorRegistered ? "可配置默认工具，执行器当前离线"
+          : item.executable ? "已装配执行器" : item.available ? "可授予技能内容" : "当前宿主未装配此成员"),
         item.type === "skill" ? [
           typeof item.data.path === "string" && h("p", [h("span", "正文 "), h("code", item.data.path)]),
           fact("素材", item.data.assets), fact("参考文档", item.data.references), fact("脚本", item.data.scripts),

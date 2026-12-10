@@ -6,11 +6,12 @@ type AbilityKey = {
   version: string;
   member: string;
 };
-export type AbilityRef = AbilityKey & { kind: AbilityKind };
+export type AbilityRef = AbilityKey & { kind: AbilityKind; default_binding?: string | null };
 export type AbilityRequirement = "conversation_model";
 export type AbilityChoice = AbilityRef & {
   description: string;
   requirement: AbilityRequirement | null;
+  declarable: boolean;
 };
 export type TemplateCursor = { template_id: string; revision: number };
 export type TemplateSummary = TemplateCursor & {
@@ -92,7 +93,10 @@ function ability(value: unknown): AbilityRef {
   const item = record(value);
   const kind = item.kind === "mcp" ? "operation" : item.kind;
   if (kind !== "operation" && kind !== "skill") throw new TypeError("能力成员类型无效");
-  return { package: string(item.package), version: string(item.version), member: string(item.member), kind };
+  return {
+    package: string(item.package), version: string(item.version), member: string(item.member), kind,
+    ...(item.default_binding == null ? {} : { default_binding: string(item.default_binding) }),
+  };
 }
 
 function abilityChoice(value: unknown): AbilityChoice {
@@ -102,7 +106,7 @@ function abilityChoice(value: unknown): AbilityChoice {
   if (requirement !== null && (ref.kind !== "operation" || requirement !== "conversation_model")) {
     throw new TypeError("能力前置条件无效");
   }
-  return { ...ref, description: string(item.description), requirement };
+  return { ...ref, description: string(item.description), requirement, declarable: item.declarable === true };
 }
 
 function template(value: unknown): Template {

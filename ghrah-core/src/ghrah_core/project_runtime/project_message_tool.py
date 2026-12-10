@@ -6,8 +6,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
-from ..agent_messages import MANAGED_SEND
-from ..protocol import MOUNT
+from .contracts import MANAGED_SEND, PROJECT_MOUNT
 from .provider_calls import call_provider
 
 
@@ -26,7 +25,7 @@ class DirectedMessageTool:
         try:
             return await call_provider(
                 self._caller,
-                f"{MOUNT}/projects/{project}",
+                f"{PROJECT_MOUNT}/projects/{project}",
                 MANAGED_SEND,
                 {"address": address.wire(), "arguments": arguments},
                 timeout_ms=5000,

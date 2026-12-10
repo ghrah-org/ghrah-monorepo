@@ -180,15 +180,18 @@ class AgentDirectory:
         source: ProjectAgentSource,
         template: AgentTemplate,
         members: Callable[[], Iterable[tuple[str, str, str]]],
+        *,
+        bind_defaults: Callable[[str], None] | None = None,
+        legacy_fingerprint: str | None = None,
     ) -> tuple[str, bool]:
-        """一次提交身份、会话、已核定的精确授权和创建回执。"""
+        """一次提交身份、会话、精确授权、默认绑定和创建回执。"""
         with transaction(self._db) as db:
             old = db.execute(
                 "SELECT agent_id, fingerprint FROM project_agent_sources WHERE request_id = ?",
                 (source.request_id,),
             ).fetchone()
             if old is not None:
-                if old["fingerprint"] != source.fingerprint:
+                if old["fingerprint"] not in (source.fingerprint, legacy_fingerprint):
                     raise CoreError("IDEMPOTENCY_CONFLICT", "创建编号已用于不同 Agent 输入")
                 return old["agent_id"], False
             refs = tuple(members())
@@ -212,6 +215,8 @@ class AgentDirectory:
                     source.communication_timeout,
                 ),
             )
+            if bind_defaults is not None:
+                bind_defaults(agent_id)
             self.create_session(agent_id, "default")
         return agent_id, True
 

@@ -5,6 +5,12 @@ import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from uuid import uuid4
 
+from ghrah.ability.binding_policy import (
+    binding_snapshot,
+    indexed_bindings,
+    name_conflict,
+    validate_alias,
+)
 from ghrah.ability.catalog import AbilityCatalog, require_member
 from ghrah.ability.component_tools import ComponentTools
 from ghrah.ability.records import (
@@ -16,7 +22,6 @@ from ghrah.ability.records import (
     ToolRef,
     ToolSpec,
     encode_tool_json,
-    valid_model_tool_name,
 )
 from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.managed_effects import ManagedCallAddress
@@ -54,15 +59,6 @@ def _remove_denied_bindings(db: sqlite3.Connection, agent_id: str) -> None:
         )
     """,
         (agent_id,),
-    )
-
-
-def tool_name_conflict(name: str, requested: ToolRef, existing: ToolRef) -> CoreError:
-    """报告同一个模型工具名冲突的两份精确成员。"""
-    return CoreError(
-        "TOOL_NAME_CONFLICT",
-        f"工具名 {name} 已绑定 {existing.package}@{existing.version}/{existing.member}，"
-        f"无法用于 {requested.package}@{requested.version}/{requested.member}。",
     )
 
 
@@ -233,16 +229,14 @@ class AbilityAccess:
         with transaction(self._db):
             return self.bind_in_transaction(agent_id, name, ref)
 
-    def bind_in_transaction(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
+    def bind_in_transaction(
+        self, agent_id: str, name: str, ref: ToolRef, *, managed: bool = False
+    ) -> BoundTool:
         """在调用方事务中创建或复用同一成员的持久名字。"""
         db = self._db
         if not db.in_transaction:
             raise RuntimeError("工具绑定须在写事务内提交")
         identifier(name, "工具绑定名")
-        if self.managed_declarable(ref) and not valid_model_tool_name(name):
-            raise CoreError(
-                "INVALID_TOOL_NAME", "受管工具名仅支持 1 至 64 个字母、数字、下划线或连字符"
-            )
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
         require_live_agent(db, agent_id)
@@ -257,8 +251,12 @@ class AbilityAccess:
         if existing is not None:
             bound = _bound_tool(existing)
             if bound.ref != ref:
-                raise tool_name_conflict(name, ref, bound.ref)
+                raise name_conflict(name, ref, bound.ref)
             return bound
+        if managed and not self.managed_declarable(ref):
+            raise CoreError("TOOL_UNAVAILABLE", "默认绑定需要受管工具声明")
+        if managed or self.managed_declarable(ref):
+            validate_alias(name, ref)
         db.execute(
             """
             INSERT INTO tool_bindings (binding_id, agent_id, name, package, version, member)
@@ -269,6 +267,33 @@ class AbilityAccess:
         return _bound_tool(
             db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
         )
+
+    def binding_snapshot(self, agent_id: str) -> dict:
+        """读取 Agent 默认工具及用于批量更新的版本。"""
+        return binding_snapshot(self.authorized_tools(agent_id))
+
+    def replace_bindings(
+        self, agent_id: str, expected_version: str, bindings: tuple[tuple[str, ToolRef], ...]
+    ) -> tuple[dict, bool]:
+        """按预期版本原子替换默认工具，保留未改变的绑定标识。"""
+        with transaction(self._db):
+            require_live_agent(self._db, agent_id)
+            current = self.authorized_tools(agent_id)
+            before = binding_snapshot(current)
+            if before["version"] != expected_version:
+                raise CoreError("BINDING_VERSION_CONFLICT", "默认绑定已变更，请重新读取配置")
+            desired = indexed_bindings(bindings, existing={tool.name: tool.ref for tool in current})
+            unchanged = set()
+            for tool in current:
+                if desired.get(tool.name) == tool.ref:
+                    unchanged.add(tool.name)
+                else:
+                    self.unbind(agent_id, tool.name)
+            for name, ref in desired.items():
+                if name not in unchanged:
+                    self.bind_in_transaction(agent_id, name, ref, managed=True)
+            after = self.binding_snapshot(agent_id)
+            return after, after != before
 
     def unbind(self, agent_id: str, name: str) -> bool:
         """移除一个模型工具名，保留底层授权。"""

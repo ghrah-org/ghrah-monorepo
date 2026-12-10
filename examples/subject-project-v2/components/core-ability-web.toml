@@ -1,0 +1,33 @@
+kind = "component"
+schema = 3
+id = "core-ability-web"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "tsconfig.web.json",
+    "ghrah-observer-web",
+    "ghrah-web-style",
+    "ghrah-core/web",
+    "examples/subject-project-v2/build-web.mjs",
+]
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.core]
+phase = "build"
+backend = "command"
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/core-ability-web", "ghrah-core/web"]
+tools = { pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.core]
+kind = "assets"
+format = "web-assets"
+task = "core"
+path = "assets"

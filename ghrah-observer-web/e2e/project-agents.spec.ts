@@ -43,7 +43,10 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     });
     const converse = { package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation" };
     const end = { ...converse, member: "end_task" };
-    const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [converse, end] };
+    const sessionInfo = { ...converse, member: "session_info" };
+    const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [
+      converse, end, { ...sessionInfo, default_binding: "session_info" },
+    ] };
     const template = await post("subject/agent-templates/create", {
       request_id: "base", config: { namespace: "test", name: "assistant", ...config },
     });
@@ -59,9 +62,10 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await page.getByLabel("Agent 模板").selectOption(template.template_id);
     await page.getByLabel("模板修订").selectOption("1");
     await page.getByLabel("Agent 名称").fill("历史实例");
-    await expect(page.getByRole("checkbox", { name: /conversation/ })).not.toBeChecked();
-    await expect(page.getByRole("checkbox", { name: /end_task/ })).not.toBeChecked();
-    await page.getByRole("checkbox", { name: /conversation/ }).check();
+    await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
+    await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
+    await page.getByLabel("默认工具名 session_info").fill("session_details");
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
     await expect(page.getByLabel("系统提示词")).toHaveValue("历史提示词");
@@ -78,6 +82,15 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
 
     expect((await inspect(converse)).allowed).toBe(true);
     expect((await inspect(end)).allowed).toBe(false);
+    expect((await inspect(sessionInfo)).bindings).toEqual(["session_details"]);
+    const defaults = await post("core/ability/ability-bindings", { agent_id });
+    expect(defaults.bindings.map((item: { name: string }) => item.name)).toEqual(["session_details"]);
+    const { kind: _sessionKind, ...sessionRef } = sessionInfo;
+    const updated = await post("core/ability/ability-bindings-replace", {
+      agent_id, expected_version: defaults.version, bindings: [{ ref: sessionRef, name: "session_snapshot" }],
+    });
+    expect(updated.version).not.toBe(defaults.version);
+    expect((await inspect(sessionInfo)).bindings).toEqual(["session_snapshot"]);
     const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
         const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
     const fsPackage = managerAbilities.getByRole("region", { name: "ghrah.fs", exact: true });

@@ -4,7 +4,8 @@ import json
 import sqlite3
 from dataclasses import asdict, dataclass
 
-from ghrah.ability.access import AbilityAccess, tool_name_conflict
+from ghrah.ability.access import AbilityAccess
+from ghrah.ability.binding_policy import name_conflict
 from ghrah.ability.records import (
     BoundTool,
     JsonValue,
@@ -119,7 +120,7 @@ def select_branch_tools(
         previous = retained.get(name) or selected.get(name)
         if previous is not None:
             if previous.ref != ref:
-                raise tool_name_conflict(name, ref, previous.ref)
+                raise name_conflict(name, ref, previous.ref)
             raise CoreError("INVALID_TOOL_SELECTION", "分支工具名重复")
         bound = abilities.bind_in_transaction(agent_id, name, ref)
         changed |= name not in names

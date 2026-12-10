@@ -7,6 +7,11 @@ import sqlite3
 from contextlib import ExitStack
 
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.manager_contract import (
+    ABILITY_BIND,
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -22,12 +27,7 @@ from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .agent_deletion import DELETE
-from .agent_manager_contract import (
-    ABILITY_BIND,
-    BRANCH_CONFIGURATION,
-    BRANCH_CONFIGURE,
-    manager_browser_grants,
-)
+from .agent_manager_contract import manager_browser_grants
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS

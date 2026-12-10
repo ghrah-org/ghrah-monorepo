@@ -13,7 +13,9 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
-from ..agent_manager_contract import (
+from ghrah_core.ability_management.ability_api import AbilityApi
+
+from .manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
     BRANCH_COMPACT,
@@ -31,7 +33,6 @@ from ..agent_manager_contract import (
     TURN_PAUSE,
     TURN_RESUME,
 )
-from .ability_api import AbilityApi
 from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_wire
 

@@ -115,7 +115,7 @@ ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` 
 
 Core 数据位于 有效数据根下的 `core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
 
-选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。Subject 在该实例首次调用 Workspace 工具时固定可用的工作目录，停止时释放绑定。工具目录不可用时，Agent 仍可启动并处理轮次。
+选中项目后打开「Agent 管理」，选择模板及修订。创建页自动采用该修订的能力和默认工具，可按需减少成员或修改已有的工具别名。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。Subject 在该实例首次调用 Workspace 工具时固定可用的工作目录，停止时释放绑定。工具目录不可用时，Agent 仍可启动并处理轮次。
 
 AgentManager 的详情集中展示当前状态、生命周期操作、能力授权和工具绑定。打开「Session 会话」并选择会话后，可查看轮次历史和 ActionChain 画布。画布按分支显示节点及父边，支持加载更早节点和打开详情。浏览选择独立于 Agent 当前执行的会话。
 
@@ -143,7 +143,7 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 ### 独立 Core Ability 装配
 
-独立发行版可以使用 `ghrah-subject/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
+独立发行版可以使用 `ghrah-core/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
 
 - 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。

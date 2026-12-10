@@ -1,0 +1,7 @@
+"""通用的受管模型 Scheme 名称与传输预算。"""
+
+SCHEME = "project-agent-model"
+CONTRACT = "ghrah.project-agent-model/v1"
+ACTION = "step"
+MAX_INPUT_BYTES = 56 * 1024
+TIMEOUT_MS = 65_000

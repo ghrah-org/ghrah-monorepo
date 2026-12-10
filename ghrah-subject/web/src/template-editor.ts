@@ -109,6 +109,12 @@ export default defineComponent({
       form.abilities = next;
     }
 
+    function defaultBinding(ref: AbilityRef, name: string | null) {
+      form.abilities = form.abilities.map((item) =>
+        memberKey(item) === memberKey(ref) ? { ...item, default_binding: name } : item,
+      );
+    }
+
     onMounted(() => {
       editor.value?.querySelector<HTMLElement>("input:not(:disabled)")?.focus();
       void readEndpoints();
@@ -234,7 +240,7 @@ export default defineComponent({
           ]),
           h(TemplateAbilities, {
             choices: choices.value, selected: form.abilities, loading: choicesLoading.value,
-            failure: choiceFailure.value, retry: readChoices, choose,
+            failure: choiceFailure.value, retry: readChoices, choose, defaultBinding,
           }),
           h("div", { class: "templates-actions" }, [
             h("button", { type: "button", onClick: requestClose }, "取消"),

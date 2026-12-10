@@ -28,8 +28,8 @@ manifest = "../subject-project-v2/components/ghrah-subject.toml"
 [components.subject-project-web]
 manifest = "../subject-project-v2/components/subject-project-web.toml"
 
-[components.subject-abilities-web]
-manifest = "../subject-project-v2/components/subject-abilities-web.toml"
+[components.agentconf-settings-web]
+manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
 
 [system]
 python_version = "==3.15.*"
@@ -151,6 +151,6 @@ placement = { parent = "room", slot = "composer" }
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-abilities-web", artifact = "agentconf" }
+assets = { component = "agentconf-settings-web", artifact = "agentconf" }
 binding = "agentconf"
 placement = { parent = "room", slot = "connections" }

@@ -264,6 +264,8 @@ description: Test notes
     await editor.getByRole("checkbox", { name: "session_info Operation" }).check();
     await editor.getByText("ghrah.fs · 0.1.0", { exact: true }).click();
     await editor.getByRole("checkbox", { name: "read_file Operation" }).check();
+    await editor.getByRole("checkbox", { name: "默认绑定 read_file" }).check();
+    await editor.getByLabel("默认工具名 read_file").fill("inspect_file");
     await expect(editor.getByRole("checkbox", { name: "write_file Operation" })).toBeEnabled();
     await editor.getByText("test-notes · 0.1.0", { exact: true }).click();
     await editor.getByRole("checkbox", { name: "test-notes Skill" }).check();
@@ -283,6 +285,7 @@ description: Test notes
     await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toBeVisible();
     await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
     await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
+    await expect(selected.getByLabel("默认工具名 read_file")).toHaveValue("inspect_file");
     await editor.getByRole("textbox", { name: "系统提示词" }).fill("第二个修订");
     await editor.getByRole("button", { name: "保存模板" }).click();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();
@@ -360,7 +363,7 @@ components = [
     "${root}ghrah-observer-backend/component.toml",
     "${root}ghrah-observer-web/component.toml",
     "${root}ghrah-web-style/component.toml",
-    "${root}ghrah-subject/core-management.toml",
+    "${root}ghrah-core/core-management.toml",
 ]
 
 [ready_dependencies]
@@ -388,6 +391,7 @@ resource = "core-abilities"
 actions = [
   "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list",
   "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+  "ability_bindings", "ability_bindings_replace",
   "catalog_import_status",
 ]
 `);

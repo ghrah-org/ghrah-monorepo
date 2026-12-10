@@ -15,8 +15,8 @@ from ghrah.agents.directory import AgentRun
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message, ModelError
 from ghrah.chat.content import ContentBlock
+from ghrah_core.project_runtime.project_model import ProjectTextModel
 from ghrah_kernel.payloads import encode_payload
-from ghrah_subject.agent_runtime.project_model import ProjectTextModel
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 

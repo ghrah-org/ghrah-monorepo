@@ -1,14 +1,11 @@
 """受信 Subject 与 Init 调用的 Core Project Agent 端口。"""
 
-import hashlib
-import json
 import math
 import re
 from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentRun, AgentTemplate, ProjectAgentSource
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.communication.records import DeliveryTarget, RoomAddress
@@ -16,12 +13,13 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
-from ..agent_deletion import CORE_RETIRE
-from ..agent_manager_contract import EXECUTION_CONFIGURE, MANAGER_ACTIONS
-from ..agent_messages import CORE_GET, CORE_MANAGED_SEND, CORE_SEND
-from .ability_api import AbilityApi
+from ghrah_core.ability_management.ability_api import AbilityApi
+
 from .agent_manager import AgentManager, session_room
 from .agent_messages import AgentMessages
+from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE, CORE_SEND
+from .creation_policy import CreationPolicy, request_fingerprint
+from .manager_contract import EXECUTION_CONFIGURE, MANAGER_ACTIONS
 from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_page
 
@@ -99,28 +97,6 @@ class ProjectAgents:
             raise CoreError("INVALID_ARGUMENT", "Core Agent 请求参数无效") from exc
         return handler(**arguments)
 
-    def _members(self, requested: list) -> tuple[tuple[str, str, str], ...]:
-        refs = set()
-        for entry in requested:
-            if not isinstance(entry, dict) or entry.keys() != {
-                "package",
-                "version",
-                "member",
-                "kind",
-            }:
-                raise CoreError("INVALID_ARGUMENT", "能力成员引用无效")
-            ref = ToolRef(entry["package"], entry["version"], entry["member"])
-            found = self._library.template_candidate(ref)
-            kind = entry["kind"]
-            if kind == "mcp" and found and found["member_source"] == "mcp":
-                kind = "operation"
-            if found is None or found["kind"] != kind:
-                raise CoreError("ABILITY_UNAVAILABLE", "模板中的能力成员版本或宿主已失效")
-            refs.add((ref.package, ref.version, ref.member))
-        if len(refs) != len(requested):
-            raise CoreError("INVALID_ARGUMENT", "能力成员引用重复")
-        return tuple(sorted(refs))
-
     def create(
         self,
         *,
@@ -148,30 +124,33 @@ class ProjectAgents:
         ):
             raise CoreError("INVALID_ARGUMENT", "模板修订或能力快照无效")
         template = AgentTemplate(_id(template_id), model_endpoint, system_prompt)
-        fingerprint = hashlib.sha256(
-            json.dumps(
-                [
-                    project_id,
-                    template_revision,
-                    asdict(template),
-                    max_iterations,
-                    communication_timeout,
-                    abilities,
-                ],
-                ensure_ascii=False,
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+        policy = CreationPolicy.parse(abilities)
+        identity = [project_id, template_revision, asdict(template), max_iterations]
+        normalized = [*identity, float(communication_timeout)]
+        legacy = (
+            request_fingerprint([*identity, communication_timeout, abilities])
+            if all("default_binding" not in item for item in abilities)
+            else None
+        )
         source = ProjectAgentSource(
             _id(project_id),
             _id(request_id),
-            fingerprint,
+            policy.fingerprint(normalized),
             template_revision,
             max_iterations,
             communication_timeout,
         )
+
+        def bind_defaults(agent_id: str) -> None:
+            for name, ref in policy.bindings():
+                self._core.abilities.bind_in_transaction(agent_id, name, ref, managed=True)
+
         agent_id, changed = self._core.agents.create_project_agent(
-            source, template, lambda: self._members(abilities)
+            source,
+            template,
+            lambda: policy.require_members(self._library),
+            bind_defaults=bind_defaults,
+            legacy_fingerprint=legacy,
         )
         return ProviderResult(
             {"agent_id": agent_id, "request_id": request_id},

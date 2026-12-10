@@ -9,11 +9,90 @@ from ghrah.communication.records import RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
-from ghrah_subject.agent_runtime.project_agents import ProjectAgents
+from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
+
+
+def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
+    info = {
+        "package": "ghrah.core",
+        "version": "0.1.0",
+        "member": "session_info",
+        "kind": "operation",
+    }
+    ask = {"package": "ghrah.human_input", "version": "0.1.0", "member": "ask", "kind": "operation"}
+    core_path = tmp_path / "core.sqlite3"
+    with open_database(tmp_path / "subject.sqlite3") as db, open_core(core_path) as core:
+        project = Projects(db).create("creator", request_id="p", name="项目").value["project_id"]
+        template = (
+            Templates(db)
+            .create(
+                "creator",
+                request_id="t",
+                config={
+                    "namespace": "demo",
+                    "name": "agent",
+                    "abilities": [
+                        {**info, "default_binding": "session_info"},
+                        {**ask, "default_binding": "ask"},
+                    ],
+                },
+            )
+            .value
+        )
+        store = AgentStore(db)
+        args = (project, template["template_id"], 1, "项目 Agent", "")
+        complete, _ = store.prepare("creator", "all", *args, None)
+        assert [item["default_binding"] for item in complete["abilities"]] == [
+            "session_info",
+            "ask",
+        ]
+        narrowed, _ = store.prepare("creator", "one", *args, [{**info, "default_binding": "info"}])
+        assert narrowed["abilities"] == [{**info, "default_binding": "info"}]
+        assert store.prepare("creator", "all", *args, [ask, info])[0] == complete
+
+        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
+        before = api.create(**narrowed)
+        agent = before.value["agent_id"]
+        assert len(core.agents.sessions(agent)) == 1
+        assert core.abilities.granted_members(agent) == (
+            ToolRef("ghrah.core", "0.1.0", "session_info"),
+        )
+        original = core.abilities.binding_snapshot(agent)
+        assert [binding["name"] for binding in original["bindings"]] == ["info"]
+        with pytest.raises(CoreError, match="创建编号"):
+            api.create(**(narrowed | {"abilities": [{**info, "default_binding": "other"}]}))
+
+        core.abilities.revoke(agent, ToolRef("ghrah.core", "0.1.0", "session_info"))
+        assert not core.abilities.binding_snapshot(agent)["bindings"]
+
+        db_core = core.abilities._db
+        db_core.execute("""
+            CREATE TRIGGER fail_default BEFORE INSERT ON tool_bindings WHEN new.name = 'ask'
+            BEGIN SELECT RAISE(ABORT, 'fail default'); END
+        """)
+        with pytest.raises(sqlite3.IntegrityError, match="fail default"):
+            api.create(**complete)
+        for table in ("agents", "sessions", "ability_grants", "project_agent_sources"):
+            assert db_core.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == (
+                2 if table == "ability_grants" else 1
+            )
+        assert db_core.execute("SELECT count(*) FROM tool_bindings").fetchone()[0] == 0
+        db_core.execute("DROP TRIGGER fail_default")
+
+    with open_core(core_path) as core:
+        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
+        assert api.create(**narrowed).value == before.value
+        assert not core.abilities.binding_snapshot(agent)["bindings"]
+        receipt = api.create(**(complete | {"abilities": list(reversed(complete["abilities"]))}))
+        assert api.create(**complete).value == receipt.value
+        assert [
+            item["name"]
+            for item in core.abilities.binding_snapshot(receipt.value["agent_id"])["bindings"]
+        ] == ["ask", "session_info"]
 
 
 def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):

@@ -6,16 +6,17 @@ from aiohttp import ClientSession
 from ghrah.chat.actor import ModelError
 from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value
+from ghrah_core.project_runtime import room_model_assets
+from ghrah_core.project_runtime.model_contract import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME
+from ghrah_core.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
-from . import room_model_assets
 from .models import EndpointModel, ProjectModels
-from .project_model import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME, generate_step
-from .provider_calls import call_provider
+from .project_model import generate_step
 from .settings import ConfigurationError
 
 SCHEMES = [

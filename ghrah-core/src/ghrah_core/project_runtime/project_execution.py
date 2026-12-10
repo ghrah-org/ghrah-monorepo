@@ -25,7 +25,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
-from ..agent_manager_contract import TURN_ADMISSION
+from .manager_contract import TURN_ADMISSION
 from .project_model import ProjectTextModel
 from .provider_calls import call_provider
 from .room_messages import INPUT_KINDS

@@ -12,6 +12,7 @@ source_inputs = [
     "ghrah-core/src",
     "ghrah-core/LICENSES",
     "examples/core-minimal/services/core-runtime.toml",
+    "ghrah-core/core-abilities.toml",
 ]
 uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
 depends_on = ["ghrah-kernel"]
@@ -32,3 +33,8 @@ path = "*.whl"
 kind = "assets"
 format = "ghrah-service"
 path = "examples/core-minimal/services/core-runtime.toml"
+
+[artifacts.core-abilities]
+kind = "assets"
+format = "ghrah-service"
+path = "ghrah-core/core-abilities.toml"

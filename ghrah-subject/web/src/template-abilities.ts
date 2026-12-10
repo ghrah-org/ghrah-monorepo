@@ -21,6 +21,7 @@ export default defineComponent({
     loading: Boolean,
     failure: String,
     retry: { type: Function as PropType<() => void>, required: true },
+    defaultBinding: { type: Function as PropType<(ref: AbilityRef, name: string | null) => void>, required: true },
     choose: { type: Function as PropType<(choice: AbilityRef, checked: boolean) => void>, required: true },
   },
   setup(props) {
@@ -55,6 +56,24 @@ export default defineComponent({
           props.selected.map((ref) => h("li", { key: memberKey(ref) }, [
             h("span", ref.package + " · " + ref.version + " · " + ref.member),
             requirementLabel(current.get(memberKey(ref))),
+            (current.get(memberKey(ref))?.declarable || ref.default_binding != null) &&
+              h("label", [
+                h("input", {
+                  type: "checkbox", checked: ref.default_binding != null,
+                  onChange: (event: Event) => {
+                    props.defaultBinding(ref, (event.currentTarget as HTMLInputElement).checked ? ref.member : null);
+                  },
+                }),
+                "默认绑定 " + ref.member,
+              ]),
+            ref.default_binding != null && h("label", [
+              "默认工具名 " + ref.member,
+              h("input", {
+                value: ref.default_binding, required: true, pattern: "[A-Za-z0-9_\\-]{1,64}",
+                onInput: (event: Event) =>
+                  props.defaultBinding(ref, (event.currentTarget as HTMLInputElement).value),
+              }),
+            ]),
             !props.loading && !props.failure && !current.has(memberKey(ref)) && h("span", { class: "template-card-badge" }, "不可用"),
             h("button", {
               type: "button", "aria-label": "移除 " + ref.member, onClick: () => props.choose(ref, false),

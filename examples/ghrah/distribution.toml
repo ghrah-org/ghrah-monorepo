@@ -25,8 +25,11 @@ manifest = "../subject-project-v2/components/ghrah-subject.toml"
 [components.subject-project-web]
 manifest = "../subject-project-v2/components/subject-project-web.toml"
 
-[components.subject-abilities-web]
-manifest = "../subject-project-v2/components/subject-abilities-web.toml"
+[components.agentconf-settings-web]
+manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
+
+[components.core-ability-web]
+manifest = "../subject-project-v2/components/core-ability-web.toml"
 
 [system]
 python_version = "==3.15.*"
@@ -91,7 +94,7 @@ component = "ghrah-subject"
 definition = "subject-agent-templates"
 
 [services.core-abilities]
-component = "ghrah-subject"
+component = "ghrah-core"
 definition = "core-abilities"
 
 [services.core-abilities.bindings.project-room-messages]
@@ -168,6 +171,12 @@ base = "data"
 path = "core-management"
 to = "/data_dir"
 
+[projections.core-abilities.workspace-ability-root]
+kind = "artifact"
+component = "ghrah-subject"
+artifact = "workspace-abilities"
+to = "/workspace_ability_root"
+
 [projections.core-abilities.ability-install-root]
 kind = "instance-path"
 base = "data"
@@ -235,7 +244,7 @@ reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-abilities-web", artifact = "agentconf" }
+assets = { component = "agentconf-settings-web", artifact = "agentconf" }
 binding = "agentconf"
 placement = { parent = "subject-settings", slot = "connections" }
 
@@ -243,7 +252,7 @@ placement = { parent = "subject-settings", slot = "connections" }
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-abilities-web", artifact = "core" }
+assets = { component = "core-ability-web", artifact = "core" }
 binding = "ability"
 placement = { parent = "subject-settings", slot = "ability" }
 
