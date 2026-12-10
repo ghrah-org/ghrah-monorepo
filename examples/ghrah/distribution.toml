@@ -317,6 +317,7 @@ target = "observer"
 register_binding = "registration"
 assets = { component = "subject-project-web", artifact = "subject" }
 binding = "chat"
+placement = { parent = "subject", slot = "room" }
 
 [integrations.observer.room-composer]
 feature = "web"
