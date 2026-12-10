@@ -4,6 +4,11 @@ from contextlib import closing
 from multiprocessing import get_context
 
 import pytest
+from ghrah.agents.directory import AgentTemplate
+from ghrah.chat.content import ContentBlock
+from ghrah.communication.queries import turn_has_attachments
+from ghrah.communication.records import BranchTarget, RoomAddress
+from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive, ArchiveWriter
@@ -11,9 +16,122 @@ from ghrah.persistence.action_chain_archives import ActionArchives
 from test_action_chain_archive import hot_history as hot_history
 
 
+@pytest.mark.parametrize("summary", ["adopted", "checkpoint", "unreachable-checkpoint"])
+def test_derived_model_context_uses_visible_prefixes_and_room(tmp_path, monkeypatch, summary):
+    database = tmp_path / "core.sqlite3"
+    room = RoomAddress("project", "room-a")
+    other_room = RoomAddress("project", "room-b")
+    with open_core(database, templates=(AgentTemplate("test"),)) as core:
+        agent = core.agents.create("上下文测试", "test").agent_id
+        context, _ = core.contexts.create(agent, "上下文", "context")
+        session = context["session_id"]
+        (main,) = core.action_chains.branches(agent, session)
+        run = core.agents.attach_run(agent, "running")
+
+        def send(branch, key, address=room, *, attachment=False):
+            blocks = (
+                (ContentBlock("text", key), ContentBlock("file", "a" * 32)) if attachment else ()
+            )
+            return core.messages.accept_external_many(
+                "viewer", (BranchTarget(agent, branch),), Submission(key, key, blocks), room=address
+            ).turns[0]
+
+        def finish(branch, key, address=room, *, attachment=False):
+            turn = send(branch, key, address, attachment=attachment)
+            claim = core.claim_next(run, 1)
+            assert claim.turn.turn_id == turn.turn_id
+            return core.messages.complete(claim, f"回复 {key}")
+
+        main_turns = [
+            finish(
+                main.branch_id,
+                f"main-{i}",
+                other_room if i % 4 == 3 else room,
+                attachment=i in (25, 42),
+            )
+            for i in range(44)
+        ]
+        fork, _ = core.contexts.fork(
+            agent,
+            session,
+            main.branch_id,
+            f"end-{main_turns[30].delivery.delivery_id}",
+            "派生",
+            "fork",
+        )
+        fork_id = fork["branch_id"]
+        fork_turns = [finish(fork_id, f"fork-{i}") for i in range(3)]
+        nested, _ = core.contexts.fork(
+            agent,
+            session,
+            fork_id,
+            f"end-{fork_turns[-1].delivery.delivery_id}",
+            "再派生",
+            "nested",
+        )
+        finish(fork_id, "fork-hidden", attachment=True)
+
+        with closing(sqlite3.connect(database)) as db, db:
+            if summary == "adopted":
+                for i in (18, 27, 42):
+                    turn = main_turns[i]
+                    scope = turn.message.room
+                    db.execute(
+                        """INSERT INTO branch_summary_versions
+                           (node_id, session_id, project_id, room_id, first_turn_id,
+                            last_turn_id, through_sequence, summary)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            f"end-{turn.delivery.delivery_id}",
+                            session,
+                            scope.project_id,
+                            scope.room_id,
+                            turn.turn_id,
+                            turn.turn_id,
+                            turn.delivery.sequence,
+                            f"摘要 {i}",
+                        ),
+                    )
+            else:
+                i = 18 if summary == "checkpoint" else 42
+                db.execute(
+                    "INSERT INTO context_checkpoints VALUES (?, ?, ?, ?, ?)",
+                    (
+                        session,
+                        room.project_id,
+                        room.room_id,
+                        main_turns[i].delivery.sequence,
+                        f"摘要 {i}",
+                    ),
+                )
+
+        assert core.archives.seal_branch(agent, session, main.branch_id, "seal-main")
+        assert core.archives.seal_branch(agent, session, fork_id, "seal-fork")
+        incoming = send(nested["branch_id"], "next")
+
+        def unexpected_walk(*_args):
+            pytest.fail("已知轮次终点和分支前缀后，模型输入仍请求了连续冷节点")
+
+        with monkeypatch.context() as patch, closing(sqlite3.connect(database)) as db:
+            patch.setattr(ActionArchives, "path", unexpected_walk)
+            db.row_factory = sqlite3.Row
+            assert turn_has_attachments(db, incoming)
+        claim = core.claim_next(run, 1)
+        assert claim.turn.turn_id == incoming.turn_id
+        monkeypatch.setattr(ActionArchives, "path", unexpected_walk)
+        condensed = summary != "unreachable-checkpoint"
+        visible = [
+            turn for turn in main_turns[19 if condensed else 0 : 31] if turn.message.room == room
+        ] + fork_turns
+        expected = ["此前对话摘要：\n摘要 18"] if condensed else []
+        expected += [
+            text for turn in visible[-16:] for text in (turn.message.text, turn.reply.text)
+        ]
+        assert [message.text for message in core.messages.context(claim)] == expected
+
+
 def test_cold_head_fork_context_continue_and_reopen(hot_history):
-    from ghrah.communication.records import BranchTarget, TurnControlCommand
-    from ghrah.communication.submission import Submission
+    from ghrah.communication.records import TurnControlCommand
 
     data = hot_history
     main = (data.agent, data.session, data.main)

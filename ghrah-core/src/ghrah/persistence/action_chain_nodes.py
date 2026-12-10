@@ -35,6 +35,18 @@ _NEXT_NODE_ID = """'node-v1-' || (
     COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'action_chain_nodes'), 0) + 1
 )"""
 _LAST_SEQUENCE = 2**63 - 1
+_PREFIX_PARENT = """SELECT parent_node_id FROM (
+    SELECT * FROM (
+        SELECT sequence, parent_node_id FROM action_chain_nodes
+        WHERE branch_id = ? ORDER BY sequence LIMIT 1
+    )
+    UNION ALL
+    SELECT * FROM (
+        SELECT first_sequence, parent_node_id FROM action_archive_blocks
+        WHERE agent_id = (SELECT agent_id FROM sessions WHERE session_id = ?)
+          AND branch_id = ? ORDER BY first_sequence LIMIT 1
+    )
+) ORDER BY sequence LIMIT 1"""
 
 
 def turn_parent(db: sqlite3.Connection, turn_id: str) -> str | None:
@@ -87,6 +99,48 @@ class ActionNodes:
                 raise CoreError("ACTION_CHAIN_CORRUPT", f"ActionChain 父节点 {head} 缺失")
             yield from nodes
             head = nodes[-1].parent_node_id
+
+    def prefix_heads(self, session_id: str, head: str | None) -> dict[str, ActionNode]:
+        """沿派生点跳到来源分支，返回每条可见分支的最后一个节点。"""
+        prefixes = {}
+        with read_snapshot(self._db):
+            while head is not None:
+                node = self.node(session_id, head)
+                if node is None or node.branch_id in prefixes:
+                    raise CoreError("ACTION_CHAIN_CORRUPT", f"ActionChain 派生引用 {head} 无效")
+                prefixes[node.branch_id] = node
+                # 分支内的节点只沿当前 Head 追加，最早节点的父边指向派生点。
+                (head,) = self._db.execute(
+                    _PREFIX_PARENT, (node.branch_id, session_id, node.branch_id)
+                ).fetchone()
+        return prefixes
+
+    def prefix_delivery_bounds(self, prefixes: dict[str, ActionNode], upper: int) -> dict[str, int]:
+        """把可见前缀换算成各分支完整轮次的投递序号上界。"""
+        bounds = {}
+        with read_snapshot(self._db):
+            for branch_id, head in prefixes.items():
+                node = self._prefix_last_turn(head)
+                if node is None:
+                    continue
+                (sequence,) = self._db.execute(
+                    """SELECT d.sequence FROM turns t JOIN deliveries d USING (delivery_id)
+                       WHERE t.turn_id = ?""",
+                    (node.turn_id,),
+                ).fetchone()
+                # 分支按投递顺序执行，轮次中途的派生点只继承更早的完整轮次。
+                bounds[branch_id] = min(upper, sequence - (node.kind != "turn_completed"))
+        return bounds
+
+    def _prefix_last_turn(self, head: ActionNode) -> ActionNode | None:
+        if head.turn_id is not None:
+            return head
+        for node in self._walk(head.session_id, head.parent_node_id):
+            if node.branch_id != head.branch_id:
+                break
+            if node.turn_id is not None:
+                return node
+        return None
 
     def history(
         self,
