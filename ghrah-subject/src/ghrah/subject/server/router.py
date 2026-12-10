@@ -153,6 +153,11 @@ class ObserverRouter:
             agent_names=payload.agent_names,
             event_types=payload.event_types,
         )
+        for frame in self._event_bus.generation_preview_frames(
+            payload.agent_names,
+            payload.event_types,
+        ):
+            await self._connection_manager.send_to(session_id, frame)
         sub_info = self._connection_manager.get_subscription_info(session_id)
         return create_command_result(
             request_id=request_id,

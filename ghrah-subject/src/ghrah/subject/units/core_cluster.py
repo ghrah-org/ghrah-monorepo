@@ -314,6 +314,8 @@ class CoreClusterRegistryUnit(SubjectUnit):
                 install_root=self._config.ability.install_root,
                 agentconf_db_path=self._config.agentconf_db_path,
                 grant_policy=self._config.ability_grant_policy,
+                deployment_roots=self._config.ability.filesystem_roots
+                or ((self._config.workspace_root,) if self._config.workspace_root else ()),
                 emit=ctx.emit,
                 serial=ctx.serial,
             )

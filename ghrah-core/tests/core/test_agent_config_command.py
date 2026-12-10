@@ -66,6 +66,25 @@ async def test_config_reads_snapshot_facts(tmp_path: Path) -> None:
         assert data["context"]["persistence"]["run_id"] == "run-1"
         assert data["core_only"]["workspace_root"] == "/tmp/ws"
         assert "project_id" not in data
+
+        updated = await unit.handle_command(
+            "update_agent_model",
+            {
+                "agent_id": config.agent_id,
+                "endpoint_name": "new-llm",
+                "model_overrides": data["model"]["model_overrides"],
+            },
+            None,
+        )
+        assert updated is not None and updated["success"] is True
+        readback = await unit.handle_command(
+            "get_agent_config", {"agent_id": config.agent_id}, None
+        )
+        assert readback is not None and readback["success"] is True
+        assert readback["data"] == {
+            **data,
+            "model": {**data["model"], "endpoint_name": "new-llm"},
+        }
     finally:
         await store.close()
 

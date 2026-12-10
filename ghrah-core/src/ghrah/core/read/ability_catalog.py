@@ -40,8 +40,10 @@ from ghrah.protocol.ability_control import (
     AbilityUnboundVersionView,
     AbilityVerifyView,
 )
+from ghrah.protocol.views.core import AGENT_CONTROL_MEMBER_KEYS
 
 from ghrah.ability.access import AccessError
+from ghrah.ability.access.backends import default_grant_roots_within, file_member_paths
 from ghrah.ability.loading.ability_catalog import load_ability_definitions
 from ghrah.ability.loading.ability_schema import (
     DEFAULT_EXECUTION,
@@ -83,6 +85,16 @@ def _member_keys(
     return operations, skills
 
 
+def _grantable_operations(definition: AbilityDefinition) -> list[str]:
+    """读取可在授权管理面选用的成员，保留可暴露的 MCP 成员。"""
+    control = AGENT_CONTROL_MEMBER_KEYS if definition.identity.full_name == "ghrah.core" else ()
+    return sorted(
+        key
+        for key, operation in definition.operations.items()
+        if operation.expose and key not in control
+    )
+
+
 def _member_count(definition: AbilityDefinition, *, ability_type: AbilityType = "external") -> int:
     operations, skills = _member_keys(definition, ability_type=ability_type)
     return len(operations) + len(skills)
@@ -120,6 +132,7 @@ def _builtin_rows() -> dict[tuple[str, str], AbilityPackageVersionRow]:
             member_count=len(operations) + len(skills),
             lock_state="builtin",
             operations=operations,
+            grantable_operations=_grantable_operations(definition),
             skills=skills,
         )
     return rows
@@ -197,6 +210,7 @@ def _installed_rows(
                 lock_state=record.lock_state,
                 problem=problem,
                 operations=member_operations,
+                grantable_operations=_grantable_operations(definition) if definition else [],
                 skills=member_skills,
             )
     return True, rows
@@ -512,6 +526,9 @@ class _GroupDraft:
     shadowed_builtin: bool = False
     member_count: int | None = None
     operations: tuple[str, ...] = ()
+    grantable_operations: tuple[str, ...] = ()
+    path_operations: tuple[str, ...] = ()
+    default_allowed_roots: list[str] | None = None
     skills: tuple[str, ...] = ()
     digest: str | None = None
     instance_id: str | None = None
@@ -531,6 +548,9 @@ class _StoredVersion:
     version: str | None
     member_count: int | None
     problem: str | None
+    grantable_operations: tuple[str, ...] = ()
+    path_operations: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
 
 
 @dataclass
@@ -542,6 +562,7 @@ class _InstanceFact:
     selected_digest: str
     full_name: str | None
     title: str | None
+    instance_root: str | None
 
 
 def _draft_from_catalog(row: AbilityPackageVersionRow) -> _GroupDraft:
@@ -557,6 +578,7 @@ def _draft_from_catalog(row: AbilityPackageVersionRow) -> _GroupDraft:
         shadowed_builtin=row.shadowed_builtin,
         member_count=row.member_count,
         operations=tuple(row.operations),
+        grantable_operations=tuple(row.grantable_operations),
         skills=tuple(row.skills),
     )
 
@@ -575,6 +597,8 @@ def _parse_stored_version(version: Any) -> _StoredVersion:
             member_count=None,
             problem=f"definition_unreadable: {exc}",
         )
+    grantable = _grantable_operations(definition)
+    payload = definition.model_dump(mode="json")
     return _StoredVersion(
         digest=version.digest,
         full_name=definition.identity.full_name,
@@ -584,6 +608,9 @@ def _parse_stored_version(version: Any) -> _StoredVersion:
         version=definition.identity.version,
         member_count=_member_count(definition),
         problem=None,
+        grantable_operations=tuple(grantable),
+        path_operations=tuple(key for key in grantable if file_member_paths(payload, key)),
+        skills=tuple(sorted(definition.skills)),
     )
 
 
@@ -597,6 +624,9 @@ def _missing_draft(stored: _StoredVersion) -> _GroupDraft:
         version=stored.version,
         problem=stored.problem or "definition_missing",
         member_count=stored.member_count,
+        grantable_operations=stored.grantable_operations,
+        path_operations=stored.path_operations,
+        skills=stored.skills,
         digest=stored.digest,
     )
 
@@ -646,6 +676,7 @@ async def _load_relation(
                 selected_digest=str(row.get("digest") or ""),
                 full_name=full_name,
                 title=title,
+                instance_root=row.get("root"),
             )
         )
 
@@ -683,14 +714,21 @@ def _assign_stored(
         if item.full_name and item.version and item.problem is None:
             matches = open_rows.get((item.full_name, item.version), [])
             if matches:
-                matches.pop(0).digest = item.digest
+                draft = matches.pop(0)
+                draft.digest = item.digest
+                draft.grantable_operations = item.grantable_operations
+                draft.path_operations = item.path_operations
+                draft.skills = item.skills
                 continue
         draft = _missing_draft(item)
         groups.setdefault(_group_key(draft), []).append(draft)
 
 
 def _attach_instances(
-    groups: dict[str, list[_GroupDraft]], instances: list[_InstanceFact], aliases: dict[str, str]
+    groups: dict[str, list[_GroupDraft]],
+    instances: list[_InstanceFact],
+    aliases: dict[str, str],
+    deployment_roots: tuple[str, ...] | None,
 ) -> None:
     """按版本摘要关联实例；多实例时优先展示当前 Agent 实际获授的实例。"""
     counts: dict[str | None, int] = {}
@@ -726,6 +764,14 @@ def _attach_instances(
             draft.instance_id = fact.instance_id
             draft.instance_revision = fact.revision
             draft.selected = selected
+            if selected and draft.path_operations and deployment_roots is not None:
+                try:
+                    draft.default_allowed_roots = default_grant_roots_within(
+                        fact.instance_root, deployment_roots
+                    )
+                except OSError, RuntimeError, ValueError:
+                    # 与写入侧一致，无法解析部署路径时没有可用默认根。
+                    draft.default_allowed_roots = []
 
 
 def _version_view(
@@ -755,6 +801,11 @@ def _version_view(
         shadowed_builtin=draft.shadowed_builtin,
         is_latest=latest,
         operations=list(draft.operations),
+        grantable_operations=list(draft.grantable_operations),
+        path_operations=list(draft.path_operations),
+        default_allowed_roots=(
+            draft.default_allowed_roots if agent is not None and not agent.granted else None
+        ),
         skills=list(draft.skills),
         member_count=draft.member_count,
         project=project,
@@ -816,11 +867,12 @@ async def build_package_groups(
     operator: Any | None = None,
     project_id: str | None = None,
     agent_id: str | None = None,
+    deployment_roots: tuple[str, ...] | None = None,
 ) -> AbilityPackageGroupsView:
     """按包身份对齐定义面和关系库，不写库，也不返回安装根或实例根。
 
     没有项目时只返回发行版。给出项目时补上是否已提交、实例标识和当前选中摘要。
-    再给出 Agent 时补上是否已授予。Agent 还没有关系行时名单照常返回，授予为假。
+    Agent 范围还包含授予状态和未授予路径成员的默认根预览。
     """
     if agent_id is not None and project_id is None:
         raise CatalogError("invalid_request", "读取 Agent 包组需要项目")
@@ -845,7 +897,9 @@ async def build_package_groups(
         stored, instances, aliases = await _load_relation(store, operator, agent_id)
         selected = {fact.selected_digest for fact in instances if fact.selected_digest}
         _assign_stored(groups, stored, selected)
-        _attach_instances(groups, instances, aliases)
+        _attach_instances(
+            groups, instances, aliases, (deployment_roots or ()) if scope == "agent" else None
+        )
 
     ordered = sorted(groups, key=lambda key: (key.startswith("digest:"), key))
     return AbilityPackageGroupsView(

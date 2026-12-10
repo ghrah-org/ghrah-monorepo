@@ -749,7 +749,7 @@ async def test_tool_table_projector_excludes_unselected_and_unavailable(store, t
             expected_revision=revision,
         ),
     )
-    # 授权改写会清除旧选择；重新选择同一组执行对象以隔离可用性条件。
+    # 恢复刚才手动解绑的工具，比较保持绑定时两项的可用性。
     for member in ("list_directory", "read_file"):
         revision = await store.write_bind_tool(
             DEPLOY,
@@ -954,10 +954,13 @@ async def test_shell_grants_use_filesystem_roots_without_workspace_root(store, t
     )
     materializer = _materializer(store, assembly, None, filesystem_roots=(str(repo),))
     table = await materializer.materialize(agent=agent, resolved=resolved)
-    assert any(t.name == "execute_command" for t in table.abilities)
+    shell = next(t for t in table.abilities if t.name == "execute_command")
     record = next(record for record in await store.grants(DEPLOY, agent) if record.alias == "shell")
     assert set(record.roots) == {str(repo)}
     assert (await store.instance(record.instance_id))["root"] == str(repo)
+    result = await shell.execute(make_call(arguments={"command": "echo test"}), make_services())
+    assert result.outcome.value == "failure"
+    assert result.data.get("working_dir") is None
 
 
 def _shell_manifest():
@@ -1160,3 +1163,121 @@ async def test_shell_memory_reaches_hook_and_execution_recheck(store, tmp_path):
     denied = await executor.execute_ability(tool, call, services)
     assert denied.outcome.value == "failure"
     assert len(executed) == 1
+
+
+@pytest.mark.parametrize("keep_policy", [False, True])
+async def test_admin_grant_uses_deployment_roots_and_survives_restore(
+    store, tmp_path: Path, keep_policy: bool
+) -> None:
+    """从项目选定的包新增授权，重启保留成员、窄根和禁用状态。"""
+    import asyncio
+    from dataclasses import replace
+
+    from ghrah.ability.access import AccessError
+    from ghrah.core.read.ability_admin import build_admin_view
+
+    agent, other = "a" * 32, "b" * 32
+    admin = replace(DEPLOY, source="admin")
+    primary, secondary = tmp_path / "workspace", tmp_path / "repository"
+    narrow = primary / "selected"
+    narrow.mkdir(parents=True)
+    secondary.mkdir()
+    roots = (str(primary), str(secondary))
+    fs_assembly, fs_resolved = _resolved(AGENT_YAML)
+    core_assembly, core_resolved = _resolved(AGENT_CORE_YAML)
+    await _materializer(store, fs_assembly, primary, filesystem_roots=roots).materialize(
+        agent=other, resolved=fs_resolved
+    )
+    initial = _materializer(store, core_assembly, primary, filesystem_roots=roots)
+    first = await initial.materialize(agent=agent, resolved=core_resolved)
+    request = GrantAbilityRequest(
+        alias="fs",
+        instance_id="ghrah-fs",
+        members=["read_file"],
+        expected_revision=first.revision,
+    )
+    async with store.startup_registration(DEPLOY, agent):
+        with pytest.raises(AccessError, match="conflict"):
+            await asyncio.create_task(
+                store.write_grant(admin, agent, request, deployment_roots=roots)
+            )
+    with pytest.raises(AccessError, match="invalid_change"):
+        await store.write_grant(
+            admin,
+            agent,
+            request.model_copy(update={"allowed_roots": [str(tmp_path)]}),
+            deployment_roots=roots,
+        )
+    async with store.startup_registration(DEPLOY, agent) as registration:
+        registration.committed = True
+    revision = await store.write_grant(admin, agent, request, deployment_roots=roots)
+    active_tools = tuple(item.name for item in first.abilities)
+    pending = await build_admin_view(
+        store, admin, agent, runtime_tools=active_tools, grant_policy=GrantPolicy()
+    )
+    assert "read_file" not in {tool.member for tool in pending.bound_tools}
+    assert pending.surface.pending_respawn.added == ["read_file"]
+    assert pending.lifecycle.requires_respawn
+    replace_policy = await build_admin_view(
+        store, admin, agent, runtime_tools=active_tools, grant_policy=GrantPolicy(mode="replace")
+    )
+    assert not replace_policy.surface.pending_respawn.added
+    grant = next(row for row in await store.grants(admin, agent) if row.alias == "fs")
+    assert set(grant.roots) == set(roots)
+    revision = await store.write_grant(
+        admin,
+        agent,
+        request.model_copy(update={"allowed_roots": [str(narrow)], "expected_revision": revision}),
+        deployment_roots=roots,
+    )
+    await initial.release_registration(agent)
+
+    materializer = _materializer(
+        store,
+        core_assembly,
+        primary,
+        policy=GrantPolicy() if keep_policy else None,
+        filesystem_roots=roots,
+    )
+    restored = await materializer.materialize(agent=agent, resolved=core_resolved)
+    tool = next(item for item in restored.abilities if item.name == "read_file")
+    active = await build_admin_view(
+        store,
+        admin,
+        agent,
+        runtime_tools=tuple(item.name for item in restored.abilities),
+        grant_policy=None,
+    )
+    assert "read_file" in active.surface.current_runtime
+    assert not active.lifecycle.requires_respawn
+    (narrow / "note.txt").write_text("readable", encoding="utf-8")
+    (primary / "other.txt").write_text("outside grant", encoding="utf-8")
+    for path, expected in (
+        ("workspace/selected/note.txt", "success"),
+        (str(primary / "other.txt"), "failure"),
+    ):
+        result = await tool.execute(make_call(arguments={"file_path": path}), make_services())
+        assert result.outcome.value == expected, result.data
+    retained = next(row for row in await store.grants(admin, agent) if row.alias == "fs")
+    assert retained.roots == (str(narrow),)
+    assert retained.revision == revision
+
+    changed = request.model_copy(
+        update={
+            "expected_revision": restored.revision,
+            "members": ["read_file", "list_directory"],
+            "axes": [MemberAxes(member="operations/read_file", available=False)],
+        }
+    )
+    assert (
+        await store.write_grant(admin, agent, changed, deployment_roots=roots) > restored.revision
+    )
+    assert any(item.name == "read_file" for item in await store.tool_bindings(admin, agent))
+    grant = next(row for row in await store.grants(admin, agent) if row.alias == "fs")
+    assert grant.roots == (str(narrow),)
+    await materializer.close_agent_resources(agent)
+
+    updated = await materializer.materialize(agent=agent, resolved=core_resolved)
+    names = {item.name for item in updated.abilities}
+    assert "list_directory" in names
+    assert "read_file" not in names

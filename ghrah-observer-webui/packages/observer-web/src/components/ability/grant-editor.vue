@@ -15,16 +15,27 @@ const props = defineProps<{
   grant: AbilityGrantView;
   expectedRevision: number;
   busy: boolean;
+  availableOperations: readonly string[];
+  availableSkills: readonly string[];
 }>();
 const emit = defineEmits<{ save: [request: GrantAbilityRequest]; revoke: [] }>();
 const { t } = useI18n();
 
-const operations = computed(() => grantOperationKeys(props.grant.members));
+const grantedOperations = computed(() => grantOperationKeys(props.grant.members));
+const grantedSkills = computed(() => [
+  ...new Set(props.grant.content.map((key) => key.split("/")[1]!)),
+]);
+const operations = computed(() => [
+  ...new Set([...grantedOperations.value, ...props.availableOperations]),
+]);
+const skills = computed(() => [...new Set([...grantedSkills.value, ...props.availableSkills])]);
+const selectedSkills = ref<string[]>([]);
 const selected = ref<string[]>([]);
 const axes = ref<Record<string, { visible: boolean; available: boolean }>>({});
 
 function sync() {
-  selected.value = [...operations.value];
+  selected.value = [...grantedOperations.value];
+  selectedSkills.value = [...grantedSkills.value];
   const next: Record<string, { visible: boolean; available: boolean }> = {};
   for (const key of selected.value) {
     const current = props.grant.axes.find(
@@ -37,14 +48,20 @@ function sync() {
 }
 
 watch(
-  () => [props.grant.alias, props.grant.revision, props.grant.members.join("|")] as const,
+  () =>
+    [
+      props.grant.alias,
+      props.grant.revision,
+      props.grant.members.join("|"),
+      props.grant.content.join("|"),
+    ] as const,
   sync,
   {
     immediate: true,
   },
 );
 
-const canSave = computed(() => selected.value.length > 0 || props.grant.content.length > 0);
+const canSave = computed(() => selected.value.length > 0 || selectedSkills.value.length > 0);
 
 function checked(event: Event): boolean {
   return event.target instanceof HTMLInputElement && event.target.checked;
@@ -77,14 +94,18 @@ function save() {
     "save",
     replacementGrant(props.grant, props.expectedRevision, {
       members: selected.value,
-      axes: selected.value.map((key) => {
-        const axis = axes.value[key] ?? { visible: true, available: true };
-        return {
-          member: `operations/${key}`,
-          visible: axis.visible,
-          available: axis.visible && axis.available,
-        };
-      }),
+      skills: selectedSkills.value,
+      axes: [
+        ...props.grant.axes.filter((axis) => axis.member.startsWith("skill/")),
+        ...selected.value.map((key) => {
+          const axis = axes.value[key] ?? { visible: true, available: true };
+          return {
+            member: `operations/${key}`,
+            visible: axis.visible,
+            available: axis.visible && axis.available,
+          };
+        }),
+      ],
     }),
   );
 }
@@ -94,7 +115,7 @@ function save() {
   <form class="grant-editor" @submit.prevent="save">
     <p>
       <code>{{ grant.alias }}</code>
-      {{ t("assembly.grants.source", { source: grant.source }) }}
+      {{ t("assembly.grants.source", { source: t(`assembly.labels.source.${grant.source}`) }) }}
     </p>
     <fieldset>
       <legend>{{ t("assembly.grants.operations") }}</legend>
@@ -108,7 +129,14 @@ function save() {
         <code>{{ key }}</code>
       </label>
     </fieldset>
-    <fieldset>
+    <fieldset v-if="skills.length" :disabled="busy">
+      <legend>{{ t("assembly.grants.skills") }}</legend>
+      <label v-for="key in skills" :key="key">
+        <input v-model="selectedSkills" type="checkbox" :value="key" />
+        <code>{{ key }}</code>
+      </label>
+    </fieldset>
+    <fieldset v-if="selected.length">
       <legend>{{ t("assembly.grants.axes") }}</legend>
       <div v-for="key in selected" :key="key">
         <code>{{ key }}</code>

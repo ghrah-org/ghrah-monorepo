@@ -6,7 +6,6 @@ SPDX-License-Identifier: Apache-2.0
 
 <script setup lang="ts">
 import {
-  abilityControlClient,
   agentControlClient,
   type AgentDesiredState,
   type AgentTarget,
@@ -17,15 +16,17 @@ import {
   useConnectionStore,
   useProjectsStore,
 } from "@ghrah/observer-core";
-import type { AbilityPackageGroupsView, AgentAdminView } from "@ghrah/protocol";
+import type { AgentAdminView } from "@ghrah/protocol";
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useObserver } from "@/composables/useObserver";
-import SchemeAbilitiesPanel from "@/components/scheme-abilities-panel.vue";
 import AbilityAdminView from "./ability-admin-view.vue";
 import AbilityChangesView from "./ability-changes-view.vue";
 import AbilityTreeView from "./ability-tree-view.vue";
 import { availabilityKey, desiredStateKey, isAgentOnline, runtimeStatusKey } from "./agent-status";
+import AddGrantForm from "./add-grant-form.vue";
+import AgentModelEndpoint from "./agent-model-endpoint.vue";
+import { grantOption } from "./grant-options";
 import GrantEditor from "./grant-editor.vue";
 import RespawnBanner from "./respawn-banner.vue";
 import { type SurfaceStatus, surfaceStatus } from "./surface-status";
@@ -41,19 +42,22 @@ const agents = useAgentsStore();
 const projects = useProjectsStore();
 const connection = useConnectionStore();
 const { turnAbort, error: observerError } = useObserver();
-const { t } = useI18n();
+const { t, te } = useI18n();
 const tabs = ["overview", "grants", "tools", "versions", "changes"] as const;
 const tab = ref<(typeof tabs)[number]>("overview");
-const agentGroups = ref<AbilityPackageGroupsView | null>(null);
-const groupsLoading = ref(false);
-const groupsFailed = ref(false);
+const grantDialog = ref<{ preselected: string | null } | null>(null);
+const modelOpen = ref(false);
 const control = ref<AgentAdminView | null>(null);
 const controlError = ref("");
 const pendingAction = ref<"abort" | "start" | "stop" | "delete" | null>(null);
 const pendingConfirm = ref<"stop" | "delete" | null>(null);
+const pendingAbilityAction = ref<{
+  kind: "revoke" | "unbind";
+  name: string;
+  revision: number;
+} | null>(null);
 const notice = ref<{ kind: "ok" | "error"; text: string } | null>(null);
-let shown = false;
-let groupRequest = 0;
+const shown = ref(false);
 let controlRequest = 0;
 
 const record = computed(() => {
@@ -63,11 +67,18 @@ const record = computed(() => {
     loading: current.loading,
     failed: current.failed,
     errorMessage: current.errorMessage,
+    errorCode: current.errorCode,
     conflict: current.conflict,
     revision: current.revision,
     admin: current.admin,
     tree: current.tree,
     changes: current.changes.slice(),
+    groups: current.groups,
+    groupsLoading: current.groupsLoading,
+    groupsFailed: current.groupsFailed,
+    groupsError: current.groupsError,
+    groupsErrorCode: current.groupsErrorCode,
+    groupsLoadedAt: current.groupsLoadedAt,
     hasMore: current.hasMore,
   };
 });
@@ -77,6 +88,44 @@ const surface = computed<SurfaceStatus | null>(() =>
   view.value ? surfaceStatus(view.value) : null,
 );
 const packagesReadable = computed(() => packages.status?.features.packages_read === true);
+const agentGroups = computed(() => (packagesReadable.value ? record.value?.groups : null));
+const grantOptions = computed(() =>
+  (agentGroups.value?.groups ?? []).map((group) => grantOption(group, view.value?.grants ?? [])),
+);
+const versionSections = computed(() => {
+  const committed = [];
+  const uncommitted = [];
+  for (const option of grantOptions.value) {
+    const versions = option.group.versions;
+    const primary =
+      option.version ??
+      versions.find((version) => version.origin === "installed" && version.is_latest) ??
+      versions.filter((version) => version.origin === "installed").at(-1) ??
+      versions.at(-1);
+    if (!primary) continue;
+    const history = versions.filter((version) => version !== primary && version.project?.committed);
+    const row = { ...option, primary, history };
+    if (primary.project?.committed || history.length) committed.push(row);
+    else uncommitted.push(row);
+  }
+  return [
+    { key: "committed", rows: committed },
+    { key: "uncommitted", rows: uncommitted },
+  ].filter((section) => section.rows.length);
+});
+
+function grantVersion(instanceId: string, digest: string) {
+  const current = agentGroups.value;
+  if (current?.project_id !== props.projectId || current.agent_id !== props.agentId) return;
+  return current.groups
+    .flatMap((group) => group.versions)
+    .find(
+      (version) =>
+        version.project?.instance_id === instanceId &&
+        version.project.digest === digest &&
+        !version.problem,
+    );
+}
 
 function originText(origin: "builtin" | "installed" | null): string {
   if (origin === "builtin") return t("assembly.catalog.origin.builtin");
@@ -92,41 +141,63 @@ function problemText(problem: string): string {
   return problem;
 }
 
-function groupKey(group: AbilityPackageGroupsView["groups"][number]): string {
-  if (group.full_name) return group.full_name;
-  return group.versions
-    .map((version) => version.project?.digest ?? `${version.origin ?? ""}:${version.version ?? ""}`)
-    .join("|");
-}
-
-async function loadGroups(): Promise<void> {
-  const current = ++groupRequest;
-  if (!packagesReadable.value) {
-    agentGroups.value = null;
-    groupsFailed.value = false;
-    groupsLoading.value = false;
-    return;
-  }
-  groupsLoading.value = true;
-  groupsFailed.value = false;
-  try {
-    const next = await abilityControlClient(props.projectId).agentPackageGroups(props.agentId);
-    if (current !== groupRequest) return;
-    agentGroups.value = next;
-  } catch {
-    if (current !== groupRequest) return;
-    agentGroups.value = null;
-    groupsFailed.value = true;
-  } finally {
-    if (current === groupRequest) groupsLoading.value = false;
-  }
-}
-
 const canWrite = computed(() => {
   const status = packages.status;
   if (!status || status.ability_source === "legacy" || status.legacy_deprecated) return false;
   return status.features.grants_write === true;
 });
+const canAddGrant = computed(() => canWrite.value && packagesReadable.value && !!view.value);
+const groupsActive = computed(
+  () =>
+    shown.value &&
+    packagesReadable.value &&
+    (tab.value === "versions" || tab.value === "grants" || grantDialog.value !== null),
+);
+
+function loadGroups(force = false): void {
+  void admin.loadGroups(props.projectId, props.agentId, force);
+}
+
+function readError(
+  code: string | null | undefined,
+  message: string | null | undefined,
+  fallback: string,
+): string {
+  const key = `assembly.readErrors.${code}`;
+  return code && te(key) ? t(key) : (message ?? t(fallback));
+}
+
+function confirmAbilityAction(kind: "revoke" | "unbind", name: string): void {
+  const revision = record.value?.revision;
+  if (revision != null && !record.value?.loading && !record.value?.conflict) {
+    pendingAbilityAction.value = { kind, name, revision };
+  }
+}
+
+async function applyAbilityAction(): Promise<void> {
+  const action = pendingAbilityAction.value;
+  pendingAbilityAction.value = null;
+  if (!action || !canWrite.value) return;
+  if (record.value?.revision !== action.revision || record.value.loading || record.value.conflict) {
+    notice.value = { kind: "error", text: t("assembly.confirmGrant.changed") };
+    return;
+  }
+  if (action.kind === "revoke") {
+    await admin.revokeGrant(props.projectId, props.agentId, action.name);
+  } else {
+    await admin.unbindTool(props.projectId, props.agentId, action.name);
+  }
+}
+
+function openGrantDialog(preselected: string | null = null): void {
+  if (canAddGrant.value) grantDialog.value = { preselected };
+}
+
+function grantCreated(alias: string): void {
+  grantDialog.value = null;
+  tab.value = "grants";
+  notice.value = { kind: "ok", text: t("assembly.addGrant.saved", { alias }) };
+}
 
 // ── Agent 生命周期操作条 ──
 
@@ -323,6 +394,7 @@ async function remove(): Promise<void> {
 function refresh(): void {
   if (pendingAction.value !== null) return;
   void admin.load(props.projectId, props.agentId);
+  loadGroups(true);
   void refreshControl();
 }
 
@@ -342,7 +414,7 @@ function nudgeControl(delaysMs: readonly number[] = [0, 400, 1200]) {
   for (const delay of delaysMs) {
     settleTimers.push(
       setTimeout(() => {
-        if (shown) void refreshControl();
+        if (shown.value) void refreshControl();
       }, delay),
     );
   }
@@ -371,15 +443,15 @@ function stopPolling() {
 }
 
 function show() {
-  if (shown) return;
-  shown = true;
+  if (shown.value) return;
+  shown.value = true;
   startPolling();
   if (treeEnabled.value) void admin.setVisible(props.projectId, props.agentId, true);
 }
 
 function hide() {
-  if (!shown) return;
-  shown = false;
+  if (!shown.value) return;
+  shown.value = false;
   stopPolling();
   void admin.setVisible(props.projectId, props.agentId, false);
 }
@@ -387,7 +459,7 @@ function hide() {
 watch(
   () => [props.projectId, props.agentId] as const,
   (next, previous) => {
-    if (!shown || !previous) return;
+    if (!shown.value || !previous) return;
     if (previous[0] !== next[0] || previous[1] !== next[1]) {
       void admin.setVisible(previous[0], previous[1], false);
       if (treeEnabled.value) void admin.setVisible(next[0], next[1], true);
@@ -396,15 +468,24 @@ watch(
 );
 
 watch(treeEnabled, (enabled) => {
-  if (!shown) return;
+  if (!shown.value) return;
   void admin.setVisible(props.projectId, props.agentId, enabled);
 });
 
+watch([groupsActive, () => props.projectId, () => props.agentId], ([active]) => {
+  if (active) loadGroups();
+});
+
 watch(
-  () =>
-    [tab.value, props.projectId, props.agentId, packages.status?.features.packages_read] as const,
-  () => {
-    if (tab.value === "versions") void loadGroups();
+  [
+    () => record.value?.groupsLoadedAt,
+    () => record.value?.groupsLoading,
+    () => record.value?.groupsFailed,
+  ],
+  ([loaded, loading, failed]) => {
+    if (groupsActive.value && loaded == null && !loading && !failed) {
+      loadGroups();
+    }
   },
 );
 
@@ -412,6 +493,8 @@ watch(
   () => [props.projectId, props.agentId] as const,
   () => {
     pendingConfirm.value = null;
+    pendingAbilityAction.value = null;
+    grantDialog.value = null;
     notice.value = null;
     void refreshControl();
   },
@@ -507,6 +590,19 @@ onUnmounted(hide);
         {{ notice.text }}
       </p>
     </header>
+    <details
+      class="assembly-detail-body"
+      @toggle="modelOpen = ($event.currentTarget as HTMLDetailsElement).open"
+    >
+      <summary>{{ t("assembly.model.title") }}</summary>
+      <AgentModelEndpoint
+        v-if="modelOpen"
+        :key="`${projectId}/${agentId}`"
+        :project-id="projectId"
+        :agent-id="agentId"
+        :project-version="control?.specification.project_version"
+      />
+    </details>
     <ConfirmDialog
       v-if="pendingConfirm === 'stop'"
       :title="t('assembly.agent.stopTitle', { name: agentName })"
@@ -525,6 +621,18 @@ onUnmounted(hide);
       @confirm="remove"
       @cancel="pendingConfirm = null"
     />
+    <ConfirmDialog
+      v-if="pendingAbilityAction"
+      :title="
+        t(`assembly.confirmGrant.${pendingAbilityAction.kind}Title`, {
+          name: pendingAbilityAction.name,
+        })
+      "
+      :message="t(`assembly.confirmGrant.${pendingAbilityAction.kind}Message`)"
+      danger
+      @cancel="pendingAbilityAction = null"
+      @confirm="applyAbilityAction"
+    />
     <p v-if="!treeEnabled" class="assembly-state">
       {{
         packages.status?.legacy_deprecated || packages.status?.ability_source === "legacy"
@@ -535,9 +643,14 @@ onUnmounted(hide);
     <template v-else>
       <p v-if="record?.loading" class="assembly-state">{{ t("assembly.loading") }}</p>
       <p v-if="record?.failed" class="assembly-state assembly-state-alert" role="alert">
-        {{ t("assembly.loadFailed") }}
+        {{ readError(record.errorCode, null, "assembly.loadFailed") }}
       </p>
-      <p v-if="record?.failed && record.errorMessage" class="assembly-note">
+      <p
+        v-if="
+          record?.failed && record.errorMessage && !te(`assembly.readErrors.${record.errorCode}`)
+        "
+        class="assembly-note"
+      >
         {{ record.errorMessage }}
       </p>
       <UiButton
@@ -570,7 +683,13 @@ onUnmounted(hide);
         </button>
       </div>
       <div v-if="tab === 'overview' && view" class="assembly-detail-body assembly-facts">
-        <p>{{ t("assembly.overview.lifecycle", { state: view.lifecycle.state }) }}</p>
+        <p>
+          {{
+            t("assembly.overview.lifecycle", {
+              state: t(`assembly.labels.lifecycle.${view.lifecycle.state}`),
+            })
+          }}
+        </p>
         <p>{{ t("assembly.overview.revision", { revision: view.revision }) }}</p>
         <p v-if="view.run_id">{{ t("assembly.overview.run", { run: view.run_id }) }}</p>
         <p v-else>{{ t("assembly.overview.noRun") }}</p>
@@ -582,7 +701,7 @@ onUnmounted(hide);
         <p v-if="view.grant_policy">
           {{
             t("assembly.overview.policy", {
-              mode: view.grant_policy.mode,
+              mode: t(`assembly.labels.policy.${view.grant_policy.mode}`),
               rules: view.grant_policy.rules,
             })
           }}
@@ -592,14 +711,50 @@ onUnmounted(hide);
       </div>
       <div v-else-if="tab === 'grants' && view" class="assembly-detail-body">
         <template v-if="canWrite">
+          <UiButton
+            v-if="canAddGrant"
+            class="assembly-grant-add"
+            variant="primary"
+            :disabled="record?.loading"
+            @click="openGrantDialog()"
+          >
+            {{ t("assembly.addGrant.title") }}
+          </UiButton>
+          <div v-if="record?.groupsFailed">
+            <p role="alert">
+              {{
+                readError(
+                  record?.groupsErrorCode,
+                  record?.groupsError,
+                  "assembly.versions.groupsFailed",
+                )
+              }}
+            </p>
+            <UiButton variant="secondary" @click="loadGroups(true)">{{
+              t("assembly.retry")
+            }}</UiButton>
+          </div>
+          <p class="assembly-note">
+            {{
+              t(
+                view.grant_policy?.mode === "replace"
+                  ? "assembly.grants.replacePolicy"
+                  : "assembly.grants.nextStart",
+              )
+            }}
+          </p>
           <GrantEditor
             v-for="grant in view.grants"
             :key="grant.alias"
             :grant="grant"
-            :expected-revision="record?.revision ?? view.revision"
-            :busy="record?.loading === true"
+            :available-operations="
+              grantVersion(grant.instance_id, grant.version_digest)?.grantable_operations ?? []
+            "
+            :available-skills="grantVersion(grant.instance_id, grant.version_digest)?.skills ?? []"
+            :expected-revision="view.revision"
+            :busy="record?.loading === true || record?.conflict === true"
             @save="admin.replaceGrant(projectId, agentId, $event)"
-            @revoke="admin.revokeGrant(projectId, agentId, grant.alias)"
+            @revoke="confirmAbilityAction('revoke', grant.alias)"
           />
           <p v-if="view.grants.length === 0" class="assembly-state assembly-state-empty">
             {{ t("assembly.grants.empty") }}
@@ -618,15 +773,22 @@ onUnmounted(hide);
             :expected-revision="record?.revision ?? view.revision"
             :busy="record?.loading === true"
             @bind="admin.bindTool(projectId, agentId, $event)"
-            @unbind="admin.unbindTool(projectId, agentId, $event)"
+            @unbind="confirmAbilityAction('unbind', $event)"
           />
           <div class="assembly-facts">
-            <p>{{ t("assembly.surface.mode", { mode: view.surface.mode }) }}</p>
+            <p>
+              {{
+                t("assembly.surface.mode", {
+                  mode: t(`assembly.labels.surface.${view.surface.mode}`),
+                })
+              }}
+            </p>
             <p>
               {{ t("assembly.surface.effective") }}
               {{ view.surface.effective.map((entry) => entry.tool_name).join(", ") }}
             </p>
             <p v-if="surface === 'unmaterialized'">{{ t("assembly.state.runtimeUnobserved") }}</p>
+            <p v-else-if="surface === 'stopped'">{{ t("assembly.state.stopped") }}</p>
             <p v-else-if="surface === 'unobserved'">
               {{ t("assembly.surface.runtimeMissing") }}
             </p>
@@ -654,51 +816,94 @@ onUnmounted(hide);
           </div>
           <AbilityTreeView :tree="record?.tree ?? null" />
         </template>
-        <SchemeAbilitiesPanel readonly :project-id="projectId" :agent-id="agentId" />
       </div>
       <div v-else-if="tab === 'versions'" class="assembly-detail-body">
-        <p v-if="groupsLoading || (packages.loading && !packages.status)" class="assembly-state">
+        <p
+          v-if="record?.groupsLoading || (packages.loading && !packages.status)"
+          class="assembly-state"
+        >
           {{ t("assembly.loading") }}
         </p>
         <p v-else-if="!packagesReadable" class="assembly-state">
           {{ t("assembly.catalog.packagesHidden") }}
         </p>
-        <p v-else-if="groupsFailed" class="assembly-state assembly-state-alert" role="alert">
-          {{ t("assembly.versions.groupsFailed") }}
-        </p>
-        <p v-else-if="!agentGroups?.groups.length" class="assembly-state assembly-state-empty">
+        <div v-else-if="record?.groupsFailed">
+          <p class="assembly-state assembly-state-alert" role="alert">
+            {{
+              readError(
+                record?.groupsErrorCode,
+                record?.groupsError,
+                "assembly.versions.groupsFailed",
+              )
+            }}
+          </p>
+          <UiButton variant="secondary" @click="loadGroups(true)">{{
+            t("assembly.retry")
+          }}</UiButton>
+        </div>
+        <p v-else-if="!versionSections.length" class="assembly-state assembly-state-empty">
           {{ t("assembly.catalog.empty") }}
         </p>
-        <ul v-else class="assembly-groups">
-          <li v-for="group in agentGroups.groups" :key="groupKey(group)" class="assembly-group">
-            <h3>{{ group.title || group.full_name || t("assembly.versions.unreadable") }}</h3>
-            <p v-if="group.full_name">
-              <code>{{ group.full_name }}</code>
-            </p>
-            <ul>
-              <li
-                v-for="(version, index) in group.versions"
-                :key="`${version.version ?? ''}:${version.project?.digest ?? index}`"
-              >
-                <span>{{ version.version }}</span>
-                <span>{{ originText(version.origin) }}</span>
-                <span>
-                  {{
-                    version.project?.committed
-                      ? t("assembly.versions.committed")
-                      : t("assembly.versions.notCommitted")
-                  }}
-                </span>
-                <span v-if="version.project?.selected">{{ t("assembly.versions.selected") }}</span>
-                <span v-if="version.agent?.granted">
-                  {{ t("assembly.versions.granted", { alias: version.agent.alias }) }}
-                </span>
-                <span v-else>{{ t("assembly.versions.notGranted") }}</span>
-                <span v-if="version.problem">{{ problemText(version.problem) }}</span>
+        <template v-else>
+          <div v-for="section in versionSections" :key="section.key">
+            <h3 v-if="section.key === 'uncommitted'">
+              {{ t("assembly.versions.uncommittedPackages") }}
+            </h3>
+            <ul class="assembly-groups">
+              <li v-for="row in section.rows" :key="row.key" class="assembly-group">
+                <h4>
+                  {{ row.group.title || row.group.full_name || t("assembly.versions.unreadable") }}
+                </h4>
+                <p v-if="row.group.full_name">
+                  <code>{{ row.group.full_name }}</code>
+                </p>
+                <p>
+                  <span>{{ row.primary.version }}</span>
+                  <span>{{ originText(row.primary.origin) }}</span>
+                  <span v-if="row.primary.project?.committed">{{
+                    t("assembly.versions.committed")
+                  }}</span>
+                  <span v-if="row.primary.project?.selected">{{
+                    t("assembly.versions.selected")
+                  }}</span>
+                  <span v-if="row.primary.agent?.granted">
+                    {{ t("assembly.versions.granted", { alias: row.primary.agent.alias }) }}
+                  </span>
+                  <span v-else-if="row.reason">{{
+                    t(`assembly.addGrant.reasons.${row.reason}`)
+                  }}</span>
+                  <span v-else>{{ t("assembly.versions.notGranted") }}</span>
+                  <span v-if="row.primary.problem">{{ problemText(row.primary.problem) }}</span>
+                  <UiButton
+                    v-if="canAddGrant && row.reason === null"
+                    class="assembly-version-add"
+                    variant="secondary"
+                    :disabled="record?.loading"
+                    @click="openGrantDialog(row.key)"
+                  >
+                    {{ t("assembly.addGrant.action") }}
+                  </UiButton>
+                </p>
+                <details v-if="row.history.length">
+                  <summary>
+                    {{ t("assembly.versions.history", { count: row.history.length }) }}
+                  </summary>
+                  <ul>
+                    <li
+                      v-for="version in row.history"
+                      :key="version.project?.digest ?? version.version ?? ''"
+                    >
+                      <span>{{ version.version }}</span>
+                      <span>{{ originText(version.origin) }}</span>
+                      <code v-if="version.project?.digest">{{ version.project.digest }}</code>
+                      <span v-if="version.problem">{{ problemText(version.problem) }}</span>
+                    </li>
+                  </ul>
+                </details>
               </li>
             </ul>
-          </li>
-        </ul>
+          </div>
+        </template>
       </div>
       <AbilityChangesView
         v-else-if="tab === 'changes'"
@@ -708,6 +913,33 @@ onUnmounted(hide);
         @more="admin.loadMore(projectId, agentId)"
       />
     </template>
+    <AddGrantForm
+      v-if="grantDialog && canAddGrant"
+      :key="JSON.stringify([projectId, agentId])"
+      :project-id="projectId"
+      :agent-id="agentId"
+      :expected-revision="view?.revision ?? null"
+      :options="grantOptions"
+      :preselected="grantDialog.preselected"
+      :loading="record?.groupsLoading === true"
+      :groups-error="
+        record?.groupsFailed
+          ? readError(record.groupsErrorCode, record.groupsError, 'assembly.versions.groupsFailed')
+          : null
+      "
+      :write-error="
+        record?.failed
+          ? readError(record.errorCode, record.errorMessage, 'assembly.addGrant.errors.failed')
+          : null
+      "
+      :busy="record?.loading === true"
+      :policy-review="
+        view?.grant_policy?.mode === 'replace' || (view?.grant_policy?.rules ?? 0) > 0
+      "
+      @retry="loadGroups(true)"
+      @close="grantDialog = null"
+      @created="grantCreated"
+    />
   </section>
 </template>
 
@@ -816,17 +1048,19 @@ onUnmounted(hide);
   background: var(--color-surface);
 }
 
-.assembly-group h3 {
+.assembly-group h4 {
   margin: 0;
   color: var(--color-text);
   font-size: var(--font-ui-body);
   font-weight: 600;
 }
 
+.assembly-group p,
 .assembly-group li {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.25rem 0.75rem;
   color: var(--color-text-muted);
   font-size: var(--font-ui-note);

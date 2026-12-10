@@ -199,9 +199,20 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     for (const entry of page.entries) chat.onTranscriptEntry(work.state, entry);
   }
 
-  async function readHistoryPage(work: RoomWork, cursor: number) {
-    const page = await readPage(work, { beforeSeq: cursor, limit: 50 });
+  async function readHistoryPage(work: RoomWork, cursor: number, includeArchived = true) {
+    const page = await readPage(work, {
+      beforeSeq: cursor,
+      limit: 50,
+      ...(includeArchived ? {} : { includeArchived: false }),
+    });
     const next = page.next_before_seq;
+    if (
+      !includeArchived &&
+      page.entries.length === 0 &&
+      next === cursor &&
+      cursor <= (page.archive_through_seq ?? 0) + 1
+    )
+      return page;
     if (
       (next !== null && (next >= cursor || !page.entries.some((entry) => entry.seq < cursor))) ||
       (next === null && page.has_more)
@@ -389,7 +400,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
       for (let count = 0; count < MAX_INCREMENTAL_PAGES; count += 1) {
         const cursor = state.nextSinceSeq;
         if (cursor === null) return;
-        const page = await readPage(work, { sinceSeq: cursor, limit: 200 });
+        const page = await readPage(work, { sinceSeq: cursor, limit: 200, includeArchived: false });
         if (!current(work)) return;
         applyPage(work, page, "incremental");
         for (const entry of page.entries) seenEntries.add(entry.entry_id);
@@ -433,7 +444,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     }).finally(() => scheduleNext(work));
   }
 
-  function loadHistory(target: RoomTarget, kind: "older" | "gap") {
+  function loadHistory(target: RoomTarget, kind: "older" | "gap", includeArchived = true) {
     const work = workFor(target);
     const pending = work[kind];
     if (pending) return pending;
@@ -443,7 +454,7 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
       const state = work.state;
       const cursor = kind === "gap" ? state.historyGap : state.nextBeforeSeq;
       if (cursor === null) return;
-      const page = await readHistoryPage(work, cursor);
+      const page = await readHistoryPage(work, cursor, includeArchived);
       if (!current(work)) return;
       if (kind === "older") {
         applyPage(work, page, "older");
@@ -480,6 +491,15 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
     return enqueue(work, () => {
       if (turnId) work.turnIds.add(turnId);
       return refresh(work, !turnId);
+    }).finally(() => scheduleNext(work));
+  }
+
+  function resetRoomHistory(target: RoomTarget) {
+    const work = workFor(target);
+    return enqueue(work, () => {
+      historyPositions.delete(roomKey(target));
+      work.reset = true;
+      return refresh(work);
     }).finally(() => scheduleNext(work));
   }
 
@@ -614,10 +634,12 @@ export function createTranscriptReader(api: Pick<TurnApiClient, "roomTranscript"
 
   return {
     loadInitial,
-    loadOlder: (target: RoomTarget) => loadHistory(target, "older"),
+    loadOlder: (target: RoomTarget, includeArchived?: boolean) =>
+      loadHistory(target, "older", includeArchived),
     loadHistoryGap: (target: RoomTarget) => loadHistory(target, "gap"),
     setHistoryPosition,
     refreshRoom,
+    resetRoomHistory,
     refreshEntry,
     loadTurnDetail,
     onRoomUnavailable,

@@ -4,13 +4,11 @@
 
 ## 仓库结构
 
-- `ghrah-core/` — Python 核心包（PyPI: ghrah-core）；文件 Scheme 切片为显式 `scheme` extra，默认安装不依赖尚未发布的 ghrah-scheme，当前只在 workspace／本地 wheel 组合验证。
-- `ghrah-kernel/` — Python 应用微内核包（14 个基础入口、跨进程句柄／调用事实、结构化消息 SDK、期望状态监督者；受信启动、静态身份/Scope、命名服务及受限文本 ActorAgent/Context 宿主已接入；Core 为显式 `agent` extra，生产工具/内容/MCP 待合流；**未纳入 `publish.yml` 白名单，暂无发布通道**）
+- `ghrah-core/` — Python 核心包（PyPI: ghrah-core），提供认知循环、上下文与本地 Ability 服务。
 - `ghrah-plugin/` — Python 插件基础设施包（plugin spec 契约/发现/注册/协商/离线验证；**未纳入 `publish.yml` 白名单，暂无发布通道**）
 - `ghrah-protocol/` — Python 协议包（PyPI: ghrah-protocol）
 - `ghrah-subject/` — Python subject 包（PyPI: ghrah-subject）
 - `ghrah-taskstore/` — Python 任务归因内核包（**可选组件**、首个接入插件系统的插件；tasks/claims/evidence 三表权威 + checker 扩展点宿主；**未纳入 `publish.yml` 白名单，暂无发布通道**）
-- `ghrah-scheme/` — Python Scheme 控制平面原型（monorepo 自用；类型化契约、五个控制原语与有界生命周期；既有运行时尚未迁移，未纳入发布白名单）
 - `ghrah-observer-webui/` — TS 观察端（pnpm workspace: packages/* + vscode-extension）
 
 ## 架构原则（SSOT / CQRS）
@@ -81,12 +79,11 @@ pnpm install                # TS 全量安装（webui 目录或根均可，works
 ## 测试与验收
 
 ```sh
-# Python 七包（根目录执行；成员目录跑测试须 env -u PYTHONPATH uv run pytest -q）
-uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore ghrah-scheme ghrah-kernel
+# Python 五包（根目录执行；成员目录跑测试须 env -u PYTHONPATH uv run pytest -q）
+uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore
 
-# strict 类型门禁（两个包各自执行）
+# 协议包 strict 类型门禁
 cd ghrah-protocol && MYPYPATH=src uv run mypy --explicit-package-bases -p ghrah.protocol
-cd ../ghrah-scheme && MYPYPATH=src uv run mypy --explicit-package-bases -p ghrah.scheme
 
 # TS（monorepo 根目录执行）
 pnpm build:deps        # 构建 workspace 库的 dist（测试按 exports 消费 dist）
@@ -105,7 +102,7 @@ pnpm --filter @ghrah/observer-web test:visual   # 像素基线：4 界面 × 2 �
 
 ## 提交约定
 
-- Conventional Commits，中文描述：`feat(subject): …` / `fix(core)!…`（破坏性加 `!`）；范围用包短名（core/plugin/protocol/subject/taskstore/scheme/observer/webui/ci/docs）。
+- Conventional Commits，中文描述：`feat(subject): …` / `fix(core)!…`（破坏性加 `!`）；范围用包短名（core/plugin/protocol/subject/taskstore/observer/webui/ci/docs）。
 
 ## plans 目录约定
 

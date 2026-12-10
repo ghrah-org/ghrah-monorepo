@@ -5,9 +5,12 @@
 // @vitest-environment happy-dom
 
 import {
+  AbilityConflictError,
   HttpError,
   setAbilityControlClientFactory,
   setAgentControlClientFactory,
+  useAbilityAdminStore,
+  useAbilityPackagesStore,
   useConnectionStore,
   useProjectsStore,
 } from "@ghrah/observer-core";
@@ -15,6 +18,8 @@ import {
   AbilityAdminViewSchema,
   AbilityApiStatusSchema,
   AbilityChangesPageSchema,
+  AbilityGrantViewSchema,
+  AbilityPackageGroupsViewSchema,
   AbilityTreeViewSchema,
   AgentAdminViewSchema,
   AgentDeletedViewSchema,
@@ -115,7 +120,7 @@ function setProject() {
   ]);
 }
 
-function setAbilityClient() {
+function setAbilityClient(overrides: Record<string, unknown> = {}) {
   setAbilityControlClientFactory(
     () =>
       ({
@@ -124,6 +129,7 @@ function setAbilityClient() {
         tree: async () => treeView,
         changes: async () =>
           AbilityChangesPageSchema.parse({ changes: [], next_after_seq: 0, has_more: false }),
+        ...overrides,
       }) as never,
   );
 }
@@ -159,6 +165,283 @@ function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll("button").filter((button) => button.text() === text);
 }
 
+function enableGrants() {
+  useAbilityPackagesStore().status = AbilityApiStatusSchema.parse({
+    ability_source: "builtin",
+    features: { tree: true, grants_write: true, packages_read: true },
+  });
+}
+
+function packageGroups(granted = false) {
+  const selected = { committed: true, selected: true };
+  return AbilityPackageGroupsViewSchema.parse({
+    scope: "agent",
+    project_id: PROJECT_ID,
+    agent_id: AGENT_ID,
+    installed_available: true,
+    groups: [
+      {
+        name: "fs",
+        full_name: "ghrah.fs",
+        title: "Filesystem",
+        versions: [
+          {
+            origin: "builtin",
+            operations: ["read_file", "list_directory", "internal_only"],
+            grantable_operations: ["read_file", "list_directory"],
+            path_operations: ["read_file", "list_directory"],
+            default_allowed_roots: ["/project/checkout"],
+            skills: ["guide"],
+            project: { ...selected, instance_id: "ghrah-fs", digest: "sha256:fs" },
+            agent: { granted, alias: granted ? "fs" : null },
+          },
+        ],
+      },
+      {
+        name: "dev",
+        full_name: "external.dev",
+        versions: [
+          { version: "1.1.0", origin: "installed", project: { committed: false } },
+          { version: "1.2.0", origin: "installed", is_latest: true, project: { committed: false } },
+        ],
+      },
+      {
+        name: "old",
+        full_name: "external.old",
+        versions: [{ project: { committed: true, instance_id: "external-old" } }],
+      },
+      {
+        name: "empty",
+        full_name: "external.empty",
+        versions: [
+          { project: { ...selected, instance_id: "external-empty" }, agent: { granted: false } },
+        ],
+      },
+    ],
+  });
+}
+
+const fileGrant = AbilityGrantViewSchema.parse({
+  alias: "fs",
+  instance_id: "ghrah-fs",
+  instance_revision: 1,
+  version_digest: "sha256:fs",
+  definition_digest: "sha256:fs",
+  members: ["read_file"],
+  content: ["skill/guide"],
+  revision: 2,
+  source: "admin",
+});
+
+describe("AssemblyDetail ability grants", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    setProject();
+    enableGrants();
+    setAgentClient();
+  });
+
+  afterEach(() => {
+    setAbilityControlClientFactory(null);
+    setAgentControlClientFactory(null);
+  });
+
+  it("adds selected tools and skills, shows the pending restart, and clears it once active", async () => {
+    let saved = false;
+    let active = false;
+    const putGrant = vi.fn(async () => {
+      saved = true;
+      return { revision: 2, view: treeView };
+    });
+    const readGroups = vi.fn(async () => packageGroups(saved));
+    setAbilityClient({
+      agentPackageGroups: readGroups,
+      admin: async () =>
+        !saved
+          ? adminView
+          : AbilityAdminViewSchema.parse({
+              ...adminView,
+              revision: active ? 3 : 2,
+              grants: [fileGrant],
+              lifecycle: { state: "running", requires_respawn: !active },
+              surface: {
+                current_runtime: active ? ["read_file"] : ["session_info"],
+                pending_respawn: { added: active ? [] : ["read_file"], removed: [] },
+              },
+            }),
+      putGrant,
+    });
+    const wrapper = await mountDetail();
+    await buttonByText(wrapper, "Grants")[0]!.trigger("click");
+    await wrapper.get(".assembly-grant-add").trigger("click");
+    await flushPromises();
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.text()).toContain("This package has not been committed to the project.");
+    expect(dialog.text()).toContain("The project has no selected version for this package.");
+    expect(dialog.text()).toContain("This version has no grantable tools or skills.");
+    expect(dialog.findAll("input:disabled")).toHaveLength(3);
+    await dialog.get('input[value="ghrah.fs"]').setValue(true);
+    expect(dialog.text()).toContain("deployment’s configured file sandbox roots");
+    expect(dialog.text()).toContain("/project/checkout");
+    expect(dialog.find('input[value="internal_only"]').exists()).toBe(false);
+    expect(dialog.findAll("input:checked")).toHaveLength(4);
+    await dialog.get('input[value="list_directory"]').setValue(false);
+    await dialog.get(".add-grant-submit").trigger("click");
+    await flushPromises();
+    expect(putGrant).toHaveBeenCalledExactlyOnceWith(
+      AGENT_ID,
+      expect.objectContaining({
+        alias: "fs",
+        instance_id: "ghrah-fs",
+        members: ["read_file"],
+        skills: [{ key: "guide", body: true, assets: null, references: null, scripts: null }],
+        allowed_roots: [],
+        expected_revision: 1,
+        whole_container: false,
+      }),
+    );
+    expect(readGroups).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(wrapper.get('[aria-selected="true"]').text()).toBe("Grants");
+    expect(wrapper.text()).toContain("Grant saved for fs.");
+    expect(wrapper.get(".respawn-banner").text()).toContain("Pending add: read_file");
+
+    active = true;
+    await useAbilityAdminStore().markStale(PROJECT_ID, AGENT_ID);
+    expect(wrapper.get(".respawn-banner").text()).not.toContain("Pending add");
+    wrapper.unmount();
+  });
+
+  it("preselects the version row and refreshes a conflict without replacing the occupied alias", async () => {
+    let occupied = false;
+    const putGrant = vi.fn(async () => {
+      occupied = true;
+      throw new AbilityConflictError(
+        new HttpError({ status: 409, code: "conflict", message: "stale" }),
+      );
+    });
+    setAbilityClient({
+      agentPackageGroups: async () => packageGroups(),
+      admin: async () =>
+        !occupied
+          ? adminView
+          : AbilityAdminViewSchema.parse({
+              ...adminView,
+              revision: 2,
+              grants: [{ ...fileGrant, instance_id: "another-instance" }],
+            }),
+      putGrant,
+    });
+    const wrapper = await mountDetail();
+    await buttonByText(wrapper, "Versions")[0]!.trigger("click");
+    await flushPromises();
+    await wrapper.get(".assembly-version-add").trigger("click");
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.get('input[value="ghrah.fs"]').element).toHaveProperty("checked", true);
+    await dialog.get(".add-grant-submit").trigger("click");
+    await flushPromises();
+    expect(dialog.text()).toContain("Review the refreshed selection");
+    expect(dialog.text()).toContain("Another instance uses this alias");
+    expect(dialog.get(".add-grant-submit").attributes("disabled")).toBeDefined();
+    expect(putGrant).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("folds committed versions, retries the package read and only reads the tree once", async () => {
+    const tree = vi.fn(async () => treeView);
+    const groups = packageGroups();
+    const group = groups.groups[0]!;
+    group.versions.push({
+      ...group.versions[0]!,
+      version: "0.9.0",
+      project: { ...group.versions[0]!.project!, selected: false, digest: "sha256:old" },
+    });
+    const readGroups = vi
+      .fn(async () => groups)
+      .mockRejectedValueOnce(
+        new HttpError({ status: 403, code: "access_denied", message: "denied" }),
+      );
+    setAbilityClient({ tree, agentPackageGroups: readGroups });
+    const wrapper = await mountDetail();
+    await buttonByText(wrapper, "Versions")[0]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("You do not have access");
+    await buttonByText(wrapper, "Retry")[0]!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Packages outside this project");
+    expect(wrapper.text()).toContain("1.2.0");
+    expect(wrapper.text()).not.toContain("1.1.0");
+    const history = wrapper.findAll("details").find((item) => item.text().includes("0.9.0"));
+    expect(history?.get("summary").text()).toContain("1 additional committed versions");
+    expect(history?.attributes("open")).toBeUndefined();
+    await buttonByText(wrapper, "Tools")[0]!.trigger("click");
+    await buttonByText(wrapper, "Versions")[0]!.trigger("click");
+    await flushPromises();
+    expect(tree).toHaveBeenCalledTimes(1);
+    expect(readGroups).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
+  it("keeps selected members when a path root is missing and a non-path skill can be granted", async () => {
+    const groups = packageGroups();
+    groups.groups[0]!.versions[0]!.default_allowed_roots = [];
+    const putGrant = vi.fn(async () => ({ revision: 2, view: null }));
+    setAbilityClient({ agentPackageGroups: async () => groups, putGrant });
+    const wrapper = await mountDetail();
+    await buttonByText(wrapper, "Versions")[0]!.trigger("click");
+    await flushPromises();
+    await wrapper.get(".assembly-version-add").trigger("click");
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.get(".add-grant-submit").attributes("disabled")).toBeDefined();
+    await dialog.get('input[value="read_file"]').setValue(false);
+    await dialog.get('input[value="list_directory"]').setValue(false);
+    await dialog.get(".add-grant-submit").trigger("click");
+    await flushPromises();
+    expect(putGrant).toHaveBeenCalledExactlyOnceWith(
+      AGENT_ID,
+      expect.objectContaining({ members: [], skills: [expect.objectContaining({ key: "guide" })] }),
+    );
+    wrapper.unmount();
+  });
+
+  it("asks before revoking a grant or unbinding a tool and localizes the grant source", async () => {
+    const revokeGrant = vi.fn(async () => ({ revision: 2, view: treeView }));
+    const unbindTool = vi.fn(async () => ({ revision: 2, view: treeView }));
+    setAbilityClient({
+      admin: async () =>
+        AbilityAdminViewSchema.parse({
+          ...adminView,
+          grants: [fileGrant],
+          bound_tools: [
+            { name: "read_file", alias: "fs", member: "read_file", grant_revision: 2, revision: 1 },
+          ],
+        }),
+      agentPackageGroups: async () => packageGroups(true),
+      revokeGrant,
+      unbindTool,
+    });
+    const wrapper = await mountDetail();
+    await buttonByText(wrapper, "Grants")[0]!.trigger("click");
+    expect(wrapper.text()).toContain("Source Administrator");
+    await buttonByText(wrapper, "Revoke grant")[0]!.trigger("click");
+    expect(revokeGrant).not.toHaveBeenCalled();
+    await buttonByText(wrapper, "Cancel")[0]!.trigger("click");
+    await buttonByText(wrapper, "Tools")[0]!.trigger("click");
+    const tool = wrapper.get(".tool-selector input");
+    await tool.setValue(false);
+    expect(unbindTool).not.toHaveBeenCalled();
+    expect(tool.element).toHaveProperty("checked", true);
+    await buttonByText(wrapper, "Confirm")[0]!.trigger("click");
+    await flushPromises();
+    expect(unbindTool).toHaveBeenCalledExactlyOnceWith(AGENT_ID, {
+      tool_name: "read_file",
+      expected_revision: 1,
+    });
+    wrapper.unmount();
+  });
+});
+
 describe("AssemblyDetail lifecycle actions", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -172,6 +455,40 @@ describe("AssemblyDetail lifecycle actions", () => {
   afterEach(() => {
     setAbilityControlClientFactory(null);
     setAgentControlClientFactory(null);
+  });
+
+  it("reads and conditionally saves the stopped agent's model endpoint", async () => {
+    const model = {
+      project_id: PROJECT_ID,
+      agent_id: AGENT_ID,
+      project_version: 5,
+      endpoint_name: "original",
+      endpoints: ["original", "new"],
+      editable: true,
+    };
+    const save = vi.fn(async () => ({ ...model, endpoint_name: "new" }));
+    setAgentClient({
+      get: vi.fn(async () => stoppedView()),
+      modelEndpoint: vi.fn(async () => model),
+      setModelEndpoint: save,
+    });
+    const wrapper = await mountDetail();
+    const details = wrapper.get<HTMLDetailsElement>("details");
+    details.element.open = true;
+    await details.trigger("toggle");
+    await flushPromises();
+    const select = details.get<HTMLSelectElement>("select");
+    expect(select.element.value).toBe("original");
+    await select.setValue("new");
+    await details.get("form").trigger("submit");
+    await flushPromises();
+    expect(save).toHaveBeenCalledWith(AGENT_ID, {
+      endpoint_name: "new",
+      expected_endpoint_name: "original",
+      expected_revision: 5,
+    });
+    expect(details.text()).toContain("It will apply at the next start.");
+    wrapper.unmount();
   });
 
   it("shows the agent identity and a stop action while it is online", async () => {

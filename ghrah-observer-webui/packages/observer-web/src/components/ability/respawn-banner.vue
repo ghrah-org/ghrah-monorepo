@@ -24,7 +24,10 @@ const removedText = computed(() => (props.pendingRemoved ?? []).join(", "));
 
 <template>
   <div class="respawn-banner">
-    <p v-if="status === 'unobserved'" class="respawn-note" role="status">
+    <p v-if="status === 'stopped'" class="respawn-note" role="status">
+      {{ t("assembly.state.stopped") }}
+    </p>
+    <p v-else-if="status === 'unobserved'" class="respawn-note" role="status">
       {{ t("assembly.state.unobserved") }}
     </p>
     <p v-else-if="status === 'unmaterialized'" class="respawn-note" role="status">

@@ -31,6 +31,7 @@ export interface TranscriptRoom extends RoomTarget {
   entries: TranscriptEntryView[];
   turns: Map<string, TurnCardView>;
   nextBeforeSeq: number | null;
+  archiveThroughSeq: number;
   historyGap: number | null;
   nextSinceSeq: number | null;
   latestSeq: number;
@@ -92,6 +93,7 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
         entries: [],
         turns: new Map(),
         nextBeforeSeq: null,
+        archiveThroughSeq: 0,
         historyGap: null,
         nextSinceSeq: null,
         latestSeq: 0,
@@ -246,6 +248,7 @@ export const useTranscriptStore = defineStore("ghrah-transcript", () => {
     }
     state.turns = turns;
     if (mode === "initial" || mode === "older") state.nextBeforeSeq = page.next_before_seq;
+    if (page.archive_through_seq !== undefined) state.archiveThroughSeq = page.archive_through_seq;
     if (mode === "initial" || mode === "gap") state.historyGap = historyGap;
     if (mode === "initial") {
       state.nextSinceSeq = page.latest_seq;

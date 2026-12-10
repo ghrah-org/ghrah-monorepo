@@ -191,7 +191,7 @@ describe("AssemblyPanel", () => {
     expect(wrapper.text()).toContain("1 running");
     await wrapper.get("li button").trigger("click");
     await vi.waitFor(() => expect(wrapper.text()).toContain("1 grants"));
-    expect(wrapper.text()).toContain("Grant policy merge, 0 rules");
+    expect(wrapper.text()).toContain("Grant policy Merge, 0 rules");
     expect(adminRead).toHaveBeenCalledWith("a1");
     expect(wrapper.text()).not.toContain("Needs restart");
     expect(wrapper.find("form").exists()).toBe(false);
@@ -288,7 +288,7 @@ describe("AssemblyPanel", () => {
     wrapper.unmount();
   });
 
-  it("shows committed and ungranted package groups without assembly controls", async () => {
+  it("shows the selected committed version without assembly controls", async () => {
     const agentPackageGroups = vi.fn(async () => ({
       format: "ghrah.ability-control.package-groups.v1",
       scope: "agent",
@@ -377,9 +377,9 @@ describe("AssemblyPanel", () => {
     await flushPromises();
     expect(agentPackageGroups).toHaveBeenCalledWith("a1");
     expect(wrapper.text()).toContain("Reader");
-    expect(wrapper.text()).toContain("Not committed");
-    expect(wrapper.text()).toContain("Not granted");
+    expect(wrapper.text()).not.toContain("Not committed");
     expect(wrapper.text()).toContain("Committed");
+    expect(wrapper.text()).toContain("Selected");
     expect(wrapper.text()).toContain("Granted as reader");
     expect(wrapper.text()).toContain("no longer in the distribution");
     expect(wrapper.text()).not.toContain(

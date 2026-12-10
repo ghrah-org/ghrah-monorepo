@@ -40,7 +40,9 @@ import asyncio
 import copy
 import json
 import logging
-from collections.abc import Callable, Iterator
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
@@ -61,6 +63,7 @@ from ghrah.ability.surface.assembly import SurfaceAssemblyError
 from ghrah.agents.runner import AgentRunner
 from ghrah.chat.content import ContentBlock, TextBlock, block_to_dict, blocks_from_dicts
 from ghrah.chat.message import ChatMessage
+from ghrah.chat.stream_fold import PREVIEW_CHARS, PREVIEW_INTERVAL_S, StreamFold, iter_llm_events
 from ghrah.context import recovery
 from ghrah.context.action_session import ActionSession
 from ghrah.context.assembly.clock import CURRENT_TIME, read_clock
@@ -92,12 +95,19 @@ from ghrah.context.manager import (
     DeliverySessionUnavailableError,
     is_request_start,
 )
+from ghrah.context.persistence.changes import ContextChanges
 from ghrah.context.turn import (
     CompactClaimedError,
     RollbackTarget,
     TurnCloseStatus,
     TurnClosure,
     TurnRevokedError,
+)
+from ghrah.context.turn_pause import (
+    HardPauseRequestedError,
+    PauseCheckpoint,
+    TurnPausedError,
+    pause_for,
 )
 from ghrah.context.window import RequestBudgetError, parse_vendor_window_tokens
 from ghrah.core.ability_protocol import AbilityProtocol, ExecutorProtocol
@@ -115,6 +125,7 @@ from ghrah.core.events import (
     BranchDeletedEvent,
     ContextUsageUpdatedEvent,
     CoreEvent,
+    GenerationPreviewEvent,
     SessionActivatedEvent,
     SessionArchivedEvent,
     SessionCreatedEvent,
@@ -762,6 +773,7 @@ class ActorAgent:
         input_loader: TurnInputLoader | None = None,
         register_consumed: ConsumedInputRegistrar | None = None,
         scoped_branch: bool = False,
+        checkpoint: PauseCheckpoint | None = None,
     ) -> AgentMessage:
         """从指定持久 Head 的下一轮继续，不重注入输入，不重放已提交工具。"""
 
@@ -782,27 +794,77 @@ class ActorAgent:
                         or cm.get_active_session_branch().branch_id != branch_id
                     ):
                         raise RuntimeError("In-memory session head changed before resume")
+                    if checkpoint is not None:
+                        await cm.attach_claimed_turn(
+                            turn_id=message.metadata["turn_id"],
+                            session_id=session_id,
+                            opener_delivery_id=message.metadata["delivery_id"],
+                        )
                     if message.metadata.get("execute_ability"):
                         await self._restore_pending_tools()
-                        return await self._finish_command_result(
-                            message, cm.active_head.action_results[-1]["action_result"]
+                        results = cm.active_head.action_results
+                        result = (
+                            results[-1]["action_result"]
+                            if results
+                            else ActionResult(
+                                outcome=ActionOutcome.FAILURE, data={"error": "turn_paused"}
+                            )
                         )
-                    if self.config.max_iterations == 0:
+                        return await self._finish_command_result(message, result)
+                    if checkpoint is None and self.config.max_iterations == 0:
                         raise RuntimeError("Resume requires a non-zero iteration budget")
-                    await self._ensure_llm()
-                    await self._restore_pending_tools()
                     self._iteration_state.max_iterations = self.config.max_iterations
                     self._iteration_state.reset()
-                    if cm.active_head.action_results:
-                        self._iteration_state.last_action_result = cm.active_head.action_results[
+                    last_action = cm.active_head
+                    if checkpoint is not None:
+                        self._iteration_state.iteration = checkpoint.iteration
+                        self._iteration_state.max_iterations = checkpoint.max_iterations
+                        last_action = next(
+                            (
+                                node
+                                for node in reversed(cm.get_history())
+                                if node.turn_id == cm.active_turn_id
+                                and node.metadata.get("node_kind")
+                                not in {
+                                    "compact",
+                                    "turn_pause",
+                                    "incomplete",
+                                }
+                            ),
+                            cm.active_head,
+                        )
+                        await self._pause_boundary(
+                            checkpoint.accumulated_data,
+                            checkpoint.emergency_halvings,
+                            finish_response=checkpoint.finish_response,
+                            max_iterations_hook_pending=checkpoint.max_iterations_hook_pending,
+                            closing_ability=checkpoint.closing_ability,
+                        )
+                    if last_action.action_results:
+                        self._iteration_state.last_action_result = last_action.action_results[
                             -1
                         ].get("action_result")
+                    if checkpoint is not None and checkpoint.finish_response:
+                        return await self._finish_response(message)
+                    try:
+                        await self._turn_work(self._ensure_llm())
+                    except HardPauseRequestedError:
+                        assert checkpoint is not None
+                        await self._pause_boundary(
+                            checkpoint.accumulated_data,
+                            checkpoint.emergency_halvings,
+                            max_iterations_hook_pending=checkpoint.max_iterations_hook_pending,
+                            closing_ability=checkpoint.closing_ability,
+                        )
+                        raise
+                    await self._restore_pending_tools()
                     self._drive_active = True
                     if self.config.include_turn_number and self._is_user_turn_input(message):
                         self._user_turn_scope = object()
                     try:
                         await self._drive_loop(
                             resuming=True,
+                            **({"checkpoint": checkpoint} if checkpoint is not None else {}),
                             delivery_context={
                                 **{
                                     key: message.metadata[key]
@@ -817,7 +879,13 @@ class ActorAgent:
                         self._user_turn_scope = None
                     return await self._finish_response(message)
             finally:
-                # 续跑失败也要丢弃本轮压缩请求，避免下一轮意外压缩。
+                if checkpoint is not None and cm.active_turn_id == message.metadata["turn_id"]:
+                    await cm.finish_received_turn(
+                        status="interrupted",
+                        closing_kind="cancelled",
+                        end_node_id=cm.active_head.id,
+                        revoked=True,
+                    )
                 cm.consume_compact_request()
 
         return await self._runner.run(operation)
@@ -854,6 +922,9 @@ class ActorAgent:
         convergence = None
         try:
             cm.check_turn_revoked()
+            self._iteration_state.max_iterations = self.config.max_iterations
+            self._iteration_state.reset()
+            await self._pause_boundary()
             if active is not None:
                 await self._publish_turn_event(
                     TurnOpenedEvent(
@@ -963,7 +1034,12 @@ class ActorAgent:
                     self._user_turn_started_at = read_clock()
                 self._assembly.on_event(session_id, InjectionEvent.USER_TURN_START)
             # 确保LLM已初始化（但不再直接传递给 context）
-            await self._ensure_llm()
+            try:
+                await self._turn_work(self._ensure_llm())
+            except HardPauseRequestedError:
+                await self._pause_boundary()
+                raise
+            await self._pause_boundary()
             cm = self._context_manager
             cm.check_turn_revoked()
             input_metadata = {
@@ -1079,8 +1155,9 @@ class ActorAgent:
             call, services = self._build_ability_call(
                 self._abilities[name], invocation["args"], {}, tool_call_id=call_id
             )
-            result = await self._ability_executor.execute_ability(
-                self._abilities[name], call, services
+            cm.execution_phase = "tools"
+            result = await self._turn_work(
+                self._ability_executor.execute_ability(self._abilities[name], call, services)
             )
             results = [{"ability_name": name, "tool_call_id": call_id, "action_result": result}]
             if result.data.get("await_reply"):
@@ -1090,7 +1167,7 @@ class ActorAgent:
                     llm_metadata={"pending_tool_replies": True, "pending_tool_call_ids": [call_id]},
                 )
                 cm.begin_iteration()
-                await self._await_tool_results(results)
+                await self._turn_work(self._await_tool_results(results))
             self._add_tool_results(results)
             node = await cm.commit_iteration_async(ability_names=[name], action_results=results)
             from ghrah.context.persistence.serialization import serialize_branch, serialize_node
@@ -1103,6 +1180,9 @@ class ActorAgent:
                 )
             )
             return await self._finish_command_result(message, results[0]["action_result"])
+        except HardPauseRequestedError:
+            await self._pause_boundary()
+            raise
         finally:
             cm.ensure_iteration_closed()
 
@@ -1161,11 +1241,105 @@ class ActorAgent:
 
         return await self._runner.run(compact_if_idle)
 
+    async def _turn_work[T](self, operation: Awaitable[T]) -> T:
+        control = pause_for(self._context_manager)
+        return await operation if control is None else await control.run(operation)
+
+    async def _pause_boundary(
+        self,
+        accumulated_data: dict[str, Any] | None = None,
+        emergency_halvings: int = 0,
+        *,
+        finish_response: bool = False,
+        max_iterations_hook_pending: bool = False,
+        closing_ability: str | None = None,
+    ) -> None:
+        control = pause_for(self._context_manager)
+        if control is None or control.mode is None:
+            return
+        cm = self._context_manager
+        cm.check_turn_revoked()
+        state = self._iteration_state
+
+        async def save(changes: ContextChanges | None) -> None:
+            branch = cm.get_active_session_branch()
+            node_id = changes.nodes[0].id if changes is not None else cm.active_head.id
+            if changes is None and self._scheduled_assembly_scope is not None:
+                changes = ContextChanges(
+                    agent_name=self.config.effective_agent_id, branches=(branch,)
+                )
+            await control.commit(
+                PauseCheckpoint(
+                    node_id=node_id,
+                    branch_id=branch.branch_id,
+                    iteration=state.iteration,
+                    max_iterations=state.max_iterations,
+                    accumulated_data=accumulated_data or {},
+                    emergency_halvings=emergency_halvings,
+                    finish_response=finish_response,
+                    max_iterations_hook_pending=max_iterations_hook_pending,
+                    closing_ability=closing_ability,
+                ),
+                changes,
+            )
+
+        if control.mode == "hard":
+            messages = cm.pending_iteration_messages()
+            open_calls = {call.id: call.name for message in messages for call in message.tool_calls}
+            if cm.active_head.metadata.get("pending_tool_replies"):
+                open_calls.update(
+                    dict.fromkeys(cm.active_head.metadata.get("pending_tool_call_ids", []), "")
+                )
+            completed = [
+                entry
+                for entry in control.tool_results
+                if entry["tool_call_id"] in open_calls
+                and not entry["action_result"].data.get("await_reply")
+            ]
+            answered = {
+                result.tool_call_id for message in messages for result in message.tool_results
+            }
+            if open_calls and not cm.in_iteration:
+                cm.begin_iteration()
+            self._add_tool_results(
+                [entry for entry in completed if entry["tool_call_id"] not in answered]
+            )
+            answered.update(entry["tool_call_id"] for entry in completed)
+            interrupted_calls = [call_id for call_id in open_calls if call_id not in answered]
+            if interrupted_calls:
+                cm.add_messages(
+                    [
+                        ChatMessage.tool(
+                            tool_call_id=call_id,
+                            name=open_calls[call_id],
+                            content="Tool call interrupted",
+                            success=False,
+                            error="turn_paused",
+                        )
+                        for call_id in interrupted_calls
+                    ]
+                )
+            if cm.in_iteration:
+                from ghrah.context.persistence.serialization import serialize_branch, serialize_node
+
+                node = await cm.commit_pause_checkpoint(save, interrupted_calls)
+                await self._publish_turn_event(
+                    ActionChainUpdatedEvent(
+                        agent_name=self.config.name,
+                        node=serialize_node(node),
+                        branch=serialize_branch(cm.get_active_session_branch()),
+                    )
+                )
+                raise TurnPausedError(control.turn_id)
+        await save(None)
+        raise TurnPausedError(control.turn_id)
+
     async def _drive_loop(
         self,
         delivery_context: dict[str, Any] | None = None,
         *,
         resuming: bool = False,
+        checkpoint: PauseCheckpoint | None = None,
     ) -> None:
         """核心驱动循环 — 每次迭代执行一个 action。
 
@@ -1182,29 +1356,53 @@ class ActorAgent:
         compact 回合及 HITL 等待期间保持持久注入未消费。
         """
         cm = self._context_manager
-        accumulated_data: dict[str, Any] = {}
-        # 紧急压缩阶梯：驱动循环级状态，跨 rollback 存活
-        emergency_halvings = 0
+        accumulated_data = dict(checkpoint.accumulated_data) if checkpoint else {}
+        emergency_halvings = checkpoint.emergency_halvings if checkpoint else 0
+        if checkpoint is not None and (
+            checkpoint.max_iterations_hook_pending or checkpoint.closing_ability is not None
+        ):
+            await self._finish_at_iteration_limit(
+                accumulated_data,
+                emergency_halvings,
+                delivery_context,
+                closing_ability=checkpoint.closing_ability,
+            )
+            return
 
         while self._iteration_state.should_continue:
             cm.check_turn_revoked()
+            await self._pause_boundary(accumulated_data, emergency_halvings)
+            control = pause_for(self._context_manager)
+            if control is not None:
+                control.tool_results.clear()
             # 0. compact 触发——位于BEFORE_ACTION hook 之前：
             # compact 回合不执行任何 agent 级HookPoint。
             # 命中后执行 compact 例程替代本轮 _action：
             # 不排空消息队列、不计 max_iterations、不 advance。
             if cm.check_compact_trigger():
                 trigger_source = "manual" if cm.compact_requested else "threshold"
-                await self._run_compact_round(
-                    trigger_source,
-                    protect_current_request=resuming or self._iteration_state.iteration > 0,
-                )
+                try:
+                    await self._turn_work(
+                        self._run_compact_round(
+                            trigger_source,
+                            protect_current_request=resuming or self._iteration_state.iteration > 0,
+                        )
+                    )
+                except HardPauseRequestedError:
+                    await self._pause_boundary(accumulated_data, emergency_halvings)
+                    raise
                 continue
 
             # 1. BEFORE_ACTION hook（drive_loop 级）
             before_call, before_services = self._build_hook_call(accumulated_data)
-            hook_result = await self._run_hooks(
-                HookPoint.BEFORE_ACTION, before_call, before_services
-            )
+            try:
+                hook_result = await self._turn_work(
+                    self._run_hooks(HookPoint.BEFORE_ACTION, before_call, before_services)
+                )
+            except HardPauseRequestedError:
+                await self._pause_boundary(accumulated_data, emergency_halvings)
+                raise
+            await self._pause_boundary(accumulated_data, emergency_halvings)
             if hook_result is not None:
                 if hook_result.modified_context:
                     accumulated_data.update(hook_result.modified_context)
@@ -1215,6 +1413,7 @@ class ActorAgent:
                             accumulated_data,
                             hook_result.route_to,
                             delivery_context=delivery_context,
+                            emergency_halvings=emergency_halvings,
                         )
                     break
 
@@ -1238,7 +1437,9 @@ class ActorAgent:
                     for incoming in inputs:
                         registrar(incoming.metadata["delivery_id"])
                 # 3. 执行 _action（包含 LLM 调用 + tool 执行）
-                action_output = await self._action(accumulated_data)
+                action_output = await self._turn_work(
+                    self._action(accumulated_data, delivery_context)
+                )
                 action_results = action_output["results"]
                 llm_meta_for_node = action_output.get("llm_metadata", {})
 
@@ -1307,6 +1508,9 @@ class ActorAgent:
                     cumulative["cache_read_tokens"] += current_usage.get("cache_read_tokens", 0)
                     cumulative["cache_write_tokens"] += current_usage.get("cache_write_tokens", 0)
                     accumulated_data["cumulative_token_usage"] = cumulative
+            except HardPauseRequestedError:
+                await self._pause_boundary(accumulated_data, emergency_halvings)
+                raise
             except TurnRevokedError, DeliverySessionUnavailableError:
                 raise
             except Exception as e:
@@ -1380,11 +1584,19 @@ class ActorAgent:
                         for msg in iteration_drained_messages:
                             if msg.metadata.get("delivery_id"):
                                 await self._message_queue.put(msg)
-                    await self._run_compact_round(
-                        "emergency",
-                        budget_override=budget_override,
-                        protect_current_request=resuming or self._iteration_state.iteration > 0,
-                    )
+                    await self._pause_boundary(accumulated_data, emergency_halvings)
+                    try:
+                        await self._turn_work(
+                            self._run_compact_round(
+                                "emergency",
+                                budget_override=budget_override,
+                                protect_current_request=resuming
+                                or self._iteration_state.iteration > 0,
+                            )
+                        )
+                    except HardPauseRequestedError:
+                        await self._pause_boundary(accumulated_data, emergency_halvings)
+                        raise
                     continue
 
                 error_call, error_services = self._build_hook_call(accumulated_data)
@@ -1407,10 +1619,27 @@ class ActorAgent:
             else:
                 self._iteration_state.last_action_result = None
 
+            iter_state = self._iteration_state
+            at_iteration_limit = (
+                not iter_state.is_unlimited
+                and iter_state.iteration + 1 >= iter_state.max_iterations
+            )
             after_call, after_services = self._build_hook_call(
                 accumulated_data, ability_name=last_ability_name
             )
-            hook_result = await self._run_hooks(HookPoint.AFTER_ACTION, after_call, after_services)
+            try:
+                hook_result = await self._turn_work(
+                    self._run_hooks(HookPoint.AFTER_ACTION, after_call, after_services)
+                )
+            except HardPauseRequestedError:
+                if not at_iteration_limit:
+                    iter_state.advance()
+                await self._pause_boundary(
+                    accumulated_data,
+                    emergency_halvings,
+                    max_iterations_hook_pending=at_iteration_limit,
+                )
+                raise
             if hook_result is not None:
                 if hook_result.modified_context:
                     accumulated_data.update(hook_result.modified_context)
@@ -1422,24 +1651,50 @@ class ActorAgent:
                     break
 
             # 6. 检查最大迭代
-            iter_state = self._iteration_state
-            if (
-                not iter_state.is_unlimited
-                and iter_state.iteration + 1 >= iter_state.max_iterations
-            ):
-                max_call, max_services = self._build_hook_call(accumulated_data)
-                max_hook_result = await self._run_hooks(
-                    HookPoint.ON_MAX_ITERATIONS, max_call, max_services
+            if at_iteration_limit:
+                await self._finish_at_iteration_limit(
+                    accumulated_data, emergency_halvings, delivery_context
                 )
-                if max_hook_result is not None and max_hook_result.route_to:
-                    await self._execute_routed_ability(
-                        accumulated_data,
-                        max_hook_result.route_to,
-                        delivery_context=delivery_context,
-                    )
                 break
 
-            self._iteration_state.advance()
+            iter_state.advance()
+
+    async def _finish_at_iteration_limit(
+        self,
+        accumulated_data: dict[str, Any],
+        emergency_halvings: int,
+        delivery_context: dict[str, Any] | None,
+        *,
+        closing_ability: str | None = None,
+    ) -> None:
+        """完成迭代预算用尽后的收尾，允许从尚未执行的步骤继续。"""
+        if closing_ability is None:
+            await self._pause_boundary(
+                accumulated_data, emergency_halvings, max_iterations_hook_pending=True
+            )
+            call, services = self._build_hook_call(accumulated_data)
+            try:
+                result = await self._turn_work(
+                    self._run_hooks(HookPoint.ON_MAX_ITERATIONS, call, services)
+                )
+            except HardPauseRequestedError:
+                await self._pause_boundary(
+                    accumulated_data, emergency_halvings, finish_response=True
+                )
+                raise
+            closing_ability = result.route_to if result is not None else None
+
+        if closing_ability:
+            await self._pause_boundary(
+                accumulated_data, emergency_halvings, closing_ability=closing_ability
+            )
+            await self._execute_routed_ability(
+                accumulated_data,
+                closing_ability,
+                delivery_context=delivery_context,
+                emergency_halvings=emergency_halvings,
+            )
+        await self._pause_boundary(accumulated_data, emergency_halvings, finish_response=True)
 
     async def _run_compact_round(
         self,
@@ -1740,7 +1995,94 @@ class ActorAgent:
                 return UserTurnContext(number, "waiting_for_approval", pending)
         return UserTurnContext(number, state)
 
-    async def _action(self, accumulated_data: dict[str, Any]) -> dict[str, Any]:
+    async def _stream_model_response(
+        self,
+        llm: Any,
+        messages: list[Any],
+        delivery_context: dict[str, Any] | None,
+    ) -> Any:
+        """消费一次模型调用并发布临时生成预览。
+
+        适配器有原生流时，按时间或文本长度合并模型正文/推理并发出独立字段的快照。没有原生流时
+        不发快照，整段响应仍走原来的提交路径。取消时关闭流并不把半截正文落账。
+        """
+        generation_id = uuid.uuid4().hex
+        fold = StreamFold()
+        cursor = 0
+        last_emit = 0.0
+        last_text = ""
+        last_reasoning = ""
+
+        async def emit(status: str, text: str, reasoning: str) -> None:
+            nonlocal cursor, last_emit, last_text, last_reasoning
+            now = time.monotonic()
+            grown = max(0, len(text) - len(last_text)) + max(
+                0, len(reasoning) - len(last_reasoning)
+            )
+            if status == "open" and (
+                not (text or reasoning)
+                or (text == last_text and reasoning == last_reasoning)
+                or (cursor > 0 and (now - last_emit) < PREVIEW_INTERVAL_S and grown < PREVIEW_CHARS)
+            ):
+                return
+            cursor += 1
+            last_emit = now
+            last_text = text
+            last_reasoning = reasoning
+            try:
+                await self._event_publisher.publish(
+                    GenerationPreviewEvent(
+                        agent_name=self.config.name,
+                        generation_id=generation_id,
+                        delivery_context=dict(delivery_context or {}),
+                        cursor=cursor,
+                        text=text,
+                        reasoning=reasoning,
+                        status=status,
+                    )
+                )
+            except Exception:
+                logger.warning(
+                    "ActorAgent[%s]: failed to publish generation preview: %s",
+                    self.config.name,
+                    status,
+                    exc_info=True,
+                )
+
+        try:
+            async for event in iter_llm_events(llm, messages):
+                fold.add(event)
+                if event.response is None:
+                    await emit("open", fold.visible_text, fold.visible_reasoning)
+            response = fold.finish()
+            if cursor > 0:
+                # 仅推理的响应会被补全重试或空正文替代，必须先撤销其临时预览。
+                status = (
+                    "completed" if response.tool_calls or response.text.strip() else "cancelled"
+                )
+                if status == "completed":
+                    # 关联 ID 随响应元数据进入 Core 节点；正式 Room 消息引用同一 ID。
+                    response.response_metadata["generation_id"] = generation_id
+                await emit(status, response.text or "", fold.visible_reasoning)
+            return response
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None:
+                while task.cancelling():
+                    task.uncancel()
+            if cursor > 0:
+                await emit("cancelled", fold.visible_text, fold.visible_reasoning)
+            raise
+        except Exception:
+            if cursor > 0:
+                await emit("failed", fold.visible_text, fold.visible_reasoning)
+            raise
+
+    async def _action(
+        self,
+        accumulated_data: dict[str, Any],
+        delivery_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """执行一次 action：调用 LLM → 解析响应 → 执行 abilities。
 
         多个 tool_calls 使用 asyncio.gather 并行执行，
@@ -1794,7 +2136,9 @@ class ActorAgent:
         messages = assembly.messages
         request_history = cm.request_history()
         envelope = assembly.envelope(request_history, self._bound_tools)
-        llm_response: LLMResponseProtocol = await llm.generate(messages)
+        llm_response: LLMResponseProtocol = await self._stream_model_response(
+            llm, messages, delivery_context
+        )
         self._assembly.acknowledge(session_id, assembly)
         self._user_turn_started_at = None
         self._assembly.discard(session_id, CURRENT_TIME.name)
@@ -1840,7 +2184,7 @@ class ActorAgent:
             if refreshed.budget is not None:
                 retry_record["budget"] = refreshed.budget
             envelope["retries"].append(retry_record)
-            llm_response = await llm.generate(retry_messages)
+            llm_response = await self._stream_model_response(llm, retry_messages, delivery_context)
             llm_responses.append(llm_response)
 
         # 2.5 提取 LLM 响应 metadata
@@ -1949,6 +2293,9 @@ class ActorAgent:
                 invocation_factory=self._build_ability_call,
             )
 
+            control = pause_for(self._context_manager)
+            if control is not None:
+                control.tool_results[:] = results
             if any(entry["action_result"].data.get("await_reply") for entry in results):
                 # 同步等待必须在准备消息与执行状态同事务提交后发生。
                 from ghrah.context.persistence.serialization import serialize_branch, serialize_node
@@ -2124,6 +2471,7 @@ class ActorAgent:
         ability_name: str,
         *,
         delivery_context: dict[str, Any] | None = None,
+        emergency_halvings: int = 0,
     ) -> None:
         """执行路由目标的 ability（用于 BEFORE_ACTION 和 ON_MAX_ITERATIONS 的强制路由）。"""
         cm = self._context_manager
@@ -2140,7 +2488,10 @@ class ActorAgent:
                 ability_name,
             )
             call, services = self._build_ability_call(ability, {}, accumulated_data)
-            action_result = await self._ability_executor.execute_ability(ability, call, services)
+            cm.execution_phase = "tools"
+            action_result = await self._turn_work(
+                self._ability_executor.execute_ability(ability, call, services)
+            )
             logger.debug(
                 "ActorAgent[%s] routed ability '%s' finished with %s",
                 self.config.name,
@@ -2155,6 +2506,9 @@ class ActorAgent:
                     {"delivery_context": dict(delivery_context)} if delivery_context else None
                 ),
             )
+        except HardPauseRequestedError:
+            await self._pause_boundary(accumulated_data, emergency_halvings, finish_response=True)
+            raise
         except TurnRevokedError:
             # 中止是控制流，不是路由失败：不得创建 retry-* 分支或写链。
             raise

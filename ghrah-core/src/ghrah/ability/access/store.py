@@ -35,7 +35,11 @@ from ghrah.protocol.ability_tree import (
 )
 from pydantic import ConfigDict, TypeAdapter
 
-from ghrah.ability.access.backends import admission_for, file_member_paths
+from ghrah.ability.access.backends import (
+    admission_for,
+    default_grant_roots_within,
+    file_member_paths,
+)
 from ghrah.ability.access.errors import AccessError, SkillAccessError
 from ghrah.ability.access.facts import request_facts, stored_facts
 from ghrah.ability.content import (
@@ -482,6 +486,15 @@ class AbilityAccessStore:
         row = await self._row("ability_agents", "id=?", agent)
         if row is None or row["revision"] != expected:
             raise AccessError("conflict")
+        owner = self._startup_context.get()
+        owns_startup = (
+            owner is not None and owner[0] == agent and owner[2] is asyncio.current_task()
+        )
+        if actor.source == "admin" and not owns_startup:
+            # 启动已读取授权，阻止并发写入被本次装配使用的旧事实覆盖。
+            pending = await self._row("ability_registrations", "agent=? AND state='pending'", agent)
+            if pending is not None:
+                raise AccessError("conflict")
         revision = expected + 1
         await self._db.execute(
             "UPDATE ability_agents SET revision=? WHERE scope=? AND id=?",
@@ -502,8 +515,7 @@ class AbilityAccessStore:
                 policy,
             ),
         )
-        owner = self._startup_context.get()
-        if owner is not None and owner[0] == agent and owner[2] is asyncio.current_task():
+        if owns_startup and owner is not None:
             await self._db.execute(
                 "UPDATE ability_registrations SET owned_revision=? "
                 "WHERE scope=? AND agent=? AND token=? AND state='pending'",
@@ -618,6 +630,13 @@ class AbilityAccessStore:
                 "DELETE FROM ability_registrations WHERE scope=? AND agent=? AND state='active'",
                 (self.scope_id, agent),
             )
+
+    async def active_registration_revision(self, actor: AccessIdentity, agent: str) -> int | None:
+        """读取当前运行代次完成启动装配时的关系修订。"""
+        self._require_operator(actor)
+        async with self._tx():
+            row = await self._row("ability_registrations", "agent=? AND state='active'", agent)
+            return int(row["owned_revision"]) if row is not None else None
 
     async def commit_version(self, actor: AccessIdentity, version: AbilityVersion) -> None:
         """提交确定定义；相同版本幂等，不扫描来源或自动给 Agent 授权。
@@ -954,7 +973,12 @@ class AbilityAccessStore:
         return await self._view(agent)
 
     async def write_grant(
-        self, actor: AccessIdentity, agent: str, change: GrantAbilityRequest
+        self,
+        actor: AccessIdentity,
+        agent: str,
+        change: GrantAbilityRequest,
+        *,
+        deployment_roots: tuple[str, ...] | None = None,
     ) -> int:
         """写入一次获授变更并返回关系修订；相同事实不产生新历史。
 
@@ -966,6 +990,7 @@ class AbilityAccessStore:
             actor: 操作员身份；写入来源取 ``actor.source``。
             agent: Agent 标识。
             change: 获授变更请求。
+            deployment_roots: 管理入口的部署边界，也用于为路径成员补齐默认根。
 
         Returns:
             写入后的关系修订；无实际变化时返回当前修订。
@@ -987,10 +1012,27 @@ class AbilityAccessStore:
                 facts = request_facts(definition, change)
             except ValueError as error:
                 raise AccessError("invalid_change") from error
+            previous = await self._row("ability_grants", "agent=? AND alias=?", agent, change.alias)
+            same_instance = previous is not None and previous["instance"] == change.instance_id
             if any(not Path(root).is_absolute() for root in change.allowed_roots):
                 raise AccessError("invalid_change")
-            roots = sorted({str(Path(root).resolve()) for root in change.allowed_roots})
             members = sorted(facts.members)
+            needs_paths = any(file_member_paths(definition, member) for member in members)
+            try:
+                roots = sorted({str(Path(root).resolve()) for root in change.allowed_roots})
+                permitted = [instance["root"]] if instance["root"] else []
+                if needs_paths and deployment_roots is not None:
+                    permitted = default_grant_roots_within(instance["root"], deployment_roots)
+                    if not roots:
+                        existing = json.loads(previous["roots"]) if same_instance else []
+                        roots = (
+                            sorted({str(Path(root).resolve()) for root in existing}) or permitted
+                        )
+                within_ceiling = all(
+                    any(Path(root).is_relative_to(limit) for limit in permitted) for root in roots
+                )
+            except (OSError, RuntimeError, ValueError) as error:
+                raise AccessError("invalid_change") from error
             content = sorted(facts.content)
             axes = facts.normalized_axes()
             manifest = json.loads(version["manifest"])
@@ -999,14 +1041,10 @@ class AbilityAccessStore:
                 not set(members) <= operations
                 or not set(content) <= set(manifest)
                 or not (members or content)
-                or (
-                    any(file_member_paths(definition, member) for member in members)
-                    and (not roots or not instance["root"])
-                )
-                or not all(Path(root).is_relative_to(instance["root"]) for root in roots)
+                or (needs_paths and not roots)
+                or not within_ceiling
             ):
                 raise AccessError("invalid_change")
-            previous = await self._row("ability_grants", "agent=? AND alias=?", agent, change.alias)
             if previous and (
                 previous["instance"] == change.instance_id
                 and json.loads(previous["members"]) == members
@@ -1023,6 +1061,33 @@ class AbilityAccessStore:
                 instance["digest"],
                 change.policy,
             )
+            if same_instance:
+                await self._db.execute(
+                    "UPDATE ability_grants SET members=?,roots=?,revision=?,content=?,axes=?,"
+                    "source=? WHERE scope=? AND agent=? AND alias=?",
+                    (
+                        json.dumps(members),
+                        json.dumps(roots),
+                        revision,
+                        json.dumps(content),
+                        json.dumps(axes),
+                        actor.source,
+                        self.scope_id,
+                        agent,
+                        change.alias,
+                    ),
+                )
+                await self._db.execute(
+                    "DELETE FROM ability_tools WHERE scope=? AND agent=? AND alias=? "
+                    "AND member NOT IN (SELECT value FROM json_each(?))",
+                    (self.scope_id, agent, change.alias, json.dumps(members)),
+                )
+                await self._db.execute(
+                    "UPDATE ability_tools SET grant_revision=? "
+                    "WHERE scope=? AND agent=? AND alias=?",
+                    (revision, self.scope_id, agent, change.alias),
+                )
+                return revision
             await self._remove_grant(agent, change.alias)
             await self._db.execute(
                 "INSERT INTO ability_grants VALUES(?,?,?,?,?,?,?,?,?,?)",

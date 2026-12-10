@@ -12,12 +12,12 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from functools import partial
 from math import floor
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import aiosqlite
@@ -69,6 +69,7 @@ from ghrah.context.persistence.serialization import deserialize_action_results
 from ghrah.context.persistence.sqlite_backend import SqliteBackend
 from ghrah.context.persistence.sqlite_read import SqliteReadDomain, StorageScopeMismatchError
 from ghrah.context.persistence.sqlite_turn_store import SqliteTurnStore
+from ghrah.context.turn_pause import PauseCheckpoint, PauseMode
 
 _SCOPE_COLUMN = "project_id"
 
@@ -650,6 +651,7 @@ class SqliteMessageStore(SqliteTurnStore):
                     "JOIN turns t ON t.turn_id=d.turn_id "
                     "JOIN mm_messages m ON m.message_id=d.message_id "
                     "WHERE d.turn_id=? AND t.status IN ('open','waiting_hitl') "
+                    "AND json_extract(t.metadata, '$.pause.checkpoint') IS NULL "
                     "AND d.state='pending' AND d.consumed_node_id IS NULL "
                     "AND d.delivery_policy='inject' AND d.blocked_reason IS NULL AND d.parked=0 "
                     "ORDER BY d.seq",
@@ -768,7 +770,7 @@ class SqliteMessageStore(SqliteTurnStore):
                     row is None
                     or row["state"] != DeliveryState.PENDING.value
                     or (
-                        not row["resume_requested"]
+                        not (row["resume_requested"] or row["pause_metadata"])
                         and (row["turn_id"] is not None or row["consumed_node_id"] is not None)
                     )
                 ):
@@ -777,7 +779,21 @@ class SqliteMessageStore(SqliteTurnStore):
                 record = await self._read_message(db, row["message_id"])
                 target_session = row["target_session_id"]
                 resume_node = None
-                if row["resume_requested"]:
+                checkpoint = None
+                if row["pause_metadata"]:
+                    pause = json.loads(row["pause_metadata"])
+                    paused = await self._turn_delivery(db, agent_id, row["turn_id"])
+                    assert paused is not None
+                    try:
+                        if not session_aware:
+                            raise ValueError("atomic_receiver_required")
+                        checkpoint = await self._paused_checkpoint(db, paused, pause)
+                    except ValueError as exc:
+                        pause.pop("resume", None)
+                        pause["resume_error"] = str(exc)
+                        await self._write_pause(db, row["turn_id"], pause)
+                        return None
+                elif row["resume_requested"]:
                     resume_node, reason = await self._resume_checkpoint(db, row)
                     if reason or not session_aware:
                         await db.execute(
@@ -819,7 +835,22 @@ class SqliteMessageStore(SqliteTurnStore):
                         )
                         return None
                 turn_id = None
-                if target_session is not None and resume_node is None:
+                if checkpoint is not None:
+                    turn_id = row["turn_id"]
+                    await self._write_pause(
+                        db,
+                        turn_id,
+                        {
+                            "attempt": pause["attempt"],
+                            "resumed": True,
+                            "execution_attempt": row["attempts"] + 1,
+                        },
+                    )
+                    await db.execute(
+                        "UPDATE turns SET status='open', waiting_since=NULL WHERE turn_id=?",
+                        (turn_id,),
+                    )
+                elif target_session is not None and resume_node is None:
                     now = datetime.now(UTC).isoformat()
                     await turn.normalize_open_turns(
                         db, agent_name=agent_id, session_id=target_session, now=now
@@ -855,11 +886,18 @@ class SqliteMessageStore(SqliteTurnStore):
                         attempt=row["attempts"] + 1,
                         turn_id=turn_id,
                         domain_token=self._execution_token,
+                        checkpoint=checkpoint,
                     ),
                     message=record,
                     target_session_id=target_session,
                     target_branch_id=row["target_branch_id"],
                     resume=ResumeCheckpoint(
+                        node_id=checkpoint.node_id,
+                        session_id=target_session,
+                        branch_id=checkpoint.branch_id,
+                    )
+                    if checkpoint is not None and row["consumed_node_id"] is not None
+                    else ResumeCheckpoint(
                         node_id=resume_node["id"],
                         session_id=resume_node["session_id"],
                         branch_id=resume_node["created_on_branch_id"],
@@ -887,6 +925,180 @@ class SqliteMessageStore(SqliteTurnStore):
             row = await cursor.fetchone()
         return row is not None and row["state"] == DeliveryState.PENDING.value
 
+    async def _turn_delivery(
+        self, db: aiosqlite.Connection, agent_id: str, turn_id: str | None
+    ) -> aiosqlite.Row | None:
+        return await (
+            await db.execute(
+                "SELECT t.*, d.delivery_id, d.state AS delivery_state, d.attempts, "
+                "d.target_branch_id, d.target_session_id FROM turns t "
+                "LEFT JOIN mm_deliveries d ON d.delivery_id=t.opener_delivery_id "
+                "AND d.recipient_id=t.agent_name AND d.turn_id=t.turn_id "
+                "WHERE t.agent_name=? AND ((? IS NULL AND d.state='processing') OR t.turn_id=?) "
+                "ORDER BY t.opened_at DESC LIMIT 1",
+                (agent_id, turn_id, turn_id),
+            )
+        ).fetchone()
+
+    @staticmethod
+    def _pause_receipt(row: aiosqlite.Row, status: str, pause: dict[str, Any]) -> dict:
+        return {
+            "status": status,
+            "turn_id": row["turn_id"],
+            "delivery_id": row["delivery_id"],
+            "attempt": row["attempts"],
+            "pause_attempt": pause.get("attempt"),
+            "mode": pause.get("mode"),
+            "checkpoint_node_id": pause.get("checkpoint", {}).get("node_id"),
+        }
+
+    async def _write_pause(
+        self, db: aiosqlite.Connection, turn_id: str, pause: dict[str, Any]
+    ) -> None:
+        await db.execute(
+            "UPDATE turns SET metadata=json_set(metadata, '$.pause', json(?)) WHERE turn_id=?",
+            (json.dumps(pause, ensure_ascii=False, allow_nan=False), turn_id),
+        )
+
+    async def request_turn_pause(
+        self, agent_id: str, turn_id: str | None, mode: PauseMode, attempt: int | None
+    ) -> dict:
+        """登记指定领取的暂停意图，保留原执行的提交资格直到收尾。"""
+        async with self.transaction() as db:
+            if not await self._has_turn_schema(db):
+                return {"status": "idle"}
+            row = await self._turn_delivery(db, agent_id, turn_id)
+            if row is None:
+                if turn_id is not None:
+                    raise ValueError("turn_not_found")
+                return {"status": "idle"}
+            pause = json.loads(row["metadata"]).get("pause", {})
+            if row["status"] in turn.TERMINAL_STATUSES:
+                return self._pause_receipt(row, row["status"], pause)
+            if attempt is not None and attempt != row["attempts"]:
+                raise ValueError("turn_execution_changed")
+            if pause.get("checkpoint"):
+                status = "resume_queued" if pause.get("resume") else "paused"
+                return self._pause_receipt(row, status, pause)
+            if row["delivery_state"] != "processing":
+                return {"status": "idle"}
+            if pause.get("resumed") and attempt is None:
+                raise ValueError("turn_execution_required")
+            pause = {
+                "attempt": row["attempts"],
+                "mode": "hard" if pause.get("mode") == "hard" else mode,
+            }
+            await self._write_pause(db, row["turn_id"], pause)
+            return self._pause_receipt(row, "pausing", pause)
+
+    async def turn_pause_mode(self, execution: DeliveryExecution) -> PauseMode | None:
+        """读取入口之前可能已经提交的暂停请求。"""
+        async with self.lock:
+            row = await self._turn_delivery(
+                self.require_connection(), execution.agent_id, execution.turn_id
+            )
+            if row is None or row["turn_id"] != execution.turn_id:
+                return None
+            pause = json.loads(row["metadata"]).get("pause", {})
+            return pause.get("mode") if pause.get("attempt") == execution.attempt else None
+
+    async def suspend_delivery(
+        self,
+        execution: DeliveryExecution,
+        checkpoint: PauseCheckpoint,
+        changes: ContextChanges | None,
+        consumed_deliveries: frozenset[str],
+        inline_updates: Mapping[str, bool],
+    ) -> None:
+        """同事务提交可选节点、消费事实和原投递的挂起位置。"""
+        async with self.transaction() as db:
+            row = await self._turn_delivery(db, execution.agent_id, execution.turn_id)
+            if row is None or row["delivery_id"] != execution.delivery_id:
+                raise turn.TurnRevokedError("pause delivery no longer owns the turn")
+            pause = json.loads(row["metadata"]).get("pause", {})
+            if row["attempts"] != execution.attempt or pause.get("attempt") != execution.attempt:
+                raise turn.TurnRevokedError("pause execution no longer owns the turn")
+            await turn.require_active(db, row["turn_id"])
+            if row["delivery_state"] != "processing":
+                raise turn.TurnRevokedError("pause delivery is no longer processing")
+            if changes is not None and changes.nodes:
+                await self._commit_iteration(
+                    db, execution, changes, (), consumed_deliveries, inline_updates
+                )
+            elif changes is not None:
+                existing_branch = await (
+                    await db.execute(
+                        "SELECT 1 FROM branches WHERE branch_id=? AND session_id=?",
+                        (checkpoint.branch_id, row["session_id"]),
+                    )
+                ).fetchone()
+                if existing_branch is None:
+                    await self._context_writer.apply_changes_in_transaction(db, changes)
+            current_head = await (
+                await db.execute(
+                    "SELECT head_node_id FROM branches WHERE branch_id=? AND session_id=?",
+                    (checkpoint.branch_id, row["session_id"]),
+                )
+            ).fetchone()
+            if current_head is None or current_head[0] != checkpoint.node_id:
+                raise turn.TurnRevokedError("pause checkpoint no longer owns the branch head")
+            pause["checkpoint"] = asdict(checkpoint)
+            await self._write_pause(db, row["turn_id"], pause)
+            await db.execute(
+                "UPDATE mm_deliveries SET state='pending', last_node_id=? WHERE delivery_id=?",
+                (checkpoint.node_id, execution.delivery_id),
+            )
+            if pause["mode"] == "hard":
+                await db.execute(
+                    "UPDATE hitl_requests SET status='cancelled', resolved_at=? "
+                    "WHERE turn_id=? AND status='pending'",
+                    (datetime.now(UTC).isoformat(), row["turn_id"]),
+                )
+                await release_unowned_inline_waits(db, parent_delivery_id=execution.delivery_id)
+
+    async def _paused_checkpoint(
+        self, db: aiosqlite.Connection, row: aiosqlite.Row, pause: dict[str, Any]
+    ) -> PauseCheckpoint:
+        checkpoint = PauseCheckpoint(**pause["checkpoint"])
+        branch = await (
+            await db.execute(
+                "SELECT b.head_node_id, b.lifecycle, s.lifecycle AS session_lifecycle, "
+                "s.active_branch_id FROM branches b JOIN sessions s USING (session_id) "
+                "WHERE b.branch_id=? AND b.session_id=? AND s.agent_name=?",
+                (checkpoint.branch_id, row["session_id"], row["agent_name"]),
+            )
+        ).fetchone()
+        if branch is None or branch["lifecycle"] != "open" or branch["session_lifecycle"] != "open":
+            raise ValueError("session_or_branch_closed")
+        if (
+            branch["head_node_id"] != checkpoint.node_id
+            or (row["target_branch_id"] or branch["active_branch_id"]) != checkpoint.branch_id
+        ):
+            raise ValueError("session_head_changed")
+        return checkpoint
+
+    async def request_turn_resume(self, agent_id: str, turn_id: str, attempt: int) -> dict:
+        """预约原投递的继续，重试不会创建新的投递或执行代次。"""
+        async with self.transaction() as db:
+            if not await self._has_turn_schema(db):
+                raise ValueError("turn_not_found")
+            row = await self._turn_delivery(db, agent_id, turn_id)
+            if row is None:
+                raise ValueError("turn_not_found")
+            pause = json.loads(row["metadata"]).get("pause", {})
+            if row["status"] in turn.TERMINAL_STATUSES:
+                return self._pause_receipt(row, row["status"], pause)
+            if pause.get("attempt") != attempt:
+                raise ValueError("turn_execution_changed")
+            if pause.get("resumed"):
+                return self._pause_receipt(row, "resumed", pause)
+            if not pause.get("checkpoint"):
+                return self._pause_receipt(row, "pausing", pause)
+            await self._paused_checkpoint(db, row, pause)
+            pause["resume"] = True
+            await self._write_pause(db, turn_id, pause)
+            return self._pause_receipt(row, "resume_queued", pause)
+
     async def commit_iteration(
         self,
         execution: DeliveryExecution,
@@ -897,130 +1109,141 @@ class SqliteMessageStore(SqliteTurnStore):
         inline_updates: Mapping[str, bool],
     ) -> CommittedIteration:
         """原子提交节点、输入消费、出站消息及同步等待变化。"""
+        async with self.transaction() as db:
+            return await self._commit_iteration(
+                db, execution, changes, drafts, consumed_deliveries, inline_updates
+            )
+
+    async def _commit_iteration(
+        self,
+        db: aiosqlite.Connection,
+        execution: DeliveryExecution,
+        changes: ContextChanges,
+        drafts: Sequence[PreparedMessage],
+        consumed_deliveries: frozenset[str],
+        inline_updates: Mapping[str, bool],
+    ) -> CommittedIteration:
         if changes.agent_name != execution.agent_id or len(changes.nodes) != 1:
             raise ValueError("Atomic iteration must contain one node owned by the recipient")
         node = changes.nodes[0]
-        async with self.transaction() as db:
-            delivery = await (
-                await db.execute(
-                    "SELECT * FROM mm_deliveries WHERE delivery_id=?", (execution.delivery_id,)
-                )
-            ).fetchone()
-            if delivery is None:
-                raise KeyError(execution.delivery_id)
-            self._require_execution(delivery, execution)
-            if execution.turn_id:
-                await turn.require_active(db, execution.turn_id)
-            if delivery["state"] != DeliveryState.PROCESSING.value:
-                raise RuntimeError("Delivery is no longer processing")
-            if delivery["target_session_id"] is not None:
-                if node.session_id != delivery["target_session_id"]:
-                    raise RuntimeError("Atomic node does not match frozen delivery session")
-                await self._validate_session(db, execution.agent_id, node.session_id)
-            head = await (
-                await db.execute(
-                    "SELECT head_node_id FROM branches WHERE branch_id=? AND session_id=?",
-                    (node.created_on_branch_id, node.session_id),
-                )
-            ).fetchone()
-            branch = changes.branches[0] if len(changes.branches) == 1 else None
-            new_fork = False
-            if head is None and branch is not None and branch.fork_point_node_id == node.parent_id:
-                parent = await (
-                    await db.execute(
-                        "SELECT 1 FROM branches WHERE branch_id=? AND session_id=?",
-                        (branch.parent_branch_id, node.session_id),
-                    )
-                ).fetchone()
-                new_fork = parent is not None
-            if not new_fork and (head is None or head[0] != node.parent_id):
-                raise RuntimeError("Context branch head changed before atomic commit")
-            compact = node.metadata.get("node_kind") == "compact"
-            if compact and (node.messages_delta or node.ability_names != ["compact"] or drafts):
-                raise ValueError(
-                    "Compact commit must not consume input or publish outbound messages"
-                )
-            if compact and consumed_deliveries:
-                raise ValueError("Compact commit must not consume injected input")
-            input_ids = {message.metadata.get("delivery_id") for message in node.messages_delta}
-            if consumed_deliveries:
-                if not delivery["turn_id"] or consumed_deliveries - input_ids:
-                    raise RuntimeError("Injected input is no longer consumable")
-                cursor = await db.execute(
-                    "UPDATE mm_deliveries SET consumed_node_id=?, "
-                    "consumed_session_id=?, last_node_id=? "
-                    "WHERE delivery_id IN (SELECT value FROM json_each(?)) "
-                    "AND state='pending' AND consumed_node_id IS NULL AND turn_id=? "
-                    "AND recipient_id=? AND target_session_id=? AND delivery_policy='inject' "
-                    "AND COALESCE(blocked_reason,'')='' AND parked=0",
-                    (
-                        node.id,
-                        node.session_id,
-                        node.id,
-                        json.dumps(list(consumed_deliveries)),
-                        delivery["turn_id"],
-                        execution.agent_id,
-                        node.session_id,
-                    ),
-                )
-                if cursor.rowcount != len(consumed_deliveries):
-                    raise RuntimeError("Injected input is no longer consumable")
-            if delivery["turn_id"] and node.turn_id != delivery["turn_id"]:
-                raise RuntimeError("Atomic node does not match the delivery turn")
-            await self._context_writer.apply_changes_in_transaction(db, changes)
-            if delivery["consumed_node_id"] is None and not compact:
-                if not any(
-                    message.metadata.get("delivery_id") == execution.delivery_id
-                    for message in node.messages_delta
-                ):
-                    raise RuntimeError("First atomic iteration must include the input delivery")
-                await db.execute(
-                    "UPDATE mm_deliveries SET consumed_node_id=?, consumed_session_id=? "
-                    "WHERE delivery_id=?",
-                    (node.id, node.session_id, execution.delivery_id),
-                )
-            if delivery["turn_id"]:
-                await turn.backfill_start(db, node)
-            for draft in drafts:
-                message_id = await self.insert_message(
-                    db,
-                    draft.sender_id,
-                    draft.recipient_ids,
-                    draft.content,
-                    draft.kind,
-                    draft.idempotency_key,
-                    None,
-                    draft.message_id,
-                    node.id,
-                    draft.sender_session_id,
-                    dict(draft.target_sessions),
-                    draft.metadata,
-                )
-                if draft.metadata.get("inline_reply"):
-                    await db.execute(
-                        "INSERT OR IGNORE INTO mm_inline_waits VALUES (?, ?, 'waiting')",
-                        (message_id, execution.delivery_id),
-                    )
-            for request_id, consumed in inline_updates.items():
-                cursor = await db.execute(
-                    "UPDATE mm_inline_waits SET state=? "
-                    "WHERE message_id=? AND parent_delivery_id=? AND state='waiting'",
-                    ("consumed" if consumed else "released", request_id, execution.delivery_id),
-                )
-                if cursor.rowcount != 1:
-                    raise RuntimeError("Inline wait is no longer reserved by this execution")
-                if consumed:
-                    await db.execute(
-                        "UPDATE mm_deliveries SET state='completed', consumed_node_id=?, "
-                        "consumed_session_id=?, last_node_id=? WHERE message_id IN "
-                        "(SELECT message_id FROM mm_messages WHERE reply_to=?) AND recipient_id=? "
-                        "AND state='pending' AND turn_id IS NULL AND consumed_node_id IS NULL",
-                        (node.id, node.session_id, node.id, request_id, execution.agent_id),
-                    )
+        delivery = await (
             await db.execute(
-                "UPDATE mm_deliveries SET last_node_id=? WHERE delivery_id=?",
-                (node.id, execution.delivery_id),
+                "SELECT * FROM mm_deliveries WHERE delivery_id=?", (execution.delivery_id,)
             )
+        ).fetchone()
+        if delivery is None:
+            raise KeyError(execution.delivery_id)
+        self._require_execution(delivery, execution)
+        if execution.turn_id:
+            await turn.require_active(db, execution.turn_id)
+        if delivery["state"] != DeliveryState.PROCESSING.value:
+            raise RuntimeError("Delivery is no longer processing")
+        if delivery["target_session_id"] is not None:
+            if node.session_id != delivery["target_session_id"]:
+                raise RuntimeError("Atomic node does not match frozen delivery session")
+            await self._validate_session(db, execution.agent_id, node.session_id)
+        head = await (
+            await db.execute(
+                "SELECT head_node_id FROM branches WHERE branch_id=? AND session_id=?",
+                (node.created_on_branch_id, node.session_id),
+            )
+        ).fetchone()
+        branch = changes.branches[0] if len(changes.branches) == 1 else None
+        new_fork = False
+        if head is None and branch is not None and branch.fork_point_node_id == node.parent_id:
+            parent = await (
+                await db.execute(
+                    "SELECT 1 FROM branches WHERE branch_id=? AND session_id=?",
+                    (branch.parent_branch_id, node.session_id),
+                )
+            ).fetchone()
+            new_fork = parent is not None
+        if not new_fork and (head is None or head[0] != node.parent_id):
+            raise RuntimeError("Context branch head changed before atomic commit")
+        compact = node.metadata.get("node_kind") == "compact"
+        if compact and (node.messages_delta or node.ability_names != ["compact"] or drafts):
+            raise ValueError("Compact commit must not consume input or publish outbound messages")
+        if compact and consumed_deliveries:
+            raise ValueError("Compact commit must not consume injected input")
+        input_ids = {message.metadata.get("delivery_id") for message in node.messages_delta}
+        if consumed_deliveries:
+            if not delivery["turn_id"] or consumed_deliveries - input_ids:
+                raise RuntimeError("Injected input is no longer consumable")
+            cursor = await db.execute(
+                "UPDATE mm_deliveries SET consumed_node_id=?, "
+                "consumed_session_id=?, last_node_id=? "
+                "WHERE delivery_id IN (SELECT value FROM json_each(?)) "
+                "AND state='pending' AND consumed_node_id IS NULL AND turn_id=? "
+                "AND recipient_id=? AND target_session_id=? AND delivery_policy='inject' "
+                "AND COALESCE(blocked_reason,'')='' AND parked=0",
+                (
+                    node.id,
+                    node.session_id,
+                    node.id,
+                    json.dumps(list(consumed_deliveries)),
+                    delivery["turn_id"],
+                    execution.agent_id,
+                    node.session_id,
+                ),
+            )
+            if cursor.rowcount != len(consumed_deliveries):
+                raise RuntimeError("Injected input is no longer consumable")
+        if delivery["turn_id"] and node.turn_id != delivery["turn_id"]:
+            raise RuntimeError("Atomic node does not match the delivery turn")
+        await self._context_writer.apply_changes_in_transaction(db, changes)
+        if delivery["consumed_node_id"] is None and not compact:
+            if not any(
+                message.metadata.get("delivery_id") == execution.delivery_id
+                for message in node.messages_delta
+            ):
+                raise RuntimeError("First atomic iteration must include the input delivery")
+            await db.execute(
+                "UPDATE mm_deliveries SET consumed_node_id=?, consumed_session_id=? "
+                "WHERE delivery_id=?",
+                (node.id, node.session_id, execution.delivery_id),
+            )
+        if delivery["turn_id"]:
+            await turn.backfill_start(db, node)
+        for draft in drafts:
+            message_id = await self.insert_message(
+                db,
+                draft.sender_id,
+                draft.recipient_ids,
+                draft.content,
+                draft.kind,
+                draft.idempotency_key,
+                None,
+                draft.message_id,
+                node.id,
+                draft.sender_session_id,
+                dict(draft.target_sessions),
+                draft.metadata,
+            )
+            if draft.metadata.get("inline_reply"):
+                await db.execute(
+                    "INSERT OR IGNORE INTO mm_inline_waits VALUES (?, ?, 'waiting')",
+                    (message_id, execution.delivery_id),
+                )
+        for request_id, consumed in inline_updates.items():
+            cursor = await db.execute(
+                "UPDATE mm_inline_waits SET state=? "
+                "WHERE message_id=? AND parent_delivery_id=? AND state='waiting'",
+                ("consumed" if consumed else "released", request_id, execution.delivery_id),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("Inline wait is no longer reserved by this execution")
+            if consumed:
+                await db.execute(
+                    "UPDATE mm_deliveries SET state='completed', consumed_node_id=?, "
+                    "consumed_session_id=?, last_node_id=? WHERE message_id IN "
+                    "(SELECT message_id FROM mm_messages WHERE reply_to=?) AND recipient_id=? "
+                    "AND state='pending' AND turn_id IS NULL AND consumed_node_id IS NULL",
+                    (node.id, node.session_id, node.id, request_id, execution.agent_id),
+                )
+        await db.execute(
+            "UPDATE mm_deliveries SET last_node_id=? WHERE delivery_id=?",
+            (node.id, execution.delivery_id),
+        )
         return CommittedIteration(
             node_id=node.id, input_consumed=delivery["consumed_node_id"] is not None or not compact
         )
@@ -1156,6 +1379,26 @@ class SqliteMessageStore(SqliteTurnStore):
                     )
             message = await self._read_message(db, row["message_id"])
             if message.kind == MessageKind.REQUEST:
+                # 从已提交节点读回生成关联；恢复收尾仍可重建，不依赖进程内预览。
+                generation_id = None
+                if row["result_node_id"] is not None:
+                    # 路由/恢复收尾节点可能不调用模型；只在本轮祖先中找最近生成。
+                    nodes = await db.execute_fetchall(
+                        "WITH RECURSIVE lineage(id, parent_id, turn_id, metadata, depth) AS ("
+                        " SELECT id, parent_id, turn_id, metadata, 0 FROM nodes WHERE id=?"
+                        " UNION ALL"
+                        " SELECT n.id, n.parent_id, n.turn_id, n.metadata, l.depth + 1"
+                        " FROM nodes n JOIN lineage l ON n.id=l.parent_id"
+                        " WHERE n.turn_id=l.turn_id"
+                        ") SELECT metadata FROM lineage ORDER BY depth",
+                        (row["result_node_id"],),
+                    )
+                    for node in nodes:
+                        generation_id = (json.loads(node[0]).get("response_metadata") or {}).get(
+                            "generation_id"
+                        )
+                        if isinstance(generation_id, str) and generation_id:
+                            break
                 reply_id = await self.insert_message(
                     db,
                     row["recipient_id"],
@@ -1173,6 +1416,11 @@ class SqliteMessageStore(SqliteTurnStore):
                     ),
                     target_branch_id=await self._scheduled_reply_branch(db, message),
                     metadata={
+                        **(
+                            {"room_data": {"generation_id": generation_id}}
+                            if isinstance(generation_id, str) and generation_id
+                            else {}
+                        ),
                         **(
                             {"content_blocks": json.loads(row["content_blocks"])}
                             if row["content_blocks"]
@@ -1288,10 +1536,17 @@ class SqliteMessageStore(SqliteTurnStore):
                     return None
                 if delivery["turn_id"]:
                     async with db.execute(
-                        "SELECT status, opener_delivery_id FROM turns WHERE turn_id=?",
+                        "SELECT status, opener_delivery_id, metadata FROM turns WHERE turn_id=?",
                         (delivery["turn_id"],),
                     ) as cursor:
                         stored = await cursor.fetchone()
+                    if (
+                        stored is not None
+                        and turn.execution_status(stored, json.loads(stored["metadata"]))
+                        == "paused"
+                    ):
+                        await db.rollback()
+                        return None
                     if stored is not None and stored["status"] == "aborted":
                         await SqliteDeliverySettlement.converge_in_transaction(
                             db,
@@ -2000,8 +2255,24 @@ class SqliteMessageStore(SqliteTurnStore):
                 int(external_sender),
             ),
         )
+        inject_with_turns = delivery_policy == "inject" and await has_turns(db)
         for target in recipients:
             session = routes.get(target)
+            policy = delivery_policy
+            if inject_with_turns and session is not None:
+                pausing = await (
+                    await db.execute(
+                        "SELECT 1 FROM turns t JOIN mm_deliveries opener "
+                        "ON opener.delivery_id=t.opener_delivery_id "
+                        "WHERE t.agent_name=? AND t.session_id=? "
+                        "AND t.status IN ('open','waiting_hitl') "
+                        "AND opener.target_branch_id IS ? "
+                        "AND json_extract(t.metadata, '$.pause.mode') IS NOT NULL",
+                        (target, session, target_branch_id),
+                    )
+                ).fetchone()
+                if pausing:
+                    policy = "queue"
             blocked = None
             if session is not None and await self._session_status(db, target, session) != "open":
                 blocked = "target_session_unavailable"
@@ -2020,12 +2291,12 @@ class SqliteMessageStore(SqliteTurnStore):
                     target,
                     session,
                     blocked,
-                    delivery_policy,
+                    policy,
                     target_branch_id,
                 ),
             )
             if (
-                delivery_policy == "inject"
+                policy == "inject"
                 and not await_reply
                 and kind == MessageKind.REQUEST
                 and reply_to is None
@@ -2036,11 +2307,12 @@ class SqliteMessageStore(SqliteTurnStore):
                 and not (metadata or {}).get("execute_ability")
                 and blocked is None
                 and session is not None
-                and await has_turns(db)
+                and inject_with_turns
             ):
                 await db.execute(
                     "UPDATE mm_deliveries SET turn_id=(SELECT turn_id FROM turns "
                     "WHERE agent_name=? AND session_id=? AND status IN ('open','waiting_hitl') "
+                    "AND json_extract(metadata, '$.pause.mode') IS NULL "
                     "AND NOT EXISTS (SELECT 1 FROM mm_deliveries opener "
                     "WHERE opener.delivery_id=turns.opener_delivery_id "
                     "AND opener.target_branch_id IS NOT NULL) "
@@ -2076,14 +2348,23 @@ class SqliteMessageStore(SqliteTurnStore):
     @staticmethod
     def _next_delivery_sql(with_turns: bool = True) -> str:
         reason = blocker_reason_sql(with_turns)
+        pause = (
+            "(SELECT json_extract(t.metadata, '$.pause') FROM turns t "
+            "WHERE t.turn_id=d.turn_id AND t.opener_delivery_id=d.delivery_id "
+            "AND t.status IN ('open','waiting_hitl') "
+            "AND json_extract(t.metadata, '$.pause.resume')=1)"
+            if with_turns
+            else "NULL"
+        )
         return (
             "WITH queue_heads AS (SELECT MIN(d.seq) AS seq FROM mm_deliveries d "
             "WHERE d.recipient_id=? "
             "AND d.state='pending' AND ((d.turn_id IS NULL AND d.consumed_node_id IS NULL) "
-            "OR (d.resume_requested=1 AND d.consumed_node_id IS NOT NULL)) "
+            f"OR (d.resume_requested=1 AND d.consumed_node_id IS NOT NULL) OR {pause} IS NOT NULL) "
             "AND d.blocked_reason IS NULL AND d.parked=0 "
             "GROUP BY d.target_session_id, d.target_branch_id) "
-            "SELECT d.* FROM queue_heads h JOIN mm_deliveries d ON d.seq=h.seq "
+            f"SELECT d.*, {pause} AS pause_metadata "
+            "FROM queue_heads h JOIN mm_deliveries d ON d.seq=h.seq "
             "WHERE NOT EXISTS (SELECT 1 FROM mm_messages reply JOIN mm_inline_waits w "
             "ON w.message_id=reply.reply_to WHERE reply.message_id=d.message_id "
             "AND w.state='waiting') AND NOT EXISTS (SELECT 1 FROM mm_deliveries prior "

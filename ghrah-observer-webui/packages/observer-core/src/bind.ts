@@ -4,12 +4,10 @@
 
 import type {
   ActionChainUpdatedPayload,
-  ActionNode,
   AgentResponsePayload,
   AgentSpawnedPayload,
   AgentTerminatedPayload,
   BranchEventPayload,
-  BranchInfoPayload,
   BranchLifecyclePayload,
   BranchListResultPayload,
   CommandResultPayload,
@@ -34,7 +32,6 @@ import type {
   SessionArchivedPayload,
   SessionCreatedPayload,
   SessionDeletedPayload,
-  SessionInfoPayload,
   SessionListResultPayload,
   TaskClaimEventPayload,
   TaskClaimListResultPayload,
@@ -51,14 +48,7 @@ import { applyProjectListResult } from "./project-projection.js";
 import type { ObserverClient } from "./client.js";
 import { createFrameBatcher, type FrameBatcher } from "./frame-batcher.js";
 import { createHttpAbortController, HttpError } from "./http.js";
-import {
-  type AgentTarget,
-  agentKey,
-  type ChainTarget,
-  chainKey,
-  type SessionTarget,
-  sessionKey,
-} from "./scope.js";
+import { type AgentTarget, agentKey, type ChainTarget, type SessionTarget } from "./scope.js";
 import { useAbilityAdminStore } from "./stores/ability-admin.js";
 import { useAbilityPackagesStore } from "./stores/ability-packages.js";
 import { useActionChainsStore } from "./stores/action-chains.js";
@@ -105,6 +95,7 @@ export function connectStores(
   const connection = useConnectionStore();
   const agents = useAgentsStore();
   const chains = useActionChainsStore();
+  const unbindChainReader = chains.bindReader(client);
   const sessions = useSessionsStore();
   const branches = useBranchesStore();
   const hitl = useHitlStore();
@@ -196,6 +187,7 @@ export function connectStores(
     connection.setDisconnected();
     roomActivity?.resetActivity();
     transcript?.pause();
+    chains.invalidateReads();
     cancelHitlRecovery();
   });
   client.onReconnecting(() => connection.setReconnecting());
@@ -205,9 +197,7 @@ export function connectStores(
     cancelHitlRecovery();
     restoreHitl = options.turnApi !== undefined;
     syncPluginAndTaskState();
-    // 重连即触发重同步（S3.1/M3b）：断线窗口内的事件已丢失，须从权威读通量
-    // 重建投影。对全部已知 operable 项目重放 listAgents → syncAgentActionState
-    // 链（后者 nextGeneration 使旧轮次结果全部逻辑过期）。
+    // 动作链面板按当前作用域重读，Agent 名册和运行用量随项目同步。
     for (const [projectId] of projects.projects) {
       if (!projects.isProjectOperable(projectId)) continue;
       void client
@@ -225,12 +215,24 @@ export function connectStores(
     if (project?.archived_at != null) return;
     agents.onAgentSpawned(payload, project);
     const agentId = payload.agent_id || payload.config.agent_id;
-    if (agentId) void abilityAdmin.markStale(payload.project_id, agentId);
+    if (!agentId) return;
+    const target = { projectId: payload.project_id, agentId, agentName: payload.name };
+    chains.invalidateReads(target);
+    void recoverAgentHitl(target);
+    void abilityAdmin.markStale(payload.project_id, agentId);
   });
   client.on(EventType.AGENT_TERMINATED, (msg: ServerMessage) => {
     const payload = msg.payload as AgentTerminatedPayload;
     const target = agents.onAgentTerminated(payload);
-    if (target) discardAgentState(target);
+    if (target) {
+      const key = agentKey(target);
+      pendingHitlReads.get(key)?.abort();
+      pendingHitlReads.delete(key);
+      restoredHitlAgents.delete(key);
+      transcript?.invalidateAgent(target.projectId, target.agentId, rooms.activeRooms, {
+        restart: true,
+      });
+    }
     if (payload.agent_id) void abilityAdmin.markStale(payload.project_id, payload.agent_id);
   });
   client.on(EventType.ABILITY_TREE_CHANGED, (msg: ServerMessage) => {
@@ -240,6 +242,7 @@ export function connectStores(
     if (projectId && agentId) void abilityAdmin.markStale(projectId, agentId);
   });
   client.on(EventType.ABILITY_PACKAGE_CHANGED, () => {
+    abilityAdmin.markGroupsStale();
     void abilityPackages.markStale();
   });
 
@@ -388,7 +391,7 @@ export function connectStores(
       if (projects.isProjectOperable(projectId)) {
         for (const target of targets) void recoverAgentHitl(target);
       }
-      void syncAgentActionState(targets);
+      for (const target of targets) void client.getAgentInfo(target).catch(() => undefined);
     }
 
     if (command === CommandType.ROOM_LIST && Array.isArray(data.rooms)) {
@@ -603,6 +606,7 @@ export function connectStores(
       msg.payload as SessionArchivedPayload | SessionDeletedPayload,
     );
     if (!target) return;
+    chains.invalidateCatalog(target);
     branches.clearSession(target);
     chains.clearSession(target);
   };
@@ -629,7 +633,10 @@ export function connectStores(
   );
   const removeBranch = (msg: ServerMessage) => {
     const target = branches.removeBranch(msg.payload as BranchLifecyclePayload);
-    if (target) chains.clearChain(target);
+    if (target) {
+      chains.invalidateCatalog(target);
+      chains.clearChain(target);
+    }
   };
   client.on(EventType.BRANCH_ARCHIVED, removeBranch);
   client.on(EventType.BRANCH_DELETED, removeBranch);
@@ -747,123 +754,6 @@ export function connectStores(
     ]);
   }
 
-  /** 每 Agent 单调递增同步 generation；新同步轮次使旧结果逻辑过期。 */
-  const syncGenerations = new Map<string, number>();
-  /** in-flight 串行化尾指针：resource key → 最近一次排队中的请求。断线时清空。 */
-  const inFlight = new Map<string, Promise<unknown>>();
-
-  function nextGeneration(agentTarget: AgentTarget): number {
-    const key = agentKey(agentTarget);
-    const next = (syncGenerations.get(key) ?? 0) + 1;
-    syncGenerations.set(key, next);
-    return next;
-  }
-
-  function isStale(agentTarget: AgentTarget, generation: number): boolean {
-    return (syncGenerations.get(agentKey(agentTarget)) ?? 0) !== generation;
-  }
-
-  /**
-   * 同键请求串行化（S7 P1-1）：命中在途请求时等待其完成后再发起自己的新请求，
-   * 保证每个调用方消费的响应都发起于自身 baseline 捕获之后（"响应 ≥ baseline"
-   * 不变式）；同时在任意时刻同键至多只有一个底层请求在途。
-   */
-  function dedupe<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const tail = inFlight.get(key);
-    const next = (tail ? tail.catch(() => undefined) : Promise.resolve()).then(run);
-    inFlight.set(key, next);
-    next
-      .finally(() => {
-        if (inFlight.get(key) === next) inFlight.delete(key);
-      })
-      .catch(() => undefined);
-    return next;
-  }
-
-  const onDisconnectedForSync = () => inFlight.clear();
-  client.onDisconnected(onDisconnectedForSync);
-
-  async function syncAgentActionState(agentList: AgentTarget[]) {
-    await Promise.all(
-      agentList.map(async (agentTarget) => {
-        const generation = nextGeneration(agentTarget);
-        const sessionBaseline = sessions.captureBaseline(agentTarget);
-        try {
-          // 用量恢复读通量：与三层链并行拉取（权威在 Core，事件只做实时投影）
-          void dedupe(`usage:${agentKey(agentTarget)}`, () =>
-            client.getAgentInfo(agentTarget),
-          ).catch(() => undefined);
-          const sessionResult = await dedupe(`sessions:${agentKey(agentTarget)}`, () =>
-            client.listSessions(agentTarget),
-          );
-          if (isStale(agentTarget, generation)) return;
-          const sessionData = sessionResult.data as Record<string, unknown> | null;
-          if (!sessionResult.success || !Array.isArray(sessionData?.sessions)) return;
-          const oldSessions = sessions.sessionsForAgent(agentTarget);
-          const sessionList = sessionData.sessions as SessionInfoPayload[];
-          sessions.replaceAgentSessions(agentTarget, sessionList, {
-            explicitActiveSessionId: stringField(sessionData.active_session_id),
-            baseline: sessionBaseline,
-          });
-          const sessionIds = new Set(sessionList.map((session) => session.session_id));
-          for (const stale of oldSessions) {
-            if (sessionIds.has(stale.target.sessionId)) continue;
-            branches.clearSession(stale.target);
-            chains.clearSession(stale.target);
-          }
-
-          await Promise.all(
-            sessionList.map(async (sessionInfo) => {
-              const sessionTarget: SessionTarget = {
-                ...agentTarget,
-                sessionId: sessionInfo.session_id,
-              };
-              const branchBaseline = branches.captureBaseline(sessionTarget);
-              const branchResult = await dedupe(`branches:${sessionKey(sessionTarget)}`, () =>
-                client.listBranches(sessionTarget),
-              );
-              if (isStale(agentTarget, generation)) return;
-              const branchData = branchResult.data as Record<string, unknown> | null;
-              if (!branchResult.success || !Array.isArray(branchData?.branches)) return;
-              const oldBranches = branches.branchesForSession(sessionTarget);
-              const branchList = branchData.branches as BranchInfoPayload[];
-              branches.replaceSessionBranches(sessionTarget, branchList, {
-                explicitActiveBranchId:
-                  stringField(branchData.active_branch_id) ?? sessionInfo.active_branch_id,
-                baseline: branchBaseline,
-              });
-              const branchIds = new Set(branchList.map((branch) => branch.branch_id));
-              for (const stale of oldBranches) {
-                if (!branchIds.has(stale.target.branchId)) chains.clearChain(stale.target);
-              }
-
-              await Promise.all(
-                branchList.map(async (branchInfo) => {
-                  const target: ChainTarget = {
-                    ...sessionTarget,
-                    branchId: branchInfo.branch_id,
-                  };
-                  const history = await dedupe(`history:${chainKey(target)}`, () =>
-                    client.getChainHistory(target),
-                  );
-                  if (isStale(agentTarget, generation)) return;
-                  const historyData = history.data as Record<string, unknown> | null;
-                  if (!history.success || !Array.isArray(historyData?.nodes)) return;
-                  // history 只合并不可变 node；不覆盖 Session/Branch 快照，
-                  // 也不触碰 active 指针（S7 P1-2：active 唯一写路径是
-                  // session_list 回执的 revision 门 + session_activated 事件）。
-                  chains.mergeHistory(target, historyData.nodes as ActionNode[]);
-                }),
-              );
-            }),
-          );
-        } catch {
-          // One Agent read failure does not invalidate already projected state.
-        }
-      }),
-    );
-  }
-
   return () => {
     for (const eventType of eventTypes) client.off(eventType);
     client.off(SystemType.COMMAND_RESULT);
@@ -875,7 +765,6 @@ export function connectStores(
     }
     cancelHitlRecovery();
     batcher.cancel();
-    inFlight.clear();
-    syncGenerations.clear();
+    unbindChainReader();
   };
 }

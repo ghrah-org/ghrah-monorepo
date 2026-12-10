@@ -77,6 +77,7 @@
   "next_before_seq": null,
   "next_since_seq": 3,
   "latest_seq": 4,
+  "archive_through_seq": 2,
   "has_more": true,
   "read_at": "2026-11-24T09:00:00+00:00"
 }

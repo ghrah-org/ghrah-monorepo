@@ -157,6 +157,7 @@ class RoomLogFacts:
             next_before_seq=page.next_before_seq,
             next_since_seq=page.next_since_seq,
             latest_seq=page.latest_seq,
+            archive_through_seq=page.archive_through_seq,
             has_more=page.has_more,
             read_at=now_iso(),
         )

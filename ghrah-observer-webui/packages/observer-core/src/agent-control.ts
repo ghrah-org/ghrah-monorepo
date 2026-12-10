@@ -6,8 +6,12 @@ import {
   AbilityTreeIdSchema,
   AgentAdminViewSchema,
   AgentDeletedViewSchema,
+  AgentModelEndpointPatchSchema,
+  AgentModelEndpointViewSchema,
   type AgentAdminView,
   type AgentDeletedView,
+  type AgentModelEndpointPatch,
+  type AgentModelEndpointView,
 } from "@ghrah/protocol";
 import { HttpClient } from "./http.js";
 import { useConnectionStore } from "./stores/connection.js";
@@ -28,6 +32,11 @@ export interface AgentControlClientOptions {
  */
 export interface AgentControlClient {
   get(agentId: string): Promise<AgentAdminView>;
+  modelEndpoint(agentId: string): Promise<AgentModelEndpointView>;
+  setModelEndpoint(
+    agentId: string,
+    patch: AgentModelEndpointPatch,
+  ): Promise<AgentModelEndpointView>;
   setDesiredState(
     agentId: string,
     state: AgentDesiredState,
@@ -53,11 +62,29 @@ export function createAgentControlClient(
     }
   }
 
+  function modelView(data: unknown, agentId: string): AgentModelEndpointView {
+    const view = AgentModelEndpointViewSchema.parse(data);
+    if (view.project_id !== projectId || view.agent_id !== agentId) {
+      throw new Error("Agent model endpoint target mismatch");
+    }
+    return view;
+  }
+
   return {
     async get(agentId) {
       const view = AgentAdminViewSchema.parse(await http.get<unknown>(agentPath(agentId)));
       rejectTarget(view, agentId);
       return view;
+    },
+    async modelEndpoint(agentId) {
+      return modelView(await http.get<unknown>(agentPath(agentId, "/model-endpoint")), agentId);
+    },
+    async setModelEndpoint(agentId, patch) {
+      const data = await http.put<unknown>(
+        agentPath(agentId, "/model-endpoint"),
+        AgentModelEndpointPatchSchema.parse(patch),
+      );
+      return modelView(data, agentId);
     },
     async setDesiredState(agentId, state, expectedRevision) {
       const view = AgentAdminViewSchema.parse(

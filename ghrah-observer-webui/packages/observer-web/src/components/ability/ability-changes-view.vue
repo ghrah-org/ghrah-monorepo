@@ -11,7 +11,7 @@ import UiButton from "@/components/ui/button.vue";
 
 defineProps<{ changes: AbilityChangeView[]; hasMore: boolean; loading: boolean }>();
 const emit = defineEmits<{ more: [] }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
 </script>
 
 <template>
@@ -22,9 +22,21 @@ const { t } = useI18n();
     <ul v-else class="ability-cards">
       <li v-for="change in changes" :key="change.seq" class="ability-card">
         <p>{{ t("assembly.changes.seq", { seq: change.seq }) }}</p>
-        <p>{{ t("assembly.changes.reason", { reason: change.reason }) }}</p>
+        <p>
+          {{
+            t("assembly.changes.reason", {
+              reason: te(`assembly.labels.change.${change.reason}`)
+                ? t(`assembly.labels.change.${change.reason}`)
+                : change.reason,
+            })
+          }}
+        </p>
         <p>{{ t("assembly.changes.revision", { revision: change.revision }) }}</p>
-        <p>{{ t("assembly.changes.source", { source: change.source }) }}</p>
+        <p>
+          {{
+            t("assembly.changes.source", { source: t(`assembly.labels.source.${change.source}`) })
+          }}
+        </p>
       </li>
     </ul>
     <UiButton

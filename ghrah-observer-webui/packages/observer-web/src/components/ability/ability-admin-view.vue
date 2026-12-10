@@ -20,7 +20,9 @@ const { t } = useI18n();
     <ul v-else class="ability-cards">
       <li v-for="grant in admin.grants" :key="grant.alias" class="ability-card">
         <code>{{ grant.alias }}</code>
-        <p>{{ t("assembly.grants.source", { source: grant.source }) }}</p>
+        <p>
+          {{ t("assembly.grants.source", { source: t(`assembly.labels.source.${grant.source}`) }) }}
+        </p>
         <p>{{ t("assembly.grants.members", { members: grant.members.join(", ") }) }}</p>
         <p>{{ t("assembly.versions.current", { digest: grant.version_digest }) }}</p>
         <ul class="ability-card-facts">

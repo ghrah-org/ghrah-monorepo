@@ -41,12 +41,13 @@ def now_iso() -> str:
 class RoomRecord(RoomInfoPayload):
     """Subject 内部 Room 记录。
 
-    与 protocol RoomInfoPayload 字段全同（含 version 乐观锁与
-    seq_watermark——两者均落 wire，对齐 TS RoomInfoPayload 契约）。
+    手动归档位置由 RoomStore 持有，通过 transcript 对外提供。
     """
 
+    archive_through_seq: int = 0
+
     def to_wire(self) -> dict[str, Any]:
-        return self.model_dump(mode="json")
+        return self.model_dump(mode="json", exclude={"archive_through_seq"})
 
 
 class RoomLogRecord(RoomLogEntryPayload):

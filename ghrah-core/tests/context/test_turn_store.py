@@ -222,3 +222,23 @@ async def test_hitl_request_ignores_malformed_options(tmp_path):
     assert view is not None
     assert view.options == {"exact_key": {"nested": True}, "exact_label": "x"}
     assert view.shell_remember is None
+
+
+async def test_writable_reopen_upgrades_legacy_active_turn_index(tmp_path):
+    path = tmp_path / "core.sqlite"
+    async with SqliteBackend(path) as backend:
+        await backend.initialize()
+        async with backend.transaction() as db:
+            await db.execute("DROP INDEX uq_turns_active")
+            await db.execute(
+                "CREATE UNIQUE INDEX uq_turns_active ON turns(agent_name,session_id) "
+                "WHERE status IN ('open','waiting_hitl')"
+            )
+    for _ in range(2):
+        async with SqliteBackend(path) as backend:
+            await backend.initialize()
+            async with backend.transaction() as db:
+                rows = await db.execute_fetchall(
+                    "SELECT sql FROM sqlite_master WHERE name='uq_turns_active'"
+                )
+                assert "$.pause.checkpoint" in rows[0][0]

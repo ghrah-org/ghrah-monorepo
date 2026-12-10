@@ -14,6 +14,7 @@ from ghrah.protocol.views.core import (
     HitlRequestView,
     TurnAbortView,
     TurnListView,
+    TurnPauseView,
     TurnRollbackPreviewView,
     TurnRollbackView,
     TurnView,
@@ -29,6 +30,8 @@ from ghrah.core.api.interfaces import (
     TurnGetRequest,
     TurnListRequest,
     TurnNodesPageRequest,
+    TurnPauseRequest,
+    TurnResumeRequest,
     TurnRollbackPreviewRequest,
     TurnRollbackRequest,
 )
@@ -151,6 +154,34 @@ def make_turn_handlers(store: TurnQueries, agents: RuntimeRegistry) -> dict[str,
             raise CoreApiError(Problem.make(code, capability=capability, detail=detail))
         return TurnAbortView.model_validate(result["data"])
 
+    async def control(
+        request: TurnPauseRequest | TurnResumeRequest,
+        action: str,
+    ) -> TurnPauseView:
+        capability = f"turns.{action}"
+        name = await resolve_turn_agent(request.agent_id, capability)
+        result = await agents.try_dispatch_command(
+            command=f"turn_{action}",
+            payload={**request.model_dump(), "agent_name": name},
+        )
+        if result is None:
+            raise offline(capability)
+        if not result.get("success"):
+            detail = str(result.get("error") or "rejected")
+            code = (
+                ProblemCode.NOT_FOUND
+                if detail == "turn_not_found"
+                else ProblemCode.FAILED_PRECONDITION
+            )
+            raise CoreApiError(Problem.make(code, capability=capability, detail=detail))
+        return TurnPauseView.model_validate(result["data"])
+
+    async def pause(request: TurnPauseRequest) -> TurnPauseView:
+        return await control(request, "pause")
+
+    async def resume(request: TurnResumeRequest) -> TurnPauseView:
+        return await control(request, "resume")
+
     async def rollback(request: TurnRollbackRequest) -> TurnRollbackView:
         data = await call_rollback(request, capability="turns.rollback", dry_run=False)
         return TurnRollbackView.model_validate(data)
@@ -165,6 +196,8 @@ def make_turn_handlers(store: TurnQueries, agents: RuntimeRegistry) -> dict[str,
         "turns.nodes_page": nodes_page,
         "turns.get": get,
         "turns.list": list_turns,
+        "turns.pause": pause,
+        "turns.resume": resume,
         "turns.rollback": rollback,
         "turns.rollback_preview": rollback_preview,
     }

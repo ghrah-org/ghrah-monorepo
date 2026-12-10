@@ -18,13 +18,21 @@ const { t } = useI18n();
     <ul v-else class="ability-cards">
       <li v-for="ability in tree.abilities" :key="ability.alias" class="ability-card">
         <code>{{ ability.alias }}</code>
-        <p>{{ t("assembly.tree.availability", { availability: ability.availability }) }}</p>
+        <p>
+          {{
+            t("assembly.tree.availability", {
+              availability: t(`assembly.labels.availability.${ability.availability}`),
+            })
+          }}
+        </p>
         <p>{{ t("assembly.versions.current", { digest: ability.version_digest }) }}</p>
         <ul class="ability-card-facts">
           <li v-for="operation in ability.operations" :key="operation.key">
             <code>{{ operation.key }}</code>
             <span>{{
-              t("assembly.tree.availability", { availability: operation.availability })
+              t("assembly.tree.availability", {
+                availability: t(`assembly.labels.availability.${operation.availability}`),
+              })
             }}</span>
           </li>
         </ul>

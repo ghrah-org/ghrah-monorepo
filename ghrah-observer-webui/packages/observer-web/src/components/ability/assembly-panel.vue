@@ -14,6 +14,7 @@ import {
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import AssemblyDetail from "./assembly-detail.vue";
+import { runtimeStatusKey } from "./agent-status";
 import { surfaceStatus } from "./surface-status";
 import UiBadge from "@/components/ui/badge.vue";
 import UiButton from "@/components/ui/button.vue";
@@ -186,7 +187,7 @@ onUnmounted(hide);
                 @click="selectedId = row.agentId"
               >
                 <strong>{{ row.name }}</strong>
-                <span>{{ row.runtime }}</span>
+                <span>{{ t(`assembly.agent.status.${runtimeStatusKey(row.runtime)}`) }}</span>
                 <span v-if="row.loading">{{ t("assembly.list.loading") }}</span>
                 <span v-else-if="row.unavailable">{{ t("assembly.list.unavailable") }}</span>
                 <template v-else>

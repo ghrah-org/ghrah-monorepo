@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from ghrah.context.persistence.changes import ContextChanges
     from ghrah.context.turn import TurnClosure
+    from ghrah.context.turn_pause import PauseCheckpoint, PauseMode
 
 
 class MessageKind(StrEnum):
@@ -185,6 +186,7 @@ class DeliveryExecution:
     attempt: int
     turn_id: str | None
     domain_token: object
+    checkpoint: PauseCheckpoint | None = None
 
 
 @dataclass(frozen=True)
@@ -348,6 +350,23 @@ class DeliveryStore(Protocol):
         consumed_deliveries: frozenset[str],
         inline_updates: Mapping[str, bool],
     ) -> CommittedIteration: ...
+
+    async def request_turn_pause(
+        self, agent_id: str, turn_id: str | None, mode: PauseMode, attempt: int | None
+    ) -> dict: ...
+
+    async def turn_pause_mode(self, execution: DeliveryExecution) -> PauseMode | None: ...
+
+    async def suspend_delivery(
+        self,
+        execution: DeliveryExecution,
+        checkpoint: PauseCheckpoint,
+        changes: ContextChanges | None,
+        consumed_deliveries: frozenset[str],
+        inline_updates: Mapping[str, bool],
+    ) -> None: ...
+
+    async def request_turn_resume(self, agent_id: str, turn_id: str, attempt: int) -> dict: ...
 
     async def save_final_result(
         self, execution: DeliveryExecution, result: FinalDeliveryResult

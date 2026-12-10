@@ -29,6 +29,7 @@ from ghrah.protocol.views.core import (
     SessionView,
 )
 from ghrah.protocol.views.observer_room import (
+    RoomHistoryArchiveView,
     RoomTranscriptView,
     TranscriptDeliveryView,
     TranscriptEntryView,
@@ -55,6 +56,7 @@ __all__ = [
     "OperationState",
     "OperationView",
     "Page",
+    "RoomHistoryArchiveView",
     "RoomTranscriptView",
     "TranscriptDeliveryView",
     "TranscriptEntryView",

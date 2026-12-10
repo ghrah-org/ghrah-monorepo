@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from ghrah.chat.content import (
@@ -17,9 +19,10 @@ from ghrah.chat.content import (
     ReasoningBlock,
     TextBlock,
     ToolCallBlock,
+    ToolCallChunkBlock,
     expand_video_blocks,
 )
-from ghrah.chat.format import ChatFormat, LLMResponse
+from ghrah.chat.format import ChatFormat, LLMResponse, LLMStreamEvent
 from ghrah.chat.message import ChatMessage
 from ghrah.types.tokens import TokenUsage
 
@@ -27,6 +30,23 @@ if TYPE_CHECKING:
     from ghrah.types.config_types import ModelOverrides
 
 logger = logging.getLogger(__name__)
+
+
+def _item(value: Any, name: str, default: Any = None) -> Any:
+    """读取 SDK 对象或 dict 上的字段。"""
+    if isinstance(value, dict):
+        return value.get(name, default)
+    return getattr(value, name, default)
+
+
+async def _aclose(stream: Any) -> None:
+    """关闭 SDK 流；没有 close 的测试替身直接跳过。"""
+    close = getattr(stream, "close", None)
+    if not callable(close):
+        return
+    result = close()
+    if hasattr(result, "__await__"):
+        await result
 
 
 class OpenAIFormat(ChatFormat):
@@ -74,36 +94,134 @@ class OpenAIFormat(ChatFormat):
             self._client = openai.AsyncOpenAI(**kwargs)
         return self._client
 
+    def _completion_kwargs(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict[str, Any]] | None,
+        extra_params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """组装 chat.completions 请求。``stream`` 不从扩展参数进入。"""
+        client = self._get_client()
+        api_kwargs: dict[str, Any] = {
+            "model": self._model,
+            "messages": self._format_messages(messages),
+        }
+        if self._max_tokens is not None:
+            api_kwargs["max_tokens"] = self._max_tokens
+        if self._top_p is not None:
+            api_kwargs["top_p"] = self._top_p
+        if self._temperature is not None:
+            api_kwargs["temperature"] = self._temperature
+        effective_tools = tools if tools is not None else self._tools
+        if effective_tools:
+            api_kwargs["tools"] = self._format_tools(effective_tools)
+        if self._top_k is not None:
+            api_kwargs["top_k"] = self._top_k
+        return self._request_kwargs(
+            api_kwargs,
+            client.chat.completions.create,
+            extra_params,
+        )
+
     async def generate(
         self,
         messages: list[ChatMessage],
         tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
         client = self._get_client()
-        formatted = self._format_messages(messages)
-
-        api_kwargs: dict[str, Any] = {
-            "model": self._model,
-            "messages": formatted,
-        }
-        if self._max_tokens is not None:
-            api_kwargs["max_tokens"] = self._max_tokens
-        if self._top_p is not None:
-            api_kwargs["top_p"] = self._top_p
-
-        if self._temperature is not None:
-            api_kwargs["temperature"] = self._temperature
-
-        effective_tools = tools if tools is not None else self._tools
-        if effective_tools:
-            api_kwargs["tools"] = self._format_tools(effective_tools)
-
-        if self._top_k is not None:
-            api_kwargs["top_k"] = self._top_k
-        response = await client.chat.completions.create(
-            **self._request_kwargs(api_kwargs, client.chat.completions.create)
-        )
+        response = await client.chat.completions.create(**self._completion_kwargs(messages, tools))
         return self._parse_response(response)
+
+    async def stream(
+        self,
+        messages: list[ChatMessage],
+        tools: list[dict[str, Any]] | None = None,
+    ) -> AsyncIterator[LLMStreamEvent]:
+        """把 Chat Completions 的 SSE 增量映射为内容块，并在结束时给出完整响应。
+
+        终态响应复用 ``_parse_response``，因此与一次非流式 ``generate()`` 的解析一致。
+        任何退出路径都关闭 SDK 流；取消不包装成普通错误。
+        """
+        client = self._get_client()
+        extra = {key: value for key, value in self._extra_params.items() if key != "stream"}
+        kwargs = self._completion_kwargs(messages, tools, extra)
+        kwargs["stream"] = True
+        kwargs["stream_options"] = {"include_usage": True}
+        sdk_stream = await client.chat.completions.create(**kwargs)
+        assembled_text = ""
+        assembled_reasoning = ""
+        tool_slots: dict[int, dict[str, str]] = {}
+        finish_reason: str | None = None
+        usage: Any = None
+        model_name: str | None = None
+        try:
+            async for chunk in sdk_stream:
+                model_value = _item(chunk, "model")
+                if model_value:
+                    model_name = str(model_value)
+                chunk_usage = _item(chunk, "usage")
+                if chunk_usage is not None:
+                    usage = chunk_usage
+                for choice in _item(chunk, "choices") or []:
+                    reason = _item(choice, "finish_reason")
+                    if reason:
+                        finish_reason = str(reason)
+                    delta = _item(choice, "delta")
+                    if delta is None:
+                        continue
+                    content = _item(delta, "content")
+                    if content:
+                        assembled_text += str(content)
+                        yield LLMStreamEvent(block=TextBlock(text=str(content)))
+                    reasoning = _item(delta, "reasoning_content")
+                    if reasoning:
+                        assembled_reasoning += str(reasoning)
+                        yield LLMStreamEvent(block=ReasoningBlock(reasoning=str(reasoning)))
+                    for tool_call in _item(delta, "tool_calls") or []:
+                        index = _item(tool_call, "index", 0)
+                        index = 0 if index is None else int(index)
+                        slot = tool_slots.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                        tool_id = _item(tool_call, "id")
+                        function = _item(tool_call, "function")
+                        name = _item(function, "name") if function is not None else None
+                        arguments = _item(function, "arguments") if function is not None else None
+                        if tool_id:
+                            slot["id"] = str(tool_id)
+                        if name:
+                            slot["name"] += str(name)
+                        if arguments:
+                            slot["arguments"] += str(arguments)
+                        yield LLMStreamEvent(
+                            block=ToolCallChunkBlock(
+                                index=index,
+                                id=str(tool_id) if tool_id else None,
+                                name=str(name) if name else None,
+                                arguments_chunk=str(arguments) if arguments else "",
+                            )
+                        )
+            message = SimpleNamespace(
+                content=assembled_text or None,
+                tool_calls=[
+                    SimpleNamespace(
+                        id=tool_slots[index]["id"],
+                        function=SimpleNamespace(
+                            name=tool_slots[index]["name"],
+                            arguments=tool_slots[index]["arguments"] or "{}",
+                        ),
+                    )
+                    for index in sorted(tool_slots)
+                ]
+                or None,
+                reasoning_content=assembled_reasoning or None,
+            )
+            response = SimpleNamespace(
+                choices=[SimpleNamespace(message=message, finish_reason=finish_reason or "stop")],
+                model=model_name or self._model,
+                usage=usage,
+            )
+            yield LLMStreamEvent(response=self._parse_response(response))
+        finally:
+            await _aclose(sdk_stream)
 
     def _format_messages(self, messages: list[ChatMessage]) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []

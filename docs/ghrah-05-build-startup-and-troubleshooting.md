@@ -46,16 +46,16 @@
 
 ```text
 <out>/                       # 默认 <repo>/dist/toolchain/<commit 前 7 位>/
-├─ wheels/*.whl              # 六个 Python 包：kernel/core/protocol/plugin/taskstore/subject
+├─ wheels/*.whl              # 发行清单选中的 Python wheel
 ├─ wheels/pins.txt           # 第三方依赖闭包（安装期零解析）
 ├─ tarballs/*.tgz            # protocol / plugin-registry / observer-core
-├─ observer-web/             # dist + public + locales + package.json
-├─ catalog.json              # 代内目录（新代；旧源码无此文件）
+├─ observer-web/             # Web 组件声明的静态资产和包清单
+├─ release.json              # generic 交付成员、导入探针与宿主程序
 ├─ manifest.json             # 文件清单与 sha256
 └─ BOOTSTRAP.toml            # source_commit / built_at / builder
 ```
 
-验收在全新临时 venv 中装 wheels + pins、import 六包、确认宿主入口存在（`build.py:verify_artifacts` `:497-536`）；`--no-verify` 才跳过。构建目录非空会直接拒绝（"构建结果目录已存在且非空"）。
+验收在全新临时 venv 中安装已声明的 wheel 与锁定依赖，检查导入探针及宿主入口。`--no-verify` 可跳过环境验收。输出目录须为空。
 
 ### 1.3 仓内入口
 
@@ -165,9 +165,9 @@ monorepo 不再持有全栈启动脚本；仓内只剩两条转交 `ghrah` 的�
 
 指纹的维度是**包**（`dev.py:100-211`）：
 
-- 六个 Python 包各算一个指纹单元：`ghrah-kernel`、`ghrah-core`、`ghrah-protocol`、`ghrah-plugin`、`ghrah-taskstore`、`ghrah-subject`；各自 wheel 单独重编；
-- 依赖闭包算一个单元：`.python-version`、`pyproject.toml`、`uv.lock`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`；
-- 前端 `ghrah-observer-webui` 算一个单元。
+- 发行清单选中的每个 Python wheel 单独计算指纹。
+- 发行成员、组件声明、解释器版本、构建配置和原生锁组成依赖指纹。
+- Web 组件及其构建依赖组成前端指纹。
 
 只改某个 Python 包时，只重编该包 wheel，并以 `uv pip install --force-reinstall --no-deps` 覆盖进 dev venv（`dev.py:_upgrade_dev` `:478-490`）；依赖或前端变动走全量重建（`_build_full` `:418-433` + `_materialize_dev` `:459-475`）。首次必然全量（含 pnpm 构建，可能数分钟）。指纹基线在 `.dev/state.json`；缺少 `pins.txt`、缺 dev venv 也会触发全量（`dev.py:825-838`）。
 

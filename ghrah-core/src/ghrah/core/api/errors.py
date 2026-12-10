@@ -129,11 +129,12 @@ def translate(capability: str) -> Iterator[None]:
         ) from exc
     except AbilityAccessError as exc:
         reason = str(exc)
-        code = (
-            ProblemCode.NOT_FOUND
-            if reason in {"unavailable", "not_found"}
-            else ProblemCode.FAILED_PRECONDITION
-        )
+        if reason == "invalid_change" and capability == "abilities.grant":
+            code = ProblemCode.INVALID_ARGUMENT
+        elif reason in {"unavailable", "not_found"}:
+            code = ProblemCode.NOT_FOUND
+        else:
+            code = ProblemCode.FAILED_PRECONDITION
         raise CoreApiError(
             Problem.make(code, capability=capability, detail=reason),
         ) from exc

@@ -73,7 +73,7 @@ async def test_abort_wakes_inline_wait_and_releases_worker(tmp_path, monkeypatch
                     polled.set()
                 return deliveries
 
-            async def checkpoint_then_wait(data):
+            async def checkpoint_then_wait(data, delivery_context=None):
                 nonlocal draft
                 if draft is not None:
                     with pytest.raises(TurnRevokedError) as revoked:
@@ -168,7 +168,7 @@ async def test_stopped_inline_wait_releases_queue_or_reserves_on_resume(
             entered = asyncio.Event()
             draft = None
 
-            async def checkpoint_then_wait(data):
+            async def checkpoint_then_wait(data, delivery_context=None):
                 nonlocal draft
                 if draft is not None:
                     entered.set()

@@ -80,6 +80,7 @@ from ghrah.protocol.views.core import (
     ToolListView,
     TurnAbortView,
     TurnListView,
+    TurnPauseView,
     TurnRollbackPreviewView,
     TurnRollbackView,
     TurnView,
@@ -739,6 +740,27 @@ class TurnAbortRequest(BaseModel):
     reason: str = ""
 
 
+class TurnPauseRequest(BaseModel):
+    """按轮次及领取代次请求软终止或硬终止。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    turn_id: str | None = Field(default=None, min_length=1)
+    mode: Literal["soft", "hard"] = "soft"
+    attempt: int | None = Field(default=None, ge=1)
+
+
+class TurnResumeRequest(BaseModel):
+    """预约继续一个已持久挂起的轮次。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    turn_id: str = Field(min_length=1)
+    pause_attempt: int = Field(ge=1)
+
+
 class TurnRollbackRequest(BaseModel):
     """从终态轮次的起点前或轮内节点新建分支。"""
 
@@ -790,6 +812,8 @@ CORE_INTERFACES = InterfaceRegistry(
         Interface("turns.get", TurnGetRequest, TurnView),
         Interface("turns.list", TurnListRequest, TurnListView),
         Interface("turns.nodes_page", TurnNodesPageRequest, TurnNodesPage),
+        Interface("turns.pause", TurnPauseRequest, TurnPauseView),
+        Interface("turns.resume", TurnResumeRequest, TurnPauseView),
         Interface("turns.rollback", TurnRollbackRequest, TurnRollbackView),
         Interface("turns.rollback_preview", TurnRollbackPreviewRequest, TurnRollbackPreviewView),
         Interface("hitl.get", HitlGetRequest, HitlRequestView),

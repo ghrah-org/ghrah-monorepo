@@ -16,63 +16,22 @@ jobs:
       - run: uv sync --all-packages --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      # protocol 与 scheme 保持 strict 零错误；既有包不在本次扩展类型门禁。
       - run: cd ghrah-protocol && MYPYPATH=src uv run mypy --explicit-package-bases -p ghrah.protocol
-      - run: cd ghrah-scheme && MYPYPATH=src uv run mypy --explicit-package-bases -p ghrah.scheme
       # 诊断用：跑完打印标记，区分「pytest 自己没退」与「pytest 已退但进程/管道被占」；
       # timeout-minutes 防止挂住时耗到作业级上限，快速失败并保留日志。
       - name: Python 全量测试
         timeout-minutes: 25
         run: |
-          uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore ghrah-scheme ghrah-kernel \
+          uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore \
             -o faulthandler_timeout=120
           echo "::notice::pytest 已返回，退出码 $?"
       - name: 契约漂移检查
-        run: uv run python scripts/export_ability_contracts.py --check
+        run: |
+          uv run python scripts/export_ability_contracts.py --check
+          uv run python scripts/export_ability_tree_fixture.py --check
       # 第二阶段（Core 适配）的防回归基线：Core 运行时面只降不升，且不得 import Subject。
       - name: Core 语义基线
         run: uv run python scripts/check_core_semantics.py --check
-      - name: Kernel 独立安装与真实命名服务
-        run: |
-          uv build --package ghrah-kernel --out-dir dist/kernel-check
-          for wheel in dist/kernel-check/*.whl; do
-            uv run --isolated --no-project --with "$wheel" python -I scripts/verify_kernel_install.py
-          done
-      - name: Scheme 构建与隔离安装
-        run: |
-          for package in ghrah-plugin ghrah-protocol ghrah-scheme; do
-            uv build --package "$package" --out-dir dist/scheme-check
-          done
-          scheme_wheel_args=()
-          for wheel in dist/scheme-check/*.whl; do
-            scheme_wheel_args+=(--with "$wheel")
-          done
-          uv run --isolated --no-project "${scheme_wheel_args[@]}" python -I -c "import importlib.util; import ghrah.scheme; assert importlib.util.find_spec('ghrah.abilities') is None"
-      - name: Agent 可选依赖与真实宿主隔离安装
-        run: |
-          for package in ghrah-kernel ghrah-core ghrah-protocol ghrah-plugin; do
-            uv build --package "$package" --out-dir dist/agent-check
-          done
-          agent_wheel_args=()
-          for wheel in dist/agent-check/*.whl; do
-            agent_wheel_args+=(--with "$wheel")
-          done
-          uv run --isolated --no-project --with 'ghrah-kernel[agent]' "${agent_wheel_args[@]}" python -I scripts/verify_agent_install.py
-
-  kernel-platforms:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages --frozen
-      # 聚焦验证原生 pipe2 与无 pipe2/容量 fcntl 的 Unix 分支。
-      - run: uv run pytest ghrah-kernel -q -W error -o faulthandler_timeout=30
 
   windows-portability:
     runs-on: windows-latest

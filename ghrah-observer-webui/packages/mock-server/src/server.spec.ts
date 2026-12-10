@@ -599,7 +599,7 @@ describe("mock-server 协议层", () => {
             })
           ).data as { agents: unknown[] }
         ).agents,
-      ).toEqual([]);
+      ).toMatchObject([{ agent_id: firstAgentId, runtime_state: "stopped" }]);
       expect(
         (
           (
@@ -740,7 +740,9 @@ describe("mock-server 协议层", () => {
       const agentsAfterResume = await request(client, CommandType.LIST_AGENTS, {
         project_id: projectId,
       });
-      expect((agentsAfterResume.data as { agents: unknown[] }).agents).toEqual([]);
+      expect((agentsAfterResume.data as { agents: unknown[] }).agents).toMatchObject([
+        { agent_id: "project-agent-id", runtime_state: "stopped" },
+      ]);
 
       const refused = await request(client, CommandType.PROJECT_DELETE, {
         project_id: projectId,

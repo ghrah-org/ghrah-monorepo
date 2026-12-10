@@ -32,10 +32,7 @@ jobs:
           cd ghrah-protocol
           MYPYPATH=src uv run mypy --explicit-package-bases -p ghrah.protocol
           cd ..
-          cd ghrah-scheme
-          MYPYPATH=src uv run mypy --explicit-package-bases -p ghrah.scheme
-          cd ..
-          uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore ghrah-scheme
+          uv run pytest ghrah-plugin ghrah-protocol ghrah-core ghrah-subject ghrah-taskstore
 
       - name: TypeScript 质量门禁
         run: |

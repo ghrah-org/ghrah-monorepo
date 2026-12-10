@@ -28,11 +28,10 @@
 
 ## 1. 这个目录是什么
 
-`docs/` 是本仓技术文档的总入口，平台与能力子系统说明集中于此；包级手册可由本索引链接到包内文档。当前分三层：
+`docs/` 是本仓技术文档的总入口，平台与能力子系统说明集中于此；包级手册可由本索引链接到包内文档。当前文档分为两层。
 
-- **平台层**：[ARCHITECTURE.md](ARCHITECTURE.md)——16 章 + 2 个附录，讲 7 个 Python 包、TS 侧、协议、接口化端口、上下文、能力与数据底座、模板与实例化、插件、HITL、部署全景。**它是全仓的事实基线。**
+- **平台层**：[ARCHITECTURE.md](ARCHITECTURE.md)——16 章 + 2 个附录，讲 5 个 Python 包、TS 侧、协议、接口化端口、上下文、能力与数据底座、模板与实例化、插件、HITL、部署全景。**它是全仓的事实基线。**
 - **能力子系统层**：本索引 + `ghrah-01` ~ `ghrah-08` 共 9 份——把 ARCHITECTURE §6 那一章展开到"改得动代码"的粒度：逐字段契约、开发手册、排障、历史判决、跨模块调用边界。
-- **Scheme 包文档层**：[ghrah-scheme](../ghrah-scheme/README.md) 及其六篇基础技术文档和文件资源切片指南——说明资源树、权限关系、当前控制平面 API，以及逻辑／Scheme／UI 并行开发方法。目标模型与现状明确分开，不将新设计冒充已完成迁移。
 
 三条硬约定：
 
@@ -71,15 +70,9 @@
 
 `04` 以 `01` 的契约为前提，`06` 为 `01`、`03`、`04`、`05` 提供代码位置索引；`11`/`12`/`13` 是成员、包结构与数据底座三份规范，`01`/`04` 的细节以它们为准。`07` 与 `08` 用于追溯历史。`ARCHITECTURE.md` §8/§9/§10 概述能力、数据底座与模板/实例化，子系统文档提供实现细节。文档互有出入时，以代码为准。
 
-### 2.3 Scheme 包文档层
+### 2.3 已退役的 Scheme 原型
 
-[ghrah-scheme 第一代技术文档](../ghrah-scheme/README.md#第一代技术文档)以 `acf06fe` 与 2026-10-29 工作区为基线，由六篇基础文档和一篇文件切片指南组成。它解释目标产品树与已实现机制，当前支持情况统一查阅[实现状态与代码地图](../ghrah-scheme/docs/2026-10-29-implementation-status.md)。
-
-- [文件 Ability 资源切片：权威关系、Scheme 接入与面板](../ghrah-scheme/docs/2026-10-29-ability-resource-slice.md) — 已实现切片的 API、完整示例和独立 UI。
-
-使用 `ghrah.scheme` 的当前 Python API 读[运行时 API](../ghrah-scheme/docs/2026-10-29-runtime-api.md)；理解全局树和局部映射读[系统模型](../ghrah-scheme/docs/2026-10-29-system-model.md)；新增接入或面板读[二次开发指南](../ghrah-scheme/docs/2026-10-29-development-guide.md)。Ability 容器实质仍在 Core，新包文档没有将其执行算法复制到机制包。
-
-旧能力文档中以 `ghrah.scheme.loading` 等路径描述 Core 能力模块的段落带有历史路径，当前模块边界按新文档的代码链接与实际源码核对。本文此次增加入口，不表示旧文档其他章节已完成重新校准。
+原型文档保存在裁剪前提交，可用 `git show 3afc8728:ghrah-scheme/README.md` 查阅。运行期能力和内容读取见 [能力与成员数据底座设计说明](ghrah-13-ability-data-store.md)。
 
 ## 3. 按角色选读
 
@@ -118,7 +111,7 @@
 | 新增顶层包或改依赖方向 | `ghrah-06` §2、§7、`ARCHITECTURE.md` §2 |
 | 新增或删除 Core 端口接口，或改 `ports/core.py` | `ARCHITECTURE.md` §3.2 契约与 §4 接口表及调用说明 |
 | 改跨模块调用路径（谁调谁、经不经端口） | `ARCHITECTURE.md` §2.1 总览图、§4 端口接入与 §11 一致性 |
-| `ghrah.scheme` API、生命周期或 Scheme 产品树语义 | [包文档入口](../ghrah-scheme/README.md)所列的相应专题及实现状态；跨语言描述格式仍同步 Python／TS |
+| 公开 Scheme 描述格式 | [协议包说明](../ghrah-protocol/README.md)，描述模型在 Python 和 TypeScript 两侧对齐 |
 | Agent 模板库字段、模板接口或整包展开规则 | `ghrah-09` §3–§5 |
 | Agent 创建/启停/删除链路、装配输入 v3 或渲染规则 | `ghrah-10` §3–§6 |
 | member 的名字、类型、轴、权限申请或工具面命名 | `ghrah-11` 全文 |

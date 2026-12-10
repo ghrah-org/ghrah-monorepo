@@ -365,7 +365,7 @@ describe("connectStores", () => {
       );
 
       expect(store.getAgent({ projectId: "p1", agentId: "a1" })?.status).toBe("terminated");
-      expect(useActionChainsStore().getChain(target)).toHaveLength(0);
+      expect(useActionChainsStore().getChain(target)).toHaveLength(1);
     });
   });
 
@@ -782,31 +782,9 @@ describe("connectStores", () => {
       expect(store.projects.get("p1")?.agents).toHaveLength(1);
     });
 
-    it("project_restored resyncs definitions and action summaries while Agents stay stopped", async () => {
+    it("project_restored resyncs definitions while Agents stay stopped", async () => {
       await connectClient();
       const restoredProject = makeProject("p1", { status: "stopped", archived_at: null });
-      const session = {
-        project_id: "p1",
-        agent_id: "a1",
-        agent_name: "same",
-        session_id: "s1",
-        root_node_id: "root",
-        active_branch_id: "b1",
-        state: "active",
-        system_prompt: "",
-        created_at: "",
-        metadata: {},
-        message_count: 0,
-        iteration_count: 0,
-      };
-      const branch = {
-        branch_id: "b1",
-        session_id: "s1",
-        name: "main",
-        head_node_id: "root",
-        created_at: "",
-        metadata: {},
-      };
       vi.spyOn(client, "listAgents").mockImplementation(async () => {
         internals(client)._dispatch(
           SystemType.COMMAND_RESULT,
@@ -833,43 +811,17 @@ describe("connectStores", () => {
         success: true,
         data: { rooms: [] },
       } as never);
-      vi.spyOn(client, "listSessions").mockResolvedValue({
-        request_id: "restore-sessions",
-        success: true,
-        data: { sessions: [session] },
-      } as never);
-      vi.spyOn(client, "listBranches").mockResolvedValue({
-        request_id: "restore-branches",
-        success: true,
-        data: { branches: [branch] },
-      } as never);
-      const history = vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "restore-history",
-        success: true,
-        data: { nodes: [], active_session_id: "s1" },
-      } as never);
-
+      const catalog = vi.spyOn(client, "agent");
       internals(client)._dispatch(
         EventType.PROJECT_RESTORED,
         makeMsg(EventType.PROJECT_RESTORED, { project: restoredProject }),
       );
 
-      await vi.waitFor(() => expect(history).toHaveBeenCalled());
-      expect(listRooms).toHaveBeenCalledWith("p1", "active");
+      await vi.waitFor(() => expect(listRooms).toHaveBeenCalledWith("p1", "active"));
       expect(useAgentsStore().getAgent({ projectId: "p1", agentId: "a1" })?.status).toBe(
         "terminated",
       );
-      expect(
-        useSessionsStore().sessionsForAgent(chainTarget("same", { agentId: "a1" })),
-      ).toHaveLength(1);
-      expect(
-        useBranchesStore().branchesForSession({
-          projectId: "p1",
-          agentId: "a1",
-          agentName: "same",
-          sessionId: "s1",
-        }),
-      ).toHaveLength(1);
+      expect(catalog).not.toHaveBeenCalled();
     });
 
     it("project_deleted clears all p1-derived state without relying on Room events", async () => {
@@ -1332,7 +1284,7 @@ describe("connectStores", () => {
       expect(display?.percent).toBe(50);
     });
 
-    it("clears derived usage on agent_terminated", async () => {
+    it("preserves the action chain, usage and selection on agent_terminated", async () => {
       await connectClient();
       const usage = useContextUsageStore();
       const agents = useAgentsStore();
@@ -1359,6 +1311,11 @@ describe("connectStores", () => {
         1,
       );
       expect(usage.usageFor({ projectId: "p1", agentId: "a1" })).not.toBeNull();
+      const target = chainTarget("agent-1", { agentId: "a1" });
+      agents.selectAgent(target);
+      useSessionsStore().viewSession(target, target.sessionId);
+      useBranchesStore().viewBranch(target, target.branchId);
+      useActionChainsStore().setChain(target, [{ id: "retained" }] as never);
 
       internals(client)._dispatch(
         EventType.AGENT_TERMINATED,
@@ -1370,7 +1327,41 @@ describe("connectStores", () => {
         }),
       );
 
-      expect(usage.usageFor({ projectId: "p1", agentId: "a1" })).toBeNull();
+      expect(usage.usageFor(target)).not.toBeNull();
+      expect(agents.selectedAgentTarget).toMatchObject({ agentId: "a1" });
+      expect(agents.getAgent(target)?.runtimeStatus).toBe("stopped");
+      expect(useSessionsStore().viewedSessionId(target)).toBe(target.sessionId);
+      expect(useBranchesStore().viewedBranchId(target)).toBe(target.branchId);
+      expect(
+        useActionChainsStore()
+          .getChain(target)
+          .map(({ id }) => id),
+      ).toEqual(["retained"]);
+      internals(client)._dispatch(
+        EventType.AGENT_SPAWNED,
+        makeMsg(EventType.AGENT_SPAWNED, {
+          project_id: "p1",
+          agent_id: "a1",
+          incarnation_id: "i2",
+          name: "agent-1",
+          config: DEFAULT_CONFIG,
+        }),
+      );
+      internals(client)._dispatch(
+        EventType.ACTION_CHAIN_UPDATED,
+        makeMsg(EventType.ACTION_CHAIN_UPDATED, {
+          project_id: "p1",
+          agent_id: "a1",
+          agent_name: "agent-1",
+          node: { id: "new", parent_id: "retained" },
+        }),
+      );
+      expect(agents.getAgent(target)?.runtimeStatus).toBe("running");
+      expect(
+        useActionChainsStore()
+          .getChain(target)
+          .map(({ id }) => id),
+      ).toEqual(["retained", "new"]);
     });
   });
 
@@ -1654,191 +1645,26 @@ describe("connectStores", () => {
       expect(useChatStore().allEntries).toHaveLength(0);
     });
 
-    it("F2: list_agents command_result triggers chain history initial sync", async () => {
+    it("list_agents restores the roster and usage without fetching action history", async () => {
       await connectClient();
-      const chainStore = useActionChainsStore();
-      const nodeA = { id: "na", ability_names: ["conversation"] };
-      const nodeB = { id: "nb", ability_names: ["send"] };
-
-      useProjectsStore().setProjectsFromList([
-        {
-          project_id: "p1",
-          name: "project",
-          description: "",
-          project_root_locator: "",
-          manifest_ref: "",
-          shell_cwd: "",
-          workspaces: [],
-          agents: [
-            {
-              name: "agent-1",
-              agent_id: "a1",
-              project_id: "p1",
-              created_at: "",
-              updated_at: "",
-              presentation: { title: "", description: "", tags: [], icon: "", deprecated: false },
-              origin: null,
-              desired_state: "running",
-              runtime_status: "running",
-              last_error: "",
-            },
-            {
-              name: "agent-2",
-              agent_id: "a2",
-              project_id: "p1",
-              created_at: "",
-              updated_at: "",
-              presentation: { title: "", description: "", tags: [], icon: "", deprecated: false },
-              origin: null,
-              desired_state: "running",
-              runtime_status: "running",
-              last_error: "",
-            },
-          ],
-          task_ids: [],
-          isolation: {
-            agent_path_grants: {},
-            agent_private_dir: true,
-            effect_allowlist: null,
-            hitl_override: null,
-            task_scope: true,
-          },
-          status: "active",
-          recovery: "resume",
-          version: 1,
-          created_at: "",
-          updated_at: "",
-          archived_at: null,
-          deleted_at: null,
-        },
-      ]);
-      vi.spyOn(client, "listSessions").mockImplementation((target) =>
-        Promise.resolve({
-          request_id: "s",
-          success: true,
-          data: { sessions: [{ session_id: `s-${target.agentName}` }] },
-        } as Awaited<ReturnType<typeof client.listSessions>>),
-      );
-      vi.spyOn(client, "listBranches").mockImplementation((target) =>
-        Promise.resolve({
-          request_id: "b",
-          success: true,
-          data: { branches: [{ branch_id: `b-${target.agentName}` }] },
-        } as Awaited<ReturnType<typeof client.listBranches>>),
-      );
-
-      const spy = vi.spyOn(client, "getChainHistory").mockImplementation((target) => {
-        const nodes = target.agentName === "agent-1" ? [nodeA] : [nodeB];
-        return Promise.resolve({
-          request_id: "r",
-          success: true,
-          original_command: CommandType.GET_CHAIN_HISTORY,
-          data: { nodes },
-        } as Awaited<ReturnType<typeof client.getChainHistory>>);
-      });
-      const usageSpy = vi.spyOn(client, "getAgentInfo").mockResolvedValue({
-        request_id: "u",
+      const catalog = vi.spyOn(client, "agent");
+      const history = vi.spyOn(client, "getChainHistory");
+      const usage = vi.spyOn(client, "getAgentInfo").mockResolvedValue({
+        request_id: "usage",
         success: true,
-        data: { context_usage: null },
-      } as Awaited<ReturnType<typeof client.getAgentInfo>>);
-
+      });
       internals(client)._dispatch(
         SystemType.COMMAND_RESULT,
         makeMsg(SystemType.COMMAND_RESULT, {
-          request_id: "r1",
+          request_id: "agents",
           success: true,
           original_command: CommandType.LIST_AGENTS,
-          data: {
-            agents: [
-              {
-                name: "agent-1",
-                agent_id: "a1",
-                config: { ...DEFAULT_CONFIG, name: "agent-1", agent_id: "a1" },
-              },
-              {
-                name: "agent-2",
-                agent_id: "a2",
-                config: { ...DEFAULT_CONFIG, name: "agent-2", agent_id: "a2" },
-              },
-            ],
-          },
+          data: { agents: [{ name: "agent-1", agent_id: "a1", runtime_state: "stopped" }] },
         }),
       );
-
-      // fire-and-forget：等待两个 getChainHistory 完成
-      await vi.waitFor(() => {
-        expect(spy).toHaveBeenCalledWith({
-          agentName: "agent-1",
-          projectId: "p1",
-          agentId: "a1",
-          sessionId: "s-agent-1",
-          branchId: "b-agent-1",
-        });
-        expect(spy).toHaveBeenCalledWith({
-          agentName: "agent-2",
-          projectId: "p1",
-          agentId: "a2",
-          sessionId: "s-agent-2",
-          branchId: "b-agent-2",
-        });
-      });
-      // 用量恢复读通量与链同步并行发起
-      await vi.waitFor(() => {
-        expect(usageSpy).toHaveBeenCalledWith({
-          projectId: "p1",
-          agentId: "a1",
-          agentName: "agent-1",
-        });
-        expect(usageSpy).toHaveBeenCalledWith({
-          projectId: "p1",
-          agentId: "a2",
-          agentName: "agent-2",
-        });
-      });
-      const firstTarget = chainTarget("agent-1", {
-        agentId: "a1",
-        sessionId: "s-agent-1",
-        branchId: "b-agent-1",
-      });
-      const secondTarget = chainTarget("agent-2", {
-        agentId: "a2",
-        sessionId: "s-agent-2",
-        branchId: "b-agent-2",
-      });
-      expect(chainStore.getChain(firstTarget)).toHaveLength(1);
-      expect(chainStore.getChain(firstTarget)[0].id).toBe("na");
-      expect(chainStore.getChain(secondTarget)[0].id).toBe("nb");
-    });
-
-    it("F2: initial chain sync waits for complete project and agent scope", async () => {
-      await connectClient();
-      const spy = vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "r",
-        success: true,
-        original_command: CommandType.GET_CHAIN_HISTORY,
-        data: { nodes: [] },
-      } as Awaited<ReturnType<typeof client.getChainHistory>>);
-
-      internals(client)._dispatch(
-        SystemType.COMMAND_RESULT,
-        makeMsg(SystemType.COMMAND_RESULT, {
-          request_id: "r1",
-          success: true,
-          original_command: CommandType.LIST_AGENTS,
-          data: {
-            agents: [
-              {
-                name: "shuoxi",
-                agent_id: "stable-shuoxi",
-                config: { ...DEFAULT_CONFIG, name: "shuoxi", agent_id: "stable-shuoxi" },
-              },
-            ],
-          },
-        }),
-      );
-
-      await Promise.resolve();
-      expect(spy).not.toHaveBeenCalled();
+      expect(usage).toHaveBeenCalledWith({ projectId: "p1", agentId: "a1", agentName: "agent-1" });
+      expect(catalog).not.toHaveBeenCalled();
+      expect(history).not.toHaveBeenCalled();
     });
 
     it("sets rooms on room_list command_result", async () => {
@@ -2181,280 +2007,99 @@ describe("connectStores", () => {
       return { projectId: "p1", agentId: "id-agent-1", agentName: "agent-1" };
     }
 
-    function dispatchListAgents() {
-      internals(client)._dispatch(
-        SystemType.COMMAND_RESULT,
-        makeMsg(SystemType.COMMAND_RESULT, {
-          request_id: "sync-agents",
-          success: true,
-          original_command: CommandType.LIST_AGENTS,
-          data: {
-            agents: [{ project_id: "p1", agent_id: "id-agent-1", name: "agent-1" }],
+    function catalog(head = "n1") {
+      return {
+        active_session_id: "s1",
+        sessions: [
+          {
+            agent_name: "agent-1",
+            session_id: "s1",
+            active_branch_id: "b1",
+            root_node_id: "n1",
           },
-        }),
-      );
+        ],
+        branches: [{ branch_id: "b1", session_id: "s1", head_node_id: head, name: "main" }],
+      };
     }
 
-    it("late session list does not revert event-advanced active pointer", async () => {
+    function mockCatalog(read: () => Promise<Record<string, unknown>>) {
+      const list = vi.fn(read);
+      vi.spyOn(client, "agent").mockReturnValue({ context: { listSessions: list } } as never);
+      return list;
+    }
+
+    it("does not revert a session activation or branch head from a late catalog", async () => {
       await connectClient();
-      const sessionsStore = useSessionsStore();
       const agent = agentTarget();
+      const store = useActionChainsStore();
+      const response = deferred<Record<string, unknown>>();
+      mockCatalog(() => response.promise);
+      const read = store.readCatalog(agent);
 
-      let resolveList: (value: unknown) => void = () => {};
-      const gate = new Promise((resolve) => {
-        resolveList = resolve;
-      });
-      vi.spyOn(client, "listSessions").mockImplementation(
-        () =>
-          gate.then(() => ({
-            request_id: "late",
-            success: true,
-            data: { sessions: [{ session_id: "s1" }], active_session_id: "s1" },
-          })) as never,
-      );
-      vi.spyOn(client, "listBranches").mockResolvedValue({
-        request_id: "b",
-        success: true,
-        data: { branches: [] },
-      } as never);
-      vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "h",
-        success: true,
-        data: { nodes: [] },
-      } as never);
-
-      dispatchListAgents();
-      await vi.waitFor(() => expect(client.listSessions).toHaveBeenCalled());
-      // list 已发出、结果未返回：事件激活 s2（revision 前进）
       internals(client)._dispatch(
         EventType.SESSION_ACTIVATED,
         makeMsg(EventType.SESSION_ACTIVATED, {
           project_id: "p1",
-          agent_id: "id-agent-1",
-          agent_name: "agent-1",
-          session: {
-            session_id: "s2",
-            agent_name: "agent-1",
-            root_node_id: "root-2",
-            active_branch_id: "b2",
-          },
+          agent_id: agent.agentId,
+          agent_name: agent.agentName,
+          session: { session_id: "s2", active_branch_id: "b2", root_node_id: "root" },
         }),
       );
-      expect(sessionsStore.activeSessionId(agent)).toBe("s2");
-
-      // 晚到的 list（基线更旧）不得把 active 指针回退到 s1
-      resolveList(undefined);
-      await vi.waitFor(() => expect(client.listSessions).toHaveBeenCalled());
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(sessionsStore.activeSessionId(agent)).toBe("s2");
-    });
-
-    it("late branch list does not revert event-advanced head", async () => {
-      await connectClient();
-      const branchesStore = useBranchesStore();
-      const chainsStore = useActionChainsStore();
-      const agent = agentTarget();
-      const session = { ...agent, sessionId: "s1" };
-
-      vi.spyOn(client, "listSessions").mockResolvedValue({
-        request_id: "s",
-        success: true,
-        data: { sessions: [{ session_id: "s1", active_branch_id: "b1" }], active_session_id: "s1" },
-      } as never);
-      let resolveBranches: (value: unknown) => void = () => {};
-      const gate = new Promise((resolve) => {
-        resolveBranches = resolve;
-      });
-      vi.spyOn(client, "listBranches").mockImplementation(
-        () =>
-          gate.then(() => ({
-            request_id: "late-branches",
-            success: true,
-            data: {
-              branches: [{ branch_id: "b1", session_id: "s1", name: "main", head_node_id: "n1" }],
-              active_branch_id: "b1",
-            },
-          })) as never,
-      );
-      vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "h",
-        success: true,
-        data: { nodes: [] },
-      } as never);
-
-      dispatchListAgents();
-      await vi.waitFor(() => expect(client.listBranches).toHaveBeenCalled());
-      // branch list 已发出（基线已捕获）后：commit 事件把 b1 Head 权威推进到 n2
       internals(client)._dispatch(
         EventType.ACTION_CHAIN_UPDATED,
         makeMsg(EventType.ACTION_CHAIN_UPDATED, {
-          project_id: "p1",
-          agent_id: "id-agent-1",
-          agent_name: "agent-1",
-          node: { id: "n2", parent_id: "n1", session_id: "s1", created_on_branch_id: "b1" },
-          branch: {
-            branch_id: "b1",
-            session_id: "s1",
-            name: "main",
-            head_node_id: "n2",
-          },
+          agent_name: agent.agentName,
+          node: { id: "n2" },
+          branch: { branch_id: "b1", session_id: "s1", name: "main", head_node_id: "n2" },
         }),
       );
-      // 晚到的 branch list（含旧 head n1）不得回退 Head
-      resolveBranches(undefined);
-      await vi.waitFor(() => expect(client.listBranches).toHaveBeenCalled());
-      await Promise.resolve();
-      await Promise.resolve();
-      const branch = branchesStore.getBranch({ ...session, branchId: "b1" });
-      expect(branch?.info.head_node_id).toBe("n2");
-      // 节点也被事件合并
-      expect(chainsStore.getChain({ ...session, branchId: "b1" }).map((n) => n.id)).toContain("n2");
+      response.resolve(catalog());
+      await expect(read).resolves.toBe(true);
+      expect(useSessionsStore().activeSessionId(agent)).toBe("s2");
+      expect(useBranchesStore().getBranch(chainTarget(agent.agentName))?.info.head_node_id).toBe(
+        "n2",
+      );
     });
 
-    it("dedupes concurrent history requests for the same chain", async () => {
+    it("deduplicates on-demand reads and merges history without replacing the session pointer", async () => {
       await connectClient();
-      vi.spyOn(client, "listSessions").mockResolvedValue({
-        request_id: "s",
-        success: true,
-        data: { sessions: [{ session_id: "s1", active_branch_id: "b1" }], active_session_id: "s1" },
-      } as never);
-      vi.spyOn(client, "listBranches").mockResolvedValue({
-        request_id: "b",
-        success: true,
-        data: {
-          branches: [{ branch_id: "b1", session_id: "s1", name: "main", head_node_id: "n1" }],
-          active_branch_id: "b1",
-        },
-      } as never);
+      const agent = agentTarget();
+      const target = chainTarget(agent.agentName);
+      const store = useActionChainsStore();
+      const list = mockCatalog(async () => catalog());
       const history = vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "h",
-        success: true,
-        data: { nodes: [] },
-      } as never);
-
-      // 两轮同步同时发起（第二触发的 Agent 列表相同）
-      dispatchListAgents();
-      dispatchListAgents();
-      await vi.waitFor(() => expect(history.mock.calls.length).toBeGreaterThan(0));
-      await Promise.resolve();
-      await Promise.resolve();
-      // 第二轮 generation 更新：旧结果丢弃；同 chain key 去重后只应有一次底层请求
-      expect(history).toHaveBeenCalledTimes(1);
-    });
-
-    it("in-flight reuse never applies a snapshot older than the caller baseline (P1-1)", async () => {
-      await connectClient();
-      const sessionsStore = useSessionsStore();
-      const agent = agentTarget();
-
-      // 第一轮 listSessions 挂起（服务器尚未返回）
-      let resolveFirst: (value: unknown) => void = () => {};
-      const firstGate = new Promise((resolve) => {
-        resolveFirst = resolve;
-      });
-      let call = 0;
-      vi.spyOn(client, "listSessions").mockImplementation(() => {
-        call += 1;
-        const response =
-          call === 1
-            ? firstGate.then(() => ({
-                request_id: "first",
-                success: true,
-                // 旧快照：仅 s1、active=s1（早于 s2 激活事件）
-                data: { sessions: [{ session_id: "s1" }], active_session_id: "s1" },
-              }))
-            : Promise.resolve({
-                request_id: `second-${call}`,
-                success: true,
-                // 新快照：服务器已含 s2（发起于第二轮 baseline 之后）
-                data: {
-                  sessions: [{ session_id: "s1" }, { session_id: "s2" }],
-                  active_session_id: "s2",
-                },
-              });
-        return response as never;
-      });
-      vi.spyOn(client, "listBranches").mockResolvedValue({
-        request_id: "b",
-        success: true,
-        data: { branches: [] },
-      } as never);
-      vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "h",
-        success: true,
-        data: { nodes: [] },
-      } as never);
-
-      // 第一轮同步发起（baseline=0），listSessions 在途
-      dispatchListAgents();
-      await vi.waitFor(() => expect(client.listSessions).toHaveBeenCalledTimes(1));
-
-      // 事件先落地：s2 激活（active revision 前进到 >0）
-      internals(client)._dispatch(
-        EventType.SESSION_ACTIVATED,
-        makeMsg(EventType.SESSION_ACTIVATED, {
-          project_id: "p1",
-          agent_id: "id-agent-1",
-          agent_name: "agent-1",
-          session: {
-            session_id: "s2",
-            agent_name: "agent-1",
-            root_node_id: "root-2",
-            active_branch_id: "b2",
-          },
-        }),
-      );
-      expect(sessionsStore.activeSessionId(agent)).toBe("s2");
-
-      // 第二轮同步：baseline 已含 s2 激活的 revision；dedupe 命中第一轮在途，
-      // 但消费的响应必须发起于自身 baseline 之后——不得复用旧快照回退 s2。
-      // 旧实现复用第一轮 Promise（s1-only 旧快照）：s2 将从列表消失且 active 回退 s1。
-      dispatchListAgents();
-      await Promise.resolve();
-      // 释放第一轮的旧快照：其结果对第二轮而言早于自身发起，不允许覆盖
-      resolveFirst(undefined);
-      await vi.waitFor(() => expect(client.listSessions).toHaveBeenCalledTimes(2));
-      await vi.waitFor(() =>
-        expect(sessionsStore.sessionsForAgent(agent).map((s) => s.info.session_id)).toEqual([
-          "s1",
-          "s2",
-        ]),
-      );
-      expect(sessionsStore.activeSessionId(agent)).toBe("s2");
-    });
-
-    it("chain history receipt does not write the runtime active pointer (P1-2)", async () => {
-      await connectClient();
-      const sessionsStore = useSessionsStore();
-      const agent = agentTarget();
-
-      vi.spyOn(client, "listSessions").mockResolvedValue({
-        request_id: "s",
-        success: true,
-        data: { sessions: [{ session_id: "s1", active_branch_id: "b1" }], active_session_id: "s1" },
-      } as never);
-      vi.spyOn(client, "listBranches").mockResolvedValue({
-        request_id: "b",
+        request_id: "history",
         success: true,
         data: {
-          branches: [{ branch_id: "b1", session_id: "s1", name: "main", head_node_id: "n1" }],
-          active_branch_id: "b1",
+          project_id: "p1",
+          agent_id: agent.agentId,
+          agent_name: agent.agentName,
+          session_id: "s1",
+          branch_id: "b1",
+          active_session_id: "s-other",
+          nodes: [{ id: "n1", session_id: "s1" }],
         },
-      } as never);
-      vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "h",
-        success: true,
-        // 恶意/兼容冗余字段：history 回执声称 active 是别的 session
-        data: { nodes: [], active_session_id: "s-other" },
-      } as never);
+      });
+      await Promise.all([store.readCatalog(agent), store.readCatalog(agent)]);
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(history).not.toHaveBeenCalled();
+      await Promise.all([store.readHistory(target), store.readHistory(target)]);
+      expect(history).toHaveBeenCalledExactlyOnceWith(target);
+      expect(store.getChain(target).map(({ id }) => id)).toEqual(["n1"]);
+      expect(useSessionsStore().activeSessionId(agent)).toBe("s1");
+    });
 
-      dispatchListAgents();
-      await vi.waitFor(() => expect(client.getChainHistory).toHaveBeenCalled());
-      await Promise.resolve();
-      await Promise.resolve();
-      // history 回执不得直写 active 指针；初始同步后 active 仍为 list 回执的 s1
-      expect(sessionsStore.activeSessionId(agent)).toBe("s1");
+    it("ignores a catalog received after the project was removed", async () => {
+      await connectClient();
+      const agent = agentTarget();
+      const store = useActionChainsStore();
+      const response = deferred<Record<string, unknown>>();
+      mockCatalog(() => response.promise);
+      const read = store.readCatalog(agent);
+      store.clearProject(agent.projectId);
+      response.resolve(catalog());
+      await expect(read).resolves.toBe(false);
+      expect(useSessionsStore().sessionsForAgent(agent)).toEqual([]);
     });
 
     it("session_list_result event does not revert event-advanced state (M3)", async () => {
@@ -2536,44 +2181,25 @@ describe("connectStores", () => {
       expect(branchesStore.getBranch({ ...session, branchId: "b1" })?.info.head_node_id).toBe("n2");
     });
 
-    it("reconnect replays agent action sync with a fresh generation (M3b)", async () => {
+    it("reconnect refreshes the agent list and lets active readers refetch their catalog", async () => {
       await connectClient();
       useProjectsStore().setProjectsFromList([
         { project_id: "p1", name: "p1", status: "active", archived_at: null } as never,
       ]);
-      const listAgents = vi.spyOn(client, "listAgents").mockImplementation(() => {
-        // 模拟真实回执路径：COMMAND_RESULT dispatch 由服务器消息驱动
-        internals(client)._dispatch(
-          SystemType.COMMAND_RESULT,
-          makeMsg(SystemType.COMMAND_RESULT, {
-            request_id: "reconnect-agents",
-            success: true,
-            original_command: CommandType.LIST_AGENTS,
-            data: { agents: [{ project_id: "p1", agent_id: "id-agent-1", name: "agent-1" }] },
-          }),
-        );
-        return Promise.resolve({ success: true, data: {} } as never);
+      const listAgents = vi.spyOn(client, "listAgents").mockResolvedValue({
+        request_id: "agents",
+        success: true,
       });
-      vi.spyOn(client, "listSessions").mockResolvedValue({
-        request_id: "s",
-        success: true,
-        data: { sessions: [{ session_id: "s1", active_branch_id: "b1" }], active_session_id: "s1" },
-      } as never);
-      vi.spyOn(client, "listBranches").mockResolvedValue({
-        request_id: "b",
-        success: true,
-        data: { branches: [] },
-      } as never);
-      vi.spyOn(client, "getChainHistory").mockResolvedValue({
-        request_id: "h",
-        success: true,
-        data: { nodes: [] },
-      } as never);
-
+      const list = mockCatalog(async () => catalog());
+      const agent = agentTarget();
+      const store = useActionChainsStore();
+      await store.readCatalog(agent);
+      internals(client)._notifyDisconnected();
       internals(client)._notifyReconnected();
-      // 重连须对 operable 项目重放 listAgents（→ syncAgentActionState 全链重同步）
-      await vi.waitFor(() => expect(listAgents).toHaveBeenCalledWith("p1"));
-      await vi.waitFor(() => expect(client.listSessions).toHaveBeenCalled());
+      expect(listAgents).toHaveBeenCalledWith("p1");
+      expect(list).toHaveBeenCalledTimes(1);
+      await store.readCatalog(agent);
+      expect(list).toHaveBeenCalledTimes(2);
     });
 
     it("stale branch snapshot does not revert event-advanced head (U3)", async () => {

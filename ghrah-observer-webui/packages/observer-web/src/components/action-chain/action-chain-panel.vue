@@ -7,14 +7,16 @@ SPDX-License-Identifier: Apache-2.0
 <script setup lang="ts">
 import {
   type AgentTarget,
+  agentKey,
   type ChainTarget,
   getVisibleNodes,
   useActionChainsStore,
   useAgentsStore,
   useBranchesStore,
+  useConnectionStore,
   useSessionsStore,
 } from "@ghrah/observer-core";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useObserver } from "@/composables/useObserver";
 import { useTabScrollRestore } from "@/composables/useTabScrollRestore";
@@ -35,6 +37,7 @@ const chains = useActionChainsStore();
 const agents = useAgentsStore();
 const sessions = useSessionsStore();
 const branches = useBranchesStore();
+const connection = useConnectionStore();
 const {
   activateSession,
   activateBranch,
@@ -71,38 +74,91 @@ const switching = ref<SwitchKind | null>(null);
 const actionError = ref<string | null>(null);
 const actionNotice = ref<string | null>(null);
 
-// ── 运行态（runtimeActive*）：只由后端事件/同步结果推进 ──
+const agentRuntime = computed(() => agents.getAgent(agentTarget.value));
+const readOnly = computed(() => {
+  const status = agentRuntime.value?.runtimeStatus;
+  return status !== undefined && status !== "running" && status !== "active";
+});
 const runtimeSessionId = computed(() =>
-  agentTarget.value ? sessions.activeSessionId(agentTarget.value) : null,
+  readOnly.value ? null : sessions.activeSessionId(agentTarget.value),
 );
-const runtimeSessionTarget = computed(() => {
-  const agent = agentTarget.value;
-  const sessionId = agent ? sessions.activeSessionId(agent) : null;
-  return agent && sessionId ? { ...agent, sessionId } : null;
+const runtimeBranchId = computed(() => {
+  const sessionId = runtimeSessionId.value;
+  return sessionId ? branches.activeBranchId({ ...agentTarget.value, sessionId }) : null;
 });
-const runtimeBranchId = computed(() =>
-  runtimeSessionTarget.value ? branches.activeBranchId(runtimeSessionTarget.value) : null,
-);
-
-// ── 展示态（viewed*）：面板本地选择，不发运行时命令 ──
-const viewedSessionId = computed(() =>
-  agentTarget.value ? sessions.viewedSessionId(agentTarget.value) : null,
-);
+const sessionOptions = computed(() => sessions.sessionsForAgent(agentTarget.value));
+const viewedSessionId = computed(() => {
+  const preferred = sessions.viewedSessionId(agentTarget.value);
+  if (sessionOptions.value.some(({ target }) => target.sessionId === preferred)) return preferred;
+  return sessionOptions.value[0]?.target.sessionId ?? null;
+});
 const viewedSessionTarget = computed(() => {
-  const agent = agentTarget.value;
-  const sessionId = agent ? sessions.viewedSessionId(agent) : null;
-  return agent && sessionId ? { ...agent, sessionId } : null;
+  const sessionId = viewedSessionId.value;
+  return sessionId ? { ...agentTarget.value, sessionId } : null;
 });
-/** undefined = 尚未选择（回退运行态 Branch）；null = 查看全部 Branch。 */
-const viewedBranchSelection = computed(() =>
-  viewedSessionTarget.value ? branches.viewedBranchId(viewedSessionTarget.value) : undefined,
-);
+const branchOptions = computed(() => {
+  const target = viewedSessionTarget.value;
+  return target
+    ? branches.branchesForSession(target).filter(({ info }) => info.lifecycle !== "deleted")
+    : [];
+});
+/** null 查看全部分支，未选择时使用正在查看的 Session 的持久化指针。 */
+const viewedBranchId = computed(() => {
+  const target = viewedSessionTarget.value;
+  if (!target) return undefined;
+  const selected = branches.viewedBranchId(target);
+  if (selected === null) return null;
+  const preferred = selected ?? branches.activeBranchId(target);
+  if (branchOptions.value.some(({ target: option }) => option.branchId === preferred))
+    return preferred ?? undefined;
+  return branchOptions.value[0]?.target.branchId;
+});
 
-const sessionOptions = computed(() =>
-  agentTarget.value ? sessions.sessionsForAgent(agentTarget.value) : [],
+const visibleBranchTargets = computed(() =>
+  branchOptions.value.filter(
+    ({ target }) => viewedBranchId.value === null || target.branchId === viewedBranchId.value,
+  ),
 );
-const branchOptions = computed(() =>
-  viewedSessionTarget.value ? branches.branchesForSession(viewedSessionTarget.value) : [],
+const active = ref(true);
+onActivated(() => {
+  active.value = true;
+});
+onDeactivated(() => {
+  active.value = false;
+});
+const reading = ref(false);
+const readFailed = ref(false);
+let readVersion = 0;
+
+async function readVisible(refresh = false) {
+  const version = ++readVersion;
+  reading.value = false;
+  readFailed.value = false;
+  if (!active.value || connection.state !== "connected") return;
+  reading.value = true;
+  try {
+    if (!(await chains.readCatalog(agentTarget.value, refresh)) || version !== readVersion) return;
+    await Promise.all(
+      visibleBranchTargets.value.map(({ target }) => chains.readHistory(target, refresh)),
+    );
+  } catch {
+    if (version === readVersion) readFailed.value = true;
+  } finally {
+    if (version === readVersion) reading.value = false;
+  }
+}
+
+watch(
+  [
+    active,
+    () => connection.state,
+    () => agentKey(agentTarget.value),
+    () => agentRuntime.value?.incarnationId,
+    viewedSessionId,
+    () => JSON.stringify(visibleBranchTargets.value.map(({ target }) => target.branchId)),
+  ],
+  () => void readVisible(),
+  { immediate: true },
 );
 
 function failureOf(
@@ -147,7 +203,7 @@ async function confirmActivateSession() {
 
 async function confirmActivateBranch() {
   const session = viewedSessionTarget.value;
-  const branchId = viewedBranchSelection.value;
+  const branchId = viewedBranchId.value;
   if (!session || !branchId) return;
   if (branchId === runtimeBranchId.value) return;
   if (!window.confirm(t("actionChain.activateBranchConfirm"))) return;
@@ -235,7 +291,7 @@ async function confirmDeleteSession() {
 
 async function confirmArchiveBranch() {
   const session = viewedSessionTarget.value;
-  const branchId = viewedBranchSelection.value;
+  const branchId = viewedBranchId.value;
   if (!session || !branchId) return;
   if (!window.confirm(t("actionChain.archiveBranchConfirm"))) return;
   switching.value = "archive-branch";
@@ -250,7 +306,7 @@ async function confirmArchiveBranch() {
 
 async function confirmDeleteBranch() {
   const session = viewedSessionTarget.value;
-  const branchId = viewedBranchSelection.value;
+  const branchId = viewedBranchId.value;
   if (!session || !branchId || branchId === runtimeBranchId.value) return;
   if (!window.confirm(t("actionChain.deleteBranchConfirm"))) return;
   switching.value = "delete-branch";
@@ -312,39 +368,15 @@ async function confirmResetAgent() {
   }
 }
 
-// ── 可视节点（getVisibleNodes：viewed Session + viewed/runtime Branch 回溯） ──
 const visibleNodes = computed(() => {
-  const agent = agentTarget.value;
-  if (!agent) return [];
-  return getVisibleNodes(sessions, branches, chains, agent);
+  if (!viewedSessionId.value) return [];
+  return getVisibleNodes(sessions, branches, chains, agentTarget.value, {
+    sessionId: viewedSessionId.value,
+    branchId: viewedBranchId.value,
+  });
 });
 
-/** 布局输入 branch：viewed Session 的非 deleted Branch（与 getVisibleNodes 选择口径一致）。 */
-const visibleBranches = computed(() => {
-  const session = viewedSessionTarget.value;
-  if (!session) return [];
-  if (viewedBranchSelection.value === null) {
-    return branches
-      .branchesForSession(session)
-      .filter((item) => item.info.lifecycle !== "deleted")
-      .map((item) => item.info);
-  }
-  if (viewedBranchSelection.value === undefined) {
-    const branchId = runtimeBranchId.value;
-    if (!branchId) return [];
-    return branches
-      .branchesForSession(session)
-      .filter((item) => item.target.branchId === branchId && item.info.lifecycle !== "deleted")
-      .map((item) => item.info);
-  }
-  return branches
-    .branchesForSession(session)
-    .filter(
-      (item) =>
-        item.target.branchId === viewedBranchSelection.value && item.info.lifecycle !== "deleted",
-    )
-    .map((item) => item.info);
-});
+const visibleBranches = computed(() => visibleBranchTargets.value.map(({ info }) => info));
 
 // 画布布局（性能红线 2：append-only 增量缓存；键 = agent + session + branch 选择，
 // 失配自动回退全量 layoutGraph。模块级 LRU，切换 agent/session 不清缓存）
@@ -352,7 +384,7 @@ const layoutCache = createLayoutCache();
 const layoutScopeKey = computed(() => {
   const session = viewedSessionTarget.value;
   if (!session) return null;
-  const selection = viewedBranchSelection.value;
+  const selection = viewedBranchId.value;
   const branchPart = selection === undefined ? "runtime" : selection === null ? "all" : selection;
   return `${session.projectId}/${session.agentId}/${session.sessionId}/${branchPart}`;
 });
@@ -403,8 +435,8 @@ watch(layoutScopeKey, () => {
 });
 
 const selectBranchValue = computed(() => {
-  const selection = viewedBranchSelection.value;
-  if (selection === undefined) return runtimeBranchId.value ?? "";
+  const selection = viewedBranchId.value;
+  if (selection === undefined) return "";
   return selection ?? "__all__";
 });
 </script>
@@ -423,6 +455,7 @@ const selectBranchValue = computed(() => {
         :sessions="sessionOptions"
         :viewed-session-id="viewedSessionId"
         :runtime-session-id="runtimeSessionId"
+        :read-only="readOnly"
         :disabled="switching !== null"
         @view="viewSession"
         @activate="confirmActivateSession"
@@ -435,6 +468,7 @@ const selectBranchValue = computed(() => {
         :branches="branchOptions"
         :selected-value="selectBranchValue"
         :runtime-branch-id="runtimeBranchId"
+        :read-only="readOnly"
         :disabled="switching !== null"
         @view="viewBranch"
         @activate="confirmActivateBranch"
@@ -445,7 +479,7 @@ const selectBranchValue = computed(() => {
       <button
         type="button"
         class="chain-reset-agent text-xs underline ac-panel-danger disabled:opacity-50 disabled:cursor-not-allowed"
-        :disabled="switching !== null"
+        :disabled="switching !== null || readOnly"
         @click="confirmResetAgent"
       >
         {{ t("actionChain.resetAgent") }}
@@ -459,6 +493,13 @@ const selectBranchValue = computed(() => {
       {{ actionNotice }}
     </div>
 
+    <div v-if="readFailed" class="mb-2 text-xs ac-panel-danger" role="alert">
+      {{ t("actionChain.readFailed") }}
+      <button type="button" class="underline ac-panel-action" @click="readVisible(true)">
+        {{ t("actionChain.retryRead") }}
+      </button>
+    </div>
+
     <div
       v-if="!selectedAgentName"
       class="flex-1 flex items-center justify-center ac-panel-muted text-sm italic"
@@ -470,7 +511,8 @@ const selectBranchValue = computed(() => {
       v-else-if="graph.nodes.length === 0"
       class="flex-1 flex items-center justify-center ac-panel-muted text-sm italic"
     >
-      {{ t("actionChain.empty") }}
+      <span v-if="reading" role="status">{{ t("actionChain.loading") }}</span>
+      <span v-else-if="!readFailed">{{ t("actionChain.empty") }}</span>
     </div>
 
     <div v-else class="flex-1 flex flex-col ac-panel-content rounded min-h-0">
@@ -490,7 +532,7 @@ const selectBranchValue = computed(() => {
           <button
             type="button"
             class="chain-retry-from-node text-xs underline ac-panel-action"
-            :disabled="switching !== null"
+            :disabled="switching !== null || readOnly"
             @click="retryFromSelectedNode"
           >
             {{ t("actionChain.retryFromNode") }}

@@ -1,0 +1,10 @@
+# 前端编译与测试夹具，仅参与构建。
+schema = 1
+id = "web-mock-server"
+version = "0.1.0"
+
+[build]
+backend = "pnpm"
+member = "@ghrah/mock-server"
+depends_on = ["web-protocol"]
+outputs = ["dist/**"]

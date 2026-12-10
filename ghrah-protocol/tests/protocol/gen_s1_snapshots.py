@@ -541,6 +541,7 @@ SAMPLES["RoomTranscriptView"] = RoomTranscriptView(
     ],
     turns=[SAMPLES["TurnDetailView"].turn],  # type: ignore[attr-defined]
     latest_seq=4,
+    archive_through_seq=2,
     next_since_seq=3,
     has_more=True,
     read_at="2026-11-24T09:00:00+00:00",

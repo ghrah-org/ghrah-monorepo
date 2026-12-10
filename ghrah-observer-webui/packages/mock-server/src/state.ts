@@ -260,6 +260,7 @@ export class MockState {
   readonly rooms = new Map<string, RoomInfoPayload>();
   readonly agents = new Map<string, AgentRecord>();
   readonly roomLogs = new Map<string, RoomLogEntryPayload[]>();
+  private readonly roomHistoryArchives = new Map<string, number>();
   readonly tasks = new Map<string, TaskInfoPayload>();
   readonly pendingHitl = new Map<string, PendingHitl>();
   readonly actionStates = new Map<string, AgentActionState>();
@@ -1258,6 +1259,7 @@ export class MockState {
     }
     this.rooms.delete(p.room_id);
     this.roomLogs.delete(p.room_id);
+    this.roomHistoryArchives.delete(p.room_id);
     this.emit(EventType.ROOM_DELETED, {
       room_id: room.room_id,
       project_id: room.project_id,
@@ -1347,20 +1349,48 @@ export class MockState {
     return ok({ room_id: p.room_id, entries: projected, count: projected.length });
   }
 
+  private historyBounds(roomId: string) {
+    const log = this.roomLogs.get(roomId) ?? [];
+    const openers = log.filter((entry) => entry.author_type === "human");
+    const rounds = openers.length ? openers : log;
+    const target = (rounds.at(-Math.min(10, rounds.length))?.seq ?? 1) - 1;
+    const cutoff = Date.now() / 1000 - 30 * 24 * 60 * 60;
+    const recent = log.find((entry) => entry.timestamp >= cutoff);
+    const automatic = recent ? Math.min(recent.seq - 1, target) : target;
+    return { through: Math.max(this.roomHistoryArchives.get(roomId) ?? 0, automatic), target };
+  }
+
+  archiveRoomHistory(roomId: string) {
+    const { through, target } = this.historyBounds(roomId);
+    if (target <= through) return false;
+    this.roomHistoryArchives.set(roomId, target);
+    return true;
+  }
+
   roomTranscript(
     room: RoomInfoPayload,
-    { beforeSeq, sinceSeq, limit }: { beforeSeq?: number; sinceSeq?: number; limit: number },
+    {
+      beforeSeq,
+      sinceSeq,
+      limit,
+      includeArchived = true,
+    }: { beforeSeq?: number; sinceSeq?: number; limit: number; includeArchived?: boolean },
   ): RoomTranscriptView {
     const log = this.roomLogs.get(room.room_id) ?? [];
     const latestSeq = log.at(-1)?.seq ?? 0;
+    const { through } = this.historyBounds(room.room_id);
+    const start =
+      includeArchived && beforeSeq !== undefined && beforeSeq <= through + 1 ? 0 : through;
+    const since =
+      sinceSeq === undefined || includeArchived ? sinceSeq : Math.max(sinceSeq, through);
     const matching =
-      sinceSeq !== undefined
-        ? log.filter((entry) => entry.seq > sinceSeq)
-        : beforeSeq === undefined
-          ? log
-          : log.filter((entry) => entry.seq < beforeSeq);
+      since !== undefined
+        ? log.filter((entry) => entry.seq > since)
+        : log.filter(
+            (entry) => entry.seq > start && (beforeSeq === undefined || entry.seq < beforeSeq),
+          );
     const hasMore = matching.length > limit;
-    const selected = sinceSeq !== undefined ? matching.slice(0, limit) : matching.slice(-limit);
+    const selected = since !== undefined ? matching.slice(0, limit) : matching.slice(-limit);
     const entries = selected.map((entry) => this._transcriptEntry(entry));
     const openerEntries = new Map(entries.map((entry) => [entry.message_id, entry.entry_id]));
     const referencedTurns = new Set(
@@ -1369,6 +1399,15 @@ export class MockState {
         ...entry.deliveries.map((delivery) => delivery.turn_id),
       ]),
     );
+    const archiveCursor = Math.min(start + 1, beforeSeq ?? Number.POSITIVE_INFINITY);
+    const nextBefore =
+      since !== undefined
+        ? null
+        : hasMore
+          ? (entries[0]?.seq ?? null)
+          : start
+            ? archiveCursor
+            : null;
     return {
       project_id: room.project_id,
       room_id: room.room_id,
@@ -1383,9 +1422,10 @@ export class MockState {
           opener_entry_id: openerEntries.get(turn.opener_message_id) ?? null,
         })),
       latest_seq: latestSeq,
-      next_before_seq: sinceSeq === undefined && hasMore ? (entries[0]?.seq ?? null) : null,
-      next_since_seq: sinceSeq === undefined ? null : (entries.at(-1)?.seq ?? sinceSeq),
-      has_more: hasMore,
+      archive_through_seq: through,
+      next_before_seq: nextBefore,
+      next_since_seq: since === undefined ? null : (entries.at(-1)?.seq ?? since),
+      has_more: hasMore || nextBefore !== null,
       read_at: isoNow(),
     };
   }
@@ -2426,6 +2466,7 @@ export class MockState {
     for (const room of projectRooms) {
       this.rooms.delete(room.room_id);
       this.roomLogs.delete(room.room_id);
+      this.roomHistoryArchives.delete(room.room_id);
     }
     for (const agent of this._agentsForProject(projectId)) {
       const key = agentKey(projectId, agent.agentId);
@@ -3095,16 +3136,14 @@ export class MockState {
     if (!project) return fail(`project not found: ${projectId}`);
     if (project.archived_at != null) return fail("resource_archived");
     return ok({
-      agents: this._agentsForProject(projectId)
-        .filter((agent) => agent.runtimeState === "running")
-        .map((agent) => ({
-          project_id: projectId,
-          agent_id: agent.agentId,
-          name: agent.name,
-          config: agent.config,
-          runtime_state: agent.runtimeState,
-          runtime_status: agent.runtimeState,
-        })),
+      agents: this._agentsForProject(projectId).map((agent) => ({
+        project_id: projectId,
+        agent_id: agent.agentId,
+        name: agent.name,
+        config: agent.config,
+        runtime_state: agent.runtimeState,
+        runtime_status: agent.runtimeState,
+      })),
     });
   }
 

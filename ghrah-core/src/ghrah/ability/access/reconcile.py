@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,7 @@ class GrantInstance:
         version_digest: 已提交版本摘要。
         definition: 版本定义（整包展开与成员校验的唯一依据）。
         allowed_roots: 文件类成员的允许根；必须落在实例根内。
+        root: 实例根，用于将相对路径转换为接纳和执行共用的绝对路径。
     """
 
     alias: str
@@ -71,6 +72,7 @@ class GrantInstance:
     version_digest: str
     definition: dict[str, Any]
     allowed_roots: tuple[str, ...] = ()
+    root: str | None = None
 
     @property
     def facts(self) -> GrantFacts:
@@ -101,6 +103,7 @@ def desired_grants(
     template: Mapping[str, Collection[str]],
     policy: GrantPolicy | None,
     agent: str,
+    admin_grants: Mapping[str, GrantFacts] | None = None,
 ) -> dict[str, GrantFacts]:
     """计算本次启动的目标获授事实。
 
@@ -110,6 +113,7 @@ def desired_grants(
             的 ref/type 解析得到。
         policy: 部署方的启动策略；None 表示不配置（目标只由模板模式决定）。
         agent: 正在启动的 Agent 标识。
+        admin_grants: 合并模式的管理员授予，随后应用部署方的显式规则。
 
     Returns:
         ``alias -> 授予事实``；空事实不出现在结果里。
@@ -122,6 +126,8 @@ def desired_grants(
         # 未配置策略 = 不授予：模板只表达申请，不自行生效。
         return {}
     desired = {} if policy.mode == "replace" else _template_facts(catalog, template)
+    if policy.mode == "merge" and admin_grants:
+        desired.update(admin_grants)
     for rule in policy.for_agent(agent):
         candidates = [instance for instance in catalog.values() if instance.package == rule.package]
         if not candidates:
@@ -148,6 +154,7 @@ async def apply_grants(
     instances: Collection[GrantInstance],
     policy_digest: str | None = None,
     max_attempts: int = DEFAULT_CAS_ATTEMPTS,
+    preserve_admin_source: bool = False,
 ) -> ReconciliationResult:
     """把目标事实幂等地写进关系库。
 
@@ -162,6 +169,7 @@ async def apply_grants(
         instances: 与 ``desired`` 对齐的实例集合。
         policy_digest: 本次核定依据的策略摘要，写入变更历史。
         max_attempts: CAS 冲突后的最大尝试次数。
+        preserve_admin_source: 保留已核定的管理员授予来源。
 
     Returns:
         核定结果摘要。
@@ -181,8 +189,12 @@ async def apply_grants(
                 instance = catalog[alias]
                 if alias in records and _matches(records[alias], desired[alias], instance):
                     continue
+                previous = records.get(alias)
+                writer = actor
+                if preserve_admin_source and previous is not None and previous.source == "admin":
+                    writer = replace(actor, source="admin")
                 revision = await store.write_grant(
-                    actor,
+                    writer,
                     agent,
                     desired[alias].to_request(
                         alias=alias,

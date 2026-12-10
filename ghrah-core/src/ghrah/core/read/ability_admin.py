@@ -30,10 +30,17 @@ from ghrah.protocol.ability_control import (
     AbilitySurfaceView,
 )
 from ghrah.protocol.ability_tree import AbilityTreeView, MemberAxes
-from ghrah.protocol.views.core import ContentReadResult
+from ghrah.protocol.views.core import AGENT_CONTROL_MEMBER_KEYS, ContentReadResult
 
 from ghrah.ability.access import AbilityAccessStore, AccessError, AccessIdentity, GrantPolicy
+from ghrah.ability.access.store import GrantRecord
 from ghrah.ability.content import ContentReadRequest
+from ghrah.ability.surface.naming import (
+    META_TOOL_NAMES,
+    RUN_SCRIPT_TOOL_NAME,
+    ToolNameError,
+    assign_tool_names,
+)
 from ghrah.ability.surface.projection import project_grants
 
 
@@ -97,6 +104,8 @@ async def _digest_map(store: AbilityAccessStore, records: list[Any]) -> dict[str
 def _surface_view(
     view: AbilityTreeView | None,
     current_runtime: tuple[str, ...] | None,
+    grants: list[GrantRecord],
+    startup_revision: int | None,
 ) -> AbilitySurfaceView:
     """由授权投影算出可见面，并与运行时工具表比对出待重启项。"""
     if view is None:
@@ -116,8 +125,12 @@ def _surface_view(
     pending = AbilityPendingRespawnView()
     if runtime is not None:
         pending = AbilityPendingRespawnView(
-            added=sorted(effective_names - runtime),
-            removed=sorted(runtime - effective_names),
+            added=sorted(
+                (effective_names | _unbound_after_start(view, grants, startup_revision)) - runtime
+            ),
+            removed=sorted(
+                runtime - effective_names - AGENT_CONTROL_MEMBER_KEYS - {RUN_SCRIPT_TOOL_NAME}
+            ),
         )
     return AbilitySurfaceView(
         mode="auto",
@@ -126,6 +139,43 @@ def _surface_view(
         current_runtime=list(current_runtime) if current_runtime is not None else None,
         pending_respawn=pending,
     )
+
+
+def _unbound_after_start(
+    view: AbilityTreeView, grants: list[GrantRecord], startup_revision: int | None
+) -> set[str]:
+    """新写入的授权下尚未绑定的可用成员，将在下次启动时装配。"""
+    if startup_revision is None:
+        return set()
+    grants_by_alias = {grant.alias: grant for grant in grants}
+    bound = {(tool.alias, tool.member) for tool in view.bound_tools}
+    pending = set()
+    for node in view.abilities:
+        grant = grants_by_alias.get(node.alias)
+        if (
+            grant is None
+            or grant.source != "admin"
+            or grant.revision != node.revision
+            or grant.revision <= startup_revision
+            or node.availability == "unavailable"
+        ):
+            continue
+        pending.update(
+            (node.alias, member.key)
+            for member in node.operations
+            if (node.alias, member.key) not in bound
+            and grant.axes.get(f"operations/{member.key}", {}).get("available", True)
+        )
+    if not pending:
+        return set()
+    try:
+        names = assign_tool_names(
+            ((grant.alias, member) for grant in grants for member in grant.members),
+            allow_reserved=META_TOOL_NAMES,
+        )
+    except ToolNameError:
+        return {f"{alias}/{member}" for alias, member in pending}
+    return {item.tool_name for item in names if (item.package, item.member) in pending}
 
 
 def _policy_view(
@@ -176,7 +226,7 @@ async def build_admin_view(
             raise
         assembled = False
 
-    grants: list[Any] = []
+    grants: list[GrantRecord] = []
     if assembled:
         try:
             grants = await store.grants(operator, agent_id)
@@ -214,7 +264,15 @@ async def build_admin_view(
         if grants:
             pending_reasons.append("Agent 未运行；启动后按关系库重新装配工具表")
 
-    surface = _surface_view(view, runtime_tools)
+    policy = _policy_view(grant_policy)
+    startup_revision = None
+    if (
+        view is not None
+        and (policy is None or policy.mode == "merge")
+        and any(grant.source == "admin" for grant in grants)
+    ):
+        startup_revision = await store.active_registration_revision(operator, agent_id)
+    surface = _surface_view(view, runtime_tools, grants, startup_revision)
     if state == "running" and surface.pending_respawn.added:
         requires_respawn = True
         pending_reasons.append("新增授权/放宽可见面需下次启动生效")
@@ -244,7 +302,7 @@ async def build_admin_view(
             requires_respawn=requires_respawn,
             pending_reasons=pending_reasons,
         ),
-        grant_policy=_policy_view(grant_policy),
+        grant_policy=policy,
         grants=[_grant_view(record, digests) for record in grants],
         bound_tools=bound_tools,
         surface=surface,

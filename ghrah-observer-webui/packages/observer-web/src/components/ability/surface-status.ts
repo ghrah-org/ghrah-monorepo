@@ -13,11 +13,12 @@ import type { AbilityAdminView } from "@ghrah/protocol";
  * - `restart`：运行快照非空且存在待生效差异，或后端标记需要重启。
  * - `ready`：没有待生效差异。
  */
-export type SurfaceStatus = "unobserved" | "unmaterialized" | "restart" | "ready";
+export type SurfaceStatus = "stopped" | "unobserved" | "unmaterialized" | "restart" | "ready";
 
 export function surfaceStatus(
   admin: Pick<AbilityAdminView, "lifecycle" | "surface">,
 ): SurfaceStatus {
+  if (admin.lifecycle.state === "stopped") return "stopped";
   const surface = admin.surface;
   if (surface.current_runtime === null) return "unobserved";
   const added = surface.pending_respawn.added;

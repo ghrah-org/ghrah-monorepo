@@ -21,6 +21,7 @@ const props = defineProps<{
   /** 运行中 Branch；其删除动作禁用。 */
   runtimeBranchId: string | null;
   disabled?: boolean;
+  readOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -66,7 +67,7 @@ const viewedBranchId = computed(() =>
     v-if="viewedBranchId && viewedBranchId !== runtimeBranchId"
     type="button"
     class="chain-activate-branch text-xs underline ac-panel-action"
-    :disabled="disabled"
+    :disabled="readOnly || disabled"
     @click="emit('activate')"
   >
     {{ t("actionChain.activateBranch") }}
@@ -75,7 +76,7 @@ const viewedBranchId = computed(() =>
     v-if="viewedBranchId"
     type="button"
     class="chain-archive-branch text-xs underline ac-panel-action"
-    :disabled="disabled"
+    :disabled="readOnly || disabled"
     @click="emit('archive')"
   >
     {{ t("actionChain.archiveBranch") }}
@@ -84,7 +85,7 @@ const viewedBranchId = computed(() =>
     v-if="viewedBranchId"
     type="button"
     class="chain-delete-branch text-xs underline ac-panel-action ac-panel-action--danger disabled:opacity-50 disabled:cursor-not-allowed"
-    :disabled="disabled || viewedBranchId === runtimeBranchId"
+    :disabled="readOnly || disabled || viewedBranchId === runtimeBranchId"
     :title="viewedBranchId === runtimeBranchId ? t('actionChain.deleteRunningDisabled') : undefined"
     @click="emit('remove')"
   >
@@ -93,7 +94,7 @@ const viewedBranchId = computed(() =>
   <button
     type="button"
     class="chain-new-branch text-xs underline ac-panel-action"
-    :disabled="disabled"
+    :disabled="readOnly || disabled"
     @click="emit('create')"
   >
     {{ t("actionChain.newBranch") }}

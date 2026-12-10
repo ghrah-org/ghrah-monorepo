@@ -60,7 +60,14 @@ const agents = useAgentsStore();
 const rooms = useRoomsStore();
 const transcript = useTranscriptStore();
 const connection = useConnectionStore();
-const { roomSend, refreshRoom, loadOlder, loadHistoryGap, rememberRoomHistory } = useObserver();
+const {
+  roomSend,
+  refreshRoom,
+  loadOlder,
+  loadHistoryGap,
+  rememberRoomHistory,
+  archiveRoomHistory,
+} = useObserver();
 const refreshing = ref(false);
 const deliveryError = ref("");
 async function refreshDeliveries() {
@@ -146,6 +153,13 @@ const room = computed(() => {
 const roomEntries = computed(() => transcript.entriesOf(props));
 const historyScope = computed(() => roomKey(props));
 const historyCursor = computed(() => transcript.room(props)?.nextBeforeSeq ?? null);
+const archiveThroughSeq = computed(() => transcript.room(props)?.archiveThroughSeq ?? 0);
+const archivedHistoryNext = computed(
+  () =>
+    archiveThroughSeq.value > 0 &&
+    historyCursor.value !== null &&
+    historyCursor.value <= archiveThroughSeq.value + 1,
+);
 const historyGap = computed(() => transcript.room(props)?.historyGap ?? null);
 const historyLoaded = computed(() => transcript.has(props) && roomEntries.value.length > 0);
 type HistoryRead = "older" | "gap";
@@ -161,15 +175,17 @@ watch([historyScope, historyCursor, historyGap], () => {
   historyError.value = undefined;
 });
 
-async function loadEarlier(kind: HistoryRead) {
+async function loadEarlier(kind: HistoryRead, includeArchived = true) {
   const cursor = kind === "gap" ? historyGap.value : historyCursor.value;
   if (cursor === null || !canLoadHistory.value || loadingHistory.value) return;
   const scope = historyScope.value;
   historyRequest.value = { scope, kind };
   historyError.value = undefined;
   try {
-    const read = kind === "gap" ? loadHistoryGap : loadOlder;
-    await read({ projectId: props.projectId, roomId: props.roomId });
+    const target = { projectId: props.projectId, roomId: props.roomId };
+    if (kind === "gap") await loadHistoryGap(target);
+    else if (includeArchived) await loadOlder(target);
+    else await loadOlder(target, false);
   } catch {
     if (historyScope.value === scope && connection.state === "connected") historyError.value = kind;
   } finally {
@@ -187,6 +203,27 @@ const messageCount = computed(() => roomEntries.value.length + outgoingCount.val
 const turnCount = computed(() => transcript.room(props)?.turns.size ?? 0);
 
 const canChat = computed(() => room.value !== null && connection.state === "connected");
+const archivingHistory = ref(false);
+const archiveStatus = ref<"archived" | "unchanged" | "failed">();
+
+async function archiveHistory() {
+  if (!canChat.value || archivingHistory.value) return;
+  const scope = historyScope.value;
+  archivingHistory.value = true;
+  archiveStatus.value = undefined;
+  try {
+    const changed = await archiveRoomHistory({ projectId: props.projectId, roomId: props.roomId });
+    if (historyScope.value === scope) archiveStatus.value = changed ? "archived" : "unchanged";
+  } catch {
+    if (historyScope.value === scope) archiveStatus.value = "failed";
+  } finally {
+    archivingHistory.value = false;
+  }
+}
+
+watch(historyScope, () => {
+  archiveStatus.value = undefined;
+});
 
 /** 详情抽屉：运维信息（投递状态、协议错误、Room 管理）按需展开。 */
 const detailOpen = ref(false);
@@ -328,7 +365,13 @@ function handleScroll(): void {
   sticky.value = isNearBottom();
   rememberAnchor(sticky.value ? null : (firstVisibleEntry(el) ?? readingAnchor));
   anchorFallback.value = false;
-  if (enteredHistory && !sticky.value && historyError.value !== "older") void loadEarlier("older");
+  if (
+    enteredHistory &&
+    !sticky.value &&
+    !archivedHistoryNext.value &&
+    historyError.value !== "older"
+  )
+    void loadEarlier("older", false);
 }
 
 interface HistoryAnchor {
@@ -517,17 +560,30 @@ function displayName(id: string): string {
       <div class="room-header-main">
         <h3 class="room-header-title">{{ room ? room.name : t("chat.name") }}</h3>
         <p v-if="room" class="room-header-meta">{{ roomMeta }}</p>
+        <span v-if="archiveStatus" :role="archiveStatus === 'failed' ? 'alert' : 'status'">
+          {{ t(`room.history.archiveStatus.${archiveStatus}`) }}
+        </span>
       </div>
-      <UiButton
-        v-if="room"
-        type="button"
-        variant="secondary"
-        :aria-expanded="detailOpen"
-        aria-controls="room-detail-drawer"
-        @click="detailOpen = !detailOpen"
-      >
-        {{ t("chat.detail.open") }}
-      </UiButton>
+      <div v-if="room" class="flex gap-2">
+        <UiButton
+          v-if="canChat && historyLoaded"
+          type="button"
+          variant="ghost"
+          :disabled="archivingHistory"
+          @click="archiveHistory"
+        >
+          {{ t("room.history.archive") }}
+        </UiButton>
+        <UiButton
+          type="button"
+          variant="secondary"
+          :aria-expanded="detailOpen"
+          aria-controls="room-detail-drawer"
+          @click="detailOpen = !detailOpen"
+        >
+          {{ t("chat.detail.open") }}
+        </UiButton>
+      </div>
     </header>
 
     <div
@@ -570,7 +626,9 @@ function displayName(id: string): string {
                     ? t("room.history.loading")
                     : historyError === "older"
                       ? t("room.history.retry")
-                      : t("room.history.loadEarlier")
+                      : archivedHistoryNext
+                        ? t("room.history.loadArchived")
+                        : t("room.history.loadEarlier")
                 }}
               </UiButton>
               <span v-else role="status">{{ t("room.history.start") }}</span>

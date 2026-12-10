@@ -23,6 +23,7 @@ from ghrah.communication.delivery_queue import (
     blocker_joins,
     blocker_reason_sql,
     delivery_projection,
+    paused_opener_sql,
 )
 from ghrah.context.persistence.sqlite_read import SqliteReadDomain
 from ghrah.core.read.turn import turn_cards
@@ -103,18 +104,26 @@ async def _room_deliveries(
         return [delivery_projection(row, position=0, blocker=None) for row in rows]
 
     reason = blocker_reason_sql(with_turns)
+    queue_branch = (
+        " AND q.target_branch_id IS d.target_branch_id" if "target_branch_id" in columns else ""
+    )
+    blocker_branch = (
+        " AND prior.target_branch_id IS d.target_branch_id" if "target_branch_id" in columns else ""
+    )
     rows = await db.execute_fetchall(
         "WITH page AS ("
         " SELECT d.*, r.delivery_id IS NOT NULL AS result_ready,"
+        f" {paused_opener_sql(with_turns)} AS turn_paused,"
         " CASE WHEN d.state='pending' AND d.turn_id IS NULL THEN ("
         "   SELECT COUNT(*) FROM mm_deliveries q WHERE q.recipient_id=d.recipient_id"
         f"   AND q.target_session_id IS d.target_session_id AND q.seq<=d.seq AND {QUEUED_SQL}"
+        f"{queue_branch}"
         " ) ELSE 0 END AS position,"
         " CASE WHEN d.state='pending' AND d.turn_id IS NULL THEN ("
         "   SELECT prior.seq FROM mm_deliveries prior "
         + blocker_joins(with_turns)
         + " WHERE prior.recipient_id=d.recipient_id"
-        "   AND prior.target_session_id IS d.target_session_id"
+        f"   AND prior.target_session_id IS d.target_session_id{blocker_branch}"
         "   AND prior.seq<d.seq AND prior.parked=0"
         f"   AND ({reason}) IS NOT NULL ORDER BY prior.seq LIMIT 1"
         " ) END AS blocker_seq"
@@ -189,6 +198,7 @@ async def _active_in_room(db: aiosqlite.Connection, query: RoomFactsQuery) -> se
         "AND d.recipient_id=t.agent_name "
         "JOIN mm_messages m ON m.message_id=d.message_id "
         "WHERE t.status IN ('open', 'waiting_hitl') "
+        "AND json_extract(t.metadata, '$.pause.checkpoint') IS NULL "
         "AND t.agent_name IN (SELECT value FROM json_each(?))",
         (json.dumps(query.active_agent_ids),),
     )

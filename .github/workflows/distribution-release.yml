@@ -1,0 +1,254 @@
+name: Distribution release verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      product_commit:
+        description: Full product commit SHA
+        required: true
+        type: string
+      toolchain_commit:
+        description: Full toolchain commit SHA
+        required: true
+        type: string
+      baseline_run:
+        description: Successful release run ID for upgrade and rollback verification
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  PRODUCT_COMMIT: ${{ inputs.product_commit }}
+  TOOLCHAIN_COMMIT: ${{ inputs.toolchain_commit }}
+
+jobs:
+  prepare-toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PRODUCT_COMMIT }}
+          persist-credentials: false
+      - name: 检查两仓提交输入
+        shell: bash
+        run: |
+          [[ $PRODUCT_COMMIT =~ ^[0-9a-f]{40}$ ]]
+          [[ $TOOLCHAIN_COMMIT =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@v4
+        with:
+          repository: ghrah-org/ghrah-toolchain
+          ref: ${{ env.TOOLCHAIN_COMMIT }}
+          path: toolchain-source
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.5'
+      - run: uv python install 3.15.1
+      - name: 构建单一工具链 wheel
+        run: bash scripts/distribution_release.sh prepare "$GITHUB_WORKSPACE/toolchain-source" "$TOOLCHAIN_COMMIT" "$RUNNER_TEMP/toolchain"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-toolchain
+          path: ${{ runner.temp }}/toolchain
+          if-no-files-found: error
+          overwrite: true
+
+  build-distributions:
+    runs-on: ubuntu-24.04
+    needs: prepare-toolchain
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PRODUCT_COMMIT }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.5'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-toolchain
+          path: ${{ runner.temp }}/toolchain
+      - run: uv python install 3.15.1
+      - name: 构建整仓和三份样例
+        run: |
+          mkdir "$RUNNER_TEMP/build"
+          bash scripts/distribution_release.sh build "$GITHUB_WORKSPACE" \
+            "$PRODUCT_COMMIT" "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" \
+            "$RUNNER_TEMP/build" "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-full
+          path: ${{ runner.temp }}/packages/full
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-subject-project
+          path: ${{ runner.temp }}/packages/subject-project
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-agent-room
+          path: ${{ runner.temp }}/packages/agent-room
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-subject-abilities
+          path: ${{ runner.temp }}/packages/subject-abilities
+          if-no-files-found: error
+          overwrite: true
+
+  accept-distributions:
+    runs-on: ubuntu-24.04
+    needs: build-distributions
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [full, subject-project, agent-room, subject-abilities]
+    env:
+      DISTRO: ${{ matrix.distro }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PRODUCT_COMMIT }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.5'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+      - uses: pnpm/action-setup@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-toolchain
+          path: ${{ runner.temp }}/toolchain
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ matrix.distro }}
+          path: ${{ runner.temp }}/downloaded
+      - run: uv python install 3.15.1
+      - run: pnpm install --frozen-lockfile
+      - name: 安装 Chromium
+        timeout-minutes: 5
+        run: |
+          pnpm --filter @ghrah/observer-web exec playwright install chromium
+          pnpm --filter @ghrah/observer-web exec node -e 'require("@playwright/test").chromium.launch().then(browser => browser.close())' \
+            || pnpm --filter @ghrah/observer-web exec playwright install-deps chromium
+      - name: 验证下载包并运行安装代
+        run: |
+          mkdir "$RUNNER_TEMP/accept"
+          bash scripts/distribution_release.sh accept "$DISTRO" "$PRODUCT_COMMIT" \
+            "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" "$RUNNER_TEMP/downloaded" \
+            "$RUNNER_TEMP/accept" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: evidence-${{ matrix.distro }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          overwrite: true
+
+  release-summary:
+    runs-on: ubuntu-24.04
+    needs: accept-distributions
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PRODUCT_COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/published
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evidence-*
+          path: ${{ runner.temp }}/accepted
+      - name: 汇总四版同批验收回执
+        run: |
+          bash scripts/distribution_release.sh summary "$RUNNER_TEMP/published" \
+            "$RUNNER_TEMP/accepted" "$RUNNER_TEMP/verified.json"
+          jq --arg run_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" '. + {run_url:$run_url, run_attempt:($attempt|tonumber)}' \
+            "$RUNNER_TEMP/verified.json" > "$RUNNER_TEMP/release-summary.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-summary
+          path: ${{ runner.temp }}/release-summary.json
+          if-no-files-found: error
+          overwrite: true
+
+  upgrade-and-rollback:
+    if: ${{ inputs.baseline_run != '' }}
+    needs: build-distributions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      BASELINE_RUN: ${{ inputs.baseline_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PRODUCT_COMMIT }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.5'
+      - name: 验证基线运行身份与结论
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          [[ $BASELINE_RUN =~ ^[0-9]+$ ]]
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$BASELINE_RUN" \
+            | jq -e '.conclusion == "success" and .path == ".github/workflows/distribution-release.yml"'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          name: release-full
+          path: ${{ runner.temp }}/baseline/full
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          name: release-summary
+          path: ${{ runner.temp }}/baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-full
+          path: ${{ runner.temp }}/candidate/full
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-toolchain
+          path: ${{ runner.temp }}/toolchain
+      - run: uv python install 3.15.1
+      - name: 验收首装、升级和三种回退
+        run: |
+          mkdir "$RUNNER_TEMP/upgrade"
+          bash scripts/distribution_release.sh upgrade "$RUNNER_TEMP/baseline" \
+            "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" "$PRODUCT_COMMIT" \
+            "$RUNNER_TEMP/upgrade" "$RUNNER_TEMP/upgrade-evidence"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: evidence-upgrade-and-rollback
+          path: ${{ runner.temp }}/upgrade-evidence
+          if-no-files-found: warn
+          overwrite: true

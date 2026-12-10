@@ -7,8 +7,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
-from ghrah.protocol.types import EventType
+from ghrah.core.events import GenerationPreviewEvent
+from ghrah.core.unit import _core_event_to_dict
+from ghrah.protocol.types import EventType, GenerationPreviewPayload
 from ouroboros import Context  # type: ignore[import-untyped]
 from ouroboros_testutil import wait_active
 
@@ -253,3 +256,98 @@ async def test_observer_app_http_routes_live_under_api_v1() -> None:
         assert client.get("/docs").status_code == 404
         # 过渡别名仍可用（带 deprecation 标记），供工具链就绪探测
         assert client.get("/health").json()["status"] == "ok"
+
+
+async def test_generation_preview_is_broadcast_without_entering_event_store() -> None:
+    config = SubjectConfig()
+    unit = WebSocketObserverEndpointUnit(config)
+
+    async with Context() as ctx:
+        fiber = ctx.plugin(mount_unit(unit))
+        await wait_active(fiber)
+        bus = unit.observer_event_bus
+        ctx.emit(
+            "core:generation_preview",
+            {
+                "agent_name": "writer",
+                "project_id": "p1",
+                "agent_id": "a1",
+                "generation_id": "g1",
+                "delivery_context": {"room_id": "r1", "message_manager": True},
+                "cursor": 1,
+                "text": "hello",
+                "status": "open",
+            },
+        )
+        frames: list[dict[str, Any]] = []
+        for _ in range(200):
+            frames = bus.generation_preview_frames()
+            if frames:
+                break
+            await asyncio.sleep(0.01)
+
+        assert bus.event_store.replay_since(0) == []
+        assert frames[0]["type"] == EventType.GENERATION_PREVIEW.value
+        assert frames[0]["payload"]["text"] == "hello"
+        assert frames[0]["payload"]["room_id"] == "r1"
+        assert "delivery_context" not in frames[0]["payload"]
+        assert "seq_id" not in frames[0]
+
+        ctx.emit(
+            "core:generation_preview",
+            {
+                "agent_name": "writer",
+                "project_id": "p1",
+                "agent_id": "a1",
+                "generation_id": "g1",
+                "delivery_context": {"room_id": "r1", "message_manager": True},
+                "cursor": 2,
+                "text": "hello",
+                "status": "completed",
+            },
+        )
+        for _ in range(200):
+            if not bus.generation_preview_frames():
+                break
+            await asyncio.sleep(0.01)
+
+        assert bus.generation_preview_frames() == []
+        assert bus.event_store.replay_since(0) == []
+
+
+@pytest.mark.parametrize("room_id", ["first-room", "second-room", ""])
+@pytest.mark.parametrize("status", ["open", "completed", "cancelled", "failed"])
+async def test_generation_context_is_adapted_to_room_wire_payload(
+    room_id: str, status: str
+) -> None:
+    """原生 Core 事件经 Subject 补齐 Room，内部上下文不泄漏给客户端。"""
+    from unittest.mock import AsyncMock
+
+    socket = AsyncMock()
+    manager = ConnectionManager()
+    await manager.connect("client", socket)
+    unit = WebSocketObserverEndpointUnit(SubjectConfig())
+    unit._observer_event_bus = EventBus(manager)
+    event = GenerationPreviewEvent(
+        agent_name="writer",
+        generation_id="generation",
+        delivery_context={"room_id": room_id, "message_manager": True},
+        cursor=1,
+        text="answer",
+        status=status,
+    )
+    wire_type, payload = _core_event_to_dict(event)
+    payload.update(project_id="project", agent_id="agent")
+    assert "room_id" not in payload
+
+    await unit._make_ephemeral_forwarder(wire_type)(payload)
+
+    sent = socket.send_json.call_args.args[0]
+    preview = GenerationPreviewPayload.model_validate(sent["payload"])
+    assert preview.room_id == room_id
+    assert preview.status == status
+    assert preview.generation_id == event.generation_id
+    assert preview.text == "answer"
+    assert "delivery_context" not in sent["payload"]
+    assert payload["delivery_context"] == {"room_id": room_id, "message_manager": True}
+    assert unit.observer_event_bus.event_store.replay_since(0) == []

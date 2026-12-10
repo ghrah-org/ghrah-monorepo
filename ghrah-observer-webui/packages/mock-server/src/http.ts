@@ -525,6 +525,7 @@ const PROJECT_RESOURCE =
 const PROJECT_AGENT = /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)(\/.*)?$/;
 const AGENT_RESOURCE = /^\/api\/v1\/projects\/([^/]+)\/agents(?:\/([^/]+))?(\/desired-state)?$/;
 const ROOM_TRANSCRIPT = /^\/api\/v1\/projects\/([^/]+)\/rooms\/([^/]+)\/transcript$/;
+const ROOM_HISTORY_ARCHIVE = /^\/api\/v1\/projects\/([^/]+)\/rooms\/([^/]+)\/transcript\/archive$/;
 const AGENT_TURN_READ =
   /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)\/(turns|hitl\/pending)(?:\/([^/]+))?$/;
 const TURN_NODES = /^\/api\/v1\/projects\/([^/]+)\/agents\/([^/]+)\/turns\/([^/]+)\/nodes$/;
@@ -542,12 +543,18 @@ function queryInteger(query: URLSearchParams, field: string, min: number, max: n
     : null;
 }
 
-function handleTurnRead(state: MockState | undefined, url: URL, response: ServerResponse): boolean {
-  const roomPath = ROOM_TRANSCRIPT.exec(url.pathname);
-  const agentPath = AGENT_TURN_READ.exec(url.pathname);
-  const previewPath = TURN_ROLLBACK_PREVIEW.exec(url.pathname);
-  const nodesPath = TURN_NODES.exec(url.pathname);
-  const match = roomPath ?? previewPath ?? nodesPath ?? agentPath;
+function handleTurnRead(
+  state: MockState | undefined,
+  method: string,
+  url: URL,
+  response: ServerResponse,
+): boolean {
+  const roomPath = method === "GET" ? ROOM_TRANSCRIPT.exec(url.pathname) : null;
+  const archivePath = method === "POST" ? ROOM_HISTORY_ARCHIVE.exec(url.pathname) : null;
+  const agentPath = method === "GET" ? AGENT_TURN_READ.exec(url.pathname) : null;
+  const previewPath = method === "GET" ? TURN_ROLLBACK_PREVIEW.exec(url.pathname) : null;
+  const nodesPath = method === "GET" ? TURN_NODES.exec(url.pathname) : null;
+  const match = roomPath ?? archivePath ?? previewPath ?? nodesPath ?? agentPath;
   if (!match) return false;
   function error(status: number, code: string, message: string): true {
     json(response, status, { error: { code, message, detail: null } });
@@ -560,10 +567,14 @@ function handleTurnRead(state: MockState | undefined, url: URL, response: Server
   if (!project) return error(404, "not_found", "项目不存在");
   if (project.archived_at != null) return error(409, "project_archived", "项目已归档");
   const query = url.searchParams;
-  if (roomPath) {
+  if (roomPath || archivePath) {
     const room = state.rooms.get(resourceId);
     if (room?.project_id !== projectId) return error(404, "not_found", "Room 不存在");
     if (room.status === "archived") return error(409, "resource_archived", "Room 已归档");
+    if (archivePath) {
+      json(response, 200, { changed: state.archiveRoomHistory(room.room_id) });
+      return true;
+    }
     const beforeSeq = queryInteger(query, "before_seq", 0, 2 ** 63 - 1);
     const sinceSeq = queryInteger(query, "since_seq", 0, 2 ** 63 - 1);
     const limit = queryInteger(query, "limit", 1, 200);
@@ -575,7 +586,12 @@ function handleTurnRead(state: MockState | undefined, url: URL, response: Server
     ) {
       return error(400, "invalid_request", "无效的 transcript 分页参数");
     }
-    const view = state.roomTranscript(room, { beforeSeq, sinceSeq, limit: limit ?? 50 });
+    const view = state.roomTranscript(room, {
+      beforeSeq,
+      sinceSeq,
+      limit: limit ?? 50,
+      includeArchived: query.get("include_archived") !== "false",
+    });
     json(response, 200, RoomTranscriptSchema.parse(view));
     return true;
   }
@@ -722,7 +738,7 @@ export function createMockHttpServer(options: MockHttpServerOptions): MockHttpSe
       json(response, 200, { status: "ok" });
       return;
     }
-    if (method === "GET" && handleTurnRead(options.state, url, response)) return;
+    if (handleTurnRead(options.state, method, url, response)) return;
     const projectResource = PROJECT_RESOURCE.exec(path);
     if (projectResource) {
       const state = options.state;

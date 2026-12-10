@@ -145,3 +145,91 @@ async def test_model_configure_reports_core_failure(
 
     assert result["success"] is False
     assert "agent_config_update_failed" in str(result.get("error"))
+
+
+async def test_model_endpoint_rest_changes_only_the_core_endpoint(
+    wired: tuple[ProjectManager, _ProjectStore, _Handle], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx2
+    from fastapi import FastAPI
+    from ghrah.protocol.views.core import AgentConfigModelView
+
+    from ghrah.subject.config import SubjectConfig
+    from ghrah.subject.units.ability_control import register_ability_control_error_handlers
+    from ghrah.subject.units.agent_control import build_agent_control_router
+
+    manager, store, _ = wired
+    project = store.record
+    agent = project.agents[0]
+    runtime = {"availability": "offline"}
+    monkeypatch.setattr(manager.agents, "_runtime", AsyncMock(return_value=runtime))
+    model = AgentConfigModelView(endpoint_name="original", model_overrides={"temperature": 0.2})
+
+    async def update(**kwargs: Any) -> None:
+        model.endpoint_name = kwargs["endpoint_name"]
+
+    update_model = AsyncMock(side_effect=update)
+    port = SimpleNamespace(
+        agents=SimpleNamespace(
+            config=AsyncMock(return_value=SimpleNamespace(model=model)),
+            update_model=update_model,
+        )
+    )
+    monkeypatch.setattr(manager.agents, "_read_port", lambda _: port)
+    monkeypatch.setattr(
+        manager.agents, "model_catalog", lambda: {"model_config_names": ["original", "new"]}
+    )
+    validate = Mock()
+    monkeypatch.setattr(manager.agents, "validate_model_name", validate)
+
+    app = FastAPI()
+    app.include_router(
+        build_agent_control_router(
+            config=SubjectConfig(observer_http_api_enabled=True),
+            project_store=store,
+            projects=manager,
+        )
+    )
+    register_ability_control_error_handlers(app)
+    path = f"/api/v1/projects/{project.project_id}/agents/{AGENT_ID}/model-endpoint"
+    payload = {
+        "endpoint_name": "new",
+        "expected_endpoint_name": "original",
+        "expected_revision": project.version,
+    }
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        initial = await client.get(path)
+        assert initial.status_code == 200, initial.text
+        assert initial.json()["endpoint_name"] == "original"
+        assert initial.json()["editable"] is False
+        blocked = await client.put(path, json=payload)
+        assert blocked.status_code == 409, blocked.text
+
+        store.record = project.model_copy(
+            update={
+                "agents": [
+                    agent.model_copy(
+                        update={"desired_state": "stopped", "runtime_status": "stopped"}
+                    )
+                ],
+            }
+        )
+        invalid = await client.put(path, json={**payload, "endpoint_name": "not-an-llm"})
+        assert invalid.status_code == 400, invalid.text
+        update_model.assert_not_awaited()
+
+        saved = await client.put(path, json=payload)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["endpoint_name"] == "new"
+        assert (await client.get(path)).json()["endpoint_name"] == "new"
+        conflict = await client.put(path, json=payload)
+        assert conflict.status_code == 409, conflict.text
+    update_model.assert_awaited_once_with(
+        agent_id=AGENT_ID, endpoint_name="new", model_overrides={"temperature": 0.2}
+    )
+    assert store.record.agents[0].desired_state == "stopped"

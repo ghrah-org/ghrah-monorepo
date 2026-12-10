@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,8 @@ __all__ = ["ConcurrentModificationError", "RoomArchivedError", "RoomLogPage", "R
 
 RoomRecordList = list[RoomRecord]
 RoomLogList = list[RoomLogRecord]
+HISTORY_RETENTION_SECONDS = 30 * 24 * 60 * 60
+RECENT_HISTORY_ROUNDS = 10
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,7 @@ class RoomLogPage:
     next_before_seq: int | None = None
     next_since_seq: int | None = None
     has_more: bool = False
+    archive_through_seq: int = 0
 
 
 class ConcurrentModificationError(Exception):
@@ -67,7 +71,8 @@ CREATE TABLE IF NOT EXISTS subject_rooms (
     version       INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL DEFAULT '',
     updated_at    TEXT NOT NULL DEFAULT '',
-    archived_at   TEXT
+    archived_at   TEXT,
+    archive_through_seq INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_subject_rooms_project ON subject_rooms(project_id);
 CREATE TABLE IF NOT EXISTS subject_room_logs (
@@ -81,6 +86,9 @@ CREATE TABLE IF NOT EXISTS subject_room_logs (
     PRIMARY KEY (room_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_subject_room_log_reference ON subject_room_logs(room_id, id);
+CREATE INDEX IF NOT EXISTS idx_subject_room_log_author
+    ON subject_room_logs(room_id, author_type, seq);
+CREATE INDEX IF NOT EXISTS idx_subject_room_log_time ON subject_room_logs(room_id, timestamp, seq);
 """
 
 _ROOM_COLUMNS = (
@@ -94,16 +102,21 @@ _ROOM_COLUMNS = (
     "created_at",
     "updated_at",
     "archived_at",
+    "archive_through_seq",
 )
 
 
 async def _ensure_compat_columns(db: aiosqlite.Connection) -> None:
-    """Idempotently migrate Room tables created before archived_at existed."""
+    """为旧 Room 表补齐生命周期和历史归档字段。"""
 
     cursor = await db.execute("PRAGMA table_info(subject_rooms)")
     columns = {str(row["name"]) for row in await cursor.fetchall()}
     if "archived_at" not in columns:
         await db.execute("ALTER TABLE subject_rooms ADD COLUMN archived_at TEXT")
+    if "archive_through_seq" not in columns:
+        await db.execute(
+            "ALTER TABLE subject_rooms ADD COLUMN archive_through_seq INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def _room_to_row(record: RoomRecord) -> dict[str, Any]:
@@ -122,6 +135,29 @@ def _row_to_log(row: aiosqlite.Row) -> RoomLogRecord:
     d = dict(row)
     d["data"] = json.loads(d["data"]) if d["data"] else {}
     return RoomLogRecord.model_validate(d)
+
+
+async def _history_bounds(db: aiosqlite.Connection, room: RoomRecord) -> tuple[int, int]:
+    """返回当前有效归档位置及手动归档可到达的最新位置。"""
+    openers = await db.execute_fetchall(
+        "SELECT seq FROM subject_room_logs WHERE room_id=? AND author_type='human' "
+        "ORDER BY seq DESC LIMIT ?",
+        (room.room_id, RECENT_HISTORY_ROUNDS),
+    )
+    if not openers:
+        openers = await db.execute_fetchall(
+            "SELECT seq FROM subject_room_logs WHERE room_id=? ORDER BY seq DESC LIMIT ?",
+            (room.room_id, RECENT_HISTORY_ROUNDS),
+        )
+    if not openers:
+        return 0, 0
+    manual = max(0, openers[-1][0] - 1)
+    [(recent,)] = await db.execute_fetchall(
+        "SELECT MIN(seq) FROM subject_room_logs WHERE room_id=? AND timestamp>=?",
+        (room.room_id, time.time() - HISTORY_RETENTION_SECONDS),
+    )
+    automatic = manual if recent is None else min(manual, recent - 1)
+    return max(room.archive_through_seq, automatic), manual
 
 
 class RoomStore:
@@ -271,6 +307,33 @@ class RoomStore:
             row = await cursor.fetchone()
             return int(row[0]) if row is not None else 0
 
+    async def archive_history(self, room_id: str, *, project_id: str) -> bool | None:
+        """推进手动归档位置。返回是否有新增归档，或 Room 不存在。"""
+        async with self._lock:
+            db = self._require_db()
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                rows = await db.execute_fetchall(
+                    "SELECT * FROM subject_rooms WHERE project_id=? AND room_id=?",
+                    (project_id, room_id),
+                )
+                if not rows:
+                    return None
+                room = _row_to_room(rows[0])
+                if room.status == RoomStatus.ARCHIVED:
+                    raise RoomArchivedError(room_id)
+                current, target = await _history_bounds(db, room)
+                if target > current:
+                    await db.execute(
+                        "UPDATE subject_rooms SET archive_through_seq=? WHERE room_id=?",
+                        (target, room_id),
+                    )
+                await db.commit()
+                return target > current
+            finally:
+                if db.in_transaction:
+                    await db.rollback()
+
     # ─── RoomLog append-only 链 ───
 
     async def get_log_by_id(self, room_id: str, entry_id: str) -> RoomLogRecord | None:
@@ -367,6 +430,7 @@ class RoomStore:
         before_seq: int | None = None,
         since_seq: int | None = None,
         limit: int = 50,
+        include_archived: bool = True,
     ) -> RoomLogPage | None:
         """按所属项目只读分页，历史页和增量页都以序号升序返回。"""
         if before_seq is not None and since_seq is not None:
@@ -390,6 +454,7 @@ class RoomStore:
             room = _row_to_room(row)
             if room.status == RoomStatus.ARCHIVED:
                 raise RoomArchivedError(room_id)
+            archive_through_seq, _ = await _history_bounds(db, room)
             async with db.execute(
                 "SELECT COALESCE(MAX(seq), 0) FROM subject_room_logs WHERE room_id=?",
                 (room_id,),
@@ -402,16 +467,23 @@ class RoomStore:
                     "SELECT * FROM subject_room_logs WHERE room_id=? AND seq>? "
                     "ORDER BY seq ASC LIMIT ?"
                 )
-                params = (room_id, since_seq, limit + 1)
+                start = since_seq if include_archived else max(since_seq, archive_through_seq)
+                params = (room_id, start, limit + 1)
             elif before_seq is not None:
                 sql = (
-                    "SELECT * FROM subject_room_logs WHERE room_id=? AND seq<? "
+                    "SELECT * FROM subject_room_logs WHERE room_id=? AND seq>? AND seq<? "
                     "ORDER BY seq DESC LIMIT ?"
                 )
-                params = (room_id, before_seq, limit + 1)
+                archived = include_archived and before_seq <= archive_through_seq + 1
+                start = 0 if archived else archive_through_seq
+                params = (room_id, start, before_seq, limit + 1)
             else:
-                sql = "SELECT * FROM subject_room_logs WHERE room_id=? ORDER BY seq DESC LIMIT ?"
-                params = (room_id, limit + 1)
+                start = archive_through_seq
+                sql = (
+                    "SELECT * FROM subject_room_logs WHERE room_id=? AND seq>? "
+                    "ORDER BY seq DESC LIMIT ?"
+                )
+                params = (room_id, start, limit + 1)
             async with db.execute(sql, params) as cursor:
                 rows = await cursor.fetchall()
 
@@ -422,14 +494,18 @@ class RoomStore:
                 room,
                 entries,
                 latest_seq,
-                next_since_seq=entries[-1].seq if entries else since_seq,
+                next_since_seq=entries[-1].seq if entries else start,
                 has_more=has_more,
+                archive_through_seq=archive_through_seq,
             )
         entries.reverse()
+        archive_cursor = min(before_seq, start + 1) if before_seq is not None else start + 1
+        next_before = entries[0].seq if has_more else archive_cursor if start else None
         return RoomLogPage(
             room,
             entries,
             latest_seq,
-            next_before_seq=entries[0].seq if has_more else None,
-            has_more=has_more,
+            next_before_seq=next_before,
+            has_more=next_before is not None,
+            archive_through_seq=archive_through_seq,
         )

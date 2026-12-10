@@ -71,8 +71,8 @@ test("Room aborts the selected turn and opens its persisted recovery branch", as
   await expect(page.locator(".chain-branch-select")).toHaveValue(recovery!);
   expect(commands.slice(beforeOpeningRecovery)).toContainEqual(
     expect.objectContaining({
-      type: "branch_list",
-      payload: expect.objectContaining({ session_id: expect.any(String) }),
+      type: "agent_entity",
+      payload: expect.objectContaining({ operation: { type: "context.list_sessions" } }),
     }),
   );
   expect(
@@ -339,8 +339,47 @@ test("mock: create entity, start, create Session, send message and read offline 
       .getByRole("button", { name: "Open assembly", exact: true })
       .click();
     const assembly = page.locator(".assembly-detail");
-    await expect(assembly).toContainText("Lifecycle: running");
+    await expect(assembly).toContainText("Lifecycle: Running");
+    await page.route(`**/agents/${agentId}/ability-package-groups`, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const notes = json.groups.find(
+        (group: { full_name: string }) => group.full_name === "demo.notes",
+      );
+      const version = notes.versions.find((row: { origin: string }) => row.origin === "installed");
+      version.project.selected = true;
+      version.grantable_operations = ["read_note"];
+      version.path_operations = ["read_note"];
+      version.default_allowed_roots = ["/mock/browser/notes"];
+      await route.fulfill({ response, json });
+    });
     await assembly.getByRole("tab", { name: "Grants", exact: true }).click();
+    await assembly.getByRole("button", { name: "Add ability", exact: true }).click();
+    const grantDialog = page.getByRole("dialog", { name: "Add ability", exact: true });
+    await grantDialog.getByRole("radio", { name: "Notes", exact: true }).check();
+    await expect(grantDialog).toContainText("/mock/browser/notes");
+    for (const width of [1600, 1024]) {
+      for (const scale of [1, 1.1]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.evaluate((value) => {
+          document.documentElement.style.setProperty("--font-scale", String(value));
+        }, scale);
+        const bounds = await grantDialog.evaluate((element) => ({
+          left: element.getBoundingClientRect().left,
+          right: element.getBoundingClientRect().right,
+          overflow: element.scrollWidth - element.clientWidth,
+        }));
+        expect(bounds.left).toBeGreaterThanOrEqual(0);
+        expect(bounds.right).toBeLessThanOrEqual(width);
+        expect(bounds.overflow).toBeLessThanOrEqual(1);
+        await expect(
+          grantDialog.getByRole("button", { name: "Save grant", exact: true }),
+        ).toBeEnabled();
+      }
+    }
+    await grantDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.evaluate(() => document.documentElement.style.setProperty("--font-scale", "1"));
     await assembly.getByRole("checkbox", { name: "Available", exact: true }).uncheck();
     const savedGrant = page.waitForResponse(
       (response) =>
@@ -356,8 +395,12 @@ test("mock: create entity, start, create Session, send message and read offline 
         response.request().method() === "DELETE" &&
         response.url().includes("/ability-tree/tools/read_file"),
     );
-    await selectedTool.uncheck();
+    await selectedTool.click();
+    const unbindDialog = page.getByRole("dialog", { name: "Unbind read_file?", exact: true });
+    await expect(selectedTool).toBeChecked();
+    await unbindDialog.getByRole("button", { name: "Confirm", exact: true }).click();
     expect((await unbound).status()).toBe(200);
+    await expect(selectedTool).not.toBeChecked();
     const bound = page.waitForResponse(
       (response) =>
         response.request().method() === "PUT" &&
@@ -376,7 +419,7 @@ test("mock: create entity, start, create Session, send message and read offline 
       "These changes take effect after this agent restarts.",
     );
     await assembly.getByRole("tab", { name: "Changes", exact: true }).click();
-    await expect(assembly).toContainText("Reason bind_tool");
+    await expect(assembly).toContainText("Reason Bind tool");
     await assembly.getByRole("tab", { name: "Versions", exact: true }).click();
     await expect(assembly).toContainText("Filesystem");
     expect(pageErrors).toEqual([]);
@@ -410,6 +453,50 @@ function entryOffset(page: Page, id: string) {
     return row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
   }, id);
 }
+
+test("archives older Room messages and reloads them on request", async ({ page }) => {
+  const client = new ObserverClient("ws://127.0.0.1:4113/ws");
+  await client.connect();
+  const projectName = `archive-${crypto.randomUUID()}`;
+  const created = await client.createProject(projectName, {
+    projectRootLocator: "/mock/history-archive",
+  });
+  const projectId = (created.data as { project: { project_id: string } }).project.project_id;
+  try {
+    const createdRoom = await client.createRoom(projectId, "Archive Room");
+    const room = RoomInfoPayloadSchema.parse((createdRoom.data as { room: unknown }).room);
+    for (let index = 1; index <= 14; index++) {
+      expect(
+        (await client.roomSend(room.room_id, { message: `Archive message ${index}` })).success,
+      ).toBe(true);
+    }
+    await page.addInitScript(() => localStorage.setItem("ghrah-locale", "en"));
+    await page.goto("/");
+    await page.locator(".project-item", { hasText: projectName }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    const pane = page.locator(".chat-conversation");
+    const old = pane.getByText("Archive message 1", { exact: true });
+    await expect(old).toBeAttached();
+    await page.getByRole("button", { name: "Archive older messages" }).click();
+    await expect(page.getByText("Older history archived.")).toBeVisible();
+    await expect(old).toHaveCount(0);
+    await expect(pane.getByText("Archive message 5", { exact: true })).toBeAttached();
+    await pane.evaluate((element) => (element.scrollTop = 0));
+    const more = pane.getByRole("button", { name: "Load more archived messages" });
+    await more.click();
+    await expect(old).toBeVisible();
+    await page.reload();
+    await page.locator(".project-item", { hasText: projectName }).click();
+    await page.locator(".room-list-row", { hasText: room.name }).press("Enter");
+    await expect(more).toBeVisible();
+    await expect(old).toHaveCount(0);
+  } finally {
+    const current = await client.getProject(projectId);
+    const project = (current.data as { project: { version: number } }).project;
+    await client.deleteProject({ projectId, expectedVersion: project.version, cascadeRooms: true });
+    await client.disconnect();
+  }
+});
 
 test("restores the history viewport after switching tabs and reconnecting across a gap", async ({
   page,

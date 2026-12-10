@@ -69,6 +69,7 @@ __all__ = [
     "DeliveryAcceptanceView",
     "TurnView",
     "TurnAbortView",
+    "TurnPauseView",
     "TurnListView",
     "TurnRollbackView",
     "TurnRollbackPreviewView",
@@ -346,6 +347,20 @@ class TurnAbortView(BaseModel):
     incomplete_node_id: str | None = None
     recovery_branch_id: str | None = None
     opener_delivery_id: str | None = None
+
+
+class TurnPauseView(BaseModel):
+    """轮次暂停或继续申请的持久回执。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    turn_id: str | None = None
+    delivery_id: str | None = None
+    attempt: int | None = None
+    pause_attempt: int | None = None
+    mode: Literal["soft", "hard"] | None = None
+    checkpoint_node_id: str | None = None
 
 
 class TurnRollbackView(BaseModel):

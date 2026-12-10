@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -200,6 +201,61 @@ async def test_log_page_uses_room_scope_and_drains_incremental_pages(tmp_path: P
         assert empty is not None
         assert empty.entries == []
         assert empty.next_since_seq == empty.latest_seq == cursor
+    finally:
+        await store.stop()
+
+
+async def test_history_archives_old_prefix_and_keeps_recent_rounds(tmp_path: Path) -> None:
+    store = await _started(tmp_path)
+    room = make_room_record(project_id="p", name="Room")
+    other = make_room_record(project_id="p", name="Other")
+    now = time.time()
+
+    def entry(seq: int):
+        row = make_room_log_record(
+            room_id=room.room_id,
+            seq=seq,
+            author="actor",
+            author_type="human" if seq % 2 else "agent",
+            data={"message": f"entry {seq}"},
+        )
+        row.timestamp = now - 31 * 86400 if seq <= 6 else now
+        return row
+
+    try:
+        await store.upsert(room)
+        await store.upsert(other)
+        for _ in range(30):
+            await store.append_log(room.room_id, entry)
+        tail = await store.get_log_page(room.room_id, project_id="p")
+        assert tail is not None and tail.next_before_seq == 7
+        assert [row.seq for row in tail.entries] == list(range(7, 31))
+        assert await store.archive_history(room.room_id, project_id="foreign") is None
+        assert await store.archive_history(other.room_id, project_id="p") is False
+        assert await store.archive_history(room.room_id, project_id="p") is True
+        assert await store.archive_history(room.room_id, project_id="p") is False
+    finally:
+        await store.stop()
+
+    store = await _started(tmp_path)
+    try:
+        hot = await store.get_log_page(room.room_id, project_id="p", before_seq=13)
+        assert hot is not None and hot.next_before_seq == 11
+        assert hot.archive_through_seq == 10
+        assert [row.seq for row in hot.entries] == [11, 12]
+        scroll = await store.get_log_page(
+            room.room_id, project_id="p", before_seq=11, include_archived=False
+        )
+        assert scroll is not None and scroll.entries == [] and scroll.next_before_seq == 11
+        archive = await store.get_log_page(room.room_id, project_id="p", before_seq=11, limit=4)
+        assert archive is not None and archive.next_before_seq == 7
+        assert [row.data["message"] for row in archive.entries] == [
+            f"entry {seq}" for seq in range(7, 11)
+        ]
+        await store.append_log(room.room_id, entry)
+        fresh = await store.get_log_page(room.room_id, project_id="p", since_seq=30)
+        assert fresh is not None and [row.seq for row in fresh.entries] == [31]
+        assert await store.count_logs(room.room_id) == 31
     finally:
         await store.stop()
 

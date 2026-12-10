@@ -18,12 +18,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const roomSendMock = vi.fn();
 const refreshRoomMock = vi.fn();
 const loadOlderMock = vi.fn();
+const archiveRoomHistoryMock = vi.fn();
 const rememberRoomHistoryMock = vi.fn();
 vi.mock("@/composables/useObserver", () => ({
   useObserver: () => ({
     roomSend: roomSendMock,
     refreshRoom: refreshRoomMock,
     loadOlder: loadOlderMock,
+    archiveRoomHistory: archiveRoomHistoryMock,
     rememberRoomHistory: rememberRoomHistoryMock,
   }),
 }));
@@ -166,6 +168,7 @@ describe("ChatPanel", () => {
     setActivePinia(createPinia());
     roomSendMock.mockReset();
     loadOlderMock.mockReset();
+    archiveRoomHistoryMock.mockReset();
   });
 
   it("offers a retry for the same history cursor and marks the beginning", async () => {
@@ -188,6 +191,36 @@ describe("ChatPanel", () => {
     ]);
     expect(pager().text()).toContain("Start of Room history");
     expect(wrapper.text()).toContain("Older");
+  });
+
+  it("loads archived history only after an explicit click", async () => {
+    setup();
+    applyTranscript("r1", [logEntry("r1", 11, "user", "human", "Recent")], false, 11);
+    const target = { projectId: "p1", roomId: "r1" };
+    useTranscriptStore().room(target)!.archiveThroughSeq = 10;
+    const wrapper = mountPanel();
+    const container = wrapper.get("[data-room-scroll]");
+    const el = container.element as HTMLElement;
+    mockViewport(el, 1000, 200, 300);
+    await container.trigger("scroll");
+    el.scrollTop = 50;
+    await container.trigger("scroll");
+    expect(loadOlderMock).not.toHaveBeenCalled();
+
+    const more = wrapper.get(".room-history-pager button");
+    expect(more.text()).toBe("Load more archived messages");
+    await more.trigger("click");
+    expect(loadOlderMock).toHaveBeenCalledExactlyOnceWith(target);
+
+    archiveRoomHistoryMock.mockResolvedValueOnce(true);
+    const archive = wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Archive older messages");
+    expect(archive).toBeDefined();
+    await archive!.trigger("click");
+    expect(archiveRoomHistoryMock).toHaveBeenCalledExactlyOnceWith(target);
+    expect(wrapper.text()).toContain("Older history archived.");
+    wrapper.unmount();
   });
 
   it("shows empty state when room does not exist", () => {
