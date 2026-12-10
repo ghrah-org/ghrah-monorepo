@@ -92,12 +92,12 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     expect(updated.version).not.toBe(defaults.version);
     expect((await inspect(sessionInfo)).bindings).toEqual(["session_snapshot"]);
     const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
-        const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
+    const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
     const fsPackage = managerAbilities.getByRole("region", { name: "ghrah.fs", exact: true });
     await expect(corePackage.getByRole("heading", { name: "conversation", exact: true })).toBeVisible();
-    await expect(fsPackage.getByRole("heading", { name: "list_directory", exact: true })).toBeVisible();
     await managerAbilities.getByRole("button", { name: "加载更多" }).click();
     await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
+    await expect(fsPackage.getByRole("heading", { name: "list_directory", exact: true })).toBeVisible();
     await expect(fsPackage).toHaveCount(1);
     const endMember = corePackage.locator(".agent-ability-members > li").filter({
       has: page.getByRole("heading", { name: "end_task", exact: true }),

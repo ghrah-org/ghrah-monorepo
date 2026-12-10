@@ -7,8 +7,10 @@ from dataclasses import dataclass
 from ghrah.ability.records import (
     BoundTool,
     JsonValue,
+    ToolRef,
     encode_tool_json,
 )
+from ghrah.ability.system_entries import EXECUTE_TOOL, LOAD_SKILL, exact_ref, generic_target
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim
 from ghrah.communication.turn_control import require_claim
@@ -25,6 +27,7 @@ class LogicalToolCall:
     position: int
     call: ToolCall
     binding_id: str | None
+    target_ref: ToolRef | None
     state: str
     value: JsonValue
 
@@ -51,9 +54,9 @@ class ManagedToolLedger:
             self.db.executemany(
                 """INSERT INTO managed_tool_calls (
                        turn_id, model_step, position, call_id, tool_name,
-                       arguments, visible_text, binding_id, tool_ref,
+                       arguments, visible_text, binding_id, tool_ref, target_ref,
                        model_generation, model_instance_id, configuration_node_id, endpoint_revision
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
                     (
                         claim.turn.turn_id,
@@ -67,6 +70,7 @@ class ManagedToolLedger:
                         encode_tool_json([tool.ref.package, tool.ref.version, tool.ref.member])
                         if tool
                         else None,
+                        _target_json(accepted_target(claim, tool, call)),
                         delivery.execution_generation,
                         claim.run.instance_id,
                         claim.configuration.source_node_id,
@@ -91,6 +95,7 @@ class ManagedToolLedger:
                     row["visible_text"],
                 ),
                 row["binding_id"],
+                ToolRef(*json.loads(row["target_ref"])) if row["target_ref"] is not None else None,
                 row["state"],
                 json.loads(row["result"]) if row["result"] is not None else None,
             )
@@ -143,10 +148,28 @@ class ManagedToolLedger:
             raise CoreError("STALE_DELIVERY", "工具调用已经失去结算资格")
 
 
-def managed_tool_error(item: LogicalToolCall, tool: BoundTool | None) -> str | None:
-    """执行前校验实时绑定身份和声明中的参数结构。"""
-    if tool is None or tool.binding_id != item.binding_id:
-        return "ABILITY_DENIED"
-    if not Draft202012Validator(tool.spec.parameters).is_valid(item.call.arguments):
-        return "INVALID_TOOL_ARGUMENTS"
+def validate_arguments(tool: BoundTool, arguments: dict[str, JsonValue]) -> None:
+    """按冻结声明校验模型参数。"""
+    if not Draft202012Validator(tool.spec.parameters).is_valid(arguments):
+        raise CoreError("INVALID_TOOL_ARGUMENTS", "工具参数与声明不符")
+
+
+def accepted_target(claim: DeliveryClaim, tool: BoundTool | None, call: ToolCall) -> ToolRef | None:
+    """从冻结范围确定本次转调或 Skill 读取的真实目标。"""
+    policy = claim.tool_policy
+    if tool is None or tool.ref not in (EXECUTE_TOOL, LOAD_SKILL) or policy is None:
+        return None
+    try:
+        ref = exact_ref(call.arguments.get("ref"))
+    except CoreError:
+        return None
+    skill = tool.ref == LOAD_SKILL
+    if (skill or generic_target(ref)) and any(
+        item.ref == ref and (item.effect == "skill") == skill for item in policy.on_demand_targets
+    ):
+        return ref
     return None
+
+
+def _target_json(ref: ToolRef | None) -> str | None:
+    return encode_tool_json([ref.package, ref.version, ref.member]) if ref is not None else None

@@ -17,7 +17,12 @@ from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort
 from ghrah.agents.model_usage import ModelUsage
-from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, ModelToolSupport
+from ghrah.agents.turn_contracts import (
+    BranchAdmission,
+    ModelCandidate,
+    ModelToolSupport,
+    TurnToolPolicy,
+)
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
@@ -138,6 +143,10 @@ class Core:
     def active_managed_call(self, run: AgentRun) -> ManagedCallAddress | None:
         """读取当前受管工具的领取和逻辑地址。"""
         return self._executor.active_managed_call(run)
+
+    def active_tool_policy(self, run: AgentRun, entry: ToolRef) -> TurnToolPolicy | None:
+        """读取指定系统入口持有的有效领取范围。"""
+        return self._executor.active_tool_policy(run, entry)
 
 
 @contextmanager

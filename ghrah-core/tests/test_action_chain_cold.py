@@ -240,3 +240,23 @@ async def test_legacy_summary_keeps_original_cold_terminal(hot_history):
                 == 1
             )
             assert adopted_summary(db, data.session, terminal, None)["node_id"] == terminal
+
+
+def test_upgrade_archive_v25_keeps_published_history_when_adding_tool_target(hot_history):
+    from ghrah.persistence.schema import SCHEMA_VERSION
+
+    data = hot_history
+    scope = (data.agent, data.session, data.main)
+    with open_core(data.database) as core:
+        receipt = core.archives.seal_branch(*scope, "v25")
+        assert receipt is not None
+    with closing(sqlite3.connect(data.database)) as db, db:
+        db.execute("ALTER TABLE managed_tool_calls DROP COLUMN target_ref")
+        db.execute("PRAGMA user_version = 25")
+    with open_core(data.database) as core, closing(sqlite3.connect(data.database)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(managed_tool_calls)")}
+        assert "target_ref" in columns
+        assert core.archives.seal_branch(*scope, "v25") == receipt
+        assert core.action_chains.history(*scope, limit=100) == data.paths[scope][1]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

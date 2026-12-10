@@ -1,0 +1,137 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity: {namespace: ghrah, name: core, version: '0.2.0'}
+title: Core Discovery
+description: Discover granted members and invoke exact targets through the managed turn.
+members:
+- namespace: ghrah
+  name: core
+  member: ghrah.core.search_tools
+  type: operation
+  ability_type: kernel
+  data:
+    title: Search Tools
+    description: Find granted operations by name or description. Returned exact references can be passed to describe_tool.
+    input_schema: &search
+      type: object
+      additionalProperties: false
+      properties:
+        query: {type: string, maxLength: 256}
+        limit: {type: integer, minimum: 1, maximum: 20}
+        cursor:
+          anyOf:
+          - &ref
+            type: object
+            additionalProperties: false
+            properties:
+              package: {type: string}
+              version: {type: string}
+              member: {type: string}
+            required: [package, version, member]
+          - {type: 'null'}
+    output_schema: &page
+      type: object
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {type: object}}
+        next_cursor: {anyOf: [*ref, {type: 'null'}]}
+      required: [items, next_cursor]
+    execution: &execution {mode: request, timeout_ms: 60000, cancellation: cooperative, on_revoke: drain, retry: never}
+    path: ghrah/core/operations/search_tools.py
+- namespace: ghrah
+  name: core
+  member: ghrah.core.describe_tool
+  type: operation
+  ability_type: kernel
+  data:
+    title: Describe Tool
+    description: Read the input schema, output schema, effects and availability of a granted operation by exact reference.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {ref: *ref}
+      required: [ref]
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        ref: *ref
+        title: {type: string}
+        description: {type: string}
+        discoverable: {type: boolean}
+        declarable: {type: boolean}
+        executor_registered: {type: boolean}
+        available: {type: boolean}
+        in_turn_scope: {type: boolean}
+        input_schema: {type: object}
+        output_schema: {type: object}
+        effects: {type: array, items: {type: string}}
+      required: [ref, input_schema, output_schema, effects]
+    execution: *execution
+    path: ghrah/core/operations/describe_tool.py
+- namespace: ghrah
+  name: core
+  member: ghrah.core.search_skills
+  type: operation
+  ability_type: kernel
+  data:
+    title: Search Skills
+    description: Find granted Skills and their exact references. Use load_skill to read a result.
+    input_schema: *search
+    output_schema: *page
+    execution: *execution
+    path: ghrah/core/operations/search_skills.py
+- namespace: ghrah
+  name: core
+  member: ghrah.core.load_skill
+  type: operation
+  ability_type: kernel
+  data:
+    title: Load Skill
+    description: Read a granted Skill by exact reference, optionally selecting a declared text resource relative to its document.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        ref: *ref
+        path: {anyOf: [{type: string}, {type: 'null'}]}
+      required: [ref]
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        full_name: {type: string}
+        instance_id: {type: string}
+        version_digest: {type: string}
+        member: {type: string}
+        path: {type: string}
+        media_type: {type: string}
+        digest: {type: string}
+        total_bytes: {type: integer}
+        alias: {type: string}
+        uri: {type: string}
+        content: {type: string}
+      required: [path, media_type, digest, total_bytes, content]
+    execution: *execution
+    path: ghrah/core/operations/load_skill.py
+- namespace: ghrah
+  name: core
+  member: ghrah.core.execute_tool
+  type: operation
+  ability_type: kernel
+  data:
+    title: Execute Tool
+    description: Invoke an eligible granted operation by the exact reference and arguments from describe_tool.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        ref: *ref
+        arguments: {type: object}
+      required: [ref, arguments]
+    output_schema:
+      type: object
+      additionalProperties: false
+      patternProperties: {'.*': {}}
+    execution: *execution
+    path: ghrah/core/operations/execute_tool.py

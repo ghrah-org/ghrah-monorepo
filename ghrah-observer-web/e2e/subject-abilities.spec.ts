@@ -174,6 +174,12 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(dialog.locator(".ability-section-head")).toHaveCount(0);
     await dialog.getByRole("group", { name: "排序" }).getByRole("button", { name: "成员数" }).click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
+    const discoveryVersion = coreCard.getByRole("button", { name: /^0\.2\.0/ });
+    await discoveryVersion.click();
+    await coreCard.getByRole("button", { name: "search_skills", exact: true }).click();
+    await expect(coreCard.getByRole("heading", { name: "search_skills", exact: true })).toBeVisible();
+    await discoveryVersion.click();
+    await coreCard.getByRole("button", { name: /^0\.1\.0/ }).click();
     for (const member of ["conversation", "end_task"]) {
       await coreCard.getByRole("button", { name: member, exact: true }).click();
       const memberDetail = coreCard.getByRole("region", { name: "能力成员详情" });
@@ -338,6 +344,7 @@ description: Test notes
     await expect(abilityNav).toBeEnabled();
     await abilityNav.click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
+    await coreCard.getByRole("button", { name: /^0\.1\.0/ }).click();
     await coreCard.getByRole("button", { name: "session_info", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "解除绑定" })).toBeVisible();
     await dialog.getByRole("button", { name: "撤销授权" }).click();

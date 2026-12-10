@@ -316,9 +316,14 @@ class ComponentTools:
         if approval is not None and self._executors.get(ref) is not route:
             raise CoreError("TOOL_EFFECT_UNKNOWN", "执行期间组件端口已被撤回或替换")
         self._require_current(ref, route)
-        result = json.loads(encode_tool_json(result))
-        if not definition.output.is_valid(result):
-            raise CoreError("INVALID_TOOL_OUTPUT", "组件工具结果与登记契约不符")
+        try:
+            result = json.loads(encode_tool_json(result))
+            if not definition.output.is_valid(result):
+                raise CoreError("INVALID_TOOL_OUTPUT", "组件工具结果与登记契约不符")
+        except CoreError as exc:
+            if approval is not None:
+                raise CoreError("TOOL_EFFECT_UNKNOWN", "已批准的工具没有可核验的回执") from exc
+            raise
         return result
 
     def _require_current(self, ref: ToolRef, route: _Executor) -> None:
