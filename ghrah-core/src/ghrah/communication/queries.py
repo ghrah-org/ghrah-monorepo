@@ -16,7 +16,7 @@ from ghrah.communication.records import (
     TurnRecord,
 )
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_schema import ANCESTORS
+from ghrah.persistence.action_chain_nodes import ANCESTORS, turn_parent
 
 _TURN_FIELDS = """
 d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
@@ -36,12 +36,10 @@ TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
 
 # 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
 _VISIBLE_HISTORY = """d.session_id = ? AND (
-    t.turn_id IN (SELECT n.turn_id FROM ancestors a
-                  JOIN action_chain_nodes n USING (node_id) WHERE n.kind = 'turn_completed')
+    t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed')
     OR (d.branch_id = (SELECT branch_id FROM action_chain_branches
                        WHERE session_id = d.session_id AND name = 'main')
-        AND NOT EXISTS (SELECT 1 FROM action_chain_nodes n
-                        WHERE n.turn_id = t.turn_id AND n.kind = 'turn_started'))
+        AND NOT EXISTS (SELECT 1 FROM action_chain_turn_origins o WHERE o.turn_id = t.turn_id))
 )"""
 
 
@@ -149,9 +147,8 @@ def adopted_summary(
     return db.execute(
         ANCESTORS
         + """SELECT v.* FROM ancestors a JOIN branch_summary_versions v USING (node_id)
-                       JOIN action_chain_nodes n USING (node_id)
                        WHERE v.session_id = ? AND v.project_id IS ? AND v.room_id IS ?
-                       ORDER BY n.sequence DESC LIMIT 1""",
+                       ORDER BY a.sequence DESC LIMIT 1""",
         (head, session_id, *(scope or (None, None))),
     ).fetchone()
 
@@ -200,11 +197,9 @@ def _history(
     visible = "d.branch_id = ?"
     head = branch["head_node_id"]
     if not before_claim:
-        (head,) = db.execute(
-            "SELECT parent_node_id FROM action_chain_nodes "
-            "WHERE turn_id = ? AND kind = 'turn_started'",
-            (turn.turn_id,),
-        ).fetchone()
+        head = turn_parent(db, turn.turn_id)
+        if head is None:
+            raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
     if branch["name"] != "main":
         lineage, arguments = ANCESTORS, (head, delivery.session_id)
         visible = _VISIBLE_HISTORY

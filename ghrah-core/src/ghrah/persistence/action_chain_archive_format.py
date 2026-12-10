@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from hashlib import sha256
 from struct import Struct
 
-from ghrah.agents.action_chain import ActionNode
-
 from .action_chain_archive_wire import (
     MAX_SEQUENCE,
     ArchiveError,
@@ -18,6 +16,7 @@ from .action_chain_archive_wire import (
     read_directory,
     text,
 )
+from .action_chain_nodes import ActionNode
 
 BLOCK_NODES = 512
 FRAME_NODES = 64

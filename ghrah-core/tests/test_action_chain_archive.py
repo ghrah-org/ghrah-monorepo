@@ -31,13 +31,14 @@ from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive,
 from ghrah.persistence.action_chain_archive_format import ArchiveScope, BlockReader, encode_block
 from ghrah.persistence.action_chain_archive_index import IndexReader, NodePosition, encode_index
 from ghrah.persistence.action_chain_archive_wire import ArchiveError, Region
+from ghrah.persistence.schema import SCHEMA_VERSION
 
 ECHO = ToolRef("archive-test", "1.0.0", "echo")
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 
 
 @dataclass
-class V22History:
+class HotHistory:
     database: Path
     agent: str
     other: str
@@ -89,12 +90,12 @@ def _control(turn: TurnRecord, request_id: str) -> TurnControlCommand:
     )
 
 
-def _read_v22(database: Path) -> dict[tuple[str, str, str], list[ActionNode]]:
+def _read_hot(database: Path) -> dict[tuple[str, str, str], list[ActionNode]]:
     grouped = defaultdict(list)
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 22
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         for row in db.execute("""
             SELECT s.agent_id, n.* FROM action_chain_nodes n
@@ -108,7 +109,7 @@ def _read_v22(database: Path) -> dict[tuple[str, str, str], list[ActionNode]]:
 
 
 @pytest.fixture
-async def v22_history(tmp_path):
+async def hot_history(tmp_path):
     database = tmp_path / "core.sqlite3"
     paths = {}
     with (
@@ -185,7 +186,7 @@ async def v22_history(tmp_path):
                 for branch in core.action_chains.branches(owner, session.session_id):
                     args = (owner, session.session_id, branch.branch_id)
                     paths[args] = branch, core.action_chains.history(*args, limit=100)
-    return V22History(
+    return HotHistory(
         database,
         agent,
         other,
@@ -195,12 +196,12 @@ async def v22_history(tmp_path):
         nested["branch_id"],
         paused,
         paths,
-        _read_v22(database),
+        _read_hot(database),
     )
 
 
-def test_real_v22_hot_paths_and_resume(v22_history):
-    baseline = v22_history
+def test_real_hot_paths_and_resume(hot_history):
+    baseline = hot_history
     by_id = {node.node_id: node for nodes in baseline.nodes.values() for node in nodes}
     assert {"configuration_changed", "summary_adopted", "tool_returned"} <= {
         node.kind for node in by_id.values()
@@ -245,13 +246,13 @@ def _region(data: bytes) -> Region:
     return Region(BytesIO(data), 0, len(data))
 
 
-def _main(history: V22History):
+def _main(history: HotHistory):
     scope = (history.agent, history.session, history.main)
     return ArchiveScope(*scope), history.nodes[scope]
 
 
-def test_block_and_index_preserve_fields_and_read_only_one_frame_or_page(v22_history):
-    scope, nodes = _main(v22_history)
+def test_block_and_index_preserve_fields_and_read_only_one_frame_or_page(hot_history):
+    scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes, frame_nodes=2)
     source = MeasuredFile(block)
     reader = BlockReader(Region(source, 0, len(block)), agent_id=scope.agent_id)
@@ -273,11 +274,11 @@ def test_block_and_index_preserve_fields_and_read_only_one_frame_or_page(v22_his
     for key, position in entries:
         assert index.find(key) == position
     with pytest.raises(ArchiveError, match="Agent"):
-        IndexReader(_region(data), agent_id=v22_history.other)
+        IndexReader(_region(data), agent_id=hot_history.other)
 
 
-def test_format_rejects_bad_input_and_damage(v22_history):
-    scope, nodes = _main(v22_history)
+def test_format_rejects_bad_input_and_damage(hot_history):
+    scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes[:4], frame_nodes=2)
     with pytest.raises(ArchiveError, match="作用域"):
         BlockReader(_region(block), agent_id="other")
@@ -313,15 +314,15 @@ def test_format_rejects_bad_input_and_damage(v22_history):
 
 
 @pytest.fixture
-def catalog(tmp_path, v22_history):
+def catalog(tmp_path, hot_history):
     with closing(ArchiveCatalog(tmp_path / "isolated", create=True)) as catalog:
-        for scope, nodes in v22_history.nodes.items():
+        for scope, nodes in hot_history.nodes.items():
             catalog.insert(ArchiveScope(*scope), nodes)
         yield catalog
 
 
-def test_atomic_visibility_and_real_v22_mixed_history(catalog, v22_history):
-    baseline = v22_history
+def test_atomic_visibility_and_real_mixed_history(catalog, hot_history):
+    baseline = hot_history
     scope, nodes = _main(baseline)
     with closing(ArchiveCatalog(catalog.root)) as old:
         old.db.execute("BEGIN")
@@ -382,18 +383,18 @@ def _crash_writer(root, agent, key, groups, phase):
 @pytest.mark.parametrize(
     "phase", ["partial", "data_durable", "files_durable", "before_commit", "after_commit"]
 )
-def test_published_prefix_survives_process_exit(catalog, v22_history, phase):
-    scope, nodes = _main(v22_history)
+def test_published_prefix_survives_process_exit(catalog, hot_history, phase):
+    scope, nodes = _main(hot_history)
     agent = scope.agent_id
     first = catalog.publish(agent, "existing", [(scope, nodes[:4])])
     archive = AgentArchive(catalog.files, agent)
     pack = archive.directory / PACK_FILE
     existing = pack.read_bytes()
     groups = [(scope, nodes[4:9])]
-    other = v22_history.other
+    other = hot_history.other
     other_scope, other_nodes = next(
         (ArchiveScope(*scope), rows)
-        for scope, rows in v22_history.nodes.items()
+        for scope, rows in hot_history.nodes.items()
         if scope[0] == other
     )
     other_pack = AgentArchive(catalog.files, other).directory / PACK_FILE
@@ -431,9 +432,9 @@ def test_published_prefix_survives_process_exit(catalog, v22_history, phase):
 
 
 def test_disk_full_cannot_publish_and_short_files_cannot_be_recovered(
-    catalog, v22_history, monkeypatch
+    catalog, hot_history, monkeypatch
 ):
-    scope, nodes = _main(v22_history)
+    scope, nodes = _main(hot_history)
     agent = scope.agent_id
     archive = AgentArchive(catalog.files, agent)
     first = catalog.publish(agent, "first", [(scope, nodes[:3])])
@@ -470,8 +471,8 @@ def test_disk_full_cannot_publish_and_short_files_cannot_be_recovered(
         catalog.node(agent, nodes[0].node_id)
 
 
-def test_competing_publishers_and_expired_idle_candidate(catalog, v22_history):
-    scope, nodes = _main(v22_history)
+def test_competing_publishers_and_expired_idle_candidate(catalog, hot_history):
+    scope, nodes = _main(hot_history)
     agent = scope.agent_id
     groups = [(scope, nodes[:5])]
 
@@ -539,11 +540,11 @@ def test_v1_fixed_sample_is_read_without_the_encoder():
     )
 
 
-def test_bounded_frame_counts_and_decoded_sizes(v22_history, monkeypatch):
+def test_bounded_frame_counts_and_decoded_sizes(hot_history, monkeypatch):
     from ghrah.persistence import action_chain_archive_format as block_format
     from ghrah.persistence import action_chain_archive_wire as wire
 
-    scope, nodes = _main(v22_history)
+    scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes[:5], frame_nodes=2)
     magic, _, length, _ = wire.HEADER.unpack_from(block)
     directory = bytearray(block[wire.HEADER.size : wire.HEADER.size + length])

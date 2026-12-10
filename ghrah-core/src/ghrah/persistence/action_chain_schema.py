@@ -3,13 +3,6 @@
 import sqlite3
 from uuid import uuid4
 
-ANCESTORS = """WITH RECURSIVE ancestors(node_id, parent_node_id) AS (
-    SELECT node_id, parent_node_id FROM action_chain_nodes WHERE node_id = ?
-    UNION ALL
-    SELECT n.node_id, n.parent_node_id FROM action_chain_nodes n
-    JOIN ancestors a ON n.node_id = a.parent_node_id
-) """
-
 ACTION_CHAIN_CHECK_TURN = """
     CREATE TRIGGER action_chain_check_turn BEFORE INSERT ON action_chain_nodes
     WHEN NEW.turn_id IS NOT NULL AND NOT EXISTS (
@@ -39,7 +32,7 @@ ACTION_CHAIN_SETTLE_TURN = """
 
 _NODE_TABLE = """
     CREATE TABLE {table} (
-        sequence INTEGER PRIMARY KEY,
+        sequence INTEGER PRIMARY KEY{sequence_allocator},
         node_id TEXT NOT NULL UNIQUE,
         session_id TEXT NOT NULL,
         branch_id TEXT NOT NULL,
@@ -67,11 +60,17 @@ _NODE_TABLE = """
 
 
 def action_node_table(
-    table: str, *, configurable: bool = False, controlled: bool = False, summarized: bool = False
+    table: str,
+    *,
+    configurable: bool = False,
+    controlled: bool = False,
+    summarized: bool = False,
+    durable_sequence: bool = False,
 ) -> str:
     """生成原执行链或支持配置节点的执行链表结构。"""
     return _NODE_TABLE.format(
         table=table,
+        sequence_allocator=" AUTOINCREMENT" if durable_sequence else "",
         generation=(
             "        execution_generation INTEGER NOT NULL DEFAULT 0 "
             "CHECK (execution_generation >= 0),"

@@ -9,11 +9,13 @@ from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
 from ghrah.persistence.action_chain_schema import (
     ACTION_CHAIN_SCHEMA,
     ACTION_CHAIN_TRIGGERS,
-    CONTROLLED_ACTION_CHAIN_TRIGGERS,
-    SUMMARIZED_ACTION_CHAIN_SCHEMA,
     ensure_main_root,
     upgrade_action_chain,
     upgrade_controlled_action_chain,
+)
+from ghrah.persistence.action_chain_storage_schema import (
+    HOT_ACTION_CHAIN_SCHEMA,
+    upgrade_action_chain_storage,
 )
 from ghrah.persistence.branch_compaction_schema import (
     BRANCH_COMPACTION_SCHEMA,
@@ -40,7 +42,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
@@ -212,8 +214,7 @@ SCHEMA = (
     PROJECT_AGENT_SOURCES,
     *MODEL_USAGE_SCHEMA,
     USAGE_GENERATION,
-    *SUMMARIZED_ACTION_CHAIN_SCHEMA,
-    *CONTROLLED_ACTION_CHAIN_TRIGGERS,
+    *HOT_ACTION_CHAIN_SCHEMA,
     *TURN_CONTROL_SCHEMA,
     AGENT_EXECUTION_POLICIES,
     *CONTEXT_SCHEMA,
@@ -243,7 +244,8 @@ def initialize_database(db: sqlite3.Connection) -> None:
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
-        if not all(_has_table(db, table) for table in ("human_input_requests", "retired_agents")):
+        required = ("human_input_requests", "retired_agents", "action_chain_turn_origins")
+        if not all(_has_table(db, table) for table in required):
             raise ValueError("Core 数据库来自未合并的迁移分支")
         trigger = db.execute(
             "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?",
@@ -346,6 +348,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
             else:
                 db.execute(RESTORE_PENDING_INPUT_WAIT)
+            if version < 24:
+                upgrade_action_chain_storage(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

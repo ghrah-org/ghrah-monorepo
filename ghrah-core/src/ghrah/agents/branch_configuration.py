@@ -6,7 +6,7 @@ from typing import Literal
 
 from ghrah.ability.records import ToolRef
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_schema import ANCESTORS
+from ghrah.persistence.action_chain_nodes import ANCESTORS
 from ghrah.validation import identifier, text_value
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
@@ -118,11 +118,10 @@ class BranchConfigurations:
         """沿指定节点的祖先取得最近的配置提交或历史根基线。"""
         row = self._db.execute(
             ANCESTORS
-            + """SELECT n.node_id AS source, 'node' AS origin, c.configuration
+            + """SELECT a.node_id AS source, 'node' AS origin, c.configuration
                  FROM ancestors a JOIN node_configurations c USING (node_id)
-                 JOIN action_chain_nodes n USING (node_id)
-                 ORDER BY n.sequence DESC LIMIT 1""",
-            (node_id,),
+                 WHERE a.session_id = ? ORDER BY a.sequence DESC LIMIT 1""",
+            (node_id, session_id),
         ).fetchone()
         if row is None:
             row = self._db.execute(

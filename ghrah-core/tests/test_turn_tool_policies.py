@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import asdict, replace
 
+import pytest
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah.ability.system_entries import EXECUTE_TOOL
 from ghrah.agents.directory import AgentTemplate
@@ -13,6 +14,11 @@ from ghrah.chat.actor import Message
 from ghrah.communication.records import TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
+from ghrah.persistence.action_chain_schema import (
+    CONTROLLED_ACTION_CHAIN_TRIGGERS,
+    SUMMARIZED_ACTION_CHAIN_SCHEMA,
+    action_node_table,
+)
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 FIRST = ToolRef("example.tools", "1.0", "example")
@@ -30,7 +36,31 @@ def _scope(core, agent, name):
     return (agent, session_id, target.branch_id), target
 
 
-async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tmp_path):
+def _use_v23_node_storage(path):
+    """在迁移用例里以 v23 的真实 DDL 重建节点存储。"""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("DROP TRIGGER action_chain_settle_turn")
+        db.execute("DROP TABLE action_chain_turn_origins")
+        db.execute(
+            action_node_table(
+                "old_nodes",
+                configurable=True,
+                controlled=True,
+                summarized=True,
+            )
+        )
+        db.execute("INSERT INTO old_nodes SELECT * FROM action_chain_nodes")
+        db.execute("DROP TABLE action_chain_nodes")
+        db.execute("ALTER TABLE old_nodes RENAME TO action_chain_nodes")
+        for statement in (*SUMMARIZED_ACTION_CHAIN_SCHEMA[2:], *CONTROLLED_ACTION_CHAIN_TRIGGERS):
+            db.execute(statement)
+        db.execute("PRAGMA user_version = 23")
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("migrate", [False, True], ids=["current", "v23-upgrade"])
+async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tmp_path, migrate):
     database = tmp_path / "core.db"
 
     async def dispatch(_run, _arguments):
@@ -77,6 +107,12 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
         new_binding = core.abilities.bind(agent, "example", SECOND)
         assert new_binding.binding_id != binding.binding_id
 
+    with closing(sqlite3.connect(database)) as db:
+        prior_policy = db.execute("SELECT * FROM turn_tool_snapshots").fetchall()
+        prior_nodes = db.execute("SELECT * FROM action_chain_nodes ORDER BY sequence").fetchall()
+    if migrate:
+        _use_v23_node_storage(database)
+
     class Model:
         managed_tool_calls = supports_tool_calls = supports_conversation = True
 
@@ -96,6 +132,14 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
             return "旧调用已拒绝"
 
     with open_core(database) as core:
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (24,)
+            assert db.execute("SELECT * FROM turn_tool_snapshots").fetchall() == prior_policy
+            assert (
+                db.execute("SELECT * FROM action_chain_nodes ORDER BY sequence").fetchall()
+                == prior_nodes
+            )
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         attach_tools(core)
         run = core.agents.attach_run(agent, "next-run")
         core.messages.controls.request(
