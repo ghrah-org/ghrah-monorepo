@@ -33,7 +33,13 @@ class AbilityReference(BaseModel):
     package: Label
     version: Label
     member: Label
-    kind: Literal["operation", "mcp", "skill"]
+    kind: Literal["operation", "skill"]
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def normalize_kind(cls, value: object) -> object:
+        """把已有 MCP 模板修订读为 Operation 引用。"""
+        return "operation" if value == "mcp" else value
 
 
 class TemplateContent(BaseModel):

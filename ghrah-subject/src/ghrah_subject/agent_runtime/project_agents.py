@@ -111,7 +111,10 @@ class ProjectAgents:
                 raise CoreError("INVALID_ARGUMENT", "能力成员引用无效")
             ref = ToolRef(entry["package"], entry["version"], entry["member"])
             found = self._library.template_candidate(ref)
-            if found is None or found["kind"] != entry["kind"]:
+            kind = entry["kind"]
+            if kind == "mcp" and found and found["member_source"] == "mcp":
+                kind = "operation"
+            if found is None or found["kind"] != kind:
                 raise CoreError("ABILITY_UNAVAILABLE", "模板中的能力成员版本或宿主已失效")
             refs.add((ref.package, ref.version, ref.member))
         if len(refs) != len(requested):

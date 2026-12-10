@@ -10,7 +10,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes: {visible: true, bind: true}
   data:
     title: Ask
     description: Ask one to three related questions. Use text for a written answer or choice for a selection.

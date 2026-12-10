@@ -231,7 +231,7 @@ export default defineComponent({
         ] : [
           fact("输入参数", item.data.input_schema), fact("返回结果", item.data.output_schema),
           fact("效果", item.data.effects), fact("执行约束", item.data.execution),
-          fact("权限", item.data.permissions),
+          fact("权限", item.data.permissions), fact("MCP 来源", item.data.mcp),
         ],
         item.registered && h("label", [
           "Agent",
@@ -255,7 +255,7 @@ export default defineComponent({
             onClick: () => run(selected.allowed ? "ability-revoke" : "ability-grant", body, readAccess),
           }, selected.allowed ? "撤销授权" : "授予能力"),
           !selected.grantable && h("p", { class: "ability-meta" }, "当前 Agent 的执行条件未满足"),
-          selected.allowed && selected.grantable && item.executable && h("form", { onSubmit: (event: Event) => submit(event, (data) => {
+          selected.allowed && selected.bindable && h("form", { onSubmit: (event: Event) => submit(event, (data) => {
             void run("ability-bind", { ...body, name: String(data.get("name") ?? "") }, readAccess);
           }) }, [
             h("label", ["工具名称", h("input", { name: "name", required: true, value: ref.member })]),

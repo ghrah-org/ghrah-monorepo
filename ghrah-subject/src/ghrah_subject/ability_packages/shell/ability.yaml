@@ -13,9 +13,6 @@ members:
   type: operation
   version: 0.1.0
   ability_type: external
-  axes:
-    visible: true
-    bind: true
   data:
     title: Execute Command
     description: Execute a shell command and return its output. Dangerous commands are blocked. Other commands require human approval.

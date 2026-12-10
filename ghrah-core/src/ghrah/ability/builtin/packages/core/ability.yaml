@@ -13,12 +13,9 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Bind Member
-    description: Bind a granted, visible tool into the model context so its full schema stays available on every turn.
+    description: Bind a granted tool into the model context so its full schema stays available on every turn.
     input_schema:
       additionalProperties: false
       properties:
@@ -62,9 +59,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Conversation
     description: Direct conversation with the LLM without tool usage
@@ -102,9 +96,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Describe Tool
     description: Describe a granted tool's schema, effects and availability; load its definition for the next turn.
@@ -173,9 +164,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: End Task
     description: End the current task and generate a final response
@@ -219,9 +207,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Execute Tool
     description: Execute a granted tool by exact name and arguments. Inspect its schema with describe_tool first.
@@ -265,9 +250,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Load Skill
     description: Load the complete text of a granted Skill by its exact alias/skill catalog name. Pass path to read a granted text attachment relative to that Skill. Content comes from the committed version; returned paths are package-relative.
@@ -356,9 +338,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Recall Context
     description: Recall original messages from the current-branch action-chain history, including nodes summarized away by compaction.
@@ -556,12 +535,9 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Search Tools
-    description: List granted tools (operations and MCP members) that are visible but not bound in this Agent instance (axes.visible=true, axes.bind=false). Call bind_member to keep one in context, or execute_tool to call it directly.
+    description: List granted Operations without a tool binding for this Agent. Results include whether an execution entry is available.
     input_schema:
       additionalProperties: false
       properties: {}
@@ -636,9 +612,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Session Info
     description: Read-only introspection of the runtime environment (deployment mode, allowed roots, HITL parameters), current session, and cluster members.
@@ -834,9 +807,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Unbind Member
     description: Remove a bound tool from the model context; it stays discoverable through search_tools and callable through execute_tool.

@@ -93,6 +93,16 @@ class AbilityCatalog:
             self._insert_members(db, key, members)
         return True
 
+    def has_version(self, package: str, version: str) -> bool:
+        """检查版本是否已经登记，包括早期未记录摘要的目录行。"""
+        return (
+            self._db.execute(
+                "SELECT 1 FROM ability_packages WHERE (package, version) = (?, ?)",
+                (package, version),
+            ).fetchone()
+            is not None
+        )
+
     @staticmethod
     def _insert_members(
         db: sqlite3.Connection, key: tuple[str, str], members: list[tuple[str, str, str]]

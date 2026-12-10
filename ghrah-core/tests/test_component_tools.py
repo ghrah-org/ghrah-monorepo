@@ -9,7 +9,7 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.component_tools import ComponentAbility, ExecutorInstance
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
+from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
@@ -155,6 +155,51 @@ def test_registration_checks_release_identity_and_admitted_executor(tmp_path):
         assert registry.withdraw(SECOND)
         assert_error("STALE_REFERENCE", registry.admit, SECOND)
         assert_error("STALE_REFERENCE", registry.admit, FIRST)
+
+
+def test_component_directory_keeps_definition_and_grants_across_executor_changes(tmp_path):
+    host = EchoHost()
+    with (
+        open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        registry = core.abilities.component_tools
+        assert registry.register_definition(SOURCE, DEFINITION)
+        agent = core.agents.create("甲", "worker")
+        core.abilities.grant(agent.agent_id, REF)
+        member = library.member(REF)
+        assert member["type"] == "operation" and member["member_source"] == "component"
+        assert member["declarable"] and not member["executable"]
+        assert library.member_status(REF, agent.agent_id) == "operation"
+
+        for instance in (FIRST, SECOND):
+            assert registry.admit(instance)
+            assert registry.admitted(SOURCE.principal) == instance
+            assert registry.register(instance, SOURCE.contract, (REF,), host.execute)
+            assert library.member(REF)["executable"]
+            assert registry.withdraw(instance)
+            assert registry.admitted(SOURCE.principal) is None
+            assert library.member(REF) == member
+            assert library.member_status(REF, agent.agent_id) == "operation"
+
+        core.abilities.revoke(agent.agent_id, REF)
+        assert library.member_status(REF, agent.agent_id) is None
+        assert library.member(REF) == member
+
+
+def test_component_cannot_claim_version_registered_by_another_source(tmp_path):
+    with open_core(tmp_path / "core.db") as core:
+        catalog = core.abilities.catalog
+        catalog.install(
+            AbilityPackage(REF.package, REF.version, (ToolSpec("other", "Old source"),))
+        )
+        assert_error(
+            "ABILITY_VERSION_CONFLICT",
+            core.abilities.component_tools.register_definition,
+            SOURCE,
+            DEFINITION,
+        )
+        assert not catalog.has_member(REF)
 
 
 class Loopback:

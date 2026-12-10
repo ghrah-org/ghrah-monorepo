@@ -117,6 +117,7 @@ class InstalledRuntime:
         if name in sys.modules:
             return sys.modules[name]
         module = ModuleType(name)
+        assert version.root is not None
         module.__file__ = str(version.root / relative)
         module.__package__ = namespace
 

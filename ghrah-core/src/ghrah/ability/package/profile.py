@@ -1,6 +1,6 @@
 """能力版本的校验、内容索引与 MCP 快照读面。"""
 
-from .digest import collect_files, tree_digest
+from .digest import collect_files, file_digest, tree_digest
 from .groups import conversation_member
 from .installed_store import InstalledStore, is_link
 from .sources import PackageVersion
@@ -14,8 +14,9 @@ def profile(row: PackageVersion) -> dict:
     expected = row.files
     mcp = None
     digest = row.digest
-    present = not is_link(row.root) and row.root.is_dir()
+    present = row.root is not None and not is_link(row.root) and row.root.is_dir()
     if row.origin == "installed":
+        assert row.root is not None
         entry = InstalledStore(row.root.parents[2]).resolve(row.full_name, row.version)
         present = entry is not None
         lock = entry.lock if entry else None
@@ -30,7 +31,14 @@ def profile(row: PackageVersion) -> dict:
                 "has_error": bool(health and health.last_error),
             }
     try:
-        actual = collect_files(row.root) if present else {}
+        if row.origin == "component":
+            actual = (
+                {name: file_digest(row.root / name) for name in (expected or {})}
+                if row.root is not None
+                else None
+            )
+        else:
+            actual = collect_files(row.root) if present else {}
     except OSError, ValueError:
         actual = None
     problem = row.problem
@@ -58,10 +66,12 @@ def profile(row: PackageVersion) -> dict:
         "origin": row.origin,
         "problem": problem,
         "lock_state": row.lock_state,
-        "shadowed_builtin": row.shadowed_builtin,
+        "shadowed_builtin": False,
         "members": [
             {
                 "key": key,
+                "type": "operation",
+                "member_source": "mcp" if operation.mcp is not None else row.origin,
                 "title": operation.title[:80],
                 "description": operation.description[:120],
                 "mcp": operation.mcp is not None,
@@ -71,7 +81,13 @@ def profile(row: PackageVersion) -> dict:
             for key, operation in sorted(row.definition.operations.items())[:MEMBER_PREVIEW]
         ]
         + [
-            {"key": key, "title": skill.title[:80], "description": skill.description[:120]}
+            {
+                "key": key,
+                "type": "skill",
+                "member_source": row.origin,
+                "title": skill.title[:80],
+                "description": skill.description[:120],
+            }
             for key, skill in sorted(row.definition.skills.items())[:MEMBER_PREVIEW]
         ]
         if row.definition

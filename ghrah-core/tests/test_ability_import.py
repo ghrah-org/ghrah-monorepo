@@ -1,11 +1,19 @@
+from contextlib import closing
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.definition import definition_from_data
 from ghrah.ability.package.import_mcp import McpDeclaration
 from ghrah.ability.package.installer import PreparedPackage, install_package, prepare_archive
+from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.package.lock import read_lock
+from ghrah.ability.package.schema_fields import DEFAULT_EXECUTION
+from ghrah.ability.records import ToolRef
+from ghrah.agents.directory import AgentTemplate
 from ghrah.errors import CoreError
+from ghrah_core import open_core
 
 
 def _archive(tmp_path: Path, name: str, unpacked: str, entries: dict[str, str]):
@@ -92,3 +100,67 @@ members: {}
     )
     assert isinstance(result, McpDeclaration)
     assert result.server == "demo"
+
+
+def test_skill_only_package_supplies_content_without_a_tool(tmp_path):
+    prepared = _archive(
+        tmp_path,
+        "note.zip",
+        "source",
+        {"SKILL.md": "---\nname: note\ndescription: Note body\n---\n# Note\n"},
+    )
+    root = tmp_path / "installed"
+    install_package(root, prepared)
+    ref = ToolRef("note", "0.1.0", "note")
+    with (
+        open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core,
+        closing(AbilityLibrary(core, root, core_tools)) as library,
+    ):
+        agent = core.agents.create("甲", "local")
+        state = library.state(ref)
+        assert state.kind == "skill" and state.grantable and state.available
+        assert not state.has_tool_entry and not state.declarable and not state.executable
+        assert library.member_status(ref) == "skill"
+        assert library.member_status(ref, agent.agent_id) is None
+        core.abilities.grant(agent.agent_id, ref)
+        assert "# Note" in library.skill(agent.agent_id, ref)["content"]
+        with pytest.raises(CoreError, match="Skill 没有工具入口"):
+            core.abilities.bind(agent.agent_id, "note", ref)
+
+
+def test_v2_legacy_mcp_member_normalizes_to_source_field():
+    data = {
+        "format": "ghrah.ability-definition",
+        "schema_version": "2",
+        "origin": "mcp",
+        "identity": {"namespace": "mcp", "name": "demo", "version": "1.0.0"},
+        "title": "Demo",
+        "description": "Demo MCP",
+        "mcp": {"server": "demo"},
+        "members": [
+            {
+                "namespace": "mcp",
+                "name": "demo",
+                "member": "mcp.demo.proof",
+                "type": "mcp",
+                "version": "1.0.0",
+                "ability_type": "external",
+                "axes": {"visible": False, "available": True},
+                "data": {
+                    "title": "Proof",
+                    "description": "Proof",
+                    "server": "demo",
+                    "tool": "remote-proof",
+                    "input_schema": {},
+                    "output_schema": {},
+                    "execution": DEFAULT_EXECUTION,
+                },
+            }
+        ],
+    }
+    old = definition_from_data(data, source="legacy")
+    (member,) = old.to_members()
+    normalized = member.to_wire()
+    assert normalized["type"] == "operation" and "axes" not in normalized
+    assert normalized["data"]["mcp"] == {"server": "demo", "tool": "remote-proof"}
+    assert old == definition_from_data({**data, "members": [normalized]}, source="canonical")

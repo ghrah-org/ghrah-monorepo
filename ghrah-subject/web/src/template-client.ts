@@ -1,6 +1,6 @@
 import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
 
-export type AbilityKind = "operation" | "mcp" | "skill";
+export type AbilityKind = "operation" | "skill";
 type AbilityKey = {
   package: string;
   version: string;
@@ -90,8 +90,8 @@ function summary(value: unknown): TemplateSummary {
 
 function ability(value: unknown): AbilityRef {
   const item = record(value);
-  const { kind } = item;
-  if (kind !== "operation" && kind !== "mcp" && kind !== "skill") throw new TypeError("能力成员类型无效");
+  const kind = item.kind === "mcp" ? "operation" : item.kind;
+  if (kind !== "operation" && kind !== "skill") throw new TypeError("能力成员类型无效");
   return { package: string(item.package), version: string(item.version), member: string(item.member), kind };
 }
 

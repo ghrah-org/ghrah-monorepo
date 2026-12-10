@@ -1,7 +1,7 @@
 """把 Ability 定义的可授予成员接到 Core 的授权和运行时。"""
 
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,7 @@ from ghrah.errors import CoreError
 
 from .groups import conversation_member, grantable_operations, package_groups
 from .installed_runtime import InstalledRuntime
+from .member import MemberType
 from .profile import profile
 from .sources import PackageVersion, capture_packages
 
@@ -26,6 +27,28 @@ _MANAGED_BUILTINS = (
     ASK,
     DIRECTED_SEND,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MemberState:
+    """以捕获的定义为准，分别描述配置资格、受管声明和执行入口。"""
+
+    kind: MemberType
+    member_source: str
+    problem: str | None
+    registered: bool
+    grantable: bool
+    has_tool_entry: bool
+    declarable: bool
+    executable: bool
+    managed_executor_registered: bool
+    available: bool
+    conversation: bool
+
+    @property
+    def bindable(self) -> bool:
+        """兼容现有管理入口，同时保留离线的受管工具配置。"""
+        return self.grantable and self.has_tool_entry and (self.declarable or self.executable)
 
 
 class AbilityLibrary:
@@ -93,7 +116,6 @@ class AbilityLibrary:
                 else:
                     raise
             loaded[row.full_name, row.version] = row
-        loaded.update(components)
         conversations = (
             ToolRef(row.full_name, row.version, "conversation")
             for row in loaded.values()
@@ -102,7 +124,6 @@ class AbilityLibrary:
             and "conversation" in row.definition.operations
             and conversation_member(row, "conversation")
         )
-        # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
         declared = {
             ref
             for ref in _MANAGED_BUILTINS
@@ -130,32 +151,59 @@ class AbilityLibrary:
 
     def groups(self) -> dict:
         """读取旧版发行版范围的完整包组。"""
-        return package_groups(self._available, self._rows.values())
+        components = self._core.abilities.component_tools.versions()
+        rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
+        return package_groups(self._available, rows.values())
+
+    def _version(self, package: str, version: str) -> PackageVersion | None:
+        return self._core.abilities.component_tools.version(package, version) or self._rows.get(
+            (package, version)
+        )
+
+    def state(self, ref: ToolRef) -> MemberState | None:
+        """读取精确成员的定义和装配状态，包括离线或捕获失败的版本。"""
+        row = self._version(ref.package, ref.version)
+        if row is None or row.definition is None:
+            return None
+        op = row.definition.operations.get(ref.member)
+        if op is None and ref.member not in row.definition.skills:
+            return None
+        access = self._core.abilities
+        registered = access.catalog.has_member(ref)
+        healthy = registered and row.problem is None and row.digest is not None
+        conversation = healthy and access.conversation_available(ref)
+        has_tool_entry = op is not None and op.expose
+        executable = healthy and access.executor_registered(ref)
+        return MemberState(
+            kind="operation" if op is not None else "skill",
+            member_source="mcp" if op is not None and op.mcp is not None else row.origin,
+            problem=row.problem,
+            registered=registered,
+            grantable=healthy and (op is None or has_tool_entry or conversation),
+            has_tool_entry=has_tool_entry,
+            declarable=healthy and has_tool_entry and access.managed_declarable(ref),
+            executable=executable,
+            managed_executor_registered=healthy and access.trusted_managed(ref),
+            available=healthy and (executable or conversation or access.skill_available(ref)),
+            conversation=conversation,
+        )
 
     def member(self, ref: ToolRef) -> dict:
-        """读取一条包含 Operation、MCP 或 Skill 数据的旧版成员记录。"""
-        row = self._rows.get((ref.package, ref.version))
-        if row and row.definition:
+        """读取管理目录的精确成员定义和当前装配状态。"""
+        row = self._version(ref.package, ref.version)
+        state = self.state(ref)
+        if row and row.definition and state is not None:
             ability_type = "kernel" if row.origin == "builtin" else "external"
             for member in row.definition.to_members(ability_type=ability_type):
                 if member.key == ref.member:
-                    result = member.to_wire()
-                    result["executable"] = self._core.abilities.executable(
-                        ref
-                    ) or self._core.abilities.component_tools.online(ref)
-                    result["conversation"] = self._core.abilities.conversation_available(ref)
-                    result["available"] = (
-                        result["executable"]
-                        or result["conversation"]
-                        or self._core.abilities.skill_available(ref)
-                    )
-                    result["registered"] = self._core.abilities.catalog.has_member(ref)
-                    return result
+                    fields = asdict(state)
+                    fields.pop("kind")
+                    return {**member.to_wire(), **fields, "ref": asdict(ref)}
         raise CoreError("NOT_FOUND", "能力成员不存在")
 
     def profile(self, package: str, version: str) -> dict:
         """返回指定版本的来源、快照健康和文件校验。"""
-        row = self._rows.get((package, version))
+        row = self._version(package, version)
         if row is None:
             raise CoreError("NOT_FOUND", "能力包版本不存在")
         return profile(row)
@@ -186,39 +234,28 @@ class AbilityLibrary:
             raise CoreError("ABILITY_DENIED", "没有唯一获授权的技能")
         return self.skill(agent_id, matches[0], path)
 
-    def member_status(self, ref: ToolRef, agent_id: str | None = None) -> str | None:
-        """返回已装配且满足当前 Agent 条件的成员类型。"""
-        row = self._rows.get((ref.package, ref.version))
-        if row is None or row.problem is not None:
+    def member_status(self, ref: ToolRef, agent_id: str | None = None) -> MemberType | None:
+        """返回可授权成员类型。给定 Agent 时核对实时有效授权。"""
+        state = self.state(ref)
+        if state is None or not state.grantable:
             return None
-        if self._core.abilities.executable(ref):
-            operation = row.definition.operations.get(ref.member) if row.definition else None
-            return "mcp" if operation and operation.mcp else "operation"
-        if self._core.abilities.skill_available(ref):
-            return "skill"
-        if self._core.abilities.conversation_available(ref):
-            return "conversation"
-        return None
-
-    def configuration_kind(self, ref: ToolRef, agent_id: str | None = None) -> str | None:
-        """读取可配置的成员类型，保留有效受管声明及其绑定。"""
-        if self._core.abilities.managed_declarable(ref):
-            return "operation"
-        return self.member_status(ref, agent_id)
+        if agent_id is not None and not self._core.abilities.explain(agent_id, ref).allowed:
+            return None
+        return state.kind
 
     def template_candidate(self, ref: ToolRef) -> dict | None:
         """查询模板可保存的成员及其授予前置条件。"""
-        kind = self.member_status(ref)
-        if kind == "conversation":
-            return {"kind": "operation", "executable": False, "requirement": "conversation_model"}
-        if kind is None and self._core.abilities.managed_declarable(ref):
-            return {
-                "kind": "operation",
-                "executable": self._core.abilities.component_tools.online(ref),
-            }
-        if kind is None:
+        state = self.state(ref)
+        if (
+            state is None
+            or not state.grantable
+            or not (state.available or state.declarable or state.member_source == "mcp")
+        ):
             return None
-        return {"kind": kind, "executable": kind != "skill"}
+        result = asdict(state)
+        if state.conversation:
+            result["requirement"] = "conversation_model"
+        return result
 
     def _register(
         self, row: PackageVersion, handlers: dict[ToolRef, ToolHandler], skills: set[ToolRef]

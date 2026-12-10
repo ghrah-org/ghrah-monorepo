@@ -126,7 +126,7 @@ class AbilityAccess:
             """
             SELECT source, allowed FROM ability_grants
             WHERE (agent_id, package, version, member) = (?, ?, ?, ?)
-            ORDER BY source LIMIT 1
+            ORDER BY source = 'admin' DESC LIMIT 1
         """,
             (agent_id, ref.package, ref.version, ref.member),
         ).fetchone()
@@ -177,8 +177,12 @@ class AbilityAccess:
         return tuple(row["name"] for row in rows)
 
     def executable(self, ref: ToolRef) -> bool:
-        """报告当前 Core 宿主是否为该成员装配执行器。"""
+        """报告旧运行入口是否为该成员装配执行器。"""
         return self._handler(ref) is not None
+
+    def executor_registered(self, ref: ToolRef) -> bool:
+        """报告该成员是否有已装配入口，包括受管组件的活动代次。"""
+        return self.executable(ref) or self.component_tools.online(ref)
 
     def skill_available(self, ref: ToolRef) -> bool:
         """判断当下宿主能否提供该版本的技能内容。"""
@@ -244,6 +248,11 @@ class AbilityAccess:
         require_live_agent(db, agent_id)
         if not self.explain(agent_id, ref).allowed:
             raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
+        component = self.component_tools.version(ref.package, ref.version)
+        if self.skill_available(ref) or (
+            component and component.definition and ref.member in component.definition.skills
+        ):
+            raise CoreError("TOOL_UNAVAILABLE", "Skill 没有工具入口")
         existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
         if existing is not None:
             bound = _bound_tool(existing)

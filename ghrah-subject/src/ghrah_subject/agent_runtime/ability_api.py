@@ -120,13 +120,17 @@ class AbilityApi:
         """读取该 Agent 对指定成员的权限与工具名。"""
         access, tool = self._core.abilities, _ref(ref)
         identifier(agent_id, "Agent 标识")
-        status = self._library.configuration_kind(tool, agent_id)
+        state = self._library.state(tool)
+        decision = access.explain(agent_id, tool)
         return _result(
             {
-                **asdict(access.explain(agent_id, tool)),
+                **(asdict(state) if state is not None else {}),
+                **asdict(decision),
+                "ref": asdict(tool),
                 "bindings": list(access.bindings(agent_id, tool)),
-                "grantable": status is not None,
-                "bindable": status in ("operation", "mcp"),
+                "grantable": state is not None and state.grantable,
+                "discoverable": decision.allowed and state is not None and state.grantable,
+                "bindable": state is not None and state.bindable,
             }
         )
 
@@ -134,7 +138,8 @@ class AbilityApi:
         """持久化管理员授权。"""
         identifier(agent_id, "Agent 标识")
         tool = _ref(ref)
-        if self._library.configuration_kind(tool, agent_id) is None:
+        state = self._library.state(tool)
+        if state is None or not state.grantable:
             raise CoreError("TOOL_UNAVAILABLE", "能力成员尚未装配")
         return _result({"allowed": True}, self._core.abilities.grant(agent_id, tool))
 
@@ -147,7 +152,8 @@ class AbilityApi:
         """为授权成员绑定模型工具名。"""
         access, tool = self._core.abilities, _ref(ref)
         identifier(agent_id, "Agent 标识")
-        if self._library.configuration_kind(tool, agent_id) not in ("operation", "mcp"):
+        state = self._library.state(tool)
+        if state is None or not state.bindable:
             raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
         existing = access.bindings(agent_id, tool)
         bound = access.bind(agent_id, name, tool)

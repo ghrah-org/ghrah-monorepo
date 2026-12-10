@@ -23,13 +23,13 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
     """装配会话查询、发现、绑定与技能读取。"""
     access = core.abilities
 
-    def granted(run: AgentRun, name: str, kind: str) -> ToolRef:
-        matches = [
-            ref
-            for ref in access.granted_members(run.agent_id)
-            if name == f"{ref.package}.{ref.member}"
-            and library.member_status(ref, run.agent_id) in (kind, "mcp")
-        ]
+    def granted_tool(run: AgentRun, name: str) -> ToolRef:
+        matches = []
+        for ref in access.granted_members(run.agent_id):
+            if name == f"{ref.package}.{ref.member}":
+                state = library.state(ref)
+                if state is not None and state.grantable and state.has_tool_entry:
+                    matches.append(ref)
         if len(matches) != 1:
             raise CoreError("ABILITY_DENIED", "没有唯一获授权的能力成员")
         return matches[0]
@@ -47,10 +47,11 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         }
 
     async def search_tools(run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
-        bound = {tool.ref for tool in access.tools(run)}
+        bound = {tool.ref for tool in access.authorized_tools(run.agent_id)}
         matches = []
         for ref in access.granted_members(run.agent_id):
-            if ref in bound or library.member_status(ref, run.agent_id) not in ("operation", "mcp"):
+            state = library.state(ref)
+            if ref in bound or state is None or not (state.grantable and state.has_tool_entry):
                 continue
             data = library.member(ref)["data"]
             member = f"{ref.package}.{ref.member}"
@@ -61,7 +62,7 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
                     "package": ref.package,
                     "title": data["title"],
                     "description": data["description"],
-                    "available": True,
+                    "available": state.executable,
                 }
             )
         return {
@@ -74,8 +75,9 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         name = _name(arguments)
         ref = next((item.ref for item in access.tools(run) if item.name == name), None)
         if ref is None:
-            ref = granted(run, name, "operation")
-        data = library.member(ref)["data"]
+            ref = granted_tool(run, name)
+        member = library.member(ref)
+        data = member["data"]
         return {
             "name": name,
             "package": ref.package,
@@ -83,7 +85,7 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
             "input_schema": data["input_schema"],
             "output_schema": data["output_schema"],
             "effects": data["effects"],
-            "available": True,
+            "available": member["executable"],
             "skills": [
                 f"{ref.package}.{item.member}"
                 for item in access.granted_members(run.agent_id)
@@ -93,7 +95,11 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
 
     async def bind_member(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
         name = _name(arguments)
-        access.bind(run.agent_id, name, granted(run, name, "operation"))
+        ref = granted_tool(run, name)
+        state = library.state(ref)
+        if state is None or not state.bindable:
+            raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
+        access.bind(run.agent_id, name, ref)
         return {"name": name, "bound": names(run)}
 
     async def unbind_member(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
@@ -108,7 +114,7 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
             raise CoreError("INVALID_ARGUMENT", "工具参数必须是对象")
         ref = next((item.ref for item in access.tools(run) if item.name == name), None)
         if ref is None:
-            ref = granted(run, name, "operation")
+            ref = granted_tool(run, name)
         if (ref.package, ref.member) == ("ghrah.core", "execute_tool"):
             raise CoreError("INVALID_ARGUMENT", "execute_tool 无法调用自身")
         return await access.execute_granted(run, ref, params)

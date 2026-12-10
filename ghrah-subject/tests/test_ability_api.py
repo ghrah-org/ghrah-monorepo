@@ -64,7 +64,11 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
                 }
                 status = api.invoke("ability_inspect", target).value
                 assert status["grantable"] and status["bindable"]
+                assert status["declarable"] and not status["managed_executor_registered"]
+                assert status["member_source"] == "component" and status["source"] is None
                 assert api.invoke("ability_grant", target).value == {"allowed": True}
+                status = api.invoke("ability_inspect", target).value
+                assert status["discoverable"] and status["source"] == "admin"
                 assert api.invoke("ability_bind", {**target, "name": key}).value["name"] == key
             assert [tool.name for tool in core.abilities.tools(run)] == ["end_task"]
         finally:

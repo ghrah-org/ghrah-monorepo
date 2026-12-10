@@ -220,7 +220,8 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
             try:
                 ref = ToolRef("mcp.demo", "1.0.0", "render")
                 core.abilities.grant(agent.agent_id, ref)
-                assert library.member_status(ref) == "mcp"
+                assert library.member_status(ref) == "operation"
+                assert library.member(ref)["member_source"] == "mcp"
                 for value in ("one", "two"):
                     result = await core.abilities.execute_granted(run, ref, {"text": value})
                     assert result == {"content": value}
@@ -254,9 +255,13 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 lock = read_lock(root / "mcp/demo/2.0.0.lock.yaml")
                 assert lock.mcp and not lock.mcp.stale
                 library.reload()
-                assert (
-                    library.member_status(ToolRef("mcp.demo", "2.0.0", "render_document")) == "mcp"
-                )
+                new_ref = ToolRef("mcp.demo", "2.0.0", "render_document")
+                assert library.member_status(new_ref) == "operation"
+                assert library.member_status(new_ref, agent.agent_id) is None
+                snapshot = yaml.safe_load((root / "mcp/demo/2.0.0/ability.yaml").read_text())
+                (member,) = snapshot["members"]
+                assert member["type"] == "operation" and "axes" not in member
+                assert member["data"]["mcp"]["tool"] == "render_document"
             finally:
                 library.close()
     finally:

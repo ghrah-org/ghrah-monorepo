@@ -47,7 +47,6 @@ class ExecutorRegistry:
         self._caller = caller
         self._registry = registry
         self._allowed: dict[str, _Publisher] = {}
-        self._admitted: dict[str, ExecutorInstance] = {}
         for service, item in publishers.items():
             item = fields(item, "path", "contract", "packages")
             principal = Subject("ghrah", service, "service").ref
@@ -74,8 +73,10 @@ class ExecutorRegistry:
                     tuple(pkg["readonly"]),
                     tuple(approvals.items()),
                 )
-                path = Path(pkg["definition"])
-                self._registry.register_definition(source, path.read_bytes(), definition_path=path)
+                definition = Path(pkg["definition"])
+                self._registry.register_definition(
+                    source, definition.read_bytes(), definition_path=definition
+                )
 
     def lifecycle(self, action: str, args: dict) -> bool:
         """消费 Service Manager 的接纳和撤回回执。"""
@@ -85,18 +86,13 @@ class ExecutorRegistry:
             return False
         instance = ExecutorInstance(principal, args["domain_id"], args["generation"])
         if action == "admit_executor":
-            changed = self._registry.admit(instance)
-            self._admitted[principal] = instance
-        else:
-            changed = self._registry.withdraw(instance)
-            if changed:
-                self._admitted.pop(principal, None)
-        return changed
+            return self._registry.admit(instance)
+        return self._registry.withdraw(instance)
 
     async def register(self, context: ProviderContext, args: dict) -> bool:
         """从 Kernel 上下文识别登记者，并验证目标句柄来自同一实例和契约。"""
         args = fields(args, "contract", "refs")
-        instance = self._admitted.get(context.principal)
+        instance = self._registry.admitted(context.principal)
         if instance is None or instance.domain_id != context.caller_domain_id:
             raise CoreError("ACCESS_DENIED", "执行器调用域未获接纳")
         publisher = self._allowed[context.principal]

@@ -105,11 +105,14 @@ class ComponentTools:
         identity = definition.identity
         if (identity.full_name, identity.version) != (source.package, source.version):
             raise CoreError("ACCESS_DENIED", "能力定义与发行版核定的包或版本不符")
+        if definition.origin != "source" or identity.namespace == "mcp":
+            raise CoreError("ACCESS_DENIED", "组件不能认领 MCP 快照身份")
         specs = [
             ToolSpec(key, op.description, op.input_schema)
             for key, op in definition.operations.items()
             if op.expose
         ]
+        specs.extend(ToolSpec(key, skill.description) for key, skill in definition.skills.items())
         definitions = {}
         approved = dict(source.approvals)
         names = (*source.readonly, *(member for member, _ in source.approvals))
@@ -156,32 +159,35 @@ class ComponentTools:
             ]
         )
         fingerprint = f"sha256:{hashlib.sha256(binding.encode('utf-8')).hexdigest()}"
-        if any(self._catalog.has_member(ref) for ref in definitions) and (
+        if self._catalog.has_version(source.package, source.version) and (
             self._catalog.version_digest(source.package, source.version) != fingerprint
         ):
             raise CoreError("ABILITY_VERSION_CONFLICT", "同版本已有不同的能力来源或定义")
         installed = self._catalog.install(package, digest=fingerprint)
         activated = not definitions.keys() <= self._definitions.keys()
         self._definitions.update(definitions)
-        if definition_path is not None:
-            files = {definition_path.name: digest}
-            self._versions[(source.package, source.version)] = PackageVersion(
-                source.package,
-                identity.namespace,
-                identity.name,
-                source.version,
-                "component",
-                definition_path.parent,
-                "verified",
-                definition=definition,
-                files=files,
-                digest=tree_digest(files),
-            )
+        files = {definition_path.name if definition_path else "ability.yaml": digest}
+        self._versions[(source.package, source.version)] = PackageVersion(
+            source.package,
+            identity.namespace,
+            identity.name,
+            source.version,
+            "component",
+            definition_path.parent if definition_path else None,
+            "verified",
+            definition=definition,
+            files=files,
+            digest=tree_digest(files),
+        )
         return installed or activated
 
     def versions(self) -> tuple[PackageVersion, ...]:
         """读取受信组件交付的完整能力包供目录呈现。"""
         return tuple(self._versions.values())
+
+    def version(self, package: str, version: str) -> PackageVersion | None:
+        """读取精确组件版本，与执行器代次无关。"""
+        return self._versions.get((package, version))
 
     def admit(self, instance: ExecutorInstance) -> bool:
         """由受信生命周期入口接纳当前实例，并撤下被替换的执行器。"""
@@ -196,6 +202,11 @@ class ComponentTools:
             self.withdraw(previous[0])
         self._admitted[instance.principal] = (instance, True)
         return True
+
+    def admitted(self, principal: str) -> ExecutorInstance | None:
+        """读取当前获接纳的进程实例，供 Kernel 登记入口校验调用域。"""
+        current = self._admitted.get(principal)
+        return current[0] if current is not None and current[1] else None
 
     def register(
         self,

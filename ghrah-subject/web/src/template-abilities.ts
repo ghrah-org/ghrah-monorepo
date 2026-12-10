@@ -3,7 +3,7 @@ import { defineComponent, h, ref } from "vue";
 import type { AbilityChoice, AbilityRef, AbilityRequirement } from "./template-client.ts";
 import { memberKey } from "./template-client.ts";
 
-const kinds = { operation: "Operation", mcp: "MCP", skill: "Skill" };
+const kinds = { operation: "Operation", skill: "Skill" };
 const requirements: Record<AbilityRequirement, string> = {
   conversation_model: "需要支持纯文本回复的模型",
 };
