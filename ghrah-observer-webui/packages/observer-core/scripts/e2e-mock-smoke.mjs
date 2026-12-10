@@ -245,8 +245,9 @@ async function main() {
     });
     check("same-name Agent projections remain project-scoped", agentsIsolated);
 
-    const initialSessions = await client.listSessions(smokeAgentTarget);
-    const firstSession = initialSessions.data?.sessions?.[0];
+    const catalogLoaded = await chains.readCatalog(smokeAgentTarget);
+    const firstSession = sessions.sessionsForAgent(smokeAgentTarget)[0]?.info;
+    check("initial catalog contains the scoped root Session", catalogLoaded && !!firstSession);
     const secondSessionResult = await client.createSession(smokeAgentTarget, {
       originSessionId: firstSession?.session_id,
       originNodeId: firstSession?.root_node_id,
@@ -259,18 +260,13 @@ async function main() {
         secondSession?.root_node_id !== firstSession.root_node_id,
     );
     if (firstSession && secondSession?.session_id) {
-      await client.activateSession({ ...smokeAgentTarget, sessionId: secondSession.session_id });
-      const branchResult = await client.createBranch(
-        { ...smokeAgentTarget, sessionId: secondSession.session_id },
-        "smoke-retry",
-        { fromNodeId: secondSession.root_node_id },
-      );
+      const sessionTarget = { ...smokeAgentTarget, sessionId: secondSession.session_id };
+      await client.activateSession(sessionTarget);
+      const branchResult = await client.createBranch(sessionTarget, "smoke-retry", {
+        fromNodeId: secondSession.root_node_id,
+      });
       const branch = branchResult.data;
-      const chainTarget = {
-        ...smokeAgentTarget,
-        sessionId: secondSession.session_id,
-        branchId: branch?.branch_id,
-      };
+      const chainTarget = { ...sessionTarget, branchId: branch?.branch_id };
       await client.activateBranch(chainTarget);
       const firstHistory = await client.getChainHistory({
         ...smokeAgentTarget,
@@ -287,19 +283,25 @@ async function main() {
           secondHistory.data?.session_id === secondSession.session_id &&
           firstHistory.data?.nodes?.[0]?.id !== secondHistory.data?.nodes?.[0]?.id,
       );
-      const secondSessionTarget = {
-        ...smokeAgentTarget,
-        sessionId: secondSession.session_id,
-      };
-      const sessionProjected = await waitFor(
+      const eventsProjected = await waitFor(
         "Session/Branch events projected",
         () =>
-          sessions.sessionsForAgent(smokeAgentTarget).length >= 2 &&
-          branches
-            .branchesForSession(secondSessionTarget)
-            .some((projection) => projection.info.branch_id === branch?.branch_id),
+          sessions.getSession(sessionTarget)?.info.root_node_id === secondSession.root_node_id &&
+          sessions.activeSessionId(smokeAgentTarget) === sessionTarget.sessionId &&
+          !!branch &&
+          !!branches.getBranch(chainTarget) &&
+          branches.activeBranchId(sessionTarget) === branch.branch_id,
       );
-      check("Session/Branch v2 stores preserve explicit scope", sessionProjected);
+      check("Session/Branch v2 stores preserve explicit event scope", eventsProjected);
+
+      const catalogRefreshed = await chains.readCatalog(smokeAgentTarget, true);
+      const defaultBranchTarget = { ...sessionTarget, branchId: secondSession.active_branch_id };
+      check(
+        "catalog contains both the default and created branches of the second Session",
+        catalogRefreshed &&
+          !!branches.getBranch(defaultBranchTarget) &&
+          !!branches.getBranch(chainTarget),
+      );
     }
 
     const newRoom = await client.createRoom(smokeProjectId, "smoke-room");
@@ -401,14 +403,14 @@ async function main() {
       "Project restored projection",
       () =>
         projects.projectList.some((project) => project.project_id === smokeProjectId) &&
-        (cascadeRoomId ? rooms.activeRooms.has(cascadeRoomId) : false),
+        !!cascadeRoomId &&
+        rooms.activeRooms.has(cascadeRoomId) &&
+        agents.getAgent(smokeAgentTarget)?.runtimeStatus === "stopped" &&
+        agents.activeAgentsForProject(smokeProjectId).length === 0,
     );
-    const noRevivedAgent = agents
-      .agentsForProject(smokeProjectId)
-      .every((agent) => agent.status !== "active");
     check(
       "Project restore re-syncs Rooms without reviving stopped Agent",
-      restoredProject.success && projectRestored && noRevivedAgent,
+      restoredProject.success && projectRestored,
     );
 
     const refusedDelete = await client.deleteProject({
