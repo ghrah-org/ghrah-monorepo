@@ -5,7 +5,7 @@
 
 本模块只编排已实现的阶段，不复制阶段内部逻辑：
 - ``create_task`` 冻结来源清单、基线、报告与标签快照；
-- ``run_task`` 依次执行轨迹重建、目标识别、会话 outcome、参与分析与留出集，
+- ``run_task`` 依次执行轨迹重建、目标识别、label 判定、参与分析与留出集，
   并生成 pending 子任务。
 """
 
@@ -13,15 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ghrah.subject.evolution.core.domain.errors import TaskStateError
+from ghrah.subject.evolution.core.domain.errors import TaskNotFoundError, TaskStateError
 from ghrah.subject.evolution.core.domain.ids import trajectory_id
-from ghrah.subject.evolution.core.domain.layout import TaskLayout
 from ghrah.subject.evolution.core.domain.models import (
     AbilityBase,
     MemberBase,
@@ -29,21 +27,16 @@ from ghrah.subject.evolution.core.domain.models import (
     SubtaskRecord,
     TaskRecord,
 )
-from ghrah.subject.evolution.core.domain.ports import GoalJudge
+from ghrah.subject.evolution.core.domain.ports import GoalJudge, LabelJudge
 from ghrah.subject.evolution.core.ingest.goals import identify_goals
-from ghrah.subject.evolution.core.ingest.labels import label_snapshot, write_label_snapshot
-from ghrah.subject.evolution.core.ingest.outcomes import derive_outcomes
+from ghrah.subject.evolution.core.ingest.labeling import derive_labels
+from ghrah.subject.evolution.core.ingest.labels import label_snapshot
 from ghrah.subject.evolution.core.ingest.participation import (
     build_eval_split,
     build_participation,
-    write_eval_split,
-    write_participation,
 )
 from ghrah.subject.evolution.core.source.sqlite import SqliteSessionSource
-from ghrah.subject.evolution.core.source.trajectory import (
-    normalize_session,
-    write_trajectory_package,
-)
+from ghrah.subject.evolution.core.source.trajectory import normalize_session
 from ghrah.subject.evolution.core.tasks.sources import grouped_pool_refs
 from ghrah.subject.evolution.core.tasks.store import TaskStore
 
@@ -53,22 +46,6 @@ __all__ = ["create_task", "run_task"]
 def _digest(value: Any) -> str:
     text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _write_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp_name = tempfile.mkstemp(prefix=".json.", suffix=".tmp", dir=path.parent)
-    os.close(handle)
-    temp = Path(temp_name)
-    try:
-        temp.write_text(
-            json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(temp, path)
-    except OSError:
-        temp.unlink(missing_ok=True)
-        raise
 
 
 def _source_sha256(path: Path) -> str:
@@ -127,11 +104,14 @@ def create_task(
     session_ids: tuple[str, ...] | None = None,
     selections: list[dict[str, Any]] | None = None,
 ) -> TaskRecord:
-    """创建任务并冻结输入快照；支持一个任务聚合多个 project 来源。"""
-    layout = TaskLayout(Path(out_root) / task_id)
-    if layout.task_json.exists():
+    """创建任务并把公共输入写入 ``task_context``；不创建任务目录。"""
+    store = TaskStore(Path(out_root) / "evolution.db")
+    try:
+        store.get_task(task_id)
+    except TaskNotFoundError:
+        pass
+    else:
         raise TaskStateError(f"任务已存在: {task_id}")
-    layout.ensure()
     report = _check_report(check_report)
     selection_items = [dict(item) for item in (selections or [])]
     if selection_items:
@@ -194,12 +174,11 @@ def create_task(
     source_snapshot = source_snapshots[0]
     traj_ids = [str(ref["traj_id"]) for ref in refs]
     snapshot = label_snapshot(
-        label_root or layout.root / "label_events",
+        label_root or Path(out_root) / "label_events",
         as_of=created_at,
         traj_ids=traj_ids,
     )
-    write_label_snapshot(layout.label_snapshot_json, snapshot)
-    task_snapshot = {
+    context = {
         "task_id": task_id,
         "ability": {
             "full_name": ability.full_name,
@@ -223,69 +202,58 @@ def create_task(
         ],
         "created_at": created_at,
     }
-    _write_json(layout.task_json, task_snapshot)
     record = TaskRecord(
         task_id=task_id,
-        ability_full_name=ability.full_name,
-        base_version=ability.version,
-        base_digest=ability.digest,
-        pool_sha256=pool["sha256"],
-        report_sha256=report.get("sha256") or _digest(report),
         status="created",
         created_at=created_at,
     )
-    with TaskStore(layout.task_db) as store:
-        store.create_task(record)
+    store.create_task(record, context)
     return record
 
 
-def _trajectories_for_pool(
-    source: Path,
-    refs: list[dict[str, Any]],
-    layout: TaskLayout,
-) -> list[SessionTrajectory]:
+def _load_trajectories(context: dict[str, Any]) -> list[SessionTrajectory]:
+    """从 context 的来源库重建轨迹，不写轨迹包。"""
     trajectories: list[SessionTrajectory] = []
-    with SqliteSessionSource.open(source) as session_source:
-        for ref in refs:
-            trajectory = normalize_session(
-                session_source,
-                str(ref["session_id"]),
-                branch_id=str(ref["branch_id"]) or None,
-            )
-            target = layout.trajectories / trajectory.traj_id
-            if not target.exists():
-                write_trajectory_package(trajectory, layout.trajectories)
-            trajectories.append(trajectory)
+    for source_snapshot, refs in grouped_pool_refs(context):
+        with SqliteSessionSource.open(Path(str(source_snapshot["path"]))) as session_source:
+            for ref in refs:
+                trajectories.append(
+                    normalize_session(
+                        session_source,
+                        str(ref["session_id"]),
+                        branch_id=str(ref["branch_id"]) or None,
+                    )
+                )
     return trajectories
 
 
-def _subtasks(
-    layout: TaskLayout,
+def _create_subtasks(
+    store: TaskStore,
     task_id: str,
+    context: dict[str, Any],
     participation: dict[str, Any],
-    ability: AbilityBase,
+    *,
+    timestamp: str,
 ) -> None:
-    base_by_key = {member.key: member for member in ability.members}
-    with TaskStore(layout.task_db) as store:
-        for item in participation["members"]:
-            if not item["evolvable"]:
-                continue
-            base = base_by_key.get(item["key"])
-            if base is None:
-                continue
-            member_dir = layout.member_dir(item["key"])
-            member_dir.mkdir(parents=True, exist_ok=True)
-            store.create_subtask(
-                SubtaskRecord(
-                    task_id=task_id,
-                    member_key=item["key"],
-                    member_type=item["type"],
-                    member_sha256=item["member_sha256"],
-                    status="pending",
-                    run_dir=str(member_dir),
-                    attempts=0,
-                )
+    """只为“可演化且至少参与一条轨迹”的成员建子任务。"""
+    base_by_key = {str(item["key"]): item for item in context.get("members", [])}
+    for item in participation["members"]:
+        if not item["evolvable"] or int(item.get("participating_trajectories", 0)) <= 0:
+            continue
+        base = base_by_key.get(str(item["key"]))
+        if base is None:
+            continue
+        store.create_subtask(
+            SubtaskRecord(
+                task_id=task_id,
+                member_key=str(item["key"]),
+                member_type=str(base["type"]),
+                member_sha256=str(base["member_sha256"]),
+                status="pending",
+                attempts=0,
+                updated_at=timestamp,
             )
+        )
 
 
 def run_task(
@@ -293,95 +261,94 @@ def run_task(
     *,
     out_root: str | Path,
     judge: GoalJudge,
+    label_judge: LabelJudge | None = None,
+    trajectories: Sequence[SessionTrajectory] | None = None,
     now: str | None = None,
 ) -> dict[str, Any]:
-    """执行轨迹重建 → 目标识别 → 会话 outcome → 参与分析，并生成 pending 子任务。
+    """执行 ingest：轨迹重建 → P0 → label → 参与分析 → 留出集。
 
-    不执行成员子任务、补丁合成或版本创建；它们由后续阶段接管。
+    所有中间结果都在内存中返回；``task_context`` 与 ``task_state`` 是唯一持久化。
     """
     timestamp = now or datetime.now(UTC).isoformat()
-    layout = TaskLayout(Path(out_root) / task_id)
-    if not layout.task_json.is_file():
-        raise TaskStateError(f"任务快照不存在: {layout.task_json}")
-    task_snapshot = json.loads(layout.task_json.read_text(encoding="utf-8"))
-    with TaskStore(layout.task_db) as store:
-        task = store.get_task(task_id)
-        if task.status not in {"created", "ingesting", "analyzing"}:
-            raise TaskStateError(f"任务状态不允许运行: {task.status}")
-        store.update_task(task_id, status="ingesting", started_at=timestamp)
-    trajectories: list[SessionTrajectory] = []
-    for source_snapshot, refs in grouped_pool_refs(task_snapshot):
-        trajectories.extend(
-            _trajectories_for_pool(
-                Path(str(source_snapshot["path"])),
-                refs,
-                layout,
-            )
-        )
-    goal_report = identify_goals(
-        trajectories,
-        judge,
-        trajectory_root=layout.trajectories,
-        audit_root=layout.ingest,
-    )
+    store = TaskStore(Path(out_root) / "evolution.db")
+    task = store.get_task(task_id)
+    if task.status not in {"created", "ingesting"}:
+        raise TaskStateError(f"任务状态不允许运行: {task.status}")
+    store.update_task(task_id, status="ingesting", started_at=timestamp)
+    context = store.get_context(task_id).context
+    if trajectories is None:
+        selected = _load_trajectories(context)
+    else:
+        selected = list(trajectories)
+        if not selected:
+            raise TaskStateError("没有可执行的轨迹")
+    goal_report = identify_goals(selected, judge)
     if goal_report.status == "no_included":
-        with TaskStore(layout.task_db) as store:
-            store.update_task(task_id, status="rejected", error_code="E-CFG-002")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="E-CFG-002",
+            finished_at=now or datetime.now(UTC).isoformat(),
+        )
         return {"task_id": task_id, "status": "rejected", "goal_report": goal_report}
     if goal_report.status == "manual_review":
-        with TaskStore(layout.task_db) as store:
-            store.update_task(task_id, status="rejected", error_code="E-FILTER-001")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="E-FILTER-001",
+            finished_at=now or datetime.now(UTC).isoformat(),
+        )
         return {"task_id": task_id, "status": "rejected", "goal_report": goal_report}
-
-    outcomes = derive_outcomes(goal_report, outcome_root=layout.outcomes)
-    ability = task_snapshot["ability"]
+    labels = derive_labels(goal_report, judge=label_judge)
+    ability = context["ability"]
     base_members = tuple(
         MemberBase(
             key=item["key"],
             type=item["type"],
             sha256=item["member_sha256"],
         )
-        for item in task_snapshot["members"]
+        for item in context["members"]
     )
-    included = [record.trajectory for record in goal_report.included]
+    if label_judge is None:
+        included = [record.trajectory for record in goal_report.included]
+        eval_records = goal_report.records
+    else:
+        resolved_ids = {record.trajectory.traj_id for record in labels}
+        included = [record.trajectory for record in labels]
+        eval_records = tuple(
+            record
+            for record in goal_report.records
+            if record.filter_status != "included" or record.trajectory.traj_id in resolved_ids
+        )
     participation = build_participation(
         included,
         task_id=task_id,
         ability_full_name=str(ability["full_name"]),
         base_members=base_members,
     )
-    write_participation(layout.participation_json, participation)
-    eval_split = build_eval_split(goal_report.records, task_id=task_id)
-    write_eval_split(layout.eval_split_json, eval_split)
+    eval_split = build_eval_split(eval_records, task_id=task_id)
     if not participation["summary"]["evolvable"]:
-        with TaskStore(layout.task_db) as store:
-            store.update_task(task_id, status="rejected", error_code="no_evolvable_member")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="no_evolvable_member",
+            finished_at=now or datetime.now(UTC).isoformat(),
+        )
         return {
             "task_id": task_id,
             "status": "rejected",
             "goal_report": goal_report,
             "participation": participation,
         }
-
-    _subtasks(
-        layout,
-        task_id,
-        participation,
-        AbilityBase(
-            full_name=str(ability["full_name"]),
-            version=str(ability["version"]),
-            digest=str(ability["digest"]),
-            package_root=Path(str(ability["package_root"])),
-            members=base_members,
-        ),
-    )
-    with TaskStore(layout.task_db) as store:
-        store.update_task(task_id, status="running")
+    _create_subtasks(store, task_id, context, participation, timestamp=timestamp)
+    store.update_task(task_id, status="running")
     return {
         "task_id": task_id,
         "status": "running",
         "goal_report": goal_report,
-        "outcomes": outcomes,
+        "label_records": labels,
+        "labels": {record.trajectory.traj_id: record.label for record in labels},
+        "trajectories": selected,
         "participation": participation,
         "eval_split": eval_split,
     }

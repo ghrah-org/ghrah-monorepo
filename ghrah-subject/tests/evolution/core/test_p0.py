@@ -70,7 +70,8 @@ def test_p0_judge_assembles_prompt_and_parses_decision() -> None:
     assert decision.model == "test-model"
     assert "session triage" in captured["system"].lower()
     assert "搜索鸣潮最新版本" in captured["user"]
-    assert '"user_turns"' in captured["user"]
+    assert "<agent_log>" in captured["user"]
+    assert "## [turn 1] USER" in captured["user"]
 
 
 def test_p0_parser_accepts_fenced_json() -> None:

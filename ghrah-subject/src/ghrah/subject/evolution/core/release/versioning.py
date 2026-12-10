@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
@@ -22,7 +23,12 @@ from ghrah.ability.package.generate import (
     write_definition,
 )
 
-__all__ = ["VersionResult", "bump_version", "create_ability_version"]
+__all__ = ["VersionResult", "bump_version", "create_ability_version", "tree_digest_for"]
+
+
+def tree_digest_for(root: Path) -> str:
+    """计算目录整树摘要；空目录返回空串。"""
+    return tree_digest(collect_files(root)) if root.is_dir() else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,12 +68,30 @@ def _safe_relative(file: str) -> str:
     return path.as_posix()
 
 
+def _replace_directory(source: str | Path, target: str | Path, *, attempts: int = 5) -> None:
+    """把临时目录原子改名为候选目录；Windows 上短暂占用时重试。
+
+    Windows 的目录改名依赖 MoveFileEx；杀毒软件、索引器或调试器在刚写完文件后可能仍持有
+    目录句柄，导致 ``PermissionError: [WinError 5]``。这类占用通常是瞬时的，重试几次即可。
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts:
+                raise
+            # 0.2s、0.4s、0.8s、1.6s：给扫描/索引进程留出释放句柄的时间。
+            time.sleep(0.2 * (2 ** (attempt - 1)))
+
+
 def create_ability_version(
     base_root: str | Path,
     candidate_root: str | Path,
     *,
     bump: str = "patch",
     file_updates: dict[str, str | bytes] | None = None,
+    removed_files: list[str] | None = None,
     builtin: bool = False,
     lenient: bool = False,
 ) -> VersionResult:
@@ -93,6 +117,10 @@ def create_ability_version(
                 path.write_bytes(content)
             else:
                 path.write_text(content, encoding="utf-8", newline="\n")
+        for relative in removed_files or []:
+            path = temp / _safe_relative(relative)
+            if path.is_file():
+                path.unlink()
         raw = (base / "ability.yaml").read_text(encoding="utf-8")
         header = header_from_text(raw, builtin=builtin)
         header = dict(header)
@@ -105,7 +133,7 @@ def create_ability_version(
         )
         write_definition(temp, rendered)
         digest = tree_digest(collect_files(temp))
-        os.replace(temp, candidate)
+        _replace_directory(temp, candidate)
         return VersionResult(
             root=candidate,
             version=str(identity["version"]),

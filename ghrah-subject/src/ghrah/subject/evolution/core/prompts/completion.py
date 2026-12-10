@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ghrah.chat.content import TextBlock
 from ghrah.chat.format import ChatFormat
 from ghrah.chat.message import ChatMessage
 
 from ghrah.subject.evolution.core.domain.errors import GoalJudgeError
+from ghrah.subject.evolution.core.domain.ports import Completion
 
 __all__ = ["ChatFormatCompletion"]
 
@@ -72,7 +75,7 @@ def _run(coroutine: Any) -> Any:
     return _run_in_thread(coroutine)
 
 
-class ChatFormatCompletion:
+class ChatFormatCompletion(Completion):
     """``Completion`` 的宿主实现；每次调用一次非流式 generate。"""
 
     def __init__(self, chat_format: ChatFormat) -> None:
@@ -83,6 +86,33 @@ class ChatFormatCompletion:
         messages = [ChatMessage.system(system), ChatMessage.user(user)]
         try:
             response = _run(self._format.generate(messages))
+        except GoalJudgeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 端口边界统一异常
+            raise GoalJudgeError(f"ChatFormat 生成失败: {exc}") from exc
+        text = response.text.strip()
+        if not text:
+            raise GoalJudgeError("ChatFormat 返回空文本")
+        return text
+
+    def complete_messages(self, messages: Sequence[Mapping[str, str]]) -> str:
+        """按 role/content 消息列表调用 ``generate``；system/user 映射到 ChatMessage。"""
+        chat_messages: list[ChatMessage] = []
+        for message in messages:
+            role = str(message.get("role", "user"))
+            content = str(message.get("content", ""))
+            if role == "system":
+                chat_messages.append(ChatMessage.system(content))
+            elif role == "user":
+                chat_messages.append(ChatMessage.user(content))
+            elif role in {"assistant", "ai"}:
+                chat_messages.append(
+                    ChatMessage(role="ai", content_blocks=[TextBlock(text=content)])
+                )
+            else:
+                raise GoalJudgeError(f"不支持的消息角色: {role}")
+        try:
+            response = _run(self._format.generate(chat_messages))
         except GoalJudgeError:
             raise
         except Exception as exc:  # noqa: BLE001 - 端口边界统一异常

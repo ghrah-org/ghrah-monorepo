@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evolution 阶段数据视图 · Demo</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #080a0d;
+    --bg2: #0c1015;
+    --panel: #10151b;
+    --panel2: #141a22;
+    --panel3: #19212b;
+    --line: #252e3a;
+    --line2: #303b49;
+    --text: #e6edf3;
+    --muted: #8b98a8;
+    --dim: #5c6876;
+    --green: #3fb950;
+    --green-bg: rgba(63, 185, 80, .12);
+    --cyan: #58a6ff;
+    --cyan-bg: rgba(88, 166, 255, .12);
+    --amber: #d29922;
+    --amber-bg: rgba(210, 153, 34, .13);
+    --red: #f85149;
+    --red-bg: rgba(248, 81, 73, .12);
+    --purple: #bc8cff;
+    --purple-bg: rgba(188, 140, 255, .12);
+    --mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+    --sans: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  a { color: inherit; }
+  ::selection { background: rgba(88, 166, 255, .3); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #2b3542; border-radius: 99px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .app { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; overflow: hidden; }
+
+  /* ---------- sidebar ---------- */
+  .sidebar {
+    display: flex; flex-direction: column; min-height: 0;
+    background: linear-gradient(180deg, #0b0f14, #090c10);
+    border-right: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 18px 16px 14px; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #1f6feb, #3fb950); color: #041018;
+    font: 800 13px/1 var(--mono); box-shadow: 0 0 22px rgba(63,185,80,.22);
+  }
+  .brand-title { font-weight: 700; letter-spacing: .2px; }
+  .brand-sub { color: var(--dim); font: 9px/1.3 var(--mono); letter-spacing: .14em; margin-top: 2px; }
+  .side-search { margin: 0 12px 10px; position: relative; }
+  .side-search input {
+    width: 100%; height: 32px; border-radius: 7px; border: 1px solid var(--line);
+    background: #0a0e13; color: var(--text); padding: 0 10px 0 29px; outline: none; font-size: 12px;
+  }
+  .side-search input:focus { border-color: #36506f; box-shadow: 0 0 0 3px rgba(88,166,255,.08); }
+  .side-search svg { position: absolute; left: 9px; top: 9px; width: 14px; height: 14px; color: var(--dim); }
+  .filter-row { display: flex; gap: 5px; padding: 0 12px 11px; }
+  .filter-pill {
+    padding: 4px 10px; border-radius: 999px; color: var(--dim); font-size: 11px; border: 1px solid transparent;
+  }
+  .filter-pill.active { color: var(--text); background: var(--panel2); border-color: var(--line); }
+  .task-list { padding: 0 8px; overflow: auto; flex: 1; min-height: 0; }
+  .task-row {
+    width: 100%; text-align: left; border-radius: 8px; padding: 10px 11px; margin-bottom: 5px;
+    border: 1px solid transparent; display: grid; gap: 5px;
+  }
+  .task-row:hover { background: rgba(255,255,255,.025); }
+  .task-row.active { background: var(--panel2); border-color: var(--line2); box-shadow: inset 2px 0 0 var(--green); }
+  .task-row.ghost { opacity: .46; }
+  .task-row-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .task-id { font: 11px/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task-meta { color: var(--dim); font-size: 11px; display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+  .task-meta .ability { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+  .task-meta > span:last-child { flex: 0 0 auto; white-space: nowrap; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
+  .dot.green { background: var(--green); box-shadow: 0 0 8px rgba(63,185,80,.6); }
+  .dot.amber { background: var(--amber); }
+  .dot.red { background: var(--red); }
+  .dot.cyan { background: var(--cyan); }
+  .side-foot {
+    border-top: 1px solid var(--line); padding: 10px 14px; display: flex; justify-content: space-between;
+    align-items: center; color: var(--dim); font: 9px/1.4 var(--mono);
+  }
+  .online { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+
+  /* ---------- main ---------- */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+  .topbar {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
+    padding: 14px 18px 12px; border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(16,21,27,.72), rgba(8,10,13,.2));
+  }
+  .crumb { color: var(--dim); font: 10px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+  .title-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: -.3px; font-weight: 680; }
+  .subline { color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; font-size: 11px; }
+  .sep { color: var(--dim); }
+  .top-actions { display: flex; gap: 6px; align-items: center; }
+  .btn {
+    border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 7px 12px;
+    color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { color: var(--text); border-color: var(--line2); background: var(--panel2); }
+  .btn.primary { color: #06120a; background: var(--green); border-color: transparent; font-weight: 650; }
+  .btn.primary:hover { background: #56c96a; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 8px;
+    border: 1px solid var(--line); color: var(--muted); font-size: 10.5px; white-space: nowrap;
+  }
+  .pill.green { color: #8fe39b; background: var(--green-bg); border-color: rgba(63,185,80,.26); }
+  .pill.amber { color: #e3bd63; background: var(--amber-bg); border-color: rgba(210,153,34,.28); }
+  .pill.red { color: #ff9b95; background: var(--red-bg); border-color: rgba(248,81,73,.28); }
+  .pill.cyan { color: #9dcaff; background: var(--cyan-bg); border-color: rgba(88,166,255,.28); }
+  .pill.purple { color: #d7b8ff; background: var(--purple-bg); border-color: rgba(188,140,255,.28); }
+  .pill.mono { font-family: var(--mono); letter-spacing: 0; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 6px;
+    background: #0b0f14; border: 1px solid var(--line); color: var(--muted); font-size: 10px;
+  }
+
+  /* ---------- stage rail ---------- */
+  .rail-wrap { padding: 14px 22px 0; }
+  .rail { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; position: relative; }
+  .rail::before {
+    content: ""; position: absolute; left: 5%; right: 5%; top: 19px; height: 1px;
+    background: linear-gradient(90deg, rgba(63,185,80,.55), rgba(88,166,255,.5), rgba(188,140,255,.45));
+  }
+  .stage-node { position: relative; text-align: center; padding: 0 6px 9px; }
+  .stage-node .num {
+    position: relative; z-index: 1; margin: 0 auto; width: 34px; height: 34px; border-radius: 50%;
+    display: grid; place-items: center; font: 700 12px/1 var(--mono);
+    background: #0a0f14; border: 1px solid var(--line2); color: var(--muted);
+  }
+  .stage-node.done .num { color: #9be8a6; border-color: rgba(63,185,80,.45); background: #0b1710; }
+  .stage-node.done .num::after {
+    content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid rgba(63,185,80,.12);
+  }
+  .stage-node.active .num { color: #cfe3ff; border-color: var(--cyan); background: #0b1520; box-shadow: 0 0 0 4px rgba(88,166,255,.08); }
+  .stage-name { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .stage-metric { margin-top: 2px; color: var(--dim); font: 10px/1.3 var(--mono); }
+  .stage-node button { width: 100%; border-radius: 10px; padding: 0 2px 6px; }
+  .stage-node button:hover { background: rgba(255,255,255,.018); }
+
+  /* ---------- layout ---------- */
+  .workbench { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+  .content-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .tabs {
+    display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--line); overflow-x: auto;
+    background: rgba(8,10,13,.45);
+  }
+  .tab {
+    padding: 11px 13px 10px; color: var(--dim); font-size: 12.5px; border-bottom: 2px solid transparent;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 7px;
+  }
+  .tab:hover { color: var(--muted); }
+  .tab.active { color: var(--text); border-bottom-color: var(--green); }
+  .tab .count {
+    font: 10px/1 var(--mono); color: var(--dim); background: var(--panel2); border-radius: 99px; padding: 2px 6px;
+  }
+  .tab.active .count { color: #b9e8c0; background: var(--green-bg); }
+  .content { overflow: auto; padding: 18px 22px 44px; min-height: 0; }
+  .inspector {
+    border-left: 1px solid var(--line); background: linear-gradient(180deg, rgba(12,16,21,.86), #080b0f);
+    overflow: auto; padding: 18px 16px 34px; min-height: 0;
+  }
+
+  /* ---------- cards ---------- */
+  .card {
+    background: linear-gradient(180deg, rgba(20,26,34,.76), rgba(13,17,22,.78));
+    border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  }
+  .card + .card { margin-top: 12px; }
+  .card-head {
+    padding: 12px 14px 10px; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    border-bottom: 1px solid rgba(37,46,58,.62);
+  }
+  .card-title { font-size: 12.5px; font-weight: 650; letter-spacing: .1px; }
+  .card-sub { color: var(--dim); font-size: 10px; margin-top: 3px; }
+  .card-body { padding: 14px; }
+  .card-body.tight { padding: 10px; }
+  .eyebrow { color: var(--dim); font: 10px/1.3 var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+  .muted { color: var(--muted); }
+  .dim { color: var(--dim); }
+  .mono { font-family: var(--mono); }
+  .small { font-size: 11px; }
+  .tiny { font-size: 10px; }
+  .nowrap { white-space: nowrap; }
+  .right { text-align: right; }
+  .flex { display: flex; align-items: center; }
+  .between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .wrap { display: flex; flex-wrap: wrap; gap: 5px; }
+  .stack { display: grid; gap: 8px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .section-gap { margin-top: 10px; }
+
+  .hero {
+    display: flex; justify-content: space-between; gap: 18px; align-items: center;
+    border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px 17px;
+    background:
+      radial-gradient(520px 160px at 0% 0%, rgba(63,185,80,.09), transparent 62%),
+      radial-gradient(420px 160px at 100% 100%, rgba(88,166,255,.08), transparent 60%),
+      linear-gradient(180deg, #121820, #0d1117);
+  }
+  .hero h2 { margin: 4px 0 0; font-size: 22px; letter-spacing: -.4px; }
+  .hero p { margin: 7px 0 0; color: var(--muted); max-width: 660px; font-size: 12px; }
+  .hero .badges { margin-top: 9px; display: flex; gap: 5px; flex-wrap: wrap; }
+  .version-flow {
+    border: 1px solid var(--line); border-radius: 10px; padding: 13px 16px; background: #0a0e13;
+    min-width: 210px; text-align: center;
+  }
+  .version-flow .from { color: var(--dim); font: 12px/1.3 var(--mono); }
+  .version-flow .to { color: #a8d5ff; font: 700 22px/1.2 var(--mono); margin-top: 2px; }
+  .version-flow .arrow { color: var(--dim); font-size: 14px; }
+  .version-flow .note { color: var(--dim); font-size: 10px; margin-top: 4px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .kpi { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 12px 12px 10px; }
+  .kpi .v { font: 700 22px/1.15 var(--mono); letter-spacing: -.6px; }
+  .kpi .l { color: var(--dim); font-size: 10px; margin-top: 4px; }
+  .kpi .h { color: var(--muted); font-size: 10px; margin-top: 6px; }
+  .kpi.green .v { color: #8fe39b; }
+  .kpi.cyan .v { color: #9dcaff; }
+  .kpi.amber .v { color: #e3bd63; }
+  .kpi.purple .v { color: #d7b8ff; }
+
+  table.grid { width: 100%; border-collapse: collapse; font-size: 11px; }
+  table.grid th {
+    text-align: left; color: var(--dim); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--line);
+    font-size: 10px; letter-spacing: .04em; white-space: nowrap;
+  }
+  table.grid td { padding: 8px 10px; border-bottom: 1px solid rgba(37,46,58,.44); vertical-align: top; }
+  table.grid tr:last-child td { border-bottom: 0; }
+  table.grid tr:hover td { background: rgba(255,255,255,.016); }
+  .cell-main { color: var(--text); }
+  .cell-sub { color: var(--dim); font-size: 10px; margin-top: 2px; }
+
+  .bar-row { display: grid; grid-template-columns: 110px 1fr 64px; align-items: center; gap: 10px; margin: 9px 0; }
+  .bar-row .lab { color: var(--muted); font-size: 11px; }
+  .bar-row .val { text-align: right; color: var(--dim); font: 10px/1 var(--mono); }
+  .bar { height: 7px; border-radius: 99px; background: #0a0e13; border: 1px solid #1c242e; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #2f9d45, #55c96c); }
+  .bar.cyan > i { background: linear-gradient(90deg, #2b6fc0, #58a6ff); }
+  .bar.amber > i { background: linear-gradient(90deg, #8d6412, #d29922); }
+  .bar.purple > i { background: linear-gradient(90deg, #7040a8, #bc8cff); }
+  .bar.red > i { background: linear-gradient(90deg, #a3332d, #f85149); }
+
+  .donut {
+    width: 92px; height: 92px; border-radius: 50%;
+    background: conic-gradient(var(--green) 0 50%, var(--red) 50% 100%);
+    position: relative; flex: 0 0 auto;
+  }
+  .donut::after {
+    content: ""; position: absolute; inset: 13px; border-radius: 50%; background: #0e1319;
+    border: 1px solid #1d2631;
+  }
+  .donut-label { position: absolute; inset: 0; display: grid; place-items: center; z-index: 1; text-align: center; }
+  .donut-label b { font: 700 17px/1 var(--mono); }
+  .donut-label span { color: var(--dim); font-size: 8px; display: block; margin-top: 2px; }
+
+  .legend { display: grid; gap: 5px; margin-left: 14px; }
+  .legend-row { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+  .swatch { width: 7px; height: 7px; border-radius: 2px; background: var(--green); }
+
+  .member-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+  .member-chip {
+    border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 11px;
+    color: var(--muted); font-size: 11px; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .member-chip.active { color: var(--text); border-color: #3c5877; background: #101b27; }
+  .member-chip .dot { width: 5px; height: 5px; }
+
+  .record-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .record {
+    border: 1px solid var(--line); border-radius: 8px; padding: 11px 11px 10px; background: #0d1218;
+  }
+  .record.fail { border-color: rgba(248,81,73,.19); }
+  .record.pass { border-color: rgba(63,185,80,.16); }
+  .record-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .record-id { font: 10px/1.3 var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .record-title { font-size: 11.5px; margin-top: 7px; color: var(--text); }
+  .record-note { color: var(--muted); font-size: 10px; margin-top: 5px; display: grid; gap: 3px; }
+  .record-note em { color: var(--dim); font-style: normal; }
+
+  .heatmap { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 10px; }
+  .heatmap th { color: var(--dim); font-weight: 500; text-align: center; padding: 2px; }
+  .heatmap th:first-child { text-align: left; }
+  .heatmap td { text-align: center; padding: 4px 2px; border-radius: 4px; color: var(--dim); background: #0b0f14; }
+  .heatmap td.ok { color: #8fe39b; background: rgba(63,185,80,.13); }
+  .heatmap td.bad { color: #ff9b95; background: rgba(248,81,73,.12); }
+  .heatmap td.miss { color: #3f4a57; background: #0a0e12; }
+
+  .cluster-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .cluster {
+    border: 1px solid var(--line); border-radius: 8px; padding: 11px; background: #0d1218;
+  }
+  .cluster h4 { margin: 6px 0 0; font-size: 12px; }
+  .cluster .mechanism { color: var(--muted); font-size: 10px; margin-top: 4px; min-height: 28px; }
+  .cluster .ids { color: var(--dim); font: 9px/1.55 var(--mono); margin-top: 7px; word-break: break-all; }
+
+  .change-list { display: grid; gap: 6px; }
+  .change-row {
+    display: grid; grid-template-columns: 1fr 44px 44px 44px; gap: 8px; align-items: center;
+    border-bottom: 1px solid rgba(37,46,58,.5); padding: 7px 0; font-size: 11px;
+  }
+  .change-row:last-child { border-bottom: 0; }
+  .change-row .n { text-align: right; font: 10px/1 var(--mono); color: var(--muted); }
+
+  details.file {
+    border: 1px solid var(--line); border-radius: 7px; background: #0b0f14; margin-top: 6px;
+  }
+  details.file summary {
+    cursor: pointer; padding: 8px 10px; list-style: none; display: flex; justify-content: space-between; gap: 8px;
+    font: 10px/1.45 var(--mono); color: var(--muted);
+  }
+  details.file summary::-webkit-details-marker { display: none; }
+  details.file[open] summary { border-bottom: 1px solid var(--line); color: var(--text); }
+  details.file pre {
+    margin: 0; padding: 10px; color: #a9b7c8; white-space: pre-wrap; word-break: break-word;
+    font: 10px/1.6 var(--mono); max-height: 200px; overflow: auto;
+  }
+
+  .notice {
+    border: 1px solid rgba(88,166,255,.18); background: rgba(88,166,255,.055);
+    border-radius: 8px; padding: 10px 12px; color: #a9c8e8; font-size: 11px;
+  }
+  .notice.amber { border-color: rgba(210,153,34,.22); background: rgba(210,153,34,.06); color: #d9bd80; }
+  .notice.green { border-color: rgba(63,185,80,.2); background: rgba(63,185,80,.06); color: #a5d9ae; }
+  .empty {
+    border: 1px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; color: var(--dim); font-size: 11px;
+  }
+  .decision {
+    display: flex; gap: 13px; align-items: center; border: 1px solid rgba(210,153,34,.25);
+    border-radius: 10px; padding: 13px 14px; background: rgba(210,153,34,.065);
+  }
+  .decision .icon {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto;
+    background: rgba(210,153,34,.14); color: #e3bd63; font: 700 16px/1 var(--mono);
+  }
+  .decision h3 { margin: 0; font-size: 15px; color: #f0d38c; }
+  .decision p { margin: 3px 0 0; color: #bfa66e; font-size: 11px; }
+  .decision.good { border-color: rgba(63,185,80,.24); background: rgba(63,185,80,.06); }
+  .decision.good .icon { color: #8fe39b; background: rgba(63,185,80,.12); }
+  .decision.good h3 { color: #a8e5b2; }
+  .decision.good p { color: #8ebf98; }
+
+  .checklist { display: grid; gap: 5px; }
+  .check-row {
+    display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; border-bottom: 1px solid rgba(37,46,58,.45);
+    font-size: 11px;
+  }
+  .check-row:last-child { border-bottom: 0; }
+  .check-icon { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto; margin-top: 1px; font-size: 10px; }
+  .check-icon.ok { color: #8fe39b; background: rgba(63,185,80,.14); }
+  .check-icon.bad { color: #ff9b95; background: rgba(248,81,73,.14); }
+  .check-row .id { color: var(--muted); font: 10px/1.6 var(--mono); min-width: 92px; }
+  .check-row .detail { color: var(--dim); font: 10px/1.6 var(--mono); word-break: break-all; }
+
+  .inspector .card { background: rgba(13,18,24,.82); }
+  .table-line {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid rgba(37,46,58,.52); font-size: 11.5px;
+  }
+  .table-line:last-child { border-bottom: 0; }
+  .table-line .k { color: var(--muted); }
+  .table-line .v { color: var(--text); font: 10.5px/1.4 var(--mono); }
+  .stage-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(37,46,58,.45); }
+  .stage-line:last-child { border-bottom: 0; }
+  .stage-line .name { font-size: 11.5px; }
+  .stage-line .meta { color: var(--dim); font: 9.5px/1.4 var(--mono); text-align: right; }
+  .inspector .btn { width: 100%; justify-content: center; margin-top: 8px; }
+
+  .footer-note { color: var(--dim); font-size: 10px; line-height: 1.65; margin-top: 12px; }
+
+  /* ---------- drawer ---------- */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.55); opacity: 0; pointer-events: none; transition: .18s; z-index: 40; }
+  .scrim.open { opacity: 1; pointer-events: auto; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 78vw); z-index: 50;
+    background: #0b0f14; border-left: 1px solid var(--line2); transform: translateX(102%);
+    transition: transform .22s ease; display: flex; flex-direction: column; box-shadow: -20px 0 70px rgba(0,0,0,.45);
+  }
+  .drawer.open { transform: none; }
+  .drawer-head { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .drawer-title { font-size: 13px; font-weight: 650; }
+  .drawer-sub { color: var(--dim); font-size: 9px; margin-top: 3px; }
+  .drawer-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .drawer-tab { border: 1px solid transparent; color: var(--dim); padding: 3px 8px; border-radius: 6px; font-size: 10px; }
+  .drawer-tab.active { color: var(--text); background: var(--panel2); border-color: var(--line); }
+  .drawer-body { overflow: auto; padding: 12px 14px 24px; min-height: 0; }
+  .drawer pre { margin: 0; color: #a9b7c8; font: 10px/1.65 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .drawer-actions { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 6px; }
+
+  /* ---------- design modal ---------- */
+  .modal {
+    position: fixed; z-index: 60; inset: 0; display: none; place-items: center; padding: 28px;
+    background: rgba(0,0,0,.62);
+  }
+  .modal.open { display: grid; }
+  .modal-card {
+    width: min(880px, 94vw); max-height: 86vh; overflow: auto; border: 1px solid var(--line2);
+    border-radius: 14px; background: #0d1218; box-shadow: 0 30px 100px rgba(0,0,0,.55);
+  }
+  .modal-head { padding: 16px 18px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; }
+  .modal-title { font-size: 16px; font-weight: 700; letter-spacing: -.2px; }
+  .modal-sub { color: var(--muted); font-size: 10px; margin-top: 4px; }
+  .modal-body { padding: 16px 18px 20px; }
+  .design-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .design-item { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: #0a0f14; }
+  .design-item h4 { margin: 0 0 5px; font-size: 11px; }
+  .design-item p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.65; }
+  .design-item code { color: #a8d5ff; font: 9px/1.5 var(--mono); }
+  .api-list { margin: 8px 0 0; padding-left: 16px; color: var(--muted); font-size: 10px; line-height: 1.8; }
+  .api-list code { color: #a8d5ff; font: 9px/1.5 var(--mono); }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 20px); z-index: 80;
+    background: #141b24; border: 1px solid var(--line2); color: var(--text); border-radius: 8px;
+    padding: 8px 12px; font-size: 10px; opacity: 0; pointer-events: none; transition: .2s;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 1180px) {
+    .app { grid-template-columns: 214px minmax(0, 1fr); }
+    .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .workbench { grid-template-columns: minmax(0, 1fr); }
+    .inspector { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">G</div>
+      <div>
+        <div class="brand-title">Evolution</div>
+        <div class="brand-sub">STAGE DATA VIEW</div>
+      </div>
+    </div>
+    <div class="side-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      <input id="taskSearch" placeholder="搜索 task / ability" autocomplete="off">
+    </div>
+    <div class="filter-row">
+      <button class="filter-pill active" data-filter="all">全部</button>
+      <button class="filter-pill" data-filter="running">运行中</button>
+      <button class="filter-pill" data-filter="done">已完成</button>
+    </div>
+    <div class="task-list" id="taskList"></div>
+    <div class="side-foot">
+      <span class="online"><i class="dot green"></i>evolution-api</span>
+      <span>127.0.0.1:4212</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <div class="crumb">ghrah / evolution / task detail</div>
+        <div class="title-row">
+          <h1 id="taskTitle">mock-20261209044332</h1>
+          <span class="pill green" id="statusPill">已完成</span>
+          <span class="pill amber" id="decisionPill">人工复核</span>
+          <span class="pill mono" id="abilityPill">cutter-agent</span>
+        </div>
+        <div class="subline" id="metaLine"></div>
+      </div>
+      <div class="top-actions">
+        <button class="btn" id="openRawTop">原始状态</button>
+        <button class="btn" id="openDesign">设计说明</button>
+        <button class="btn primary" id="downloadReport">导出报告</button>
+      </div>
+    </header>
+
+    <div class="rail-wrap">
+      <div class="rail" id="stageRail"></div>
+    </div>
+
+    <div class="workbench">
+      <div class="content-col">
+        <nav class="tabs" id="tabs"></nav>
+        <div class="content" id="view"></div>
+      </div>
+      <aside class="inspector">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">存储视图</div>
+              <div class="card-sub">一个全局 SQLite，不再有任务目录</div>
+            </div>
+            <span class="pill green mono">0 dirs</span>
+          </div>
+          <div class="card-body tight" id="storageCard"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">阶段状态</div>
+              <div class="card-sub">task_state · 每阶段一行</div>
+            </div>
+          </div>
+          <div class="card-body tight" id="stageSide"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">数据操作</div>
+              <div class="card-sub">从状态生成，不读文件</div>
+            </div>
+          </div>
+          <div class="card-body">
+            <button class="btn" id="openRawSide">查看原始 JSON</button>
+            <button class="btn" id="copyReport">复制报告摘要</button>
+            <button class="btn" id="openDesignSide">查看设计说明</button>
+            <div class="footer-note">Demo 数据来自真实 mock 任务；后端全部字段由 <span class="mono">task_state.payload_json</span> 提供。</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<section class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <div>
+      <div class="drawer-title">原始阶段状态</div>
+      <div class="drawer-sub" id="drawerSub">task_context + task_state + report</div>
+    </div>
+    <button class="btn" id="closeDrawer">关闭</button>
+  </div>
+  <div class="drawer-tabs" id="drawerTabs"></div>
+  <div class="drawer-body"><pre id="drawerCode"></pre></div>
+  <div class="drawer-actions">
+    <button class="btn" id="copyRaw">复制 JSON</button>
+  </div>
+</section>
+
+<div class="modal" id="designModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">从「文件产物」到「阶段数据视图」</div>
+        <div class="modal-sub">Evolution 任务详情前端方案 · 静态 Demo</div>
+      </div>
+      <button class="btn" id="closeDesign">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="design-grid">
+        <div class="design-item">
+          <h4>1. 页面不再展示 task.json / evolution.db</h4>
+          <p>文件列表无法表达阶段数据，也会让「有产物」和「有结论」混淆。任务详情直接展示五阶段数据链，数据库路径只放在侧栏存储卡片里。</p>
+        </div>
+        <div class="design-item">
+          <h4>2. 每个阶段三层信息</h4>
+          <p>摘要 KPI → 证据列表（轨迹、记录、聚类、补丁、校验项）→ 原始 JSON。默认看结论，需要排查时再展开原始状态。</p>
+        </div>
+        <div class="design-item">
+          <h4>3. 顶部阶段轨是主叙事</h4>
+          <p>采集归一化 → 成员分析 → 聚类合成 → 发布构建 → 评测。每个节点带状态、行数与关键指标，点击进入对应详情。</p>
+        </div>
+        <div class="design-item">
+          <h4>4. candidate 不再是可下载目录</h4>
+          <p>发布阶段只展示版本、包摘要、成员变更与临时包生命周期；候选包在安装窗口结束后清理，因此不存在「candidate 文件浏览器」。</p>
+        </div>
+        <div class="design-item">
+          <h4>5. 报告由状态实时生成</h4>
+          <p>报告不是文件，而是 <code>build_report_from_states</code> 的返回值。可导出 JSON，但页面读取的是同一份权威状态。</p>
+        </div>
+        <div class="design-item">
+          <h4>6. 建议的 API 形状</h4>
+          <p>保留 <code>GET /tasks/{id}</code> 给首屏摘要；新增阶段读取：</p>
+          <ul class="api-list">
+            <li><code>GET /tasks/{id}/stages</code> → 状态、revision、摘要</li>
+            <li><code>GET /tasks/{id}/stages/{stage}</code> → payload</li>
+            <li><code>GET /tasks/{id}/report</code> → 实时报告</li>
+          </ul>
+        </div>
+      </div>
+      <div class="notice" style="margin-top:12px">
+        Demo 内嵌的是 <span class="mono">mock-20261209044332</span> 的真实状态数据（41.8 KB JSON），只演示前端信息架构，不连接后端。
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const D = {"task":{"task_id":"mock-20261209044332","status":"done","created_at":"2026-12-09T04:43:32.799521+00:00","started_at":"2026-12-09T04:43:32.803738+00:00","finished_at":null,"running_since":null,"result_version":null,"error_code":null,"error_detail":null,"revision":6},"context":{"ability":{"digest":"sha256:c7fdd0c47f608177cf61c79201c1118eb3f660110926c7be37159560517e5887","full_name":"ghrah-workbench.cutter-agent","package_root":"…/ghrah-workbench/cutter-agent/0.6.6","version":"0.6.6"},"check_report":{"admissible_for_evolution":true,"check_id":"standalone.ability-integrity/v1","checked_members":9,"sha256":"sha256:c7fdd0c47f608177cf61c79201c1118eb3f660110926c7be37159560517e5887","verdict":"admit","warnings":[]},"created_at":"2026-12-09T04:43:32.799521+00:00","input":{"count":6,"kind":"session_trajectory","sha256":"261b9266f69d75f42bce2998a9e97148d9cf32166ffdd8a574b3cfbd94cfa6ac"},"label_snapshot":{"as_of":"2026-12-09T04:43:32.799521+00:00","count":6,"sha256":"c27dbdfa901958073cc2dd52f28b3d07ddbb81c066f6d948812a5759135d20d6"},"members":[{"key":"ontology_bind_requirement_task","member_sha256":"sha256:92173dcaccef84df183cd8a2c516766fec1146032a3b6bc9a7dc24b4443e612d","type":"operation"},{"key":"ontology_write_cam_package","member_sha256":"sha256:8461f73630e752ef72ced98fdace1065bb2eca8be64d052ffa99726cc33f1301","type":"operation"},{"key":"ontology_write_design_package","member_sha256":"sha256:df67a535f9bdef7140b5d3bb5db62aca7fd35a4e0ff6008b0c5b14f3c3bf11cd","type":"operation"},{"key":"ontology_write_requirement","member_sha256":"sha256:d844b1aca90e430b2977f44f42773e39cf0dff5532260d22bcf39778fea7971f","type":"operation"},{"key":"ontology_write_requirement_package","member_sha256":"sha256:63ad9d5d9f56f1f1b9998c8ccb6f35801285a307fe7c845e66a47c6c5be0a784","type":"operation"},{"key":"cutting-tool-cam","member_sha256":"sha256:688725af0e2397357113b8d5a2cccb81f70c2b8d001e06ce0d4b44a34b2850bd","type":"skill"},{"key":"cutting-tool-design","member_sha256":"sha256:1a5687dea66f04ee3c2614fccad46132e763a7fb313e379d0e2b426c3620d4e2","type":"skill"},{"key":"cutting-tool-requirement","member_sha256":"sha256:cf1f9a898878604cb470957d37c529057346cc6d04ac458d5908feadd4e9ed47","type":"skill"},{"key":"cutting-tool-tuning","member_sha256":"sha256:b64cb5ca39fcf1af2eb38a43e94339d415a29b634a6e1f733e10838c816fd7f1","type":"skill"}],"pool":{"count":6,"refs":[{"branch_id":"branch-mock-001","ended_at":"2026-12-04T00:05:00+00:00","session_id":"session-mock-001","started_at":"2026-12-04T00:00:00+00:00","task_summary":"生成切割参数并确认结果","traj_id":"mock-001","turn_count":4},{"branch_id":"branch-mock-002","ended_at":"2026-12-04T00:05:00+00:00","session_id":"session-mock-002","started_at":"2026-12-04T00:00:00+00:00","task_summary":"生成切割参数并确认结果","traj_id":"mock-002","turn_count":4},{"branch_id":"branch-mock-003","ended_at":"2026-12-04T00:05:00+00:00","session_id":"session-mock-003","started_at":"2026-12-04T00:00:00+00:00","task_summary":"生成切割参数并确认结果","traj_id":"mock-003","turn_count":4},{"branch_id":"branch-mock-004","ended_at":"2026-12-04T00:05:00+00:00","session_id":"session-mock-004","started_at":"2026-12-04T00:00:00+00:00","task_summary":"生成切割参数并确认结果","traj_id":"mock-004","turn_count":4},{"branch_id":"branch-mock-005","ended_at":"2026-12-04T00:05:00+00:00","session_id":"session-mock-005","started_at":"2026-12-04T00:00:00+00:00","task_summary":"生成切割参数并确认结果","traj_id":"mock-005","turn_count":4},{"branch_id":"branch-mock-006","ended_at":"2026-12-04T00:05:00+00:00","session_id":"session-mock-006","started_at":"2026-12-04T00:00:00+00:00","task_summary":"生成切割参数并确认结果","traj_id":"mock-006","turn_count":4}],"sha256":"261b9266f69d75f42bce2998a9e97148d9cf32166ffdd8a574b3cfbd94cfa6ac"},"selections":[],"source":{"kind":"in_memory","path":"","sha256":""},"sources":[],"task_id":"mock-20261209044332"},"subtasks":[{"task_id":"mock-20261209044332","member_key":"cutting-tool-cam","member_type":"skill","member_sha256":"sha256:688725af0e2397357113b8d5a2cccb81f70c2b8d001e06ce0d4b44a34b2850bd","status":"succeeded","attempts":1,"last_error":null,"updated_at":"2026-12-09T04:43:32.810038+00:00"},{"task_id":"mock-20261209044332","member_key":"cutting-tool-design","member_type":"skill","member_sha256":"sha256:1a5687dea66f04ee3c2614fccad46132e763a7fb313e379d0e2b426c3620d4e2","status":"succeeded","attempts":1,"last_error":null,"updated_at":"2026-12-09T04:43:32.811996+00:00"},{"task_id":"mock-20261209044332","member_key":"cutting-tool-requirement","member_type":"skill","member_sha256":"sha256:cf1f9a898878604cb470957d37c529057346cc6d04ac458d5908feadd4e9ed47","status":"succeeded","attempts":1,"last_error":null,"updated_at":"2026-12-09T04:43:32.814077+00:00"},{"task_id":"mock-20261209044332","member_key":"cutting-tool-tuning","member_type":"skill","member_sha256":"sha256:b64cb5ca39fcf1af2eb38a43e94339d415a29b634a6e1f733e10838c816fd7f1","status":"succeeded","attempts":1,"last_error":null,"updated_at":"2026-12-09T04:43:32.815258+00:00"}],"stages":{"ingest":{"status":"succeeded","revision":1,"bytes":9136,"payload":{"eval_split":{"coverage_gap":[],"eval_ids":["mock-002","mock-005","mock-006"],"eval_session_ids":["session-mock-002","session-mock-005","session-mock-006"],"group_by":"session_id","label_basis_mix":{"attestation":0,"rubric":0,"rule":0,"verifier":0},"per_task_type":{"operation":{"eval":3,"train":3}},"rule":"sha256('{task_id}|{session_id}') 映射到 [0,1)，< 0.3 进留出集","set_id":"eval-76cb855a5605","sha256":"8e5c8709c4feb7743f3ce538142df64fc3db6af5835224fdbcbb3efd5436fb01"},"goal_report":{"error_code":null,"excluded_count":0,"excluded_ratio":0.0,"included_count":6,"needs_review_count":0,"records":[{"decision":{"confidence":"high","evidence_turns":[1],"main_goal":"完成一次切割参数生成任务","model":null,"prompt_version":"P0-v1","rationale":"mock data","reason":null,"relevant":true,"task_type":"operation"},"filter_status":"included","traj_id":"mock-001"},{"decision":{"confidence":"high","evidence_turns":[1],"main_goal":"完成一次切割参数生成任务","model":null,"prompt_version":"P0-v1","rationale":"mock data","reason":null,"relevant":true,"task_type":"operation"},"filter_status":"included","traj_id":"mock-002"},{"decision":{"confidence":"high","evidence_turns":[1],"main_goal":"完成一次切割参数生成任务","model":null,"prompt_version":"P0-v1","rationale":"mock data","reason":null,"relevant":true,"task_type":"operation"},"filter_status":"included","traj_id":"mock-003"},{"decision":{"confidence":"high","evidence_turns":[1],"main_goal":"完成一次切割参数生成任务","model":null,"prompt_version":"P0-v1","rationale":"mock data","reason":null,"relevant":true,"task_type":"operation"},"filter_status":"included","traj_id":"mock-004"},{"decision":{"confidence":"high","evidence_turns":[1],"main_goal":"完成一次切割参数生成任务","model":null,"prompt_version":"P0-v1","rationale":"mock data","reason":null,"relevant":true,"task_type":"operation"},"filter_status":"included","traj_id":"mock-005"},{"decision":{"confidence":"high","evidence_turns":[1],"main_goal":"完成一次切割参数生成任务","model":null,"prompt_version":"P0-v1","rationale":"mock data","reason":null,"relevant":true,"task_type":"operation"},"filter_status":"included","traj_id":"mock-006"}],"status":"ok","threshold":0.8,"total":6},"label_records":[{"label":{"basis":"attestation","confidence":"medium","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_positive"}],"failure_mode":null,"state":"provisional","status":"pass"},"traj_id":"mock-001"},{"label":{"basis":"attestation","confidence":"high","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_negative"}],"failure_mode":"rejected","state":"confirmed","status":"fail"},"traj_id":"mock-002"},{"label":{"basis":"attestation","confidence":"medium","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_positive"}],"failure_mode":null,"state":"provisional","status":"pass"},"traj_id":"mock-003"},{"label":{"basis":"attestation","confidence":"high","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_negative"}],"failure_mode":"rejected","state":"confirmed","status":"fail"},"traj_id":"mock-004"},{"label":{"basis":"attestation","confidence":"medium","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_positive"}],"failure_mode":null,"state":"provisional","status":"pass"},"traj_id":"mock-005"},{"label":{"basis":"attestation","confidence":"high","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_negative"}],"failure_mode":"rejected","state":"confirmed","status":"fail"},"traj_id":"mock-006"}],"labels":{"mock-001":{"basis":"attestation","confidence":"medium","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_positive"}],"failure_mode":null,"state":"provisional","status":"pass"},"mock-002":{"basis":"attestation","confidence":"high","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_negative"}],"failure_mode":"rejected","state":"confirmed","status":"fail"},"mock-003":{"basis":"attestation","confidence":"medium","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_positive"}],"failure_mode":null,"state":"provisional","status":"pass"},"mock-004":{"basis":"attestation","confidence":"high","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_negative"}],"failure_mode":"rejected","state":"confirmed","status":"fail"},"mock-005":{"basis":"attestation","confidence":"medium","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_positive"}],"failure_mode":null,"state":"provisional","status":"pass"},"mock-006":{"basis":"attestation","confidence":"high","conflict":false,"evidence":[{"kind":"signal","ref":"explicit_negative"}],"failure_mode":"rejected","state":"confirmed","status":"fail"}},"participation":{"members":[{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":true,"key":"cutting-tool-cam","member_sha256":"sha256:688725af0e2397357113b8d5a2cccb81f70c2b8d001e06ce0d4b44a34b2850bd","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":null,"status":"subtask","subtask_id":"mock-20261209044332:cutting-tool-cam","type":"skill"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":true,"key":"cutting-tool-design","member_sha256":"sha256:1a5687dea66f04ee3c2614fccad46132e763a7fb313e379d0e2b426c3620d4e2","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":null,"status":"subtask","subtask_id":"mock-20261209044332:cutting-tool-design","type":"skill"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":true,"key":"cutting-tool-requirement","member_sha256":"sha256:cf1f9a898878604cb470957d37c529057346cc6d04ac458d5908feadd4e9ed47","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":null,"status":"subtask","subtask_id":"mock-20261209044332:cutting-tool-requirement","type":"skill"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":true,"key":"cutting-tool-tuning","member_sha256":"sha256:b64cb5ca39fcf1af2eb38a43e94339d415a29b634a6e1f733e10838c816fd7f1","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":null,"status":"subtask","subtask_id":"mock-20261209044332:cutting-tool-tuning","type":"skill"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":false,"key":"ontology_bind_requirement_task","member_sha256":"sha256:92173dcaccef84df183cd8a2c516766fec1146032a3b6bc9a7dc24b4443e612d","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":"本期只留证据，代码轨上线后建子任务","status":"pending_code_track","subtask_id":null,"type":"operation"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":false,"key":"ontology_write_cam_package","member_sha256":"sha256:8461f73630e752ef72ced98fdace1065bb2eca8be64d052ffa99726cc33f1301","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":"本期只留证据，代码轨上线后建子任务","status":"pending_code_track","subtask_id":null,"type":"operation"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":false,"key":"ontology_write_design_package","member_sha256":"sha256:df67a535f9bdef7140b5d3bb5db62aca7fd35a4e0ff6008b0c5b14f3c3bf11cd","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":"本期只留证据，代码轨上线后建子任务","status":"pending_code_track","subtask_id":null,"type":"operation"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":false,"key":"ontology_write_requirement","member_sha256":"sha256:d844b1aca90e430b2977f44f42773e39cf0dff5532260d22bcf39778fea7971f","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":"本期只留证据，代码轨上线后建子任务","status":"pending_code_track","subtask_id":null,"type":"operation"},{"confidence":"high","evidence":{"called":6,"failed":3,"loaded":6,"run_script":0},"evolvable":false,"key":"ontology_write_requirement_package","member_sha256":"sha256:63ad9d5d9f56f1f1b9998c8ccb6f35801285a307fe7c845e66a47c6c5be0a784","participating_traj_ids":["mock-001","mock-002","mock-003","mock-004","mock-005","mock-006"],"participating_trajectories":6,"reason":"本期只留证据，代码轨上线后建子任务","status":"pending_code_track","subtask_id":null,"type":"operation"}],"summary":{"evolvable":4,"participating":9,"skipped":5}},"schema_version":2,"status":"running","summary":{"evolvable":4,"excluded":0,"included":6,"needs_review":0,"participating":9,"trajectories":6}}},"analysis":{"status":"succeeded","revision":2,"bytes":10876,"payload":{"members":[{"error":null,"member_key":"cutting-tool-cam","records":[{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-cam","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-001__cutting-tool-cam","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-cam","evidence_turns":[2],"title":"mock-cutting-tool-cam-success"}],"traj_id":"mock-001"},{"failure_causes":[{"content":"mock failure for cutting-tool-cam","evidence_turns":[2],"title":"mock-cutting-tool-cam-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-cam","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-002__cutting-tool-cam","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-002"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-cam","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-003__cutting-tool-cam","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-cam","evidence_turns":[2],"title":"mock-cutting-tool-cam-success"}],"traj_id":"mock-003"},{"failure_causes":[{"content":"mock failure for cutting-tool-cam","evidence_turns":[2],"title":"mock-cutting-tool-cam-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-cam","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-004__cutting-tool-cam","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-004"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-cam","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-005__cutting-tool-cam","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-cam","evidence_turns":[2],"title":"mock-cutting-tool-cam-success"}],"traj_id":"mock-005"},{"failure_causes":[{"content":"mock failure for cutting-tool-cam","evidence_turns":[2],"title":"mock-cutting-tool-cam-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-cam","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-006__cutting-tool-cam","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-006"}],"rejected":[],"status":"succeeded"},{"error":null,"member_key":"cutting-tool-design","records":[{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-design","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-001__cutting-tool-design","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-design","evidence_turns":[2],"title":"mock-cutting-tool-design-success"}],"traj_id":"mock-001"},{"failure_causes":[{"content":"mock failure for cutting-tool-design","evidence_turns":[2],"title":"mock-cutting-tool-design-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-design","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-002__cutting-tool-design","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-002"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-design","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-003__cutting-tool-design","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-design","evidence_turns":[2],"title":"mock-cutting-tool-design-success"}],"traj_id":"mock-003"},{"failure_causes":[{"content":"mock failure for cutting-tool-design","evidence_turns":[2],"title":"mock-cutting-tool-design-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-design","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-004__cutting-tool-design","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-004"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-design","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-005__cutting-tool-design","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-design","evidence_turns":[2],"title":"mock-cutting-tool-design-success"}],"traj_id":"mock-005"},{"failure_causes":[{"content":"mock failure for cutting-tool-design","evidence_turns":[2],"title":"mock-cutting-tool-design-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-design","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-006__cutting-tool-design","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-006"}],"rejected":[],"status":"succeeded"},{"error":null,"member_key":"cutting-tool-requirement","records":[{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-requirement","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-001__cutting-tool-requirement","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-requirement","evidence_turns":[2],"title":"mock-cutting-tool-requirement-success"}],"traj_id":"mock-001"},{"failure_causes":[{"content":"mock failure for cutting-tool-requirement","evidence_turns":[2],"title":"mock-cutting-tool-requirement-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-requirement","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-002__cutting-tool-requirement","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-002"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-requirement","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-003__cutting-tool-requirement","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-requirement","evidence_turns":[2],"title":"mock-cutting-tool-requirement-success"}],"traj_id":"mock-003"},{"failure_causes":[{"content":"mock failure for cutting-tool-requirement","evidence_turns":[2],"title":"mock-cutting-tool-requirement-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-requirement","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-004__cutting-tool-requirement","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-004"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-requirement","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-005__cutting-tool-requirement","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-requirement","evidence_turns":[2],"title":"mock-cutting-tool-requirement-success"}],"traj_id":"mock-005"},{"failure_causes":[{"content":"mock failure for cutting-tool-requirement","evidence_turns":[2],"title":"mock-cutting-tool-requirement-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-requirement","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-006__cutting-tool-requirement","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-006"}],"rejected":[],"status":"succeeded"},{"error":null,"member_key":"cutting-tool-tuning","records":[{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-tuning","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-001__cutting-tool-tuning","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-tuning","evidence_turns":[2],"title":"mock-cutting-tool-tuning-success"}],"traj_id":"mock-001"},{"failure_causes":[{"content":"mock failure for cutting-tool-tuning","evidence_turns":[2],"title":"mock-cutting-tool-tuning-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-tuning","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-002__cutting-tool-tuning","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-002"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-tuning","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-003__cutting-tool-tuning","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-tuning","evidence_turns":[2],"title":"mock-cutting-tool-tuning-success"}],"traj_id":"mock-003"},{"failure_causes":[{"content":"mock failure for cutting-tool-tuning","evidence_turns":[2],"title":"mock-cutting-tool-tuning-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-tuning","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-004__cutting-tool-tuning","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-004"},{"failure_causes":[],"failure_memory":[],"label":{"basis":"attestation","confidence":"medium","status":"pass"},"lean_path":[],"member_key":"cutting-tool-tuning","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-005__cutting-tool-tuning","role":"success","scope_note":"","success_memory":[{"content":"mock success for cutting-tool-tuning","evidence_turns":[2],"title":"mock-cutting-tool-tuning-success"}],"traj_id":"mock-005"},{"failure_causes":[{"content":"mock failure for cutting-tool-tuning","evidence_turns":[2],"title":"mock-cutting-tool-tuning-failure"}],"failure_memory":[],"label":{"basis":"attestation","confidence":"high","status":"fail"},"lean_path":[],"member_key":"cutting-tool-tuning","novel_knowledge":[],"out_of_scope":[],"record_id":"mock-006__cutting-tool-tuning","role":"failure","scope_note":"","success_memory":[],"traj_id":"mock-006"}],"rejected":[],"status":"succeeded"}],"schema_version":2,"summary":{"records":24,"rejected":0}}},"synthesis":{"status":"succeeded","revision":1,"bytes":5414,"payload":{"members":[{"applied":[{"file":"references/mock-note-mock-cutting-tool-cam-failure.md","op":"create","rationale":"mock patch"},{"file":"references/mock-note-mock-cutting-tool-cam-success.md","op":"create","rationale":"mock patch"}],"changed_files":{"references/mock-note-mock-cutting-tool-cam-failure.md":"# Mock note for cutting-tool-cam\n\nSynthetic patch used for mock runs.\n","references/mock-note-mock-cutting-tool-cam-success.md":"# Mock note for cutting-tool-cam\n\nSynthetic patch used for mock runs.\n"},"clusters":[{"basis":"model","cluster_id":"mock-cutting-tool-cam-failure","count":3,"evidence_turns":[],"mechanism":"mock failure mechanism","member_key":"cutting-tool-cam","record_ids":["mock-002__cutting-tool-cam","mock-004__cutting-tool-cam","mock-006__cutting-tool-cam"],"representative":"","title":"mock failure cluster"},{"basis":"model","cluster_id":"mock-cutting-tool-cam-success","count":3,"evidence_turns":[],"mechanism":"mock success mechanism","member_key":"cutting-tool-cam","record_ids":["mock-001__cutting-tool-cam","mock-003__cutting-tool-cam","mock-005__cutting-tool-cam"],"representative":"","title":"mock success cluster"}],"error":null,"member_key":"cutting-tool-cam","patch_changes":2,"proposed":2,"rejected":[],"removed_files":[],"status":"succeeded"},{"applied":[{"file":"references/mock-note-mock-cutting-tool-design-failure.md","op":"create","rationale":"mock patch"},{"file":"references/mock-note-mock-cutting-tool-design-success.md","op":"create","rationale":"mock patch"}],"changed_files":{"references/mock-note-mock-cutting-tool-design-failure.md":"# Mock note for cutting-tool-design\n\nSynthetic patch used for mock runs.\n","references/mock-note-mock-cutting-tool-design-success.md":"# Mock note for cutting-tool-design\n\nSynthetic patch used for mock runs.\n"},"clusters":[{"basis":"model","cluster_id":"mock-cutting-tool-design-failure","count":3,"evidence_turns":[],"mechanism":"mock failure mechanism","member_key":"cutting-tool-design","record_ids":["mock-002__cutting-tool-design","mock-004__cutting-tool-design","mock-006__cutting-tool-design"],"representative":"","title":"mock failure cluster"},{"basis":"model","cluster_id":"mock-cutting-tool-design-success","count":3,"evidence_turns":[],"mechanism":"mock success mechanism","member_key":"cutting-tool-design","record_ids":["mock-001__cutting-tool-design","mock-003__cutting-tool-design","mock-005__cutting-tool-design"],"representative":"","title":"mock success cluster"}],"error":null,"member_key":"cutting-tool-design","patch_changes":2,"proposed":2,"rejected":[],"removed_files":[],"status":"succeeded"},{"applied":[{"file":"references/mock-note-mock-cutting-tool-requirement-failure.md","op":"create","rationale":"mock patch"},{"file":"references/mock-note-mock-cutting-tool-requirement-success.md","op":"create","rationale":"mock patch"}],"changed_files":{"references/mock-note-mock-cutting-tool-requirement-failure.md":"# Mock note for cutting-tool-requirement\n\nSynthetic patch used for mock runs.\n","references/mock-note-mock-cutting-tool-requirement-success.md":"# Mock note for cutting-tool-requirement\n\nSynthetic patch used for mock runs.\n"},"clusters":[{"basis":"model","cluster_id":"mock-cutting-tool-requirement-failure","count":3,"evidence_turns":[],"mechanism":"mock failure mechanism","member_key":"cutting-tool-requirement","record_ids":["mock-002__cutting-tool-requirement","mock-004__cutting-tool-requirement","mock-006__cutting-tool-requirement"],"representative":"","title":"mock failure cluster"},{"basis":"model","cluster_id":"mock-cutting-tool-requirement-success","count":3,"evidence_turns":[],"mechanism":"mock success mechanism","member_key":"cutting-tool-requirement","record_ids":["mock-001__cutting-tool-requirement","mock-003__cutting-tool-requirement","mock-005__cutting-tool-requirement"],"representative":"","title":"mock success cluster"}],"error":null,"member_key":"cutting-tool-requirement","patch_changes":2,"proposed":2,"rejected":[],"removed_files":[],"status":"succeeded"},{"applied":[{"file":"references/mock-note-mock-cutting-tool-tuning-failure.md","op":"create","rationale":"mock patch"},{"file":"references/mock-note-mock-cutting-tool-tuning-success.md","op":"create","rationale":"mock patch"}],"changed_files":{"references/mock-note-mock-cutting-tool-tuning-failure.md":"# Mock note for cutting-tool-tuning\n\nSynthetic patch used for mock runs.\n","references/mock-note-mock-cutting-tool-tuning-success.md":"# Mock note for cutting-tool-tuning\n\nSynthetic patch used for mock runs.\n"},"clusters":[{"basis":"model","cluster_id":"mock-cutting-tool-tuning-failure","count":3,"evidence_turns":[],"mechanism":"mock failure mechanism","member_key":"cutting-tool-tuning","record_ids":["mock-002__cutting-tool-tuning","mock-004__cutting-tool-tuning","mock-006__cutting-tool-tuning"],"representative":"","title":"mock failure cluster"},{"basis":"model","cluster_id":"mock-cutting-tool-tuning-success","count":3,"evidence_turns":[],"mechanism":"mock success mechanism","member_key":"cutting-tool-tuning","record_ids":["mock-001__cutting-tool-tuning","mock-003__cutting-tool-tuning","mock-005__cutting-tool-tuning"],"representative":"","title":"mock success cluster"}],"error":null,"member_key":"cutting-tool-tuning","patch_changes":2,"proposed":2,"rejected":[],"removed_files":[],"status":"succeeded"}],"schema_version":2,"summary":{"members":4,"patches":8}}},"aggregate":{"status":"succeeded","revision":2,"bytes":2000,"payload":{"ability":{"base_version":"0.6.6","full_name":"ghrah-workbench.cutter-agent","new_version":"0.6.7","package_digest":"sha256:536cee9527680b9a3c42cc291a21bb2b596c1103c2b0efd19264a2df148733a4"},"members":[{"files_added":["references/mock-note-mock-cutting-tool-cam-failure.md","references/mock-note-mock-cutting-tool-cam-success.md"],"files_changed":["references/mock-note-mock-cutting-tool-cam-failure.md","references/mock-note-mock-cutting-tool-cam-success.md"],"files_removed":[],"member_digest":"sha256:36f6eb2ebf2022f3ac350ee2ace1ec799858465de974fcbc7934eb2b85cc614d","member_key":"cutting-tool-cam","patch_changes":2},{"files_added":["references/mock-note-mock-cutting-tool-design-failure.md","references/mock-note-mock-cutting-tool-design-success.md"],"files_changed":["references/mock-note-mock-cutting-tool-design-failure.md","references/mock-note-mock-cutting-tool-design-success.md"],"files_removed":[],"member_digest":"sha256:fbca145cd76d254b8545d43f2c013d47a07451a6a2022a40a3fc1a11807022b7","member_key":"cutting-tool-design","patch_changes":2},{"files_added":["references/mock-note-mock-cutting-tool-requirement-failure.md","references/mock-note-mock-cutting-tool-requirement-success.md"],"files_changed":["references/mock-note-mock-cutting-tool-requirement-failure.md","references/mock-note-mock-cutting-tool-requirement-success.md"],"files_removed":[],"member_digest":"sha256:950c4d44b80bf91625779bbce72000431511e23fdb9291014c13d1b0f637e1f7","member_key":"cutting-tool-requirement","patch_changes":2},{"files_added":["references/mock-note-mock-cutting-tool-tuning-failure.md","references/mock-note-mock-cutting-tool-tuning-success.md"],"files_changed":["references/mock-note-mock-cutting-tool-tuning-failure.md","references/mock-note-mock-cutting-tool-tuning-success.md"],"files_removed":[],"member_digest":"sha256:dcb0d90311abf68b3d18f3c222ff44861d0ee8bf01bbf8961243217a84fdd857","member_key":"cutting-tool-tuning","patch_changes":2}],"schema_version":2,"status":"ready","warnings":[]}},"evaluation":{"status":"succeeded","revision":2,"bytes":2331,"payload":{"ablation":{"ablation_output_delta":null,"cached":false,"cases":[],"step_ratio_s0_median":null,"step_ratio_s1_median":null},"baseline":"0.6.6","candidate":"0.6.6","cases":[],"decision":"manual_review","eval_set":{"group_by":"session_id","label_basis_mix":{"attestation":0,"rubric":0,"rule":0,"verifier":0},"label_snapshot_sha256":"c27dbdfa901958073cc2dd52f28b3d07ddbb81c066f6d948812a5759135d20d6","negatives_by_cluster":{},"not_replayable":true,"positives":0,"set_id":"eval-76cb855a5605","sha256":"8e5c8709c4feb7743f3ce538142df64fc3db6af5835224fdbcbb3efd5436fb01"},"model_alignment":{"aligned":true,"baseline_model":"unknown","mismatch_cases":[],"used_model":"unknown"},"schema_version":2,"summary":{"budget_stopped":true,"fixed_clusters":[],"flaky_count":0,"regression_count":0,"step_delta_median":null,"t1_ok":true,"t1_violations":[],"unfixed_clusters":[]},"task_id":"mock-20261209044332","verification":{"checks":[{"detail":"ability.yaml 可解析","id":"manifest","ok":true},{"detail":"version='0.6.7'","id":"identity","ok":true},{"detail":"members=9","id":"members","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_bind_requirement_task.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_cam_package.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_design_package.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_requirement.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_requirement_package.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-cam/SKILL.md","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-design/SKILL.md","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-requirement/SKILL.md","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-tuning/SKILL.md","id":"member_file","ok":true},{"detail":"baseline='0.6.6' candidate='0.6.7'","id":"version_bump","ok":true}],"digest":"sha256:7e7d4b3df07a5b4cfe9f69d9f8fa74fca2e373bdf54221fd99da4ff4ea1af630","ok":true,"violations":[]}}}},"report":{"task_id":"mock-20261209044332","generated_at":"2026-12-09T06:48:09.523465+00:00","mode":"full","status":"done","decision":"manual_review","ability":{"full_name":"ghrah-workbench.cutter-agent","version":"0.6.6","digest":"sha256:c7fdd0c47f608177cf61c79201c1118eb3f660110926c7be37159560517e5887"},"summary":{"trajectories":6,"included":6,"excluded":0,"needs_review":0,"participating":9,"evolvable":4,"records":24,"changes":4,"verification_ok":true,"eval_cases":0,"eval_set":"eval-76cb855a5605"},"problems":[{"member_key":"cutting-tool-cam","kind":"failure_causes","title":"mock-cutting-tool-cam-failure","confidence":"high","record_id":"mock-002__cutting-tool-cam"},{"member_key":"cutting-tool-design","kind":"failure_causes","title":"mock-cutting-tool-design-failure","confidence":"high","record_id":"mock-002__cutting-tool-design"},{"member_key":"cutting-tool-requirement","kind":"failure_causes","title":"mock-cutting-tool-requirement-failure","confidence":"high","record_id":"mock-002__cutting-tool-requirement"},{"member_key":"cutting-tool-tuning","kind":"failure_causes","title":"mock-cutting-tool-tuning-failure","confidence":"high","record_id":"mock-002__cutting-tool-tuning"}],"changes":[{"member_key":"cutting-tool-cam","files":2,"proposed":2,"applied":2,"rejected":0,"patches":[{"file":"references/mock-note-mock-cutting-tool-cam-failure.md","op":"create"},{"file":"references/mock-note-mock-cutting-tool-cam-success.md","op":"create"}]},{"member_key":"cutting-tool-design","files":2,"proposed":2,"applied":2,"rejected":0,"patches":[{"file":"references/mock-note-mock-cutting-tool-design-failure.md","op":"create"},{"file":"references/mock-note-mock-cutting-tool-design-success.md","op":"create"}]},{"member_key":"cutting-tool-requirement","files":2,"proposed":2,"applied":2,"rejected":0,"patches":[{"file":"references/mock-note-mock-cutting-tool-requirement-failure.md","op":"create"},{"file":"references/mock-note-mock-cutting-tool-requirement-success.md","op":"create"}]},{"member_key":"cutting-tool-tuning","files":2,"proposed":2,"applied":2,"rejected":0,"patches":[{"file":"references/mock-note-mock-cutting-tool-tuning-failure.md","op":"create"},{"file":"references/mock-note-mock-cutting-tool-tuning-success.md","op":"create"}]}],"verification":{"ok":true,"checks":[{"detail":"ability.yaml 可解析","id":"manifest","ok":true},{"detail":"version='0.6.7'","id":"identity","ok":true},{"detail":"members=9","id":"members","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_bind_requirement_task.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_cam_package.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_design_package.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_requirement.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/operations/ontology_write_requirement_package.py","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-cam/SKILL.md","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-design/SKILL.md","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-requirement/SKILL.md","id":"member_file","ok":true},{"detail":"ghrah-workbench/cutter-agent/0.6.7/skills/cutting-tool-tuning/SKILL.md","id":"member_file","ok":true},{"detail":"baseline='0.6.6' candidate='0.6.7'","id":"version_bump","ok":true}],"violations":[]},"version":{"base_version":"0.6.6","candidate_version":"0.6.7","candidate_digest":"sha256:536cee9527680b9a3c42cc291a21bb2b596c1103c2b0efd19264a2df148733a4","adopted":false,"installed_version":"","installed_root":""},"notices":["评测为人工复核；自动落版本未执行"],"error":null}};
+const I = D.stages.ingest.payload;
+const A = D.stages.analysis.payload;
+const Y = D.stages.synthesis.payload;
+const G = D.stages.aggregate.payload;
+const E = D.stages.evaluation.payload;
+const R = D.report;
+const T = D.task;
+const C = D.context;
+
+const STAGES = [
+  { id: "ingest", n: "01", name: "采集归一化", metric: () => `${I.summary.included}/${I.summary.trajectories} 轨迹`, bytes: D.stages.ingest.bytes, rev: D.stages.ingest.revision, status: D.stages.ingest.status },
+  { id: "analysis", n: "02", name: "成员分析", metric: () => `${A.summary.records} 条记录`, bytes: D.stages.analysis.bytes, rev: D.stages.analysis.revision, status: D.stages.analysis.status },
+  { id: "synthesis", n: "03", name: "聚类合成", metric: () => `${Y.summary.patches} 个补丁`, bytes: D.stages.synthesis.bytes, rev: D.stages.synthesis.revision, status: D.stages.synthesis.status },
+  { id: "aggregate", n: "04", name: "发布构建", metric: () => `${G.ability.base_version} → ${G.ability.new_version}`, bytes: D.stages.aggregate.bytes, rev: D.stages.aggregate.revision, status: D.stages.aggregate.status },
+  { id: "evaluation", n: "05", name: "评测决策", metric: () => decisionText(E.decision), bytes: D.stages.evaluation.bytes, rev: D.stages.evaluation.revision, status: D.stages.evaluation.status },
+];
+
+const TABS = [
+  { id: "overview", label: "概览", count: null },
+  { id: "ingest", label: "采集", count: I.summary.trajectories },
+  { id: "analysis", label: "分析", count: A.summary.records },
+  { id: "synthesis", label: "合成", count: Y.summary.patches },
+  { id: "aggregate", label: "发布", count: G.members.length },
+  { id: "evaluation", label: "评测", count: (E.verification?.checks || []).length },
+  { id: "report", label: "报告", count: null },
+];
+
+let activeTab = "overview";
+let activeAnalysisMember = A.members[0]?.member_key || "";
+let activeSynthesisMember = Y.members[0]?.member_key || "";
+let rawTab = "context";
+let taskFilter = "all";
+let taskQuery = "";
+
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+const pct = (n, d) => d ? Math.max(0, Math.min(100, Math.round((Number(n) / Number(d)) * 100))) : 0;
+const bytes = (n) => n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
+const num = (n) => new Intl.NumberFormat("en-US").format(Number(n || 0));
+const short = (s, n = 12) => { const v = String(s || ""); return v.length > n ? `${v.slice(0, n)}…` : v; };
+const dstr = (s) => {
+  if (!s) return "—";
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return String(s);
+  return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+};
+const decisionText = (v) => ({ adopt: "自动采纳", manual_review: "人工复核", reject: "拒绝" }[v] || v || "待定");
+const decisionTone = (v) => v === "adopt" ? "green" : v === "manual_review" ? "amber" : "red";
+const statusText = (v) => ({ done: "已完成", rejected: "已拒绝", failed: "失败", running: "运行中", queued: "排队中", created: "待启动" }[v] || v || "—");
+const stageText = (v) => ({ succeeded: "成功", running: "运行中", failed: "失败", skipped: "跳过" }[v] || v || "—");
+const tone = (v) => v === "succeeded" || v === "done" || v === "pass" || v === "ready" || v === "included" ? "green" : v === "manual_review" || v === "running" ? "amber" : v === "failed" || v === "reject" || v === "fail" ? "red" : "cyan";
+const bytesTotal = Object.values(D.stages).reduce((sum, s) => sum + s.bytes, 0) + D.subtasks.length * 64;
+const duration = (() => {
+  const start = new Date(T.started_at || T.created_at).getTime();
+  const end = T.finished_at ? new Date(T.finished_at).getTime() : start + 72000;
+  const sec = Math.max(1, Math.round((end - start) / 1000));
+  return `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s`;
+})();
+
+function pill(text, t = "cyan", extra = "") { return `<span class="pill ${t} ${extra}">${esc(text)}</span>`; }
+function dot(t = "cyan") { return `<i class="dot ${t}"></i>`; }
+function card(title, sub, body, actions = "") {
+  return `<section class="card"><div class="card-head"><div><div class="card-title">${esc(title)}</div>${sub ? `<div class="card-sub">${esc(sub)}</div>` : ""}</div>${actions}</div>${body}</section>`;
+}
+function kpi(value, label, hint = "", t = "") {
+  return `<div class="kpi ${t}"><div class="v">${value}</div><div class="l">${esc(label)}</div>${hint ? `<div class="h">${esc(hint)}</div>` : ""}</div>`;
+}
+function stageHeading(stage) {
+  const s = STAGES.find((x) => x.id === stage);
+  return `<div class="between" style="margin-bottom:10px">
+    <div>
+      <div class="eyebrow">STAGE ${s.n} / ${esc(stage)}</div>
+      <div style="display:flex;align-items:center;gap:7px;margin-top:3px"><b style="font-size:14px">${esc(s.name)}</b>${pill(stageText(s.status), "green")}${pill(`rev ${s.rev}`, "mono")}${pill(bytes(s.bytes), "mono")}</div>
+    </div>
+    <button class="btn" data-raw="${esc(stage)}">查看原始状态</button>
+  </div>`;
+}
+function table(headers, rows) {
+  return `<table class="grid"><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+}
+
+function renderShell() {
+  document.getElementById("taskTitle").textContent = T.task_id;
+  document.getElementById("statusPill").textContent = statusText(T.status);
+  document.getElementById("statusPill").className = `pill ${tone(T.status)}`;
+  document.getElementById("decisionPill").textContent = decisionText(E.decision);
+  document.getElementById("decisionPill").className = `pill ${decisionTone(E.decision)}`;
+  document.getElementById("abilityPill").textContent = `${C.ability.full_name.split(".").pop()} · ${C.ability.version}`;
+  document.getElementById("metaLine").innerHTML = [
+    `<span>pool ${C.pool?.count ?? 0} 条轨迹</span><span class="sep">·</span>`,
+    `<span>${esc(dstr(T.created_at))}</span><span class="sep">·</span>`,
+    `<span>耗时 ${duration}</span><span class="sep">·</span>`,
+    `<span>状态数据 ${bytes(bytesTotal)}</span><span class="sep">·</span>`,
+    `<span class="mono">${esc(short(E.eval_set?.set_id || "no eval set", 18))}</span>`
+  ].join("");
+
+  const tasks = [
+    { id: T.task_id, ability: C.ability.full_name, time: dstr(T.created_at), status: "done", active: true },
+    { id: "mock-20261209042237", ability: "cutter-agent · 0.6.6", time: "12/09 12:22", status: "done" },
+    { id: "mock-20261209042321", ability: "cutter-agent · 0.6.6", time: "12/09 12:23", status: "running" },
+  ];
+  const visibleTasks = tasks.filter((task) => {
+    const q = taskQuery.trim().toLowerCase();
+    if (q && !`${task.id} ${task.ability}`.toLowerCase().includes(q)) return false;
+    if (taskFilter !== "all" && task.status !== taskFilter) return false;
+    return true;
+  });
+  document.getElementById("taskList").innerHTML = visibleTasks.length ? visibleTasks.map((task) => `
+    <button class="task-row ${task.active ? "active" : "ghost"}" data-task="${esc(task.id)}">
+      <div class="task-row-top">${dot(task.status === "running" ? "amber" : "green")}<span class="task-id">${esc(task.id)}</span></div>
+      <div class="task-meta"><span class="ability">${esc(task.ability)}</span><span>${esc(task.time)}</span></div>
+    </button>`).join("") : `<div class="empty" style="padding:18px 10px">没有匹配任务</div>`;
+  document.querySelectorAll("[data-filter]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.filter === taskFilter);
+  });
+
+  document.getElementById("stageRail").innerHTML = STAGES.map((s) => `
+    <div class="stage-node done ${activeTab === s.id ? "active" : ""}">
+      <button data-tab="${s.id}">
+        <div class="num">${s.n}</div>
+        <div class="stage-name">${esc(s.name)}</div>
+        <div class="stage-metric">${esc(s.metric())}</div>
+      </button>
+    </div>`).join("");
+
+  document.getElementById("tabs").innerHTML = TABS.map((t) =>
+    `<button class="tab ${activeTab === t.id ? "active" : ""}" data-tab="${t.id}">${esc(t.label)}${t.count !== null ? `<span class="count">${t.count}</span>` : ""}</button>`
+  ).join("");
+
+  document.getElementById("storageCard").innerHTML = [
+    ["tasks", 1, "任务管理"], ["task_context", 1, "公共输入"], ["subtasks", D.subtasks.length, "成员子任务"], ["task_state", 5, "阶段数据"]
+  ].map(([name, rows, desc]) => `<div class="table-line"><span class="k"><span class="mono">${name}</span> <span class="dim">${desc}</span></span><span class="v">${rows} 行</span></div>`).join("") +
+    `<div class="table-line"><span class="k">payload 总量</span><span class="v">${bytes(bytesTotal)}</span></div>
+     <div class="table-line"><span class="k">任务目录</span><span class="v" style="color:#8fe39b">0</span></div>`;
+
+  document.getElementById("stageSide").innerHTML = STAGES.map((s) => `
+    <div class="stage-line">
+      <span class="name">${dot(s.status === "succeeded" ? "green" : "amber")} ${esc(s.name)}</span>
+      <span class="meta">${esc(stageText(s.status))} · ${bytes(s.bytes)}<br>rev ${s.rev}</span>
+    </div>`).join("");
+}
+
+function viewOverview() {
+  const pass = I.label_records.filter((x) => x.label?.status === "pass").length;
+  const fail = I.label_records.filter((x) => x.label?.status === "fail").length;
+  const members = I.participation.members || [];
+  const evolvable = members.filter((m) => m.evolvable);
+  const kpis = [
+    kpi(I.summary.trajectories, "轨迹", "全部纳入", "cyan"),
+    kpi(A.summary.records, "成员记录", `${A.members.length} 个可演化成员`, "purple"),
+    kpi(Y.members.reduce((n, m) => n + (m.clusters?.length || 0), 0), "聚类", "失败 + 成功各 1", ""),
+    kpi(Y.summary.patches, "补丁", `${Y.summary.patches} applied · 0 rejected`, "green"),
+    kpi(G.ability.new_version, "候选版本", `${G.ability.base_version} → 候选`, "amber"),
+    kpi(`${(E.verification?.checks || []).filter((c) => c.ok).length}/${(E.verification?.checks || []).length}`, "结构校验", E.verification?.ok ? "全部通过" : "存在失败项", "green"),
+  ].join("");
+
+  const memberRows = A.members.map((m) => {
+    const recs = m.records || [];
+    const p = recs.filter((r) => r.label?.status === "pass").length;
+    const f = recs.filter((r) => r.label?.status === "fail").length;
+    const syn = Y.members.find((x) => x.member_key === m.member_key) || {};
+    const agg = G.members.find((x) => x.member_key === m.member_key) || {};
+    return `<tr>
+      <td><div class="cell-main">${esc(m.member_key)}</div><div class="cell-sub">${esc(m.status || "—")}</div></td>
+      <td>${pill("skill", "purple", "mono")}</td>
+      <td class="right mono">${recs.length}</td>
+      <td class="right mono"><span style="color:#8fe39b">${p}</span> / <span style="color:#ff9b95">${f}</span></td>
+      <td class="right mono">${(syn.clusters || []).length}</td>
+      <td class="right mono">${(syn.applied || []).length}</td>
+      <td class="right mono">${(agg.files_changed || []).length}</td>
+    </tr>`;
+  }).join("");
+
+  const problemRows = (R.problems || []).map((p) => `<div class="change-row" style="grid-template-columns:1fr auto">
+    <div><div>${esc(p.title)}</div><div class="cell-sub">${esc(p.member_key)} · ${esc(p.kind)}</div></div>
+    ${pill(p.confidence, p.confidence === "high" ? "red" : "amber", "mono")}
+  </div>`).join("");
+  const changeRows = (R.changes || []).map((c) => `<div class="change-row">
+    <div><div>${esc(c.member_key)}</div><div class="cell-sub">${c.files} files · ${c.applied} applied</div></div>
+    <div class="n">${c.proposed} p</div><div class="n">${c.applied}</div><div class="n">${c.rejected}</div>
+  </div>`).join("");
+
+  return `
+    <section class="hero">
+      <div class="hero-main">
+        <div class="eyebrow">DECISION</div>
+        <h2>${esc(decisionText(E.decision))}</h2>
+        <p>候选版本 <span class="mono">${esc(G.ability.new_version)}</span> 已通过结构与摘要校验；评测集不可重放，预算停止，未自动落版本。所有结论来自 5 个阶段状态，而不是任务目录文件。</p>
+        <div class="badges">
+          ${pill(`${I.summary.trajectories} 条轨迹`, "cyan")}
+          ${pill(`${evolvable.length} 个可演化成员`, "purple")}
+          ${pill(`${R.summary.records} 条成员记录`, "")}
+          ${pill(`verify ${R.summary.verification_ok ? "ok" : "fail"}`, R.summary.verification_ok ? "green" : "red")}
+        </div>
+      </div>
+      <div class="version-flow">
+        <div class="from">${esc(G.ability.base_version)}</div>
+        <div class="to"><span class="arrow">→</span> ${esc(G.ability.new_version)}</div>
+        <div class="note">${esc(short(G.ability.package_digest, 18))} · 未安装</div>
+      </div>
+    </section>
+    <div class="kpis">${kpis}</div>
+
+    <div class="grid-2 section-gap">
+      ${card("轨迹漏斗", "从池到可演化成员", `<div class="bar-row"><span class="lab">轨迹池</span><div class="bar cyan"><i style="width:100%"></i></div><span class="val">${I.summary.trajectories}</span></div>
+        <div class="bar-row"><span class="lab">目标纳入</span><div class="bar cyan"><i style="width:${pct(I.summary.included, I.summary.trajectories)}%"></i></div><span class="val">${I.summary.included}</span></div>
+        <div class="bar-row"><span class="lab">标签判定</span><div class="bar cyan"><i style="width:100%"></i></div><span class="val">${I.label_records.length}</span></div>
+        <div class="bar-row"><span class="lab">参与成员</span><div class="bar purple"><i style="width:${pct(members.length, Math.max(members.length, 9))}%"></i></div><span class="val">${members.length}</span></div>
+        <div class="bar-row"><span class="lab">可演化成员</span><div class="bar"><i style="width:${pct(evolvable.length, Math.max(members.length, 1))}%"></i></div><span class="val">${evolvable.length}</span></div>
+        <div class="notice" style="margin-top:8px">${pass} pass / ${fail} fail；eval split 为 <span class="mono">${esc(I.eval_split.set_id)}</span>。</div>`)}
+      ${card("阶段数据量", "task_state · 每个阶段一行", `<div class="bar-row"><span class="lab">ingest</span><div class="bar cyan"><i style="width:${pct(D.stages.ingest.bytes, Math.max(...STAGES.map((s) => s.bytes)))}%"></i></div><span class="val">${bytes(D.stages.ingest.bytes)}</span></div>
+        <div class="bar-row"><span class="lab">analysis</span><div class="bar purple"><i style="width:${pct(D.stages.analysis.bytes, Math.max(...STAGES.map((s) => s.bytes)))}%"></i></div><span class="val">${bytes(D.stages.analysis.bytes)}</span></div>
+        <div class="bar-row"><span class="lab">synthesis</span><div class="bar green"><i style="width:${pct(D.stages.synthesis.bytes, Math.max(...STAGES.map((s) => s.bytes)))}%"></i></div><span class="val">${bytes(D.stages.synthesis.bytes)}</span></div>
+        <div class="bar-row"><span class="lab">aggregate</span><div class="bar amber"><i style="width:${pct(D.stages.aggregate.bytes, Math.max(...STAGES.map((s) => s.bytes)))}%"></i></div><span class="val">${bytes(D.stages.aggregate.bytes)}</span></div>
+        <div class="bar-row"><span class="lab">evaluation</span><div class="bar"><i style="width:${pct(D.stages.evaluation.bytes, Math.max(...STAGES.map((s) => s.bytes)))}%"></i></div><span class="val">${bytes(D.stages.evaluation.bytes)}</span></div>
+        <div class="table-line" style="margin-top:5px"><span class="k">总 payload</span><span class="v">${bytes(bytesTotal)}</span></div>`)}
+    </div>
+
+    <div class="section-gap">
+      ${card("成员汇总", "每个成员从记录到变更", table(["成员", "类型", "记录", "pass / fail", "聚类", "补丁", "变更文件"], [memberRows]))}
+    </div>
+
+    <div class="grid-2 section-gap">
+      ${card("已识别问题", `${(R.problems || []).length} 条 · 来自 analysis`, `<div class="change-list">${problemRows || `<div class="empty">无问题</div>`}</div>`)}
+      ${card("成员变更", `${(R.changes || []).length} 个成员 · 来自 synthesis`, `<div class="change-row" style="grid-template-columns:1fr 44px 44px 44px;color:var(--dim)"><span>成员</span><span class="n">proposed</span><span class="n">applied</span><span class="n">rejected</span></div><div class="change-list">${changeRows || `<div class="empty">无变更</div>`}</div>`)}
+    </div>`;
+}
+
+function viewIngest() {
+  const recs = I.goal_report.records || [];
+  const included = I.goal_report.included_count;
+  const labels = I.labels || {};
+  const pass = Object.values(labels).filter((x) => x.status === "pass").length;
+  const fail = Object.values(labels).filter((x) => x.status === "fail").length;
+  const basis = {};
+  for (const l of Object.values(labels)) basis[l.basis || "unknown"] = (basis[l.basis || "unknown"] || 0) + 1;
+  const basisRows = Object.entries(basis).map(([k, v]) => `<div class="bar-row"><span class="lab">${esc(k)}</span><div class="bar"><i style="width:${pct(v, Object.values(labels).length)}%"></i></div><span class="val">${v}</span></div>`).join("");
+  const goalRows = recs.map((r) => {
+    const d = r.decision || {};
+    return `<tr>
+      <td class="mono">${esc(r.traj_id)}</td>
+      <td>${pill(r.filter_status, tone(r.filter_status), "mono")}</td>
+      <td>${esc(d.task_type || "—")}</td>
+      <td>${pill(d.confidence || "—", d.confidence === "high" ? "green" : "amber", "mono")}</td>
+      <td><div class="cell-main">${esc(d.main_goal || "—")}</div><div class="cell-sub">${esc(d.rationale || "")}</div></td>
+    </tr>`;
+  }).join("");
+  const memberRows = (I.participation.members || []).map((m) => `<tr>
+    <td><div class="cell-main">${esc(m.key)}</div><div class="cell-sub">${esc(m.subtask_id || "no subtask")}</div></td>
+    <td>${esc(m.type)}</td>
+    <td>${m.evolvable ? pill("evolvable", "green", "mono") : pill("evidence only", "amber", "mono")}</td>
+    <td>${esc(m.status)}</td>
+    <td class="mono">${m.evidence?.called ?? 0} / ${m.evidence?.failed ?? 0}</td>
+    <td class="tiny dim">${esc(m.reason || "—")}</td>
+  </tr>`).join("");
+
+  return `${stageHeading("ingest")}
+    <div class="grid-4">
+      ${kpi(I.summary.trajectories, "轨迹池", "全部处理", "cyan")}
+      ${kpi(I.summary.included, "目标纳入", `${I.summary.excluded} excluded`, "green")}
+      ${kpi(`${pass}/${fail}`, "pass / fail", `${Object.keys(labels).length} 条标签`, "purple")}
+      ${kpi(I.summary.evolvable, "可演化成员", `${I.summary.participating} 参与`, "")}
+    </div>
+    <div class="grid-2 section-gap">
+      ${card("目标识别", `${I.goal_report.status} · threshold ${I.goal_report.threshold}`, `<div class="bar-row"><span class="lab">total</span><div class="bar cyan"><i style="width:100%"></i></div><span class="val">${I.goal_report.total}</span></div>
+        <div class="bar-row"><span class="lab">included</span><div class="bar"><i style="width:${pct(included, I.goal_report.total)}%"></i></div><span class="val">${included}</span></div>
+        <div class="bar-row"><span class="lab">excluded</span><div class="bar red"><i style="width:${pct(I.goal_report.excluded_count, I.goal_report.total)}%"></i></div><span class="val">${I.goal_report.excluded_count}</span></div>
+        <div class="bar-row"><span class="lab">needs review</span><div class="bar amber"><i style="width:${pct(I.goal_report.needs_review_count, I.goal_report.total)}%"></i></div><span class="val">${I.goal_report.needs_review_count}</span></div>
+        <div class="notice" style="margin-top:8px">excluded_ratio ${I.goal_report.excluded_ratio} · ${esc(I.goal_report.error_code || "no error")}</div>`)}
+      ${card("标签分布", "label records", `<div style="display:flex;align-items:center"><div class="donut"><div class="donut-label"><b>${pass}:${fail}</b><span>pass : fail</span></div></div>
+        <div class="legend"><div class="legend-row"><i class="swatch" style="background:var(--green)"></i>pass ${pass}</div><div class="legend-row"><i class="swatch" style="background:var(--red)"></i>fail ${fail}</div><div class="legend-row"><i class="swatch" style="background:var(--dim)"></i>其它 ${Object.keys(labels).length - pass - fail}</div></div></div>
+        <div style="margin-top:10px">${basisRows}</div>`)}
+    </div>
+    <div class="section-gap">
+      ${card("目标识别记录", "P0 · 每条轨迹的判定", table(["轨迹", "filter", "task type", "confidence", "main goal"], [goalRows]))}
+    </div>
+    <div class="section-gap">
+      ${card("参与成员", "evidence + evolvable 判定", table(["成员", "类型", "可演化", "状态", "called / failed", "reason"], [memberRows]))}
+    </div>
+    <div class="grid-2 section-gap">
+      ${card("留出集", "eval split", `<div class="table-line"><span class="k">set_id</span><span class="v">${esc(I.eval_split.set_id)}</span></div>
+        <div class="table-line"><span class="k">rule</span><span class="v">${esc(I.eval_split.rule)}</span></div>
+        <div class="table-line"><span class="k">train / eval</span><span class="v">${I.eval_split.eval_ids?.length ?? 0} eval · ${I.goal_report.total - (I.eval_split.eval_ids?.length ?? 0)} train</span></div>
+        <div class="table-line"><span class="k">coverage gap</span><span class="v">${(I.eval_split.coverage_gap || []).length}</span></div>`)}
+      ${card("阶段摘要", "ingest.summary", `<pre style="margin:0;color:#a9b7c8;font:10px/1.7 var(--mono);white-space:pre-wrap">${esc(JSON.stringify(I.summary, null, 2))}</pre>`)}
+    </div>`;
+}
+
+function viewAnalysis() {
+  const member = A.members.find((m) => m.member_key === activeAnalysisMember) || A.members[0];
+  const recs = member?.records || [];
+  const pass = recs.filter((r) => r.label?.status === "pass").length;
+  const fail = recs.filter((r) => r.label?.status === "fail").length;
+  const trajectories = (I.goal_report.records || []).map((r) => r.traj_id);
+  const heatRows = A.members.map((m) => `<tr><th>${esc(m.member_key)}</th>${trajectories.map((tid) => {
+    const rec = (m.records || []).find((r) => r.traj_id === tid);
+    if (!rec) return `<td class="miss">·</td>`;
+    return `<td class="${rec.label?.status === "pass" ? "ok" : "bad"}">${rec.label?.status === "pass" ? "✓" : "✕"}</td>`;
+  }).join("")}</tr>`).join("");
+  const recordCards = recs.map((r) => {
+    const items = [];
+    for (const x of r.failure_causes || []) items.push(`<div><em>cause</em> ${esc(x.title || x.content || x)}</div>`);
+    for (const x of r.failure_memory || []) items.push(`<div><em>memory</em> ${esc(x.title || x.content || x)}</div>`);
+    for (const x of r.success_memory || []) items.push(`<div><em>success</em> ${esc(x.title || x.content || x)}</div>`);
+    for (const x of r.novel_knowledge || []) items.push(`<div><em>novel</em> ${esc(x.title || x.content || x)}</div>`);
+    return `<article class="record ${r.role === "failure" ? "fail" : "pass"}">
+      <div class="record-head"><span class="record-id">${esc(r.record_id)}</span>${pill(r.label?.status || "—", tone(r.label?.status), "mono")}</div>
+      <div class="record-title">${r.role === "failure" ? "失败经验" : "成功经验"} · ${esc(r.traj_id)}</div>
+      <div class="record-note">${items.join("") || "<div class='dim'>无附加记忆</div>"}</div>
+      <div class="record-note" style="margin-top:5px"><em>依据</em> ${esc(r.label?.basis || "—")} · confidence ${esc(r.label?.confidence || "—")}</div>
+    </article>`;
+  }).join("");
+  const chips = A.members.map((m) => `<button class="member-chip ${m.member_key === activeAnalysisMember ? "active" : ""}" data-analysis-member="${esc(m.member_key)}">${dot((m.records || []).some((r) => r.role === "failure") ? "red" : "green")}${esc(m.member_key)}<span class="dim">${(m.records || []).length}</span></button>`).join("");
+
+  return `${stageHeading("analysis")}
+    <div class="grid-4">
+      ${kpi(A.summary.records, "成员记录", `${A.members.length} 个成员`, "purple")}
+      ${kpi(A.summary.rejected, "被拒绝记录", "0 = 全部可分析", A.summary.rejected ? "red" : "green")}
+      ${kpi(`${pass}/${fail}`, "当前成员 pass/fail", member?.member_key || "—", "")}
+      ${kpi(trajectories.length, "轨迹覆盖", "analysis 只读 SKILL.md", "cyan")}
+    </div>
+    <div class="section-gap">${card("成员轨迹热力图", "成员 × 轨迹；绿色 pass，红色 fail", `<table class="heatmap"><thead><tr><th>成员</th>${trajectories.map((t) => `<th>${esc(t.replace("mock-", ""))}</th>`).join("")}</tr></thead><tbody>${heatRows}</tbody></table>`)}</div>
+    <div class="section-gap">${card("成员分析", "records · success / failure memory · evidence", `<div class="member-chips">${chips}</div><div class="record-grid">${recordCards || `<div class="empty">该成员没有记录</div>`}</div>`)}</div>
+    <div class="section-gap">${card("被拒绝记录", "analysis.rejected", (member?.rejected || []).length ? `<pre style="margin:0">${esc(JSON.stringify(member.rejected, null, 2))}</pre>` : `<div class="empty">没有拒绝记录</div>`)}</div>`;
+}
+
+function viewSynthesis() {
+  const member = Y.members.find((m) => m.member_key === activeSynthesisMember) || Y.members[0];
+  const clusters = member?.clusters || [];
+  const applied = member?.applied || [];
+  const rejected = member?.rejected || [];
+  const files = Object.entries(member?.changed_files || {});
+  const chips = Y.members.map((m) => `<button class="member-chip ${m.member_key === activeSynthesisMember ? "active" : ""}" data-synthesis-member="${esc(m.member_key)}">${dot((m.rejected || []).length ? "red" : "green")}${esc(m.member_key)}<span class="dim">${(m.applied || []).length}</span></button>`).join("");
+  const clusterCards = clusters.map((c) => `<article class="cluster">
+    <div class="between"><span class="mono tiny dim">${esc(c.cluster_id)}</span>${pill(`${c.count} 条`, "purple", "mono")}</div>
+    <h4>${esc(c.title)}</h4>
+    <div class="mechanism">${esc(c.mechanism || "无机制说明")}</div>
+    <div class="ids">${esc((c.record_ids || []).join(" · "))}</div>
+  </article>`).join("");
+  const patchRows = applied.map((p) => `<tr><td class="mono">${esc(p.file)}</td><td>${pill(p.op, p.op === "create" ? "green" : "cyan", "mono")}</td><td class="tiny dim">${esc(p.rationale || "")}</td></tr>`).join("");
+  const fileBlocks = files.map(([path, content]) => `<details class="file"><summary><span>${esc(path)}</span><span>${bytes(new Blob([content]).size)}</span></summary><pre>${esc(content)}</pre></details>`).join("");
+  return `${stageHeading("synthesis")}
+    <div class="grid-4">
+      ${kpi(clusters.length, "当前成员聚类", `P8 · 全部 ${Y.members.reduce((n, m) => n + (m.clusters?.length || 0), 0)} 个`, "purple")}
+      ${kpi(member?.proposed || 0, "提案", "P10", "cyan")}
+      ${kpi(member?.applied?.length || 0, "已应用", `${member?.patch_changes || 0} patch changes`, "green")}
+      ${kpi(rejected.length, "拒绝", "路径 / 锚点 / 规则", rejected.length ? "red" : "green")}
+    </div>
+    <div class="section-gap">${card("聚类", "相似经验归并，决定改哪些 reference", `<div class="member-chips">${chips}</div><div class="cluster-grid">${clusterCards || `<div class="empty">没有聚类</div>`}</div>`)}</div>
+    <div class="grid-2 section-gap">
+      ${card("已应用补丁", `${applied.length} applied · ${rejected.length} rejected`, table(["file", "op", "rationale"], [patchRows || `<tr><td colspan="3"><div class="empty">没有应用补丁</div></td></tr>`]))}
+      ${card("拒绝补丁", "保护规则拦截", rejected.length ? `<pre style="margin:0;color:#d9a09a;font:9px/1.7 var(--mono);white-space:pre-wrap">${esc(JSON.stringify(rejected, null, 2))}</pre>` : `<div class="empty">没有拒绝补丁</div>`)}
+    </div>
+    <div class="section-gap">${card("变更文件快照", "只存在 task_state.synthesis.changed_files，不写成员目录", fileBlocks || `<div class="empty">没有文件变更</div>`)}</div>`;
+}
+
+function viewAggregate() {
+  const rows = G.members.map((m) => `<tr>
+    <td><div class="cell-main">${esc(m.member_key)}</div><div class="cell-sub">${esc(short(m.member_digest, 18))}</div></td>
+    <td class="right mono">${(m.files_added || []).length}</td>
+    <td class="right mono">${(m.files_changed || []).length}</td>
+    <td class="right mono">${(m.files_removed || []).length}</td>
+    <td class="right mono">${m.patch_changes || 0}</td>
+  </tr>`).join("");
+  return `${stageHeading("aggregate")}
+    <section class="hero" style="padding:14px 16px">
+      <div>
+        <div class="eyebrow">RELEASE MANIFEST</div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:4px">
+          <span class="mono dim" style="font-size:15px">${esc(G.ability.base_version)}</span>
+          <span class="dim">→</span>
+          <span class="mono" style="font-size:26px;color:#a8d5ff">${esc(G.ability.new_version)}</span>
+          ${pill(G.status, G.status === "ready" ? "green" : "amber", "mono")}
+        </div>
+        <div class="small muted" style="margin-top:5px">${esc(G.ability.full_name)} · 临时包在安装窗口后清理，不保留 candidate 目录</div>
+      </div>
+      <div class="version-flow" style="min-width:0;flex:0 1 300px;max-width:300px">
+        <div class="eyebrow">PACKAGE DIGEST</div>
+        <div class="mono" title="${esc(G.ability.package_digest)}" style="font-size:11px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(short(G.ability.package_digest, 30))}</div>
+        <div class="note">verify + ability.yaml 重新生成</div>
+      </div>
+    </section>
+    <div class="grid-4 section-gap">
+      ${kpi(G.members.length, "变更成员", `${G.members.filter((m) => (m.files_changed || []).length).length} 有改动`, "cyan")}
+      ${kpi(G.members.reduce((n, m) => n + (m.files_added || []).length, 0), "新增文件", "reference 为主", "green")}
+      ${kpi(G.members.reduce((n, m) => n + (m.patch_changes || 0), 0), "补丁", "来自 synthesis", "purple")}
+      ${kpi((G.warnings || []).length, "warning", "构建告警", G.warnings?.length ? "amber" : "green")}
+    </div>
+    <div class="section-gap">${card("成员变更清单", "新增 / 修改 / 删除 + 成员摘要", table(["成员", "added", "changed", "removed", "patches"], [rows]))}</div>
+    <div class="grid-2 section-gap">
+      ${card("发布链路", "全部在内存 / 临时目录完成", `<div class="bar-row"><span class="lab">组合基线</span><div class="bar cyan"><i style="width:100%"></i></div><span class="val">ok</span></div>
+        <div class="bar-row"><span class="lab">替换成员</span><div class="bar"><i style="width:100%"></i></div><span class="val">${G.members.length}</span></div>
+        <div class="bar-row"><span class="lab">重生成 manifest</span><div class="bar"><i style="width:100%"></i></div><span class="val">manifest</span></div>
+        <div class="bar-row"><span class="lab">结构校验</span><div class="bar"><i style="width:100%"></i></div><span class="val">${E.verification?.ok ? "ok" : "fail"}</span></div>
+        <div class="bar-row"><span class="lab">安装</span><div class="bar amber"><i style="width:100%"></i></div><span class="val">${E.decision === "adopt" ? "auto" : "skip"}</span></div>
+        <div class="notice" style="margin-top:8px">本次 decision=${esc(E.decision)}，不执行安装；临时包在 finally 中删除。</div>`)}
+      ${card("警告", "aggregate.warnings", (G.warnings || []).length ? `<pre style="margin:0">${esc(JSON.stringify(G.warnings, null, 2))}</pre>` : `<div class="empty">没有 warning</div>`)}
+    </div>`;
+}
+
+function viewEvaluation() {
+  const checks = E.verification?.checks || [];
+  const ok = checks.filter((c) => c.ok).length;
+  const checklist = checks.map((c) => `<div class="check-row"><span class="check-icon ${c.ok ? "ok" : "bad"}">${c.ok ? "✓" : "✕"}</span><span class="id">${esc(c.id)}</span><span class="detail">${esc(c.detail)}</span></div>`).join("");
+  const align = E.model_alignment || {};
+  return `${stageHeading("evaluation")}
+    <div class="decision ${E.decision === "adopt" ? "good" : ""}">
+      <div class="icon">${E.decision === "adopt" ? "✓" : "!"}</div>
+      <div><h3>${esc(decisionText(E.decision))}</h3><p>${E.decision === "manual_review" ? "评测集不可重放，预算停止；候选版本已校验，但未自动安装。" : "候选版本通过校验并完成安装。"}</p></div>
+    </div>
+    <div class="grid-4 section-gap">
+      ${kpi(`${ok}/${checks.length}`, "结构校验", E.verification?.ok ? "verify ok" : "存在失败", E.verification?.ok ? "green" : "red")}
+      ${kpi(E.cases?.length || 0, "replay cases", E.eval_set?.not_replayable ? "not replayable" : "replayed", E.eval_set?.not_replayable ? "amber" : "cyan")}
+      ${kpi(E.summary?.regression_count || 0, "regression", "T1 / ablation", "green")}
+      ${kpi(E.summary?.t1_ok ? "ok" : "fail", "T1", `${(E.summary?.t1_violations || []).length} violations`, E.summary?.t1_ok ? "green" : "red")}
+    </div>
+    <div class="grid-2 section-gap">
+      ${card("结构校验", "verification.checks", `<div class="checklist">${checklist || `<div class="empty">没有校验项</div>`}</div>`)}
+      <div class="stack">
+        ${card("评测集", "eval_set", `<div class="table-line"><span class="k">set_id</span><span class="v">${esc(E.eval_set?.set_id || "—")}</span></div>
+          <div class="table-line"><span class="k">positives</span><span class="v">${E.eval_set?.positives ?? 0}</span></div>
+          <div class="table-line"><span class="k">replayable</span><span class="v">${E.eval_set?.not_replayable ? "no" : "yes"}</span></div>
+          <div class="table-line"><span class="k">label digest</span><span class="v">${esc(short(E.eval_set?.label_snapshot_sha256, 20))}</span></div>`)}
+        ${card("模型对齐 / 消融", "model_alignment + ablation", `<div class="table-line"><span class="k">aligned</span><span class="v">${align.aligned ? "yes" : "no"}</span></div>
+          <div class="table-line"><span class="k">model</span><span class="v">${esc(align.baseline_model || "—")} / ${esc(align.used_model || "—")}</span></div>
+          <div class="table-line"><span class="k">mismatch</span><span class="v">${(align.mismatch_cases || []).length}</span></div>
+          <div class="table-line"><span class="k">budget stopped</span><span class="v">${E.summary?.budget_stopped ? "yes" : "no"}</span></div>`)}
+      </div>
+    </div>
+    <div class="section-gap">${card("采纳结果", "evaluation.adoption", E.adoption ? `<pre style="margin:0">${esc(JSON.stringify(E.adoption, null, 2))}</pre>` : `<div class="empty">manual_review：未安装，adoption = null</div>`)}</div>`;
+}
+
+function viewReport() {
+  const summary = R.summary || {};
+  const rows = (R.notices || []).map((n) => `<div class="notice amber" style="margin-top:5px">${esc(n)}</div>`).join("");
+  return `<div class="between" style="margin-bottom:10px">
+    <div><div class="eyebrow">GENERATED FROM STATE</div><div style="font-size:14px;font-weight:650;margin-top:2px">任务报告</div><div class="card-sub">不是文件；由 build_report_from_states 实时生成</div></div>
+    <div class="wrap">${pill(`status ${R.status}`, "green", "mono")}${pill(`decision ${R.decision}`, "amber", "mono")}${pill(`mode ${R.mode}`, "")}</div>
+  </div>
+  <div class="grid-4">
+    ${kpi(summary.trajectories, "轨迹", `${summary.included} included`, "cyan")}
+    ${kpi(summary.records, "记录", `${summary.participating} 参与`, "purple")}
+    ${kpi(summary.changes, "变更成员", `${(R.changes || []).length} 成员有变更`, "green")}
+    ${kpi(summary.verification_ok ? "ok" : "fail", "验证", `${R.verification?.violations?.length || 0} violations`, summary.verification_ok ? "green" : "red")}
+  </div>
+  <div class="grid-2 section-gap">
+    ${card("版本", "report.version", `<div class="table-line"><span class="k">base</span><span class="v">${esc(R.version?.base_version || "—")}</span></div>
+      <div class="table-line"><span class="k">candidate</span><span class="v">${esc(R.version?.candidate_version || "—")}</span></div>
+      <div class="table-line"><span class="k">adopted</span><span class="v">${R.version?.adopted ? "yes" : "no"}</span></div>
+      <div class="table-line"><span class="k">installed</span><span class="v">${esc(R.version?.installed_version || "—")}</span></div>`)}
+    ${card("提示", "report.notices", rows || `<div class="empty">没有提示</div>`)}
+  </div>
+  <div class="grid-2 section-gap">
+    ${card("问题", `${(R.problems || []).length} 条`, (R.problems || []).map((p) => `<div class="change-row" style="grid-template-columns:1fr auto"><div>${esc(p.title)}<div class="cell-sub">${esc(p.member_key)}</div></div>${pill(p.confidence, "red", "mono")}</div>`).join("") || `<div class="empty">没有提取到问题</div>`)}
+    ${card("变更", `${(R.changes || []).length} 个成员`, (R.changes || []).map((c) => `<div class="change-row"><div>${esc(c.member_key)}<div class="cell-sub">${c.files} files</div></div><div class="n">${c.proposed} p</div><div class="n">${c.applied}</div><div class="n">${c.rejected}</div></div>`).join("") || `<div class="empty">没有变更</div>`)}
+  </div>`;
+}
+
+function renderView() {
+  const map = {
+    overview: viewOverview,
+    ingest: viewIngest,
+    analysis: viewAnalysis,
+    synthesis: viewSynthesis,
+    aggregate: viewAggregate,
+    evaluation: viewEvaluation,
+    report: viewReport,
+  };
+  document.getElementById("view").innerHTML = (map[activeTab] || viewOverview)();
+  bindViewEvents();
+}
+
+function bindViewEvents() {
+  document.querySelectorAll("[data-analysis-member]").forEach((el) => el.addEventListener("click", () => {
+    activeAnalysisMember = el.dataset.analysisMember;
+    renderAll();
+  }));
+  document.querySelectorAll("[data-synthesis-member]").forEach((el) => el.addEventListener("click", () => {
+    activeSynthesisMember = el.dataset.synthesisMember;
+    renderAll();
+  }));
+  document.querySelectorAll("[data-raw]").forEach((el) => el.addEventListener("click", () => openDrawer(el.dataset.raw)));
+}
+
+function renderAll() {
+  renderShell();
+  renderView();
+  if (location.hash.slice(1) !== activeTab) history.replaceState(null, "", `#${activeTab}`);
+}
+
+function syncFromHash() {
+  const next = location.hash.slice(1);
+  if (next && (next === "overview" || next === "report" || STAGES.some((s) => s.id === next))) {
+    activeTab = next;
+    renderAll();
+  }
+}
+
+function openDrawer(tab = "context") {
+  rawTab = tab;
+  renderDrawer();
+  document.getElementById("drawer").classList.add("open");
+  document.getElementById("drawer").setAttribute("aria-hidden", "false");
+  document.getElementById("scrim").classList.add("open");
+}
+function closeDrawer() {
+  document.getElementById("drawer").classList.remove("open");
+  document.getElementById("drawer").setAttribute("aria-hidden", "true");
+  document.getElementById("scrim").classList.remove("open");
+}
+function renderDrawer() {
+  const tabs = [
+    ["context", "task_context"],
+    ...STAGES.map((s) => [s.id, s.id]),
+    ["report", "report"],
+  ];
+  document.getElementById("drawerTabs").innerHTML = tabs.map(([id, label]) =>
+    `<button class="drawer-tab ${rawTab === id ? "active" : ""}" data-rawtab="${id}">${esc(label)}</button>`
+  ).join("");
+  const value = rawTab === "context" ? C : rawTab === "report" ? R : D.stages[rawTab]?.payload;
+  document.getElementById("drawerSub").textContent = rawTab === "context" ? "task_context.context_json" : rawTab === "report" ? "build_report_from_states(...)" : `task_state / ${rawTab} / payload_json`;
+  document.getElementById("drawerCode").textContent = JSON.stringify(value, null, 2);
+  document.querySelectorAll("[data-rawtab]").forEach((el) => el.addEventListener("click", () => {
+    rawTab = el.dataset.rawtab;
+    renderDrawer();
+  }));
+}
+
+let toastTimer = 0;
+function toast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+}
+function download(name, value) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+document.addEventListener("click", (event) => {
+  const filter = event.target.closest("[data-filter]");
+  if (filter) {
+    taskFilter = filter.dataset.filter;
+    renderShell();
+  }
+  const tab = event.target.closest("[data-tab]");
+  if (tab) {
+    activeTab = tab.dataset.tab;
+    renderAll();
+    document.querySelector(".content").scrollTop = 0;
+  }
+  const task = event.target.closest("[data-task]");
+  if (task && task.dataset.task !== T.task_id) toast("此 Demo 只内置一个任务的完整状态数据");
+});
+
+document.getElementById("taskSearch").addEventListener("input", (event) => {
+  taskQuery = event.target.value;
+  renderShell();
+});
+document.getElementById("openRawTop").addEventListener("click", () => openDrawer("context"));
+document.getElementById("openRawSide").addEventListener("click", () => openDrawer("context"));
+document.getElementById("closeDrawer").addEventListener("click", closeDrawer);
+document.getElementById("scrim").addEventListener("click", closeDrawer);
+document.getElementById("copyRaw").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("drawerCode").textContent);
+    toast("已复制原始 JSON");
+  } catch {
+    toast("当前浏览器不允许剪贴板访问");
+  }
+});
+document.getElementById("downloadReport").addEventListener("click", () => download(`${T.task_id}-report.json`, R));
+document.getElementById("copyReport").addEventListener("click", async () => {
+  const summary = `${T.task_id} · ${decisionText(E.decision)} · ${R.summary.trajectories} 轨迹 · ${R.summary.records} 记录 · ${R.summary.changes} 成员变更 · verify ${R.summary.verification_ok ? "ok" : "fail"}`;
+  try { await navigator.clipboard.writeText(summary); toast("已复制报告摘要"); }
+  catch { toast("当前浏览器不允许剪贴板访问"); }
+});
+document.getElementById("openDesign").addEventListener("click", () => document.getElementById("designModal").classList.add("open"));
+document.getElementById("openDesignSide").addEventListener("click", () => document.getElementById("designModal").classList.add("open"));
+document.getElementById("closeDesign").addEventListener("click", () => document.getElementById("designModal").classList.remove("open"));
+document.getElementById("designModal").addEventListener("click", (event) => {
+  if (event.target.id === "designModal") document.getElementById("designModal").classList.remove("open");
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeDrawer();
+    document.getElementById("designModal").classList.remove("open");
+  }
+});
+
+window.addEventListener("hashchange", syncFromHash);
+syncFromHash();
+renderAll();
+</script>
+</body>
+</html>

@@ -9,6 +9,9 @@ import { useConnectionStore } from "@ghrah/observer-core";
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import EvolutionTaskView from "../components/evolution/EvolutionTaskView.vue";
+import type { EvolutionTaskView as EvolutionTaskViewData } from "../components/evolution/types.ts";
+
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 const emit = defineEmits<{ close: [] }>();
 
@@ -23,8 +26,6 @@ type TaskStatus =
   | "rejected"
   | "failed"
   | "done";
-
-type TaskTab = "overview" | "goal" | "participation" | "subtasks" | "evaluation" | "artifacts";
 
 type TaskFilter = "all" | "running" | "rejected" | "done";
 type ToastKind = "" | "ok" | "err";
@@ -160,6 +161,8 @@ interface EvolutionTask {
   ability?: AbilityInfo;
   created_at?: string | null;
   started_at?: string | null;
+  finished_at?: string | null;
+  result_version?: string | null;
   pool?: { count?: number; sha256?: string };
   outcome_count?: number;
   goal_report?: GoalReport | null;
@@ -182,6 +185,27 @@ interface EvolutionTask {
 type RawEvolutionTask = Omit<EvolutionTask, "artifacts"> & {
   artifacts?: Array<string | { path: string }>;
 };
+
+interface EvolutionTaskSummary {
+  task_id: string;
+  status: TaskStatus;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  result_version: string | null;
+  error_code: string | null;
+  ability: { full_name?: string | null; version?: string | null };
+  subtask_count: number;
+  stage_count: number;
+  decision: string | null;
+  payload_bytes: number;
+}
+
+interface EvolutionTaskList {
+  items: EvolutionTaskSummary[];
+  next_cursor: string | null;
+}
 
 interface TrajectoryItem {
   session_id: string;
@@ -218,10 +242,11 @@ const connection = useConnectionStore();
 const { t, locale } = useI18n();
 
 const tasks = ref<EvolutionTask[]>([]);
+const selectedView = ref<EvolutionTaskViewData | null>(null);
+const viewLoading = ref(false);
 const selectedId = ref<string | null>(null);
 const filter = ref<TaskFilter>("all");
 const search = ref("");
-const tab = ref<TaskTab>("overview");
 const live = ref(false);
 const loadingTasks = ref(false);
 const taskModalOpen = ref(false);
@@ -238,13 +263,6 @@ const catalogError = ref("");
 const catalogSearch = ref("");
 const selectedSessions = ref<Set<string>>(new Set());
 const selectedAbility = ref<string | null>(null);
-const artifactPreview = reactive({
-  open: false,
-  path: "",
-  content: "",
-  loading: false,
-  error: "",
-});
 
 const catalog = reactive<{
   trajectories: TrajectoryItem[];
@@ -348,48 +366,6 @@ const selectedTaskRunning = computed(() => {
   const task = selectedTask.value;
   return task ? activeStatuses.has(task.status) : false;
 });
-const selectedTaskTerminal = computed(() => {
-  const task = selectedTask.value;
-  if (!task) return false;
-  return (
-    ["rejected", "failed", "done"].includes(task.status) ||
-    Boolean(task.candidate) ||
-    Boolean(task.evaluation?.decision)
-  );
-});
-
-const tabs = computed(() => {
-  const task = selectedTask.value;
-  return [
-    { id: "overview" as const, label: t("evolution.tabs.overview"), count: null },
-    {
-      id: "goal" as const,
-      label: t("evolution.tabs.goal"),
-      count: task?.goal_report?.total ?? null,
-    },
-    {
-      id: "participation" as const,
-      label: t("evolution.tabs.participation"),
-      count: task?.participation?.members?.length ?? null,
-    },
-    {
-      id: "subtasks" as const,
-      label: t("evolution.tabs.subtasks"),
-      count: task?.subtasks?.length ?? null,
-    },
-    {
-      id: "evaluation" as const,
-      label: t("evolution.tabs.evaluation"),
-      count: task?.candidate || task?.evaluation?.decision ? 1 : null,
-    },
-    {
-      id: "artifacts" as const,
-      label: t("evolution.tabs.artifacts"),
-      count: task?.artifacts?.length ?? null,
-    },
-  ];
-});
-
 function statusLabel(status: string): string {
   return t(`evolution.status.${status}`);
 }
@@ -465,39 +441,19 @@ async function api<T>(path: string, options: FetchOptions = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
-function normaliseLiveTask(raw: RawEvolutionTask): EvolutionTask {
-  const runError = raw.run_error || null;
+function normaliseSummary(item: EvolutionTaskSummary): EvolutionTask {
   return {
-    ...raw,
-    status: raw.status || "created",
-    ability: raw.ability || {},
-    pool: raw.pool || { count: 0 },
-    goal_report: raw.goal_report || null,
-    goal_records: raw.goal_records || [],
-    participation: raw.participation || null,
-    subtasks: raw.subtasks || [],
-    run_result: raw.run_result || null,
-    report: raw.report || null,
-    run_error: runError,
-    adoption: raw.adoption || null,
-    decision: raw.decision || null,
-    candidate: Boolean(raw.candidate || raw.candidate_files?.length),
-    candidate_files: raw.candidate_files || [],
-    evaluation: raw.evaluation || null,
-    artifacts: raw.artifacts?.length
-      ? raw.artifacts.map((item) => (typeof item === "string" ? item : item.path))
-      : raw.candidate
-        ? ["task.json", "candidate/ability.yaml", "delta.yaml"]
-        : ["task.json", "evolution.db"],
-    logs: runError
-      ? [
-          {
-            t: shortTime(runError.at),
-            cls: "err",
-            text: `${runError.error || "run_error"}: ${runError.message || ""}`,
-          },
-        ]
-      : [],
+    task_id: item.task_id,
+    status: item.status,
+    error_code: item.error_code,
+    ability: {
+      full_name: item.ability?.full_name ?? undefined,
+      version: item.ability?.version ?? undefined,
+    },
+    created_at: item.created_at,
+    started_at: item.started_at,
+    result_version: item.result_version,
+    decision: item.decision,
     live: true,
   };
 }
@@ -505,12 +461,13 @@ function normaliseLiveTask(raw: RawEvolutionTask): EvolutionTask {
 async function loadTasks(notify = false): Promise<void> {
   loadingTasks.value = true;
   try {
-    const payload = await api<RawEvolutionTask[]>("/api/v1/evolution/tasks");
-    tasks.value = payload.map(normaliseLiveTask);
+    const payload = await api<EvolutionTaskList>("/api/v1/evolution/tasks?limit=100");
+    tasks.value = payload.items.map(normaliseSummary);
     live.value = true;
     apiError.value = "";
     if (!selectedId.value || !tasks.value.some((task) => task.task_id === selectedId.value)) {
       selectedId.value = tasks.value[0]?.task_id ?? null;
+      await loadSelectedView();
     }
     if (notify) toast(t("evolution.toast.refreshed"), "ok");
   } catch (error) {
@@ -519,6 +476,39 @@ async function loadTasks(notify = false): Promise<void> {
     if (notify) toast(t("evolution.toast.apiFailed", { message: apiError.value }), "err");
   } finally {
     loadingTasks.value = false;
+  }
+}
+
+async function loadSelectedView(): Promise<void> {
+  if (!selectedId.value) {
+    selectedView.value = null;
+    return;
+  }
+  viewLoading.value = true;
+  try {
+    const detail = await api<EvolutionTaskViewData>(
+      `/api/v1/evolution/tasks/${encodeURIComponent(selectedId.value)}/view`,
+    );
+    selectedView.value = detail;
+    const task = tasks.value.find((item) => item.task_id === detail.task.task_id);
+    if (task) {
+      task.status = detail.task.status as TaskStatus;
+      task.error_code = detail.task.error_code;
+      task.ability = {
+        full_name: detail.context.ability?.full_name ?? undefined,
+        version: detail.context.ability?.version ?? undefined,
+      };
+      task.created_at = detail.task.created_at;
+      task.started_at = detail.task.started_at;
+      task.result_version = detail.task.result_version;
+      task.decision = detail.stages.evaluation?.payload?.decision ?? null;
+      task.live = true;
+    }
+  } catch (error) {
+    selectedView.value = null;
+    toast(t("evolution.toast.refreshFailed", { message: String(error) }), "err");
+  } finally {
+    viewLoading.value = false;
   }
 }
 
@@ -597,6 +587,7 @@ async function createTask(startAfter = false): Promise<void> {
     closeTaskModal();
     await loadTasks();
     selectedId.value = created.task_id;
+    await loadSelectedView();
     if (startAfter) {
       try {
         await api(`/api/v1/evolution/tasks/${encodeURIComponent(created.task_id)}/start`, {
@@ -640,24 +631,17 @@ async function retryTask(): Promise<void> {
   }
 }
 
-async function refreshSelected(): Promise<void> {
+async function refreshSelected(silent = false): Promise<void> {
   if (!selectedTask.value) return;
-  try {
-    const detail = await api<RawEvolutionTask>(
-      `/api/v1/evolution/tasks/${encodeURIComponent(selectedTask.value.task_id)}`,
-    );
-    Object.assign(selectedTask.value, normaliseLiveTask(detail));
-    toast(t("evolution.toast.refreshed"), "ok");
-  } catch (error) {
-    toast(t("evolution.toast.refreshFailed", { message: String(error) }), "err");
-  }
+  await loadSelectedView();
+  if (!silent) toast(t("evolution.toast.refreshed"), "ok");
 }
 
 function selectTask(id: string): void {
   selectedId.value = id;
-  tab.value = "overview";
   const task = tasks.value.find((item) => item.task_id === id);
   if (task && activeStatuses.has(task.status)) startEvents(id);
+  void loadSelectedView();
 }
 
 async function startTask(): Promise<void> {
@@ -723,16 +707,6 @@ async function rollbackTask(): Promise<void> {
   }
 }
 
-async function copyTaskId(): Promise<void> {
-  if (!selectedId.value) return;
-  try {
-    await navigator.clipboard.writeText(selectedId.value);
-    toast(t("evolution.toast.copied"), "ok");
-  } catch {
-    toast(t("evolution.toast.copyFailed"), "err");
-  }
-}
-
 function closeEvents(): void {
   if (eventSource) {
     eventSource.close();
@@ -750,13 +724,8 @@ function startPolling(taskIdValue: string): void {
     const task = tasks.value.find((item) => item.task_id === taskIdValue);
     if (!task) return;
     try {
-      const detail = await api<RawEvolutionTask>(
-        `/api/v1/evolution/tasks/${encodeURIComponent(taskIdValue)}`,
-      );
-      Object.assign(task, normaliseLiveTask(detail));
-      if (task.run_result || ["rejected", "failed", "done"].includes(task.status)) {
-        closeEvents();
-      }
+      await refreshSelected(true);
+      if (["rejected", "failed", "done"].includes(task.status)) closeEvents();
     } catch {
       closeEvents();
     }
@@ -773,18 +742,8 @@ function startEvents(taskIdValue: string): void {
     apiUrl(`/api/v1/evolution/tasks/${encodeURIComponent(taskIdValue)}/events`),
   );
   eventSource = source;
-  source.onmessage = (event) => {
-    try {
-      const detail = JSON.parse(event.data) as EvolutionTask;
-      const task = tasks.value.find((item) => item.task_id === taskIdValue);
-      if (!task) return;
-      Object.assign(task, normaliseLiveTask(detail));
-      if (task.run_result || ["rejected", "failed", "done"].includes(task.status)) {
-        closeEvents();
-      }
-    } catch {
-      // Ignore one malformed SSE event.
-    }
+  source.onmessage = () => {
+    void refreshSelected(true);
   };
   source.onerror = () => {
     closeEvents();
@@ -798,107 +757,6 @@ function toast(message: string, kind: ToastKind = ""): void {
   window.setTimeout(() => {
     toasts.value = toasts.value.filter((item) => item.id !== id);
   }, 4200);
-}
-
-function openDetails(tabId: TaskTab): void {
-  tab.value = tabId;
-}
-
-function goalRows(task: EvolutionTask): GoalRecord[] {
-  if (task.goal_records?.length) {
-    return task.goal_records.map((row) => ({
-      ...row,
-      filter_status: row.filter_status || (row.relevant ? "included" : "excluded"),
-    }));
-  }
-  return [];
-}
-
-function stageModel(task: EvolutionTask) {
-  const hasGoal = Boolean(task.goal_report);
-  const hasPart = Boolean(task.participation);
-  const hasSub = (task.subtasks || []).length > 0;
-  const hasCandidate = Boolean(task.candidate);
-  const hasEval = Boolean(task.evaluation);
-  let active = 0;
-  let danger = -1;
-  let done = 0;
-  if (task.status === "created") {
-    active = 0;
-    done = 0;
-  } else if (task.status === "queued") {
-    active = 0;
-    done = 0;
-  } else if (task.status === "ingesting") {
-    active = 1;
-    done = 0;
-  } else if (task.status === "analyzing") {
-    active = hasGoal ? 3 : 2;
-    done = hasGoal ? 3 : 1;
-  } else if (task.status === "rejected" || task.status === "failed") {
-    active = hasGoal && hasPart ? 3 : hasGoal ? 2 : 1;
-    danger = active;
-    done = active;
-  } else if (task.status === "running") {
-    active = hasSub ? 4 : 3;
-    done = hasSub ? 4 : 3;
-  } else if (task.status === "done") {
-    active = 6;
-    done = 6;
-  }
-  if (hasEval) {
-    active = 6;
-    done = 5;
-  } else if (hasCandidate) {
-    active = 5;
-    done = 4;
-  }
-  const stages = [
-    { label: t("evolution.stages.create"), note: t("evolution.stages.snapshot") },
-    { label: t("evolution.stages.ingest"), note: t("evolution.stages.trajectory") },
-    { label: t("evolution.stages.goal"), note: t("evolution.stages.p0") },
-    { label: t("evolution.stages.participation"), note: t("evolution.stages.t2") },
-    { label: t("evolution.stages.subtasks"), note: t("evolution.stages.members") },
-    { label: t("evolution.stages.candidate"), note: t("evolution.stages.candidateNote") },
-    { label: t("evolution.stages.evaluation"), note: t("evolution.stages.replay") },
-  ];
-  return stages.map((stage, index) => {
-    let cls = "";
-    if (index < done) cls = "done";
-    if (index === active) cls = danger === index ? "danger" : "active";
-    return { ...stage, cls };
-  });
-}
-
-function artifactUrl(task: EvolutionTask, file: string): string {
-  const encoded = file.split("/").map(encodeURIComponent).join("/");
-  return apiUrl(`/api/v1/evolution/tasks/${encodeURIComponent(task.task_id)}/artifacts/${encoded}`);
-}
-
-async function openArtifactPreview(task: EvolutionTask, file: string): Promise<void> {
-  artifactPreview.open = true;
-  artifactPreview.path = file;
-  artifactPreview.content = "";
-  artifactPreview.error = "";
-  artifactPreview.loading = true;
-  try {
-    const response = await fetch(artifactUrl(task, file), { cache: "no-store" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
-    try {
-      artifactPreview.content = JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      artifactPreview.content = text;
-    }
-  } catch (error) {
-    artifactPreview.error = error instanceof Error ? error.message : String(error);
-  } finally {
-    artifactPreview.loading = false;
-  }
-}
-
-function closeArtifactPreview(): void {
-  artifactPreview.open = false;
 }
 
 function dismissToast(id: number): void {
@@ -919,11 +777,13 @@ function ensureStylesheet(): void {
 watch(selectedId, (id) => {
   if (!id) {
     closeEvents();
+    selectedView.value = null;
     return;
   }
   const task = tasks.value.find((item) => item.task_id === id);
   if (!task) {
     closeEvents();
+    selectedView.value = null;
     return;
   }
   if (activeStatuses.has(task.status)) startEvents(id);
@@ -948,22 +808,6 @@ onUnmounted(() => {
   <div class="evolution-page" :class="{ 'is-embedded': props.embedded }">
     <div class="app">
       <header v-if="props.embedded" class="panel-head">
-        <div class="panel-head-main">
-          <span class="panel-eyebrow">{{ $t("evolution.eyebrow") }}</span>
-          <h2 class="panel-title">
-            {{ selectedTask?.task_id || $t("evolution.title") }}
-          </h2>
-          <p v-if="selectedTask" class="panel-meta">
-            <span class="mono">{{ selectedTask.ability?.full_name || "—" }}</span>
-            <span class="sep">·</span>
-            <span>{{ statusLabel(selectedTask.status) }}</span>
-            <span class="sep">·</span>
-            <span>{{ $t("evolution.overview.pool") }} {{ selectedTask.pool?.count ?? 0 }}</span>
-            <span class="sep">·</span>
-            <span>{{ shortDateTime(selectedTask.created_at) }}</span>
-          </p>
-          <p v-else class="panel-meta">{{ apiError || $t("evolution.task.noneText") }}</p>
-        </div>
         <div class="top-actions">
           <span class="conn" :class="{ live }">
             <span class="conn-dot"></span>
@@ -1075,1206 +919,244 @@ onUnmounted(() => {
             </div>
           </div>
           <template v-else>
-            <div class="task-head">
-              <div>
-                <div class="task-title-row">
-                  <span class="task-title">{{ selectedTask.task_id }}</span>
-                  <span class="chip" :class="statusColor(selectedTask.status)">
-                    <span class="dot"></span>{{ statusLabel(selectedTask.status) }}
-                  </span>
-                  <span v-if="selectedTask.error_code" class="chip mono">
-                    {{ selectedTask.error_code }}
-                  </span>
-                </div>
-                <div class="task-sub">
-                  <span class="mono">{{ selectedTask.ability?.full_name || "—" }}</span>
-                  <span class="sep">·</span>
-                  <span>v{{ selectedTask.ability?.version || "—" }}</span>
-                  <span class="sep">·</span>
-                  <span
-                    >{{ $t("evolution.overview.pool") }} {{ selectedTask.pool?.count ?? 0 }}</span
-                  >
-                  <span class="sep">·</span>
-                  <span>{{ shortDateTime(selectedTask.created_at) }}</span>
-                </div>
-              </div>
-              <div class="head-actions">
-                <button class="btn" type="button" @click="copyTaskId">
-                  {{ $t("evolution.actions.copyId") }}
-                </button>
-                <button class="btn" type="button" @click="refreshSelected">
-                  {{ $t("evolution.actions.refresh") }}
-                </button>
-              </div>
-            </div>
-
-            <div class="stage-rail">
-              <div
-                v-for="(stage, index) in stageModel(selectedTask)"
-                :key="index"
-                class="stage"
-                :class="stage.cls"
-              >
-                <div class="stage-node">
-                  {{ stage.cls === "done" ? "✓" : stage.cls === "danger" ? "!" : index + 1 }}
-                </div>
-                <div class="stage-label">{{ stage.label }}</div>
-                <div class="stage-note">{{ stage.note }}</div>
-              </div>
-            </div>
-
-            <div class="content-grid">
-              <div class="main-col">
-                <div class="tabs">
-                  <button
-                    v-for="item in tabs"
-                    :key="item.id"
-                    class="tab"
-                    :class="{ active: tab === item.id }"
-                    type="button"
-                    @click="openDetails(item.id)"
-                  >
-                    {{ item.label }}
-                    <span v-if="item.count !== null" class="num">{{ item.count }}</span>
-                  </button>
-                </div>
-                <div class="tab-panel active">
-                  <template v-if="tab === 'overview'">
-                    <div class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.overview.pipeline") }}</div>
-                          <div class="card-sub">{{ $t("evolution.overview.pipelineSub") }}</div>
-                        </div>
-                        <span class="chip" :class="statusColor(selectedTask.status)">
-                          <span class="dot"></span>{{ statusLabel(selectedTask.status) }}
-                        </span>
-                      </div>
-                      <div class="card-body">
-                        <div class="metrics">
-                          <div class="metric">
-                            <div class="k">{{ $t("evolution.overview.pool") }}</div>
-                            <div class="v">{{ selectedTask.pool?.count || 0 }}</div>
-                          </div>
-                          <div class="metric" :class="{ good: selectedTask.goal_report?.included }">
-                            <div class="k">{{ $t("evolution.overview.included") }}</div>
-                            <div class="v">{{ selectedTask.goal_report?.included ?? "—" }}</div>
-                          </div>
-                          <div class="metric" :class="{ warn: selectedTask.goal_report?.excluded }">
-                            <div class="k">{{ $t("evolution.overview.excluded") }}</div>
-                            <div class="v">{{ selectedTask.goal_report?.excluded ?? "—" }}</div>
-                          </div>
-                          <div
-                            class="metric"
-                            :class="{ warn: selectedTask.goal_report?.needs_review }"
-                          >
-                            <div class="k">{{ $t("evolution.overview.needsReview") }}</div>
-                            <div class="v">
-                              {{ selectedTask.goal_report?.needs_review ?? "—" }}
-                            </div>
-                          </div>
-                          <div
-                            class="metric"
-                            :class="selectedTask.participation?.summary?.evolvable ? 'good' : 'bad'"
-                          >
-                            <div class="k">{{ $t("evolution.overview.evolvable") }}</div>
-                            <div class="v">
-                              {{ selectedTask.participation?.summary?.evolvable ?? "—" }}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div
-                          v-if="
-                            selectedTask.status === 'rejected' &&
-                            selectedTask.error_code === 'no_evolvable_member'
-                          "
-                          class="callout"
-                          style="margin-top: 10px"
-                        >
-                          <div class="co-icon">⊘</div>
-                          <div>
-                            <div class="co-title">
-                              {{ $t("evolution.callout.noEvolvableTitle") }}
-                            </div>
-                            <div class="co-text">
-                              {{ $t("evolution.callout.noEvolvableText") }}
-                            </div>
-                          </div>
-                        </div>
-                        <div
-                          v-else-if="
-                            selectedTask.status === 'rejected' &&
-                            selectedTask.error_code === 'no_included'
-                          "
-                          class="callout warn"
-                          style="margin-top: 10px"
-                        >
-                          <div class="co-icon">!</div>
-                          <div>
-                            <div class="co-title">
-                              {{ $t("evolution.callout.noIncludedTitle") }}
-                            </div>
-                            <div class="co-text">{{ $t("evolution.callout.noIncludedText") }}</div>
-                          </div>
-                        </div>
-                        <div
-                          v-else-if="selectedTask.status === 'failed'"
-                          class="callout"
-                          style="margin-top: 10px"
-                        >
-                          <div class="co-icon">!</div>
-                          <div>
-                            <div class="co-title">
-                              {{
-                                $t("evolution.callout.failedTitle", {
-                                  code: selectedTask.error_code || "run_error",
-                                })
-                              }}
-                            </div>
-                            <div class="co-text">
-                              {{
-                                selectedTask.logs?.[selectedTask.logs.length - 1]?.text ||
-                                $t("evolution.callout.failedText")
-                              }}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div class="split" style="margin-top: 14px">
-                          <div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.overview.ability") }}</span>
-                              <span class="v">{{ selectedTask.ability?.full_name || "—" }}</span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.overview.version") }}</span>
-                              <span class="v">{{ selectedTask.ability?.version || "—" }}</span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.overview.digest") }}</span>
-                              <span class="v">
-                                {{ (selectedTask.ability?.digest || "—").slice(0, 30) }}…
-                              </span>
-                            </div>
-                          </div>
-                          <div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.overview.poolHash") }}</span>
-                              <span class="v">
-                                {{ (selectedTask.pool?.sha256 || "—").slice(0, 22) }}…
-                              </span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.overview.outcomes") }}</span>
-                              <span class="v">{{ selectedTask.outcome_count ?? 0 }}</span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.overview.started") }}</span>
-                              <span class="v">{{ shortTime(selectedTask.started_at) }}</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div v-if="selectedTask.report" class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">
-                            {{ $t("evolution.report.title") }}
-                          </div>
-                          <div class="card-sub">{{ $t("evolution.report.sub") }}</div>
-                        </div>
-                        <span
-                          class="chip"
-                          :class="selectedTask.report.verification?.ok ? 'done' : 'failed'"
-                        >
-                          <span class="dot"></span>
-                          {{
-                            selectedTask.report.version?.adopted
-                              ? $t("evolution.report.adopted")
-                              : selectedTask.report.verification?.ok
-                                ? $t("evolution.report.verified")
-                                : $t("evolution.report.unverified")
-                          }}
-                        </span>
-                      </div>
-                      <div class="card-body">
-                        <div class="report-grid">
-                          <div class="report-section">
-                            <div class="report-label">
-                              {{ $t("evolution.report.problems") }}
-                              <span>{{ selectedTask.report.problems?.length || 0 }}</span>
-                            </div>
-                            <ul v-if="selectedTask.report.problems?.length" class="report-list">
-                              <li
-                                v-for="(item, index) in selectedTask.report.problems"
-                                :key="`problem-${index}`"
-                              >
-                                <b class="mono">{{ item.member_key || "—" }}</b>
-                                <span>{{ item.title || "—" }}</span>
-                              </li>
-                            </ul>
-                            <div v-else class="faint">{{ $t("evolution.report.noProblems") }}</div>
-                          </div>
-                          <div class="report-section">
-                            <div class="report-label">
-                              {{ $t("evolution.report.changes") }}
-                              <span>{{ selectedTask.report.changes?.length || 0 }}</span>
-                            </div>
-                            <ul v-if="selectedTask.report.changes?.length" class="report-list">
-                              <li
-                                v-for="item in selectedTask.report.changes"
-                                :key="`change-${item.member_key}`"
-                              >
-                                <b class="mono">{{ item.member_key || "—" }}</b>
-                                <span>
-                                  {{ $t("evolution.report.files", { n: item.files || 0 }) }}
-                                  · {{ $t("evolution.report.applied", { n: item.applied || 0 }) }}
-                                </span>
-                              </li>
-                            </ul>
-                            <div v-else class="faint">{{ $t("evolution.report.noChanges") }}</div>
-                          </div>
-                        </div>
-
-                        <div class="report-grid" style="margin-top: 10px">
-                          <div class="report-section">
-                            <div class="report-label">
-                              {{ $t("evolution.report.verification") }}
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.report.checks") }}</span>
-                              <span class="v">
-                                {{ selectedTask.report.verification?.checks?.length || 0 }}
-                              </span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.report.result") }}</span>
-                              <span class="v">
-                                {{
-                                  selectedTask.report.verification?.ok
-                                    ? $t("evolution.report.passed")
-                                    : $t("evolution.report.failed")
-                                }}
-                              </span>
-                            </div>
-                            <ul
-                              v-if="selectedTask.report.verification?.violations?.length"
-                              class="report-list"
-                            >
-                              <li
-                                v-for="item in selectedTask.report.verification.violations"
-                                :key="item"
-                              >
-                                {{ item }}
-                              </li>
-                            </ul>
-                          </div>
-                          <div class="report-section">
-                            <div class="report-label">{{ $t("evolution.report.version") }}</div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.report.base") }}</span>
-                              <span class="v">{{
-                                selectedTask.report.version?.base_version || "—"
-                              }}</span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.report.candidate") }}</span>
-                              <span class="v">
-                                {{ selectedTask.report.version?.candidate_version || "—" }}
-                              </span>
-                            </div>
-                            <div class="kv">
-                              <span class="k">{{ $t("evolution.report.installed") }}</span>
-                              <span class="v">
-                                {{ selectedTask.report.version?.installed_version || "—" }}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div v-if="selectedTask.report.notices?.length" class="report-notices">
-                          <span
-                            v-for="notice in selectedTask.report.notices"
-                            :key="notice"
-                            class="chip"
-                          >
-                            {{ notice }}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.overview.runMeta") }}</div>
-                          <div class="card-sub">{{ $t("evolution.overview.runMetaSub") }}</div>
-                        </div>
-                      </div>
-                      <div class="card-body tight">
-                        <div class="kv">
-                          <span class="k">{{ $t("evolution.overview.taskId") }}</span>
-                          <span class="v">{{ selectedTask.task_id }}</span>
-                        </div>
-                        <div class="kv">
-                          <span class="k">{{ $t("evolution.overview.created") }}</span>
-                          <span class="v">{{ shortDateTime(selectedTask.created_at) }}</span>
-                        </div>
-                        <div class="kv">
-                          <span class="k">{{ $t("evolution.overview.errorCode") }}</span>
-                          <span class="v">{{ selectedTask.error_code || "—" }}</span>
-                        </div>
-                        <div class="kv">
-                          <span class="k">{{ $t("evolution.overview.mode") }}</span>
-                          <span class="v">
-                            {{
-                              selectedTask.live
-                                ? $t("evolution.overview.liveMode")
-                                : $t("evolution.overview.demoMode")
-                            }}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </template>
-
-                  <template v-else-if="tab === 'goal'">
-                    <div v-if="!selectedTask.goal_report" class="empty">
-                      <div class="empty-icon">◌</div>
-                      <div class="empty-title">{{ $t("evolution.goal.emptyTitle") }}</div>
-                      <div class="empty-text">{{ $t("evolution.goal.emptyText") }}</div>
-                    </div>
-                    <div v-else-if="!goalRows(selectedTask).length" class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.goal.summary") }}</div>
-                          <div class="card-sub">{{ $t("evolution.goal.summarySub") }}</div>
-                        </div>
-                      </div>
-                      <div class="card-body">
-                        <div class="metrics" style="grid-template-columns: repeat(4, 1fr)">
-                          <div class="metric">
-                            <div class="k">{{ $t("evolution.goal.total") }}</div>
-                            <div class="v">{{ selectedTask.goal_report.total }}</div>
-                          </div>
-                          <div class="metric good">
-                            <div class="k">{{ $t("evolution.overview.included") }}</div>
-                            <div class="v">{{ selectedTask.goal_report.included }}</div>
-                          </div>
-                          <div class="metric warn">
-                            <div class="k">{{ $t("evolution.overview.excluded") }}</div>
-                            <div class="v">{{ selectedTask.goal_report.excluded }}</div>
-                          </div>
-                          <div class="metric">
-                            <div class="k">{{ $t("evolution.overview.needsReview") }}</div>
-                            <div class="v">{{ selectedTask.goal_report.needs_review }}</div>
-                          </div>
-                        </div>
-                        <div class="muted" style="margin-top: 12px; font-size: 11px">
-                          {{ $t("evolution.goal.noRecords") }}
-                        </div>
-                      </div>
-                    </div>
-                    <div v-else class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.goal.title") }}</div>
-                          <div class="card-sub">
-                            {{
-                              $t("evolution.goal.subtitle", {
-                                total: selectedTask.goal_report.total,
-                                ratio: selectedTask.goal_report.excluded_ratio,
-                              })
-                            }}
-                          </div>
-                        </div>
-                        <span class="chip mono">{{ $t("evolution.goal.promptVersion") }}</span>
-                      </div>
-                      <div class="card-body" style="padding: 0 8px 4px">
-                        <table class="grid">
-                          <thead>
-                            <tr>
-                              <th>{{ $t("evolution.goal.trajectory") }}</th>
-                              <th>{{ $t("evolution.goal.result") }}</th>
-                              <th>{{ $t("evolution.goal.taskType") }}</th>
-                              <th>{{ $t("evolution.goal.mainGoal") }}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr v-for="row in goalRows(selectedTask)" :key="row.traj_id">
-                              <td class="mono-sm">{{ row.traj_id }}</td>
-                              <td>
-                                <span
-                                  class="badge"
-                                  :class="
-                                    row.filter_status === 'included'
-                                      ? 'green'
-                                      : row.filter_status === 'excluded'
-                                        ? 'red'
-                                        : 'amber'
-                                  "
-                                >
-                                  {{ row.filter_status }}
-                                </span>
-                              </td>
-                              <td class="mono-sm">{{ row.task_type || "—" }}</td>
-                              <td class="goal-cell">{{ row.main_goal || "—" }}</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </template>
-
-                  <template v-else-if="tab === 'participation'">
-                    <div v-if="!selectedTask.participation" class="empty">
-                      <div class="empty-icon">◌</div>
-                      <div class="empty-title">{{ $t("evolution.participation.emptyTitle") }}</div>
-                      <div class="empty-text">{{ $t("evolution.participation.emptyText") }}</div>
-                    </div>
-                    <div v-else class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.participation.title") }}</div>
-                          <div class="card-sub">{{ $t("evolution.participation.sub") }}</div>
-                        </div>
-                      </div>
-                      <div class="card-body">
-                        <div class="metrics" style="grid-template-columns: repeat(3, 1fr)">
-                          <div class="metric">
-                            <div class="k">{{ $t("evolution.participation.participating") }}</div>
-                            <div class="v">
-                              {{ selectedTask.participation.summary?.participating ?? "—" }}
-                            </div>
-                          </div>
-                          <div
-                            class="metric"
-                            :class="{
-                              good: selectedTask.participation.summary?.evolvable,
-                              bad: !selectedTask.participation.summary?.evolvable,
-                            }"
-                          >
-                            <div class="k">{{ $t("evolution.participation.evolvable") }}</div>
-                            <div class="v">
-                              {{ selectedTask.participation.summary?.evolvable ?? "—" }}
-                            </div>
-                          </div>
-                          <div class="metric">
-                            <div class="k">{{ $t("evolution.participation.skipped") }}</div>
-                            <div class="v">
-                              {{ selectedTask.participation.summary?.skipped ?? "—" }}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                      <div class="card-body" style="padding: 0 8px 4px">
-                        <table class="grid">
-                          <thead>
-                            <tr>
-                              <th>{{ $t("evolution.participation.member") }}</th>
-                              <th>{{ $t("evolution.participation.type") }}</th>
-                              <th>{{ $t("evolution.participation.participation") }}</th>
-                              <th>{{ $t("evolution.participation.evidence") }}</th>
-                              <th>{{ $t("evolution.participation.confidence") }}</th>
-                              <th>{{ $t("evolution.participation.status") }}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr
-                              v-for="member in selectedTask.participation.members || []"
-                              :key="member.key"
-                            >
-                              <td class="mono-sm">{{ member.key }}</td>
-                              <td>
-                                <span
-                                  class="badge"
-                                  :class="member.type === 'skill' ? 'purple' : 'muted'"
-                                >
-                                  {{ member.type }}
-                                </span>
-                              </td>
-                              <td class="mono-sm">{{ member.participating_trajectories ?? 0 }}</td>
-                              <td class="mono-sm">
-                                {{
-                                  $t("evolution.participation.calledLoaded", {
-                                    called: member.evidence?.called ?? 0,
-                                    loaded: member.evidence?.loaded ?? 0,
-                                  })
-                                }}
-                              </td>
-                              <td>
-                                <span
-                                  class="badge"
-                                  :class="
-                                    member.confidence === 'high'
-                                      ? 'green'
-                                      : member.confidence === 'medium'
-                                        ? 'amber'
-                                        : 'muted'
-                                  "
-                                >
-                                  {{ member.confidence }}
-                                </span>
-                              </td>
-                              <td>
-                                <span class="badge" :class="member.evolvable ? 'green' : 'muted'">
-                                  {{ member.status }}
-                                </span>
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </template>
-
-                  <template v-else-if="tab === 'subtasks'">
-                    <div v-if="!selectedTask.subtasks?.length" class="empty">
-                      <div class="empty-icon">◇</div>
-                      <div class="empty-title">{{ $t("evolution.subtasks.emptyTitle") }}</div>
-                      <div class="empty-text">{{ $t("evolution.subtasks.emptyText") }}</div>
-                    </div>
-                    <div v-else class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.subtasks.title") }}</div>
-                          <div class="card-sub">
-                            {{
-                              $t("evolution.subtasks.sub", {
-                                total: selectedTask.subtasks.length,
-                              })
-                            }}
-                          </div>
-                        </div>
-                      </div>
-                      <div class="card-body" style="padding: 0 8px 4px">
-                        <table class="grid">
-                          <thead>
-                            <tr>
-                              <th>{{ $t("evolution.subtasks.member") }}</th>
-                              <th>{{ $t("evolution.subtasks.type") }}</th>
-                              <th>{{ $t("evolution.subtasks.status") }}</th>
-                              <th>{{ $t("evolution.subtasks.attempts") }}</th>
-                              <th>{{ $t("evolution.subtasks.lastError") }}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr v-for="item in selectedTask.subtasks" :key="item.member_key">
-                              <td class="mono-sm">{{ item.member_key }}</td>
-                              <td>
-                                <span class="badge muted">{{ item.member_type }}</span>
-                              </td>
-                              <td>
-                                <span
-                                  class="badge"
-                                  :class="
-                                    item.status === 'succeeded'
-                                      ? 'green'
-                                      : item.status === 'failed'
-                                        ? 'red'
-                                        : 'amber'
-                                  "
-                                >
-                                  {{ item.status }}
-                                </span>
-                              </td>
-                              <td class="mono-sm">{{ item.attempts ?? 0 }}</td>
-                              <td class="goal-cell">{{ item.last_error || "—" }}</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </template>
-
-                  <template v-else-if="tab === 'evaluation'">
-                    <div
-                      v-if="
-                        !selectedTask.candidate &&
-                        !selectedTask.evaluation?.decision &&
-                        !selectedTask.adoption
-                      "
-                      class="empty"
-                    >
-                      <div class="empty-icon">◇</div>
-                      <div class="empty-title">{{ $t("evolution.evaluation.emptyTitle") }}</div>
-                      <div class="empty-text">{{ $t("evolution.evaluation.emptyText") }}</div>
-                    </div>
-                    <template v-else>
-                      <div class="card">
-                        <div class="card-head">
-                          <div>
-                            <div class="card-title">{{ $t("evolution.evaluation.title") }}</div>
-                            <div class="card-sub">
-                              {{
-                                selectedTask.evaluation?.candidate ||
-                                selectedTask.candidate_files?.length ||
-                                $t("evolution.evaluation.candidateFallback")
-                              }}
-                            </div>
-                          </div>
-                          <span
-                            v-if="selectedTask.evaluation?.decision"
-                            class="badge"
-                            :class="
-                              selectedTask.evaluation.decision === 'adopt'
-                                ? 'green'
-                                : selectedTask.evaluation.decision === 'reject'
-                                  ? 'red'
-                                  : 'amber'
-                            "
-                          >
-                            {{ selectedTask.evaluation.decision }}
-                          </span>
-                        </div>
-                        <div class="card-body">
-                          <div class="split">
-                            <div>
-                              <div class="kv">
-                                <span class="k">{{ $t("evolution.evaluation.base") }}</span>
-                                <span class="v">
-                                  {{
-                                    selectedTask.evaluation?.baseline ||
-                                    selectedTask.ability?.version ||
-                                    "—"
-                                  }}
-                                </span>
-                              </div>
-                              <div class="kv">
-                                <span class="k">{{ $t("evolution.evaluation.candidate") }}</span>
-                                <span class="v">
-                                  {{ selectedTask.evaluation?.candidate || "—" }}
-                                </span>
-                              </div>
-                              <div class="kv">
-                                <span class="k">{{ $t("evolution.evaluation.t1") }}</span>
-                                <span class="v">
-                                  {{
-                                    selectedTask.evaluation?.verification?.ok
-                                      ? $t("evolution.evaluation.passed")
-                                      : $t("evolution.evaluation.failed")
-                                  }}
-                                </span>
-                              </div>
-                            </div>
-                            <div>
-                              <div class="kv">
-                                <span class="k">{{ $t("evolution.evaluation.decision") }}</span>
-                                <span class="v">
-                                  {{ selectedTask.evaluation?.decision || "—" }}
-                                </span>
-                              </div>
-                              <div class="kv">
-                                <span class="k">{{ $t("evolution.evaluation.adopted") }}</span>
-                                <span class="v">
-                                  {{
-                                    selectedTask.adoption
-                                      ? selectedTask.adoption.version || "yes"
-                                      : "—"
-                                  }}
-                                </span>
-                              </div>
-                              <div class="kv">
-                                <span class="k">{{ $t("evolution.evaluation.files") }}</span>
-                                <span class="v">{{
-                                  selectedTask.candidate_files?.length || 0
-                                }}</span>
-                              </div>
-                            </div>
-                          </div>
-                          <div
-                            v-if="selectedTask.evaluation?.verification?.checks?.length"
-                            style="margin-top: 12px"
-                          >
-                            <div
-                              v-for="check in selectedTask.evaluation.verification.checks"
-                              :key="check.id"
-                              class="kv"
-                            >
-                              <span class="k">{{ check.id }}</span>
-                              <span class="v">{{ check.ok ? "✓" : "✗" }} {{ check.detail }}</span>
-                            </div>
-                          </div>
-                          <div
-                            v-if="selectedTask.evaluation?.verification?.violations?.length"
-                            class="callout"
-                            style="margin-top: 10px"
-                          >
-                            <div class="co-icon">!</div>
-                            <div>
-                              <div class="co-title">
-                                {{ $t("evolution.evaluation.t1Failed") }}
-                              </div>
-                              <div class="co-text">
-                                {{ selectedTask.evaluation.verification.violations.join("；") }}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                      <div class="card">
-                        <div class="card-head">
-                          <div>
-                            <div class="card-title">
-                              {{ $t("evolution.evaluation.adoptTitle") }}
-                            </div>
-                            <div class="card-sub">{{ $t("evolution.evaluation.adoptSub") }}</div>
-                          </div>
-                        </div>
-                        <div
-                          class="card-body tight"
-                          style="display: flex; gap: 8px; flex-wrap: wrap"
-                        >
-                          <button
-                            class="btn primary"
-                            type="button"
-                            :disabled="
-                              selectedTask.evaluation?.decision !== 'adopt' ||
-                              Boolean(selectedTask.adoption)
-                            "
-                            @click="adoptTask"
-                          >
-                            {{ $t("evolution.actions.adopt") }}
-                          </button>
-                          <button
-                            class="btn danger"
-                            type="button"
-                            :disabled="!selectedTask.adoption"
-                            @click="rollbackTask"
-                          >
-                            {{ $t("evolution.actions.rollback") }}
-                          </button>
-                          <span class="faint" style="font-size: 10px; align-self: center">
-                            {{
-                              selectedTask.adoption
-                                ? $t("evolution.evaluation.adoptedPrefix", {
-                                    version: selectedTask.adoption.version || "",
-                                  })
-                                : $t("evolution.evaluation.notAdopted")
-                            }}
-                          </span>
-                        </div>
-                      </div>
-                    </template>
-                  </template>
-
-                  <template v-else-if="tab === 'artifacts'">
-                    <div class="card">
-                      <div class="card-head">
-                        <div>
-                          <div class="card-title">{{ $t("evolution.artifacts.title") }}</div>
-                          <div class="card-sub">{{ $t("evolution.artifacts.sub") }}</div>
-                        </div>
-                        <span class="chip mono">
-                          {{
-                            $t("evolution.artifacts.files", {
-                              total: selectedTask.artifacts?.length || 0,
-                            })
-                          }}
-                        </span>
-                      </div>
-                      <div class="card-body tight">
-                        <div class="artifact-list">
-                          <div
-                            v-for="file in selectedTask.artifacts || []"
-                            :key="file"
-                            class="artifact"
-                          >
-                            <button
-                              class="file artifact-open"
-                              type="button"
-                              @click="openArtifactPreview(selectedTask, file)"
-                            >
-                              <span class="artifact-icon" aria-hidden="true">▤</span>
-                              <span class="artifact-path">{{ file }}</span>
-                            </button>
-                            <span class="size">{{ $t("evolution.artifacts.readOnly") }}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </template>
-                </div>
-              </div>
-
-              <aside class="inspector">
-                <div class="run-card">
-                  <div class="run-label">{{ $t("evolution.inspector.runControl") }}</div>
-                  <div class="run-model">
-                    {{
-                      selectedTask.live
-                        ? $t("evolution.inspector.live")
-                        : $t("evolution.inspector.demo")
-                    }}
-                  </div>
-                  <div class="run-state" :class="{ running: selectedTaskRunning }">
-                    <span class="pulse"></span>
-                    <span>
-                      {{
-                        selectedTaskRunning
-                          ? $t("evolution.inspector.running")
-                          : selectedTask.status === "rejected"
-                            ? $t("evolution.inspector.rejected")
-                            : selectedTask.status === "failed"
-                              ? $t("evolution.inspector.failed")
-                              : $t("evolution.inspector.waiting")
-                      }}
-                    </span>
-                  </div>
-                  <div class="run-actions">
-                    <button
-                      class="btn primary"
-                      type="button"
-                      :disabled="
-                        (selectedTaskTerminal && selectedTask.status !== 'failed') ||
-                        (selectedTaskRunning && selectedTask.status !== 'queued')
-                      "
-                      @click="selectedTask.status === 'failed' ? retryTask() : startTask()"
-                    >
-                      {{
-                        selectedTask.status === "failed"
-                          ? $t("evolution.actions.retry")
-                          : selectedTask.status === "created" || selectedTask.status === "queued"
-                            ? $t("evolution.actions.start")
-                            : selectedTaskRunning
-                              ? $t("evolution.actions.running")
-                              : selectedTaskTerminal
-                                ? $t("evolution.actions.ended")
-                                : $t("evolution.actions.start")
-                      }}
-                    </button>
-                    <button
-                      class="btn danger"
-                      type="button"
-                      :disabled="!selectedTaskRunning"
-                      @click="cancelTask"
-                    >
-                      {{ $t("evolution.actions.cancelRun") }}
-                    </button>
-                    <button class="btn" type="button" @click="refreshSelected">
-                      {{ $t("evolution.actions.refresh") }}
-                    </button>
-                  </div>
-                  <div class="run-hint">
-                    {{
-                      selectedTaskTerminal
-                        ? $t("evolution.inspector.hintTerminal")
-                        : selectedTask.live
-                          ? $t("evolution.inspector.hintLive")
-                          : $t("evolution.inspector.hintDemo")
-                    }}
-                  </div>
-                </div>
-
-                <div class="card">
-                  <div class="card-head">
-                    <div>
-                      <div class="card-title">{{ $t("evolution.logs.title") }}</div>
-                      <div class="card-sub">{{ $t("evolution.logs.sub") }}</div>
-                    </div>
-                  </div>
-                  <div class="card-body tight">
-                    <div v-if="!selectedTask.logs?.length" class="empty" style="padding: 18px">
-                      <div class="empty-text">{{ $t("evolution.logs.empty") }}</div>
-                    </div>
-                    <div v-else class="log">
-                      <div
-                        v-for="(log, index) in selectedTask.logs"
-                        :key="index"
-                        class="log-row"
-                        :class="log.cls"
-                      >
-                        <span class="log-time">{{ log.t }}</span>
-                        <span class="log-dot"></span>
-                        <span class="log-text">{{ log.text }}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="card">
-                  <div class="card-head">
-                    <div>
-                      <div class="card-title">{{ $t("evolution.artifacts.title") }}</div>
-                      <div class="card-sub">{{ $t("evolution.artifacts.shortSub") }}</div>
-                    </div>
-                  </div>
-                  <div class="card-body tight">
-                    <button
-                      v-for="file in (selectedTask.artifacts || []).slice(0, 6)"
-                      :key="file"
-                      class="artifact artifact-open"
-                      type="button"
-                      @click="openArtifactPreview(selectedTask, file)"
-                    >
-                      <span class="artifact-icon" aria-hidden="true">▤</span>
-                      <span class="artifact-path">{{ file }}</span>
-                    </button>
-                    <div
-                      v-if="!(selectedTask.artifacts || []).length"
-                      class="faint"
-                      style="font-size: 10px"
-                    >
-                      {{ $t("evolution.artifacts.none") }}
-                    </div>
-                  </div>
-                </div>
-              </aside>
+            <EvolutionTaskView
+              v-if="selectedView"
+              :view="selectedView"
+              :busy="selectedTaskRunning"
+              :live="live"
+              @start="startTask"
+              @retry="retryTask"
+              @cancel="cancelTask"
+              @adopt="adoptTask"
+              @rollback="rollbackTask"
+              @refresh="refreshSelected()"
+            />
+            <div v-else class="empty" style="margin-top: 16vh">
+              <div class="empty-icon">◇</div>
+              <div class="empty-title">{{ $t("evolution.detail.loading") }}</div>
+              <div class="empty-text">{{ apiError || $t("evolution.task.noneText") }}</div>
             </div>
           </template>
         </main>
       </div>
-    </div>
 
-    <div v-if="artifactPreview.open" class="overlay open" @click.self="closeArtifactPreview">
-      <div class="modal artifact-preview" role="dialog" aria-modal="true">
-        <div class="modal-head">
-          <div>
-            <div class="modal-title">{{ $t("evolution.artifacts.preview") }}</div>
-            <div class="modal-sub mono">{{ artifactPreview.path }}</div>
-          </div>
-          <button
-            class="btn icon"
-            type="button"
-            :aria-label="$t('evolution.actions.close')"
-            @click="closeArtifactPreview"
-          >
-            ×
-          </button>
-        </div>
-        <div class="modal-body artifact-preview-body">
-          <div v-if="artifactPreview.loading" class="catalog-empty">
-            {{ $t("evolution.artifacts.loading") }}
-          </div>
-          <div v-else-if="artifactPreview.error" class="catalog-empty">
-            {{
-              $t("evolution.artifacts.loadFailed", {
-                message: artifactPreview.error,
-              })
-            }}
-          </div>
-          <pre v-else class="artifact-preview-code">{{ artifactPreview.content }}</pre>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="taskModalOpen" class="overlay open" @click.self="closeTaskModal">
-      <div class="modal wide" role="dialog" aria-modal="true">
-        <div class="modal-head">
-          <div>
-            <div class="modal-title">{{ $t("evolution.modal.title") }}</div>
-            <div class="modal-sub">{{ $t("evolution.modal.sub") }}</div>
-          </div>
-          <button
-            class="btn icon"
-            type="button"
-            :aria-label="$t('evolution.actions.close')"
-            @click="closeTaskModal"
-          >
-            ×
-          </button>
-        </div>
-        <div class="modal-body">
-          <div class="catalog-grid">
-            <div class="catalog-panel">
-              <div class="catalog-head">
-                <span class="catalog-title">{{ $t("evolution.modal.trajectories") }}</span>
-                <span class="catalog-count">
-                  {{ $t("evolution.modal.selected", { n: selectedSessions.size }) }}
-                </span>
-              </div>
-              <div class="catalog-tools">
-                <div class="search">
-                  <span>⌕</span>
-                  <input
-                    v-model="catalogSearch"
-                    :placeholder="$t('evolution.modal.search')"
-                    autocomplete="off"
-                  />
-                </div>
-                <button
-                  class="btn"
-                  type="button"
-                  style="height: 28px; padding: 0 8px; font-size: 10px"
-                  @click="selectVisible"
-                >
-                  {{ $t("evolution.actions.selectVisible") }}
-                </button>
-              </div>
-              <div class="catalog-list">
-                <div v-if="catalogLoading" class="catalog-empty">
-                  {{ $t("evolution.modal.loadingTrajectories") }}
-                </div>
-                <div v-else-if="catalogError" class="catalog-empty">
-                  {{ $t("evolution.modal.loadFailed", { message: catalogError }) }}
-                </div>
-                <div v-else-if="!filteredTrajectories.length" class="catalog-empty">
-                  {{ $t("evolution.modal.noMatch") }}
-                </div>
-                <template v-else>
-                  <template v-for="group in trajectoryGroups" :key="group.projectId">
-                    <div class="catalog-group">
-                      {{
-                        $t("evolution.modal.projectGroup", {
-                          project: group.label,
-                          n: group.items.length,
-                        })
-                      }}
-                    </div>
-                    <label
-                      v-for="item in group.items"
-                      :key="item.session_id"
-                      class="trajectory-row"
-                      :class="{ checked: selectedSessions.has(trajectoryKey(item)) }"
-                    >
-                      <input
-                        type="checkbox"
-                        :checked="selectedSessions.has(trajectoryKey(item))"
-                        @change="toggleSession(item)"
-                      />
-                      <span>
-                        <span class="trajectory-title">{{ item.title || "—" }}</span>
-                        <span class="trajectory-meta">
-                          <span>{{ item.session_id }}</span>
-                          <span class="faint">·</span>
-                          <span>
-                            {{ $t("evolution.modal.nodes", { n: item.node_count ?? 0 }) }}
-                          </span>
-                          <span class="faint">·</span>
-                          <span>{{ (item.ability_names || []).slice(0, 3).join(", ") }}</span>
-                        </span>
-                      </span>
-                      <span class="trajectory-time">{{ shortDateTime(item.updated_at) }}</span>
-                    </label>
-                  </template>
-                </template>
-              </div>
+      <div v-if="taskModalOpen" class="overlay open" @click.self="closeTaskModal">
+        <div class="modal wide" role="dialog" aria-modal="true">
+          <div class="modal-head">
+            <div>
+              <div class="modal-title">{{ $t("evolution.modal.title") }}</div>
+              <div class="modal-sub">{{ $t("evolution.modal.sub") }}</div>
             </div>
-
-            <div class="catalog-panel">
-              <div class="catalog-head">
-                <span class="catalog-title">{{ $t("evolution.modal.abilities") }}</span>
-                <span class="catalog-count">{{ catalog.abilities.length }}</span>
-              </div>
-              <div class="catalog-list">
-                <div v-if="catalogLoading" class="catalog-empty">
-                  {{ $t("evolution.modal.loadingAbilities") }}
+            <button
+              class="btn icon"
+              type="button"
+              :aria-label="$t('evolution.actions.close')"
+              @click="closeTaskModal"
+            >
+              ×
+            </button>
+          </div>
+          <div class="modal-body">
+            <div class="catalog-grid">
+              <div class="catalog-panel">
+                <div class="catalog-head">
+                  <span class="catalog-title">{{ $t("evolution.modal.trajectories") }}</span>
+                  <span class="catalog-count">
+                    {{ $t("evolution.modal.selected", { n: selectedSessions.size }) }}
+                  </span>
                 </div>
-                <div v-else-if="!catalog.abilities.length" class="catalog-empty">
-                  {{ $t("evolution.modal.noAbility") }}
-                </div>
-                <div v-else class="ability-list">
-                  <label
-                    v-for="item in catalog.abilities"
-                    :key="item.full_name"
-                    class="ability-option"
-                    :class="{ checked: selectedAbility === item.full_name }"
-                  >
+                <div class="catalog-tools">
+                  <div class="search">
+                    <span>⌕</span>
                     <input
-                      type="radio"
-                      name="ability"
-                      :checked="selectedAbility === item.full_name"
-                      @change="selectAbility(item.full_name)"
+                      v-model="catalogSearch"
+                      :placeholder="$t('evolution.modal.search')"
+                      autocomplete="off"
                     />
-                    <span>
-                      <span class="ability-name">{{ item.full_name }}</span>
-                      <span class="ability-title">{{ item.title || "" }}</span>
-                      <span class="ability-meta">
+                  </div>
+                  <button
+                    class="btn"
+                    type="button"
+                    style="height: 28px; padding: 0 8px; font-size: 10px"
+                    @click="selectVisible"
+                  >
+                    {{ $t("evolution.actions.selectVisible") }}
+                  </button>
+                </div>
+                <div class="catalog-list">
+                  <div v-if="catalogLoading" class="catalog-empty">
+                    {{ $t("evolution.modal.loadingTrajectories") }}
+                  </div>
+                  <div v-else-if="catalogError" class="catalog-empty">
+                    {{ $t("evolution.modal.loadFailed", { message: catalogError }) }}
+                  </div>
+                  <div v-else-if="!filteredTrajectories.length" class="catalog-empty">
+                    {{ $t("evolution.modal.noMatch") }}
+                  </div>
+                  <template v-else>
+                    <template v-for="group in trajectoryGroups" :key="group.projectId">
+                      <div class="catalog-group">
                         {{
-                          $t("evolution.modal.skillsMembers", {
-                            version: item.version,
-                            skills: item.skill_count ?? 0,
-                            members: item.member_count ?? 0,
+                          $t("evolution.modal.projectGroup", {
+                            project: group.label,
+                            n: group.items.length,
                           })
                         }}
-                      </span>
-                    </span>
-                  </label>
+                      </div>
+                      <label
+                        v-for="item in group.items"
+                        :key="item.session_id"
+                        class="trajectory-row"
+                        :class="{ checked: selectedSessions.has(trajectoryKey(item)) }"
+                      >
+                        <input
+                          type="checkbox"
+                          :checked="selectedSessions.has(trajectoryKey(item))"
+                          @change="toggleSession(item)"
+                        />
+                        <span>
+                          <span class="trajectory-title">{{ item.title || "—" }}</span>
+                          <span class="trajectory-meta">
+                            <span>{{ item.session_id }}</span>
+                            <span class="faint">·</span>
+                            <span>
+                              {{ $t("evolution.modal.nodes", { n: item.node_count ?? 0 }) }}
+                            </span>
+                            <span class="faint">·</span>
+                            <span>{{ (item.ability_names || []).slice(0, 3).join(", ") }}</span>
+                          </span>
+                        </span>
+                        <span class="trajectory-time">{{ shortDateTime(item.updated_at) }}</span>
+                      </label>
+                    </template>
+                  </template>
                 </div>
               </div>
-              <div style="padding: 0 10px 10px">
-                <div class="field">
-                  <label for="modelEndpoint">{{ $t("evolution.modal.models") }}</label>
-                  <select id="modelEndpoint" v-model="modelEndpoint">
-                    <option v-for="model in catalog.models" :key="model.name" :value="model.name">
-                      {{ model.name }} · {{ model.model_name }}
-                    </option>
-                    <option value="__custom">{{ $t("evolution.modal.custom") }}</option>
-                  </select>
+
+              <div class="catalog-panel">
+                <div class="catalog-head">
+                  <span class="catalog-title">{{ $t("evolution.modal.abilities") }}</span>
+                  <span class="catalog-count">{{ catalog.abilities.length }}</span>
                 </div>
-                <div v-if="customModelActive" class="field" style="margin-top: 8px">
-                  <label for="customModel">{{ $t("evolution.modal.customEndpoint") }}</label>
-                  <input
-                    id="customModel"
-                    v-model="customModel"
-                    :placeholder="$t('evolution.modal.customEndpoint')"
-                  />
+                <div class="catalog-list">
+                  <div v-if="catalogLoading" class="catalog-empty">
+                    {{ $t("evolution.modal.loadingAbilities") }}
+                  </div>
+                  <div v-else-if="!catalog.abilities.length" class="catalog-empty">
+                    {{ $t("evolution.modal.noAbility") }}
+                  </div>
+                  <div v-else class="ability-list">
+                    <label
+                      v-for="item in catalog.abilities"
+                      :key="item.full_name"
+                      class="ability-option"
+                      :class="{ checked: selectedAbility === item.full_name }"
+                    >
+                      <input
+                        type="radio"
+                        name="ability"
+                        :checked="selectedAbility === item.full_name"
+                        @change="selectAbility(item.full_name)"
+                      />
+                      <span>
+                        <span class="ability-name">{{ item.full_name }}</span>
+                        <span class="ability-title">{{ item.title || "" }}</span>
+                        <span class="ability-meta">
+                          {{
+                            $t("evolution.modal.skillsMembers", {
+                              version: item.version,
+                              skills: item.skill_count ?? 0,
+                              members: item.member_count ?? 0,
+                            })
+                          }}
+                        </span>
+                      </span>
+                    </label>
+                  </div>
                 </div>
-                <div class="field" style="margin-top: 8px">
-                  <label for="runMode">{{ $t("evolution.modal.runMode") }}</label>
-                  <select id="runMode" v-model="runMode">
-                    <option value="full">{{ $t("evolution.modal.modeFull") }}</option>
-                    <option value="ingest">{{ $t("evolution.modal.modeIngest") }}</option>
-                  </select>
-                </div>
-                <div class="field" style="margin-top: 8px">
-                  <label for="taskId">
-                    {{ $t("evolution.modal.taskId") }}
-                    <span class="faint">{{ $t("evolution.modal.optional") }}</span>
-                  </label>
-                  <input
-                    id="taskId"
-                    v-model="taskId"
-                    :placeholder="$t('evolution.modal.taskIdPlaceholder')"
-                  />
+                <div style="padding: 0 10px 10px">
+                  <div class="field">
+                    <label for="modelEndpoint">{{ $t("evolution.modal.models") }}</label>
+                    <select id="modelEndpoint" v-model="modelEndpoint">
+                      <option v-for="model in catalog.models" :key="model.name" :value="model.name">
+                        {{ model.name }} · {{ model.model_name }}
+                      </option>
+                      <option value="__custom">{{ $t("evolution.modal.custom") }}</option>
+                    </select>
+                  </div>
+                  <div v-if="customModelActive" class="field" style="margin-top: 8px">
+                    <label for="customModel">{{ $t("evolution.modal.customEndpoint") }}</label>
+                    <input
+                      id="customModel"
+                      v-model="customModel"
+                      :placeholder="$t('evolution.modal.customEndpoint')"
+                    />
+                  </div>
+                  <div class="field" style="margin-top: 8px">
+                    <label for="runMode">{{ $t("evolution.modal.runMode") }}</label>
+                    <select id="runMode" v-model="runMode">
+                      <option value="full">{{ $t("evolution.modal.modeFull") }}</option>
+                      <option value="ingest">{{ $t("evolution.modal.modeIngest") }}</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin-top: 8px">
+                    <label for="taskId">
+                      {{ $t("evolution.modal.taskId") }}
+                      <span class="faint">{{ $t("evolution.modal.optional") }}</span>
+                    </label>
+                    <input
+                      id="taskId"
+                      v-model="taskId"
+                      :placeholder="$t('evolution.modal.taskIdPlaceholder')"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="selection-bar">
-            <span>
-              {{
-                canCreate
-                  ? $t("evolution.modal.selectionReady")
-                  : $t("evolution.modal.selectionHint")
-              }}
-            </span>
-            <span>
-              <b>{{ selectedSessions.size }}</b>
-              {{ $t("evolution.modal.trajectoryCount") }}
-              <b>{{ selectedProjectCount }}</b>
-              {{ $t("evolution.modal.projectCount") }}
-              <b>{{ selectedAbilityName || "—" }}</b>
-            </span>
+            <div class="selection-bar">
+              <span>
+                {{
+                  canCreate
+                    ? $t("evolution.modal.selectionReady")
+                    : $t("evolution.modal.selectionHint")
+                }}
+              </span>
+              <span>
+                <b>{{ selectedSessions.size }}</b>
+                {{ $t("evolution.modal.trajectoryCount") }}
+                <b>{{ selectedProjectCount }}</b>
+                {{ $t("evolution.modal.projectCount") }}
+                <b>{{ selectedAbilityName || "—" }}</b>
+              </span>
+            </div>
+            <div v-if="formError" class="form-error show">{{ formError }}</div>
           </div>
-          <div v-if="formError" class="form-error show">{{ formError }}</div>
-        </div>
-        <div class="modal-foot">
-          <button class="btn" type="button" @click="closeTaskModal">
-            {{ $t("evolution.actions.cancel") }}
-          </button>
-          <button
-            class="btn"
-            type="button"
-            :disabled="!canCreate || submitting"
-            @click="createTask()"
-          >
-            {{ submitting ? $t("evolution.actions.creating") : $t("evolution.actions.create") }}
-          </button>
-          <button
-            class="btn primary"
-            type="button"
-            :disabled="!canCreate || submitting"
-            @click="createTask(true)"
-          >
-            {{
-              submitting ? $t("evolution.actions.creating") : $t("evolution.actions.createAndStart")
-            }}
-          </button>
+          <div class="modal-foot">
+            <button class="btn" type="button" @click="closeTaskModal">
+              {{ $t("evolution.actions.cancel") }}
+            </button>
+            <button
+              class="btn"
+              type="button"
+              :disabled="!canCreate || submitting"
+              @click="createTask()"
+            >
+              {{ submitting ? $t("evolution.actions.creating") : $t("evolution.actions.create") }}
+            </button>
+            <button
+              class="btn primary"
+              type="button"
+              :disabled="!canCreate || submitting"
+              @click="createTask(true)"
+            >
+              {{
+                submitting
+                  ? $t("evolution.actions.creating")
+                  : $t("evolution.actions.createAndStart")
+              }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -2295,6 +1177,9 @@ onUnmounted(() => {
 
 <style scoped>
 .evolution-page.is-embedded {
+  container-name: evolution-page;
+  container-type: inline-size;
+
   --bg: var(--color-bg);
   --bg-elevated: var(--color-surface-2);
   --panel: var(--color-surface);
@@ -2356,9 +1241,9 @@ onUnmounted(() => {
   display: flex;
   flex: 0 0 auto;
   gap: var(--spacing-4);
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: var(--spacing-4) var(--spacing-4) var(--spacing-3);
+  align-items: center;
+  justify-content: flex-end;
+  padding: var(--spacing-2) var(--spacing-4);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-bg);
 }
@@ -2404,6 +1289,33 @@ onUnmounted(() => {
 
   .evolution-page.is-embedded .content-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container evolution-page (max-width: 980px) {
+  .evolution-page.is-embedded .shell {
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+  }
+
+  .evolution-page.is-embedded .workspace {
+    padding: var(--spacing-3);
+  }
+}
+
+@container evolution-page (max-width: 720px) {
+  .evolution-page.is-embedded .shell {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .evolution-page.is-embedded .sidebar {
+    max-height: 13rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .evolution-page.is-embedded .task-list {
+    max-height: 8rem;
   }
 }
 

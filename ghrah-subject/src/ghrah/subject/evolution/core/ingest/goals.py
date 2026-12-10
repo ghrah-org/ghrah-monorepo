@@ -34,8 +34,23 @@ from ghrah.subject.evolution.core.domain.models import (
     SessionTrajectory,
 )
 from ghrah.subject.evolution.core.domain.ports import GoalJudge
+from ghrah.subject.evolution.core.progress import progress
 
 logger = logging.getLogger(__name__)
+
+_FILTER_STATUS_ZH = {
+    "included": "纳入",
+    "excluded": "排除",
+    "needs_review": "待复核",
+}
+_CONFIDENCE_ZH = {"high": "高", "medium": "中", "low": "低"}
+
+
+def _display(value: object, labels: dict[str, str]) -> str:
+    """日志里同时保留中文含义和原始枚举，方便人读也方便对照报告。"""
+    text = str(value)
+    return f"{labels[text]}({text})" if text in labels else text
+
 
 __all__ = ["EXCLUDE_RATIO_THRESHOLD", "identify_goals"]
 
@@ -196,9 +211,15 @@ def identify_goals(
         raise GoalDecisionError("exclude_ratio_threshold 必须在 [0, 1] 内")
     records: list[GoalRecord] = []
     total_trajectories = len(trajectories)
-    for index, trajectory in enumerate(trajectories, start=1):
+    trajectories_with_progress = progress(
+        trajectories,
+        desc="P0 目标判定",
+        total=total_trajectories,
+        unit="条轨迹",
+    )
+    for index, trajectory in enumerate(trajectories_with_progress, start=1):
         logger.info(
-            "P0 %s/%s start traj=%s session=%s",
+            "P0 目标判定 %s/%s 开始 轨迹=%s 会话=%s",
             index,
             total_trajectories,
             trajectory.traj_id,
@@ -211,13 +232,13 @@ def identify_goals(
             filter_status=_filter_status(decision),
         )
         logger.info(
-            "P0 %s/%s done traj=%s status=%s relevant=%s confidence=%s",
+            "P0 目标判定 %s/%s 完成 轨迹=%s 状态=%s 相关=%s 置信度=%s",
             index,
             total_trajectories,
             trajectory.traj_id,
-            record.filter_status,
-            decision.relevant,
-            decision.confidence,
+            _display(record.filter_status, _FILTER_STATUS_ZH),
+            "是" if decision.relevant else "否",
+            _display(decision.confidence, _CONFIDENCE_ZH),
         )
         records.append(record)
         if trajectory_root is not None:

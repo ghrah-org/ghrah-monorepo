@@ -34,6 +34,28 @@ class _FakeService:
             raise TaskNotFoundError("任务不存在")
         return {"task_id": task_id, "status": "created"}
 
+    def get_view(self, task_id: str) -> dict[str, Any]:
+        if task_id == "missing":
+            raise TaskNotFoundError("任务不存在")
+        return {
+            "schema_version": "evolution.task-view/1",
+            "task": {"task_id": task_id, "status": "created"},
+            "stages": {},
+            "etag": '"sha256:demo"',
+        }
+
+    def list_task_summaries(
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "items": [{"task_id": "t1", "status": "created"}],
+            "next_cursor": None,
+        }
+
     async def start(self, task_id: str) -> dict[str, Any]:
         return {"task_id": task_id, "job": "started"}
 
@@ -119,7 +141,23 @@ def test_router_contract(tmp_path: Path) -> None:
     assert client.get("/api/v1/evolution/catalog/trajectories").status_code == 200
     assert client.get("/api/v1/evolution/catalog/abilities").status_code == 200
     assert client.get("/api/v1/evolution/models").status_code == 200
-    assert client.get("/api/v1/evolution/tasks").status_code == 200
+    summary = client.get("/api/v1/evolution/tasks")
+    assert summary.status_code == 200
+    assert summary.json()["items"][0]["task_id"] == "t1"
+    assert summary.json()["next_cursor"] is None
+    full = client.get("/api/v1/evolution/tasks", params={"view": "full"})
+    assert full.status_code == 200
+    assert full.json() == [{"task_id": "t1", "status": "created"}]
+    view = client.get("/api/v1/evolution/tasks/t1/view")
+    assert view.status_code == 200
+    assert view.headers["etag"] == '"sha256:demo"'
+    cached = client.get(
+        "/api/v1/evolution/tasks/t1/view",
+        headers={"If-None-Match": view.headers["etag"]},
+    )
+    assert cached.status_code == 304
+    assert cached.content == b""
+    assert client.get("/api/v1/evolution/tasks/missing/view").status_code == 404
     assert client.get("/api/v1/evolution/tasks/missing").status_code == 404
     started = client.post("/api/v1/evolution/tasks/t1/start")
     assert started.status_code == 202
@@ -134,6 +172,5 @@ def test_router_contract(tmp_path: Path) -> None:
     assert client.post("/api/v1/evolution/tasks/t1/rollback").status_code == 202
     assert client.post("/api/v1/evolution/tasks/t1/cancel").status_code == 202
     artifact = client.get("/api/v1/evolution/tasks/t1/artifacts/task.json")
-    assert artifact.status_code == 200
-    assert artifact.content == b"{}\n"
+    assert artifact.status_code == 404
     assert client.get("/api/v1/evolution/config").status_code == 200

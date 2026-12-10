@@ -11,9 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
-from pathlib import Path
 from typing import Any
 
 from ghrah.subject.evolution.core.domain.models import GoalRecord, MemberBase, SessionTrajectory
@@ -21,8 +18,6 @@ from ghrah.subject.evolution.core.domain.models import GoalRecord, MemberBase, S
 __all__ = [
     "build_eval_split",
     "build_participation",
-    "write_eval_split",
-    "write_participation",
 ]
 
 _HOLDOUT_RATIO = 0.3
@@ -31,23 +26,6 @@ _HOLDOUT_RATIO = 0.3
 def _digest(value: Any) -> str:
     text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _write_json(path: str | Path, value: Any) -> None:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp_name = tempfile.mkstemp(prefix=".json.", suffix=".tmp", dir=target.parent)
-    os.close(handle)
-    temp = Path(temp_name)
-    try:
-        temp.write_text(
-            json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(temp, target)
-    except OSError:
-        temp.unlink(missing_ok=True)
-        raise
 
 
 def _member_usage(
@@ -97,6 +75,7 @@ def build_participation(
         total_called = 0
         total_failed = 0
         involved = 0
+        involved_ids: list[str] = []
         for trajectory in trajectories:
             loaded, called, failed = _member_usage(trajectory, ability_full_name, base.key)
             total_loaded += loaded
@@ -104,6 +83,7 @@ def build_participation(
             total_failed += failed
             if loaded or called:
                 involved += 1
+                involved_ids.append(trajectory.traj_id)
         can_evolve, status, reason = _status_for(base.type)
         if involved:
             participating += 1
@@ -117,6 +97,9 @@ def build_participation(
                 "type": base.type,
                 "member_sha256": base.sha256,
                 "participating_trajectories": involved,
+                # 精确到轨迹包的参与集合；pipeline 用它把成员子任务裁剪到
+                # 真正参与过的轨迹，避免成员分析层重新扫描全量轨迹。
+                "participating_traj_ids": involved_ids,
                 "evidence": {
                     "loaded": total_loaded,
                     "called": total_called,
@@ -138,11 +121,6 @@ def build_participation(
             "skipped": skipped,
         },
     }
-
-
-def write_participation(path: str | Path, report: dict[str, Any]) -> None:
-    """原子写出 `participation.json`。"""
-    _write_json(path, report)
 
 
 def _holdout(session_id: str, task_id: str) -> bool:
@@ -189,8 +167,3 @@ def build_eval_split(
     }
     payload["sha256"] = _digest(payload)
     return payload
-
-
-def write_eval_split(path: str | Path, split: dict[str, Any]) -> None:
-    """原子写出 `eval_split.json`。"""
-    _write_json(path, split)
