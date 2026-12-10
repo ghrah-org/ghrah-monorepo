@@ -374,7 +374,7 @@ class TurnExecutor:
         address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
         token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
         try:
-            result = await signal.work(self._invoke_managed_tool(claim, tool, call))
+            result = await signal.work(self._invoke_managed_tool(claim, tool, call, address))
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
             value = result
@@ -441,10 +441,12 @@ class TurnExecutor:
         raise _WaitingForInputError(turn)
 
     async def _invoke_managed_tool(
-        self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall
+        self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall, address: ManagedCallAddress
     ) -> JsonValue | TurnCompletion:
         self._messages.require_claim(claim)
-        return await self._abilities.execute(claim.run, tool, call.arguments, managed=True)
+        return await self._abilities.execute(
+            claim.run, tool, call.arguments, managed=True, address=address
+        )
 
     def _settle_managed_tool(
         self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None

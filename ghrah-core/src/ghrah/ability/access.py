@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from uuid import uuid4
 
 from ghrah.ability.catalog import AbilityCatalog, require_member
+from ghrah.ability.component_tools import ComponentTools
 from ghrah.ability.records import (
     BoundTool,
     GrantDecision,
@@ -18,6 +19,7 @@ from ghrah.ability.records import (
     valid_model_tool_name,
 )
 from ghrah.agents.directory import AgentRun, require_agent, require_run
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
 from ghrah.errors import CoreError
@@ -70,6 +72,7 @@ class AbilityAccess:
         self._effects: frozenset[ToolRef] = frozenset()
         self._planners: dict[ToolRef, ToolPlanner] = {}
         self.catalog = AbilityCatalog(db)
+        self.component_tools = ComponentTools(self.catalog)
 
     def replace_package_members(
         self,
@@ -97,7 +100,7 @@ class AbilityAccess:
 
     def managed_declarable(self, ref: ToolRef) -> bool:
         """核对 Core 是否认可该版本的受管工具声明。"""
-        return ref in self._managed_declarations
+        return ref in self._managed_declarations or self.component_tools.declares(ref)
 
     def managed_planner(self, ref: ToolRef) -> ToolPlanner | None:
         """返回受信宿主为当前工具提供的启动前试算入口。"""
@@ -105,14 +108,14 @@ class AbilityAccess:
 
     def trusted_managed(self, ref: ToolRef) -> bool:
         """检查当前是否装配经验证的受管入口。"""
-        return ref in self._readonly or ref in self._effects
+        return ref in self._readonly or ref in self._effects or self.component_tools.online(ref)
 
     def trusted_managed_effect(self, ref: ToolRef) -> bool:
         """检查当前是否装配有独立提交边界的受管效果入口。"""
         return ref in self._effects
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
-        if self.conversation_available(ref):
+        if self.conversation_available(ref) or self.component_tools.declares(ref):
             return None
         return self._package_handlers.get(ref) or self._handlers.get(ref)
 
@@ -291,6 +294,7 @@ class AbilityAccess:
         arguments: dict[str, JsonValue],
         *,
         managed: bool = False,
+        address: ManagedCallAddress | None = None,
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
         require_run(self._db, run)
@@ -305,6 +309,10 @@ class AbilityAccess:
                 raise CoreError("ABILITY_DENIED", "受管工具声明已变更")
             if not self.trusted_managed(ref):
                 raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
+            if self.component_tools.declares(ref):
+                if address is None:
+                    raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")
+                return await self.component_tools.execute(ref, address, arguments)
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(
