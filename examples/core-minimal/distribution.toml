@@ -43,6 +43,10 @@ scheme = "runtime"
 path = "/scheme/core/executors"
 scheme = "registry"
 
+[services.core-runtime.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
+
 [settings.core-runtime]
 model_url = "http://127.0.0.1:11434/v1/chat/completions"
 model_name = "local-model"
@@ -52,3 +56,9 @@ kind = "instance-path"
 base = "data"
 path = "core"
 to = "/data_dir"
+
+[projections.core-runtime.ability-install-root]
+kind = "instance-path"
+base = "data"
+path = "abilities"
+to = "/ability_install_root"

@@ -1,14 +1,31 @@
 """Core Ability 应用服务的版本化管理动作。"""
 
+import re
 from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
+from ghrah.ability.records import MAX_MODEL_TOOLS, ToolRef
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
+
+ACTIONS = (
+    "catalog_list",
+    "catalog_groups",
+    "catalog_member",
+    "catalog_profile",
+    "catalog_reload",
+    "agent_list",
+    "ability_inspect",
+    "ability_grant",
+    "ability_revoke",
+    "ability_bind",
+    "ability_unbind",
+    "ability_bindings",
+    "ability_bindings_replace",
+)
 
 PAGE_SIZE = 20
 
@@ -41,6 +58,8 @@ class AbilityApi:
             "ability_revoke": self.revoke,
             "ability_bind": self.bind,
             "ability_unbind": self.unbind,
+            "ability_bindings": self.binding_snapshot,
+            "ability_bindings_replace": self.replace_bindings,
         }
         self._handlers = {name: (handler, signature(handler)) for name, handler in handlers.items()}
 
@@ -90,10 +109,29 @@ class AbilityApi:
         ref = ToolRef(package, version, "profile")
         return _result(self._library.profile(ref.package, ref.version))
 
-    def catalog_reload(self) -> ProviderResult:
+    def catalog_reload(
+        self, *, package: str | None = None, version: str | None = None
+    ) -> ProviderResult:
         """重新装配实际安装目录。"""
+        if (package is None) != (version is None):
+            raise CoreError("INVALID_ARGUMENT", "校验单个版本时需同时指定包和版本")
+        ref = ToolRef(package, version, "profile") if package is not None else None
         changed = self._library.reload(refresh_connections=True)
-        return _result({"reloaded": True}, changed)
+        result = {"reloaded": True}
+        if ref is not None:
+            try:
+                profile = self._library.profile(ref.package, ref.version)
+            except CoreError as exc:
+                if exc.code != "NOT_FOUND":
+                    raise
+                profile = {"problem": "NOT_FOUND", "verify": None}
+            result.update(
+                package=ref.package,
+                version=ref.version,
+                problem=profile["problem"],
+                package_digest=(profile["verify"] or {}).get("package_digest"),
+            )
+        return _result(result, changed)
 
     def agent_list(self, *, cursor: str | None = None) -> ProviderResult:
         """读取用于授权和绑定界面的 Core Agent 身份。"""
@@ -155,7 +193,11 @@ class AbilityApi:
         state = self._library.state(tool)
         if state is None or not state.bindable:
             raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
-        existing = access.bindings(agent_id, tool)
+        existing = {
+            binding.name
+            for binding in access.authorized_tools(agent_id, defaults_only=True)
+            if binding.ref == tool
+        }
         bound = access.bind(agent_id, name, tool)
         return _result({"binding_id": bound.binding_id, "name": bound.name}, name not in existing)
 
@@ -165,3 +207,30 @@ class AbilityApi:
         identifier(name, "工具绑定名")
         changed = self._core.abilities.unbind(agent_id, name)
         return _result({"unbound": changed}, changed)
+
+    def binding_snapshot(self, *, agent_id: str) -> ProviderResult:
+        """读取 Agent 的默认工具配置和版本。"""
+        identifier(agent_id, "Agent 标识")
+        return _result(self._core.abilities.binding_snapshot(agent_id))
+
+    def replace_bindings(
+        self, *, agent_id: str, expected_version: str, bindings: list
+    ) -> ProviderResult:
+        """原子更新默认工具配置，缺省别名取精确成员键。"""
+        identifier(agent_id, "Agent 标识")
+        if not isinstance(expected_version, str) or not re.fullmatch(
+            r"[a-f0-9]{64}", expected_version
+        ):
+            raise CoreError("INVALID_ARGUMENT", "默认工具配置版本无效")
+        if not isinstance(bindings, list) or len(bindings) > MAX_MODEL_TOOLS:
+            raise CoreError("INVALID_ARGUMENT", "默认工具绑定列表无效")
+        desired = []
+        for item in bindings:
+            if not isinstance(item, dict) or item.keys() not in ({"ref"}, {"ref", "name"}):
+                raise CoreError("INVALID_ARGUMENT", "默认绑定必须包含精确成员和可选工具名")
+            ref = _ref(item["ref"])
+            desired.append((item.get("name", ref.member), ref))
+        result, changed = self._core.abilities.replace_bindings(
+            agent_id, expected_version, tuple(desired)
+        )
+        return _result(result, changed)

@@ -4,15 +4,16 @@ import asyncio
 import json
 import os
 import sqlite3
+from collections.abc import Sequence
 from contextlib import suppress
 
+from ghrah_core.project_runtime.manager_contract import MANAGER_ACTIONS, TURN_ADMISSION
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
-from .agent_manager_contract import MANAGER_ACTIONS, TURN_ADMISSION
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -152,6 +153,7 @@ class ProjectAgents:
                 "IDEMPOTENCY_CONFLICT",
                 "AGENT_CONFIG_CONFLICT",
                 "AGENT_EXECUTION_CONFLICT",
+                "ACCESS_DENIED",
                 "ABILITY_DENIED",
                 "TOOL_UNAVAILABLE",
                 "ABILITY_MEMBER_NOT_FOUND",
@@ -205,7 +207,7 @@ class ProjectAgents:
         template_revision: int,
         name: str,
         description: str = "",
-        abilities: list,
+        abilities: Sequence[dict] | None = None,
     ) -> Write:
         """从指定模板修订创建或对账同一个 Agent。"""
         payload, existing = self._store.prepare(

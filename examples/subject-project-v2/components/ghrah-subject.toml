@@ -12,7 +12,6 @@ source_inputs = [
     "ghrah-subject/src",
     "ghrah-subject/LICENSES",
     "examples/subject-project-v2/check-inputs.py",
-    "examples/subject-project-v2/services/core-abilities.toml",
     "examples/subject-project-v2/services/project-agent-runtime.toml",
     "examples/subject-project-v2/services/subject-agent-manager.toml",
     "examples/subject-project-v2/services/subject-agent-templates.toml",
@@ -47,11 +46,6 @@ kind = "assets"
 format = "ghrah-service"
 path = "examples/subject-project-v2/services/subject.toml"
 
-[artifacts.core-abilities]
-kind = "assets"
-format = "ghrah-service"
-path = "examples/subject-project-v2/services/core-abilities.toml"
-
 [artifacts.project-agent-runtime]
 kind = "assets"
 format = "ghrah-service"
@@ -81,3 +75,8 @@ path = "examples/subject-project-v2/services/subject-navigation.toml"
 kind = "assets"
 format = "ghrah-service"
 path = "examples/subject-project-v2/services/subject-settings.toml"
+
+[artifacts.workspace-abilities]
+kind = "assets"
+format = "ability-definitions"
+path = "ghrah-subject/src/ghrah_subject/ability_packages"

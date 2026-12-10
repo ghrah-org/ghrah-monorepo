@@ -172,9 +172,18 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
             session = core.contexts.create(agent, name, name)[0]["session_id"]
             return session, core.messages.default_target(agent, session)
 
-        (_, plain_a), (_, plain_b), (tool_session, tools) = (
+        (session_a, plain_a), (session_b, plain_b), (tool_session, tools) = (
             new_branch(name) for name in ("plain-a", "plain-b", "tools")
         )
+        for session_id, target in ((session_a, plain_a), (session_b, plain_b)):
+            plain_scope = (agent, session_id, target.branch_id)
+            before = core.contexts.configuration(*plain_scope)
+            core.contexts.configure(
+                *plain_scope,
+                before["head_node_id"],
+                {**before["configuration"], "tool_mode": "text_only"},
+                f"plain-{session_id}",
+            )
         for tool in (ref, conversation):
             core.abilities.grant(agent, tool)
         scope = (agent, tool_session, tools.branch_id)
@@ -248,6 +257,7 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         resumed = core.claim_next(run, slots)
         assert resumed.turn.delivery.exclusive and resumed.turn.delivery.execution_generation == 2
         assert resumed.configuration == claim.configuration
+        assert resumed.tool_policy == claim.tool_policy
         core.messages.complete(resumed, "继续完成")
 
         now_unavailable = submit(tools, "revoked-choice")
@@ -268,6 +278,15 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         finished = await core.run_claim(shared_without_grant, ToolCapableModel(), TurnSignal())
         assert finished.reply.text == "共享轮次维持纯文本"
 
+        before = core.contexts.configuration(*scope)
+        assert before["tools"][0]["reason"] == "BINDING_MISMATCH"
+        core.contexts.configure(
+            *scope,
+            before["head_node_id"],
+            before["configuration"],
+            "select-new-binding",
+            tool_selection=[{"ref": asdict(ref)}],
+        )
         proof_turn = submit(tools, "text-only-proof")
         target = core.model_candidate(run, slots, ())
         evidence = TextOnlyModel(target, "proven-revision")

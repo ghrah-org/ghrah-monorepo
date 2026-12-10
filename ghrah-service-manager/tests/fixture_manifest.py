@@ -127,4 +127,9 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
             raise ValueError("发行版的就绪依赖须为服务列表")
         current = providers[key].get("requires_ready", [])
         providers[key]["requires_ready"] = list(dict.fromkeys((*current, *_strings(requirements))))
+    for settings in raw.get("settings", {}).values():
+        if isinstance(settings, dict) and isinstance(
+            root := settings.get("workspace_ability_root"), str
+        ):
+            settings["workspace_ability_root"] = str((path.parent / root).resolve())
     return _assemble_manifest(path, raw, providers, caller_modes, environment)

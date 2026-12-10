@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
+from ghrah.ability.binding_policy import indexed_bindings
+from ghrah.ability.records import ToolRef
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -34,6 +36,19 @@ class AbilityReference(BaseModel):
     version: Label
     member: Label
     kind: Literal["operation", "skill"]
+    default_binding: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def ref(self) -> ToolRef:
+        """返回模板成员的精确 Core 引用。"""
+        return ToolRef(self.package, self.version, self.member)
+
+    @model_validator(mode="after")
+    def validate_default_binding(self) -> AbilityReference:
+        """校验默认别名只用于 Operation。"""
+        if self.kind != "operation" and self.default_binding is not None:
+            raise ValueError("只有 Operation 可以配置默认工具")
+        return self
 
     @field_validator("kind", mode="before")
     @classmethod
@@ -76,6 +91,13 @@ class TemplateContent(BaseModel):
         keys = {(item.package, item.version, item.member) for item in self.abilities}
         if len(keys) != len(self.abilities):
             raise ValueError("能力成员重复")
+        indexed_bindings(
+            tuple(
+                (item.default_binding, item.ref)
+                for item in self.abilities
+                if item.default_binding is not None
+            )
+        )
         if len(self.model_dump_json().encode("utf-8")) > 36000:
             raise ValueError("模板配置超过允许大小")
         return self

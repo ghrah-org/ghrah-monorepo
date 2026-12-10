@@ -2,8 +2,8 @@ import pytest
 from agentconf import AgentsConfig
 from ghrah.errors import CoreError
 from ghrah.mcp.runtime import Endpoint
-from ghrah_subject.agent_runtime.ability_settings import mcp_tools
-from ghrah_subject.agent_runtime.mcp_agentconf import AgentconfMcpSource
+from ghrah_core.ability_management.ability_settings import mcp_tools
+from ghrah_core.ability_management.mcp_agentconf import AgentconfMcpSource
 
 URL = "https://example.test/mcp"
 BINDING = {"target": "http_header", "name": "Authorization", "value_template": "Bearer {{auth}}"}

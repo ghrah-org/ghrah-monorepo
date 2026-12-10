@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ from contextlib import asynccontextmanager, closing
 from dataclasses import asdict
 from multiprocessing import Pipe
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from aiohttp import web
@@ -106,6 +108,7 @@ services = ["names", "core-runtime"]
 components = {json.dumps(components)}
 [settings.core-runtime]
 data_dir = {json.dumps(str(tmp_path / "core"))}
+ability_install_root = {json.dumps(str(tmp_path / "abilities"))}
 model_url = {json.dumps(model_url)}
 model_name = "test-model"
 [settings.core-runtime.executors.echo-executor]
@@ -131,7 +134,13 @@ resource = "core-runtime"
 actions = [
   "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn",
   "tool_configuration", "register_executor", "read_human_input",
+  "catalog_list", "catalog_member", "catalog_reload", "catalog_import_status",
+  "import_begin", "import_append", "import_finish", "import_abort",
 ]
+[[access]]
+subject = "responder"
+resource = "core-runtime"
+actions = ["catalog_list"]
 """,
         encoding="utf-8",
     )
@@ -223,6 +232,53 @@ async def _core_host(distribution):
     assert kernel.report()["stats"]["domains_live"] == 0
 
 
+async def test_core_publishes_headless_ability_management_and_installs_skill(tmp_path):
+    distribution = load_manifest(_manifest(tmp_path, "http://127.0.0.1:1/unused"))
+    archive = tmp_path / "sample.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr(
+            "SKILL.md", "---\nname: sample\ndescription: Sample content\n---\n# Sample\n"
+        )
+    ref = {"package": "sample", "version": "0.1.0", "member": "sample"}
+    async with _core_host(distribution) as (manager, connect):
+        assert {
+            name for name, item in manager.runtime_status().items() if item["phase"] == "ready"
+        } == {
+            "names",
+            "core-runtime",
+        }
+        responder = await connect("responder", "peer")
+        with pytest.raises(RemoteError):
+            await responder.open("/scheme/ability/default", actions=["import_begin"])
+
+        operator = await connect("operator", "peer")
+        handle = await operator.open("/scheme/ability/default")
+        assert (await operator.call(handle, "catalog_import_status", {}))["enabled"]
+        token = (await operator.call(handle, "import_begin", {"filename": archive.name}))[
+            "upload_id"
+        ]
+        await operator.call(
+            handle,
+            "import_append",
+            {
+                "upload_id": token,
+                "data": base64.b64encode(archive.read_bytes()).decode(),
+            },
+        )
+        receipt = await operator.call(handle, "import_finish", {"upload_id": token})
+        assert receipt["full_name"] == ref["package"] and receipt["version"] == ref["version"]
+        member = await operator.call(handle, "catalog_member", {"ref": ref})
+        assert member["ref"] == ref and member["type"] == "skill"
+        reloaded = await operator.call(
+            handle, "catalog_reload", {"package": "sample", "version": "0.1.0"}
+        )
+        assert reloaded["package_digest"] == receipt["package_digest"]
+        await manager.disable("core-runtime")
+        await manager.enable("core-runtime")
+        reopened = await operator.open("/scheme/ability/default")
+        assert await operator.call(reopened, "catalog_member", {"ref": ref}) == member
+
+
 async def _exercise(distribution, tmp_path, requests, replies):
     async with _core_host(distribution) as (manager, connect):
         original_core = manager.runtime_status()["core-runtime"]
@@ -308,7 +364,7 @@ async def _exercise(distribution, tmp_path, requests, replies):
             manager.runtime_status()["core-runtime"]["instance_id"] == original_core["instance_id"]
         )
         await turn(plain, "plain-2", "文本二")
-        assert requests["文本二"] == []
+        assert requests["文本二"] == requests["在线"]
         with closing(sqlite3.connect(tmp_path / "core" / "core.sqlite3")) as db:
             rows = db.execute(
                 "SELECT result FROM managed_tool_calls WHERE turn_id = ?", (rejoined["turn_id"],)

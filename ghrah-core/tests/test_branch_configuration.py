@@ -31,19 +31,24 @@ def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historica
         core.abilities.bind(agent, "session_info", ref)
 
         initial = core.contexts.configuration(*scope)
-        assert initial["tools"][0]["reason"] == "TOOL_NOT_SELECTED"
+        assert initial["tools"][0]["declared"] and initial["tools"][0]["source"] == "agent_default"
         binding = {"name": "session_info", "ref": asdict(ref)}
         with pytest.raises(CoreError, match="ABILITY_NOT_SELECTED") as invalid_config:
             core.contexts.configure(
                 *scope,
                 initial["head_node_id"],
-                {**initial["configuration"], "bindings": [binding]},
+                {**initial["configuration"], "tool_mode": "override", "bindings": [binding]},
                 "bad-selection",
             )
         assert invalid_config.value.code == "INVALID_TOOL_SELECTION"
         assert core.contexts.configuration(*scope) == initial
 
-        selected = {**initial["configuration"], "abilities": [asdict(ref)], "bindings": [binding]}
+        selected = {
+            **initial["configuration"],
+            "tool_mode": "override",
+            "abilities": [asdict(ref)],
+            "bindings": [binding],
+        }
         wrong_ref = asdict(ToolRef("ghrah.core", "0.2.0", "session_info"))
         with pytest.raises(CoreError, match="BINDING_MISMATCH"):
             core.contexts.configure(
@@ -60,10 +65,13 @@ def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historica
         assert core.contexts.configuration(*scope)["tools"][0]["declared"]
         core.abilities.revoke(agent, ref)
         revoked = core.contexts.configuration(*scope)
-        assert revoked["configuration"] == selected
+        assert revoked["configuration"] == saved["configuration"]
         assert revoked["tools"][0]["reason"] == "BINDING_UNAVAILABLE"
         _, changed = core.contexts.configure(
-            *scope, saved["head_node_id"], {**selected, "system_prompt": "改提示词"}, "prompt"
+            *scope,
+            saved["head_node_id"],
+            {**saved["configuration"], "system_prompt": "改提示词"},
+            "prompt",
         )
         assert changed
         assert core.contexts.configuration(*scope)["tools"] == revoked["tools"]
@@ -348,7 +356,11 @@ def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
         restored, changed = select(
             "restore-binding", new_pick, custom["head_node_id"], custom["configuration"]
         )
-        assert changed and restored == custom
+        assert changed and restored["source_node_id"] != custom["source_node_id"]
+        assert (
+            restored["configuration"]["bindings"][0]["binding_id"]
+            != (custom["configuration"]["bindings"][0]["binding_id"])
+        )
 
     with open_core(path) as core:
         core.abilities.replace_package_members(

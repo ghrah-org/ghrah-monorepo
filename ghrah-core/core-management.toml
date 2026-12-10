@@ -4,12 +4,12 @@ version = "0.3.0a0"
 
 [build]
 backend = "uv"
-member = "ghrah-subject"
-depends_on = ["ghrah-core", "ghrah-kernel"]
-outputs = ["dist/*.whl", "../ghrah-core/web/dist/ability.js"]
+member = "ghrah-core"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl", "web/dist/ability.js"]
 
 [providers.core-abilities]
-module = "ghrah_subject.agent_runtime.core_management"
+module = "ghrah_core.project_runtime.core_management"
 provider = "core"
 kind = "core"
 
@@ -18,7 +18,7 @@ contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
-    "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
+    "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
 ]
 
 [providers.core-abilities.schemes.project-room-messages]

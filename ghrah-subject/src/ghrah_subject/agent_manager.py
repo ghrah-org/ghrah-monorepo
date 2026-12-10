@@ -3,9 +3,7 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from ghrah_kernel.provider import ProviderResult
-
-from .agent_manager_contract import (
+from ghrah_core.project_runtime.manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
     BRANCH_COMPACT,
@@ -24,6 +22,8 @@ from .agent_manager_contract import (
     TURN_ADMISSION,
     TURN_RESUME,
 )
+from ghrah_kernel.provider import ProviderResult
+
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError

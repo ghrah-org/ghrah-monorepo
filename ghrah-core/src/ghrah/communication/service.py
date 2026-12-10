@@ -11,6 +11,7 @@ from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TurnAdmission
+from ghrah.agents.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,
@@ -53,9 +54,10 @@ from ghrah.validation import encoded_size, identifier
 class MessageService:
     """由 Core 独占写入消息、接收进度与回复。"""
 
-    def __init__(self, db: sqlite3.Connection) -> None:
+    def __init__(self, db: sqlite3.Connection, abilities: AbilityAccess) -> None:
         self._db, self.action_chains = db, ActionChains(db)
         self._acceptance = MessageAcceptance(db)
+        self.tool_policies = TurnToolPolicies(db, abilities)
         self.controls = TurnControl(db)
         self.human_inputs = HumanInputs(db)
 
@@ -270,10 +272,17 @@ class MessageService:
     ) -> DeliveryClaim | None:
         """按槽位上限领取分支队首，兼容入口默认独占。"""
         admission = admission or (TurnAdmission.SHARED if allow_shared else TurnAdmission.EXCLUSIVE)
-        if slots == 1:
+        if slots == 1 and not isinstance(admission, BranchAdmission):
             admission = TurnAdmission.EXCLUSIVE
         claim = claim_next(
-            self._db, self.action_chains, run, slots, admission, local_branches, local_deliveries
+            self._db,
+            self.action_chains,
+            self.tool_policies,
+            run,
+            slots,
+            admission,
+            local_branches,
+            local_deliveries,
         )
         assert claim is None or isinstance(claim, DeliveryClaim)
         return claim
@@ -290,6 +299,7 @@ class MessageService:
         return claim_next(
             self._db,
             self.action_chains,
+            self.tool_policies,
             run,
             slots,
             admission,
@@ -309,20 +319,32 @@ class MessageService:
     ) -> tuple[int, str | None]:
         """读取实例队列的占用及等待原因。"""
         return scheduling_status(
-            self._db, self.action_chains, run, slots, admission, local_deliveries, local_compactions
+            self._db,
+            self.action_chains,
+            self.tool_policies,
+            run,
+            slots,
+            admission,
+            local_deliveries,
+            local_compactions,
         )
 
     def model_candidate(
         self,
         run: AgentRun,
         slots: SlotLimits,
-        admission: BranchAdmission,
         local_deliveries: tuple[DeliveryRecord, ...],
         local_compactions: tuple[BranchCompactionLease, ...],
     ) -> ModelCandidate | None:
         """取得下一个可能声明工具的候选端点，随后仍须在领取事务内复核。"""
         return model_candidate(
-            self._db, self.action_chains, run, slots, admission, local_deliveries, local_compactions
+            self._db,
+            self.action_chains,
+            self.tool_policies,
+            run,
+            slots,
+            local_deliveries,
+            local_compactions,
         )
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
@@ -331,7 +353,15 @@ class MessageService:
         if turn_id is None:
             return None
         turn = self.turn(run.agent_id, turn_id)
-        return DeliveryClaim(run, turn, self.action_chains.claimed_configuration(turn))
+        configuration = self.action_chains.claimed_configuration(turn)
+        policy = self.tool_policies.read(turn_id, configuration)
+        return DeliveryClaim(
+            run,
+            turn,
+            configuration,
+            endpoint_revision=policy.endpoint_revision if policy else None,
+            tool_policy=policy,
+        )
 
     def processing_turn_id(self, run: AgentRun) -> str | None:
         """读取当前实例正在处理的轮次标识。"""

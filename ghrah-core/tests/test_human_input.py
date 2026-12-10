@@ -106,6 +106,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
             {
                 **snapshot["configuration"],
                 "abilities": [ref],
+                "tool_mode": "override",
                 "bindings": [{"name": "ask", "ref": ref}],
             },
             "select-ask",

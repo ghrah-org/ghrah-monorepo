@@ -8,10 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx2 as httpx
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.ask import ASK, ASK_KIND, ask_answers
+from ghrah.agents.ask import ASK_KIND, ask_answers
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.communication.records import DeliveryState
@@ -23,6 +21,8 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .ability_management.service import SCHEME as ABILITY_SCHEME
+from .ability_management.service import AbilityManagement
 from .executor_registry import ACTION, ExecutorRegistry, fields, tool_ref
 from .model import ChatModel
 
@@ -30,6 +30,7 @@ _READ_INPUT = "read_human_input"
 _RESPOND_INPUT = "respond_human_input"
 _LIFECYCLE = ("admit_executor", "withdraw_executor")
 SCHEMES = [
+    ABILITY_SCHEME,
     {
         "name": "runtime",
         "contract": "ghrah.core.runtime/v1",
@@ -82,7 +83,10 @@ class Runtime:
                 args = fields(args, "ref", "name")
                 ref = tool_ref(args["ref"])
                 exists = args["name"] in {
-                    tool.name for tool in self.core.abilities.authorized_tools(self._agent)
+                    tool.name
+                    for tool in self.core.abilities.authorized_tools(
+                        self._agent, defaults_only=True
+                    )
                 }
                 binding = self.core.abilities.bind(self._agent, args["name"], ref)
                 return ProviderResult(asdict(binding), "NO_EFFECT" if exists else "EFFECT_OCCURRED")
@@ -189,11 +193,7 @@ async def run() -> None:
         template = AgentTemplate("default", "core")
         with (
             open_core(Path(config["data_dir"]) / "core.sqlite3", templates=(template,)) as core,
-            closing(
-                AbilityLibrary(
-                    core, None, core_tools, builtin_packages=frozenset({"ghrah.core", ASK.package})
-                )
-            ),
+            closing(AbilityManagement(core, config)) as abilities,
         ):
             runtime = Runtime(
                 core, model, can_answer=_has_answer_channel(identities, config["service_id"])
@@ -234,6 +234,8 @@ async def run() -> None:
                         return ProviderResult(
                             {"changed": await registry.register(context, args)}, "NO_EFFECT"
                         )
+                    if action in ABILITY_SCHEME["actions"]:
+                        return await abilities.invoke(context, action, args)
                     return await runtime.invoke(context.principal, action, args)
                 except CoreError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc

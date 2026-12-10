@@ -14,6 +14,15 @@ provider = "core"
 kind = "core"
 requires_ready = ["names"]
 
+[providers.core-runtime.schemes.ability]
+contract = "ghrah.abilities/v1"
+actions = [
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+    "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin",
+    "import_append", "import_finish", "import_abort",
+]
+
 [providers.core-runtime.schemes.runtime]
 contract = "ghrah.core.runtime/v1"
 actions = [
@@ -38,5 +47,11 @@ namespace = "system"
 [providers.core-runtime.bindings.registry]
 path = "/scheme/core/executors"
 scheme = "registry"
+scope = "system"
+namespace = "system"
+
+[providers.core-runtime.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
 scope = "system"
 namespace = "system"

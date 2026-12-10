@@ -7,14 +7,8 @@ from collections.abc import Callable
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
-from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderResult
-
-from . import agent_messages, appearance, room_attachments
-from .agent_access import ProjectAgentAccess
-from .agent_deletion import DELETE, AgentDeletions
-from .agent_manager_contract import (
+from ghrah_core.project_runtime.contracts import PROJECT_MOUNT
+from ghrah_core.project_runtime.manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
@@ -24,6 +18,13 @@ from .agent_manager_contract import (
     TURN_ACTIONS,
     TURN_ADMISSION,
 )
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.provider import ProviderResult
+
+from . import agent_messages, appearance, room_attachments
+from .agent_access import ProjectAgentAccess
+from .agent_deletion import DELETE, AgentDeletions
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
@@ -38,7 +39,7 @@ from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
 
-MOUNT = "/scheme/project/default"
+MOUNT = PROJECT_MOUNT
 BROWSER = "/browser"
 PATH_ID = r"[0-9a-f]{32}"
 PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"

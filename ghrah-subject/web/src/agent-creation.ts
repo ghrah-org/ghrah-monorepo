@@ -22,6 +22,7 @@ export const AgentCreation = defineComponent({
     const version = ref("");
     const snapshot = shallowRef<Template | null>(null);
     const chosen = shallowRef(new Set<string>());
+    const aliases = shallowRef(new Map<string, string>());
     const name = ref("");
     const description = ref("");
     const error = ref("");
@@ -66,6 +67,7 @@ export const AgentCreation = defineComponent({
     watch(version, async (revision) => {
       snapshot.value = null;
       chosen.value = new Set();
+      aliases.value = new Map();
       if (!revision) return;
       selection?.abort();
       const request = new AbortController();
@@ -75,6 +77,10 @@ export const AgentCreation = defineComponent({
         if (!request.signal.aborted) {
           name.value = record.title || record.name;
           description.value = record.description;
+          chosen.value = new Set(record.abilities.map(memberKey));
+          aliases.value = new Map(record.abilities.flatMap((item) =>
+            item.default_binding != null ? [[memberKey(item), item.default_binding]] : [],
+          ));
           snapshot.value = record;
         }
       } catch {
@@ -101,7 +107,10 @@ export const AgentCreation = defineComponent({
           onSubmit: (event: Event) => submit(event, (data) => props.create({
             template_id: config.template_id, template_revision: config.revision,
             name: fieldValue(data, "name"), description: fieldValue(data, "description"),
-            abilities: config.abilities.filter((item) => chosen.value.has(memberKey(item))),
+            abilities: config.abilities.filter((item) => chosen.value.has(memberKey(item))).map((item) => {
+              const alias = aliases.value.get(memberKey(item));
+              return alias === undefined ? item : { ...item, default_binding: alias };
+            }),
           })),
         }, [
           h("label", ["Agent 名称", h("input", {
@@ -114,10 +123,11 @@ export const AgentCreation = defineComponent({
           })]),
           h("fieldset", { disabled: props.busy }, [
             h("legend", "启用能力"),
+            !!config.abilities.length && h("p", "已选用模板的能力和默认工具，可按需减少能力或调整工具名。"),
             !config.abilities.length && h("span", "此修订未配置能力。"),
             ...config.abilities.map((item) => {
               const key = memberKey(item);
-              return h("label", { key }, [
+              return h("div", { key }, [h("label", [
                 h("input", {
                   type: "checkbox", checked: chosen.value.has(key),
                   onChange: (event: Event) => {
@@ -128,7 +138,16 @@ export const AgentCreation = defineComponent({
                   },
                 }),
                 `${item.package}.${item.member} (${item.version})`,
-              ]);
+              ]),
+              chosen.value.has(key) && aliases.value.has(key) && h("label", [
+                "默认工具名 " + item.member,
+                h("input", {
+                  value: aliases.value.get(key), required: true, pattern: "[A-Za-z0-9_\\-]{1,64}",
+                  onInput: (event: Event) => {
+                    aliases.value = new Map(aliases.value).set(key, (event.currentTarget as HTMLInputElement).value);
+                  },
+                }),
+              ])]);
             }),
           ]),
           h("button", { type: "submit", disabled: props.busy }, "创建 Agent"),

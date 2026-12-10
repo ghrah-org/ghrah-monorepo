@@ -101,6 +101,7 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
             {
                 **snapshot["configuration"],
                 "abilities": [ref],
+                "tool_mode": "override",
                 "bindings": [{"name": "read", "ref": ref}],
             },
             "configure",

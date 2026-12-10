@@ -10,13 +10,14 @@ from typing import Annotated
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import MAX_MODEL_TOOLS
 from ghrah.agents.branch_configuration import BranchConfiguration, BranchToolChoice
-from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
-from ghrah.agents.managed_tools import (
-    branch_tools,
+from ghrah.agents.branch_tools import (
+    pin_branch_bindings,
+    resolve_branch_tools,
     select_branch_tools,
     tool_candidates,
     validate_tool_selection,
 )
+from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_executor import ToolModel
@@ -78,7 +79,14 @@ class ContextOperations:
                WHERE state = 'running'"""
         )
 
-    def _replay(self, agent_id: str, request_id: str, action: str, signature: str) -> dict | None:
+    def _replay(
+        self,
+        agent_id: str,
+        request_id: str,
+        action: str,
+        signature: str,
+        legacy_signature: str | None = None,
+    ) -> dict | None:
         identifier(request_id, "请求标识")
         row = self._db.execute(
             "SELECT action, signature, value FROM context_requests "
@@ -87,7 +95,7 @@ class ContextOperations:
         ).fetchone()
         if row is None:
             return None
-        if (row["action"], row["signature"]) != (action, signature):
+        if row["action"] != action or row["signature"] not in (signature, legacy_signature):
             raise CoreError("IDEMPOTENCY_CONFLICT", "请求标识已经用于另一项上下文操作")
         return json.loads(row["value"])
 
@@ -145,11 +153,31 @@ class ContextOperations:
         with transaction(self._db):
             require_session(self._db, agent_id, session_id)
             snapshot = self._messages.action_chains.configuration(session_id, branch_id)
-            tools = branch_tools(self._abilities, agent_id, snapshot.configuration)
+            config = snapshot.configuration
+            tools = resolve_branch_tools(self._abilities, agent_id, config)
+            claimed = self._messages.tool_policies.latest(agent_id, branch_id)
+            support = None
+            if claimed and claimed["source_node_id"] == snapshot.source_node_id:
+                support = claimed["supports_tool_calls"]
+            limitation = (
+                "TEXT_ONLY_POLICY"
+                if config.tool_mode == "text_only"
+                else "ENDPOINT_TOOLS_UNSUPPORTED"
+                if support is False
+                else None
+            )
             return {
                 **snapshot.wire(),
-                "tools": [tool.wire(self._abilities) for tool in tools],
+                "tools": [tool.wire(self._abilities) for tool in tools.rows],
                 "tool_candidates": tool_candidates(self._abilities, agent_id),
+                "tool_resolution": {
+                    "mode": config.tool_mode,
+                    "source": "agent_default" if config.tool_mode == "inherit" else "branch",
+                    "endpoint": config.model_endpoint,
+                    "endpoint_supports_tools": support,
+                    "declaration_limit": limitation,
+                },
+                "last_claim": claimed,
             }
 
     def configure(
@@ -162,6 +190,7 @@ class ContextOperations:
         request_id: str,
         *,
         tool_selection: list[dict] | None = None,
+        tool_policy_editable: bool = True,
     ) -> tuple[dict, bool]:
         """按预期分支头幂等保存配置及本次选择需要的 Agent 绑定。"""
         identifier(branch_id, "分支标识")
@@ -175,28 +204,48 @@ class ContextOperations:
             )
         except ValidationError as exc:
             raise CoreError("INVALID_ARGUMENT", "分支配置字段无效") from exc
+        if choices is None and config.tool_mode != "override" and config.bindings:
+            raise CoreError("INVALID_TOOL_SELECTION", "仅显式覆盖可以保存工具绑定")
         identity = [session_id, branch_id, expected_head, config.model_dump(mode="json")]
         if choices is not None:
             identity.append([choice.model_dump(mode="json") for choice in choices])
         signature = json.dumps(identity)
+        legacy_signature = None
+        if "tool_mode" not in configuration and all(
+            item.binding_id is None for item in (*config.bindings, *(choices or ()))
+        ):
+            identity[3].pop("tool_mode")
+            legacy_signature = json.dumps(identity)
         with transaction(self._db):
             require_session(self._db, agent_id, session_id)
-            replay = self._replay(agent_id, request_id, "configure_branch", signature)
+            replay = self._replay(
+                agent_id, request_id, "configure_branch", signature, legacy_signature
+            )
             if replay is not None:
                 return replay, False
             require_live_agent(self._db, agent_id)
             chains = self._messages.action_chains
             previous = chains.configuration(session_id, branch_id)
+            if previous.head_node_id != expected_head:
+                raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
+            if not tool_policy_editable and (
+                choices is not None
+                or (config.tool_mode, config.abilities, config.bindings)
+                != (
+                    previous.configuration.tool_mode,
+                    previous.configuration.abilities,
+                    previous.configuration.bindings,
+                )
+            ):
+                raise CoreError("ACCESS_DENIED", "修改分支工具策略需要 Agent 工具绑定权限")
             bindings_changed = False
             if choices is not None:
-                if previous.head_node_id != expected_head:
-                    raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
                 config, bindings_changed = select_branch_tools(
                     self._abilities, agent_id, config, choices
                 )
+            config = pin_branch_bindings(self._abilities, agent_id, previous.configuration, config)
+            validate_tool_selection(self._abilities, agent_id, previous.configuration, config)
             snapshot, changed = chains.configure(session_id, branch_id, expected_head, config)
-            if changed:
-                validate_tool_selection(self._abilities, agent_id, previous.configuration, config)
             value = snapshot.wire()
             self._remember(agent_id, request_id, "configure_branch", signature, "done", value)
             return value, changed or bindings_changed

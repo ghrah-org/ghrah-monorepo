@@ -10,7 +10,8 @@ from ghrah.persistence.action_chain_schema import ANCESTORS
 from ghrah.validation import identifier, text_value
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
-_FORMAT_VERSION = 1
+_FORMAT_VERSION = 2
+type ToolMode = Literal["inherit", "override", "text_only"]
 
 
 class BranchBinding(BaseModel):
@@ -19,6 +20,7 @@ class BranchBinding(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     name: StrictStr
     ref: ToolRef
+    binding_id: StrictStr | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("name")
     @classmethod
@@ -34,6 +36,7 @@ class BranchToolChoice(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     ref: ToolRef
     name: StrictStr | None = None
+    binding_id: StrictStr | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class BranchConfiguration(BaseModel):
@@ -46,6 +49,7 @@ class BranchConfiguration(BaseModel):
     communication_timeout: float = Field(strict=True, ge=-1, allow_inf_nan=False)
     abilities: tuple[ToolRef, ...]
     bindings: tuple[BranchBinding, ...]
+    tool_mode: ToolMode = "override"
 
     @field_validator("model_endpoint")
     @classmethod

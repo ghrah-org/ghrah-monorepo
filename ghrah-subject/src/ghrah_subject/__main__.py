@@ -7,6 +7,11 @@ import sqlite3
 from contextlib import ExitStack
 
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.manager_contract import (
+    ABILITY_BIND,
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -22,12 +27,7 @@ from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .agent_deletion import DELETE
-from .agent_manager_contract import (
-    ABILITY_BIND,
-    BRANCH_CONFIGURATION,
-    BRANCH_CONFIGURE,
-    manager_browser_grants,
-)
+from .agent_manager_contract import manager_browser_grants
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
@@ -412,13 +412,8 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
-                    if (
-                        action == BRANCH_CONFIGURE
-                        and isinstance(arguments, dict)
-                        and arguments.get("tool_selection") is not None
-                        and not can_bind_tools(context)
-                    ):
-                        raise SubjectError("ACCESS_DENIED", "批量配置需要 Agent 工具绑定权限")
+                    if action == BRANCH_CONFIGURE and isinstance(arguments, dict):
+                        arguments = {**arguments, "tool_policy_editable": can_bind_tools(context)}
                     if action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments

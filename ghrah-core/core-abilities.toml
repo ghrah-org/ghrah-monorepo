@@ -7,14 +7,14 @@ service_kind = "core"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "ghrah_subject.agent_runtime.core_management"
+module = "ghrah_core.project_runtime.core_management"
 
 [schemes.ability]
 contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
     "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind",
-    "ability_unbind", "catalog_import_status", "import_begin", "import_append", "import_finish",
+    "ability_unbind", "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish",
     "import_abort",
 ]
 
@@ -61,6 +61,8 @@ ability-grant = { method = "POST", path = "/api/core/ability/ability-grant", act
 ability-revoke = { method = "POST", path = "/api/core/ability/ability-revoke", action = "ability_revoke" }
 ability-bind = { method = "POST", path = "/api/core/ability/ability-bind", action = "ability_bind" }
 ability-unbind = { method = "POST", path = "/api/core/ability/ability-unbind", action = "ability_unbind" }
+ability-bindings = { method = "POST", path = "/api/core/ability/ability-bindings", action = "ability_bindings" }
+ability-bindings-replace = { method = "POST", path = "/api/core/ability/ability-bindings-replace", action = "ability_bindings_replace" }
 catalog-import-status = { method = "POST", path = "/api/core/ability/catalog-import-status", action = "catalog_import_status" }
 import-begin = { method = "POST", path = "/api/core/ability/catalog-import", action = "import_begin", upload = { append = "import_append", finish = "import_finish", abort = "import_abort", max_bytes = 268435456 } }
 

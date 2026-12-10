@@ -12,7 +12,7 @@ components = [
     "../ghrah-subject/component.toml",
     "../ghrah-subject/agent-management.toml",
     "../ghrah-subject/instance-management.toml",
-    "../ghrah-subject/core-management.toml",
+    "../ghrah-core/core-management.toml",
     "../ghrah-subject/project-runtime.toml",
     "../ghrah-agentconf-client/component.toml",
 ]
@@ -40,6 +40,7 @@ publish_web = true
 
 [settings.core-abilities]
 workspace_tool_host = "subject"
+workspace_ability_root = "../ghrah-subject/src/ghrah_subject/ability_packages"
 agentconf_mcp = true
 data_dir = ".ghrah-data/core-management"
 ability_install_root = ".ghrah-data/abilities"
@@ -223,7 +224,7 @@ subject = "observer"
 resource = "core-abilities"
 actions = [
     "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
-    "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+    "ability_grant", "ability_revoke", "ability_bind", "ability_unbind", "ability_bindings", "ability_bindings_replace",
     "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
 ]
 

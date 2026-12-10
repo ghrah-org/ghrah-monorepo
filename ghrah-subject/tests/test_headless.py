@@ -23,7 +23,7 @@ async def test_core_ability_distribution_starts_without_observer_or_subject(tmp_
     path = tmp_path / "headless-abilities.toml"
     components = [
         str(WORKSPACE / "ghrah-kernel/component.toml"),
-        str(WORKSPACE / "ghrah-subject/core-management.toml"),
+        str(WORKSPACE / "ghrah-core/core-management.toml"),
     ]
     path.write_text(
         f"""

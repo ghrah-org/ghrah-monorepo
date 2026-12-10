@@ -1,20 +1,67 @@
+from contextlib import closing
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
 from ghrah_core.ability.package.library import AbilityLibrary
+from ghrah_core.ability_management.ability_api import AbilityApi
 from ghrah_core.ability_records import ToolRef
 from ghrah_core.agent_directory import AgentTemplate
 from ghrah_core.errors import CoreError
 from ghrah_core.executor_registry import ExecutorRegistry
-from ghrah_subject.agent_runtime.ability_api import AbilityApi
-from ghrah_subject.workspace_ability import workspace_definitions
+from ghrah_core.project_runtime.workspace_publication import workspace_definitions
+from ghrah_subject import __file__ as subject_file
+
+
+def test_default_binding_batch_checks_version_and_rolls_back(tmp_path):
+    info = ToolRef("ghrah.core", "0.1.0", "session_info")
+    ask = ToolRef("ghrah.human_input", "0.1.0", "ask")
+    with (
+        open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        api = AbilityApi(core, library)
+        agent = core.agents.create("甲", "local").agent_id
+        core.abilities.grant(agent, info)
+        first = api.binding_snapshot(agent_id=agent).value
+        attempt = api.replace_bindings(
+            agent_id=agent, expected_version=first["version"], bindings=[{"ref": asdict(info)}]
+        )
+        saved = attempt.value
+        assert attempt.reported_effect == "EFFECT_OCCURRED"
+        assert saved["bindings"][0]["name"] == info.member
+        with pytest.raises(CoreError, match="默认绑定已变更"):
+            api.replace_bindings(agent_id=agent, expected_version=first["version"], bindings=[])
+
+        def replace(bindings):
+            return api.replace_bindings(
+                agent_id=agent, expected_version=saved["version"], bindings=bindings
+            )
+
+        renamed = {"ref": asdict(info), "name": "same"}
+        with pytest.raises(CoreError, match="0.1.0/session_info.*0.1.0/ask"):
+            replace([renamed, {"ref": asdict(ask), "name": "same"}])
+        with pytest.raises(CoreError, match="保留"):
+            replace([{**renamed, "name": "execute_tool"}])
+        with pytest.raises(CoreError, match="尚未获授"):
+            replace([renamed, {"ref": asdict(ask)}])
+        assert api.binding_snapshot(agent_id=agent).value == saved
+        core.abilities.grant(agent, ask)
+        updated = replace([{"ref": asdict(info)}, {"ref": asdict(ask)}]).value
+        assert {item["name"]: item for item in updated["bindings"]}["session_info"] == saved[
+            "bindings"
+        ][0]
 
 
 def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
-        ExecutorRegistry(None, core.abilities.component_tools, workspace_definitions("subject"))
+        ExecutorRegistry(
+            None,
+            core.abilities.component_tools,
+            workspace_definitions("subject", Path(subject_file).parent / "ability_packages"),
+        )
         library = AbilityLibrary(core, None, core_tools)
         try:
             api = AbilityApi(core, library)

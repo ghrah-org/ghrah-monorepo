@@ -161,8 +161,8 @@ from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
 from ghrah.core import open_core
 from ghrah.errors import CoreError
-from ghrah_subject.agent_runtime.ability_api import AbilityApi
-from ghrah_subject.agent_runtime.ability_settings import mcp_tools
+from ghrah_core.ability_management.ability_api import AbilityApi
+from ghrah_core.ability_management.ability_settings import mcp_tools
 
 async def check():
     directory, database, agent_id, previous_key = argv[1:]
