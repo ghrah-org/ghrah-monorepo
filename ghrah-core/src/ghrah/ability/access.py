@@ -2,10 +2,11 @@
 
 import json
 import sqlite3
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from uuid import uuid4
 
 from ghrah.ability.catalog import AbilityCatalog, require_member
+from ghrah.ability.component_tools import ComponentTools
 from ghrah.ability.records import (
     BoundTool,
     GrantDecision,
@@ -15,15 +16,16 @@ from ghrah.ability.records import (
     ToolRef,
     ToolSpec,
     encode_tool_json,
+    valid_model_tool_name,
 )
 from ghrah.agents.directory import AgentRun, require_agent, require_run
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
-
-type ToolPlanner = Callable[[AgentRun, dict[str, JsonValue]], Awaitable[dict]]
 
 VISIBLE_TOOLS = """
 SELECT b.binding_id, b.name, b.package, b.version, b.member, m.description, m.parameters
@@ -55,6 +57,15 @@ def _remove_denied_bindings(db: sqlite3.Connection, agent_id: str) -> None:
     )
 
 
+def tool_name_conflict(name: str, requested: ToolRef, existing: ToolRef) -> CoreError:
+    """报告同一个模型工具名冲突的两份精确成员。"""
+    return CoreError(
+        "TOOL_NAME_CONFLICT",
+        f"工具名 {name} 已绑定 {existing.package}@{existing.version}/{existing.member}，"
+        f"无法用于 {requested.package}@{requested.version}/{requested.member}。",
+    )
+
+
 class AbilityAccess:
     """宿主写入授权，Agent 实例只能调用当下仍有效的绑定。"""
 
@@ -64,10 +75,11 @@ class AbilityAccess:
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._skills: set[ToolRef] = set()
         self._conversations: frozenset[ToolRef] = frozenset()
+        self._managed_declarations: frozenset[ToolRef] = frozenset()
         self._readonly: frozenset[ToolRef] = frozenset()
         self._effects: frozenset[ToolRef] = frozenset()
-        self._planners: dict[ToolRef, ToolPlanner] = {}
         self.catalog = AbilityCatalog(db)
+        self.component_tools = ComponentTools(self.catalog)
 
     def replace_package_members(
         self,
@@ -77,32 +89,32 @@ class AbilityAccess:
         conversations: Iterable[ToolRef] = (),
         readonly: Iterable[ToolRef] = (),
         managed_effects: Iterable[ToolRef] = (),
-        managed_planners: Mapping[ToolRef, ToolPlanner] | None = None,
+        managed_declarations: Iterable[ToolRef] = (),
     ) -> None:
-        """替换由当前宿主能力包发布的执行器及已捕获技能。"""
+        """替换能力声明、执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
         self._skills = set(skills)
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
-        self._planners = {
-            ref: planner for ref, planner in (managed_planners or {}).items() if ref in handlers
-        }
-        self._effects = frozenset((set(managed_effects) | self._planners.keys()) & handlers.keys())
+        self._effects = frozenset(managed_effects) & handlers.keys()
+        self._managed_declarations = (
+            frozenset(managed_declarations) | self._readonly | self._effects
+        )
 
-    def managed_planner(self, ref: ToolRef) -> ToolPlanner | None:
-        """返回受信宿主为当前工具提供的启动前试算入口。"""
-        return self._planners.get(ref)
+    def managed_declarable(self, ref: ToolRef) -> bool:
+        """核对 Core 是否认可该版本的受管工具声明。"""
+        return ref in self._managed_declarations or self.component_tools.declares(ref)
 
     def trusted_managed(self, ref: ToolRef) -> bool:
         """检查当前是否装配经验证的受管入口。"""
-        return ref in self._readonly or ref in self._effects
+        return ref in self._readonly or ref in self._effects or self.component_tools.online(ref)
 
     def trusted_managed_effect(self, ref: ToolRef) -> bool:
         """检查当前是否装配有独立提交边界的受管效果入口。"""
         return ref in self._effects
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
-        if self.conversation_available(ref):
+        if self.conversation_available(ref) or self.component_tools.declares(ref):
             return None
         return self._package_handlers.get(ref) or self._handlers.get(ref)
 
@@ -214,29 +226,40 @@ class AbilityAccess:
 
     def bind(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
         """为一个已获授权的工具成员配置模型可用的名字。"""
+        with transaction(self._db):
+            return self.bind_in_transaction(agent_id, name, ref)
+
+    def bind_in_transaction(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
+        """在调用方事务中创建或复用同一成员的持久名字。"""
+        db = self._db
+        if not db.in_transaction:
+            raise RuntimeError("工具绑定须在写事务内提交")
         identifier(name, "工具绑定名")
+        if self.managed_declarable(ref) and not valid_model_tool_name(name):
+            raise CoreError(
+                "INVALID_TOOL_NAME", "受管工具名仅支持 1 至 64 个字母、数字、下划线或连字符"
+            )
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
-        with transaction(self._db) as db:
-            require_live_agent(db, agent_id)
-            if not self.explain(agent_id, ref).allowed:
-                raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
-            existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
-            if existing is not None:
-                bound = _bound_tool(existing)
-                if bound.ref != ref:
-                    raise CoreError("TOOL_NAME_CONFLICT", "Agent 的工具绑定名已占用")
-                return bound
-            db.execute(
-                """
-                INSERT INTO tool_bindings (binding_id, agent_id, name, package, version, member)
-                VALUES (?, ?, ?, ?, ?, ?)
+        require_live_agent(db, agent_id)
+        if not self.explain(agent_id, ref).allowed:
+            raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
+        existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
+        if existing is not None:
+            bound = _bound_tool(existing)
+            if bound.ref != ref:
+                raise tool_name_conflict(name, ref, bound.ref)
+            return bound
+        db.execute(
+            """
+            INSERT INTO tool_bindings (binding_id, agent_id, name, package, version, member)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-                (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member),
-            )
-            return _bound_tool(
-                db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
-            )
+            (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member),
+        )
+        return _bound_tool(
+            db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
+        )
 
     def unbind(self, agent_id: str, name: str) -> bool:
         """移除一个模型工具名，保留底层授权。"""
@@ -248,14 +271,19 @@ class AbilityAccess:
             == 1
         )
 
+    def authorized_tools(self, agent_id: str) -> tuple[BoundTool, ...]:
+        """读取 Agent 当前获授的持久工具绑定及定义。"""
+        require_agent(self._db, agent_id)
+        return tuple(
+            map(_bound_tool, self._db.execute(VISIBLE_TOOLS + " ORDER BY b.name", (agent_id,)))
+        )
+
     def tools(self, run: AgentRun) -> tuple[BoundTool, ...]:
         """投影本次运行已获授权且宿主可以执行的工具。"""
         require_run(self._db, run)
-        bound = map(
-            _bound_tool,
-            self._db.execute(VISIBLE_TOOLS + " ORDER BY b.name", (run.agent_id,)),
+        return tuple(
+            tool for tool in self.authorized_tools(run.agent_id) if self.executable(tool.ref)
         )
-        return tuple(tool for tool in bound if self.executable(tool.ref))
 
     async def execute(
         self,
@@ -264,6 +292,9 @@ class AbilityAccess:
         arguments: dict[str, JsonValue],
         *,
         managed: bool = False,
+        address: ManagedCallAddress | None = None,
+        approval: ApprovedPlan | None = None,
+        check_claim: Callable[[], object] | None = None,
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
         require_run(self._db, run)
@@ -273,8 +304,27 @@ class AbilityAccess:
         if row is None:
             raise CoreError("ABILITY_DENIED", "工具绑定已失效")
         ref = ToolRef(row["package"], row["version"], row["member"])
-        if managed and (ref != bound.ref or not self.trusted_managed(ref)):
-            raise CoreError("ABILITY_DENIED", "受管工具执行入口已变更")
+        if managed:
+            if ref != bound.ref or not self.managed_declarable(ref):
+                raise CoreError("ABILITY_DENIED", "受管工具声明已变更")
+            if not self.trusted_managed(ref):
+                raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
+            if self.component_tools.declares(ref):
+                if address is None:
+                    raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")
+
+                def authorize() -> None:
+                    if check_claim is not None:
+                        check_claim()
+                    require_run(self._db, run)
+                    if not self._db.execute(
+                        VISIBLE_TOOLS + " AND b.binding_id = ?", (run.agent_id, bound.binding_id)
+                    ).fetchone():
+                        raise CoreError("ABILITY_DENIED", "受管工具授权或绑定已变更")
+
+                return await self.component_tools.execute(
+                    ref, address, arguments, approval=approval, authorize=authorize
+                )
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(

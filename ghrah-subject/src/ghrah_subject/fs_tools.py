@@ -1,53 +1,27 @@
-"""Core 文件操作与每 Agent 的授权上下文。"""
+"""Subject 文件操作与 Workspace 授权范围。"""
 
-import asyncio
+import errno
 import fnmatch
 import json
 import os
 import stat
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from time import monotonic
-from typing import Literal
 
 import regex
-from ghrah.ability.records import JsonValue, ToolHandler, ToolRef
-from ghrah.agents.directory import AgentRun
-from ghrah.agents.workspace_approval import WORKSPACE_WRITE, WORKSPACE_WRITE_KIND, approved_plan
-from ghrah.core import Core
+from ghrah.ability.records import JsonValue
 from ghrah.errors import CoreError
-from jsonschema import Draft202012Validator, ValidationError
 
 from . import fs_paths
+from .workspace_ability import READONLY
 
 type Arguments = dict[str, JsonValue]
-type Approval = Callable[[AgentRun, str, tuple[str, ...]], Awaitable[bool]]
-type WritePlanner = Callable[[AgentRun, Arguments], Awaitable[dict]]
-type ManagedWrite = Callable[[AgentRun, Arguments, str, int], Awaitable[JsonValue]]
 MAX_ENTRIES = 10_000
 PAGE_LIMIT = 100
 RESULT_BYTES = 22_000
-WORKSPACE_READ_TOOLS = tuple(
-    ToolRef("ghrah.fs", "0.1.0", member)
-    for member in ("list_directory", "read_file", "search_files")
-)
-
-
-@dataclass(frozen=True, slots=True)
-class FilesystemScope:
-    """宿主授给 Agent 的文件根及写入范围。"""
-
-    root: Path
-    writable: bool = False
-
-    def __post_init__(self) -> None:
-        if not self.root.is_absolute():
-            raise ValueError("文件授权根必须是绝对路径")
-        object.__setattr__(self, "root", self.root.resolve(strict=True))
-        if not self.root.is_dir():
-            raise ValueError("文件授权根必须是目录")
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,149 +242,21 @@ OPERATIONS = {
 }
 
 
-class FilesystemTools:
-    """把受信根和审批端口接入内核件能力。"""
-
-    def __init__(
-        self,
-        scopes: Mapping[str, FilesystemScope],
-        approve: Approval | None = None,
-        *,
-        workspace: Callable[[AgentRun], Awaitable[WorkspaceFileScope]] | None = None,
-        workspace_active: Callable[[str], bool] | None = None,
-        write_planner: WritePlanner | None = None,
-        managed_write: ManagedWrite | None = None,
-    ) -> None:
-        self._scopes = scopes
-        self._approve = approve
-        self._workspace = workspace
-        self._workspace_active = workspace_active
-        self.write_planner = write_planner
-        self._managed_write = managed_write
-
-    def managed_read_tools(self) -> tuple[ToolRef, ...]:
-        """只发布已装配 Workspace 运行范围的受管只读工具。"""
-        return WORKSPACE_READ_TOOLS if self._workspace and self._workspace_active else ()
-
-    @staticmethod
-    def template_requirement(
-        key: str,
-    ) -> Literal["filesystem_scope", "filesystem_write_approval"] | None:
-        """返回创建 Agent 时需要核定的文件权限前置条件。"""
-        if key not in OPERATIONS:
-            return None
-        return "filesystem_write_approval" if OPERATIONS[key][2] else "filesystem_scope"
-
-    def supports(self, key: str, agent_id: str | None = None) -> bool:
-        """检查宿主是否已接通执行端口及所需权限。"""
-        if key not in OPERATIONS:
-            return False
-        scopes = self._scopes
-        write = OPERATIONS[key][2]
-        room_write = key == WORKSPACE_WRITE.member and self._managed_write is not None
-        if agent_id is not None:
-            if self._workspace_active and self._workspace_active(agent_id):
-                return not write or self._approve is not None or room_write
-            scope = scopes.get(agent_id)
-            return bool(scope and (not write or scope.writable and self._approve))
-        return bool(
-            scopes and (not write or self._approve and any(s.writable for s in scopes.values()))
-        )
-
-    def handler(self, core: Core, ref: ToolRef, schema: dict) -> ToolHandler | None:
-        """只装配已有根和所需审批端口的操作。"""
-        operation = OPERATIONS.get(ref.member)
-        if operation is None:
-            return None
-        function, path_keys, write = operation
-        room_write = self._managed_write if ref == WORKSPACE_WRITE else None
-        dynamic = self._workspace is not None and (
-            not write or self._approve is not None or room_write is not None
-        )
-        if not dynamic and not self.supports(ref.member):
-            return None
-        validator = Draft202012Validator(schema)
-
-        async def invoke(run: AgentRun, arguments: Arguments) -> JsonValue:
-            if not self.supports(ref.member, run.agent_id):
-                raise CoreError("ACCESS_DENIED", "当前 Agent 的文件权限不足")
-            try:
-                validator.validate(arguments)
-                uses_workspace = bool(
-                    self._workspace
-                    and self._workspace_active
-                    and self._workspace_active(run.agent_id)
-                )
-                managed_call = (
-                    core.active_managed_call(run)
-                    if ref in WORKSPACE_READ_TOOLS or room_write is not None
-                    else None
-                )
-                if managed_call is not None and not uses_workspace:
-                    raise CoreError("ACCESS_DENIED", "受管文件操作需要有效的 Workspace 运行绑定")
-                if room_write is not None and managed_call is not None:
-                    plan_id, expires_at = approved_plan(
-                        core.messages.human_inputs.decision(
-                            managed_call.turn_id,
-                            managed_call.model_step,
-                            managed_call.position,
-                            kind=WORKSPACE_WRITE_KIND,
-                        )
-                    )
-                    return await room_write(run, arguments, plan_id, expires_at)
-                if uses_workspace:
-                    assert self._workspace is not None
-                    scope = await self._workspace(run)
-                    if (
-                        core.agents.get(run.agent_id).instance_id != run.instance_id
-                        or not core.abilities.explain(run.agent_id, ref).allowed
-                    ):
-                        raise CoreError("ACCESS_DENIED", "文件授权或运行实例已改变")
-                    if managed_call is not None:
-                        core.active_managed_call(run)
-                        if not core.abilities.trusted_managed(ref) or not any(
-                            tool.ref == ref and tool.binding_id == managed_call.binding_id
-                            for tool in core.abilities.tools(run)
-                        ):
-                            raise CoreError("ABILITY_DENIED", "受管文件工具绑定已改变")
-                    root, paths = scope.select(arguments, path_keys, write=write)
-                else:
-                    scope = self._scopes[run.agent_id]
-                    root = scope.root
-                    paths = tuple(
-                        str(root.joinpath(*fs_paths.parts(root, arguments[key], file=write)))
-                        for key in path_keys
-                    )
-                if write:
-                    if self._approve is None:
-                        raise CoreError("APPROVAL_REQUIRED", "文件写入需要 Room 持久审批")
-                    async with asyncio.timeout(60):
-                        approved = await self._approve(run, ref.member, paths)
-                    if not approved:
-                        raise CoreError("ACCESS_DENIED", "文件写入未获批准")
-                    current = (
-                        await self._workspace(run)
-                        if uses_workspace and self._workspace
-                        else self._scopes.get(run.agent_id)
-                    )
-                    if (
-                        current != scope
-                        or core.agents.get(run.agent_id).instance_id != run.instance_id
-                        or not core.abilities.explain(run.agent_id, ref).allowed
-                    ):
-                        raise CoreError("ACCESS_DENIED", "文件授权已改变")
-                if uses_workspace:
-                    arguments = arguments | dict(zip(path_keys, paths, strict=True))
-                return function(root, arguments)
-            except ValidationError as exc:
-                raise CoreError("INVALID_ARGUMENT", "文件操作参数不符合定义") from exc
-            except CoreError:
-                raise
-            except (LookupError, ValueError, regex.error) as exc:
-                raise CoreError("INVALID_ARGUMENT", "文件编码或搜索表达式无效") from exc
-            except TimeoutError as exc:
-                raise CoreError("TOOL_TIMEOUT", "文件匹配或审批超时") from exc
-            except OSError as exc:
-                raise CoreError("TOOL_FAILED", "文件不可访问或操作失败") from exc
-
-        return invoke
+def read(scope: WorkspaceFileScope, member: str, arguments: Arguments) -> JsonValue:
+    """用本次调用的 Workspace 授权执行只读 Operation。"""
+    if member not in READONLY:
+        raise CoreError("ACCESS_DENIED", "文件成员未获只读发布")
+    operation, keys, _ = OPERATIONS[member]
+    try:
+        root, paths = scope.select(arguments, keys, write=False)
+        return operation(root, arguments | dict(zip(keys, paths, strict=True)))
+    except CoreError:
+        raise
+    except (KeyError, LookupError, ValueError, regex.error) as exc:
+        raise CoreError("INVALID_ARGUMENT", "文件参数、编码或搜索表达式无效") from exc
+    except TimeoutError as exc:
+        raise CoreError("TOOL_TIMEOUT", "文件匹配超时") from exc
+    except OSError as exc:
+        if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+            raise CoreError("ACCESS_DENIED", "文件路径包含链接或非目录") from exc
+        raise CoreError("TOOL_FAILED", "文件不可访问或操作失败") from exc

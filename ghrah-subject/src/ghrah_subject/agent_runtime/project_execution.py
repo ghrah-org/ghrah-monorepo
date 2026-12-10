@@ -9,8 +9,10 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.context_operations import CompactionJob
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
+from ghrah.agents.turn_contracts import TextOnlyModel
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.chat.actor import ModelError
 from ghrah.communication.records import (
     DeliveryClaim,
     DeliveryRecord,
@@ -25,8 +27,9 @@ from ghrah_kernel.kernel_client import KernelClient
 
 from ..agent_manager_contract import TURN_ADMISSION
 from .project_model import ProjectTextModel
+from .provider_calls import call_provider
+from .room_messages import INPUT_KINDS
 from .room_model_assets import RoomModelAssets
-from .workspace import call_provider
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +56,7 @@ class ProjectExecution:
         self._assets = assets
         self.limits = SlotLimits(default=slots, maximum=max_slots)
         self._models: dict[AgentRun, ProjectTextModel] = {}
+        self._text_only_models: dict[AgentRun, TextOnlyModel] = {}
         self._compactions: dict[AgentRun, tuple[CompactionJob, asyncio.Task[None]]] = {}
         self._branch_jobs: dict[AgentRun, dict[BranchCompactionLease, asyncio.Task[None]]] = {}
         self._tasks: dict[AgentRun, asyncio.Task[None]] = {}
@@ -60,7 +64,7 @@ class ProjectExecution:
         self._notifications: dict[AgentRun, asyncio.Event] = {}
 
     def start(self, run: AgentRun, domain: str, path: str, project_id: str) -> None:
-        """当运行权限和工作目录都生效后开始领取。"""
+        """在运行实例获得接纳后开始领取。"""
         if run not in self._tasks:
             endpoint = self._core.agents.get(run.agent_id).model_endpoint
             model = ProjectTextModel(self._caller, path, domain, run, self._assets, endpoint)
@@ -87,7 +91,11 @@ class ProjectExecution:
     def scheduling_status(self, run: AgentRun) -> tuple[int, str | None]:
         """读取 Agent 队列状态并计入正在收尾的领取。"""
         return self._core.scheduling_status(
-            run, self.limits, self._local_deliveries(run), tuple(self._branch_jobs.get(run, {}))
+            run,
+            self.limits,
+            self._local_deliveries(run),
+            tuple(self._branch_jobs.get(run, {})),
+            text_only_model=self._text_only_models.get(run),
         )
 
     def policy_changed(self, agent_id: str) -> None:
@@ -126,6 +134,7 @@ class ProjectExecution:
             with suppress(asyncio.CancelledError):
                 await consumer
         self._notifications.pop(run, None)
+        self._text_only_models.pop(run, None)
         active = tuple(slot.task for slot in self._active.pop(run, {}).values())
         for task in active:
             task.cancel()
@@ -175,11 +184,13 @@ class ProjectExecution:
             wake.clear()
             try:
                 while True:
+                    evidence = await self._probe_text_only_model(run, model, tuple(branch_jobs))
                     claim = self._core.claim_work(
                         run,
                         self.limits,
                         local_deliveries=self._local_deliveries(run),
                         local_compactions=tuple(branch_jobs),
+                        text_only_model=evidence,
                     )
                     if claim is None:
                         break
@@ -208,6 +219,25 @@ class ProjectExecution:
             with suppress(TimeoutError):
                 await asyncio.wait_for(wake.wait(), 0.25)
 
+    async def _probe_text_only_model(
+        self, run: AgentRun, model: ProjectTextModel, jobs: tuple[BranchCompactionLease, ...]
+    ) -> TextOnlyModel | None:
+        self._text_only_models.pop(run, None)
+        candidate = self._core.model_candidate(run, self.limits, self._local_deliveries(run), jobs)
+        if candidate is None:
+            return None
+        endpoint = model.for_compaction(candidate.endpoint)
+        try:
+            async with asyncio.timeout(2):
+                revision = await endpoint.prepare(None)
+        except ModelError, TimeoutError:
+            return None
+        if endpoint.supports_tool_calls:
+            return None
+        evidence = TextOnlyModel(candidate, revision)
+        self._text_only_models[run] = evidence
+        return evidence
+
     async def _check_branch_compaction(self, lease: BranchCompactionLease, project_id: str) -> None:
         await self._require_admission(
             project_id,
@@ -225,7 +255,10 @@ class ProjectExecution:
             ):
                 return
             await self._core.run_claim(
-                claim, model, signal, human_input=partial(self._can_ask, claim, project_id)
+                claim,
+                model,
+                signal,
+                human_input=partial(self._room_input_available, claim, project_id),
             )
         except CoreError as exc:
             if exc.code not in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
@@ -241,7 +274,9 @@ class ProjectExecution:
             room.room_id if room else None,
         )
 
-    async def _can_ask(self, claim: DeliveryClaim, project_id: str) -> bool:
+    async def _room_input_available(self, claim: DeliveryClaim, project_id: str, kind: str) -> bool:
+        if claim.turn.message.room is None or kind not in INPUT_KINDS:
+            return False
         try:
             return (await self._admission(claim, project_id)).get("human_input") is True
         except CoreError:
@@ -258,7 +293,7 @@ class ProjectExecution:
                 self._core.action_chains.head(claim.turn),
                 ExecutionCheckpoint.decode(checkpoint),
                 reason="TURN_ADMISSION_UNAVAILABLE"
-                if exc.code == "WORKSPACE_UNAVAILABLE"
+                if exc.code == "PROVIDER_UNAVAILABLE"
                 else exc.code,
             )
             return False

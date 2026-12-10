@@ -28,6 +28,14 @@ class BranchBinding(BaseModel):
         return name
 
 
+class BranchToolChoice(BaseModel):
+    """选择一个获授权的受管工具，可指定或复用 Agent 工具名。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    ref: ToolRef
+    name: StrictStr | None = None
+
+
 class BranchConfiguration(BaseModel):
     """一次配置提交采用的模型、能力和轮次参数。"""
 
@@ -129,7 +137,19 @@ class BranchConfigurations:
             BranchConfiguration.model_validate_json(row["configuration"]),
         )
 
-    def current(self, branch_id: str, session_id: str, head_node_id: str) -> ConfigurationSnapshot:
+    def seed(self, session_id: str) -> BranchConfiguration:
+        """读取尚未生成链起点时已持久固定的会话配置。"""
+        row = self._db.execute(
+            "SELECT configuration FROM session_configuration_seeds WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "会话初始配置不可用")
+        return BranchConfiguration.model_validate_json(row[0])
+
+    def current(
+        self, branch_id: str, session_id: str, head_node_id: str, *, remember: bool = True
+    ) -> ConfigurationSnapshot:
         """读当前分支头的快照，缺失或格式过期时按历史重建。"""
         row = self._db.execute(
             """SELECT source_node_id, origin, configuration FROM branch_configuration_snapshots
@@ -145,7 +165,8 @@ class BranchConfigurations:
                 BranchConfiguration.model_validate_json(row["configuration"]),
             )
         snapshot = self.at_node(branch_id, session_id, head_node_id)
-        self._remember(snapshot)
+        if remember:
+            self._remember(snapshot)
         return snapshot
 
     def record(

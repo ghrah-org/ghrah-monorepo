@@ -11,7 +11,6 @@ from ghrah.ability.package.installer import install_package, prepare_mcp
 from ghrah.ability.package.lock import read_lock
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.builtin.fs_tools import FilesystemScope, FilesystemTools
 from ghrah_core.ability.package.library import AbilityLibrary
 from ghrah_core.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah_core.agents.directory import AgentTemplate
@@ -21,76 +20,6 @@ from ghrah_core.communication.records import DeliveryState
 from ghrah_core.communication.submission import Submission
 from ghrah_core.errors import CoreError
 from ghrah_core.mcp.runtime import Endpoint, McpTools
-
-
-async def test_filesystem_respects_scopes_and_rechecks_approval(tmp_path):
-    root = tmp_path / "workspace"
-    root.mkdir()
-    note = root / "note.txt"
-    note.write_text("first\nsecond\n")
-    (root / "linked").symlink_to(tmp_path / "outside")
-    (tmp_path / "outside").write_text("outside")
-    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
-        agent = core.agents.create("甲", "test")
-        run = core.agents.attach_run(agent.agent_id, "run-1")
-        key = ToolRef("ghrah.fs", "0.1.0", "write_file")
-
-        async def approve(_run, _operation, paths):
-            assert all(Path(path).is_relative_to(root.resolve()) for path in paths)
-            if revoke:
-                core.abilities.revoke(agent.agent_id, key)
-            return allow
-
-        scopes = {agent.agent_id: FilesystemScope(root, writable=True)}
-        library = AbilityLibrary(
-            core, None, core_tools, filesystem=FilesystemTools(scopes, approve)
-        )
-        try:
-
-            async def call(operation, arguments):
-                ref = ToolRef("ghrah.fs", "0.1.0", operation)
-                core.abilities.grant(agent.agent_id, ref)
-                return await core.abilities.execute_granted(run, ref, arguments)
-
-            content = await call("read_file", {"file_path": "note.txt", "offset": 1, "limit": 1})
-            assert content["content"] == "2: second"
-            result = await call("list_directory", {"dir_path": ".", "limit": 1})
-            assert result["entries"][0]["name"] == "note.txt"
-            assert (
-                len((await call("search_files", {"path": ".", "pattern": "sec.nd"}))["matches"])
-                == 1
-            )
-            for path in ("linked", "../outside"):
-                with pytest.raises(CoreError):
-                    await call("read_file", {"file_path": path})
-            allow = revoke = False
-            with pytest.raises(CoreError, match="未获批准"):
-                await call("write_file", {"file_path": "write.txt", "content": "写入"})
-            assert not (root / "write.txt").exists()
-            allow = revoke = True
-            with pytest.raises(CoreError, match="授权已改变"):
-                await call("write_file", {"file_path": "write.txt", "content": "写入"})
-            assert not (root / "write.txt").exists()
-            revoke = False
-            await call("write_file", {"file_path": "write.txt", "content": "写入"})
-            assert (root / "write.txt").read_text() == "写入"
-            await call(
-                "edit_file", {"file_path": "write.txt", "old_str": "写入", "new_str": "更新"}
-            )
-            await call(
-                "move_file", {"source_path": "write.txt", "destination_path": "sub/next.txt"}
-            )
-            assert (root / "sub" / "next.txt").read_text() == "更新"
-            await call("delete_file", {"file_path": "sub/next.txt"})
-            assert not (root / "sub" / "next.txt").exists()
-            other = core.agents.create("乙", "test")
-            other_run = core.agents.attach_run(other.agent_id, "run-2")
-            read_ref = ToolRef("ghrah.fs", "0.1.0", "read_file")
-            core.abilities.grant(other.agent_id, read_ref)
-            with pytest.raises(CoreError, match="文件权限不足"):
-                await core.abilities.execute_granted(other_run, read_ref, {"file_path": "note.txt"})
-        finally:
-            library.close()
 
 
 async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_path):

@@ -66,7 +66,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         open_core(tmp_path / "core.db") as core,
         closing(AbilityLibrary(core, None, core_tools)) as abilities,
     ):
-        caller = LocalCoreCaller(ProjectAgents(core, abilities, None))
+        caller = LocalCoreCaller(ProjectAgents(core, abilities))
         protocol = ProjectProtocol(
             db,
             data_dir=tmp_path,

@@ -1,0 +1,42 @@
+schema = 1
+id = "ghrah-core"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-core"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl"]
+
+[providers.core-runtime]
+module = "ghrah_core.runtime"
+provider = "core"
+kind = "core"
+requires_ready = ["names"]
+
+[providers.core-runtime.schemes.runtime]
+contract = "ghrah.core.runtime/v1"
+actions = [
+    "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn", "tool_configuration",
+    "read_human_input", "respond_human_input",
+]
+
+[providers.core-runtime.schemes.registry]
+contract = "ghrah.core.executors/v1"
+actions = ["register_executor"]
+
+[providers.core-runtime.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["admit_executor", "withdraw_executor"]
+
+[providers.core-runtime.bindings.runtime]
+path = "/scheme/core/runtime"
+scheme = "runtime"
+scope = "system"
+namespace = "system"
+
+[providers.core-runtime.bindings.registry]
+path = "/scheme/core/executors"
+scheme = "registry"
+scope = "system"
+namespace = "system"

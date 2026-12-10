@@ -10,13 +10,13 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
+from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
 
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
 from .model_receipts import EndpointReply, read_usage
-from .model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 
 CHAT = "openai.chat_completions"

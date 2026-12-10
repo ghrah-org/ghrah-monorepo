@@ -15,6 +15,12 @@ type JsonValue = None | bool | int | float | str | list[JsonValue] | dict[str, J
 type ToolOutcome = JsonValue | TurnCompletion
 type ToolHandler = Callable[[AgentRun, dict[str, JsonValue]], Awaitable[ToolOutcome]]
 MAX_TOOL_BYTES = 32_768
+MAX_MODEL_TOOLS = 64
+
+
+def valid_model_tool_name(value: object) -> bool:
+    """判断工具名能否用于模型函数声明。"""
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))
 
 
 def encode_tool_json(value: JsonValue) -> str:

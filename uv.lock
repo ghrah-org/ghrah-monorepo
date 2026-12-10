@@ -314,22 +314,22 @@ name = "ghrah-core"
 version = "0.3.0a0"
 source = { editable = "ghrah-core" }
 dependencies = [
+    { name = "ghrah-kernel" },
     { name = "httpx2" },
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "pydantic" },
     { name = "pyyaml" },
-    { name = "regex" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "httpx2", specifier = ">=2.17,<3" },
     { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
-    { name = "regex", specifier = ">=2026.9.29" },
 ]
 
 [[package]]
@@ -424,6 +424,7 @@ dependencies = [
     { name = "ghrah-core" },
     { name = "ghrah-kernel" },
     { name = "pydantic" },
+    { name = "regex" },
 ]
 
 [package.metadata]
@@ -433,6 +434,7 @@ requires-dist = [
     { name = "ghrah-core", editable = "ghrah-core" },
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "regex", specifier = ">=2026.9.29" },
 ]
 
 [[package]]

@@ -17,9 +17,8 @@ actions = [
     "ability_choices", "template_list", "template_get",
     "template_revisions", "template_create", "template_update",
     "template_archive", "template_endpoints", "workspace_agent_get",
-    "workspace_agent_configure", "workspace_run_start", "workspace_run_stop",
-    "workspace_file_scope", "workspace_file_write_plan", "workspace_file_write_execute",
-    "workspace_permission_preview", "workspace_shell_execute", "project_agent_list",
+    "workspace_agent_configure",
+    "project_agent_list",
     "project_agent_create", "project_agent_get", "project_agent_update",
     "project_agent_archive", "project_agent_configure", "project_agent_start",
     "project_agent_stop", "project_agent_delete", "project_agent_usage",
@@ -45,7 +44,7 @@ actions = [
 contract = "ghrah.service-lifecycle/v1"
 actions = [
     "publish_ui", "admit", "withdraw",
-    "check_agent_start",
+    "check_agent_start", "publish_executor",
 ]
 
 [schemes.agent-templates]
@@ -174,3 +173,7 @@ room-member-set-default-branch = { method = "POST", path = "/api/project-room/de
 room-chat-archive-history = { method = "POST", path = "/api/project-room/transcript/archive", action = "room_chat_archive_history" }
 room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond" }
 instance-storage-read = { method = "GET", path = "/api/subject/instance-storage", action = "instance_storage_read" }
+
+[schemes.workspace-tools]
+contract = "ghrah.subject.workspace-tools/v1"
+actions = ["execute", "plan"]

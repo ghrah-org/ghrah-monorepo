@@ -44,16 +44,6 @@ PATH_ID = r"[0-9a-f]{32}"
 PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
 BINDING = PROJECT + r"/agents/(?P<agent_id>[A-Za-z0-9_-]{1,128})/workspace"
 WORKSPACE_CONFIG = ("workspace_agent_get", "workspace_agent_configure")
-SHELL = "workspace_shell_execute"
-WORKSPACE_RUNTIME = (
-    "workspace_run_start",
-    "workspace_run_stop",
-    "workspace_file_scope",
-    "workspace_file_write_plan",
-    "workspace_file_write_execute",
-    "workspace_permission_preview",
-    SHELL,
-)
 SCOPES = (
     (r"/", ("project_list", "project_create")),
     (
@@ -93,8 +83,7 @@ ACTIONS = tuple(
     not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS, *agent_messages.ACTIONS, room_attachments.READ)
 )
 SCOPES += (
-    (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
-    (BINDING + "/shell", (SHELL,)),
+    (BINDING, WORKSPACE_CONFIG),
     (PROJECT + r"/agents", COLLECTION),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
@@ -200,13 +189,6 @@ class ProjectProtocol:
             "workspace_detach": self.workspaces.detach,
             "workspace_agent_get": runs.get,
             "workspace_agent_configure": runs.configure,
-            "workspace_run_start": runs.start,
-            "workspace_run_stop": effects.stop,
-            "workspace_file_scope": effects.file_scope,
-            "workspace_file_write_plan": effects.file_write_plan,
-            "workspace_file_write_execute": effects.file_write_execute,
-            "workspace_permission_preview": effects.preview,
-            SHELL: effects.execute,
         }
         if agent_management:
             caller, target, control = agent_management
@@ -288,8 +270,6 @@ class ProjectProtocol:
         positional = (
             (context.principal,)
             if action in REQUEST_ACTIONS
-            else (context.caller_domain_id or context.session_id,)
-            if action in WORKSPACE_RUNTIME
             else (context,)
             if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
             else ()
@@ -301,8 +281,6 @@ class ProjectProtocol:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
         if path == BROWSER and action == "workspace_agent_get":
             self._agents.get(project_id=parameters["project_id"], agent_id=parameters["agent_id"])
-        if action == "workspace_run_start":
-            self._agents.require_not_retired(parameters["agent_id"])
         if action in ADMISSION_WRITES:
             async with self._admission:
                 if action == "workspace_agent_configure":

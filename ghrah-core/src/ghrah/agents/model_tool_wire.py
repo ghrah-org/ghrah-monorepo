@@ -1,10 +1,16 @@
-"""受管模型端口与 Chat Completions 的结构化工具编码。"""
+"""受管模型端口与 Chat Completions 共用的结构化工具编码。"""
 
 import json
-import re
 from typing import TypedDict
 
-from ghrah.ability.records import MAX_TOOL_BYTES, BoundTool, JsonValue, encode_tool_json
+from ghrah.ability.records import (
+    MAX_MODEL_TOOLS,
+    MAX_TOOL_BYTES,
+    BoundTool,
+    JsonValue,
+    encode_tool_json,
+    valid_model_tool_name,
+)
 from ghrah.agents.turn_state import ModelInput, ToolCall, ToolResult
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError
 from ghrah.chat.content import content_blocks
@@ -33,13 +39,13 @@ def tool_definition(tool: BoundTool) -> ToolDefinition:
 
 def read_tools(raw: object) -> tuple[ToolDefinition, ...]:
     """仅接受模型端口声明所用的结构。"""
-    if not isinstance(raw, list) or len(raw) > 64:
+    if not isinstance(raw, list) or len(raw) > MAX_MODEL_TOOLS:
         raise ModelError("MODEL_INVALID_INPUT")
     for item in raw:
         if (
             not isinstance(item, dict)
             or item.keys() != {"name", "description", "parameters"}
-            or not _tool_name(item["name"])
+            or not valid_model_tool_name(item["name"])
             or not isinstance(item["description"], str)
             or not isinstance(item["parameters"], dict)
         ):
@@ -115,7 +121,7 @@ def read_calls(raw: object) -> tuple[ToolCall, ...]:
             if (
                 not isinstance(item, dict)
                 or item.keys() != {"call_id", "name", "arguments", "visible_text"}
-                or not _tool_name(item["name"])
+                or not valid_model_tool_name(item["name"])
                 or not isinstance(item["arguments"], dict)
                 or not isinstance(item["visible_text"], str)
                 or encoded_size(item["visible_text"]) > MAX_REPLY_BYTES
@@ -189,7 +195,3 @@ def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
         else:
             dialogue.append({"role": item.role, "content": item.text})
     return dialogue
-
-
-def _tool_name(value: object) -> bool:
-    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))

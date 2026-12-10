@@ -162,12 +162,12 @@ from ghrah.ability.records import ToolRef
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_subject.agent_runtime.ability_api import AbilityApi
-from ghrah_subject.agent_runtime.ability_settings import ability_ports
+from ghrah_subject.agent_runtime.ability_settings import mcp_tools
 
 async def check():
     directory, database, agent_id, previous_key = argv[1:]
     directory = Path(directory)
-    _, mcp = ability_ports({"agentconf_db_path": database}, None)
+    mcp = mcp_tools({"agentconf_db_path": database})
     ref = ToolRef("mcp.loopback", "1.0.0", "proof")
     with (
         open_core(directory / "core/core.sqlite3") as core,

@@ -10,7 +10,7 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.turn_contracts import TurnAdmission
+from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TurnAdmission
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,
@@ -18,7 +18,7 @@ from ghrah.communication.acceptance import (
     Sender,
     branch_session,
 )
-from ghrah.communication.dispatch import claim_next, scheduling_status
+from ghrah.communication.dispatch import claim_next, model_candidate, scheduling_status
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
@@ -265,7 +265,7 @@ class MessageService:
         slots: int | SlotLimits = 1,
         allow_shared: bool = False,
         local_branches: tuple[str, ...] = (),
-        admission: TurnAdmission | None = None,
+        admission: TurnAdmission | BranchAdmission | None = None,
         local_deliveries: tuple[DeliveryRecord, ...] = (),
     ) -> DeliveryClaim | None:
         """按槽位上限领取分支队首，兼容入口默认独占。"""
@@ -282,7 +282,7 @@ class MessageService:
         self,
         run: AgentRun,
         slots: SlotLimits,
-        admission: TurnAdmission,
+        admission: TurnAdmission | BranchAdmission,
         local_deliveries: tuple[DeliveryRecord, ...],
         local_compactions: tuple[BranchCompactionLease, ...],
     ) -> DeliveryClaim | BranchCompactionLease | None:
@@ -303,13 +303,26 @@ class MessageService:
         self,
         run: AgentRun,
         slots: SlotLimits,
-        admission: TurnAdmission,
+        admission: TurnAdmission | BranchAdmission,
         local_deliveries: tuple[DeliveryRecord, ...],
         local_compactions: tuple[BranchCompactionLease, ...] = (),
     ) -> tuple[int, str | None]:
         """读取实例队列的占用及等待原因。"""
         return scheduling_status(
-            self._db, run, slots, admission, local_deliveries, local_compactions
+            self._db, self.action_chains, run, slots, admission, local_deliveries, local_compactions
+        )
+
+    def model_candidate(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        admission: BranchAdmission,
+        local_deliveries: tuple[DeliveryRecord, ...],
+        local_compactions: tuple[BranchCompactionLease, ...],
+    ) -> ModelCandidate | None:
+        """取得下一个可能声明工具的候选端点，随后仍须在领取事务内复核。"""
+        return model_candidate(
+            self._db, self.action_chains, run, slots, admission, local_deliveries, local_compactions
         )
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:

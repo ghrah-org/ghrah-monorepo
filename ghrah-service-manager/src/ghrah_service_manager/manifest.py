@@ -47,6 +47,7 @@ class Service:
     definition: tuple[str, str] | None = None
     start_policy: StartPolicy = StartPolicy()
     observer_target: str | None = None
+    executor_target: str | None = None
 
     def lifecycle_scheme(self, action: str) -> str | None:
         """返回声明了某生命周期动作的方案名。"""
@@ -203,13 +204,6 @@ def _assemble_manifest(
 ) -> Distribution:
     version = raw["version"]
     requested = _strings(raw["services"])
-    names = _resolve_names(providers, requested, names_service)
-    initial = _ordered(
-        requested,
-        {key: _strings(value.get("requires_ready", [])) for key, value in providers.items()},
-    )
-    if names is not None:
-        initial = (names, *(key for key in initial if key != names))
     settings = raw.get("settings", {})
     if (
         not isinstance(settings, dict)
@@ -217,6 +211,13 @@ def _assemble_manifest(
         or any(not isinstance(value, dict) for value in settings.values())
     ):
         raise ValueError("设置必须对应已声明服务")
+    names = _resolve_names(providers, requested, names_service)
+    initial = _ordered(
+        requested,
+        {key: _strings(value.get("requires_ready", [])) for key, value in providers.items()},
+    )
+    if names is not None:
+        initial = (names, *(key for key in initial if key != names))
     policy = raw.get("project_agents")
     agent_template = None
     if "project_agents" in raw:
@@ -268,6 +269,16 @@ def _assemble_manifest(
         )
         for key, value in providers.items()
     }
+    for key, service in services.items():
+        if service.executor_target is None:
+            continue
+        target = services.get(_name(service.executor_target))
+        if target is None or target is service or not service.lifecycle_scheme("publish_executor"):
+            raise ValueError(f"执行器须声明发布动作和独立的接纳服务：{key}")
+        if not all(
+            target.lifecycle_scheme(action) for action in ("admit_executor", "withdraw_executor")
+        ):
+            raise ValueError(f"执行器接纳服务须声明接纳和撤回动作：{key}")
     if project_agents is not None:
         subject, template = project_agents.subject, project_agents.template
         entry = services.get(template)
@@ -398,4 +409,5 @@ def _service(
         raw.get("definition"),
         raw.get("start_policy", StartPolicy()),
         raw.get("observer_target"),
+        settings.get("executor_target"),
     )

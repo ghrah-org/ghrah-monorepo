@@ -34,7 +34,7 @@ namespace = "system"
 
 [providers.core-abilities.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish", "admit", "withdraw"]
+actions = ["publish", "admit", "withdraw", "admit_executor", "withdraw_executor"]
 
 [providers.core-abilities.schemes.project-agents]
 contract = "ghrah.project-core-agents/v1"
@@ -63,5 +63,15 @@ namespace = "system"
 [providers.core-abilities.bindings.ability]
 path = "/scheme/ability/default"
 scheme = "ability"
+scope = "system"
+namespace = "system"
+
+[providers.core-abilities.schemes.executors]
+contract = "ghrah.core.executors/v1"
+actions = ["register_executor"]
+
+[providers.core-abilities.bindings.executors]
+path = "/scheme/core/executors"
+scheme = "executors"
 scope = "system"
 namespace = "system"

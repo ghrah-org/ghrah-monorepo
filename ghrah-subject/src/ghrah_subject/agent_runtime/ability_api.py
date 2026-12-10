@@ -120,7 +120,7 @@ class AbilityApi:
         """读取该 Agent 对指定成员的权限与工具名。"""
         access, tool = self._core.abilities, _ref(ref)
         identifier(agent_id, "Agent 标识")
-        status = self._library.member_status(tool, agent_id)
+        status = self._library.configuration_kind(tool, agent_id)
         return _result(
             {
                 **asdict(access.explain(agent_id, tool)),
@@ -134,7 +134,7 @@ class AbilityApi:
         """持久化管理员授权。"""
         identifier(agent_id, "Agent 标识")
         tool = _ref(ref)
-        if self._library.member_status(tool, agent_id) is None:
+        if self._library.configuration_kind(tool, agent_id) is None:
             raise CoreError("TOOL_UNAVAILABLE", "能力成员尚未装配")
         return _result({"allowed": True}, self._core.abilities.grant(agent_id, tool))
 
@@ -147,7 +147,7 @@ class AbilityApi:
         """为授权成员绑定模型工具名。"""
         access, tool = self._core.abilities, _ref(ref)
         identifier(agent_id, "Agent 标识")
-        if self._library.member_status(tool, agent_id) not in ("operation", "mcp"):
+        if self._library.configuration_kind(tool, agent_id) not in ("operation", "mcp"):
             raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
         existing = access.bindings(agent_id, tool)
         bound = access.bind(agent_id, name, tool)

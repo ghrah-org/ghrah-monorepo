@@ -5,12 +5,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ghrah.ability.builtin.fs_tools import FilesystemTools
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
 from ghrah.agents.ask import ASK
 from ghrah.agents.managed_effects import DIRECTED_SEND
-from ghrah.agents.workspace_approval import WORKSPACE_SHELL, WORKSPACE_WRITE
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -20,10 +18,14 @@ from .profile import profile
 from .sources import PackageVersion, capture_packages
 
 if TYPE_CHECKING:
-    from ghrah.ability.access import ToolPlanner
     from ghrah.mcp.runtime import McpTools
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
+_MANAGED_BUILTINS = (
+    ToolRef("ghrah.core", "0.1.0", "session_info"),
+    ASK,
+    DIRECTED_SEND,
+)
 
 
 class AbilityLibrary:
@@ -35,19 +37,15 @@ class AbilityLibrary:
         root: Path | None,
         builtin_handlers: BuiltinHandlers,
         *,
-        filesystem: FilesystemTools | None = None,
         mcp: McpTools | None = None,
-        shell: Callable[[Core, ToolRef, dict], ToolHandler] | None = None,
-        shell_planner: ToolPlanner | None = None,
+        builtin_packages: frozenset[str] | None = None,
     ) -> None:
         self._core = core
         self._root = root
         self._runtime = InstalledRuntime(lambda agent: core.agents.get(agent).name)
         self._builtin = builtin_handlers(core, self)
-        self._filesystem = filesystem
         self._mcp = mcp
-        self._shell = shell
-        self._shell_planner = shell_planner
+        self._builtin_packages = builtin_packages
         self._available = False
         self._rows: dict[tuple[str, str], PackageVersion] = {}
         self.reload()
@@ -67,8 +65,20 @@ class AbilityLibrary:
         available, rows = capture_packages(self._root)
         handlers: dict[ToolRef, ToolHandler] = {}
         skills: set[ToolRef] = set()
+        components = {
+            (row.full_name, row.version): row
+            for row in self._core.abilities.component_tools.versions()
+        }
         loaded = {}
         for row in rows:
+            if (row.full_name, row.version) in components:
+                continue
+            if (
+                row.origin == "builtin"
+                and self._builtin_packages is not None
+                and row.full_name not in self._builtin_packages
+            ):
+                continue
             try:
                 self._register(row, handlers, skills)
             except CoreError as exc:
@@ -83,6 +93,7 @@ class AbilityLibrary:
                 else:
                     raise
             loaded[row.full_name, row.version] = row
+        loaded.update(components)
         conversations = (
             ToolRef(row.full_name, row.version, "conversation")
             for row in loaded.values()
@@ -92,36 +103,25 @@ class AbilityLibrary:
             and conversation_member(row, "conversation")
         )
         # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
-        workspace_reads = self._filesystem.managed_read_tools() if self._filesystem else ()
-        readonly = tuple(
+        declared = {
             ref
-            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK, *workspace_reads)
-            if (package := loaded.get((ref.package, ref.version))) is not None
-            and package.origin == "builtin"
-        )
-        project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
-        effects = (
-            (DIRECTED_SEND,)
-            if project_package is not None and project_package.origin == "builtin"
-            else ()
-        )
-        planners = {
-            ref: planner
-            for ref, planner in (
-                (WORKSPACE_WRITE, self._filesystem.write_planner if self._filesystem else None),
-                (WORKSPACE_SHELL, self._shell_planner),
-            )
-            if planner
-            and (package := loaded.get((ref.package, ref.version)))
-            and package.origin == "builtin"
+            for ref in _MANAGED_BUILTINS
+            if (row := loaded.get((ref.package, ref.version))) is not None
+            and row.origin == "builtin"
+            and row.problem is None
+            and row.definition is not None
+            and ref.member in row.definition.operations
         }
+        readonly = tuple(
+            ref for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK) if ref in declared
+        )
         self._core.abilities.replace_package_members(
             handlers,
             skills,
             conversations=conversations,
             readonly=readonly,
-            managed_effects=effects,
-            managed_planners=planners,
+            managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
+            managed_declarations=declared,
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
@@ -140,7 +140,9 @@ class AbilityLibrary:
             for member in row.definition.to_members(ability_type=ability_type):
                 if member.key == ref.member:
                     result = member.to_wire()
-                    result["executable"] = self._core.abilities.executable(ref)
+                    result["executable"] = self._core.abilities.executable(
+                        ref
+                    ) or self._core.abilities.component_tools.online(ref)
                     result["conversation"] = self._core.abilities.conversation_available(ref)
                     result["available"] = (
                         result["executable"]
@@ -190,12 +192,6 @@ class AbilityLibrary:
         if row is None or row.problem is not None:
             return None
         if self._core.abilities.executable(ref):
-            if (
-                ref.package == "ghrah.fs"
-                and self._filesystem
-                and not self._filesystem.supports(ref.member, agent_id)
-            ):
-                return None
             operation = row.definition.operations.get(ref.member) if row.definition else None
             return "mcp" if operation and operation.mcp else "operation"
         if self._core.abilities.skill_available(ref):
@@ -204,26 +200,22 @@ class AbilityLibrary:
             return "conversation"
         return None
 
+    def configuration_kind(self, ref: ToolRef, agent_id: str | None = None) -> str | None:
+        """读取可配置的成员类型，保留有效受管声明及其绑定。"""
+        if self._core.abilities.managed_declarable(ref):
+            return "operation"
+        return self.member_status(ref, agent_id)
+
     def template_candidate(self, ref: ToolRef) -> dict | None:
         """查询模板可保存的成员及其授予前置条件。"""
-        row = self._rows.get((ref.package, ref.version))
         kind = self.member_status(ref)
-        if ref.package == "ghrah.fs" and self._filesystem is not None:
-            requirement = self._filesystem.template_requirement(ref.member)
-            if (
-                requirement is not None
-                and row is not None
-                and row.origin == "builtin"
-                and row.problem is None
-                and ref.member in grantable_operations(row)
-            ):
-                return {
-                    "kind": "operation",
-                    "executable": kind == "operation",
-                    "requirement": requirement,
-                }
         if kind == "conversation":
             return {"kind": "operation", "executable": False, "requirement": "conversation_model"}
+        if kind is None and self._core.abilities.managed_declarable(ref):
+            return {
+                "kind": "operation",
+                "executable": self._core.abilities.component_tools.online(ref),
+            }
         if kind is None:
             return None
         return {"kind": kind, "executable": kind != "skill"}
@@ -256,10 +248,6 @@ class AbilityLibrary:
             op = definition.operations[key]
             if row.origin == "builtin":
                 handler = self._builtin.get(ref)
-                if row.full_name == "ghrah.fs" and self._filesystem is not None:
-                    handler = self._filesystem.handler(self._core, ref, op.input_schema)
-                if row.full_name == "ghrah.shell" and key == "execute_command" and self._shell:
-                    handler = self._shell(self._core, ref, op.input_schema)
             elif op.mcp is not None:
                 handler = self._mcp.handler(self._core, ref, row, op) if self._mcp else None
             else:

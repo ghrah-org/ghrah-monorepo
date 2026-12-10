@@ -2,9 +2,10 @@ import { defineComponent, h, ref } from "vue";
 import type { PropType } from "vue";
 import type { PackageGroup } from "./ability-client.ts";
 import type { CardState } from "./package-list.ts";
-import { packageCard, preferred } from "./package-list.ts";
+import { packageCard, packageSource, preferred, sourceLabels } from "./package-list.ts";
 
-const filters = { all: "全部", builtin: "内核件", installed: "已安装", attention: "有问题" } as const;
+const filters = { all: "全部", ...sourceLabels, attention: "有问题" } as const;
+const sourceOrder = ["installed", "component", "builtin"] as const;
 const sorts = { name: "名称", members: "成员数", origin: "来源" } as const;
 const views = { grouped: "按来源分组", flat: "平铺" } as const;
 
@@ -18,7 +19,6 @@ function choices<T extends string>(
     }, labels[key])));
 }
 
-const installed = (group: PackageGroup) => group.ability_type === "external";
 const needsAttention = (group: PackageGroup) => group.versions.some(({ problem }) => problem);
 const count = (group: PackageGroup) => {
   const version = preferred(group);
@@ -46,25 +46,22 @@ export default defineComponent({
         if (needle && !(group.full_name + " " + (group.title ?? "")).toLowerCase().includes(needle)) {
           return false;
         }
-        if (filter.value === "installed") return installed(group);
-        if (filter.value === "builtin") return !installed(group);
         if (filter.value === "attention") return needsAttention(group);
-        return true;
+        return filter.value === "all" || filter.value === packageSource(group);
       });
       return visible.sort((a, b) => {
         const byName = (a.title ?? a.full_name).localeCompare(b.title ?? b.full_name);
         if (sort.value === "members") return count(b) - count(a) || byName;
-        if (sort.value === "origin") return Number(installed(a)) - Number(installed(b)) || byName;
+        if (sort.value === "origin") return sourceOrder.indexOf(packageSource(a)) - sourceOrder.indexOf(packageSource(b)) || byName;
         return byName;
       });
     }
 
     return () => {
       const visible = visibleGroups();
-      const sections = view.value === "flat" ? [{ label: "", groups: visible }] : [
-        { label: "已安装", groups: visible.filter(installed) },
-        { label: "内核件", groups: visible.filter((group) => !installed(group)) },
-      ];
+      const sections = view.value === "flat" ? [{ label: "", groups: visible }] : sourceOrder.map((source) => ({
+        label: sourceLabels[source], groups: visible.filter((group) => packageSource(group) === source),
+      }));
       const warnings = props.groups.filter(needsAttention).length;
       return h("section", { class: "ability-catalog", "aria-label": "能力包目录" }, [
         h("div", { class: "ability-overview" }, [

@@ -7,6 +7,14 @@ from uuid import uuid4
 
 from ghrah.ability.records import BoundTool
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.model_tool_wire import (
+    call_wire,
+    input_wire,
+    read_calls,
+    read_inputs,
+    read_tools,
+    tool_definition,
+)
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.agents.turn_state import ModelInput
@@ -21,14 +29,6 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_assets import ReadBlock
-from .model_tool_wire import (
-    call_wire,
-    input_wire,
-    read_calls,
-    read_inputs,
-    read_tools,
-    tool_definition,
-)
 from .models import EndpointModel
 from .room_model_assets import TOKEN_BYTES, RoomModelAssets
 
@@ -107,11 +107,17 @@ class ProjectTextModel:
         self._revision = expected_revision
         result = await self._exchange(self._address(uuid4().hex), ())
         revision = result.get("revision") if isinstance(result, dict) else None
-        if not isinstance(revision, str):
+        tool_support = result.get("supports_tool_calls") if isinstance(result, dict) else None
+        if (
+            not isinstance(revision, str)
+            or not revision
+            or type(tool_support) is not bool
+            or (expected_revision is not None and revision != expected_revision)
+        ):
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
         self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
-        self.supports_tool_calls = result.get("supports_tool_calls") is True
+        self.supports_tool_calls = tool_support
         return revision
 
     async def step(

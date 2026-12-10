@@ -27,7 +27,7 @@ actions = [
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish_ui", "admit", "withdraw"]
+actions = ["publish_ui", "admit", "withdraw", "admit_executor", "withdraw_executor"]
 
 [schemes.project-agents]
 contract = "ghrah.project-core-agents/v1"
@@ -63,3 +63,7 @@ ability-bind = { method = "POST", path = "/api/core/ability/ability-bind", actio
 ability-unbind = { method = "POST", path = "/api/core/ability/ability-unbind", action = "ability_unbind" }
 catalog-import-status = { method = "POST", path = "/api/core/ability/catalog-import-status", action = "catalog_import_status" }
 import-begin = { method = "POST", path = "/api/core/ability/catalog-import", action = "import_begin", upload = { append = "import_append", finish = "import_finish", abort = "import_abort", max_bytes = 268435456 } }
+
+[schemes.executors]
+contract = "ghrah.core.executors/v1"
+actions = ["register_executor"]

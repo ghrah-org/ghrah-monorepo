@@ -244,6 +244,7 @@ class AgentManager:
         expected_head: str,
         configuration: dict,
         request_id: str,
+        tool_selection: list[dict] | None = None,
     ) -> ProviderResult:
         """在指定分支提交新的执行配置。"""
         session_room(self._core, project_id, agent_id, session_id, room_id)
@@ -255,6 +256,7 @@ class AgentManager:
                 expected_head,
                 configuration,
                 request_id,
+                tool_selection=tool_selection,
             )
         )
 

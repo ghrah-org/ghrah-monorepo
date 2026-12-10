@@ -6,6 +6,7 @@ import os
 import sqlite3
 from contextlib import ExitStack
 
+from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -21,12 +22,17 @@ from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .agent_deletion import DELETE
-from .agent_manager_contract import BRANCH_CONFIGURE, manager_browser_grants
+from .agent_manager_contract import (
+    ABILITY_BIND,
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
+    manager_browser_grants,
+)
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
 from .project_agents import USAGE as AGENT_USAGE
-from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
+from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
@@ -37,9 +43,13 @@ from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
 from .template_protocol import TemplateProtocol, model_endpoint_names
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
+from .workspace_tools import PUBLISH as PUBLISH_TOOLS
+from .workspace_tools import SCHEME as WORKSPACE_TOOL_SCHEME
+from .workspace_tools import WorkspaceTools
 from .workspaces import WorkspacePathError
 
 SCHEMES = [
+    WORKSPACE_TOOL_SCHEME,
     {
         "name": "project",
         "contract": "ghrah.projects/v1",
@@ -48,7 +58,6 @@ SCHEMES = [
             ABILITY_CHOICES,
             *TEMPLATE_ACTIONS,
             *WORKSPACE_CONFIG,
-            *WORKSPACE_RUNTIME,
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
             *ROOM_CHAT_ACTIONS,
@@ -67,7 +76,7 @@ SCHEMES = [
     {
         "name": "lifecycle",
         "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "admit", "withdraw", "check_agent_start"],
+        "actions": ["publish", "admit", "withdraw", "check_agent_start", PUBLISH_TOOLS],
     },
 ]
 NODE = "project.management"
@@ -198,6 +207,12 @@ async def run() -> None:
                 if agent_routes
                 else None,
             )
+            tools = WorkspaceTools(
+                worker.caller,
+                protocol.workspace_effects,
+                protocol.agent_access,
+                config.get("executor_target"),
+            )
             lifetime.callback(protocol.attachments.close)
             lifetime.callback(protocol.appearance.close)
             storage_report = (
@@ -213,7 +228,13 @@ async def run() -> None:
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]["name"]
-                if scheme == "agent-templates" and path == "/":
+                if (
+                    scheme == WORKSPACE_TOOL_SCHEME["name"]
+                    and path == "/"
+                    and tools.permits(context.principal)
+                ):
+                    resource = WORKSPACE_TOOL_SCHEME["name"]
+                elif scheme == "agent-templates" and path == "/":
                     resource = TEMPLATE_RESOURCE
                 elif scheme in ("project", AGENT_ACCESS_SCHEME):
                     resource = path
@@ -228,7 +249,11 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
-                    if scheme == AGENT_ACCESS_SCHEME:
+                    if scheme == WORKSPACE_TOOL_SCHEME["name"]:
+                        actions = sorted(
+                            set(WORKSPACE_TOOL_SCHEME["actions"]) & set(grant["allowed_actions"])
+                        )
+                    elif scheme == AGENT_ACCESS_SCHEME:
                         actions = (
                             [RESOLVE_AGENT] if RESOLVE_AGENT in grant["allowed_actions"] else []
                         )
@@ -271,9 +296,22 @@ async def run() -> None:
                     "grant": {**grant, "allowed_actions": actions},
                 }
 
+            def can_bind_tools(context: ProviderContext) -> bool:
+                grant = identities.grant(context.principal, "system", service)
+                return ABILITY_BIND in grant["allowed_actions"]
+
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
+                if action in WORKSPACE_TOOL_SCHEME["actions"]:
+                    try:
+                        return await tools.invoke(context, action, arguments)
+                    except (CoreError, SubjectError) as exc:
+                        raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                if action == PUBLISH_TOOLS:
+                    if context.principal != config["administrator"]:
+                        raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    return await tools.publish()
                 if action in ("admit", "withdraw", "check_agent_start"):
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
@@ -374,6 +412,13 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
+                    if (
+                        action == BRANCH_CONFIGURE
+                        and isinstance(arguments, dict)
+                        and arguments.get("tool_selection") is not None
+                        and not can_bind_tools(context)
+                    ):
+                        raise SubjectError("ACCESS_DENIED", "批量配置需要 Agent 工具绑定权限")
                     if action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments
@@ -405,6 +450,8 @@ async def run() -> None:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "项目数据操作失败") from exc
+                if action == BRANCH_CONFIGURATION:
+                    result = {**result, "tool_selection_editable": can_bind_tools(context)}
                 if isinstance(result, ProviderResult):
                     return result
                 if isinstance(result, Write):
