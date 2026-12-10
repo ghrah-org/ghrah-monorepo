@@ -78,6 +78,7 @@ class AbilityAccess:
         self._managed_declarations: frozenset[ToolRef] = frozenset()
         self._readonly: frozenset[ToolRef] = frozenset()
         self._effects: frozenset[ToolRef] = frozenset()
+        self._actions: frozenset[ToolRef] = frozenset()
         self.catalog = AbilityCatalog(db)
         self.component_tools = ComponentTools(self.catalog)
 
@@ -92,6 +93,7 @@ class AbilityAccess:
         managed_declarations: Iterable[ToolRef] = (),
         hosted: Mapping[ToolRef, HostedTool] | None = None,
         skill_scripts: Mapping[ToolRef, tuple[str, ...]] | None = None,
+        transactional_actions: Iterable[ToolRef] = (),
     ) -> None:
         """替换能力声明、执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
@@ -101,10 +103,12 @@ class AbilityAccess:
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
         self._effects = frozenset(managed_effects) & handlers.keys()
+        self._actions = frozenset(transactional_actions)
         self._managed_declarations = (
             frozenset(managed_declarations)
             | self._readonly
             | self._effects
+            | self._actions
             | frozenset(self._hosted)
         )
 
@@ -118,12 +122,13 @@ class AbilityAccess:
             ref in self._readonly
             or ref in self._effects
             or ref in self._hosted
+            or ref in self._actions
             or self.component_tools.online(ref)
         )
 
     def trusted_managed_effect(self, ref: ToolRef) -> bool:
         """检查当前是否装配有独立提交边界的受管效果入口。"""
-        return ref in self._effects
+        return ref in self._effects or ref in self._actions
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
         if self.conversation_available(ref) or self.component_tools.declares(ref):
@@ -194,7 +199,12 @@ class AbilityAccess:
 
     def executor_registered(self, ref: ToolRef) -> bool:
         """报告该成员是否有已装配入口，包括受管组件的活动代次。"""
-        return self.executable(ref) or ref in self._hosted or self.component_tools.online(ref)
+        return (
+            self.executable(ref)
+            or ref in self._hosted
+            or ref in self._actions
+            or self.component_tools.online(ref)
+        )
 
     def skill_available(self, ref: ToolRef) -> bool:
         """判断当下宿主能否提供该版本的技能内容。"""
@@ -350,6 +360,20 @@ class AbilityAccess:
         query = VISIBLE_TOOLS + (" AND b.agent_default = 1" if defaults_only else "")
         return tuple(map(_bound_tool, self._db.execute(query + " ORDER BY b.name", (agent_id,))))
 
+    def clear_default(self, agent_id: str, name: str, ref: ToolRef) -> bool:
+        """移除继承用的默认选择，保留显式分支持有的绑定身份。"""
+        if not self._db.in_transaction:
+            raise RuntimeError("默认工具变更须在写事务内提交")
+        return (
+            self._db.execute(
+                """UPDATE tool_bindings SET agent_default = 0
+                   WHERE (agent_id, name, package, version, member) = (?, ?, ?, ?, ?)
+                     AND agent_default = 1""",
+                (agent_id, name, ref.package, ref.version, ref.member),
+            ).rowcount
+            == 1
+        )
+
     def binding_current(self, agent_id: str, tool: BoundTool, *, managed: bool) -> bool:
         """核对冻结声明仍对应当前授权及原绑定身份。"""
         if managed and not self.managed_declarable(tool.ref):
@@ -437,6 +461,8 @@ class AbilityAccess:
         authorize()
         if not self.managed_declarable(ref) or not self.trusted_managed(ref):
             raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
+        if ref in self._actions:
+            raise CoreError("ABILITY_DENIED", "该动作须通过轮次的专用结算入口")
         if self.component_tools.declares(ref):
             if address is None:
                 raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")

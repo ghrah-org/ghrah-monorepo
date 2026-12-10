@@ -12,7 +12,7 @@ from ghrah.ability.system_entries import (
 )
 from ghrah.agents.ask import ASK
 from ghrah.agents.directory import AgentRun
-from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -42,9 +42,6 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         if len(matches) != 1:
             raise CoreError("ABILITY_DENIED", "没有唯一获授权的能力成员")
         return matches[0]
-
-    def names(run: AgentRun) -> list[str]:
-        return [tool.name for tool in access.tools(run)]
 
     async def session_info(run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
         agent = core.agents.get(run.agent_id)
@@ -102,20 +99,6 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
             ],
         }
 
-    async def bind_member(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
-        name = _name(arguments)
-        ref = granted_tool(run, name)
-        state = library.state(ref)
-        if state is None or not state.bindable:
-            raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
-        access.bind(run.agent_id, name, ref)
-        return {"name": name, "bound": names(run)}
-
-    async def unbind_member(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
-        name = _name(arguments)
-        access.unbind(run.agent_id, name)
-        return {"name": name, "bound": names(run)}
-
     async def execute_tool(_run: AgentRun, _arguments: dict[str, JsonValue]) -> ToolOutcome:
         raise CoreError("ABILITY_DENIED", "按需调用需要受管账本及精确目标")
 
@@ -133,10 +116,7 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         if arguments.keys() - {"summary"} or (summary is not None and not isinstance(summary, str)):
             raise CoreError("INVALID_ARGUMENT", "任务摘要须为文本")
         current, previous = replies
-        for value in (current, summary, previous):
-            if value and value.strip():
-                return TurnCompletion(value)
-        return TurnCompletion("Task completed")
+        return TurnCompletion(completion_text(current, summary, previous))
 
     async def ask(_run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
         raise CoreError("HUMAN_INPUT_UNAVAILABLE", "Ask 需要受管轮次和可用的人类输入渠道")
@@ -154,8 +134,6 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
                 session_info,
                 search_tools,
                 describe_tool,
-                bind_member,
-                unbind_member,
                 load_skill,
                 end_task,
             )

@@ -11,6 +11,7 @@ from ghrah.ability.records import (
     encode_tool_json,
 )
 from ghrah.ability.system_entries import (
+    CONFIGURATION_ACTIONS,
     EXECUTE_TOOL,
     LOAD_SKILL,
     RUN_SCRIPT,
@@ -169,12 +170,18 @@ def validate_arguments(tool: BoundTool, arguments: dict[str, JsonValue]) -> None
 def accepted_target(claim: DeliveryClaim, tool: BoundTool | None, call: ToolCall) -> ToolRef | None:
     """从冻结范围确定本次转调或 Skill 读取的真实目标。"""
     policy = claim.tool_policy
-    if tool is None or tool.ref not in (EXECUTE_TOOL, LOAD_SKILL, RUN_SCRIPT) or policy is None:
+    if (
+        tool is None
+        or tool.ref not in (*CONFIGURATION_ACTIONS, EXECUTE_TOOL, LOAD_SKILL, RUN_SCRIPT)
+        or policy is None
+    ):
         return None
     try:
         ref = exact_ref(call.arguments.get("ref"))
     except CoreError:
         return None
+    if tool.ref in CONFIGURATION_ACTIONS:
+        return ref
     script = call.arguments.get("script")
     scope = tuple(item for item in policy.on_demand_targets if item.ref == ref)
     if tool.ref == LOAD_SKILL and any(item.effect == "skill" for item in scope):

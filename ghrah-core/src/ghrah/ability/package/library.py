@@ -11,7 +11,14 @@ from ghrah.ability.execution.invocation import HostedTool, HostInvocation
 from ghrah.ability.execution.skill_process import run_script_process
 from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
 from ghrah.ability.records import AbilityPackage, JsonValue, ToolHandler, ToolRef, ToolSpec
-from ghrah.ability.system_entries import RUN_SCRIPT, SYSTEM_ENTRIES, exact_ref
+from ghrah.ability.system_entries import (
+    END_TASK,
+    RECALL_CONTEXT,
+    RUN_SCRIPT,
+    SYSTEM_ENTRIES,
+    TRANSACTIONAL_ACTIONS,
+    exact_ref,
+)
 from ghrah.agents.ask import ASK
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import DIRECTED_SEND
@@ -33,6 +40,7 @@ _MANAGED_BUILTINS = (
     ASK,
     *SYSTEM_ENTRIES,
     DIRECTED_SEND,
+    END_TASK,
 )
 
 
@@ -52,6 +60,7 @@ class MemberState:
     managed_executor_registered: bool
     available: bool
     conversation: bool
+    requirement: str | None = None
 
 
 class AbilityLibrary:
@@ -156,6 +165,7 @@ class AbilityLibrary:
             managed_declarations=declared | declarations,
             hosted=hosted,
             skill_scripts=scripts,
+            transactional_actions=declared.intersection(TRANSACTIONAL_ACTIONS),
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
@@ -201,6 +211,13 @@ class AbilityLibrary:
             managed_executor_registered=healthy and access.trusted_managed(ref),
             available=healthy and (executable or conversation or access.skill_available(ref)),
             conversation=conversation,
+            requirement=(
+                "conversation_model"
+                if conversation
+                else "branch_context"
+                if ref == RECALL_CONTEXT
+                else None
+            ),
         )
 
     def member(self, ref: ToolRef) -> dict:

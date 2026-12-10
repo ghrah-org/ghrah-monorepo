@@ -1,0 +1,51 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity: {namespace: ghrah, name: core, version: '0.4.0'}
+title: Core Binding Actions
+description: Change the default tools of the current Agent through dedicated grants.
+members:
+- namespace: ghrah
+  name: core
+  member: ghrah.core.bind_member
+  type: operation
+  ability_type: kernel
+  data:
+    title: Set an Agent Default Tool
+    description: Set a default alias for a granted tool. Inherited branches adopt the change on their next claim.
+    input_schema: &input
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          type: object
+          additionalProperties: false
+          properties:
+            package: {type: string}
+            version: {type: string}
+            member: {type: string}
+          required: [package, version, member]
+        name: {type: string, pattern: '^[A-Za-z0-9_-]{1,64}$'}
+      required: [ref]
+    output_schema: &output
+      type: object
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        changed: {type: boolean}
+      required: [name, changed]
+    effects: [agent:bindings]
+    execution: &execution {mode: request, timeout_ms: 30000, cancellation: unsupported, on_revoke: drain, retry: never}
+    path: ghrah/core/operations/bind_member.py
+- namespace: ghrah
+  name: core
+  member: ghrah.core.unbind_member
+  type: operation
+  ability_type: kernel
+  data:
+    title: Remove an Agent Default Tool
+    description: Remove the exact member and alias from the Agent defaults. Existing branch overrides retain their references.
+    input_schema: *input
+    output_schema: *output
+    effects: [agent:bindings]
+    execution: *execution
+    path: ghrah/core/operations/unbind_member.py

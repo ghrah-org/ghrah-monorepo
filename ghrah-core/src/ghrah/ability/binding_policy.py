@@ -15,8 +15,6 @@ _RESERVED = {
     name: _CORE
     for name in (
         "session_info",
-        "bind_member",
-        "unbind_member",
         "end_task",
         "conversation",
     )
