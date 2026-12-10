@@ -1,4 +1,5 @@
-import { Socket } from "node:net";
+import { once } from "node:events";
+import { Socket, createConnection } from "node:net";
 import { decode, encode } from "cborg";
 
 export const PROFILE = "mechanism-e1";
@@ -89,14 +90,43 @@ export async function* readFrames(stream) {
 
 export class Endpoint {
   #closed = false;
+  #namedPipe;
 
-  constructor(fd) {
-    this.socket = new Socket({ fd, readable: true, writable: true });
+  constructor(connection, namedPipe = false) {
+    this.#namedPipe = namedPipe;
+    this.socket = namedPipe ? connection : new Socket({ fd: connection, readable: true, writable: true });
+  }
+
+  static async connectPipe(path) {
+    const prefix = "\\\\.\\pipe\\ghrah-";
+    if (process.platform !== "win32" || typeof path !== "string" ||
+        !path.startsWith(prefix) || !/^[0-9a-f]{32}$/.test(path.slice(prefix.length))) {
+      throw new ProtocolError("无效的本地受管命名管道地址");
+    }
+    const socket = createConnection({ path });
+    // 连接等待、读迭代器和写回调分别接收错误，避免交接期间的未处理 error 事件。
+    socket.on("error", () => {});
+    try {
+      await once(socket, "connect");
+      return new Endpoint(socket, true);
+    } catch (error) {
+      socket.destroy();
+      throw error;
+    }
+  }
+
+  async *#chunks() {
+    try {
+      yield* this.socket;
+    } catch (error) {
+      // Windows 管道的主动断开可能表现为 read EPIPE。分帧器仍需辨别完整 EOF 和半帧。
+      if (!this.#namedPipe || error.code !== "EPIPE" || error.syscall !== "read") throw error;
+    }
   }
 
   async *messages() {
     try {
-      for await (const data of readFrames(this.socket)) {
+      for await (const data of readFrames(this.#chunks())) {
         yield decodeEnvelope(data);
       }
     } catch (error) {

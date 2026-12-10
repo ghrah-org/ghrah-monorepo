@@ -1,3 +1,4 @@
+import { readSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { Caller } from "./caller.mjs";
 import { Endpoint, isRecord } from "./wire.mjs";
@@ -23,6 +24,20 @@ export const jsonPayloads = {
   },
 };
 
+function readBootstrap() {
+  const buffer = Buffer.alloc(128 * 1024);
+  let length = 0;
+  while (length < buffer.length) {
+    const count = readSync(0, buffer, length, buffer.length - length, null);
+    if (!count) break;
+    const end = buffer.subarray(length, length + count).indexOf(10);
+    if (end >= 0) return JSON.parse(new TextDecoder("utf-8", { fatal: true })
+      .decode(buffer.subarray(0, length + end)));
+    length += count;
+  }
+  throw new TypeError("Windows 受管启动记录超限或已截断");
+}
+
 export async function connectWorker(payloads, args = process.argv.slice(2)) {
   const { values } = parseArgs({
     args,
@@ -32,24 +47,42 @@ export async function connectWorker(payloads, args = process.argv.slice(2)) {
       credential: { type: "string" },
       enrollment: { type: "string" },
       "config-json": { type: "string" },
+      "windows-bootstrap": { type: "boolean" },
     },
   });
-  const callerFd = Number(values["caller-fd"]);
-  const providerFd = Number(values["provider-fd"]);
-  if (![callerFd, providerFd].every((fd) => Number.isSafeInteger(fd) && fd >= 3) ||
-      callerFd === providerFd || !values.credential || !values.enrollment) {
-    throw new TypeError("缺少受管进程的连接参数");
+  let launch;
+  if (process.platform === "win32") {
+    if (!values["windows-bootstrap"] || Object.keys(values).length !== 1) {
+      throw new TypeError("Windows 受管组件需要私有启动管道");
+    }
+    launch = readBootstrap();
+    if (typeof launch?.provider !== "string" || typeof launch.caller !== "string") {
+      throw new TypeError("缺少 Windows 受管连接地址");
+    }
+  } else {
+    const provider = Number(values["provider-fd"]);
+    const caller = Number(values["caller-fd"]);
+    if (values["windows-bootstrap"] ||
+        ![provider, caller].every((fd) => Number.isSafeInteger(fd) && fd >= 3)) {
+      throw new TypeError("缺少受管进程的连接描述符");
+    }
+    launch = { provider, caller, credential: values.credential, enrollment: values.enrollment,
+      configuration: JSON.parse(values["config-json"]) };
   }
-  const configuration = JSON.parse(values["config-json"]);
-  if (!isRecord(configuration)) throw new TypeError("受信服务配置必须为 JSON 对象");
+  if (launch.provider === launch.caller || typeof launch.credential !== "string" ||
+      !launch.credential || typeof launch.enrollment !== "string" || !launch.enrollment ||
+      !isRecord(launch.configuration)) {
+    throw new TypeError("无效的受管启动记录");
+  }
 
-  const providerEndpoint = new Endpoint(providerFd);
+  const connect = (address) => typeof address === "string" ? Endpoint.connectPipe(address) : new Endpoint(address);
+  const providerEndpoint = await connect(launch.provider);
   let caller;
   try {
-    caller = new Caller(new Endpoint(callerFd), payloads);
-    await caller.hello(values.credential);
+    caller = new Caller(await connect(launch.caller), payloads);
+    await caller.hello(launch.credential);
     void caller.closed.then(() => providerEndpoint.close());
-    return { providerEndpoint, caller, enrollment: values.enrollment, configuration };
+    return { providerEndpoint, caller, enrollment: launch.enrollment, configuration: launch.configuration };
   } catch (error) {
     providerEndpoint.close();
     await caller?.close();

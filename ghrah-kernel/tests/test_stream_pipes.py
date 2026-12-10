@@ -155,16 +155,23 @@ def test_capacity_query_failure_closes_both_descriptors(monkeypatch):
 
 
 @contextmanager
-def local_stream(quota=4096):
+def local_stream(quota=4096, *, memory=False):
     kernel = Kernel()
     session = kernel._new_session("observer", None, "observer", False)
     source = kernel.references.nodes[session.hello["sys_handle"]]
     obj = ObjectRecord(kernel.new_id("object"), kernel.sys_id, "local", root=True, kind="channel")
     reader = kernel.derived(session, obj, source, {"read"})
     writer = kernel.derived(session, obj, source, {"write"})
-    read_fd, write_fd, quota = pipe.create_pipe(quota)
+    read_fd, write_fd, quota = (-1, -2, quota) if memory else pipe.create_pipe(quota)
     stream = Stream(
-        obj.object_id, "local", reader.handle_id, writer.handle_id, read_fd, write_fd, quota
+        obj.object_id,
+        "local",
+        reader.handle_id,
+        writer.handle_id,
+        read_fd,
+        write_fd,
+        quota,
+        memory=bytearray() if memory else None,
     )
     kernel.streams.records[obj.object_id] = stream
 
@@ -226,9 +233,10 @@ async def test_accounting_follows_actual_partial_write_and_read(monkeypatch):
         assert (await read())[1] == b"x" * 12 and stream.buffered == 0
 
 
-async def test_credit_timeout_cancellation_and_retry_clean_waiters(monkeypatch):
+@pytest.mark.parametrize("memory", [False, True])
+async def test_credit_timeout_cancellation_and_retry_clean_waiters(monkeypatch, memory):
     portable(monkeypatch)
-    with local_stream() as (_, stream, read, write):
+    with local_stream(memory=memory) as (_, stream, read, write):
         await write(b"x" * 4096)
         with pytest.raises(KernelFault) as error:
             await write(b"y", deadline=asyncio.get_running_loop().time() + 0.01)
@@ -245,10 +253,11 @@ async def test_credit_timeout_cancellation_and_retry_clean_waiters(monkeypatch):
         assert (await write(b"z"))[0]["accepted_bytes"] == 1
 
 
-async def test_partial_read_releases_only_consumed_credit(monkeypatch):
+@pytest.mark.parametrize("memory", [False, True])
+async def test_partial_read_releases_only_consumed_credit(monkeypatch, memory):
     portable(monkeypatch)
     # 小额度只用于直接 I/O 单元验收，确保物理 pipe 尚可写；wire 仍要求至少 4096。
-    with local_stream(quota=512) as (_, stream, read, write):
+    with local_stream(quota=512, memory=memory) as (_, stream, read, write):
         assert (await write(b"x" * 512))[0]["accepted_bytes"] == 512
         pending = asyncio.create_task(write(b"y" * 32))
         await asyncio.sleep(0)

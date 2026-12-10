@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""内核私有非阻塞 OS pipe；不把 FD 交给客户端。"""
+"""内核私有的有界字节流，读写与额度由内核统一核算。"""
 
 import asyncio
 import math
@@ -31,6 +31,7 @@ class Stream:
     writing: bool = False
     watchers: dict = field(default_factory=dict)
     expiry: asyncio.TimerHandle | None = None
+    memory: bytearray | None = None
 
 
 class Streams:
@@ -90,8 +91,13 @@ class Streams:
             accepted = result["effective_quota"]
             if type(accepted) is not int or not 4096 <= accepted <= quota:
                 raise KernelFault("PROTOCOL_ERROR", "提供者返回无效容量")
-            read_fd, write_fd, capacity = create_pipe(accepted)
-            fds = [read_fd, write_fd]
+            memory = bytearray() if os.name == "nt" else None
+            if memory is None:
+                read_fd, write_fd, capacity = create_pipe(accepted)
+                fds = [read_fd, write_fd]
+            else:
+                # 分离两个方向的等待者编号；内存后端不监听 OS 描述符。
+                read_fd, write_fd, capacity = -1, -2, accepted
             obj = ObjectRecord(
                 self.kernel.new_id("object"), scheme.scheme_id, opened, kind="channel"
             )
@@ -114,9 +120,10 @@ class Streams:
                 domain.domain_id,
                 reader.handle_id,
                 writer.handle_id,
-                fds[0],
-                fds[1],
+                read_fd,
+                write_fd,
                 capacity,
+                memory=memory,
             )
             self.records[obj.object_id] = stream
             fds = []
@@ -160,8 +167,10 @@ class Streams:
         if fd >= 0:
             os.close(fd)
             setattr(stream, name, -1)
-            if name == "read_fd":
-                stream.buffered = 0
+        if name == "read_fd":
+            stream.buffered = 0
+            if stream.memory is not None:
+                stream.memory.clear()
 
     def stop(self, stream, status):
         if stream.terminal is not None:
@@ -241,6 +250,22 @@ class Streams:
                     (loop.remove_writer if writing else loop.remove_reader)(fd)
                 stream.watchers.pop(fd, None)
 
+    def _read(self, stream, size):
+        if stream.memory is None:
+            return os.read(stream.read_fd, size)
+        if not stream.memory and stream.writer not in stream.closed:
+            raise BlockingIOError
+        chunk = bytes(stream.memory[:size])
+        del stream.memory[:size]
+        return chunk
+
+    def _write(self, stream, data):
+        if stream.memory is None:
+            return os.write(stream.write_fd, data)
+        stream.memory.extend(data)
+        self.wake(stream)
+        return len(data)
+
     async def io(self, session, request):
         meta, operation = request.meta, request.meta["op"]
         node = session.handles.get(meta["handle"])
@@ -274,7 +299,7 @@ class Streams:
                     raise KernelFault("TIMED_OUT", "流请求到期且无进度")
                 try:
                     if operation == "read":
-                        chunk = os.read(stream.read_fd, size)
+                        chunk = self._read(stream, size)
                         stream.buffered -= len(chunk)
                         if chunk:
                             self.wake(stream)
@@ -283,7 +308,7 @@ class Streams:
                     if remaining == 0:
                         await self.ready(stream, stream.write_fd, True, deadline, credit=True)
                         continue
-                    accepted = os.write(stream.write_fd, data[:remaining])
+                    accepted = self._write(stream, data[:remaining])
                     stream.buffered += accepted
                     return {"accepted_bytes": accepted}, None
                 except BlockingIOError:
@@ -292,6 +317,7 @@ class Streams:
                         stream.read_fd if operation == "read" else stream.write_fd,
                         operation == "write",
                         deadline,
+                        credit=stream.memory is not None,
                     )
                 except BrokenPipeError:
                     raise KernelFault("CHANNEL_CLOSED", "读端已关闭") from None

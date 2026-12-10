@@ -6,9 +6,13 @@
 
 import asyncio
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from ..client import RpcClient
 from ..protocol import ErrorRecord
+
+if TYPE_CHECKING:
+    from ..windows_process import WindowsProcess
 
 
 class KernelFault(Exception):  # noqa: N818
@@ -22,7 +26,7 @@ class Domain:
     domain_id: str
     service_key: str
     kind: str
-    process: asyncio.subprocess.Process
+    process: asyncio.subprocess.Process | WindowsProcess
     peer: RpcClient
     state: str = "starting"
     exit_code: int | None = None

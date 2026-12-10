@@ -13,7 +13,7 @@ from ..context import CallerBinding
 from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
-from ..wire import MessageConnection, MessageTooLarge
+from ..wire import MessageTooLarge, message_wire
 from .calls import Calls
 from .events import Events
 from .processes import Processes
@@ -121,7 +121,7 @@ class Kernel:
         diagnostics=False,
     ) -> None:
         binding = CallerBinding(principal, resolution_scope, diagnostics)
-        endpoint = self.endpoint_factory(MessageConnection(connection))
+        endpoint = self.endpoint_factory(message_wire(connection))
         task = asyncio.create_task(self._serve_caller(endpoint, credential, role, domain, binding))
         self._connections.append((endpoint, task))
 

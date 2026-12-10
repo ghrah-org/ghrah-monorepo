@@ -79,13 +79,9 @@ class AgentIntents:
 @contextmanager
 def open_agent_intents(data_dir: Path) -> Iterator[AgentIntents]:
     """打开当前安装实例的 Init 状态库。"""
-    import fcntl
+    from .instance_lock import instance_lock
 
     data_dir.mkdir(parents=True, exist_ok=True)
-    with (data_dir / LOCK_FILE).open("ab") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("Init 运行意图库目录已有运行实例") from exc
+    with instance_lock(data_dir / LOCK_FILE, "Init 运行意图库目录已有运行实例"):
         with closing(sqlite3.connect(data_dir / FILE, autocommit=True)) as db:
             yield AgentIntents(db)

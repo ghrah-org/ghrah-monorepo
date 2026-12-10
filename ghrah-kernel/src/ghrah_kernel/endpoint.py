@@ -15,7 +15,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol
 
-from .wire import MessageConnection, MessageTooLarge
+from .wire import MessageConnection, MessageTooLarge, MessageWire
 
 _SEND_SLOTS = 16
 _FRAME_LENGTH = struct.Struct(">I")
@@ -42,7 +42,7 @@ class Endpoint(Protocol):
         ...
 
 
-type EndpointFactory = Callable[[MessageConnection], Endpoint]
+type EndpointFactory = Callable[[MessageWire], Endpoint]
 
 
 def _observe(future: asyncio.Future) -> None:
@@ -51,7 +51,7 @@ def _observe(future: asyncio.Future) -> None:
 
 
 class AsyncEndpoint:
-    def __init__(self, wire: MessageConnection):
+    def __init__(self, wire: MessageWire):
         self.wire = wire
         self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-recv")
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-send")

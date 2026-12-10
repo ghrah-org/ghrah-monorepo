@@ -8,6 +8,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from types import MappingProxyType
 
 from .context import CallerBinding
@@ -37,7 +38,7 @@ class LaunchRecord:
             raise ValueError("启动入口必须是固定 Python 模块名")
         if (
             not isinstance(self.executable, str)
-            or not self.executable.startswith("/")
+            or not PurePath(self.executable).is_absolute()
             or "\x00" in self.executable
         ):
             raise ValueError("启动程序必须为绝对路径")
@@ -47,7 +48,14 @@ class LaunchRecord:
             isinstance(x, str) and "\x00" not in x for x in self.arguments
         ):
             raise ValueError("固定参数必须是字符串元组")
-        reserved = ("--provider-fd", "--caller-fd", "--credential", "--enrollment", "--config-json")
+        reserved = (
+            "--provider-fd",
+            "--caller-fd",
+            "--credential",
+            "--enrollment",
+            "--config-json",
+            "--windows-bootstrap",
+        )
         if any(arg.split("=", 1)[0] in reserved for arg in self.arguments):
             raise ValueError("固定参数不能覆盖 Kernel 注入的连接参数")
         if not isinstance(self.environment, tuple) or any(

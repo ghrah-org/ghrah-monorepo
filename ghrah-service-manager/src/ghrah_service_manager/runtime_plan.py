@@ -42,6 +42,7 @@ _RESERVED_ARGUMENTS = {
     "--credential",
     "--enrollment",
     "--config-json",
+    "--windows-bootstrap",
 }
 
 

@@ -4,13 +4,14 @@
 
 """由实例独占持有的普通服务开机策略。"""
 
-import fcntl
 import logging
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from .instance_lock import instance_lock
 from .manifest import Distribution, _ordered
 
 DATABASE = "service-policy.sqlite3"
@@ -128,6 +129,8 @@ def _exists(path: Path) -> bool:
 
 def preflight(distribution: Distribution) -> None:
     """只读检查候选代的有效开机图，空实例不建库。"""
+    if os.name == "nt" and distribution.project_agents is not None:
+        raise ValueError("Windows 安装代尚未接通 Project Agent 控制通道")
     if distribution.policy_dir is None:
         return
     path = distribution.policy_dir / DATABASE
@@ -149,11 +152,7 @@ def open_policy(distribution: Distribution) -> Iterator[BootPolicy]:
         raise ValueError("正式启动需要实例的开机策略目录")
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / DATABASE
-    with (directory / "service-policy.lock").open("ab") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError(f"开机策略目录已有运行实例：{directory}") from exc
+    with instance_lock(directory / "service-policy.lock", f"开机策略目录已有运行实例：{directory}"):
         exists = _exists(path)
         with closing(sqlite3.connect(path)) as db:
             if not exists:

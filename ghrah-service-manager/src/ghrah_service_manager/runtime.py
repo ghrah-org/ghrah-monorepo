@@ -6,27 +6,21 @@
 
 import asyncio
 import json
-import os
 import secrets
 import sqlite3
-import sys
 from contextlib import AsyncExitStack, ExitStack
-from multiprocessing import Pipe
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ghrah_kernel.client import RpcClient
-from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.wire import MessageConnection
 
 from .agent_control import configure, serve_agents
 from .agent_intents import open_agent_intents
 from .control import serve_control
+from .kernel_host import KernelProcess, launch_kernel
 from .manifest import Distribution
 from .service_policy import open_policy
 from .services import ServiceManager
-from .subject_environment import PREFIX
 
 
 def emit(event: str, **details: object) -> None:
@@ -37,7 +31,7 @@ def emit(event: str, **details: object) -> None:
 async def _wait_for_stop(
     stop: asyncio.Event,
     disconnected: asyncio.Event,
-    process: asyncio.subprocess.Process,
+    process: KernelProcess,
     monitor: asyncio.Task[None] | None,
     *,
     boot: asyncio.Task[None] | None = None,
@@ -59,7 +53,7 @@ async def _wait_for_stop(
 
 def _check_supervision(
     disconnected: asyncio.Event,
-    process: asyncio.subprocess.Process,
+    process: KernelProcess,
     monitor: asyncio.Task[None] | None,
 ) -> None:
     if monitor is not None and monitor.done():
@@ -74,7 +68,7 @@ def _check_supervision(
 
 
 async def _close_system(
-    manager: ServiceManager, client: KernelClient, process: asyncio.subprocess.Process
+    manager: ServiceManager, client: KernelClient, process: KernelProcess
 ) -> tuple[list[str], int]:
     try:
         async with asyncio.timeout(4):
@@ -89,7 +83,7 @@ async def _close_system(
     return stopped, exit_code
 
 
-async def _reap_kernel(process: asyncio.subprocess.Process) -> None:
+async def _reap_kernel(process: KernelProcess) -> None:
     try:
         await asyncio.wait_for(process.wait(), timeout=2)
     except TimeoutError:
@@ -101,7 +95,7 @@ async def _reap_kernel(process: asyncio.subprocess.Process) -> None:
 
 
 async def run_system(
-    distribution: Distribution, stop: asyncio.Event, *, control_socket: Path | None = None
+    distribution: Distribution, stop: asyncio.Event, *, control_socket: Path | str | None = None
 ) -> int:
     """运行发行版服务图并核对全局关闭回执。"""
     version = distribution.version
@@ -125,123 +119,94 @@ async def run_system(
             configuration = root / "host.json"
             configuration.write_text(json.dumps(distribution.host), encoding="utf-8")
             credential = secrets.token_hex(16)
-            control, kernel_control = Pipe()
-            with control, kernel_control:
-                process = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-m",
-                    "ghrah_kernel",
-                    "_kernel",
-                    "--control-fd",
-                    str(kernel_control.fileno()),
-                    "--control-token",
-                    credential,
-                    "--config",
-                    str(configuration),
-                    "--report",
-                    str(root / "kernel.json"),
-                    f"--distribution-version={version}",
-                    pass_fds=(kernel_control.fileno(),),
-                    env={
-                        key: value
-                        for key, value in os.environ.items()
-                        if not key.startswith(PREFIX)
-                    },
-                    start_new_session=True,
+            process, rpc = await launch_kernel(resources, root, configuration, version, credential)
+            disconnected = asyncio.Event()
+            rpc.failure_handler = disconnected.set
+            client = KernelClient(rpc)
+            try:
+                async with asyncio.timeout(5):
+                    session = await client.hello(credential, requires_ns_root=False)
+                    snapshot = await client.process_snapshot()
+                if (
+                    session["kernel_pid"] != process.pid
+                    or session["version"] != version
+                    or not session["proc_handle"]
+                    or session["ns_root_handle"] is not None
+                    or snapshot["domains"] != []
+                    or process.returncode is not None
+                    or disconnected.is_set()
+                ):
+                    raise RuntimeError("内核未确认空服务图就绪")
+                manager = ServiceManager(
+                    client,
+                    distribution.services,
+                    agent_policy.template if agent_policy else None,
+                    agent_intents,
+                    distribution.names,
+                    policy,
                 )
-                kernel_control.close()
-                disconnected = asyncio.Event()
-                rpc = RpcClient(AsyncEndpoint(MessageConnection(control)))
-                rpc.failure_handler = disconnected.set
-                client = KernelClient(rpc)
-                try:
-                    async with asyncio.timeout(5):
-                        session = await client.hello(credential, requires_ns_root=False)
-                        snapshot = await client.process_snapshot()
-                    if (
-                        session["kernel_pid"] != process.pid
-                        or session["version"] != version
-                        or not session["proc_handle"]
-                        or session["ns_root_handle"] is not None
-                        or snapshot["domains"] != []
-                        or process.returncode is not None
-                        or disconnected.is_set()
-                    ):
-                        raise RuntimeError("内核未确认空服务图就绪")
-                    manager = ServiceManager(
-                        client,
-                        distribution.services,
-                        agent_policy.template if agent_policy else None,
-                        agent_intents,
-                        distribution.names,
-                        policy,
-                    )
-                    async with AsyncExitStack() as stack:
-                        if agent_token:
-                            await stack.enter_async_context(
-                                serve_agents(agent_socket, agent_token, manager)
-                            )
-                        monitor = (
-                            asyncio.create_task(manager.watch()) if distribution.services else None
+                async with AsyncExitStack() as stack:
+                    if agent_token:
+                        await stack.enter_async_context(
+                            serve_agents(agent_socket, agent_token, manager)
                         )
-                        failure = None
-                        try:
-                            if not stop.is_set():
-                                boot = asyncio.create_task(
-                                    manager.boot(
-                                        policy.initial if policy else distribution.initial,
-                                        agent_subject=agent_policy.subject
-                                        if agent_policy
-                                        else None,
-                                    )
+                    monitor = (
+                        asyncio.create_task(manager.watch()) if distribution.services else None
+                    )
+                    failure = None
+                    try:
+                        if not stop.is_set():
+                            boot = asyncio.create_task(
+                                manager.boot(
+                                    policy.initial if policy else distribution.initial,
+                                    agent_subject=agent_policy.subject if agent_policy else None,
                                 )
-                                try:
-                                    await _wait_for_stop(
-                                        stop, disconnected, process, monitor, boot=boot
-                                    )
-                                finally:
-                                    boot.cancel()
-                                    await asyncio.gather(boot, return_exceptions=True)
-                            if control_socket is not None and not stop.is_set():
-                                await stack.enter_async_context(
-                                    serve_control(control_socket, manager)
+                            )
+                            try:
+                                await _wait_for_stop(
+                                    stop, disconnected, process, monitor, boot=boot
                                 )
-                            services = None if stop.is_set() else await manager.snapshot()
-                            if services is not None and not stop.is_set():
-                                _check_supervision(disconnected, process, monitor)
-                                phase = "running"
-                                details = (
-                                    {"services": services.services} if distribution.services else {}
-                                )
-                                emit(
-                                    "ready",
-                                    version=version,
-                                    kernel_pid=process.pid,
-                                    service_count=services.count,
-                                    **details,
-                                )
-                                await _wait_for_stop(stop, disconnected, process, monitor)
-                        except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error) as exc:
-                            failure = exc
-                        finally:
-                            if monitor is not None:
-                                monitor.cancel()
-                                await asyncio.gather(monitor, return_exceptions=True)
-                        if disconnected.is_set() or process.returncode is not None:
-                            raise failure or RuntimeError("内核或控制连接提前退出")
-                        failure_phase, phase = phase, "shutdown"
-                        try:
-                            stopped, exit_code = await _close_system(manager, client, process)
-                        except (OSError, ValueError, RuntimeError, KeyError) as exc:
-                            if failure is None:
-                                raise
-                            phase = failure_phase
-                            raise RuntimeError(f"{failure}，收尾失败：{exc}") from exc
-                        if failure is not None:
-                            phase = failure_phase
-                            raise failure
-                finally:
-                    await client.aclose()
+                            finally:
+                                boot.cancel()
+                                await asyncio.gather(boot, return_exceptions=True)
+                        if control_socket is not None and not stop.is_set():
+                            await stack.enter_async_context(serve_control(control_socket, manager))
+                        services = None if stop.is_set() else await manager.snapshot()
+                        if services is not None and not stop.is_set():
+                            _check_supervision(disconnected, process, monitor)
+                            phase = "running"
+                            details = (
+                                {"services": services.services} if distribution.services else {}
+                            )
+                            emit(
+                                "ready",
+                                version=version,
+                                kernel_pid=process.pid,
+                                service_count=services.count,
+                                **details,
+                            )
+                            await _wait_for_stop(stop, disconnected, process, monitor)
+                    except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error) as exc:
+                        failure = exc
+                    finally:
+                        if monitor is not None:
+                            monitor.cancel()
+                            await asyncio.gather(monitor, return_exceptions=True)
+                    if disconnected.is_set() or process.returncode is not None:
+                        raise failure or RuntimeError("内核或控制连接提前退出")
+                    failure_phase, phase = phase, "shutdown"
+                    try:
+                        stopped, exit_code = await _close_system(manager, client, process)
+                    except (OSError, ValueError, RuntimeError, KeyError) as exc:
+                        if failure is None:
+                            raise
+                        phase = failure_phase
+                        raise RuntimeError(f"{failure}，收尾失败：{exc}") from exc
+                    if failure is not None:
+                        phase = failure_phase
+                        raise failure
+            finally:
+                await client.aclose()
             details = {"services_stopped": stopped} if distribution.services else {}
             emit(
                 "stopped",

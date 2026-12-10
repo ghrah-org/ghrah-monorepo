@@ -10,12 +10,16 @@ import secrets
 from contextlib import ExitStack, suppress
 from multiprocessing import Pipe
 from multiprocessing.connection import Connection
+from typing import TYPE_CHECKING
 
 from ..client import RpcClient
 from ..endpoint import Endpoint
 from ..launch import LaunchRecord
-from ..wire import MessageConnection
+from ..wire import MessageConnection, MessageWire
 from .tables import Domain, KernelFault
+
+if TYPE_CHECKING:
+    from ..windows_process import WindowsProcess
 
 
 class Processes:
@@ -87,6 +91,8 @@ class Processes:
                 await process.wait()
             finally:
                 await endpoint.aclose()
+                if os.name == "nt":
+                    process.close()
             raise
         self.domains[domain.domain_id] = domain
         domain.peer.event_handler = lambda message: self.kernel.events.receive(
@@ -110,7 +116,16 @@ class Processes:
 
     async def _launch(
         self, record: LaunchRecord, credential: str, enrollment: str
-    ) -> tuple[asyncio.subprocess.Process, Endpoint, Connection]:
+    ) -> tuple[asyncio.subprocess.Process | WindowsProcess, Endpoint, Connection | MessageWire]:
+        if os.name == "nt":
+            from ..windows_worker import launch_worker
+
+            try:
+                return await launch_worker(record, credential, enrollment)
+            except (OSError, ValueError, ExceptionGroup) as exc:
+                raise KernelFault(
+                    "PROVIDER_UNAVAILABLE", f"Windows 受管连接启动失败：{exc}"
+                ) from exc
         with ExitStack() as parents, ExitStack() as children:
             provider_parent, provider_child = Pipe(duplex=True)
             parents.enter_context(provider_parent)
@@ -144,6 +159,8 @@ class Processes:
 
     async def _monitor(self, domain: Domain) -> None:
         domain.exit_code = await domain.process.wait()
+        if os.name == "nt":
+            domain.process.close()
         domain.reaped = True
         self.kernel.events.domain_closed(domain.domain_id)
         self.kernel.streams.domain_closed(domain.domain_id)
@@ -215,6 +232,9 @@ class Processes:
                 if force:
                     domain.forced = True
                     domain.process.kill()
+                elif os.name == "nt":
+                    # 组件从 Provider 连接的 EOF 开始有序收尾。
+                    await domain.peer.aclose()
                 else:
                     domain.process.terminate()
             except ProcessLookupError:

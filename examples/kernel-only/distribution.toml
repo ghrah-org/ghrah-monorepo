@@ -1,0 +1,23 @@
+kind = "distribution"
+schema = 3
+id = "kernel-only"
+version = "0.3.0-alpha.1"
+description = "用正式安装代启动 Init 和 Kernel 的空服务图。"
+
+[components.ghrah-kernel]
+manifest = "../subject-project-v2/components/ghrah-kernel.toml"
+
+[components.ghrah-service-manager]
+manifest = "../subject-project-v2/components/ghrah-service-manager.toml"
+
+[system]
+python_version = "==3.15.*"
+
+[system.kernel]
+component = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = []
+
+[services]

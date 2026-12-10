@@ -13,6 +13,7 @@ from pathlib import Path
 from .endpoint import managed_unix_ipc_default, unix_endpoint_factory
 from .integration.assembly import host_configuration
 from .kernel.runtime import Kernel
+from .wire import MessageWire
 
 
 async def run_kernel(
@@ -26,6 +27,7 @@ async def run_kernel(
     configuration: dict,
     *,
     version: str | None = None,
+    control_wire: MessageWire | None = None,
 ) -> None:
     """校验受信连接并运行内核，退出时写入资源报告。"""
     catalog, bindings = host_configuration(configuration)
@@ -51,7 +53,7 @@ async def run_kernel(
     try:
         for name, (fd, token) in endpoints.items():
             role = "bootstrap" if name == "control" else "observer"
-            connection = Connection(fd)
+            connection = control_wire if name == "control" and control_wire else Connection(fd)
             try:
                 kernel.attach_caller(connection, token, role, **asdict(bindings[name]))
             except BaseException:
