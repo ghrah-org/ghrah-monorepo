@@ -30,6 +30,8 @@ ghrah distro status ghrah --json
 
 状态进入 `running` 后，打开 `http://127.0.0.1:4112`。该地址也会出现在 `data.addresses.observer`。Observer 沿用旧网关的端口，启动前请确保本机的 `4112` 可用。
 
+再次构建 `ghrah` 时可继续使用 `./dist/ghrah`，工具链会复用有效的组件缓存，并在校验通过后替换交付。重复安装相同产物会复用当前安装代。构建生成新产物时，先停止原实例，再将新产物安装到原实例名，以保留实例数据。
+
 如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
 
 ## Observer 与树外组件
