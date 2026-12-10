@@ -11,15 +11,13 @@ from ghrah.ability.records import ToolHandler, ToolRef
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_branch_compactions
-from ghrah.agents.branch_configuration import BranchConfiguration
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort
-from ghrah.agents.managed_tools import branch_tools
 from ghrah.agents.model_usage import ModelUsage
-from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TextOnlyModel
+from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, ModelToolSupport
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
@@ -55,13 +53,13 @@ class Core:
         *,
         local_branches: tuple[str, ...] = (),
         local_deliveries: tuple[DeliveryRecord, ...] = (),
-        text_only_model: TextOnlyModel | None = None,
+        text_only_model: ModelToolSupport | None = None,
     ) -> DeliveryClaim | None:
         """按候选分支的生效配置为受管运行领取一轮。"""
         return self.messages.claim(
             run,
             slots=slots,
-            admission=BranchAdmission(self._has_branch_tools, text_only_model),
+            admission=BranchAdmission(text_only_model),
             local_branches=local_branches,
             local_deliveries=local_deliveries,
         )
@@ -73,13 +71,13 @@ class Core:
         local_deliveries: tuple[DeliveryRecord, ...],
         local_compactions: tuple[BranchCompactionLease, ...] = (),
         *,
-        text_only_model: TextOnlyModel | None = None,
+        text_only_model: ModelToolSupport | None = None,
     ) -> tuple[int, str | None]:
         """读取与受管领取使用同一准入规则的调度状态。"""
         return self.messages.scheduling_status(
             run,
             slots,
-            BranchAdmission(self._has_branch_tools, text_only_model),
+            BranchAdmission(text_only_model),
             local_deliveries,
             local_compactions,
         )
@@ -91,13 +89,13 @@ class Core:
         *,
         local_deliveries: tuple[DeliveryRecord, ...] = (),
         local_compactions: tuple[BranchCompactionLease, ...] = (),
-        text_only_model: TextOnlyModel | None = None,
+        text_only_model: ModelToolSupport | None = None,
     ) -> DeliveryClaim | BranchCompactionLease | None:
         """领取能推进分支的对话或摘要工作。"""
         return self.messages.claim_work(
             run,
             slots,
-            BranchAdmission(self._has_branch_tools, text_only_model),
+            BranchAdmission(text_only_model),
             local_deliveries,
             local_compactions,
         )
@@ -110,14 +108,7 @@ class Core:
         local_compactions: tuple[BranchCompactionLease, ...] = (),
     ) -> ModelCandidate | None:
         """在领取事务之外给模型宿主提供可预检的候选端点。"""
-        return self.messages.model_candidate(
-            run, slots, BranchAdmission(self._has_branch_tools), local_deliveries, local_compactions
-        )
-
-    def _has_branch_tools(self, agent_id: str, configuration: BranchConfiguration) -> bool:
-        return bool(configuration.bindings) and any(
-            row.tool is not None for row in branch_tools(self.abilities, agent_id, configuration)
-        )
+        return self.messages.model_candidate(run, slots, local_deliveries, local_compactions)
 
     async def run_claim(
         self,
@@ -162,9 +153,9 @@ def open_core(
         db.execute("PRAGMA journal_mode = WAL")
         db.execute("PRAGMA synchronous = FULL")
         retire_runs(db)
-        messages = MessageService(db)
-        messages.human_inputs.maintain(recover=True)
         abilities = AbilityAccess(db, tools or {})
+        messages = MessageService(db, abilities)
+        messages.human_inputs.maintain(recover=True)
         usage = ModelUsage(db)
         contexts = ContextOperations(db, agents, messages, abilities, usage)
         contexts.recover()

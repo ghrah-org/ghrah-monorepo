@@ -22,6 +22,7 @@ from ghrah.persistence.branch_compaction_schema import (
 from ghrah.persistence.branch_configuration_schema import (
     BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
+    TURN_TOOL_SNAPSHOTS,
     migrate_branch_configurations,
     replace_session_seed_trigger,
 )
@@ -39,7 +40,8 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
+_AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -194,7 +196,7 @@ SCHEMA = (
         MAX(CASE WHEN source = 'template' THEN allowed END)
     ) = 1
     """,
-    """
+    f"""
     CREATE TABLE tool_bindings (
         binding_id TEXT PRIMARY KEY,
         agent_id TEXT NOT NULL REFERENCES agents(agent_id),
@@ -202,6 +204,7 @@ SCHEMA = (
         package TEXT NOT NULL,
         version TEXT NOT NULL,
         member TEXT NOT NULL,
+        {_AGENT_DEFAULT_BINDING},
         UNIQUE (agent_id, name),
         FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
     )
@@ -217,6 +220,7 @@ SCHEMA = (
     *BRANCH_COMPACTION_SCHEMA,
     *BRANCH_OBSERVATION_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
+    TURN_TOOL_SNAPSHOTS,
     SEED_NEW_SESSION,
     MANAGED_TOOL_SCHEMA,
     MANAGED_MESSAGE_SCHEMA,
@@ -329,6 +333,11 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
             _upgrade_branch_execution(db)
+            db.execute(TURN_TOOL_SNAPSHOTS)
+            if not any(
+                row[1] == "agent_default" for row in db.execute("PRAGMA table_info(tool_bindings)")
+            ):
+                db.execute(f"ALTER TABLE tool_bindings ADD COLUMN {_AGENT_DEFAULT_BINDING}")
             if version < 20:
                 db.execute(ROOM_HISTORY_SCHEMA)
             # 工具分支的候选 v18 已保存人类输入，且曾可升级到没有答复入口的 v20。

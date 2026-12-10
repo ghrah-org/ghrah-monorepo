@@ -23,6 +23,7 @@ from ghrah.ability.records import (
     ToolSpec,
     encode_tool_json,
 )
+from ghrah.ability.system_entries import is_system_binding
 from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
@@ -230,7 +231,13 @@ class AbilityAccess:
             return self.bind_in_transaction(agent_id, name, ref)
 
     def bind_in_transaction(
-        self, agent_id: str, name: str, ref: ToolRef, *, managed: bool = False
+        self,
+        agent_id: str,
+        name: str,
+        ref: ToolRef,
+        *,
+        managed: bool = False,
+        agent_default: bool = True,
     ) -> BoundTool:
         """在调用方事务中创建或复用同一成员的持久名字。"""
         db = self._db
@@ -252,6 +259,12 @@ class AbilityAccess:
             bound = _bound_tool(existing)
             if bound.ref != ref:
                 raise name_conflict(name, ref, bound.ref)
+            if agent_default:
+                db.execute(
+                    "UPDATE tool_bindings SET agent_default = 1 "
+                    "WHERE binding_id = ? AND agent_default = 0",
+                    (bound.binding_id,),
+                )
             return bound
         if managed and not self.managed_declarable(ref):
             raise CoreError("TOOL_UNAVAILABLE", "默认绑定需要受管工具声明")
@@ -259,10 +272,11 @@ class AbilityAccess:
             validate_alias(name, ref)
         db.execute(
             """
-            INSERT INTO tool_bindings (binding_id, agent_id, name, package, version, member)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO tool_bindings
+                (binding_id, agent_id, name, package, version, member, agent_default)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member),
+            (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member, agent_default),
         )
         return _bound_tool(
             db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
@@ -270,7 +284,7 @@ class AbilityAccess:
 
     def binding_snapshot(self, agent_id: str) -> dict:
         """读取 Agent 默认工具及用于批量更新的版本。"""
-        return binding_snapshot(self.authorized_tools(agent_id))
+        return binding_snapshot(self.authorized_tools(agent_id, defaults_only=True))
 
     def replace_bindings(
         self, agent_id: str, expected_version: str, bindings: tuple[tuple[str, ToolRef], ...]
@@ -278,7 +292,7 @@ class AbilityAccess:
         """按预期版本原子替换默认工具，保留未改变的绑定标识。"""
         with transaction(self._db):
             require_live_agent(self._db, agent_id)
-            current = self.authorized_tools(agent_id)
+            current = self.authorized_tools(agent_id, defaults_only=True)
             before = binding_snapshot(current)
             if before["version"] != expected_version:
                 raise CoreError("BINDING_VERSION_CONFLICT", "默认绑定已变更，请重新读取配置")
@@ -305,11 +319,28 @@ class AbilityAccess:
             == 1
         )
 
-    def authorized_tools(self, agent_id: str) -> tuple[BoundTool, ...]:
+    def authorized_tools(
+        self, agent_id: str, *, defaults_only: bool = False
+    ) -> tuple[BoundTool, ...]:
         """读取 Agent 当前获授的持久工具绑定及定义。"""
         require_agent(self._db, agent_id)
-        return tuple(
-            map(_bound_tool, self._db.execute(VISIBLE_TOOLS + " ORDER BY b.name", (agent_id,)))
+        query = VISIBLE_TOOLS + (" AND b.agent_default = 1" if defaults_only else "")
+        return tuple(map(_bound_tool, self._db.execute(query + " ORDER BY b.name", (agent_id,))))
+
+    def binding_current(self, agent_id: str, tool: BoundTool, *, managed: bool) -> bool:
+        """核对冻结声明仍对应当前授权及原绑定身份。"""
+        if managed and not self.managed_declarable(tool.ref):
+            return False
+        if managed and is_system_binding(tool):
+            return self.explain(agent_id, tool.ref).allowed
+        row = self._db.execute(
+            VISIBLE_TOOLS + " AND b.binding_id = ?", (agent_id, tool.binding_id)
+        ).fetchone()
+        return row is not None and (row["name"], row["package"], row["version"], row["member"]) == (
+            tool.name,
+            tool.ref.package,
+            tool.ref.version,
+            tool.ref.member,
         )
 
     def tools(self, run: AgentRun) -> tuple[BoundTool, ...]:
@@ -332,15 +363,10 @@ class AbilityAccess:
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
         require_run(self._db, run)
-        row = self._db.execute(
-            VISIBLE_TOOLS + " AND b.binding_id = ?", (run.agent_id, bound.binding_id)
-        ).fetchone()
-        if row is None:
+        if not self.binding_current(run.agent_id, bound, managed=managed):
             raise CoreError("ABILITY_DENIED", "工具绑定已失效")
-        ref = ToolRef(row["package"], row["version"], row["member"])
+        ref = bound.ref
         if managed:
-            if ref != bound.ref or not self.managed_declarable(ref):
-                raise CoreError("ABILITY_DENIED", "受管工具声明已变更")
             if not self.trusted_managed(ref):
                 raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
             if self.component_tools.declares(ref):
@@ -351,9 +377,7 @@ class AbilityAccess:
                     if check_claim is not None:
                         check_claim()
                     require_run(self._db, run)
-                    if not self._db.execute(
-                        VISIBLE_TOOLS + " AND b.binding_id = ?", (run.agent_id, bound.binding_id)
-                    ).fetchone():
+                    if not self.binding_current(run.agent_id, bound, managed=True):
                         raise CoreError("ABILITY_DENIED", "受管工具授权或绑定已变更")
 
                 return await self.component_tools.execute(

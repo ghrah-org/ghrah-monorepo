@@ -170,6 +170,7 @@ async def test_workspace_roots_retirement_preserves_grants_but_rejects_old_appro
                     "configuration": {
                         **current["configuration"],
                         "abilities": refs,
+                        "tool_mode": "override",
                         "bindings": bindings,
                     },
                 },

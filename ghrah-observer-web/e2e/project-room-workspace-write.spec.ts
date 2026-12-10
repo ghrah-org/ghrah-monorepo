@@ -107,7 +107,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await project("project-agent-branch-configure", {
       ...scope, request_id: "write", expected_head: baseline.head_node_id,
       configuration: {
-        ...baseline.configuration, abilities: [tool], bindings: [{ name: tool.member, ref: tool }],
+        ...baseline.configuration, tool_mode: "override", abilities: [tool], bindings: [{ name: tool.member, ref: tool }],
       },
     });
     const send = (text: string, client_request_id: string) =>

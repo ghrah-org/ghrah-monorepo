@@ -153,6 +153,7 @@ class ProjectAgents:
                 "IDEMPOTENCY_CONFLICT",
                 "AGENT_CONFIG_CONFLICT",
                 "AGENT_EXECUTION_CONFLICT",
+                "ACCESS_DENIED",
                 "ABILITY_DENIED",
                 "TOOL_UNAVAILABLE",
                 "ABILITY_MEMBER_NOT_FOUND",

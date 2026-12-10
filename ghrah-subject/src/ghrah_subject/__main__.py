@@ -412,13 +412,8 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
-                    if (
-                        action == BRANCH_CONFIGURE
-                        and isinstance(arguments, dict)
-                        and arguments.get("tool_selection") is not None
-                        and not can_bind_tools(context)
-                    ):
-                        raise SubjectError("ACCESS_DENIED", "批量配置需要 Agent 工具绑定权限")
+                    if action == BRANCH_CONFIGURE and isinstance(arguments, dict):
+                        arguments = {**arguments, "tool_policy_editable": can_bind_tools(context)}
                     if action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments

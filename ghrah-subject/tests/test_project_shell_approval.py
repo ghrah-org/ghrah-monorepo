@@ -148,6 +148,7 @@ async def test_room_shell_approval_restarts_runs_once_and_rechecks_workspace(tmp
                     "configuration": {
                         **config["configuration"],
                         "abilities": [_REF],
+                        "tool_mode": "override",
                         "bindings": [{"name": "execute_command", "ref": _REF}],
                     },
                 },

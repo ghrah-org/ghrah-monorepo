@@ -83,7 +83,10 @@ class Runtime:
                 args = fields(args, "ref", "name")
                 ref = tool_ref(args["ref"])
                 exists = args["name"] in {
-                    tool.name for tool in self.core.abilities.authorized_tools(self._agent)
+                    tool.name
+                    for tool in self.core.abilities.authorized_tools(
+                        self._agent, defaults_only=True
+                    )
                 }
                 binding = self.core.abilities.bind(self._agent, args["name"], ref)
                 return ProviderResult(asdict(binding), "NO_EFFECT" if exists else "EFFECT_OCCURRED")

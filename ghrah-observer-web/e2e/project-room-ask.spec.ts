@@ -109,7 +109,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const baseline = await project("project-agent-branch-configuration", branchScope);
     await project("project-agent-branch-configure", {
       ...branchScope, request_id: "ask", expected_head: baseline.head_node_id,
-      configuration: { ...baseline.configuration, abilities: [ask], bindings: [{ name: "ask", ref: ask }] },
+      configuration: { ...baseline.configuration, tool_mode: "override", abilities: [ask], bindings: [{ name: "ask", ref: ask }] },
     });
     await project("project-agent-start", agent);
     const send = (room_id: string, client_request_id: string, text: string) =>

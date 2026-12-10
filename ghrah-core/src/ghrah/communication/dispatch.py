@@ -8,8 +8,14 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease, claim_br
 from ghrah.agents.branch_configuration import BranchConfiguration
 from ghrah.agents.directory import AgentRun, require_run
 from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits, read_slot_policy
-from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TurnAdmission
+from ghrah.agents.turn_contracts import (
+    BranchAdmission,
+    ModelCandidate,
+    TurnAdmission,
+    TurnToolPolicy,
+)
 from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.agents.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import Message
 from ghrah.communication.queries import read_turn, turn_has_attachments
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, DeliveryState, TurnRecord
@@ -51,6 +57,7 @@ _BRANCH_JOB = """
 def claim_next(
     db: sqlite3.Connection,
     chains: ActionChains,
+    policies: TurnToolPolicies,
     run: AgentRun,
     slots: int | SlotLimits,
     admission: TurnAdmission | BranchAdmission,
@@ -87,24 +94,25 @@ def claim_next(
                 except CoreError as exc:
                     hold_paused(db, turn, exc.code)
                     continue
-            exclusive, revision = _admission(db, chains, turn, checkpoint, admission)
-            if active and exclusive:
+            policy = _admission(db, chains, policies, turn, checkpoint, admission)
+            if active and policy.exclusive:
                 return None
             return _claim(
                 db,
                 chains,
+                policies,
                 run,
                 turn,
                 head,
                 checkpoint,
-                exclusive=exclusive,
-                endpoint_revision=revision,
+                policy,
             )
 
 
 def scheduling_status(
     db: sqlite3.Connection,
     chains: ActionChains,
+    policies: TurnToolPolicies,
     run: AgentRun,
     slots: SlotLimits,
     admission: TurnAdmission | BranchAdmission,
@@ -146,8 +154,7 @@ def scheduling_status(
                 _, checkpoint = resume_checkpoint(db, turn)
             except CoreError:
                 return active, None
-        requires_exclusive, _ = _admission(db, chains, turn, checkpoint, admission)
-        if requires_exclusive:
+        if _admission(db, chains, policies, turn, checkpoint, admission).exclusive:
             return active, "exclusive_wait"
     return active, None
 
@@ -155,9 +162,9 @@ def scheduling_status(
 def model_candidate(
     db: sqlite3.Connection,
     chains: ActionChains,
+    policies: TurnToolPolicies,
     run: AgentRun,
     slots: SlotLimits,
-    admission: BranchAdmission,
     local_deliveries: tuple[DeliveryRecord, ...],
     local_compactions: tuple[BranchCompactionLease, ...],
 ) -> ModelCandidate | None:
@@ -165,21 +172,16 @@ def model_candidate(
     require_run(db, run)
     capacity = _capacity(db, run, slots)
     active, exclusive, branches = _occupancy(db, run, (), local_deliveries, local_compactions)
-    if (
-        capacity == 1
-        or active >= capacity
-        or exclusive
-        or db.execute(_COMPACTION, (run.agent_id,)).fetchone()
-    ):
+    if active >= capacity or exclusive or db.execute(_COMPACTION, (run.agent_id,)).fetchone():
         return None
     row, job = _heads(db, (run.agent_id, json.dumps(branches)), branch_jobs=True)
     if row is None or (job is not None and _job_precedes(row, job)):
         return None
     turn = read_turn(db, run.agent_id, row["turn_id"])
-    if turn.delivery.state != DeliveryState.PENDING or not _text_only(db, turn, None):
+    if turn.delivery.state != DeliveryState.PENDING:
         return None
     configuration = _candidate_configuration(chains, turn, resume=False)
-    if configuration is None or not admission.has_tools(run.agent_id, configuration):
+    if configuration is None or not policies.has_tools(run.agent_id, configuration):
         return None
     return ModelCandidate(turn.turn_id, configuration.model_endpoint)
 
@@ -254,29 +256,33 @@ def _candidate_configuration(
 def _admission(
     db: sqlite3.Connection,
     chains: ActionChains,
+    policies: TurnToolPolicies,
     turn: TurnRecord,
     checkpoint: str | None,
     admission: TurnAdmission | BranchAdmission,
-) -> tuple[bool, str | None]:
-    if (
-        admission is TurnAdmission.EXCLUSIVE
-        or (checkpoint is not None and turn.delivery.exclusive)
-        or not _text_only(db, turn, checkpoint)
-    ):
-        return True, None
-    if admission is TurnAdmission.SHARED:
-        return False, None
-    assert isinstance(admission, BranchAdmission)
-    configuration = _candidate_configuration(chains, turn, resume=checkpoint is not None)
+) -> TurnToolPolicy:
+    resume = checkpoint is not None
+    if resume:
+        original = policies.read(turn.turn_id, chains.claimed_configuration(turn))
+        if original is not None:
+            return original
+    configuration = _candidate_configuration(chains, turn, resume=resume)
     if configuration is None:
-        return True, None
-    if not admission.has_tools(turn.delivery.agent_id, configuration):
-        return False, None
-    evidence = admission.text_only_model
-    candidate = ModelCandidate(turn.turn_id, configuration.model_endpoint)
-    if checkpoint is None and evidence is not None and evidence.candidate == candidate:
-        return False, evidence.revision
-    return True, None
+        return TurnToolPolicy(
+            mode="text_only", endpoint=None, exclusive=True, reason="configuration_unavailable"
+        )
+    forced = admission if isinstance(admission, TurnAdmission) else None
+    if resume:
+        forced = TurnAdmission.EXCLUSIVE if turn.delivery.exclusive else TurnAdmission.SHARED
+    return policies.decide(
+        turn.delivery.agent_id,
+        turn.turn_id,
+        configuration,
+        plain=_text_only(db, turn, checkpoint),
+        forced=forced,
+        evidence=admission.model if isinstance(admission, BranchAdmission) and not resume else None,
+        legacy_resume=resume,
+    )
 
 
 def _text_only(db: sqlite3.Connection, turn: TurnRecord, checkpoint: str | None) -> bool:
@@ -295,25 +301,30 @@ def _text_only(db: sqlite3.Connection, turn: TurnRecord, checkpoint: str | None)
 def _claim(
     db: sqlite3.Connection,
     chains: ActionChains,
+    policies: TurnToolPolicies,
     run: AgentRun,
     turn: TurnRecord,
     head: str | None,
     checkpoint: str | None,
-    *,
-    exclusive: bool,
-    endpoint_revision: str | None,
+    policy: TurnToolPolicy,
 ) -> DeliveryClaim:
     db.execute(
         """UPDATE deliveries SET state = 'processing', instance_id = ?, error = NULL,
                   exclusive = ?, execution_generation = execution_generation + 1,
                   started_at = COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
            WHERE delivery_id = ?""",
-        (run.instance_id, exclusive, turn.delivery.delivery_id),
+        (run.instance_id, policy.exclusive, turn.delivery.delivery_id),
     )
     turn = read_turn(db, run.agent_id, turn.turn_id)
     if checkpoint is not None:
         snapshot = chains.claimed_configuration(turn)
-        resumed = DeliveryClaim(run, turn, snapshot, checkpoint)
+        if policies.read(turn.turn_id, snapshot) is None:
+            policies.record(turn.turn_id, snapshot, policy)
+        resumed = DeliveryClaim(run, turn, snapshot, checkpoint, policy.endpoint_revision, policy)
         chains.step(resumed, "turn_resumed", expected_head=head)
         return resumed
-    return DeliveryClaim(run, turn, chains.begin(turn), endpoint_revision=endpoint_revision)
+    snapshot = chains.begin(turn)
+    policies.record(turn.turn_id, snapshot, policy)
+    return DeliveryClaim(
+        run, turn, snapshot, endpoint_revision=policy.endpoint_revision, tool_policy=policy
+    )

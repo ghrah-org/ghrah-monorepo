@@ -55,6 +55,7 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
             ("revoked", "read_file", {"file_path": "note.txt"}),
             ("still-listed", "list_directory", {"dir_path": "."}),
         ),
+        "撤权后新领取": (("next-list", "list_directory", {"dir_path": "."}),),
     }
     pause = {
         key: (asyncio.Event(), asyncio.Event()) for key in ("运行中撤销路径", "运行中撤销能力")
@@ -69,10 +70,11 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
         )
         batch = scenarios[prompt]
         names = [tool["function"]["name"] for tool in body["tools"]]
+        expected_names = set(_TOOLS)
+        if prompt == "撤权后新领取":
+            expected_names.remove("read_file")
+        assert set(names) == expected_names
         if messages[-1]["role"] == "tool":
-            assert set(names) == (
-                {"list_directory", "search_files"} if prompt == "运行中撤销能力" else set(_TOOLS)
-            )
             ids = [call_id for call_id, _, _ in batch]
             assert [item["id"] for item in messages[-len(batch) - 1]["tool_calls"]] == ids
             results = messages[-len(batch) :]
@@ -81,7 +83,6 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
                 result["tool_call_id"]: json.loads(result["content"]) for result in results
             }
             return _reply(text=f"{prompt}已结算")
-        assert set(names) == set(_TOOLS)
         if prompt in pause:
             arrived, release = pause[prompt]
             arrived.set()
@@ -138,9 +139,8 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             baseline = await call(_AGENT + "branch-configuration", scope)
-            assert {item["name"]: item["reason"] for item in baseline["tools"]} == dict.fromkeys(
-                _TOOLS, "TOOL_NOT_SELECTED"
-            )
+            assert baseline["configuration"]["tool_mode"] == "inherit"
+            assert [item["name"] for item in baseline["tools"] if item["declared"]] == list(_TOOLS)
             await call(
                 _AGENT + "branch-configure",
                 {
@@ -149,6 +149,7 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
                     "expected_head": baseline["head_node_id"],
                     "configuration": {
                         **baseline["configuration"],
+                        "tool_mode": "override",
                         "bindings": [{"name": "read_file", "ref": _ref("read_file")}],
                     },
                 },
@@ -163,6 +164,7 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
                     "configuration": {
                         **baseline["configuration"],
                         "abilities": [_ref(member) for member in _TOOLS],
+                        "tool_mode": "override",
                         "bindings": [{"name": member, "ref": _ref(member)} for member in _TOOLS],
                     },
                 },
@@ -248,6 +250,8 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
             release.set()
             await settled(turn_id, prompt, {"revoked": "ABILITY_DENIED"})
             assert observed[prompt]["still-listed"] == success["list"]
+            prompt = "撤权后新领取"
+            await settled(await send(prompt), prompt, {})
     finally:
         await server.cleanup()
 
@@ -323,7 +327,7 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
             )
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
-            agent, ((room, session), (text_room, _)) = await _create_agent(call, None)
+            agent, ((room, session), (text_room, text_session)) = await _create_agent(call, None)
             for name, ref in refs.items():
                 await call(_AGENT + "ability-grant", {**agent, "ref": ref})
                 await call(_AGENT + "ability-bind", {**agent, "ref": ref, "name": name})
@@ -340,11 +344,25 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
                     "configuration": {
                         **baseline["configuration"],
                         "abilities": list(refs.values()),
+                        "tool_mode": "override",
                         "bindings": [{"name": name, "ref": ref} for name, ref in refs.items()],
                     },
                 },
             )
             configured = await call(_AGENT + "branch-configuration", scope)
+            text_scope = {**agent, "session_id": text_session.session_id}
+            (text_branch,) = (await call(_AGENT + "chain-branches", text_scope))["items"]
+            text_scope["branch_id"] = text_branch["branch_id"]
+            baseline = await call(_AGENT + "branch-configuration", text_scope)
+            await call(
+                _AGENT + "branch-configure",
+                {
+                    **text_scope,
+                    "request_id": "pure-text",
+                    "expected_head": baseline["head_node_id"],
+                    "configuration": {**baseline["configuration"], "tool_mode": "text_only"},
+                },
+            )
             assert {
                 item["name"]: item["executor_registered"]
                 for item in configured["tools"]
@@ -456,6 +474,11 @@ async def test_branch_tool_batch_requires_separate_agent_binding_permission(tmp_
         await call(
             _AGENT + "branch-configure",
             {**change, "tool_selection": []},
+            expected_error="ACCESS_DENIED",
+        )
+        await call(
+            _AGENT + "branch-configure",
+            {**change, "configuration": {**change["configuration"], "tool_mode": "text_only"}},
             expected_error="ACCESS_DENIED",
         )
         assert await call(_AGENT + "branch-configuration", scope) == initial

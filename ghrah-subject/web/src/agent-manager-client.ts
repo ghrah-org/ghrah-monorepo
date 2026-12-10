@@ -34,13 +34,20 @@ export const nodeLabels: Readonly<Record<string, string>> = {
   summary_adopted: "分支上下文压缩",
 };
 
+export type BranchToolMode = "inherit" | "override" | "text_only";
+
 export interface BranchConfigurationSnapshot {
   branch_id: string;
   head_node_id: string;
   tools: BranchTool[];
   tool_candidates: BranchToolCandidate[];
   tool_selection_editable: boolean;
-  configuration: Record<string, unknown> & { model_endpoint: string | null; system_prompt: string };
+  configuration: Record<string, unknown> & {
+    model_endpoint: string | null; system_prompt: string; tool_mode: BranchToolMode;
+    bindings: { name: string; ref: AbilityRef; binding_id?: string }[];
+  };
+  endpointLimited: boolean;
+  lastClaim: { declarations: string[]; exclusive: boolean } | null;
 }
 
 export interface ChainNode {
@@ -75,6 +82,7 @@ export interface BranchTool {
 export interface BranchToolCandidate {
   ref: AbilityRef;
   aliases: string[];
+  binding_ids: Record<string, string>;
   executor_registered: boolean;
 }
 
@@ -170,21 +178,45 @@ function branchTool(value: unknown): BranchTool {
 function toolCandidate(value: unknown): BranchToolCandidate {
   const row = record(value);
   if (typeof row.executor_registered !== "boolean") throw new TypeError("分支工具候选无效");
-  return { ref: abilityRef(row.ref), aliases: rows(row.aliases, text), executor_registered: row.executor_registered };
+  return {
+    ref: abilityRef(row.ref), aliases: rows(row.aliases, text),
+    binding_ids: Object.fromEntries(Object.entries(record(row.binding_ids ?? {}))
+      .map(([name, id]) => [name, text(id)])),
+    executor_registered: row.executor_registered,
+  };
 }
 
 export function branchConfiguration(value: unknown, branchId: string): BranchConfigurationSnapshot {
   const snapshot = record(value);
   if (snapshot.branch_id !== branchId) throw new TypeError("分支配置回执归属不符");
   const configuration = record(snapshot.configuration);
+  const toolMode = configuration.tool_mode ?? "override";
+  if (toolMode !== "inherit" && toolMode !== "override" && toolMode !== "text_only") {
+    throw new TypeError("分支工具策略无效");
+  }
+  const resolution = snapshot.tool_resolution == null ? null : record(snapshot.tool_resolution);
+  const claimed = snapshot.last_claim == null ? null : record(snapshot.last_claim);
   return {
     branch_id: branchId,
     head_node_id: text(snapshot.head_node_id),
     tools: rows(snapshot.tools, branchTool),
     tool_candidates: rows(snapshot.tool_candidates, toolCandidate),
+    endpointLimited: resolution?.declaration_limit === "ENDPOINT_TOOLS_UNSUPPORTED",
+    lastClaim: claimed === null ? null : {
+      declarations: rows(claimed.declarations, (value) => text(record(value).name)),
+      exclusive: claimed.exclusive === true,
+    },
     tool_selection_editable: snapshot.tool_selection_editable === true,
     configuration: {
       ...configuration,
+      bindings: rows(configuration.bindings, (value) => {
+        const binding = record(value);
+        return {
+          name: text(binding.name), ref: abilityRef(binding.ref),
+          ...(binding.binding_id == null ? {} : { binding_id: text(binding.binding_id) }),
+        };
+      }),
+      tool_mode: toolMode,
       model_endpoint: nullable(configuration.model_endpoint),
       system_prompt: text(configuration.system_prompt),
     },

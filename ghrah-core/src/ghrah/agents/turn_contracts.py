@@ -1,13 +1,13 @@
 """分支领取前的准入类别和模型请求提交前的输入预算。"""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Literal, Protocol
 
-from ghrah.ability.records import BoundTool
-from ghrah.agents.branch_configuration import BranchConfiguration
+from ghrah.ability.records import BoundTool, ToolRef
+from ghrah.agents.branch_configuration import ToolMode
 from ghrah.agents.turn_state import ModelInput
+from pydantic import BaseModel, ConfigDict
 
 
 class TurnAdmission(StrEnum):
@@ -26,19 +26,52 @@ class ModelCandidate:
 
 
 @dataclass(frozen=True, slots=True)
-class TextOnlyModel:
-    """受信模型宿主确认的候选端点及其纯文本修订。"""
+class ModelToolSupport:
+    """受信模型宿主从候选端点读取的工具能力及固定修订。"""
 
     candidate: ModelCandidate
     revision: str
+    supports_tool_calls: bool = False
+
+
+class TextOnlyModel(ModelToolSupport):
+    """兼容只提供纯文本能力证据的宿主。"""
 
 
 @dataclass(frozen=True, slots=True)
 class BranchAdmission:
-    """用同一个分支工具解析器判定领取和调度状态。"""
+    """按分支策略准入，并可携带候选模型的能力证据。"""
 
-    has_tools: Callable[[str, BranchConfiguration], bool]
-    text_only_model: TextOnlyModel | None = None
+    model: ModelToolSupport | None = None
+
+
+type ToolEffect = Literal["read", "skill", "input", "approval", "effect", "dispatch"]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolTarget:
+    """可调用的精确成员及其由 Core 核定的效果类别。"""
+
+    ref: ToolRef
+    effect: ToolEffect
+
+
+class TurnToolPolicy(BaseModel):
+    """首次领取时持久确认的模型声明、目标范围和准入依据。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mode: ToolMode
+    endpoint: str | None
+    endpoint_revision: str | None = None
+    supports_tool_calls: bool | None = None
+    exclusive: bool
+    reason: str
+    conversation: tuple[ToolRef, ...] = ()
+    managed: tuple[BoundTool, ...] = ()
+    legacy: tuple[BoundTool, ...] = ()
+    direct_targets: tuple[ToolTarget, ...] = ()
+    on_demand_targets: tuple[ToolTarget, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

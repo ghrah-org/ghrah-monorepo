@@ -169,12 +169,15 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             other_scope = await branch(call, other_session)
             selection = {
                 "abilities": [_READ_REF, _EFFECT_REF],
+                "tool_mode": "override",
                 "bindings": [
                     {"name": ref["member"], "ref": ref} for ref in (_READ_REF, _EFFECT_REF)
                 ],
             }
             await configure(call, scope, "selected", **selection)
-            await configure(call, other_scope, "unselected", abilities=[], bindings=[])
+            await configure(
+                call, other_scope, "unselected", tool_mode="override", abilities=[], bindings=[]
+            )
             await call(_AGENT + "start", agent)
             text = await send(call, other, "unselected", "未选择")
             await _wait_state(database, text, "completed")
@@ -188,6 +191,11 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             )
             text_disabled = await send(call, other, "disabled-provider", "已禁用工具调用")
             await _wait_state(database, text_disabled, "completed")
+            endpoint_limited = await call(_AGENT + "branch-configuration", other_scope)
+            assert endpoint_limited["tool_resolution"]["declaration_limit"] == (
+                "ENDPOINT_TOOLS_UNSUPPORTED"
+            )
+            assert endpoint_limited["last_claim"]["declarations"] == []
 
             turn_id = await send(call, room, "tool", "读取两次")
             await asyncio.wait_for(following.wait(), 5)

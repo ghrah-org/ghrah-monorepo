@@ -140,6 +140,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
                         **baseline["configuration"],
                         **({"model_endpoint": "structured-budget"} if endpoint_budget else {}),
                         "abilities": [_READ],
+                        "tool_mode": "override",
                         "bindings": [{"name": "session_info", "ref": _READ}],
                     },
                 },

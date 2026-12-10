@@ -19,7 +19,6 @@ from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
     managed_tool_error,
-    managed_tools,
 )
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
@@ -220,12 +219,26 @@ class TurnExecutor:
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
         claim, state = execution.claim, execution.state
         prepare = getattr(model, "prepare", None)
-        if claim.checkpoint is not None and not self._abilities.tools(claim.run):
+        managed = getattr(model, "managed_tool_calls", False) is True
+        policy = claim.tool_policy
+        saved_tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
+        if claim.checkpoint is not None and not saved_tools:
             self._require_conversation(claim, model)
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
         if callable(prepare):
             state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
+        supports_tools = getattr(model, "supports_tool_calls", False) is True
+        if (
+            managed
+            and policy
+            and (
+                policy.supports_tool_calls not in (None, supports_tools)
+                or (saved_tools and not supports_tools)
+            )
+        ):
+            raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "模型端点的工具能力与领取时不一致")
+        tools = saved_tools
         previous_text = next(
             (
                 item.visible_text
@@ -234,7 +247,6 @@ class TurnExecutor:
             ),
             "",
         )
-        managed = getattr(model, "managed_tool_calls", False) is True
         if managed:
             previous_text = await self._resume_tool_batch(execution, signal, previous_text)
         seen = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
@@ -242,15 +254,6 @@ class TurnExecutor:
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             if budget >= 0 and state.iterations >= budget:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
-            if managed:
-                tools = (
-                    managed_tools(self._abilities, claim)
-                    if claim.turn.delivery.exclusive
-                    and getattr(model, "supports_tool_calls", False) is True
-                    else ()
-                )
-            else:
-                tools = self._abilities.tools(claim.run) if claim.turn.delivery.exclusive else ()
             call_id = uuid4().hex
             if managed or (state.iterations == 0 and not tools):
                 await self._budget.prepare(
@@ -401,9 +404,15 @@ class TurnExecutor:
         return self._settle_managed_tool(execution, item, value, error)
 
     def _live_tool(self, claim: DeliveryClaim, name: str) -> BoundTool | None:
-        return next(
-            (tool for tool in managed_tools(self._abilities, claim) if tool.name == name), None
-        )
+        policy = claim.tool_policy
+        if policy is None:
+            return None
+        tool = next((tool for tool in policy.managed if tool.name == name), None)
+        if tool is None or not self._abilities.binding_current(
+            claim.run.agent_id, tool, managed=True
+        ):
+            return None
+        return tool
 
     async def _prepare_tool_input(
         self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, tool: BoundTool
@@ -531,9 +540,17 @@ class TurnExecutor:
         )
 
     def _require_conversation(self, claim: DeliveryClaim, model: ToolModel) -> None:
-        if getattr(model, "supports_conversation", False) is not True or not (
+        policy = claim.tool_policy
+        allowed = (
             self._abilities.allows_conversation(claim.run)
-        ):
+            if policy is None
+            else any(
+                self._abilities.conversation_available(ref)
+                and self._abilities.explain(claim.run.agent_id, ref).allowed
+                for ref in policy.conversation
+            )
+        )
+        if getattr(model, "supports_conversation", False) is not True or not allowed:
             raise CoreError("CONVERSATION_UNAVAILABLE", "当前轮次未启用纯文本对话")
 
 

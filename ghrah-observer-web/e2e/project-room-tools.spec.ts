@@ -98,7 +98,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       request_id: "tools",
       expected_head: baseline.head_node_id,
       configuration: {
-        ...baseline.configuration, abilities: [sessionInfo],
+        ...baseline.configuration, tool_mode: "override", abilities: [sessionInfo],
         bindings: [{ name: "session_info", ref: sessionInfo }],
       },
     });
@@ -178,7 +178,7 @@ test("从 Room 收件分支一次选择三个 FS 工具并保留自定义别名"
           ["read", readName, { file_path: "note.txt" }],
           ["search", "search_files", { path: ".", pattern: "分支文件标记" }],
         ] as const;
-        message = ["用默认名读取", "通过别名读取"].includes(prompt)
+        message = ["首轮使用模板默认工具", "用默认名读取", "通过别名读取"].includes(prompt)
           ? { content: null, tool_calls: batch.map(([id, name, args]) => ({
             id, type: "function", function: { name, arguments: JSON.stringify(args) },
           })) }
@@ -225,11 +225,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const { template_id } = await call("subject/agent-templates/create", {
       request_id: "template",
-      config: { namespace: "e2e", name: "branch_fs", endpoint_name: "fs", abilities: [conversation] },
+      config: {
+        namespace: "e2e", name: "branch_fs", endpoint_name: "fs",
+        abilities: [conversation, ...names.map((name) => ({
+          ...fs(name), kind: "operation", default_binding: name,
+        }))],
+      },
     });
     const { agent_id } = await project("project-agent-create", {
       project_id, request_id: "agent", name: "分支工具助手", template_id,
-      template_revision: 1, abilities: [conversation],
+      template_revision: 1,
     });
     const agent = { project_id, agent_id };
     async function room(name: string, key: string) {
@@ -244,7 +249,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       ...agent, expected_revision: workspaceConfig.revision, override: null,
       read_roots: [workspace], write_roots: [],
     });
-    for (const name of names) await project("project-agent-ability-grant", { ...agent, ref: fs(name) });
+    const plainSession = { ...agent, session_id: untouched.session_id };
+    const { items: [plainBranch] } = await project("project-agent-chain-branches", plainSession);
+    const plainScope = { ...plainSession, branch_id: plainBranch.branch_id };
+    const plain = await project("project-agent-branch-configuration", plainScope);
+    await project("project-agent-branch-configure", {
+      ...plainScope, request_id: "text-only", expected_head: plain.head_node_id,
+      configuration: { ...plain.configuration, tool_mode: "text_only" },
+    });
     await project("project-agent-start", agent);
 
     async function turn(roomId: string, requestId: string, text: string) {
@@ -259,8 +271,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       return current();
     }
 
-    await turn(configured.room_id, "text", "先验证纯文本");
-    expect(declarations.get("先验证纯文本")).toEqual([]);
+    const first = await turn(configured.room_id, "first", "首轮使用模板默认工具");
+    expect(first.tool_calls.map((item: { name: string }) => item.name)).toEqual(names);
+    expect(declarations.get("首轮使用模板默认工具")?.map((item) => item.function.name)).toEqual(names);
+    expect(declarations.get("首轮使用模板默认工具")?.[1]?.function.parameters)
+      .toMatchObject({ required: ["file_path"], properties: { file_path: { type: "string" } } });
     const session = { ...agent, session_id: configured.session_id };
     const initial = await project("project-agent-chain-branches", session);
     const [main] = initial.items;
@@ -274,8 +289,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const scope = { ...session, branch_id: branch.branch_id };
     const configuration = () => project("project-agent-branch-configuration", scope);
     let snapshot = await configuration();
-    expect(snapshot.tools).toEqual([]);
-    expect(snapshot.tool_candidates.map((item: { aliases: string[] }) => item.aliases)).toEqual([[], [], []]);
+    expect(snapshot.configuration.tool_mode).toBe("inherit");
+    expect(snapshot.tools.filter((item: { declared: boolean }) => item.declared)).toHaveLength(3);
+    expect(snapshot.tool_candidates.map((item: { aliases: string[] }) => item.aliases)).toEqual(names.map((name) => [name]));
 
     page.on("request", (outgoing) => {
       if (outgoing.method() !== "POST") return;
@@ -292,11 +308,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(page.getByText("Room 默认分支 · FS 收件分支")).toBeVisible();
     const form = page.getByRole("region", { name: "分支配置" });
     const save = form.getByRole("button", { name: "保存分支配置" });
+    await form.getByLabel("分支工具策略").selectOption("override");
     for (const name of names) await form.getByRole("checkbox", { name: new RegExp(`^${name}\\b`) }).check();
     await save.click();
     await expect(form.getByText("已启用，执行端口已登记", { exact: true })).toHaveCount(3);
     snapshot = await configuration();
-    expect(snapshot.configuration.bindings).toEqual(names.map((name) => ({ name, ref: fs(name) })));
+    expect(snapshot.configuration.bindings).toEqual(names.map((name) => ({
+      name, ref: fs(name), binding_id: expect.any(String),
+    })));
     expect(settingsWrites).toEqual(["project-agent-branch-configure"]);
     expect(snapshot.tools.map((item: { declared: boolean }) => item.declared)).toEqual([true, true, true]);
 
@@ -316,6 +335,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       });
     }
     await verifyFiles("用默认名读取", "default", "read_file");
+    expect((await configuration()).last_claim).toMatchObject({
+      exclusive: true, supports_tool_calls: true, declarations: names.map((name) => ({ name })),
+    });
     await form.getByRole("button", { name: "刷新分支配置" }).click();
     await expect(form.getByText("已启用，执行端口已登记", { exact: true })).toHaveCount(3);
 

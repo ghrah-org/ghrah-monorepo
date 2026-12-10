@@ -5,6 +5,7 @@ from contextlib import closing
 import pytest
 from aiohttp import web
 from ghrah.persistence.action_chain_schema import upgrade_controlled_action_chain
+from ghrah.persistence.schema import SCHEMA_VERSION
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 from test_project_managed_tools import _function, _reply
@@ -149,6 +150,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
                     "configuration": {
                         **baseline["configuration"],
                         "abilities": [_REF],
+                        "tool_mode": "override",
                         "bindings": [{"name": "write_file", "ref": _REF}],
                     },
                 },
@@ -218,7 +220,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
 
         async with _edition(manifest, {}) as call:
             with closing(sqlite3.connect(database)) as db:
-                assert db.execute("PRAGMA user_version").fetchone() == (22,)
+                assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
                 assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             restored = await read_turn(call, waiting["turn_id"], other)
             assert restored["human_input"] == waiting["human_input"]

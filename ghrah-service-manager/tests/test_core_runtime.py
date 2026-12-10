@@ -364,7 +364,7 @@ async def _exercise(distribution, tmp_path, requests, replies):
             manager.runtime_status()["core-runtime"]["instance_id"] == original_core["instance_id"]
         )
         await turn(plain, "plain-2", "文本二")
-        assert requests["文本二"] == []
+        assert requests["文本二"] == requests["在线"]
         with closing(sqlite3.connect(tmp_path / "core" / "core.sqlite3")) as db:
             rows = db.execute(
                 "SELECT result FROM managed_tool_calls WHERE turn_id = ?", (rejoined["turn_id"],)

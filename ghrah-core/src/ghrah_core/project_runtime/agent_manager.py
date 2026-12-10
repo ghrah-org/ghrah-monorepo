@@ -246,6 +246,7 @@ class AgentManager:
         configuration: dict,
         request_id: str,
         tool_selection: list[dict] | None = None,
+        tool_policy_editable: bool = True,
     ) -> ProviderResult:
         """在指定分支提交新的执行配置。"""
         session_room(self._core, project_id, agent_id, session_id, room_id)
@@ -258,6 +259,7 @@ class AgentManager:
                 configuration,
                 request_id,
                 tool_selection=tool_selection,
+                tool_policy_editable=tool_policy_editable,
             )
         )
 

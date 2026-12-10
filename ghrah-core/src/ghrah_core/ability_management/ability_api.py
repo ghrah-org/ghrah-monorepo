@@ -193,7 +193,11 @@ class AbilityApi:
         state = self._library.state(tool)
         if state is None or not state.bindable:
             raise CoreError("TOOL_UNAVAILABLE", "能力成员没有可绑定的执行器")
-        existing = access.bindings(agent_id, tool)
+        existing = {
+            binding.name
+            for binding in access.authorized_tools(agent_id, defaults_only=True)
+            if binding.ref == tool
+        }
         bound = access.bind(agent_id, name, tool)
         return _result({"binding_id": bound.binding_id, "name": bound.name}, name not in existing)
 
