@@ -72,11 +72,17 @@ async def activate(
             }
             await manager._bind(instance, path, SCOPE, target)
             model_binding = {"model_path": path}
-    for dependency in service.dependencies:
-        core_agents = any(
+    core_agent_hosts = {
+        dependency
+        for dependency in service.dependencies
+        if agent
+        and any(
             spec["contract"] == PROJECT_CORE_AGENTS_CONTRACT
             for spec in manager.services[dependency].schemes
         )
+    }
+    # Core 接纳后会立即领取轮次，工具宿主须先收到 Init 核定的实例归属。
+    for dependency in sorted(service.dependencies, key=core_agent_hosts.__contains__):
         await manager._hook(
             dependency,
             "admit",
@@ -84,7 +90,7 @@ async def activate(
                 "service": key,
                 "domain_id": instance.domain_id,
                 **identity,
-                **(model_binding if core_agents else {}),
+                **(model_binding if dependency in core_agent_hosts else {}),
                 **({"config_revision": instance.ready.get("config_revision")} if agent else {}),
             },
         )

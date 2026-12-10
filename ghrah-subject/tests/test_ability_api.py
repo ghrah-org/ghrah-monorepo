@@ -9,7 +9,7 @@ from ghrah_core.agent_directory import AgentTemplate
 from ghrah_core.errors import CoreError
 from ghrah_core.executor_registry import ExecutorRegistry
 from ghrah_subject.agent_runtime.ability_api import AbilityApi
-from ghrah_subject.workspace_tools import workspace_definitions
+from ghrah_subject.workspace_ability import workspace_definitions
 
 
 def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):

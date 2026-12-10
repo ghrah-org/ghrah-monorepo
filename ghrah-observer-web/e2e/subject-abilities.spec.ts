@@ -90,8 +90,8 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
       expect.objectContaining({ package: "ghrah.core", member: "session_info", kind: "operation" }),
       expect.objectContaining({ package: "ghrah.core", member: "conversation", requirement: "conversation_model", executable: false }),
       expect.objectContaining({ package: "ghrah.core", member: "end_task", executable: true }),
-      expect.objectContaining({ package: "ghrah.fs", member: "read_file", executable: false, requirement: "filesystem_scope" }),
-      expect.objectContaining({ package: "ghrah.fs", member: "write_file", executable: false, requirement: "filesystem_write_approval" }),
+      expect.objectContaining({ package: "ghrah.fs", member: "read_file", executable: true }),
+      expect.objectContaining({ package: "ghrah.fs", member: "write_file", executable: true }),
     ]));
 
     const entry = page.locator(".project-profile .instance-menu-trigger");
@@ -263,8 +263,8 @@ description: Test notes
     }
     await editor.getByRole("checkbox", { name: "session_info Operation" }).check();
     await editor.getByText("ghrah.fs · 0.1.0", { exact: true }).click();
-    await editor.getByRole("checkbox", { name: "read_file Operation 需要文件访问范围" }).check();
-    await expect(editor.getByRole("checkbox", { name: "write_file Operation 需要可写文件范围和审批" })).toBeEnabled();
+    await editor.getByRole("checkbox", { name: "read_file Operation" }).check();
+    await expect(editor.getByRole("checkbox", { name: "write_file Operation" })).toBeEnabled();
     await editor.getByText("test-notes · 0.1.0", { exact: true }).click();
     await editor.getByRole("checkbox", { name: "test-notes Skill" }).check();
 
@@ -283,7 +283,6 @@ description: Test notes
     await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toBeVisible();
     await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
     await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
-    await expect(selected.getByText("需要文件访问范围", { exact: true })).toBeVisible();
     await editor.getByRole("textbox", { name: "系统提示词" }).fill("第二个修订");
     await editor.getByRole("button", { name: "保存模板" }).click();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();

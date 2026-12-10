@@ -7,7 +7,7 @@ type AbilityKey = {
   member: string;
 };
 export type AbilityRef = AbilityKey & { kind: AbilityKind };
-export type AbilityRequirement = "filesystem_scope" | "filesystem_write_approval" | "conversation_model";
+export type AbilityRequirement = "conversation_model";
 export type AbilityChoice = AbilityRef & {
   description: string;
   requirement: AbilityRequirement | null;
@@ -99,8 +99,7 @@ function abilityChoice(value: unknown): AbilityChoice {
   const item = record(value);
   const ref = ability(item);
   const requirement = item.requirement ?? null;
-  if (requirement !== null && (ref.kind !== "operation"
-    || (requirement !== "filesystem_scope" && requirement !== "filesystem_write_approval" && requirement !== "conversation_model"))) {
+  if (requirement !== null && (ref.kind !== "operation" || requirement !== "conversation_model")) {
     throw new TypeError("能力前置条件无效");
   }
   return { ...ref, description: string(item.description), requirement };

@@ -16,12 +16,12 @@ from ghrah.ability.records import JsonValue
 from ghrah.errors import CoreError
 
 from . import fs_paths
+from .workspace_ability import READONLY
 
 type Arguments = dict[str, JsonValue]
 MAX_ENTRIES = 10_000
 PAGE_LIMIT = 100
 RESULT_BYTES = 22_000
-READONLY = ("list_directory", "read_file", "search_files")
 
 
 @dataclass(frozen=True, slots=True)

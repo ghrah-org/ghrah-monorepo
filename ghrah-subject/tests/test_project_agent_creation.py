@@ -46,7 +46,7 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             store.prepare(*(("creator", "bad", *args[2:-1]) + ([{**selected, "version": "9"}],)))
         # The deployment has changed since the template was saved.
         library = AbilityLibrary(core, None, core_tools)
-        api = ProjectAgents(core, library, None)
+        api = ProjectAgents(core, library)
         with pytest.raises(CoreError, match="能力成员版本"):
             api.create(**(payload | {"abilities": [{**selected, "version": "9"}]}))
         assert core.agents.list() == ()
@@ -62,7 +62,7 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         db.execute("DROP TRIGGER fail_relation")
 
     with open_database(subject_path) as db, open_core(core_path) as core:
-        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools), None)
+        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
         store = AgentStore(db)
         again, existing = store.prepare(*args)
         assert existing is None and again == payload
@@ -93,7 +93,7 @@ def test_project_session_reads_page_history_and_check_agent_and_room(tmp_path):
         for index in range(20):
             core.agents.create_session(agent_id, f"独立会话 {index}")
 
-        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools), None)
+        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
         scope = {"project_id": project_id, "agent_id": agent_id}
         first = api.sessions(**scope)
         second = api.sessions(**scope, cursor=first.value["next_cursor"])

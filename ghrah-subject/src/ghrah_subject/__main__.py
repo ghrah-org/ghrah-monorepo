@@ -27,7 +27,7 @@ from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
 from .project_agents import USAGE as AGENT_USAGE
-from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, WORKSPACE_RUNTIME, ProjectProtocol
+from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
@@ -53,7 +53,6 @@ SCHEMES = [
             ABILITY_CHOICES,
             *TEMPLATE_ACTIONS,
             *WORKSPACE_CONFIG,
-            *WORKSPACE_RUNTIME,
             *PROJECT_AGENT_ACTIONS,
             *ROOM_MEMBER_ACTIONS,
             *ROOM_CHAT_ACTIONS,
@@ -204,7 +203,10 @@ async def run() -> None:
                 else None,
             )
             tools = WorkspaceTools(
-                worker.caller, protocol.workspace_effects, config.get("executor_target")
+                worker.caller,
+                protocol.workspace_effects,
+                protocol.agent_access,
+                config.get("executor_target"),
             )
             lifetime.callback(protocol.attachments.close)
             lifetime.callback(protocol.appearance.close)

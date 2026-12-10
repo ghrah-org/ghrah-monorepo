@@ -137,7 +137,6 @@ agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthrop
 [settings.core-abilities]
 workspace_tool_host = "subject"
 agentconf_mcp = true
-workspace_mount = "/scheme/project/default"
 
 [projections.observer.web-root]
 kind = "artifact"
@@ -223,7 +222,7 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 subject = "core-abilities"
 resource = "subject"
 actions = [
-    "workspace_run_start", "workspace_run_stop", "room_attachment_read", "project_agent_turn_admission",
+    "room_attachment_read", "project_agent_turn_admission",
     "project_agent_managed_message_send",
 ]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"

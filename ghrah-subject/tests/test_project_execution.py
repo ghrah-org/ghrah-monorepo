@@ -81,19 +81,20 @@ async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | N
         assert process.returncode == 0, (stdout, stderr)
 
 
-async def _create_agent(call, workspace: Path):
+async def _create_agent(call, workspace: Path | None):
     project = await call("project/project-create", {"name": "项目", "request_id": "project"})
     project_id = project["project_id"]
-    await call(
-        "project/workspace-attach",
-        {
-            "project_id": project_id,
-            "path": str(workspace),
-            "name": "工作区",
-            "expected_revision": 0,
-            "request_id": "workspace",
-        },
-    )
+    if workspace is not None:
+        await call(
+            "project/workspace-attach",
+            {
+                "project_id": project_id,
+                "path": str(workspace),
+                "name": "工作区",
+                "expected_revision": 0,
+                "request_id": "workspace",
+            },
+        )
     template = await call(
         "agent-templates/create",
         {

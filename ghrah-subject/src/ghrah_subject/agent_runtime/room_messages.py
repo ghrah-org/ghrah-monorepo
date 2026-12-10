@@ -14,7 +14,7 @@ from ghrah.validation import identifier
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderResult
 
-from ..workspace_tools import WORKSPACE_SHELL_KIND, WORKSPACE_WRITE_KIND
+from ..workspace_ability import WORKSPACE_SHELL_KIND, WORKSPACE_WRITE_KIND
 
 SCHEME = "project-room-messages"
 CONTRACT = "ghrah.project-room-messages/v1"

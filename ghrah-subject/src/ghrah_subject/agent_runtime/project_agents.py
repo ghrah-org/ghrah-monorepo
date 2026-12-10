@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import re
-from contextlib import suppress
 from dataclasses import asdict
 from inspect import signature
 
@@ -25,7 +24,6 @@ from .agent_manager import AgentManager, session_room
 from .agent_messages import AgentMessages
 from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_page
-from .workspace import WorkspaceClient
 
 _AGENT_ACTIONS = (
     "project_agent_create",
@@ -47,23 +45,21 @@ def _id(value: str) -> str:
 
 
 class ProjectAgents:
-    """将 Core 持久身份与 Init 的进程回执和 Workspace 生效绑定衔接。"""
+    """将 Core 持久身份与 Init 核定的 Agent 运行实例衔接。"""
 
     def __init__(
         self,
         core: Core,
         library: AbilityLibrary,
-        workspace: WorkspaceClient | None,
         execution: ProjectExecution | None = None,
         *,
         abilities: AbilityApi | None = None,
     ) -> None:
         self._core = core
         self._library = library
-        self._workspace = workspace
         self._execution = execution
         self._slot_limits = execution.limits if execution is not None else SlotLimits()
-        self._running: dict[str, tuple[str, AgentRun]] = {}
+        self._running: dict[str, AgentRun] = {}
         messages = AgentMessages(core)
         self._handlers = dict(
             zip(
@@ -357,11 +353,9 @@ class ProjectAgents:
         return ProviderResult(asdict(record), "EFFECT_OCCURRED")
 
     async def admit(self, arguments: dict) -> ProviderResult:
-        """在进程就绪后建立 Workspace 运行绑定并记入 Core。"""
+        """在进程就绪后接纳运行实例并启用模型轮次。"""
         if "project_id" not in arguments:
             return ProviderResult({}, "NO_EFFECT")
-        if self._workspace is None:
-            raise CoreError("WORKSPACE_UNAVAILABLE", "Project Agent 未装配 Workspace")
         project, agent, instance = (
             _id(arguments.get(key)) for key in ("project_id", "agent_id", "instance_id")
         )
@@ -373,31 +367,17 @@ class ProjectAgents:
         if self._core.agents.get(agent).config_revision != arguments.get("config_revision"):
             raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 启动期间模型配置已改变，请重试")
         run = self._core.agents.attach_run(agent, instance)
-        try:
-            await self._workspace.start(project, run)
-        except BaseException:
-            self._core.agents.detach_run(run)
-            with suppress(CoreError):
-                await self._workspace.stop(run, project=project)
-            raise
-        self._running[domain] = (project, run)
+        self._running[domain] = run
         if model_path is not None and self._execution is not None:
             self._execution.start(run, domain, model_path, project)
         return ProviderResult({"instance_id": run.instance_id}, "EFFECT_OCCURRED")
 
     async def withdraw(self, arguments: dict) -> ProviderResult:
-        """撤销此进程的授权与 Workspace，并中断尚未完成的投递。"""
-        target = self._running.pop(arguments["domain_id"], None)
-        if target is None:
+        """撤回运行实例并收束尚未完成的投递。"""
+        run = self._running.pop(arguments["domain_id"], None)
+        if run is None:
             return ProviderResult({}, "NO_EFFECT")
-        project, run = target
         self._core.agents.detach_run(run)
         if self._execution is not None:
             await self._execution.stop(run)
-        try:
-            await self._workspace.stop(run, project=project)
-        except CoreError as exc:
-            if exc.code != "STALE_AGENT_RUN":
-                self._running[arguments["domain_id"]] = target
-                raise
         return ProviderResult({}, "EFFECT_OCCURRED")

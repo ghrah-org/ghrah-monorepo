@@ -20,7 +20,7 @@ from ghrah_kernel.worker import connect_worker
 
 from ..agent_deletion import CORE_RETIRE
 from ..agent_messages import CORE_MANAGED_SEND
-from ..workspace_tools import workspace_definitions
+from ..workspace_ability import workspace_definitions
 from . import room_model_assets
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
@@ -33,7 +33,6 @@ from .room_messages import ACTIONS as ROOM_ACTIONS
 from .room_messages import CONTRACT as ROOM_CONTRACT
 from .room_messages import SCHEME as ROOM_SCHEME
 from .room_messages import RoomMessages
-from .workspace import workspace_client
 
 MOUNT = "/scheme/ability/default"
 _SUBJECT = Subject("ghrah", "subject", "service").ref
@@ -84,7 +83,6 @@ async def run() -> None:
         if install_root is not None and (not isinstance(install_root, str) or not install_root):
             raise ValueError("ability_install_root 必须是非空目录路径")
         with open_core(Path(config["data_dir"]) / "core.sqlite3") as core:
-            workspace = workspace_client(config, worker.caller)
             mcp = mcp_tools(config)
             registry = ExecutorRegistry(
                 worker.caller,
@@ -115,7 +113,7 @@ async def run() -> None:
                 slots=config.get("turn_slots", 1),
                 max_slots=config.get("max_turn_slots", MAX_TURN_SLOTS),
             )
-            agents = ProjectAgents(core, library, workspace, execution, abilities=api)
+            agents = ProjectAgents(core, library, execution, abilities=api)
             importer = AbilityImport(
                 core,
                 library,

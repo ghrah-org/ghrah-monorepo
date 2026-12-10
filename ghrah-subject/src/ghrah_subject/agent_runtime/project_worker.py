@@ -15,8 +15,8 @@ from ghrah_kernel.worker import connect_worker
 from . import room_model_assets
 from .models import EndpointModel, ProjectModels
 from .project_model import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME, generate_step
+from .provider_calls import call_provider
 from .settings import ConfigurationError
-from .workspace import call_provider
 
 SCHEMES = [
     {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["ready"]},

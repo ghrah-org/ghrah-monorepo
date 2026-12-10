@@ -25,8 +25,8 @@ from ghrah_kernel.kernel_client import KernelClient
 
 from ..agent_manager_contract import TURN_ADMISSION
 from .project_model import ProjectTextModel
+from .provider_calls import call_provider
 from .room_model_assets import RoomModelAssets
-from .workspace import call_provider
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +60,7 @@ class ProjectExecution:
         self._notifications: dict[AgentRun, asyncio.Event] = {}
 
     def start(self, run: AgentRun, domain: str, path: str, project_id: str) -> None:
-        """当运行权限和工作目录都生效后开始领取。"""
+        """在运行实例获得接纳后开始领取。"""
         if run not in self._tasks:
             endpoint = self._core.agents.get(run.agent_id).model_endpoint
             model = ProjectTextModel(self._caller, path, domain, run, self._assets, endpoint)
@@ -258,7 +258,7 @@ class ProjectExecution:
                 self._core.action_chains.head(claim.turn),
                 ExecutionCheckpoint.decode(checkpoint),
                 reason="TURN_ADMISSION_UNAVAILABLE"
-                if exc.code == "WORKSPACE_UNAVAILABLE"
+                if exc.code == "PROVIDER_UNAVAILABLE"
                 else exc.code,
             )
             return False

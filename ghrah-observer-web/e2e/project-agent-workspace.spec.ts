@@ -57,7 +57,7 @@ test("Agent 详情按修订保存工作目录与路径授权，并拒绝越权",
     }
     await openAgentWorkspace();
     await expect(detail.getByText("项目默认 Workspace 默认工作区")).toBeVisible();
-    await expect(detail.getByText("当前工作目录 未绑定")).toBeVisible();
+    await expect(detail.getByText("当前绑定目录 未绑定")).toBeVisible();
     await detail.getByLabel("授权 Workspace").selectOption(mount.workspace_id);
     await detail.getByLabel("授权子路径").fill("output");
     await detail.getByRole("button", { name: "加入授权草稿" }).click();
@@ -85,17 +85,17 @@ test("Agent 详情按修订保存工作目录与路径授权，并拒绝越权",
     await detail.getByLabel("工作目录 Workspace").selectOption(mount.workspace_id);
     await detail.getByLabel("工作目录子路径").fill("output");
     await detail.getByRole("button", { name: "保存工作目录" }).click();
-    await expect(detail.getByText(`下次启动工作目录 ${output}`, { exact: true })).toBeVisible();
-    await expect(detail.getByText(`当前工作目录 ${root}`, { exact: true })).toBeVisible();
+    await expect(detail.getByText(`首次工具调用可绑定的目录 ${output}`, { exact: true })).toBeVisible();
+    await expect(detail.getByText("当前绑定目录 未绑定", { exact: true })).toBeVisible();
     await post(route("project-agent-stop"), scope);
     await post(route("project-agent-start"), scope);
-    await expect(detail.getByText(`当前工作目录 ${output}`, { exact: true })).toBeVisible();
+    await expect(detail.getByText("当前绑定目录 未绑定", { exact: true })).toBeVisible();
 
     await detail.getByRole("button", { name: "撤销授权" }).click();
     await save.click();
     await expect(detail.getByText("暂无显式路径授权。")).toBeVisible();
     const current = await config();
-    expect(current).toMatchObject({ read_roots: [], write_roots: [], current: output });
+    expect(current).toMatchObject({ read_roots: [], write_roots: [], current: null });
 
     const write = { ...scope, expected_revision: current.revision, override: null, write_roots: [] };
     for (const path of [privatePath, root, join(directory, "subject")]) {

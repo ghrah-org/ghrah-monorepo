@@ -390,8 +390,8 @@ export const AgentPanel = defineComponent({
             refreshAgent: () => readDetail(true),
           }) : h("section", { class: "project-agent-block", "aria-label": "工作目录" }, [
             h("h4", "工作目录"),
-            h("p", `当前工作目录 ${current.workspace.current ?? "未绑定"}`),
-            h("p", `下次启动工作目录 ${current.workspace.next_start ?? "未配置"}`),
+            h("p", `当前绑定目录 ${current.workspace.current ?? "未绑定"}`),
+            h("p", `首次工具调用可绑定的目录 ${current.workspace.next_start ?? "未配置"}`),
             current.workspace.problem && notice(current.workspace.problem.message),
           ]),
         ];

@@ -1,4 +1,4 @@
-"""Agent 启动目录和 Workspace 的显式文件授权。"""
+"""Agent 运行目录和 Workspace 的显式文件授权。"""
 
 import json
 import sqlite3
@@ -27,8 +27,8 @@ class Running:
 
     owner: str
     instance_id: str
-    location: Location | None
-    cwd: str | None
+    location: Location
+    cwd: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +82,7 @@ class WorkspaceRuns:
         return tuple(sorted(resolved))
 
     def get(self, *, project_id: str, agent_id: str) -> dict:
-        """返回已保存的工作目录意图、下次启动路径和当前实例。"""
+        """返回已保存的工作目录配置和当前工具绑定。"""
         agent_id = request_key(agent_id)
         with self._workspaces.open(project_id) as db:
             return self._view(db, project_id, agent_id)
@@ -125,7 +125,7 @@ class WorkspaceRuns:
         read_roots: list[str],
         write_roots: list[str],
     ) -> Write:
-        """按项目修订设置启动目录和显式读写根。"""
+        """按项目修订设置工作目录和显式读写根。"""
         request_key(agent_id)
         with self._workspaces.open(project_id, writable=True) as db, transaction(db):
             previous = self._view(db, project_id, agent_id)
@@ -191,23 +191,25 @@ class WorkspaceRuns:
             bump_revision(db)
             return Write(self._view(db, project_id, agent_id), True)
 
-    def start(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> Write:
-        """在受信宿主的就绪阶段固定本次运行的工作目录。"""
+    def prepare(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> None:
+        """首次工具调用时固定可用的工作目录，缺失时允许下次调用重试。"""
         request_key(agent_id)
         request_key(instance_id)
+        key = project_id, agent_id
+        if key in self._runs:
+            self.require(owner, project_id, agent_id, instance_id)
+            return
+        if any(agent == agent_id for _, agent in self._runs):
+            raise SubjectError("ACCESS_DENIED", "Agent 已绑定到其他 Project")
         with self._workspaces.open(project_id, writable=True) as db:
             view = self._view(db, project_id, agent_id)
-            old = self._runs.get((project_id, agent_id))
-            if old is not None:
-                self.require(owner, project_id, agent_id, instance_id)
-                return Write(view, False)
-            if any(key[1] == agent_id for key in self._runs):
-                raise SubjectError("ACCESS_DENIED", "Agent 已绑定到其他 Project")
-            selected = Location(**view["selected"]) if view["selected"] else None
-            self._runs[project_id, agent_id] = Running(
-                owner, instance_id, selected, view["next_start"]
+            if problem := view["problem"]:
+                raise SubjectError(problem["code"], problem["message"])
+            if view["next_start"] is None:
+                raise SubjectError("WORKSPACE_UNAVAILABLE", "Agent 尚未配置可用的 Workspace")
+            self._runs[key] = Running(
+                owner, instance_id, Location(**view["selected"]), view["next_start"]
             )
-            return Write(self._view(db, project_id, agent_id), True)
 
     def require(self, owner: str, project_id: str, agent_id: str, instance_id: str) -> Running:
         """只接受同一宿主与当前实例提交的调用。"""
@@ -220,14 +222,6 @@ class WorkspaceRuns:
         """返回 Init 撤回的精确实例当前所持有的运行绑定。"""
         running = self._runs.get((project_id, agent_id))
         return running.owner if running and running.instance_id == instance_id else None
-
-    def project_for(self, owner: str, agent_id: str, instance_id: str) -> str:
-        """从受信执行宿主和当前运行实例定位唯一的 Workspace 项目。"""
-        for project, agent in self._runs:
-            if agent == agent_id:
-                self.require(owner, project, agent, instance_id)
-                return project
-        raise SubjectError("ACCESS_DENIED", "Agent 没有有效的 Workspace 运行绑定")
 
     def stop(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> Write:
         """结束指定运行的路径绑定。"""
@@ -247,11 +241,7 @@ class WorkspaceRuns:
         running = self.require(owner, project_id, agent_id, instance_id)
         with self._workspaces.open(project_id, writable=True) as db:
             mounts = self._mounts(db)
-            if (
-                not running.location
-                or not running.cwd
-                or self._resolve(mounts, running.location) != running.cwd
-            ):
+            if self._resolve(mounts, running.location) != running.cwd:
                 raise SubjectError(
                     "WORKSPACE_UNAVAILABLE", "Agent 的工作目录不可用，请重启或修复挂载"
                 )

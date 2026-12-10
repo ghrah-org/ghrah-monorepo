@@ -8,7 +8,7 @@ from ghrah_kernel.kernel_client import KernelClient
 
 from ..agent_messages import MANAGED_SEND
 from ..protocol import MOUNT
-from .workspace import call_provider
+from .provider_calls import call_provider
 
 
 class DirectedMessageTool:
@@ -32,6 +32,6 @@ class DirectedMessageTool:
                 timeout_ms=5000,
             )
         except CoreError as exc:
-            if exc.code in ("WORKSPACE_UNAVAILABLE", "CORE_UNAVAILABLE"):
+            if exc.code in ("PROVIDER_UNAVAILABLE", "CORE_UNAVAILABLE"):
                 raise CoreError("TOOL_EFFECT_UNKNOWN", "定向发信的提交结果待确认") from exc
             raise

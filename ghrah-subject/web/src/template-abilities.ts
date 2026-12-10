@@ -6,8 +6,6 @@ import { memberKey } from "./template-client.ts";
 const kinds = { operation: "Operation", mcp: "MCP", skill: "Skill" };
 const requirements: Record<AbilityRequirement, string> = {
   conversation_model: "需要支持纯文本回复的模型",
-  filesystem_scope: "需要文件访问范围",
-  filesystem_write_approval: "需要可写文件范围和审批",
 };
 
 function requirementLabel(choice: AbilityChoice | undefined) {

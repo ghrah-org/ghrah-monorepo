@@ -52,8 +52,7 @@ async def read_choices(
             )
             and type(entry.get("executable")) is bool
             and entry.get("kind") in ("operation", "mcp", "skill")
-            and entry.get("requirement")
-            in (None, "filesystem_scope", "filesystem_write_approval", "conversation_model")
+            and entry.get("requirement") in (None, "conversation_model")
             and (entry.get("requirement") is None or entry["kind"] == "operation")
         ):
             raise ProviderFault("PROVIDER_UNAVAILABLE", "Core 能力成员格式无效", effect="NO_EFFECT")
