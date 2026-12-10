@@ -1,5 +1,6 @@
 """Agent 的持久身份、配置、会话与受信运行回执。"""
 
+import json
 import re
 import sqlite3
 from collections.abc import Callable, Iterable
@@ -12,6 +13,7 @@ from ghrah.agents.execution_policy import (
     read_slot_policy,
     write_slot_policy,
 )
+from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.retirement import require_live_agent, retire
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_schema import ensure_main_root
@@ -48,6 +50,11 @@ class AgentRecord:
     system_prompt: str
     config_revision: int
     instance_id: str | None
+    model_options: dict[str, int | float | bool | str]
+
+
+def _agent_record(row: sqlite3.Row) -> AgentRecord:
+    return AgentRecord(**{**dict(row), "model_options": json.loads(row["model_options"])})
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,12 +254,12 @@ class AgentDirectory:
         row = self._db.execute(AGENT_VIEW + " WHERE a.agent_id = ?", (agent_id,)).fetchone()
         if row is None:
             raise CoreError("AGENT_NOT_FOUND", "Agent 不存在")
-        return AgentRecord(**dict(row))
+        return _agent_record(row)
 
     def list(self) -> tuple[AgentRecord, ...]:
         """按名称读取集群 Agent 目录。"""
         return tuple(
-            AgentRecord(**dict(row))
+            _agent_record(row)
             for row in self._db.execute(
                 AGENT_VIEW
                 + " WHERE a.agent_id NOT IN (SELECT agent_id FROM retired_agents) ORDER BY a.name"
@@ -270,9 +277,15 @@ class AgentDirectory:
         expected_revision: int,
         model_endpoint: str | None,
         system_prompt: str,
+        model_options: dict | None = None,
     ) -> AgentRecord:
         """按已读取的修订更新模型引用和系统提示词。"""
         _validate_config(model_endpoint, system_prompt)
+        options = (
+            ModelOptions.validate_wire(model_options).model_dump_json(exclude_none=True)
+            if model_options is not None
+            else None
+        )
         if type(expected_revision) is not int or not 0 <= expected_revision <= 2**63 - 1:
             raise CoreError("INVALID_ARGUMENT", "Agent 配置修订无效")
         require_agent(self._db, agent_id)
@@ -280,10 +293,11 @@ class AgentDirectory:
         cursor = self._db.execute(
             """
             UPDATE agents SET model_endpoint = ?, system_prompt = ?,
+                              model_options = COALESCE(?, model_options),
                               config_revision = config_revision + 1
             WHERE agent_id = ? AND config_revision = ?
         """,
-            (model_endpoint, system_prompt, agent_id, expected_revision),
+            (model_endpoint, system_prompt, options, agent_id, expected_revision),
         )
         if cursor.rowcount != 1:
             raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 配置修订已经变化")

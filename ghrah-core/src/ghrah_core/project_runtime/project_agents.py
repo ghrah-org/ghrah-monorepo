@@ -325,6 +325,7 @@ class ProjectAgents:
         expected_revision: int,
         model_endpoint: str | None,
         system_prompt: str,
+        model_options: dict | None = None,
     ) -> ProviderResult:
         """在 Core 自己的配置修订上写入下次启动使用的配置。"""
         self._core.agents.project_agent(_id(project_id), _id(agent_id))
@@ -333,6 +334,7 @@ class ProjectAgents:
             expected_revision=expected_revision,
             model_endpoint=model_endpoint,
             system_prompt=system_prompt,
+            model_options=model_options,
         )
         return ProviderResult(asdict(record), "EFFECT_OCCURRED")
 

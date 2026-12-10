@@ -46,6 +46,8 @@ export const nodeLabels: Readonly<Record<string, string>> = {
 export type BranchToolMode = "inherit" | "override" | "text_only";
 
 export interface BranchConfigurationSnapshot {
+  source: string;
+  endpointProfile: Record<string, unknown> | null;
   branch_id: string;
   head_node_id: string;
   tools: BranchTool[];
@@ -54,6 +56,7 @@ export interface BranchConfigurationSnapshot {
   configuration: Record<string, unknown> & {
     model_endpoint: string | null; system_prompt: string; tool_mode: BranchToolMode;
     bindings: { name: string; ref: AbilityRef; binding_id?: string }[];
+    model_options: Record<string, unknown>;
   };
   endpointLimited: boolean;
   lastClaim: { declarations: string[]; exclusive: boolean } | null;
@@ -72,6 +75,8 @@ export interface ChainNode {
   call_id: string | null;
   tool_name: string | null;
   error_code: string | null;
+  fork_reason?: string | null;
+  turn_usage?: BranchUsage | null;
 }
 
 type AbilityRef = {
@@ -167,6 +172,8 @@ function node(value: unknown, scope: SessionScope): ChainNode {
     parent_node_id: nullable(data.parent_node_id), turn_id: nullable(data.turn_id),
     instance_id: nullable(data.instance_id), call_id: nullable(data.call_id),
     tool_name: nullable(data.tool_name), error_code: nullable(data.error_code),
+    ...(data.fork_reason !== undefined ? { fork_reason: nullable(data.fork_reason) } : {}),
+    ...(data.turn_usage !== undefined ? { turn_usage: branchUsage(data.turn_usage) } : {}),
   };
 }
 
@@ -221,6 +228,8 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
   const claimed = snapshot.last_claim == null ? null : record(snapshot.last_claim);
   return {
     branch_id: branchId,
+    source: snapshot.origin === "node" ? "来源为分支配置节点" : "来源为该分支的初始配置",
+    endpointProfile: snapshot.endpoint_profile == null ? null : record(snapshot.endpoint_profile),
     head_node_id: text(snapshot.head_node_id),
     tools: rows(snapshot.tools, branchTool),
     tool_candidates: rows(snapshot.tool_candidates, toolCandidate),
@@ -241,6 +250,7 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
       }),
       tool_mode: toolMode,
       model_endpoint: nullable(configuration.model_endpoint),
+      model_options: record(configuration.model_options ?? {}),
       system_prompt: text(configuration.system_prompt),
     },
   };
@@ -259,11 +269,14 @@ export function agentManagerApi(api: ManagementApi) {
         return { ...branchRecord(row), sessionName: text(row.session_name), delivery: roomDelivery(row.room_delivery) };
       }), next: nullable(result.next_cursor), revision: null };
     },
-    async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode>> {
+    async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode> & { usage: BranchUsage | null }> {
       const result = record(await api.call("project-agent-chain-history", { ...scope, branch_id, before }, signal));
-      return { items: rows(result.items, (item) => node(item, scope)), next: nullable(result.next_cursor), revision: null };
+      return {
+        items: rows(result.items, (item) => node(item, scope)), next: nullable(result.next_cursor),
+        revision: null, usage: branchUsage(result.usage),
+      };
     },
-    async node(scope: SessionScope, node_id: string, signal: AbortSignal) {
+    async node(scope: BranchScope, node_id: string, signal: AbortSignal) {
       const result = node(await api.call("project-agent-chain-node", { ...scope, node_id }, signal), scope);
       if (result.node_id !== node_id) throw new TypeError("节点标识不匹配");
       return result;
@@ -345,7 +358,7 @@ export interface BranchUsage {
 }
 
 function branchUsage(value: unknown): BranchUsage | null {
-  if (value === undefined) return null;
+  if (value == null) return null;
   const row = record(value);
   return {
     calls: count(row.calls), measuredCalls: count(row.measured_calls),

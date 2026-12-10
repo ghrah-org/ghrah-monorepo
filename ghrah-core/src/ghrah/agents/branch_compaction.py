@@ -56,6 +56,7 @@ class _Draft:
     text: str
     endpoint: str | None
     revision: str | None
+    call_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,13 +198,14 @@ class BranchCompactions:
         revision = await prepare(expected_revision) if callable(prepare) else None
         output = await model.step(history.inputs, ())
         endpoint = lease.model_endpoint
+        call_id = None
         if isinstance(output, MeteredReply):
             self._usage.record_compaction(history.last, output, branch_id=lease.branch_id)
             if output.error:
                 raise ModelError(output.error)
-            endpoint, output = output.endpoint, output.text
+            endpoint, call_id, output = output.endpoint, output.call_id, output.text
         text_value(output, "分支上下文摘要", max_length=_MAX_SUMMARY)
-        return _Draft(history, output.strip(), endpoint, revision)
+        return _Draft(history, output.strip(), endpoint, revision, call_id)
 
     async def preview_for_turn(
         self,
@@ -313,9 +315,9 @@ class BranchCompactions:
         node_id = uuid4().hex
         self._db.execute(
             """INSERT INTO action_chain_nodes (
-                   node_id, session_id, branch_id, parent_node_id, kind
-               ) VALUES (?, ?, ?, ?, 'summary_adopted')""",
-            (node_id, lease.session_id, lease.branch_id, lease.expected_head),
+                   node_id, session_id, branch_id, parent_node_id, kind, call_id
+               ) VALUES (?, ?, ?, ?, 'summary_adopted', ?)""",
+            (node_id, lease.session_id, lease.branch_id, lease.expected_head, draft.call_id),
         )
         self._db.execute(
             """INSERT INTO branch_summary_versions (

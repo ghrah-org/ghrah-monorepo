@@ -8,6 +8,7 @@ import { AgentSessions } from "./agent-sessions.ts";
 import type { AgentSessionSections } from "./agent-sessions.ts";
 import { AgentUsage } from "./agent-usage.ts";
 import { AgentWorkspace } from "./agent-workspace.ts";
+import { ModelOptionFields, readModelOptions } from "./agent-model-options.ts";
 import type { AgentFilters, AgentRuntimeSummary, AgentWorkspaceStatus, ManagementApi, ProjectAgent } from "./api.ts";
 import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
 import { TurnControls, turnControlErrors } from "./room/turn-controls.ts";
@@ -26,6 +27,8 @@ interface Detail extends ProjectAgent {
   core: {
     config_revision: number;
     model_endpoint: string | null;
+    model_options?: Record<string, unknown>;
+    endpoint_profile?: Record<string, unknown> | null;
     system_prompt: string;
     execution_policy?: ExecutionPolicy;
   } | null;
@@ -75,6 +78,7 @@ const AgentDefaultConfiguration = defineComponent({
             await props.run("project-agent-configure", {
               ...scope, expected_revision: core.config_revision,
               model_endpoint: fieldValue(data, "modelEndpoint") || null,
+              model_options: readModelOptions(data),
               system_prompt: fieldValue(data, "prompt"),
             });
           }),
@@ -85,6 +89,10 @@ const AgentDefaultConfiguration = defineComponent({
           h("datalist", { id: listId }, (modelNames ?? []).map((name) => h("option", { value: name }))),
           core.model_endpoint && modelNames && !modelNames.includes(core.model_endpoint) &&
             h("p", "当前端点不在可选目录中。请核对端点名称与接口格式。"),
+          h(ModelOptionFields, {
+            options: core.model_options, profile: core.endpoint_profile, editable: props.editable,
+            source: "新建空白分支时采用这些默认值。",
+          }),
           h("label", ["系统提示词", h("textarea", {
             name: "prompt", rows: 8, defaultValue: core.system_prompt, readonly: !props.editable,
           })]),
@@ -330,7 +338,10 @@ export const AgentPanel = defineComponent({
             ]),
             h("div", { class: "project-agent-subsection" }, [
               h("h5", "模型与系统提示词"),
-              !usesBranch && h(AgentDefaultConfiguration, { item, busy, editable, modelNames: names.value, run: command.run }),
+              h("details", { open: !usesBranch, class: "project-agent-stack" }, [
+                h("summary", "Agent 模型默认值"),
+                h(AgentDefaultConfiguration, { item, busy, editable, modelNames: names.value, run: command.run }),
+              ]),
               configuration,
             ]),
             policy && h("section", { class: "project-agent-subsection", "aria-label": "Agent 并发配置" }, [

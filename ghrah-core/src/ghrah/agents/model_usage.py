@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import suppress
 from dataclasses import dataclass
 from time import time
+from typing import TYPE_CHECKING
 
+from ghrah.agents.branch_fork import FORK_HISTORY_BYTES
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_schema import ANCESTORS
+from ghrah.persistence.database import transaction
+
+if TYPE_CHECKING:
+    from ghrah.agents.action_chain import ActionChains
 
 MAX_TOKEN_COUNT = 2**31 - 1
 WINDOW_SECONDS = {"24h": 86_400, "7d": 7 * 86_400, "all": 0}
@@ -77,6 +85,37 @@ class ModelUsage:
             claim.turn, reply, "dialogue", delivery.execution_generation, delivery.branch_id
         )
 
+    def record_reply(
+        self,
+        chains: ActionChains,
+        claim: DeliveryClaim,
+        head: str,
+        answer: str | ToolCall | MeteredReply,
+        call_id: str,
+    ) -> str:
+        """将用量、可见回复与模型回执节点作为一次提交写入。"""
+        with transaction(self._db):
+            failure = None
+            if isinstance(answer, MeteredReply):
+                self.record(claim, answer)
+                failure = answer.error
+                visible = answer.text or "\n".join(
+                    dict.fromkeys(call.visible_text for call in answer.tool_calls)
+                )
+                call_id = answer.call_id
+            else:
+                visible = answer.visible_text if isinstance(answer, ToolCall) else answer
+            node_id = chains.step(
+                claim, "model_replied", expected_head=head, call_id=call_id, error_code=failure
+            )
+            if failure is None and isinstance(visible, str):
+                with suppress(UnicodeError):
+                    if len(visible.encode()) <= FORK_HISTORY_BYTES:
+                        self._db.execute(
+                            "INSERT INTO action_model_replies VALUES (?, ?)", (node_id, visible)
+                        )
+        return node_id
+
     def record_compaction(
         self, through: TurnRecord, reply: MeteredReply, *, branch_id: str | None = None
     ) -> None:
@@ -131,6 +170,21 @@ class ModelUsage:
             row["purpose"]: {key: row[key] for key in row.keys() if key != "purpose"}
             for row in rows
         }
+
+    def visible(self, agent_id: str, head: str | None, turn_id: str | None = None) -> dict:
+        """按调用标识统计父链可见的对话回执及分支已采用的摘要回执。"""
+        totals = self._db.execute(
+            ANCESTORS
+            + f"""SELECT {TOTALS} FROM model_usage
+                 WHERE agent_id = ?
+                   AND call_id IN (
+                     SELECT n.call_id FROM ancestors a JOIN action_chain_nodes n USING (node_id)
+                     WHERE n.kind = 'model_replied' AND (? IS NULL OR n.turn_id = ?)
+                        OR (n.kind = 'summary_adopted' AND ? IS NULL)
+                   )""",
+            (head, agent_id, turn_id, turn_id, turn_id),
+        ).fetchone()
+        return dict(totals)
 
     def summary(self, agent_id: str, window: str, room_id: str | None) -> dict:
         """汇总选定 Agent 与 Room 的回执，并返回最多二十个端点分组。"""

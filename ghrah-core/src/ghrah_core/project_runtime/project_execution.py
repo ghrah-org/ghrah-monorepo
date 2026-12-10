@@ -198,7 +198,7 @@ class ProjectExecution:
                         task = self._group.create_task(
                             self._core.branch_compactions.compact(
                                 claim,
-                                model.for_compaction(claim.model_endpoint),
+                                model.for_compaction(claim.model_endpoint, claim.model_options),
                                 partial(self._check_branch_compaction, claim, project_id),
                             )
                         )
@@ -226,7 +226,7 @@ class ProjectExecution:
         candidate = self._core.model_candidate(run, self.limits, self._local_deliveries(run), jobs)
         if candidate is None:
             return None
-        endpoint = model.for_compaction(candidate.endpoint)
+        endpoint = model.for_tool_probe(candidate.endpoint, candidate.tools_override)
         try:
             async with asyncio.timeout(2):
                 revision = await endpoint.prepare(None)

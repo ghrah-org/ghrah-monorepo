@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from ghrah.ability.records import BoundTool
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import (
     input_wire,
     read_calls,
@@ -40,11 +41,13 @@ class ProjectTextModel:
         assets: RoomModelAssets,
         endpoint: str | None,
         claim: DeliveryClaim | None = None,
+        options: ModelOptions | None = None,
     ) -> None:
         self._caller, self._path, self._domain, self._run = caller, path, domain, run
         self._assets = assets
         self._endpoint = endpoint
         self._claim = claim
+        self._options = options
         self._revision: str | None = None
         self._token_limits: EndpointTokenLimits | None = None
         self.supports_tool_calls = False
@@ -59,12 +62,30 @@ class ProjectTextModel:
             self._assets,
             claim.configuration.configuration.model_endpoint,
             claim,
+            claim.configuration.configuration.model_options,
         )
 
-    def for_compaction(self, endpoint: str | None) -> ProjectTextModel:
+    def for_compaction(
+        self, endpoint: str | None, options: ModelOptions | None = None
+    ) -> ProjectTextModel:
         """以同一端点修订运行独立摘要请求。"""
+        selected = options or self._options
+        window = selected.context_window_tokens if selected else None
+        return self._with_options(endpoint, ModelOptions(context_window_tokens=window))
+
+    def for_tool_probe(self, endpoint: str | None, override: bool | None) -> ProjectTextModel:
+        """使用与候选轮次一致的工具能力覆盖探测端点。"""
+        return self._with_options(endpoint, ModelOptions(tools=override))
+
+    def _with_options(self, endpoint: str | None, options: ModelOptions) -> ProjectTextModel:
         return ProjectTextModel(
-            self._caller, self._path, self._domain, self._run, self._assets, endpoint
+            self._caller,
+            self._path,
+            self._domain,
+            self._run,
+            self._assets,
+            endpoint,
+            options=options,
         )
 
     def _address(self, call_id: str) -> dict:
@@ -75,6 +96,8 @@ class ProjectTextModel:
             "model_endpoint": self._endpoint,
             "endpoint_revision": self._revision,
         }
+        if self._options and (options := self._options.model_dump(exclude_none=True)):
+            address["model_options"] = options
         if self._claim is None:
             return {**address, "purpose": "compaction"}
         turn = self._claim.turn

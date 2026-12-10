@@ -3,6 +3,7 @@ import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, useId, wat
 import { branchConfiguration } from "./agent-manager-client.ts";
 import type { BranchConfigurationSnapshot, BranchTool, BranchToolMode, SessionScope } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
+import { ModelOptionFields, readModelOptions } from "./agent-model-options.ts";
 import { fieldValue, notice, submit, useCommands } from "./controls.ts";
 
 function toolKey(ref: BranchTool["ref"], name: string) {
@@ -136,6 +137,7 @@ export const BranchConfigurationEditor = defineComponent({
               ...props.scope, branch_id: props.branchId, expected_head: snapshot.head_node_id,
               configuration: {
                 ...snapshot.configuration, model_endpoint: fieldValue(data, "endpoint") || null,
+                model_options: readModelOptions(data),
                 tool_mode: editable ? mode.value : snapshot.configuration.tool_mode,
                 bindings: editable && mode.value !== "override" ? [] : snapshot.configuration.bindings,
                 system_prompt: fieldValue(data, "prompt"),
@@ -149,6 +151,10 @@ export const BranchConfigurationEditor = defineComponent({
             defaultValue: snapshot.configuration.model_endpoint ?? "",
           })]),
           h("datalist", { id: listId }, (props.modelNames ?? []).map((name) => h("option", { value: name }))),
+          h(ModelOptionFields, {
+            options: snapshot.configuration.model_options, profile: snapshot.endpointProfile,
+            editable: props.editable, source: snapshot.source,
+          }),
           h("label", ["分支系统提示词", h("textarea", {
             name: "prompt", rows: 8, readonly: !props.editable, defaultValue: snapshot.configuration.system_prompt,
           })]),

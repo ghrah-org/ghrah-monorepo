@@ -187,10 +187,16 @@ class AgentManager:
             limit=limit + 1,
         )
         items = [_node_data(row) for row in rows[:limit]]
+        usage = (
+            self._core.usage.visible(agent_id, rows[0].node_id if rows else None)
+            if before is None
+            else None
+        )
         return ProviderResult(
             {
                 "items": items,
                 "next_cursor": items[-1]["sequence"] if len(rows) > limit else None,
+                "usage": usage,
             },
             "NO_EFFECT",
         )
@@ -203,12 +209,21 @@ class AgentManager:
         session_id: str,
         node_id: str,
         room_id: str | None = None,
+        branch_id: str | None = None,
     ) -> ProviderResult:
         """读取该会话内节点的执行引用和错误回执。"""
         session_room(self._core, project_id, agent_id, session_id, room_id)
         identifier(node_id, "节点标识")
         node = self._core.action_chains.node(agent_id, session_id, node_id)
-        return ProviderResult(_node_data(node), "NO_EFFECT")
+        if branch_id is None:
+            return ProviderResult(_node_data(node), "NO_EFFECT")
+        identifier(branch_id, "分支标识")
+        head = self._core.action_chains.visible_head(session_id, branch_id, node_id)
+        reason = self._core.action_chains.fork_reason(node, branch_id)
+        usage = self._core.usage.visible(agent_id, head, node.turn_id) if node.turn_id else None
+        return ProviderResult(
+            {**_node_data(node), "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT"
+        )
 
     def create_context(
         self,
@@ -255,6 +270,7 @@ class AgentManager:
                 name,
                 request_id,
                 terminal_only=terminal_only,
+                checked=not terminal_only,
             )
         )
 

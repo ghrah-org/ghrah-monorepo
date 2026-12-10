@@ -10,6 +10,7 @@ from ghrah.agents.branch_configuration import (
     BranchConfigurations,
     ConfigurationSnapshot,
 )
+from ghrah.agents.branch_fork import TERMINAL_NODES, fork_history, inherit_fork_history
 from ghrah.agents.directory import require_run, require_session
 from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
@@ -23,7 +24,6 @@ _BRANCH_FIELDS = """
 b.branch_id, b.session_id, COALESCE(b.display_name, b.name) AS name,
 b.head_node_id, b.archived, (b.name = 'main') AS is_main
 """
-_TERMINAL_NODES = ("turn_completed", "turn_failed", "turn_interrupted")
 
 type StepKind = Literal[
     "model_requested", "model_replied", "tool_requested", "tool_returned", "turn_resumed"
@@ -141,6 +141,7 @@ class ActionChains:
         name: str,
         *,
         terminal_only: bool = False,
+        checked: bool = False,
     ) -> ActionBranch:
         """将新分支头指向来源分支中的真实节点，原分支继续执行。"""
         require_session(self._db, agent_id, session_id)
@@ -150,14 +151,19 @@ class ActionChains:
         text_value(name, "分支名称", max_length=128)
         source = self._branch(session_id, source_branch_id)
         match = self._db.execute(
-            ANCESTORS + "SELECT n.kind FROM ancestors JOIN action_chain_nodes n USING (node_id) "
+            ANCESTORS + "SELECT n.* FROM ancestors JOIN action_chain_nodes n USING (node_id) "
             "WHERE n.node_id = ? LIMIT 1",
             (source.head_node_id, node_id),
         ).fetchone()
         if match is None:
             raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
-        if terminal_only and match["kind"] not in _TERMINAL_NODES:
+        if terminal_only and match["kind"] not in TERMINAL_NODES:
             raise CoreError("INVALID_ARGUMENT", "该节点不是已结算轮次的结尾")
+        history = None
+        if checked:
+            history, reason = fork_history(self._db, ActionNode(**match), source_branch_id)
+            if reason is not None:
+                raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
         branch_id = uuid4().hex
         inserted = self._db.execute(
             """INSERT INTO action_chain_branches
@@ -167,6 +173,7 @@ class ActionChains:
         ).rowcount
         if not inserted:
             raise CoreError("BRANCH_NAME_CONFLICT", "会话下已有同名分支")
+        inherit_fork_history(self._db, branch_id, source_branch_id, node_id, history)
         self.configurations.current(branch_id, session_id, node_id)
         return self._branch(session_id, branch_id)
 
@@ -232,6 +239,21 @@ class ActionChains:
         if row is None:
             raise CoreError("NODE_NOT_FOUND", "会话的 ActionChain 节点不存在")
         return ActionNode(**row)
+
+    def fork_reason(self, node: ActionNode, branch_id: str | None = None) -> str | None:
+        """返回管理面从该节点派生时会遇到的状态限制。"""
+        return fork_history(self._db, node, branch_id or node.branch_id)[1]
+
+    def visible_head(self, session_id: str, branch_id: str, node_id: str) -> str:
+        """核对节点在所选分支的父链上，返回该分支的有效链头。"""
+        branch = self._branch(session_id, branch_id)
+        visible = self._db.execute(
+            ANCESTORS + "SELECT 1 FROM ancestors WHERE node_id = ?",
+            (branch.head_node_id, node_id),
+        ).fetchone()
+        if visible is None or branch.head_node_id is None:
+            raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
+        return branch.head_node_id
 
     def configuration(self, session_id: str, branch_id: str) -> ConfigurationSnapshot:
         """读取分支头对应的配置。"""

@@ -4,6 +4,7 @@ import json
 import sqlite3
 from typing import NotRequired, TypedDict
 
+from ghrah.agents.branch_fork import visible_fork_history
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
@@ -117,12 +118,23 @@ def read_turn(db: sqlite3.Connection, agent_id: str, turn_id: str) -> TurnRecord
 
 def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
     """读取本轮起点之前的已完成对话，派生分支沿父边继承历史。"""
-    summary, rows = _history(db, turn, before_claim=False)
+    summary, rows, head = _history(db, turn, before_claim=False)
     prefix = (Message("user", "此前对话摘要：\n" + summary),) if summary is not None else ()
+    room = turn.message.room
+    scope = (room.project_id, room.room_id) if room else (None, None)
+    history = [
+        (sequence, (item,))
+        for sequence, item in visible_fork_history(db, turn.delivery.branch_id, head, scope)
+    ]
+    history.extend(
+        (
+            row["sequence"],
+            (turn_record(row).message.prompt(), Message("assistant", row["reply_text"])),
+        )
+        for row in rows
+    )
     return prefix + tuple(
-        message
-        for row in reversed(rows)
-        for message in (turn_record(row).message.prompt(), Message("assistant", row["reply_text"]))
+        message for _, items in sorted(history, key=lambda item: item[0])[-16:] for message in items
     )
 
 
@@ -130,7 +142,7 @@ def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
     """领取时只检查本轮和可见历史的内容块，不组装模型输入。"""
     if any(block.type != "text" for block in turn.message.blocks):
         return True
-    _, rows = _history(db, turn, before_claim=True)
+    _, rows, _ = _history(db, turn, before_claim=True)
     return any(
         block.type != "text" for row in rows for block in content_blocks(json.loads(row["blocks"]))
     )
@@ -190,7 +202,7 @@ def summary_history(
 
 def _history(
     db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
-) -> tuple[str | None, list[sqlite3.Row]]:
+) -> tuple[str | None, list[sqlite3.Row], str | None]:
     delivery, room = turn.delivery, turn.message.room
     scope = (room.project_id, room.room_id) if room else (None, None)
     branch = db.execute(
@@ -244,7 +256,7 @@ def _history(
         (*params, covered),
     ).fetchall()
     summary = checkpoint["summary"] if checkpoint and not before_claim else None
-    return summary, rows
+    return summary, rows, head if lineage else None
 
 
 def validate_page(after: int, limit: int) -> None:

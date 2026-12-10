@@ -140,18 +140,26 @@ class ContextOperations:
         request_id: str,
         *,
         terminal_only: bool = False,
+        checked: bool = False,
     ) -> tuple[dict, bool]:
         """从来源分支的节点派生新分支，保留原分支的进度。"""
         text_value(name, "分支名称", max_length=128)
         name = name.strip()
         keys = [session_id, branch_id, node_id, name]
-        signature = json.dumps([*keys, "turn_end"] if terminal_only else keys)
+        mode = ["turn_end"] if terminal_only else ["checked"] if checked else []
+        signature = json.dumps([*keys, *mode])
         with transaction(self._db):
             replay = self._replay(agent_id, request_id, "fork", signature)
             if replay is not None:
                 return replay, False
             branch = self._messages.action_chains.fork(
-                agent_id, session_id, branch_id, node_id, name, terminal_only=terminal_only
+                agent_id,
+                session_id,
+                branch_id,
+                node_id,
+                name,
+                terminal_only=terminal_only,
+                checked=checked,
             )
             value = asdict(branch)
             self._remember(agent_id, request_id, "fork", signature, "done", value)
@@ -199,6 +207,8 @@ class ContextOperations:
             support = None
             if claimed and claimed["source_node_id"] == snapshot.source_node_id:
                 support = claimed["supports_tool_calls"]
+            if config.model_options.tools is False:
+                support = False
             limitation = (
                 "TEXT_ONLY_POLICY"
                 if config.tool_mode == "text_only"

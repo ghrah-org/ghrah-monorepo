@@ -1,8 +1,9 @@
 import type { PropType } from "vue";
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
-import type { ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
+import type { BranchUsage, ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
 import { agentManagerApi, forkedBranch, nodeLabels } from "./agent-manager-client.ts";
+import { renderUsage } from "./agent-branch-compaction.ts";
 import type { ManagementApi } from "./api.ts";
 import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 
@@ -12,23 +13,36 @@ const scopeProps = {
 } as const;
 
 const ChainNodeDetail = defineComponent({
-  props: { ...scopeProps, nodeId: { type: String, required: true } },
-  setup(props) {
+  props: {
+    ...scopeProps,
+    nodeId: { type: String, required: true },
+    branchId: { type: String, required: true },
+    headId: String,
+  },
+  emits: { loaded: (_node: ChainNode) => true },
+  setup(props, { emit }) {
     const result = shallowRef<ChainNode | null>(null);
     const error = ref("");
-    const lifetime = new AbortController();
+    let request: AbortController | undefined;
     const api = agentManagerApi(props.api);
     async function read() {
+      request?.abort();
+      const current = new AbortController();
+      request = current;
       error.value = "";
       try {
-        const node = await api.node(props.scope, props.nodeId, lifetime.signal);
-        if (!lifetime.signal.aborted) result.value = node;
+        const node = await api.node({ ...props.scope, branch_id: props.branchId }, props.nodeId, current.signal);
+        if (!current.signal.aborted) {
+          result.value = node;
+          emit("loaded", node);
+        }
       } catch {
-        if (!lifetime.signal.aborted) error.value = "无法读取节点详情。";
+        if (!current.signal.aborted) error.value = "无法读取节点详情。";
       }
     }
     onMounted(read);
-    onUnmounted(() => lifetime.abort());
+    watch(() => props.headId, read);
+    onUnmounted(() => request?.abort());
     return () => {
       const node = result.value;
       const fields: [string, string | null][] = node ? [
@@ -44,6 +58,8 @@ const ChainNodeDetail = defineComponent({
         node && h("dl", fields.flatMap(([label, value]) => value === null ? [] : [
           h("dt", { key: `${label}-label` }, label), h("dd", { key: `${label}-value` }, value),
         ])),
+        node?.fork_reason && h("p", node.fork_reason),
+        renderUsage("轮次可见", node?.turn_usage),
       ]);
     };
   },
@@ -59,8 +75,14 @@ export const BranchHistory = defineComponent({
   setup(props, { emit }) {
     const api = agentManagerApi(props.api);
     const create = useCommands(props.api, async () => {});
-    const page = usePage((before, signal) => api.history(props.scope, props.branch.branch_id, before, signal));
+    const usage = shallowRef<BranchUsage | null>(null);
+    const page = usePage(async (before, signal) => {
+      const result = await api.history(props.scope, props.branch.branch_id, before, signal);
+      if (before === null && !signal.aborted) usage.value = result.usage;
+      return result;
+    });
     const selected = ref<string | null>(null);
+    const detail = shallowRef<ChainNode | null>(null);
     const groups = computed(() => {
       const result = new Map<string, ChainNode[]>();
       for (const row of new Map(page.data.value.items.map((node) => [node.node_id, node])).values()) {
@@ -81,6 +103,9 @@ export const BranchHistory = defineComponent({
       const turnId = selectedNode.value?.turn_id;
       return turnId ? groups.value.get(turnId)?.find((node) => terminal.has(node.kind)) : undefined;
     });
+    const forkPoint = computed(() => detail.value?.node_id === selected.value
+      && detail.value?.fork_reason === null && detail.value.node_id !== endpoint.value?.node_id
+      ? detail.value : null);
     function select(nodeId: string | null) {
       selected.value = nodeId;
     }
@@ -105,6 +130,7 @@ export const BranchHistory = defineComponent({
       page.error.value && h("button", { type: "button", onClick: refresh }, "重试读取节点"),
       page.loading.value && !page.data.value.items.length && h("p", { role: "status" }, "正在读取分支节点…"),
       !page.loading.value && !page.error.value && !page.data.value.items.length && h("p", "此分支暂无节点。"),
+      renderUsage("分支可见", usage.value),
       allNodes.value.length > 0 && h(ActionChainCanvas, {
         nodes: allNodes.value, selected: selected.value, onSelect: select,
       }),
@@ -128,21 +154,25 @@ export const BranchHistory = defineComponent({
       }, "加载更早节点"),
       selectedNode.value && h(ChainNodeDetail, {
         key: selectedNode.value.node_id, api: props.api, scope: props.scope, nodeId: selectedNode.value.node_id,
+        branchId: props.branch.branch_id, headId: props.branch.head_node_id ?? undefined,
+        onLoaded: (node: ChainNode) => { detail.value = node; },
       }),
-      endpoint.value && props.editable && h("form", {
-        key: endpoint.value.node_id,
+      (endpoint.value || forkPoint.value) && props.editable && h("form", {
+        key: selected.value ?? undefined,
         class: "project-agent-session-controls",
-        onSubmit: (event: Event) => {
-          const node_id = endpoint.value?.node_id;
+        onSubmit: (event: SubmitEvent) => {
+          const terminal_only = event.submitter?.getAttribute("value") !== "node" && !!endpoint.value;
+          const node_id = (terminal_only ? endpoint.value : forkPoint.value)?.node_id;
           if (!node_id) return;
           submit(event, (data) => create.run("project-agent-chain-fork", {
-            ...props.scope, branch_id: props.branch.branch_id, node_id, terminal_only: true,
+            ...props.scope, branch_id: props.branch.branch_id, node_id, terminal_only,
             name: fieldValue(data, "name"),
           }, (value) => emit("forked", forkedBranch(value, props.scope, node_id)), true));
         },
       }, [
         h("label", ["分支名称", h("input", { name: "name", maxlength: 128, required: true })]),
-        h("button", { type: "submit", disabled: create.busy.value }, "从轮次结尾派生"),
+        endpoint.value && h("button", { type: "submit", value: "end", disabled: create.busy.value }, "从轮次结尾派生"),
+        forkPoint.value && h("button", { type: "submit", value: "node", disabled: create.busy.value }, "从此节点派生"),
       ]),
       notice(create.error.value),
     ]);

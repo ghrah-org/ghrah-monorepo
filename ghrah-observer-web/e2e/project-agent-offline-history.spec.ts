@@ -176,6 +176,26 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
         })).toBe(true);
       }
     }
+
+    await configuration.getByLabel("上下文窗口覆盖（Token）").fill("64000");
+    const advanced = configuration.getByText("高级采样设置", { exact: true });
+    await expect(configuration.getByLabel("温度", { exact: true })).toBeHidden();
+    await advanced.click();
+    await configuration.getByLabel("温度", { exact: true }).fill("0.4");
+    await configuration.getByRole("button", { name: "保存分支配置" }).click();
+    await expect.poll(async () => (
+      await project("project-agent-branch-configuration", branch)
+    ).configuration.model_options).toMatchObject({ context_window_tokens: 64000, temperature: 0.4 });
+
+    await canvas.getByRole("button", { name: "请求模型", exact: true }).first().click();
+    await expect(nodeDetail.getByText("该节点仍在请求、等待或续跑阶段")).toBeVisible();
+    await expect(chain.getByRole("button", { name: "从此节点派生" })).toHaveCount(0);
+    await canvas.getByRole("button", { name: "模型回执", exact: true }).first().click();
+    await expect(nodeDetail.getByText(/轮次可见用量/)).toBeVisible();
+    await chain.getByLabel("分支名称", { exact: true }).fill("模型回执分支");
+    await chain.getByRole("button", { name: "从此节点派生" }).click();
+    await expect(picker.locator("option:checked")).toHaveText("模型回执分支 · 运行记录");
+    await expect(chain.getByText(/分支可见用量/)).toBeVisible();
   } finally {
     await runtime?.stop();
     await rm(directory, { recursive: true, force: true });

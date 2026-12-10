@@ -26,18 +26,27 @@ class EndpointTokenLimits:
     output: int
 
     @classmethod
-    def resolve(cls, endpoint: ResolvedModelEndpoint) -> EndpointTokenLimits | None:
+    def resolve(
+        cls, endpoint: ResolvedModelEndpoint, window_override: int | None = None
+    ) -> EndpointTokenLimits | None:
         """只以未失效档案显式声明的容量限制推理。"""
-        if endpoint.metadata is not None and endpoint.metadata.stale:
+        stale = endpoint.metadata is not None and endpoint.metadata.stale
+        if stale and window_override is None:
             return None
         caps = endpoint.capabilities
         sources = endpoint.capability_sources
-        window = _declared(
+        window = window_override or _declared(
             getattr(caps, "max_context_length", None), sources.get("max_context_length")
         )
         if window is None or window < 2:
             return None
-        cap = _declared(getattr(caps, "max_output_length", None), sources.get("max_output_length"))
+        cap = (
+            None
+            if stale
+            else _declared(
+                getattr(caps, "max_output_length", None), sources.get("max_output_length")
+            )
+        )
         minimum = _RESPONSES_MINIMUM if endpoint.connection.api_format == "openai.responses" else 1
         output = min(max(minimum, window // 4), _DEFAULT_OUTPUT_RESERVE, cap or window - 1)
         return cls(window, output) if minimum <= output < window else None

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.directory import AgentRun, AgentSession
+from ghrah.agents.model_options import ModelOptions
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +19,7 @@ class BranchCompactionLease:
     expected_head: str
     model_endpoint: str | None
     room_scope: tuple[str, str] | None
+    model_options: ModelOptions = ModelOptions()
 
 
 def recover_branch_compactions(db: sqlite3.Connection) -> None:
@@ -52,6 +54,7 @@ def claim_branch_compaction(
         row["expected_head"],
         configuration.configuration.model_endpoint,
         compaction_scope(db, run.agent_id, session_id),
+        configuration.configuration.model_options,
     )
 
 

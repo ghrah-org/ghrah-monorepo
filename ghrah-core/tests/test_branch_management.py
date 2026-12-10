@@ -6,10 +6,14 @@ from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.model_usage import MeteredReply, TokenUsage
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.communication.records import BranchTarget, DeliveryTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from test_component_tools import DEFINITION, FIRST, REF, SOURCE, EchoHost
 
 
 class Model:
@@ -17,6 +21,93 @@ class Model:
 
     async def step(self, _inputs, _tools):
         return "已完成"
+
+
+async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_later_replies(
+    tmp_path,
+):
+    database = tmp_path / "core.sqlite3"
+    host = EchoHost()
+    received = []
+
+    class ToolModel:
+        managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+        async def step_for_turn(self, inputs, _tools, call_id):
+            if isinstance(inputs[-1], ToolResult):
+                return MeteredReply(call_id, "test", None, "原轮次结尾", None, TokenUsage(23, 7))
+            if inputs[-1].text == "原轮次输入":
+                call = ToolCall("receipt", "echo", {"value": "确认结果"}, "执行说明")
+                return MeteredReply(call_id, "test", None, None, None, TokenUsage(11, 3), (call,))
+            received.extend(inputs)
+            return MeteredReply(call_id, "test", None, "新分支结尾", None, TokenUsage(13, 5))
+
+    with (
+        open_core(database, templates=(AgentTemplate("test"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent = core.agents.create("甲", "test").agent_id
+        (session,) = core.agents.sessions(agent)
+        branches = core.action_chains
+        main = core.messages.default_target(agent, session.session_id)
+        scope = agent, session.session_id, main.branch_id
+        core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
+        registry = core.abilities.component_tools
+        registry.register_definition(SOURCE, DEFINITION)
+        registry.admit(FIRST)
+        registry.register(FIRST, SOURCE.contract, (REF,), host.execute)
+        core.abilities.grant(agent, REF)
+        core.abilities.bind(agent, "echo", REF)
+
+        run = core.agents.attach_run(agent, "runner")
+        turn = core.messages.accept_external(
+            "viewer", main, Submission("source", "原轮次输入")
+        ).turn
+        claim = core.claim_next(run, 1)
+        assert (await core.run_claim(claim, ToolModel(), TurnSignal())).reply.text == "原轮次结尾"
+        _, changed = core.contexts.update_branch(
+            *scope,
+            name=None,
+            expected_name=None,
+            archive=True,
+            room_bound=False,
+            default_branch=None,
+        )
+        assert changed
+        nodes = branches.history(*scope)
+        requested = next(node for node in nodes if node.kind == "tool_requested")
+        returned = next(node for node in nodes if node.kind == "tool_returned")
+        model_reply = next(node for node in reversed(nodes) if node.kind == "model_replied")
+        assert branches.fork_reason(model_reply) is None
+        assert branches.fork_reason(requested)
+        with pytest.raises(CoreError, match="等待"):
+            core.contexts.fork(*scope, requested.node_id, "待执行", "bad", checked=True)
+        fork, created = core.contexts.fork(*scope, returned.node_id, "分支", "fork", checked=True)
+        assert created
+        assert core.contexts.fork(*scope, returned.node_id, "分支", "fork", checked=True) == (
+            fork,
+            False,
+        )
+        assert core.usage.visible(agent, fork["head_node_id"], turn.turn_id)["input_tokens"] == 11
+        assert core.usage.visible(agent, nodes[0].node_id, turn.turn_id)["input_tokens"] == 34
+
+    with (
+        open_core(database, templates=(AgentTemplate("test"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        run = core.agents.attach_run(agent, "replacement")
+        core.messages.accept_external(
+            "viewer", BranchTarget(agent, fork["branch_id"]), Submission("branch", "继续分支")
+        )
+        claim = core.claim_next(run, 1)
+        assert (await core.run_claim(claim, ToolModel(), TurnSignal())).reply.text == "新分支结尾"
+        assert len(host.calls) == 1
+        assert all(not isinstance(item, (ToolCall, ToolResult)) for item in received)
+        assert "原轮次输入" in received[-2].text and "确认结果" in received[-2].text
+        assert "执行说明" in received[-2].text and "原轮次结尾" not in received[-2].text
+        head = core.action_chains.history(agent, session.session_id, fork["branch_id"])[0].node_id
+        assert core.usage.visible(agent, head)["input_tokens"] == 24
+        assert core.usage.summary(agent, "all", None)["totals"]["input_tokens"] == 47
 
 
 async def test_branch_management_preserves_lineage_and_refuses_archived_delivery(tmp_path):

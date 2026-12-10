@@ -325,9 +325,36 @@ class ModelConfig:
         *,
         cursor: str | None = None,
         api_formats: list[str] | None = None,
+        name: str | None = None,
     ) -> dict:
         """给受信 Subject 提供可分页的 LLM 端点目录。"""
         formats = _model_formats(api_formats)
+        if name is not None:
+            if cursor is not None or not _selectable_name(read_text(name)):
+                raise ValueError("精确端点能力查询参数无效")
+            resolved = client.resolve_model_endpoint(name)
+            api_format = resolved.connection.api_format
+            if resolved.model.model_type != "llm" or (formats and api_format not in formats):
+                return {"profile": None}
+            caps = resolved.capabilities
+            source = resolved.capability_sources.get("max_context_length")
+            window = (
+                caps.max_context_length
+                if source not in (None, "default")
+                and (resolved.metadata is None or not resolved.metadata.stale)
+                else None
+            )
+            return {
+                "profile": {
+                    "api_format": api_format,
+                    "model": resolved.model.model_name,
+                    "context_window_tokens": window,
+                    "tools": api_format == "openai.chat_completions"
+                    and caps.supports_function_calling,
+                    "vision": caps.supports_vision,
+                    "reasoning": caps.supports_reasoning,
+                }
+            }
         rows = [
             item
             for item in client.list_model_endpoints(model_type="llm")

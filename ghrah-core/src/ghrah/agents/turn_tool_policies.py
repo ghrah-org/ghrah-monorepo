@@ -24,7 +24,9 @@ class TurnToolPolicies:
 
     def has_tools(self, agent_id: str, config: BranchConfiguration) -> bool:
         """判断候选是否需要预检模型端点的工具能力。"""
-        return bool(resolve_branch_tools(self._abilities, agent_id, config).managed)
+        return config.model_options.tools is not False and bool(
+            resolve_branch_tools(self._abilities, agent_id, config).managed
+        )
 
     def decide(
         self,
@@ -41,10 +43,14 @@ class TurnToolPolicies:
         tools = resolve_branch_tools(self._abilities, agent_id, config)
         match = (
             evidence
-            if evidence and evidence.candidate == ModelCandidate(turn_id, config.model_endpoint)
+            if evidence
+            and evidence.candidate
+            == ModelCandidate(turn_id, config.model_endpoint, config.model_options.tools)
             else None
         )
         tool_support = match.supports_tool_calls if match else None
+        if config.model_options.tools is False:
+            tool_support = False
         managed = tools.managed if tool_support is not False else ()
         if legacy_resume:
             known = {

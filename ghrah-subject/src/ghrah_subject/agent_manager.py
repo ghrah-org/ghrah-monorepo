@@ -41,9 +41,11 @@ class AgentManager:
         core: Callable[[str, dict], Awaitable[dict]],
         *,
         human_input_enabled: bool = False,
+        lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
     ) -> None:
         self._store, self._rooms, self._core = store, rooms, core
         self._human_input_enabled = human_input_enabled
+        self._lookup_endpoint = lookup_endpoint
 
     def handlers(self) -> dict:
         """返回 AgentManager 专用的链读取和能力动作。"""
@@ -114,6 +116,9 @@ class AgentManager:
         """复用持久 Room 绑定转发 Session 和 ActionChain 的只读动作。"""
         scope = self._session_scope(project_id, agent_id, session_id, arguments)
         result = await self._core(action, {**arguments, **scope})
+        if action == BRANCH_CONFIGURATION and self._lookup_endpoint is not None:
+            if endpoint := result["configuration"]["model_endpoint"]:
+                result["endpoint_profile"] = await self._lookup_endpoint(endpoint)
         if action == CHAIN_BRANCHES and scope["room_id"]:
             room = self._rooms.agent_session_room(
                 project_id, agent_id, session_id, include_delivery=True

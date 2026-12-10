@@ -29,6 +29,7 @@ const ERRORS: Record<string, string> = {
   BRANCH_CHANGED: "分支名称已变化，已尝试刷新。",
   BRANCH_ARCHIVED: "此分支已归档，历史仍可浏览。",
   BRANCH_DEFAULT: "请先切换 Room 默认分支。",
+  BRANCH_FORK_UNAVAILABLE: "该节点的状态暂时无法重建，请重新选择派生点。",
   BRANCH_HEAD_CONFLICT: "分支已新增节点，请刷新分支配置后重试。",
   BRANCH_CONFIGURATION_UNAVAILABLE: "无法读取该分支的配置基线。",
   CONTEXT_BUSY: "Agent 正在执行轮次或压缩上下文，请稍后重试。",

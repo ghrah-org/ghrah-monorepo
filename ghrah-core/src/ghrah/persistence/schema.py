@@ -26,6 +26,7 @@ from ghrah.persistence.branch_configuration_schema import (
     migrate_branch_configurations,
     replace_session_seed_trigger,
 )
+from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA
 from ghrah.persistence.branch_management_schema import (
     BRANCH_MANAGEMENT_SCHEMA,
     upgrade_branch_management,
@@ -44,7 +45,8 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 28
+_MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
@@ -130,14 +132,15 @@ CHECK (execution_generation >= 0)
 """
 
 SCHEMA = (
-    """
+    f"""
     CREATE TABLE agents (
         agent_id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
         template_id TEXT NOT NULL,
         model_endpoint TEXT,
         system_prompt TEXT NOT NULL,
-        config_revision INTEGER NOT NULL DEFAULT 0
+        config_revision INTEGER NOT NULL DEFAULT 0,
+        {_MODEL_OPTIONS}
     )
     """,
     """
@@ -219,6 +222,7 @@ SCHEMA = (
     USAGE_GENERATION,
     *SUMMARIZED_ACTION_CHAIN_SCHEMA,
     *BRANCH_MANAGEMENT_SCHEMA,
+    *BRANCH_FORK_SCHEMA,
     *CONTROLLED_ACTION_CHAIN_TRIGGERS,
     *TURN_CONTROL_SCHEMA,
     AGENT_EXECUTION_POLICIES,
@@ -286,6 +290,10 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
     try:
         with transaction(db):
             db.execute(AGENT_RETIREMENT_SCHEMA)
+            if not any(
+                row[1] == "model_options" for row in db.execute("PRAGMA table_info(agents)")
+            ):
+                db.execute(f"ALTER TABLE agents ADD COLUMN {_MODEL_OPTIONS}")
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
             if version <= 3:
@@ -360,8 +368,10 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
             else:
                 db.execute(RESTORE_PENDING_INPUT_WAIT)
-            if version < 25:
-                upgrade_branch_management(db)
+            upgrade_branch_management(db)
+            if not _has_table(db, "action_fork_history"):
+                for statement in BRANCH_FORK_SCHEMA:
+                    db.execute(statement)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
