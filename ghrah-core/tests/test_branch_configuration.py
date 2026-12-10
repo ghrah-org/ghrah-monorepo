@@ -13,6 +13,34 @@ from ghrah.core import open_core
 from ghrah.errors import CoreError
 
 
+def test_reopen_replaces_old_session_seed_trigger_without_changing_data_version(tmp_path):
+    path = tmp_path / "core.db"
+    with open_core(path, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("Agent", "worker").agent_id
+    with closing(sqlite3.connect(path)) as db, db:
+        version = db.execute("PRAGMA user_version").fetchone()
+        db.execute("DROP TRIGGER seed_session_configuration")
+        db.execute("""
+            CREATE TRIGGER seed_session_configuration AFTER INSERT ON sessions
+            BEGIN
+                SELECT 1;
+            END
+        """)
+
+    with open_core(path) as core:
+        context, _ = core.contexts.create(agent, "新上下文", "session")
+        session = context["session_id"]
+        (branch,) = core.action_chains.branches(agent, session)
+        snapshot = core.contexts.configuration(agent, session, branch.branch_id)
+        configuration = snapshot["configuration"]
+        assert configuration["abilities"] == configuration["bindings"] == []
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == version
+        schema = db.execute("PRAGMA schema_version").fetchone()
+    with open_core(path), closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA schema_version").fetchone() == schema
+
+
 async def test_branch_configuration_has_its_own_history_and_model_inputs(tmp_path):
     path = tmp_path / "core.db"
     prompts = []

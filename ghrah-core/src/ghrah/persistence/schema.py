@@ -23,6 +23,7 @@ from ghrah.persistence.branch_configuration_schema import (
     BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
     migrate_branch_configurations,
+    replace_session_seed_trigger,
 )
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
@@ -240,6 +241,14 @@ def initialize_database(db: sqlite3.Connection) -> None:
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
         if not all(_has_table(db, table) for table in ("human_input_requests", "retired_agents")):
             raise ValueError("Core 数据库来自未合并的迁移分支")
+        trigger = db.execute(
+            "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?",
+            ("seed_session_configuration",),
+        ).fetchone()
+        # SQL 修正适用于新旧 SQLite，保留数据格式版本以支持回退。
+        if trigger is None or trigger[0] != SEED_NEW_SESSION.strip():
+            with transaction(db):
+                replace_session_seed_trigger(db)
         return
     if owner == APPLICATION_ID and 2 <= version < SCHEMA_VERSION:
         _upgrade_database(db, version)
@@ -308,6 +317,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
                 migrate_branch_configurations(db)
                 db.execute(SEED_NEW_SESSION)
+            else:
+                replace_session_seed_trigger(db)
             if version < 16:
                 _backfill_room_roots(db)
                 _backfill_usage_generations(db)
