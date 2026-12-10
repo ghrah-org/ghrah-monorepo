@@ -54,7 +54,8 @@ def _binding(tool: BoundTool) -> BranchBinding:
     return BranchBinding(name=tool.name, ref=tool.ref, binding_id=tool.binding_id)
 
 
-def _effect(abilities: AbilityAccess, ref: ToolRef) -> ToolEffect:
+def tool_effect(abilities: AbilityAccess, ref: ToolRef) -> ToolEffect:
+    """读取 Core 对工具当前效果类别的核定。"""
     if ref == EXECUTE_TOOL:
         return "dispatch"
     if ref == ASK:
@@ -147,7 +148,7 @@ def resolve_branch_tools(
     reachable = []
     if EXECUTE_TOOL.member in entries:
         reachable.extend(
-            ToolTarget(ref, _effect(abilities, ref))
+            ToolTarget(ref, tool_effect(abilities, ref))
             for ref in grants
             if generic_target(ref) and abilities.managed_declarable(ref)
         )
@@ -159,14 +160,16 @@ def resolve_branch_tools(
         tuple(sorted(rows, key=lambda row: row.binding.name)),
         tuple(sorted(managed, key=lambda tool: tool.name)),
         tuple(legacy),
-        tuple(ToolTarget(tool.ref, _effect(abilities, tool.ref)) for tool in managed),
+        tuple(ToolTarget(tool.ref, tool_effect(abilities, tool.ref)) for tool in managed),
         tuple(reachable),
     )
 
 
 def _selectable_aliases(abilities: AbilityAccess, agent_id: str) -> dict[ToolRef, dict[str, str]]:
     aliases: dict[ToolRef, dict[str, str]] = {
-        ref: {} for ref in abilities.granted_members(agent_id) if abilities.managed_declarable(ref)
+        ref: {}
+        for ref in abilities.granted_members(agent_id)
+        if ref not in DISCOVERY_ENTRIES and abilities.managed_declarable(ref)
     }
     for tool in abilities.authorized_tools(agent_id):
         if tool.ref in aliases and valid_model_tool_name(tool.name):

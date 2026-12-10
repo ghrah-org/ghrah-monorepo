@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool, JsonValue
+from ghrah.ability.records import BoundTool, JsonValue, ToolRef
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
@@ -18,12 +18,13 @@ from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input
 from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
-    managed_tool_error,
 )
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
 from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
 from ghrah.agents.turn_budget import TurnBudget
+from ghrah.agents.turn_contracts import TurnToolPolicy
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
@@ -148,6 +149,22 @@ class TurnExecutor:
             return None
         self._messages.require_claim(current.claim)
         return current.address
+
+    def active_tool_policy(self, run: AgentRun, entry: ToolRef) -> TurnToolPolicy | None:
+        """只向持有该系统入口的有效受管调用提供领取范围。"""
+        address = self.active_managed_call(run)
+        current = self._current.get()
+        policy = current.claim.tool_policy if current is not None else None
+        if (
+            address
+            and policy
+            and any(
+                tool.ref == entry and tool.binding_id == address.binding_id
+                for tool in policy.managed
+            )
+        ):
+            return policy
+        return None
 
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """领取并推进一个待处理轮次，调用之间重新校验领取与授权。"""
@@ -355,13 +372,15 @@ class TurnExecutor:
             error = "TOOL_INTERRUPTED"
             value: JsonValue = {"error": error, "effect": "unknown"}
             return self._settle_managed_tool(execution, item, value, error)
-        tool = self._live_tool(claim, call.name)
-        error = managed_tool_error(item, tool)
-        if error is None and tool is not None and not self._abilities.trusted_managed(tool.ref):
-            error = "TOOL_UNAVAILABLE"
+        invocation = None
+        error = None
+        try:
+            invocation = resolve_invocation(self._abilities, claim, item)
+        except CoreError as exc:
+            error = exc.code
         prepared = None
-        if error is None and tool is not None and needs_input(tool.ref, self._abilities):
-            prepared, error = await self._prepare_tool_input(execution, signal, item, tool)
+        if invocation is not None and needs_input(invocation.ref, self._abilities):
+            prepared, error = await self._prepare_tool_input(execution, signal, item, invocation)
         approval = prepared if isinstance(prepared, ApprovedPlan) else None
         ready = {"error": error} if error is not None else prepared if approval is None else None
         with transaction(self._db):
@@ -376,12 +395,14 @@ class TurnExecutor:
             if ready is not None:
                 self._record_tool_result(execution, item, ready, error)
                 return ready
-        assert tool is not None
-        address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
+        assert invocation is not None
+        address = ManagedCallAddress.claimed(
+            claim, item.step, item.position, invocation.declaration.binding_id
+        )
         token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
         try:
             result = await signal.work(
-                self._invoke_managed_tool(claim, tool, call, address, approval)
+                self._invoke_managed_tool(claim, invocation, address, approval)
             )
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
@@ -403,26 +424,34 @@ class TurnExecutor:
             self._current.reset(token)
         return self._settle_managed_tool(execution, item, value, error)
 
-    def _live_tool(self, claim: DeliveryClaim, name: str) -> BoundTool | None:
-        policy = claim.tool_policy
-        if policy is None:
-            return None
-        tool = next((tool for tool in policy.managed if tool.name == name), None)
-        if tool is None or not self._abilities.binding_current(
-            claim.run.agent_id, tool, managed=True
-        ):
-            return None
-        return tool
+    def _authorize(self, claim: DeliveryClaim, invocation: ManagedInvocation) -> None:
+        self._messages.require_claim(claim)
+        invocation.authorize(self._abilities, claim)
 
     async def _prepare_tool_input(
-        self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, tool: BoundTool
+        self,
+        execution: _Execution,
+        signal: TurnSignal,
+        item: LogicalToolCall,
+        invocation: ManagedInvocation,
     ) -> tuple[dict[str, JsonValue] | ApprovedPlan | None, str | None]:
         claim = execution.claim
         waits = self._messages.human_inputs
         try:
             prepared = await signal.work(
-                prepare_input(claim, tool, item, execution.human_input, waits, self._abilities)
+                prepare_input(
+                    claim,
+                    invocation,
+                    item,
+                    execution.human_input,
+                    waits,
+                    self._abilities,
+                    lambda: self._authorize(claim, invocation),
+                )
             )
+            if self._messages.require_claim(claim).delivery.pause_mode:
+                raise _HardPauseError
+            self._authorize(claim, invocation)
         except CoreError as exc:
             if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                 raise
@@ -431,10 +460,6 @@ class TurnExecutor:
             if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
                 return None, "INVALID_TOOL_ARGUMENTS"
             return None, exc.code
-        if self._messages.require_claim(claim).delivery.pause_mode:
-            raise _HardPauseError
-        if managed_tool_error(item, self._live_tool(claim, item.call.name)) is not None:
-            return None, "ABILITY_DENIED"
         if not isinstance(prepared, InputRequest):
             return prepared, None
         try:
@@ -442,7 +467,7 @@ class TurnExecutor:
                 claim,
                 item.step,
                 item.position,
-                tool.binding_id,
+                invocation.declaration.binding_id,
                 execution.head,
                 execution.state,
                 kind=prepared.kind,
@@ -457,20 +482,27 @@ class TurnExecutor:
     async def _invoke_managed_tool(
         self,
         claim: DeliveryClaim,
-        tool: BoundTool,
-        call: ToolCall,
+        invocation: ManagedInvocation,
         address: ManagedCallAddress,
         approval: ApprovedPlan | None,
     ) -> JsonValue | TurnCompletion:
-        self._messages.require_claim(claim)
+        if invocation.forwarded:
+            return await self._abilities.execute_on_demand(
+                claim.run,
+                invocation.ref,
+                invocation.arguments,
+                address=address,
+                approval=approval,
+                authorize_call=lambda: self._authorize(claim, invocation),
+            )
         return await self._abilities.execute(
             claim.run,
-            tool,
-            call.arguments,
+            invocation.declaration,
+            invocation.arguments,
             managed=True,
             address=address,
             approval=approval,
-            check_claim=lambda: self._messages.require_claim(claim),
+            check_claim=lambda: self._authorize(claim, invocation),
         )
 
     def _settle_managed_tool(

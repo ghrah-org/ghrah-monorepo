@@ -70,25 +70,27 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
             while True:
                 page = api.invoke("catalog_list", {"cursor": cursor}).value
                 for item in page["items"]:
-                    key = item["package"], item["member"]
+                    key = item["package"], item["version"], item["member"]
                     assert key not in members
                     members[key] = item
                 cursor = page["next_cursor"]
                 if cursor is None:
                     break
-            read = members["ghrah.fs", "read_file"]
-            write = members["ghrah.fs", "write_file"]
+            read = members["ghrah.fs", "0.1.0", "read_file"]
+            write = members["ghrah.fs", "0.1.0", "write_file"]
             assert read["kind"] == write["kind"] == "operation"
-            assert ("ghrah.fs", "delete_file") not in members
+            assert ("ghrah.fs", "0.1.0", "delete_file") not in members
             assert not read["executable"] and not write["executable"]
-            assert members["ghrah.core", "session_info"]["executable"]
-            assert not members["ghrah.shell", "execute_command"]["executable"]
-            assert ("ghrah.cluster", "spawn_agent") not in members
+            assert members["ghrah.core", "0.1.0", "session_info"]["executable"]
+            discovery = members["ghrah.core", "0.2.0", "search_skills"]
+            assert discovery["declarable"] and not discovery["bindable"]
+            assert not members["ghrah.shell", "0.1.0", "execute_command"]["executable"]
+            assert ("ghrah.cluster", "0.1.0", "spawn_agent") not in members
             agent = core.agents.create("甲", "local")
-            conversation = members["ghrah.core", "conversation"]
+            conversation = members["ghrah.core", "0.1.0", "conversation"]
             assert conversation["requirement"] == "conversation_model"
             assert conversation["executable"] is False
-            assert members["ghrah.core", "end_task"]["executable"] is True
+            assert members["ghrah.core", "0.1.0", "end_task"]["executable"] is True
             run = core.agents.attach_run(agent.agent_id, "run-1")
             for key in ("conversation", "end_task"):
                 ref = asdict(ToolRef("ghrah.core", "0.1.0", key))

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
+from ghrah.ability.system_entries import DISCOVERY_ENTRIES
 from ghrah.agents.ask import ASK
 from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.core import Core
@@ -25,6 +26,7 @@ type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolH
 _MANAGED_BUILTINS = (
     ToolRef("ghrah.core", "0.1.0", "session_info"),
     ASK,
+    *DISCOVERY_ENTRIES,
     DIRECTED_SEND,
 )
 
@@ -40,15 +42,11 @@ class MemberState:
     grantable: bool
     has_tool_entry: bool
     declarable: bool
+    bindable: bool
     executable: bool
     managed_executor_registered: bool
     available: bool
     conversation: bool
-
-    @property
-    def bindable(self) -> bool:
-        """兼容现有管理入口，同时保留离线的受管工具配置。"""
-        return self.grantable and self.has_tool_entry and (self.declarable or self.executable)
 
 
 class AbilityLibrary:
@@ -134,7 +132,7 @@ class AbilityLibrary:
             and ref.member in row.definition.operations
         }
         readonly = tuple(
-            ref for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK) if ref in declared
+            ref for ref in _MANAGED_BUILTINS if ref in declared and ref != DIRECTED_SEND
         )
         self._core.abilities.replace_package_members(
             handlers,
@@ -174,6 +172,7 @@ class AbilityLibrary:
         conversation = healthy and access.conversation_available(ref)
         has_tool_entry = op is not None and op.expose
         executable = healthy and access.executor_registered(ref)
+        declarable = healthy and has_tool_entry and access.managed_declarable(ref)
         return MemberState(
             kind="operation" if op is not None else "skill",
             member_source="mcp" if op is not None and op.mcp is not None else row.origin,
@@ -181,7 +180,8 @@ class AbilityLibrary:
             registered=registered,
             grantable=healthy and (op is None or has_tool_entry or conversation),
             has_tool_entry=has_tool_entry,
-            declarable=healthy and has_tool_entry and access.managed_declarable(ref),
+            declarable=declarable,
+            bindable=has_tool_entry and ref not in DISCOVERY_ENTRIES and (declarable or executable),
             executable=executable,
             managed_executor_registered=healthy and access.trusted_managed(ref),
             available=healthy and (executable or conversation or access.skill_available(ref)),

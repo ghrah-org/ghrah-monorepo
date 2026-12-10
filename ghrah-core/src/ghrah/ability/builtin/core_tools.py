@@ -3,6 +3,13 @@
 from collections.abc import Mapping
 
 from ghrah.ability.records import JsonValue, ToolHandler, ToolOutcome, ToolRef
+from ghrah.ability.system_entries import (
+    DESCRIBE_TOOL,
+    EXECUTE_TOOL,
+    LOAD_SKILL,
+    SEARCH_SKILLS,
+    SEARCH_TOOLS,
+)
 from ghrah.agents.ask import ASK
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.termination import TurnCompletion
@@ -10,6 +17,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 
 from ..package.library import AbilityLibrary
+from .discovery import Discovery
 
 
 def _name(arguments: dict[str, JsonValue], key: str = "name") -> str:
@@ -22,6 +30,7 @@ def _name(arguments: dict[str, JsonValue], key: str = "name") -> str:
 def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHandler]:
     """装配会话查询、发现、绑定与技能读取。"""
     access = core.abilities
+    discovery = Discovery(core, library)
 
     def granted_tool(run: AgentRun, name: str) -> ToolRef:
         matches = []
@@ -107,17 +116,8 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         access.unbind(run.agent_id, name)
         return {"name": name, "bound": names(run)}
 
-    async def execute_tool(run: AgentRun, arguments: dict[str, JsonValue]) -> ToolOutcome:
-        name = _name(arguments)
-        params = arguments.get("arguments")
-        if not isinstance(params, dict):
-            raise CoreError("INVALID_ARGUMENT", "工具参数必须是对象")
-        ref = next((item.ref for item in access.tools(run) if item.name == name), None)
-        if ref is None:
-            ref = granted_tool(run, name)
-        if (ref.package, ref.member) == ("ghrah.core", "execute_tool"):
-            raise CoreError("INVALID_ARGUMENT", "execute_tool 无法调用自身")
-        return await access.execute_granted(run, ref, params)
+    async def execute_tool(_run: AgentRun, _arguments: dict[str, JsonValue]) -> ToolOutcome:
+        raise CoreError("ABILITY_DENIED", "按需调用需要受管账本及精确目标")
 
     async def load_skill(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
         path = arguments.get("path")
@@ -143,6 +143,11 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
 
     return {
         ASK: ask,
+        SEARCH_TOOLS: discovery.search_tools,
+        DESCRIBE_TOOL: discovery.describe_tool,
+        SEARCH_SKILLS: discovery.search_skills,
+        LOAD_SKILL: discovery.load_skill,
+        EXECUTE_TOOL: execute_tool,
         **{
             ToolRef("ghrah.core", "0.1.0", handler.__name__): handler
             for handler in (
@@ -151,7 +156,6 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
                 describe_tool,
                 bind_member,
                 unbind_member,
-                execute_tool,
                 load_skill,
                 end_task,
             )

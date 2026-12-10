@@ -23,7 +23,7 @@ from ghrah.ability.records import (
     ToolSpec,
     encode_tool_json,
 )
-from ghrah.ability.system_entries import is_system_binding
+from ghrah.ability.system_entries import DISCOVERY_ENTRIES, generic_target, is_system_binding
 from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
@@ -268,7 +268,11 @@ class AbilityAccess:
             return bound
         if managed and not self.managed_declarable(ref):
             raise CoreError("TOOL_UNAVAILABLE", "默认绑定需要受管工具声明")
-        if managed or self.managed_declarable(ref):
+        if (
+            managed
+            or self.managed_declarable(ref)
+            or any(entry == ref or entry.member == name for entry in DISCOVERY_ENTRIES)
+        ):
             validate_alias(name, ref)
         db.execute(
             """
@@ -362,27 +366,59 @@ class AbilityAccess:
         check_claim: Callable[[], object] | None = None,
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
-        require_run(self._db, run)
-        if not self.binding_current(run.agent_id, bound, managed=managed):
-            raise CoreError("ABILITY_DENIED", "工具绑定已失效")
-        ref = bound.ref
+
+        def authorize() -> None:
+            if check_claim is not None:
+                check_claim()
+            require_run(self._db, run)
+            if not self.binding_current(run.agent_id, bound, managed=managed):
+                raise CoreError("ABILITY_DENIED", "工具绑定已失效")
+
         if managed:
-            if not self.trusted_managed(ref):
-                raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
-            if self.component_tools.declares(ref):
-                if address is None:
-                    raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")
+            return await self._execute_managed(
+                run, bound.ref, arguments, address, approval, authorize
+            )
+        authorize()
+        return await self._invoke(run, bound.ref, arguments)
 
-                def authorize() -> None:
-                    if check_claim is not None:
-                        check_claim()
-                    require_run(self._db, run)
-                    if not self.binding_current(run.agent_id, bound, managed=True):
-                        raise CoreError("ABILITY_DENIED", "受管工具授权或绑定已变更")
+    async def execute_on_demand(
+        self,
+        run: AgentRun,
+        ref: ToolRef,
+        arguments: dict[str, JsonValue],
+        *,
+        address: ManagedCallAddress,
+        approval: ApprovedPlan | None,
+        authorize_call: Callable[[], None],
+    ) -> ToolOutcome:
+        """用原调用地址执行已固定的精确成员，发出效果前复核授权。"""
 
-                return await self.component_tools.execute(
-                    ref, address, arguments, approval=approval, authorize=authorize
-                )
+        def authorize() -> None:
+            authorize_call()
+            require_run(self._db, run)
+            if not generic_target(ref) or not self.explain(run.agent_id, ref).allowed:
+                raise CoreError("ABILITY_DENIED", "按需调用目标未获授权")
+
+        return await self._execute_managed(run, ref, arguments, address, approval, authorize)
+
+    async def _execute_managed(
+        self,
+        run: AgentRun,
+        ref: ToolRef,
+        arguments: dict[str, JsonValue],
+        address: ManagedCallAddress | None,
+        approval: ApprovedPlan | None,
+        authorize: Callable[[], None],
+    ) -> ToolOutcome:
+        authorize()
+        if not self.managed_declarable(ref) or not self.trusted_managed(ref):
+            raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
+        if self.component_tools.declares(ref):
+            if address is None:
+                raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")
+            return await self.component_tools.execute(
+                ref, address, arguments, approval=approval, authorize=authorize
+            )
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(
