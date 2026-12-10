@@ -1124,6 +1124,14 @@ function exportReport(): void {
                   <div class="evo-kpi-label">{{ t("evolution.detail.report.verification") }}</div>
                 </div>
               </div>
+              <div v-if="(report.notices || []).length" class="evo-report-outcome">
+                <div class="evo-report-outcome-label">
+                  {{ t("evolution.detail.report.outcome") }}
+                </div>
+                <ul class="evo-report-outcome-list">
+                  <li v-for="notice in report.notices" :key="notice">{{ notice }}</li>
+                </ul>
+              </div>
               <div class="evo-report-grid">
                 <div>
                   <div class="evo-report-label">{{ t("evolution.detail.report.problems") }}</div>
@@ -1168,11 +1176,6 @@ function exportReport(): void {
                     <b>{{ report.version?.installed_version || "—" }}</b>
                   </div>
                 </div>
-              </div>
-              <div v-if="(report.notices || []).length" class="evo-files">
-                <span v-for="notice in report.notices" :key="notice" class="evo-chip">{{
-                  notice
-                }}</span>
               </div>
             </div>
           </div>
@@ -1320,7 +1323,7 @@ function exportReport(): void {
   min-height: 100%;
   color: var(--text, var(--color-text));
   font-family: var(--sans, inherit);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .evo-hero {
@@ -1352,7 +1355,7 @@ function exportReport(): void {
 
 .evo-title {
   margin: 0 6px 0 0;
-  font-size: 20px;
+  font-size: 1.25rem;
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -1366,7 +1369,7 @@ function exportReport(): void {
   flex-wrap: wrap;
   margin-top: 7px;
   color: var(--muted, var(--color-text-muted));
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .evo-sep {
@@ -1408,7 +1411,7 @@ function exportReport(): void {
 .evo-btn.primary {
   border-color: var(--accent, var(--color-selected-line));
   background: var(--accent, var(--color-selected-line));
-  color: var(--bg, #06101f);
+  color: var(--bg, var(--color-bg));
   font-weight: 600;
 }
 
@@ -1541,7 +1544,7 @@ function exportReport(): void {
 }
 
 .evo-stage-name {
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   font-weight: 600;
 }
 
@@ -1637,7 +1640,7 @@ function exportReport(): void {
 .evo-kpi-label {
   margin-top: 4px;
   color: var(--muted, var(--color-text-muted));
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .evo-kpi-hint {
@@ -1680,14 +1683,14 @@ function exportReport(): void {
 
 .evo-card-title {
   color: var(--text, var(--color-text));
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   font-weight: 650;
 }
 
 .evo-card-sub {
   margin-top: 2px;
   color: var(--faint, var(--color-text-subtle));
-  font-size: 10.5px;
+  font-size: 0.65625rem;
 }
 
 .evo-card-body {
@@ -1718,17 +1721,17 @@ function exportReport(): void {
 }
 
 .evo-stage-row-name {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .evo-stage-row-note {
   color: var(--faint, var(--color-text-subtle));
-  font-size: 10.5px;
+  font-size: 0.65625rem;
 }
 
 .evo-stage-row-size {
   color: var(--faint, var(--color-text-subtle));
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .evo-kv {
@@ -1746,12 +1749,12 @@ function exportReport(): void {
 
 .evo-kv > span {
   color: var(--muted, var(--color-text-muted));
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .evo-kv > b {
   color: var(--text, var(--color-text));
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 600;
   text-align: right;
   overflow-wrap: anywhere;
@@ -1775,7 +1778,7 @@ function exportReport(): void {
 .evo-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .evo-table th {
@@ -1808,7 +1811,7 @@ function exportReport(): void {
 .evo-empty {
   padding: 18px 8px;
   color: var(--faint, var(--color-text-subtle));
-  font-size: 11px;
+  font-size: 0.6875rem;
   text-align: center;
 }
 
@@ -1875,7 +1878,7 @@ function exportReport(): void {
 .evo-record-grid p {
   margin: 3px 0 0;
   color: var(--muted, var(--color-text-muted));
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1.55;
 }
 
@@ -1885,7 +1888,7 @@ function exportReport(): void {
   border-left: 2px solid var(--accent, var(--color-selected-line));
   background: var(--bg-elevated, var(--color-surface-2));
   color: var(--muted, var(--color-text-muted));
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1.55;
 }
 
@@ -1909,7 +1912,7 @@ function exportReport(): void {
 .evo-cluster p {
   margin: 4px 0;
   color: var(--muted, var(--color-text-muted));
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1.55;
 }
 
@@ -1949,7 +1952,7 @@ function exportReport(): void {
   border: 1px solid var(--border-soft, var(--color-border));
   border-radius: 4px;
   color: var(--muted, var(--color-text-muted));
-  font-size: 9.5px;
+  font-size: 0.59375rem;
 }
 
 .evo-callout {
@@ -1962,7 +1965,7 @@ function exportReport(): void {
   border-radius: 8px;
   background: var(--bg-elevated, var(--color-surface-2));
   color: var(--muted, var(--color-text-muted));
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   line-height: 1.55;
 }
 
@@ -1985,7 +1988,7 @@ function exportReport(): void {
 
 .evo-check .evo-faint {
   grid-column: 2;
-  font-size: 10px;
+  font-size: 0.625rem;
   overflow-wrap: anywhere;
 }
 
@@ -2010,6 +2013,35 @@ function exportReport(): void {
   gap: 7px;
 }
 
+.evo-report-outcome {
+  margin: 4px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft, var(--color-border));
+  border-left: 3px solid var(--accent, var(--color-selected-line));
+  border-radius: 8px;
+  background: var(--panel-2, var(--color-surface-2));
+}
+
+.evo-report-outcome-label {
+  margin-bottom: 8px;
+  color: var(--accent, var(--color-selected-line));
+  font: 600 0.72rem/1.4 var(--mono, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.evo-report-outcome-list {
+  margin: 0;
+  padding-left: 1.1em;
+  color: var(--text, var(--color-text));
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+.evo-report-outcome-list li + li {
+  margin-top: 4px;
+}
+
 .evo-report-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2017,20 +2049,34 @@ function exportReport(): void {
 }
 
 .evo-report-label {
-  margin-bottom: 6px;
-  color: var(--faint, var(--color-text-subtle));
-  font: 10px var(--mono, monospace);
-  letter-spacing: 0.06em;
+  margin-bottom: 8px;
+  color: var(--muted, var(--color-text-muted));
+  font: 600 0.72rem/1.4 var(--mono, monospace);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .evo-report-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 0;
+  gap: 4px;
+  padding: 8px 0;
   border-top: 1px solid var(--border-soft, var(--color-border));
-  font-size: 11px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.evo-report-grid .evo-empty {
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft, var(--color-border));
+  border-radius: 8px;
+  background: var(--panel-2, var(--color-surface-2));
+  color: var(--text, var(--color-text));
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.6;
+  text-align: left;
 }
 
 .evo-report-item:first-of-type {
@@ -2146,7 +2192,7 @@ function exportReport(): void {
   }
 
   .evo-stage-name {
-    font-size: 11px;
+    font-size: 0.6875rem;
   }
 
   .evo-stage {
@@ -2173,7 +2219,7 @@ function exportReport(): void {
   }
 
   .evo-kpi-value {
-    font-size: 20px;
+    font-size: 1.25rem;
   }
 }
 
@@ -2206,7 +2252,7 @@ function exportReport(): void {
   }
 
   .evo-title {
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
 }
 

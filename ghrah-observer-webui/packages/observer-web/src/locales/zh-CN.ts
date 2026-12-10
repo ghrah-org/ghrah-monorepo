@@ -2370,6 +2370,7 @@ export default {
       report: {
         title: "运行报告",
         sub: "从已存阶段状态重建的只读投影。",
+        outcome: "本次迭代结果",
         trajectories: "轨迹",
         records: "记录",
         changes: "变更",

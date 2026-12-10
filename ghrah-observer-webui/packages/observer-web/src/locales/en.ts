@@ -2443,6 +2443,7 @@ export default {
       report: {
         title: "Run report",
         sub: "A read-only projection rebuilt from the stored stage states.",
+        outcome: "Iteration outcome",
         trajectories: "Trajectories",
         records: "Records",
         changes: "Changes",
