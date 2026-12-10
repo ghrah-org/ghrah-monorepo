@@ -84,6 +84,7 @@ class ArchivePass:
     oldest_age_seconds: int | None
     batches: int
     archived_nodes: int
+    index_merges: int
     issues: tuple[ArchiveIssue, ...]
 
 
@@ -94,6 +95,7 @@ class ArchiveMaintenance:
         self.policy = policy
         self._pressure = False
         self._cursor = ""
+        self._index_cursor = ""
 
     def _update_pressure(self, hot: HotNodeBytes) -> None:
         if self._pressure:
@@ -170,6 +172,17 @@ class ArchiveMaintenance:
                 self._update_pressure(after)
                 break
 
+        merges = 0
+        for agent_id in archive.indexes.candidates(self._index_cursor, self.policy.scan_per_tick):
+            self._index_cursor = agent_id
+            try:
+                merges += archive.compact_indexes(agent_id)
+            except ArchiveError, OSError, sqlite3.OperationalError:
+                issues.append(ArchiveIssue(agent_id, "", "ARCHIVE_INDEX_IO"))
+                _logger.exception("ActionChain 索引整并失败 agent=%s", agent_id)
+            if merges >= self.policy.batches_per_tick:
+                break
+
         return ArchivePass(
             before,
             after,
@@ -178,6 +191,7 @@ class ArchiveMaintenance:
             max(0, now - oldest) if oldest is not None else None,
             batches,
             nodes,
+            merges,
             tuple(issues),
         )
 
@@ -225,10 +239,16 @@ async def archive_maintenance(database: Path, config: object) -> AsyncIterator[N
         while not stop.is_set():
             try:
                 result = await loop.run_in_executor(executor, service.run_database, database)
-                if result.batches or result.pending_nodes or result.issues or result.pressure:
+                if (
+                    result.batches
+                    or result.pending_nodes
+                    or result.issues
+                    or result.pressure
+                    or result.index_merges
+                ):
                     _logger.info(
                         "ActionChain 归档 hot=%d estimated=%s pressure=%s pending=%d oldest=%s "
-                        "batches=%d nodes=%d issues=%s",
+                        "batches=%d nodes=%d index_merges=%d issues=%s",
                         result.after.bytes,
                         result.after.estimated,
                         result.pressure,
@@ -236,6 +256,7 @@ async def archive_maintenance(database: Path, config: object) -> AsyncIterator[N
                         result.oldest_age_seconds,
                         result.batches,
                         result.archived_nodes,
+                        result.index_merges,
                         [issue.code for issue in result.issues],
                     )
             except sqlite3.Error, OSError:

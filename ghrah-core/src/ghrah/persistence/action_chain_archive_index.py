@@ -1,7 +1,7 @@
 """按完整 Node ID 查找创建分支和序号的 v1 归档索引。"""
 
 from bisect import bisect_left
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from struct import Struct
@@ -128,25 +128,39 @@ class IndexReader:
         index = bisect_left(self._last, key)
         if index == len(self._pages) or key < self._pages[index].first:
             return None
-        page = self._pages[index]
+        return next(
+            (
+                position
+                for current, position in self._entries(self._pages[index])
+                if current == node_id
+            ),
+            None,
+        )
+
+    def entries(self) -> Iterator[tuple[str, NodePosition]]:
+        """按原 ID 顺序读取并校验每一页。"""
+        for page in self._pages:
+            yield from self._entries(page)
+
+    def _entries(self, page: _Page) -> list[tuple[str, NodePosition]]:
         payload = self._region.read(self._data_start + page.offset, page.length)
         if sha256(payload).digest() != page.digest:
             raise ArchiveError("归档索引页校验失败")
         decoder = Decoder(payload)
         previous = b""
-        result = None
+        entries = []
         for position in range(page.count):
-            current = decoder.text().encode("utf-8")
+            node_id = decoder.text()
+            current = node_id.encode("utf-8")
             branch_id = decoder.text()
             (sequence,) = decoder.unpack(_SEQUENCE)
             if not previous < current or not branch_id or not 0 < sequence <= MAX_SEQUENCE:
                 raise ArchiveError("归档索引页条目无效")
             if position == 0 and current != page.first:
                 raise ArchiveError("归档索引页起点不符")
-            if key == current:
-                result = NodePosition(branch_id, sequence)
+            entries.append((node_id, NodePosition(branch_id, sequence)))
             previous = current
         decoder.finish()
         if previous != page.last:
             raise ArchiveError("归档索引页末尾不符")
-        return result
+        return entries

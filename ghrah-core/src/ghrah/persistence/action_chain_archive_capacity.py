@@ -98,7 +98,7 @@ def archive_capacity(db: sqlite3.Connection) -> ArchiveCapacity:
             data += row[1]
             reclaimable += max(0, remaining)
         for agent_id, index_id in db.execute(
-            "SELECT DISTINCT agent_id, index_id FROM action_archive_batches"
+            "SELECT agent_id, index_id FROM action_archive_indexes"
         ):
             index = AgentArchive(root, agent_id).directory / f"{index_id}.idx"
             if index in sizes:

@@ -17,12 +17,12 @@ from .action_chain_archive_file import (
 )
 from .action_chain_archive_format import BLOCK_NODES, ArchiveScope, BlockInfo
 from .action_chain_archive_index import NodePosition
+from .action_chain_archive_indexes import MAX_AGENT_INDEXES, ArchiveIndexes
 from .action_chain_archive_wire import ArchiveError
 from .action_chain_record import ActionNode
 from .database import read_snapshot, transaction
 
 _logger = logging.getLogger(__name__)
-_MAX_AGENT_INDEXES = 64
 _ACTIVE_BRANCH = """
 SELECT 1 FROM deliveries WHERE branch_id = ?
     AND state IN ('pending', 'processing', 'paused', 'resume_queued')
@@ -50,6 +50,7 @@ class ActionArchives:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+        self.indexes = ArchiveIndexes(db)
 
     def capacity(self) -> ArchiveCapacity:
         """读取当前热页、归档和待回收文件的占用。"""
@@ -74,36 +75,32 @@ class ActionArchives:
     def _location(
         self, session_id: str, node_id: str
     ) -> tuple[AgentArchive, int, BlockExtent, NodePosition] | None:
-        batches = self._db.execute(
-            """
-            SELECT a.agent_id, a.index_id, a.published_end FROM action_archive_batches a
-            JOIN sessions s ON (s.agent_id, s.session_id) = (a.agent_id, a.session_id)
-            WHERE a.session_id = ? ORDER BY a.published_end DESC
-        """,
+        session = self._db.execute(
+            "SELECT agent_id FROM sessions WHERE session_id=?",
             (session_id,),
-        ).fetchall()
-        if not batches:
+        ).fetchone()
+        if session is None or not self.has_session(session_id):
             return None
-        agent_id = batches[0]["agent_id"]
+        agent_id = session[0]
         archive = AgentArchive(self._root(), agent_id)
-        for batch in batches:
-            with archive.open_index(batch["index_id"]) as index:
+        for index_id in self.indexes.ids(agent_id):
+            with archive.open_index(index_id) as index:
                 position = index.find(node_id)
             if position is None:
                 continue
             row = self._db.execute(
                 """
                 SELECT * FROM action_archive_blocks
-                WHERE agent_id=? AND session_id=? AND branch_id=? AND first_sequence <= ?
+                WHERE agent_id=? AND branch_id=? AND first_sequence <= ?
                 ORDER BY first_sequence DESC LIMIT 1
             """,
-                (agent_id, session_id, position.branch_id, position.sequence),
+                (agent_id, position.branch_id, position.sequence),
             ).fetchone()
             if row is None or row["last_sequence"] < position.sequence:
-                raise ArchiveError(
-                    f"{agent_id} 的归档索引 {batch['index_id']} 缺少节点 {node_id} 的区间"
-                )
-            return archive, batches[0]["published_end"], _extent(row), position
+                raise ArchiveError(f"{agent_id} 的归档索引 {index_id} 缺少节点 {node_id} 的区间")
+            if row["session_id"] != session_id:
+                return None
+            return archive, self._end(agent_id), _extent(row), position
         return None
 
     def node(self, session_id: str, node_id: str) -> ActionNode | None:
@@ -132,13 +129,9 @@ class ActionArchives:
             (agent_id,),
         ).fetchone()[0]
 
-    def _indexes(self, agent_id: str) -> set[str]:
-        return {
-            row[0]
-            for row in self._db.execute(
-                "SELECT index_id FROM action_archive_batches WHERE agent_id=?", (agent_id,)
-            )
-        }
+    def compact_indexes(self, agent_id: str) -> bool:
+        """整并一个 Agent 的一组已发布索引。"""
+        return self.indexes.compact(AgentArchive(self._root(), agent_id))
 
     def recover(self) -> None:
         """重开 Core 时逐 Agent 对齐追加尾部和已发布索引。"""
@@ -161,7 +154,9 @@ class ActionArchives:
                 continue
             try:
                 with archive.writer() as writer:
-                    writer.recover(self._end(agent_id), published_indexes=self._indexes(agent_id))
+                    writer.recover(
+                        self._end(agent_id), published_indexes=self.indexes.ids(agent_id)
+                    )
             except ArchiveError, OSError:
                 _logger.exception("无法恢复 Agent %s 的 ActionChain 归档", agent_id)
 
@@ -274,12 +269,15 @@ class ActionArchives:
         root = self._root()
         root.mkdir(exist_ok=True)
         sync_archive_directory(root.parent)
-        with AgentArchive(root, agent_id).writer() as writer:
+        archive = AgentArchive(root, agent_id)
+        with archive.writer() as writer:
             replay = self._request(scope, request_id, keep_recent)
             if replay is not None:
                 return replay
-            end, indexes = self._end(agent_id), self._indexes(agent_id)
-            if len(indexes) >= _MAX_AGENT_INDEXES:
+            end = self._end(agent_id)
+            if len(self.indexes.ids(agent_id)) >= MAX_AGENT_INDEXES and not self.indexes.compact(
+                archive, writer=writer
+            ):
                 raise CoreError("ARCHIVE_INDEX_LIMIT", "该 Agent 已达到归档索引文件上限")
             try:
                 publication = writer.append(end, prepared)
@@ -292,7 +290,7 @@ class ActionArchives:
             except BaseException:
                 # 无论是回滚还是提交结果未知，依据 SQL 重新核定文件可见末尾。
                 try:
-                    writer.recover(self._end(agent_id), published_indexes=self._indexes(agent_id))
+                    writer.recover(self._end(agent_id))
                 except ArchiveError, OSError, sqlite3.Error:
                     _logger.exception("无法清理 Agent %s 的未发布归档", agent_id)
                 raise
@@ -318,6 +316,9 @@ class ActionArchives:
                 receipt.published_end,
                 receipt.index_id,
             ),
+        )
+        self.indexes.add(
+            scope.agent_id, receipt.index_id, 0, sum(extent.info.count for extent in receipt.blocks)
         )
         for extent in receipt.blocks:
             info = extent.info

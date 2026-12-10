@@ -122,7 +122,8 @@ class AgentArchive:
         self.agent_id = agent_id
         self.directory = root / sha256(agent_id.encode("utf-8")).hexdigest()
 
-    def _index_path(self, index_id: str) -> Path:
+    def index_path(self, index_id: str) -> Path:
+        """按内容 ID 构造归档索引文件名。"""
         if not _DIGEST.fullmatch(index_id):
             raise ArchiveError("归档索引文件 ID 无效")
         return self.directory / f"{index_id}.idx"
@@ -171,7 +172,7 @@ class AgentArchive:
     def open_index(self, index_id: str) -> Iterator[IndexReader]:
         """打开目录已登记的 Agent 索引，使用有界查询校验页。"""
         try:
-            with self._index_path(index_id).open("rb") as stream:
+            with self.index_path(index_id).open("rb") as stream:
                 region = Region(stream, 0, os.fstat(stream.fileno()).st_size)
                 yield IndexReader(region, agent_id=self.agent_id)
         except (ArchiveError, OSError) as exc:
@@ -233,7 +234,7 @@ class ArchiveWriter:
 
     def _remove_unpublished_indexes(self, published_indexes: Collection[str]) -> None:
         for index_id in published_indexes:
-            if not self._archive._index_path(index_id).is_file():
+            if not self._archive.index_path(index_id).is_file():
                 raise ArchiveError(f"{self._archive.agent_id}/{index_id}.idx 已发布文件缺失")
         changed = False
         for file in self._archive.directory.iterdir():
@@ -268,15 +269,21 @@ class ArchiveWriter:
                 os.fsync(stream.fileno())
         except FileNotFoundError as exc:
             raise ArchiveError(f"{self._archive.agent_id}/{PACK_FILE} 已发布文件缺失") from exc
-        index_id = self._write_index(prepared.index)
-        sync_archive_directory(self._archive.directory)
+        index_id = self.install_index(prepared.index)
         return ArchivePublication(
             prepared.agent_id, published_end, offset, index_id, tuple(extents)
         )
 
+    def install_index(self, data: bytes) -> str:
+        """同步独立索引，交由调用方在 SQL 中发布。"""
+        self._require_lock()
+        index_id = self._write_index(data)
+        sync_archive_directory(self._archive.directory)
+        return index_id
+
     def _write_index(self, data: bytes) -> str:
         index_id = sha256(data).hexdigest()
-        target = self._archive._index_path(index_id)
+        target = self._archive.index_path(index_id)
         if target.exists():
             with target.open("rb") as stream:
                 if (

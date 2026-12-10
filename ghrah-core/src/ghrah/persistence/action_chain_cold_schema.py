@@ -97,6 +97,29 @@ ARCHIVE_DIRECTORY_SCHEMA = (
 )
 
 
+ARCHIVE_INDEX_SCHEMA = """
+CREATE TABLE IF NOT EXISTS action_archive_indexes (
+    agent_id TEXT NOT NULL REFERENCES agents(agent_id),
+    index_id TEXT NOT NULL,
+    level INTEGER NOT NULL CHECK (level >= 0),
+    entry_count INTEGER NOT NULL CHECK (entry_count BETWEEN 1 AND 65536),
+    PRIMARY KEY (agent_id, index_id)
+)
+"""
+
+
+def upgrade_archive_indexes(db: sqlite3.Connection) -> None:
+    """把旧批次的索引纳入独立目录，保留原始发布回执。"""
+    db.execute(ARCHIVE_INDEX_SCHEMA)
+    db.execute("""
+        INSERT OR IGNORE INTO action_archive_indexes
+        SELECT batches.agent_id, batches.index_id, 0, SUM(blocks.node_count)
+        FROM action_archive_batches batches JOIN action_archive_blocks blocks
+        USING (agent_id, request_id)
+        GROUP BY batches.agent_id, batches.index_id
+    """)
+
+
 def _replace(db: sqlite3.Connection, table: str, ddl: str) -> None:
     temporary = f"{table}_new"
     db.execute(ddl.replace(f"CREATE TABLE {table} (", f"CREATE TABLE {temporary} (", 1))

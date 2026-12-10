@@ -8,9 +8,11 @@ from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
 from ghrah.persistence.action_chain_cold_schema import (
     ARCHIVE_DIRECTORY_SCHEMA,
+    ARCHIVE_INDEX_SCHEMA,
     COLD_ACTION_CHAIN_SCHEMA,
     COLD_BRANCH_COMPACTION_SCHEMA,
     COLD_BRANCH_CONFIGURATION_SCHEMA,
+    upgrade_archive_indexes,
     upgrade_cold_action_chain,
 )
 from ghrah.persistence.action_chain_schema import (
@@ -46,7 +48,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
@@ -221,6 +223,7 @@ SCHEMA = (
     USAGE_GENERATION,
     *COLD_ACTION_CHAIN_SCHEMA,
     *ARCHIVE_DIRECTORY_SCHEMA,
+    ARCHIVE_INDEX_SCHEMA,
     *TURN_CONTROL_SCHEMA,
     AGENT_EXECUTION_POLICIES,
     *CONTEXT_SCHEMA,
@@ -256,6 +259,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
             "action_chain_turn_origins",
             "action_archive_blocks",
             "action_archive_turn_ends",
+            "action_archive_indexes",
         )
         if not all(_has_table(db, table) for table in required):
             raise ValueError("Core 数据库来自未合并的迁移分支")
@@ -372,6 +376,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 upgrade_action_chain_storage(db)
             if version < 25:
                 upgrade_cold_action_chain(db)
+            if version < 27:
+                upgrade_archive_indexes(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
