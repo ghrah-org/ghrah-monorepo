@@ -4,14 +4,14 @@
 
 ## 管理实例和服务
 
-从已构建的发布目录安装具名实例，然后查询实际状态。
+从源码构建 ghrah 上游主发行版后，可用生成的发布目录安装具名实例。下例以发行版 ID `ghrah` 作为本地实例名。
 
 ```sh
-ghrah distro install full --release ./dist/full
-ghrah start full
-ghrah distro full service status
-ghrah distro full service stop room-composer
-ghrah distro full service disable room-composer
+ghrah distro install ghrah --release ./dist/ghrah
+ghrah start ghrah
+ghrah distro ghrah service status
+ghrah distro ghrah service stop room-composer
+ghrah distro ghrah service disable room-composer
 ```
 
 `status` 返回开机选择及来源、本次运行期望和实际阶段。`start` 与 `stop` 修改当次运行。 `enable` 与 `disable` 保存下次开机的实例覆盖，当前进程保持原状态。开机覆盖位于有效数据根的 `init/service-policy.sqlite3`，候选安装代预检与实际启动按相同规则合并覆盖和发行版的 `boot.enabled`。命名根和负责 Project Agent 恢复的 Subject 参与开机校验。
@@ -22,7 +22,7 @@ ghrah distro full service disable room-composer
 ghrah-servicectl --socket /path/to/init.sock status
 ```
 
-工具链从发行版所选的 `ghrah-service-manager` 组件解析引导 wheel。代内 Init 在创建 Kernel 前核验运行描述及相关制品，并通过 `ready`、`stopped` 或 `failed` JSON 回执报告生命周期。源码构建和完整发行版入口见[产品 README](../README.md)。
+工具链从发行版所选的 `ghrah-service-manager` 组件解析引导 wheel。代内 Init 在创建 Kernel 前核验运行描述及相关制品，并通过 `ready`、`stopped` 或 `failed` JSON 回执报告生命周期。 [上游主发行版源码安装](../README.md#从源码安装-ghrah-上游主发行版)
 
 ## IPC 模式
 

@@ -22,6 +22,7 @@ permissions:
 env:
   PRODUCT_COMMIT: ${{ inputs.product_commit }}
   TOOLCHAIN_COMMIT: ${{ inputs.toolchain_commit }}
+  GHRAH_RELEASE_ARTIFACT_SUFFIX: ghrah
 
 jobs:
   prepare-toolchain:
@@ -58,7 +59,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  build-full:
+  build-ghrah:
     runs-on: ubuntu-24.04
     needs: prepare-toolchain
     timeout-minutes: 40
@@ -81,22 +82,22 @@ jobs:
         with:
           name: release-toolchain
           path: ${{ runner.temp }}/toolchain
-      - name: 构建整仓发行版
+      - name: 构建 ghrah 上游主发行版
         run: |
           mkdir "$RUNNER_TEMP/build"
-          bash scripts/distribution_release.sh build-full "$GITHUB_WORKSPACE" \
+          bash scripts/distribution_release.sh build-ghrah "$GITHUB_WORKSPACE" \
             "$PRODUCT_COMMIT" "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" \
-            "$RUNNER_TEMP/build" "$RUNNER_TEMP/packages/full"
+            "$RUNNER_TEMP/build" "$RUNNER_TEMP/packages/ghrah"
       - uses: actions/upload-artifact@v4
         with:
-          name: release-full
-          path: ${{ runner.temp }}/packages/full
+          name: release-ghrah
+          path: ${{ runner.temp }}/packages/ghrah
           if-no-files-found: error
           overwrite: true
 
-  accept-full:
+  accept-ghrah:
     runs-on: ubuntu-24.04
-    needs: build-full
+    needs: build-ghrah
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -119,7 +120,7 @@ jobs:
           path: ${{ runner.temp }}/toolchain
       - uses: actions/download-artifact@v4
         with:
-          name: release-full
+          name: release-ghrah
           path: ${{ runner.temp }}/downloaded
       - run: pnpm install --frozen-lockfile
       - name: 安装 Chromium
@@ -131,24 +132,24 @@ jobs:
       - name: 验证下载包并运行安装代
         run: |
           mkdir "$RUNNER_TEMP/accept"
-          bash scripts/distribution_release.sh accept-full "$PRODUCT_COMMIT" \
+          bash scripts/distribution_release.sh accept-ghrah "$PRODUCT_COMMIT" \
             "$RUNNER_TEMP/toolchain" "$TOOLCHAIN_COMMIT" "$RUNNER_TEMP/downloaded" \
             "$RUNNER_TEMP/accept" "$RUNNER_TEMP/evidence"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: evidence-full
+          name: evidence-ghrah
           path: ${{ runner.temp }}/evidence
           if-no-files-found: warn
           overwrite: true
 
   release-summary:
     if: >-
-      ${{ !cancelled() && needs.accept-full.result == 'success' &&
+      ${{ !cancelled() && needs.accept-ghrah.result == 'success' &&
       (needs.upgrade-and-rollback.result == 'success' ||
       (inputs.baseline_run == '' && needs.upgrade-and-rollback.result == 'skipped')) }}
     runs-on: ubuntu-24.04
-    needs: [accept-full, upgrade-and-rollback]
+    needs: [accept-ghrah, upgrade-and-rollback]
     timeout-minutes: 10
     env:
       BASELINE_RUN: ${{ inputs.baseline_run }}
@@ -163,24 +164,24 @@ jobs:
           path: ${{ runner.temp }}/published/release-toolchain
       - uses: actions/download-artifact@v4
         with:
-          name: release-full
-          path: ${{ runner.temp }}/published/release-full
+          name: release-ghrah
+          path: ${{ runner.temp }}/published/release-ghrah
       - uses: actions/download-artifact@v4
         with:
-          name: evidence-full
-          path: ${{ runner.temp }}/accepted/evidence-full
+          name: evidence-ghrah
+          path: ${{ runner.temp }}/accepted/evidence-ghrah
       - uses: actions/download-artifact@v4
         if: ${{ inputs.baseline_run != '' }}
         with:
           name: evidence-upgrade-and-rollback
           path: ${{ runner.temp }}/upgrade-evidence
-      - name: 汇总整仓验收回执
+      - name: 汇总 ghrah 主发行版验收回执
         run: |
           bash scripts/distribution_release.sh summary "$RUNNER_TEMP/published" \
             "$RUNNER_TEMP/accepted" "$RUNNER_TEMP/verified.json"
           if [[ -n $BASELINE_RUN ]]; then
             jq -e --slurpfile upgrade "$RUNNER_TEMP/upgrade-evidence/inputs.json" \
-              --slurpfile candidate "$RUNNER_TEMP/published/release-full/candidate.json" \
+              --slurpfile candidate "$RUNNER_TEMP/published/release-ghrah/candidate.json" \
               '.toolchain.wheel_sha256 == $upgrade[0].validating_wheel_sha256 and
                $candidate[0] == $upgrade[0].candidate' "$RUNNER_TEMP/verified.json" >/dev/null
           fi
@@ -199,7 +200,7 @@ jobs:
 
   upgrade-and-rollback:
     if: ${{ inputs.baseline_run != '' }}
-    needs: build-full
+    needs: build-ghrah
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -231,18 +232,25 @@ jobs:
         with:
           run-id: ${{ env.BASELINE_RUN }}
           github-token: ${{ github.token }}
-          name: release-full
-          path: ${{ runner.temp }}/baseline/full
+          name: release-summary
+          path: ${{ runner.temp }}/baseline
+      - name: 读取基线制品名
+        id: baseline
+        shell: bash
+        run: |
+          artifact=$(bash scripts/distribution_release.sh baseline-artifact \
+            "$RUNNER_TEMP/baseline/release-summary.json")
+          printf 'artifact=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           run-id: ${{ env.BASELINE_RUN }}
           github-token: ${{ github.token }}
-          name: release-summary
-          path: ${{ runner.temp }}/baseline
+          name: ${{ steps.baseline.outputs.artifact }}
+          path: ${{ runner.temp }}/baseline/ghrah
       - uses: actions/download-artifact@v4
         with:
-          name: release-full
-          path: ${{ runner.temp }}/candidate/full
+          name: release-ghrah
+          path: ${{ runner.temp }}/candidate/ghrah
       - uses: actions/download-artifact@v4
         with:
           name: release-toolchain

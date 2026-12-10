@@ -16,19 +16,21 @@ uv build --all-packages
 
 [空服务图启动说明](ghrah-service-manager/README.md)提供最小清单和运行命令。跨进程测试使用 Unix 本地 IPC。
 
-## 从源码构建并启动整仓发行版
+## 从源码安装 ghrah 上游主发行版
 
-整仓组合包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer。安装工具链并将 `ghrah` 加入 `PATH` 后，从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
+`ghrah` 是上游主发行版。当前装配包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer，组件选择由发行版清单定义。当前运行时组件只支持从 monorepo 源码安装。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH` 后，从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
 
 ```sh
 ghrah build --repo . --ref commit:HEAD \
-  --distribution-manifest examples/full-v0.3.0/distribution.toml --out ./dist/full
-ghrah distro install full --release ./dist/full
-ghrah start full
-ghrah distro status full --json
+  --distribution-manifest examples/ghrah/distribution.toml --out ./dist/ghrah
+ghrah distro install ghrah --release ./dist/ghrah
+ghrah start ghrah
+ghrah distro status ghrah --json
 ```
 
-状态进入 `running` 后，打开 `data.addresses.observer`。
+状态进入 `running` 后，打开 `http://127.0.0.1:4112`。该地址也会出现在 `data.addresses.observer`。Observer 沿用旧网关的端口，启动前请确保本机的 `4112` 可用。
+
+如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
 
 ## Observer 与树外组件
 

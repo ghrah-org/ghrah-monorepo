@@ -9,9 +9,10 @@ const exec = promisify(execFile);
 const distro = process.argv[2];
 const address = process.env.GHRAH_OBSERVER_URL;
 const evidence = process.env.GHRAH_EVIDENCE_DIR;
+const upstream = distro === "ghrah" || distro === "full";
 const project = distro !== "agent-room";
-const room = distro === "agent-room" || distro === "full";
-const abilities = distro === "subject-abilities" || distro === "full";
+const room = distro === "agent-room" || upstream;
+const abilities = distro === "subject-abilities" || upstream;
 const expectedNodes = [
   ...(project ? ["project.management"] : []),
   ...(room ? ["room.default", "room.composer"] : []),
@@ -28,6 +29,7 @@ try {
     return response.ok() ? (await response.json()).nodes.map((node) => node.id).sort() : [];
   }
 
+  if (distro === "ghrah") expect(address).toBe("http://127.0.0.1:4112");
   await expect.poll(() => catalog(address), { timeout: 20_000 }).toEqual(expect.arrayContaining(expectedNodes));
   const nodes = await catalog(address);
   if (project) {
@@ -56,7 +58,7 @@ try {
     }
   }
 
-  if (distro === "full") {
+  if (upstream) {
     const ready = JSON.parse(await readFile(join(evidence, "ready.json"), "utf8"));
     const old = ready.init.services;
     process.kill(old.observer.pid, "SIGKILL");
@@ -69,6 +71,7 @@ try {
       return observer?.phase === "ready" && observer.pid !== old.observer.pid;
     }, { timeout: 20_000 }).toBe(true);
     const recoveredAddress = current.addresses.observer;
+    if (distro === "ghrah") expect(recoveredAddress).toBe(address);
     await expect.poll(() => catalog(recoveredAddress), { timeout: 20_000 }).toEqual(nodes);
     for (const [key, service] of Object.entries(old)) {
       if (key !== "observer" && service.pid) expect(current.init.services[key].pid).toBe(service.pid);

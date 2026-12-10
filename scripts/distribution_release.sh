@@ -4,6 +4,8 @@ set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 python_version=$(<"$script_dir/../.python-version")
+# 默认分支的旧调度工作流仍使用 release-full 作为内部制品名。
+artifact_suffix=${GHRAH_RELEASE_ARTIFACT_SUFFIX:-full}
 
 digest() { sha256sum -- "$1" | cut -d ' ' -f 1; }
 
@@ -45,10 +47,10 @@ install_tool() {
   "$env_dir/bin/ghrah" --help >/dev/null
 }
 
-build_full() {
+build_ghrah() {
   local repo=$1 product=$2 tool=$3 tool_commit=$4 scratch=$5 output=$6
-  local manifest=examples/full-v0.3.0/distribution.toml release="$scratch/full"
-  local archive=full-linux-x86_64.tar.gz wheel_sha
+  local manifest=examples/ghrah/distribution.toml release="$scratch/ghrah"
+  local archive=ghrah-linux-x86_64.tar.gz wheel_sha
   verify_commit "$repo" "$product"
   install_tool "$tool" "$tool_commit" "$scratch/tool-env"
   wheel_sha=$(jq -r .wheel_sha256 "$tool/toolchain.json")
@@ -56,7 +58,8 @@ build_full() {
   "$scratch/tool-env/bin/ghrah" build --repo "$repo" --ref "commit:$product" \
     --distribution-manifest "$manifest" --cache-dir "$scratch/component-cache" --out "$release"
   jq -e --arg product "$product" --arg python "$python_version" \
-    '.source_commit == $product and .schema == 2 and .id == "full" and .system.python == $python' \
+    '.source_commit == $product and .schema == 2 and .id == "ghrah" and
+     .system.python == $python and .services.observer.settings.port == 4112' \
     "$release/runtime-plan.json" >/dev/null
   jq -e --arg product "$product" '.source_commit == $product' "$release/build-receipt.json" >/dev/null
   [[ -d $release/components && -f $release/runtime-requirements.txt ]]
@@ -66,22 +69,22 @@ build_full() {
     --arg wheel "$wheel_sha" --arg archive "$archive" --arg sha "$(digest "$output/$archive")" \
     --arg plan "$(digest "$release/runtime-plan.json")" --arg receipt "$(digest "$release/build-receipt.json")" \
     --arg pnpm "$(pnpm --version)" --arg node "$(node --version)" \
-    '{id:"full", product_commit:$product, toolchain_commit:$tool, wheel_sha256:$wheel,
+    '{id:"ghrah", product_commit:$product, toolchain_commit:$tool, wheel_sha256:$wheel,
       archive:$archive, archive_sha256:$sha, runtime_plan_sha256:$plan, build_receipt_sha256:$receipt,
       platform:"linux-x86_64", node:$node, pnpm:$pnpm}' > "$output/candidate.json"
 }
 
-accept_full() {
+accept_ghrah() {
   local product=$1 tool=$2 tool_commit=$3 input=$4 scratch=$5 output=$6
-  local receipt="$input/candidate.json" archive=full-linux-x86_64.tar.gz release="$scratch/release"
+  local receipt="$input/candidate.json" release="$scratch/release"
   install_tool "$tool" "$tool_commit" "$scratch/tool-env"
-  jq -e --arg product "$product" --arg tool "$tool_commit" --arg archive "$archive" \
+  jq -e --arg product "$product" --arg tool "$tool_commit" \
     --arg wheel "$(jq -r .wheel_sha256 "$tool/toolchain.json")" \
-    '.id == "full" and .product_commit == $product and .toolchain_commit == $tool and
-     .wheel_sha256 == $wheel and .archive == $archive' "$receipt" >/dev/null
-  unpack_full "$input" "$release"
+    '.id == "ghrah" and .product_commit == $product and .toolchain_commit == $tool and
+     .wheel_sha256 == $wheel' "$receipt" >/dev/null
+  unpack_release "$input" "$release" ghrah
   uv run --no-project --python "$python_version" python "$script_dir/release_smoke.py" \
-    full "$scratch/tool-env/bin/ghrah" "$release" "$output" "${GHRAH_RELEASE_TMP_PARENT:-/tmp}"
+    ghrah "$scratch/tool-env/bin/ghrah" "$release" "$output" "${GHRAH_RELEASE_TMP_PARENT:-/tmp}"
   jq -e '.exit_code == 0 and .temp_removed' "$output/cleanup.json" >/dev/null
   jq --slurpfile ready "$output/ready.json" --slurpfile stopped "$output/final-status.json" \
     '. + {generation:$ready[0].generation, ready_services:$ready[0].init.service_count,
@@ -90,41 +93,54 @@ accept_full() {
 
 summary() {
   local published=$1 accepted=$2 output=$3
-  local candidate="$published/release-full/candidate.json"
-  local archive="$published/release-full/full-linux-x86_64.tar.gz"
+  local artifact="release-$artifact_suffix"
+  local candidate="$published/$artifact/candidate.json"
+  local archive="$published/$artifact/ghrah-linux-x86_64.tar.gz"
   [[ $(digest "$archive") == "$(jq -r .archive_sha256 "$candidate")" ]]
-  jq -e --slurpfile tool "$published/release-toolchain/toolchain.json" --slurpfile received "$candidate" \
-    'if .id == "full" and .final_state == "stopped" and .wheel_sha256 == $tool[0].wheel_sha256
+  jq -e --arg artifact "$artifact" \
+    --slurpfile tool "$published/release-toolchain/toolchain.json" --slurpfile received "$candidate" \
+    'if .id == "ghrah" and .final_state == "stopped" and .wheel_sha256 == $tool[0].wheel_sha256
         and .toolchain_commit == $tool[0].commit
         and del(.generation, .ready_services, .final_state) == $received[0]
-     then {toolchain:$tool[0], distributions:[.]} else error("发布验收回执不一致") end' \
-    "$accepted/evidence-full/accepted.json" > "$output"
+     then {toolchain:$tool[0], distributions:[.], release_artifact:$artifact}
+     else error("发布验收回执不一致") end' \
+    "$accepted/evidence-$artifact_suffix/accepted.json" > "$output"
 }
 
-unpack_full() {
-  local input=$1 output=$2
-  [[ $(digest "$input/full-linux-x86_64.tar.gz") == "$(jq -r .archive_sha256 "$input/candidate.json")" ]]
+baseline_artifact() {
+  jq -er '(.release_artifact // "release-full")
+    | select(. == "release-ghrah" or . == "release-full")' "$1"
+}
+
+unpack_release() {
+  local input=$1 output=$2 id=$3
+  local archive="$id-linux-x86_64.tar.gz" receipt="$input/candidate.json"
+  jq -e --arg id "$id" --arg archive "$archive" \
+    '.id == $id and .archive == $archive' "$receipt" >/dev/null
+  [[ $(digest "$input/$archive") == "$(jq -r .archive_sha256 "$receipt")" ]]
   mkdir -- "$output"
-  tar -C "$output" -xzf "$input/full-linux-x86_64.tar.gz"
-  [[ $(digest "$output/runtime-plan.json") == "$(jq -r .runtime_plan_sha256 "$input/candidate.json")" ]]
-  [[ $(digest "$output/build-receipt.json") == "$(jq -r .build_receipt_sha256 "$input/candidate.json")" ]]
+  tar -C "$output" -xzf "$input/$archive"
+  [[ $(digest "$output/runtime-plan.json") == "$(jq -r .runtime_plan_sha256 "$receipt")" ]]
+  [[ $(digest "$output/build-receipt.json") == "$(jq -r .build_receipt_sha256 "$receipt")" ]]
+  jq -e --arg id "$id" '.id == $id' "$output/runtime-plan.json" >/dev/null
 }
 
 upgrade() {
   local a=$1 b=$2 tool=$3 tool_commit=$4 product_commit=$5 scratch=$6 output=$7
-  local wheel
+  local baseline="$a/$artifact_suffix" candidate="$b/$artifact_suffix" wheel baseline_id
   install_tool "$tool" "$tool_commit" "$scratch/tool-env"
   wheel=$(jq -r .wheel_sha256 "$tool/toolchain.json")
   jq -e --arg wheel "$wheel" --arg tool "$tool_commit" --arg product "$product_commit" \
-    '.id == "full" and .wheel_sha256 == $wheel and .toolchain_commit == $tool and .product_commit == $product' \
-    "$b/full/candidate.json" >/dev/null
-  jq -e --slurpfile candidate "$a/full/candidate.json" \
-    '(.distributions[] | select(.id == "full" and .final_state == "stopped")
-      | del(.generation, .ready_services, .final_state)) == $candidate[0]' "$a/release-summary.json" >/dev/null
-  unpack_full "$a/full" "$scratch/a"
-  unpack_full "$b/full" "$scratch/b"
+    '.id == "ghrah" and .wheel_sha256 == $wheel and .toolchain_commit == $tool and .product_commit == $product' \
+    "$candidate/candidate.json" >/dev/null
+  baseline_id=$(jq -er '.id | select(. == "ghrah" or . == "full")' "$baseline/candidate.json")
+  jq -e --arg id "$baseline_id" --slurpfile receipt "$baseline/candidate.json" \
+    '(.distributions[] | select(.id == $id and .final_state == "stopped")
+      | del(.generation, .ready_services, .final_state)) == $receipt[0]' "$a/release-summary.json" >/dev/null
+  unpack_release "$baseline" "$scratch/a" "$baseline_id"
+  unpack_release "$candidate" "$scratch/b" ghrah
   mkdir -p -- "$output"
-  jq -n --slurpfile a "$a/full/candidate.json" --slurpfile b "$b/full/candidate.json" \
+  jq -n --slurpfile a "$baseline/candidate.json" --slurpfile b "$candidate/candidate.json" \
     --arg wheel "$wheel" '{baseline:$a[0], candidate:$b[0], validating_wheel_sha256:$wheel}' \
     > "$output/inputs.json"
   export UV_PYTHON_INSTALL_DIR="$(uv python dir)"
@@ -134,8 +150,9 @@ upgrade() {
 }
 
 case ${1:-} in
-  build-full) shift; build_full "$@" ;;
-  accept-full) shift; accept_full "$@" ;;
+  build-ghrah|build-full) shift; build_ghrah "$@" ;;
+  accept-ghrah|accept-full) shift; accept_ghrah "$@" ;;
+  baseline-artifact) shift; baseline_artifact "$@" ;;
   prepare|summary|upgrade) command_name=$1; shift; "$command_name" "$@" ;;
-  *) printf '%s\n' '用法: distribution_release.sh prepare|build-full|accept-full|summary|upgrade …' >&2; exit 2 ;;
+  *) printf '%s\n' '用法: distribution_release.sh prepare|build-ghrah|accept-ghrah|baseline-artifact|summary|upgrade …' >&2; exit 2 ;;
 esac

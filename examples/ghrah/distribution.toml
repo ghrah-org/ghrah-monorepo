@@ -1,8 +1,8 @@
 kind = "distribution"
 schema = 3
-id = "full"
+id = "ghrah"
 version = "0.3.0-alpha.1"
-description = "完整运行时示例，包含 Project、固定 Agent Room、Ability、Agentconf 和 Observer。"
+description = "ghrah 上游主发行版，包含 Project、固定 Agent Room、Ability、Agentconf 和 Observer。"
 
 [components.ghrah-agentconf-client]
 manifest = "../subject-project-v2/components/ghrah-agentconf-client.toml"
@@ -158,6 +158,9 @@ definition = "project-agent-runtime"
 [templates.project-agent-runtime.dependencies]
 core-abilities = "core-abilities"
 subject = "subject"
+
+[settings.observer]
+port = 4112
 
 [settings.subject]
 template_management = true

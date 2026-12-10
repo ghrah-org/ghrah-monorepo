@@ -79,7 +79,7 @@ def verify(distro: str, ghrah: str, release: str, evidence: str, temp_parent: st
         }
         browser_cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
         env.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(browser_cache / "ms-playwright"))
-        if distro in {"full", "agent-room"}:
+        if distro in {"ghrah", "full", "agent-room"}:
             args += ["--prepare", __file__]
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
