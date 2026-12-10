@@ -6,9 +6,10 @@ from ghrah.ability.access import AbilityAccess
 from ghrah.ability.binding_policy import name_conflict
 from ghrah.ability.records import MAX_MODEL_TOOLS, BoundTool, ToolRef, valid_model_tool_name
 from ghrah.ability.system_entries import (
-    DISCOVERY_ENTRIES,
     EXECUTE_TOOL,
     LOAD_SKILL,
+    RUN_SCRIPT,
+    SYSTEM_ENTRIES,
     generic_target,
     system_binding,
 )
@@ -56,7 +57,7 @@ def _binding(tool: BoundTool) -> BranchBinding:
 
 def tool_effect(abilities: AbilityAccess, ref: ToolRef) -> ToolEffect:
     """读取 Core 对工具当前效果类别的核定。"""
-    if ref == EXECUTE_TOOL:
+    if ref in (EXECUTE_TOOL, RUN_SCRIPT):
         return "dispatch"
     if ref == ASK:
         return "input"
@@ -98,7 +99,7 @@ def resolve_branch_tools(
     mode = config.tool_mode
     entries = {}
     if mode != "text_only":
-        for ref in DISCOVERY_ENTRIES:
+        for ref in SYSTEM_ENTRIES:
             if ref in grants and abilities.managed_declarable(ref):
                 spec = abilities.catalog.tool_spec(ref)
                 if spec is not None:
@@ -156,6 +157,12 @@ def resolve_branch_tools(
         reachable.extend(
             ToolTarget(ref, "skill") for ref in grants if abilities.skill_available(ref)
         )
+    if RUN_SCRIPT.member in entries:
+        reachable.extend(
+            ToolTarget(ref, "script", script)
+            for ref in grants
+            for script in abilities.skill_scripts(ref)
+        )
     return ResolvedTools(
         tuple(sorted(rows, key=lambda row: row.binding.name)),
         tuple(sorted(managed, key=lambda tool: tool.name)),
@@ -169,7 +176,7 @@ def _selectable_aliases(abilities: AbilityAccess, agent_id: str) -> dict[ToolRef
     aliases: dict[ToolRef, dict[str, str]] = {
         ref: {}
         for ref in abilities.granted_members(agent_id)
-        if ref not in DISCOVERY_ENTRIES and abilities.managed_declarable(ref)
+        if ref not in SYSTEM_ENTRIES and abilities.managed_declarable(ref)
     }
     for tool in abilities.authorized_tools(agent_id):
         if tool.ref in aliases and valid_model_tool_name(tool.name):

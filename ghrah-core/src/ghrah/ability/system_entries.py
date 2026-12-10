@@ -8,6 +8,8 @@ SEARCH_TOOLS, DESCRIBE_TOOL, SEARCH_SKILLS, LOAD_SKILL, EXECUTE_TOOL = (
     for name in ("search_tools", "describe_tool", "search_skills", "load_skill", "execute_tool")
 )
 DISCOVERY_ENTRIES = (SEARCH_TOOLS, DESCRIBE_TOOL, SEARCH_SKILLS, LOAD_SKILL, EXECUTE_TOOL)
+RUN_SCRIPT = ToolRef("ghrah.core", "0.3.0", "run_script")
+SYSTEM_ENTRIES = (*DISCOVERY_ENTRIES, RUN_SCRIPT)
 _DEDICATED = {
     ("ghrah.core", name)
     for name in (
@@ -31,7 +33,7 @@ def system_binding(ref: ToolRef, spec: ToolSpec) -> BoundTool:
 def is_system_binding(tool: BoundTool) -> bool:
     """核对声明身份属于 Core 保留的系统入口。"""
     return (
-        tool.ref in DISCOVERY_ENTRIES
+        tool.ref in SYSTEM_ENTRIES
         and tool.name == tool.ref.member
         and tool.binding_id == _binding_id(tool.ref)
     )

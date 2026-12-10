@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 from runpy import run_path
 
@@ -9,6 +10,11 @@ from aiohttp import web
 from ghrah.ability.package.import_mcp import read_mcp_declaration
 from ghrah.ability.package.installer import install_package, prepare_mcp
 from ghrah.ability.package.lock import read_lock
+from ghrah.ability.system_entries import EXECUTE_TOOL
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolResult
+from ghrah.chat.actor import Message
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
 from ghrah_core.ability.package.library import AbilityLibrary
@@ -162,6 +168,7 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
     root = tmp_path / "installed"
     fixtures["install_mcp_fixture"](root)
     calls = []
+    schema_changed = False
 
     async def endpoint(request):
         if request.method == "DELETE":
@@ -183,7 +190,11 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
             calls.append(value)
             if value == "slow":
                 await asyncio.sleep(0.7)
-            result = {"content": [{"type": "text", "text": value}], "isError": value == "failed"}
+            result = {
+                "content": [{"type": "text", "text": value}],
+                "structuredContent": {"content": value},
+                "isError": value == "failed",
+            }
         elif method == "tools/list":
             assert message.get("params", {}).get("cursor") in {None, "second-page"}
             result = {
@@ -193,10 +204,15 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                         "inputSchema": {
                             "type": "object",
                             "properties": {"text": {"type": "string"}},
-                            "required": ["text"],
+                            "required": ["text", "extra"] if schema_changed else ["text"],
                             "additionalProperties": False,
                         },
                         "annotations": {"readOnlyHint": True},
+                        "outputSchema": {
+                            "type": "object",
+                            "properties": {"content": {"type": "string"}},
+                            "required": ["content"],
+                        },
                     }
                 ]
             }
@@ -215,7 +231,10 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
         with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
             agent = core.agents.create("甲", "test")
             run = core.agents.attach_run(agent.agent_id, "run-1")
-            mcp = McpTools({"demo": Endpoint(f"http://127.0.0.1:{unused_tcp_port}/mcp")})
+            mcp = McpTools(
+                {"demo": Endpoint(f"http://127.0.0.1:{unused_tcp_port}/mcp")},
+                readonly={"demo": frozenset({"render_document"})},
+            )
             library = AbilityLibrary(core, root, core_tools, mcp=mcp)
             try:
                 ref = ToolRef("mcp.demo", "1.0.0", "render")
@@ -242,6 +261,50 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                     "initialize",
                     "slow",
                 ]
+                core.abilities.grant(agent.agent_id, ref)
+                core.abilities.grant(agent.agent_id, EXECUTE_TOOL)
+                core.abilities.grant(agent.agent_id, ToolRef("ghrah.core", "0.1.0", "conversation"))
+                (session,) = core.agents.sessions(agent.agent_id)
+                target = core.messages.default_target(agent.agent_id, session.session_id)
+
+                class Forward:
+                    managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+                    async def step_for_turn(self, inputs, tools, call_id):
+                        assert [tool.ref for tool in tools] == [EXECUTE_TOOL]
+                        if isinstance(inputs[-1], Message):
+                            return MeteredReply(
+                                call_id,
+                                "test",
+                                "model",
+                                None,
+                                None,
+                                None,
+                                (
+                                    ToolCall(
+                                        "mcp-origin",
+                                        EXECUTE_TOOL.member,
+                                        {
+                                            "ref": asdict(ref),
+                                            "arguments": {"text": "managed"},
+                                        },
+                                    ),
+                                ),
+                            )
+                        assert inputs[-1] == ToolResult("mcp-origin", {"content": "managed"})
+                        return "完成"
+
+                core.messages.accept_external("viewer", target, Submission("mcp", "MCP"))
+                assert (
+                    await core.run_claim(core.claim_next(run, 1), Forward(), TurnSignal())
+                ).reply.text == "完成"
+                schema_changed = True
+                with pytest.raises(CoreError) as changed:
+                    await core.abilities.execute_granted(run, ref, {"text": "must-not-dispatch"})
+                assert changed.value.code == "MCP_DEFINITION_CHANGED"
+                assert "must-not-dispatch" not in calls
+                schema_changed = False
+                core.abilities.revoke(agent.agent_id, ref)
                 source = tmp_path / "mcp-source"
                 source.mkdir()
                 header = yaml.safe_load((root / "mcp/demo/1.0.0/ability.yaml").read_text())

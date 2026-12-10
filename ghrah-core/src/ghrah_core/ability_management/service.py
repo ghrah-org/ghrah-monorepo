@@ -13,7 +13,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 from .ability_api import ACTIONS as API_ACTIONS
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
-from .ability_settings import mcp_tools
+from .ability_settings import execution_pins, mcp_tools
 
 MOUNT = "/scheme/ability/default"
 HTTP_ROOT = "/api/core/ability"
@@ -31,7 +31,10 @@ class AbilityManagement:
         self._root = Path(install_root) if install_root else None
         self._config = config
         mcp = mcp_tools(config)
-        self.library = AbilityLibrary(core, self._root, handlers, mcp=mcp)
+        python, scripts = execution_pins(config)
+        self.library = AbilityLibrary(
+            core, self._root, handlers, mcp=mcp, python_readonly=python, scripts=scripts
+        )
         self.api = AbilityApi(core, self.library)
         self._importer = AbilityImport(
             core, self.library, self._root, Path(config["data_dir"]), mcp

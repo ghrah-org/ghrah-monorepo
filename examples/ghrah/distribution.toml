@@ -139,7 +139,11 @@ agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthrop
 
 [settings.core-abilities]
 workspace_tool_host = "subject"
+# MCP 执行采用 Streamable HTTP，认证读取静态 bearer_env 或 Agentconf 内联、共享凭据。
+# stdio、旧 HTTP+SSE 和外部凭据暂未装配。执行只接纳部署列出的只读工具。
 agentconf_mcp = true
+mcp_readonly = {}
+execution_trust = { python_readonly = [], skill_scripts = [] }
 
 [projections.observer.web-root]
 kind = "artifact"

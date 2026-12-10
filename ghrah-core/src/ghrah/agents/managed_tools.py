@@ -10,13 +10,21 @@ from ghrah.ability.records import (
     ToolRef,
     encode_tool_json,
 )
-from ghrah.ability.system_entries import EXECUTE_TOOL, LOAD_SKILL, exact_ref, generic_target
+from ghrah.ability.system_entries import (
+    EXECUTE_TOOL,
+    LOAD_SKILL,
+    RUN_SCRIPT,
+    exact_ref,
+    generic_target,
+)
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim
 from ghrah.communication.turn_control import require_claim
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from jsonschema import Draft202012Validator
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,22 +158,37 @@ class ManagedToolLedger:
 
 def validate_arguments(tool: BoundTool, arguments: dict[str, JsonValue]) -> None:
     """按冻结声明校验模型参数。"""
-    if not Draft202012Validator(tool.spec.parameters).is_valid(arguments):
+    try:
+        valid = Draft202012Validator(tool.spec.parameters, registry=Registry()).is_valid(arguments)
+    except Unresolvable as exc:
+        raise CoreError("TOOL_UNAVAILABLE", "工具参数声明包含不可解析的引用") from exc
+    if not valid:
         raise CoreError("INVALID_TOOL_ARGUMENTS", "工具参数与声明不符")
 
 
 def accepted_target(claim: DeliveryClaim, tool: BoundTool | None, call: ToolCall) -> ToolRef | None:
     """从冻结范围确定本次转调或 Skill 读取的真实目标。"""
     policy = claim.tool_policy
-    if tool is None or tool.ref not in (EXECUTE_TOOL, LOAD_SKILL) or policy is None:
+    if tool is None or tool.ref not in (EXECUTE_TOOL, LOAD_SKILL, RUN_SCRIPT) or policy is None:
         return None
     try:
         ref = exact_ref(call.arguments.get("ref"))
     except CoreError:
         return None
-    skill = tool.ref == LOAD_SKILL
-    if (skill or generic_target(ref)) and any(
-        item.ref == ref and (item.effect == "skill") == skill for item in policy.on_demand_targets
+    script = call.arguments.get("script")
+    scope = tuple(item for item in policy.on_demand_targets if item.ref == ref)
+    if tool.ref == LOAD_SKILL and any(item.effect == "skill" for item in scope):
+        return ref
+    if (
+        tool.ref == RUN_SCRIPT
+        and isinstance(script, str)
+        and any(item.effect == "script" and item.script == script for item in scope)
+    ):
+        return ref
+    if (
+        tool.ref == EXECUTE_TOOL
+        and generic_target(ref)
+        and any(item.effect not in ("skill", "script") for item in scope)
     ):
         return ref
     return None

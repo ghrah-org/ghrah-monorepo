@@ -13,6 +13,7 @@ from ghrah.ability.binding_policy import (
 )
 from ghrah.ability.catalog import AbilityCatalog, require_member
 from ghrah.ability.component_tools import ComponentTools
+from ghrah.ability.execution.invocation import HostedTool, HostInvocation
 from ghrah.ability.records import (
     BoundTool,
     GrantDecision,
@@ -23,7 +24,7 @@ from ghrah.ability.records import (
     ToolSpec,
     encode_tool_json,
 )
-from ghrah.ability.system_entries import DISCOVERY_ENTRIES, generic_target, is_system_binding
+from ghrah.ability.system_entries import SYSTEM_ENTRIES, generic_target, is_system_binding
 from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
@@ -70,7 +71,9 @@ class AbilityAccess:
         self._db = db
         self._handlers = dict(handlers)
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
+        self._hosted: dict[ToolRef, HostedTool] = {}
         self._skills: set[ToolRef] = set()
+        self._skill_scripts: dict[ToolRef, tuple[str, ...]] = {}
         self._conversations: frozenset[ToolRef] = frozenset()
         self._managed_declarations: frozenset[ToolRef] = frozenset()
         self._readonly: frozenset[ToolRef] = frozenset()
@@ -87,15 +90,22 @@ class AbilityAccess:
         readonly: Iterable[ToolRef] = (),
         managed_effects: Iterable[ToolRef] = (),
         managed_declarations: Iterable[ToolRef] = (),
+        hosted: Mapping[ToolRef, HostedTool] | None = None,
+        skill_scripts: Mapping[ToolRef, tuple[str, ...]] | None = None,
     ) -> None:
         """替换能力声明、执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
+        self._hosted = dict(hosted or {})
         self._skills = set(skills)
+        self._skill_scripts = dict(skill_scripts or {})
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
         self._effects = frozenset(managed_effects) & handlers.keys()
         self._managed_declarations = (
-            frozenset(managed_declarations) | self._readonly | self._effects
+            frozenset(managed_declarations)
+            | self._readonly
+            | self._effects
+            | frozenset(self._hosted)
         )
 
     def managed_declarable(self, ref: ToolRef) -> bool:
@@ -104,7 +114,12 @@ class AbilityAccess:
 
     def trusted_managed(self, ref: ToolRef) -> bool:
         """检查当前是否装配经验证的受管入口。"""
-        return ref in self._readonly or ref in self._effects or self.component_tools.online(ref)
+        return (
+            ref in self._readonly
+            or ref in self._effects
+            or ref in self._hosted
+            or self.component_tools.online(ref)
+        )
 
     def trusted_managed_effect(self, ref: ToolRef) -> bool:
         """检查当前是否装配有独立提交边界的受管效果入口。"""
@@ -179,11 +194,15 @@ class AbilityAccess:
 
     def executor_registered(self, ref: ToolRef) -> bool:
         """报告该成员是否有已装配入口，包括受管组件的活动代次。"""
-        return self.executable(ref) or self.component_tools.online(ref)
+        return self.executable(ref) or ref in self._hosted or self.component_tools.online(ref)
 
     def skill_available(self, ref: ToolRef) -> bool:
         """判断当下宿主能否提供该版本的技能内容。"""
         return ref in self._skills
+
+    def skill_scripts(self, ref: ToolRef) -> tuple[str, ...]:
+        """读取部署已接纳的脚本键，脚本范围在轮次领取时固定。"""
+        return self._skill_scripts.get(ref, ())
 
     def conversation_available(self, ref: ToolRef) -> bool:
         """报告宿主是否提供此纯文本回复能力。"""
@@ -271,7 +290,7 @@ class AbilityAccess:
         if (
             managed
             or self.managed_declarable(ref)
-            or any(entry == ref or entry.member == name for entry in DISCOVERY_ENTRIES)
+            or any(entry == ref or entry.member == name for entry in SYSTEM_ENTRIES)
         ):
             validate_alias(name, ref)
         db.execute(
@@ -364,6 +383,7 @@ class AbilityAccess:
         address: ManagedCallAddress | None = None,
         approval: ApprovedPlan | None = None,
         check_claim: Callable[[], object] | None = None,
+        tool_call_id: str | None = None,
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
 
@@ -376,7 +396,7 @@ class AbilityAccess:
 
         if managed:
             return await self._execute_managed(
-                run, bound.ref, arguments, address, approval, authorize
+                run, bound.ref, arguments, address, approval, authorize, tool_call_id
             )
         authorize()
         return await self._invoke(run, bound.ref, arguments)
@@ -390,6 +410,7 @@ class AbilityAccess:
         address: ManagedCallAddress,
         approval: ApprovedPlan | None,
         authorize_call: Callable[[], None],
+        tool_call_id: str | None = None,
     ) -> ToolOutcome:
         """用原调用地址执行已固定的精确成员，发出效果前复核授权。"""
 
@@ -399,7 +420,9 @@ class AbilityAccess:
             if not generic_target(ref) or not self.explain(run.agent_id, ref).allowed:
                 raise CoreError("ABILITY_DENIED", "按需调用目标未获授权")
 
-        return await self._execute_managed(run, ref, arguments, address, approval, authorize)
+        return await self._execute_managed(
+            run, ref, arguments, address, approval, authorize, tool_call_id
+        )
 
     async def _execute_managed(
         self,
@@ -409,6 +432,7 @@ class AbilityAccess:
         address: ManagedCallAddress | None,
         approval: ApprovedPlan | None,
         authorize: Callable[[], None],
+        tool_call_id: str | None,
     ) -> ToolOutcome:
         authorize()
         if not self.managed_declarable(ref) or not self.trusted_managed(ref):
@@ -419,6 +443,24 @@ class AbilityAccess:
             return await self.component_tools.execute(
                 ref, address, arguments, approval=approval, authorize=authorize
             )
+        if handler := self._hosted.get(ref):
+            if address is None or tool_call_id is None:
+                raise CoreError("ABILITY_DENIED", "执行端口缺少原领取或调用编号")
+
+            def authorize_host() -> None:
+                authorize()
+                if self._hosted.get(ref) is not handler:
+                    raise CoreError("TOOL_UNAVAILABLE", "受管来源已重新装配")
+
+            invocation = HostInvocation(tool_call_id, address, authorize_host)
+            payload = json.loads(encode_tool_json(arguments))
+            try:
+                result = await handler(run, payload, invocation)
+            except CoreError:
+                raise
+            except Exception:
+                raise CoreError("TOOL_FAILED", "受管来源执行失败") from None
+            return json.loads(encode_tool_json(result))
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(

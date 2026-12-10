@@ -6,16 +6,15 @@ from collections.abc import Mapping
 from dataclasses import asdict
 
 from ghrah.ability.records import MAX_MODEL_TOOLS, BoundTool, ToolRef, valid_model_tool_name
-from ghrah.ability.system_entries import DISCOVERY_ENTRIES
+from ghrah.ability.system_entries import SYSTEM_ENTRIES
 from ghrah.errors import CoreError
 
 _CORE = "ghrah.core"
-_AUTOMATIC = {ref.member: ref for ref in DISCOVERY_ENTRIES}
+_AUTOMATIC = {ref.member: ref for ref in SYSTEM_ENTRIES}
 _RESERVED = {
     name: _CORE
     for name in (
         "session_info",
-        "run_script",
         "bind_member",
         "unbind_member",
         "end_task",
@@ -39,7 +38,7 @@ def validate_alias(name: str, ref: ToolRef) -> None:
         raise CoreError(
             "INVALID_TOOL_NAME", "受管工具名仅支持 1 至 64 个字母、数字、下划线或连字符"
         )
-    if ref in DISCOVERY_ENTRIES:
+    if ref in SYSTEM_ENTRIES:
         raise CoreError("TOOL_UNAVAILABLE", "系统入口按有效授权自动声明")
     if (automatic := _AUTOMATIC.get(name)) is not None:
         raise CoreError(

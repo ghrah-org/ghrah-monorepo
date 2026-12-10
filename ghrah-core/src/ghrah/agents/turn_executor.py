@@ -402,7 +402,14 @@ class TurnExecutor:
         token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
         try:
             result = await signal.work(
-                self._invoke_managed_tool(claim, invocation, address, approval)
+                invocation.execute(
+                    self._abilities,
+                    claim,
+                    address,
+                    approval,
+                    call.call_id,
+                    lambda: self._authorize(claim, invocation),
+                )
             )
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
@@ -417,7 +424,7 @@ class TurnExecutor:
             error = exc.code
             value = (
                 {"error": error, "effect": "unknown"}
-                if error == "TOOL_EFFECT_UNKNOWN"
+                if exc.effect_unknown or error == "TOOL_EFFECT_UNKNOWN"
                 else {"error": error}
             )
         finally:
@@ -478,32 +485,6 @@ class TurnExecutor:
                 return None, "INVALID_TOOL_ARGUMENTS"
             raise
         raise _WaitingForInputError(turn)
-
-    async def _invoke_managed_tool(
-        self,
-        claim: DeliveryClaim,
-        invocation: ManagedInvocation,
-        address: ManagedCallAddress,
-        approval: ApprovedPlan | None,
-    ) -> JsonValue | TurnCompletion:
-        if invocation.forwarded:
-            return await self._abilities.execute_on_demand(
-                claim.run,
-                invocation.ref,
-                invocation.arguments,
-                address=address,
-                approval=approval,
-                authorize_call=lambda: self._authorize(claim, invocation),
-            )
-        return await self._abilities.execute(
-            claim.run,
-            invocation.declaration,
-            invocation.arguments,
-            managed=True,
-            address=address,
-            approval=approval,
-            check_claim=lambda: self._authorize(claim, invocation),
-        )
 
     def _settle_managed_tool(
         self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None

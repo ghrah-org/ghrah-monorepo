@@ -294,6 +294,8 @@ def room_tool_statuses(
                   CASE
                     WHEN effect.message_id IS NOT NULL THEN 'completed'
                     WHEN c.error_code IN ('TOOL_INTERRUPTED', 'TOOL_EFFECT_UNKNOWN') THEN 'unknown'
+                    WHEN c.error_code IS NOT NULL
+                         AND json_extract(c.result, '$.effect') = 'unknown' THEN 'unknown'
                     WHEN c.error_code IS NOT NULL THEN 'failed'
                     WHEN c.state = 'returned' THEN 'completed'
                     WHEN c.state = 'running' THEN CASE

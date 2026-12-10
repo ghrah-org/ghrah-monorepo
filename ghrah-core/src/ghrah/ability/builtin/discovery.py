@@ -126,7 +126,7 @@ class Discovery:
     def _summary(
         self, ref: ToolRef, policy: TurnToolPolicy, data: dict, state: MemberState
     ) -> dict:
-        return {
+        result = {
             "ref": asdict(ref),
             "title": data["title"][:160],
             "description": data["description"][:240],
@@ -136,6 +136,14 @@ class Discovery:
             "available": state.available,
             "in_turn_scope": any(target.ref == ref for target in policy.on_demand_targets),
         }
+        if state.kind == "skill":
+            admitted = self._core.abilities.skill_scripts(ref)
+            result["scripts"] = [
+                target.script
+                for target in policy.on_demand_targets
+                if target.ref == ref and target.effect == "script" and target.script in admitted
+            ][:20]
+        return result
 
 
 def _key(ref: ToolRef) -> tuple[str, str, str]:

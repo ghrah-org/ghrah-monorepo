@@ -45,6 +45,8 @@ def read_skill(row: PackageVersion, ref: ToolRef, skill: SkillDefinition, path: 
         if relative not in candidates:
             raise CoreError("ACCESS_DENIED", "此路径未声明为可读技能资源")
         role, key, resource = candidates[relative]
+    if any(entry.path == relative for entry in skill.scripts.values()):
+        raise CoreError("ACCESS_DENIED", "脚本资源使用独立执行许可")
     media = resource.media_type.split(";", 1)[0].strip().lower()
     if not (media.startswith("text/") or media in {"application/json", "application/yaml"}):
         raise CoreError("INVALID_ARGUMENT", "该技能资源不属于可载入的文本")
@@ -73,3 +75,19 @@ def read_skill(row: PackageVersion, ref: ToolRef, skill: SkillDefinition, path: 
         "uri": f"ability:{alias}/{member}",
         "content": body,
     }
+
+
+def read_script_source(row: PackageVersion, skill: SkillDefinition, key: str) -> bytes:
+    """仅从精确 Skill 的已声明脚本键取得经过摘要核验的源码。"""
+    resource = skill.scripts.get(key)
+    if resource is None:
+        raise CoreError("ABILITY_DENIED", "Skill 未声明此脚本")
+    script_root = PurePosixPath(skill.body.path).parent / "scripts"
+    if not PurePosixPath(resource.path).is_relative_to(script_root):
+        raise CoreError("ABILITY_DENIED", "脚本不在所属 Skill 的 scripts 目录中")
+    if not row.available():
+        raise CoreError("TOOL_UNAVAILABLE", "技能所属版本已撤回或摘要已改变")
+    try:
+        return row.read(resource.path)
+    except (OSError, ValueError) as exc:
+        raise CoreError("TOOL_UNAVAILABLE", "声明的脚本无法核验") from exc

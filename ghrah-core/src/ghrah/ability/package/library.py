@@ -1,14 +1,19 @@
 """把 Ability 定义的可授予成员接到 Core 的授权和运行时。"""
 
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ghrah.ability.content import names, read_skill
-from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
-from ghrah.ability.system_entries import DISCOVERY_ENTRIES
+from ghrah.ability.content import names, read_script_source, read_skill
+from ghrah.ability.execution.invocation import HostedTool, HostInvocation
+from ghrah.ability.execution.skill_process import run_script_process
+from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
+from ghrah.ability.records import AbilityPackage, JsonValue, ToolHandler, ToolRef, ToolSpec
+from ghrah.ability.system_entries import RUN_SCRIPT, SYSTEM_ENTRIES, exact_ref
 from ghrah.agents.ask import ASK
+from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.core import Core
 from ghrah.errors import CoreError
@@ -26,7 +31,7 @@ type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolH
 _MANAGED_BUILTINS = (
     ToolRef("ghrah.core", "0.1.0", "session_info"),
     ASK,
-    *DISCOVERY_ENTRIES,
+    *SYSTEM_ENTRIES,
     DIRECTED_SEND,
 )
 
@@ -60,10 +65,13 @@ class AbilityLibrary:
         *,
         mcp: McpTools | None = None,
         builtin_packages: frozenset[str] | None = None,
+        python_readonly: frozenset[ExecutablePin] = frozenset(),
+        scripts: frozenset[ScriptPin] = frozenset(),
     ) -> None:
         self._core = core
         self._root = root
-        self._runtime = InstalledRuntime(lambda agent: core.agents.get(agent).name)
+        self._runtime = InstalledRuntime(lambda agent: core.agents.get(agent).name, python_readonly)
+        self._script_pins = scripts
         self._builtin = builtin_handlers(core, self)
         self._mcp = mcp
         self._builtin_packages = builtin_packages
@@ -85,6 +93,8 @@ class AbilityLibrary:
     def _load(self) -> bool:
         available, rows = capture_packages(self._root)
         handlers: dict[ToolRef, ToolHandler] = {}
+        hosted: dict[ToolRef, HostedTool] = {}
+        declarations: set[ToolRef] = set()
         skills: set[ToolRef] = set()
         components = {
             (row.full_name, row.version): row
@@ -101,7 +111,7 @@ class AbilityLibrary:
             ):
                 continue
             try:
-                self._register(row, handlers, skills)
+                self._register(row, handlers, hosted, declarations, skills)
             except CoreError as exc:
                 if exc.code == "ABILITY_VERSION_CONFLICT":
                     row = replace(row, problem="definition_changed")
@@ -134,13 +144,18 @@ class AbilityLibrary:
         readonly = tuple(
             ref for ref in _MANAGED_BUILTINS if ref in declared and ref != DIRECTED_SEND
         )
+        scripts = self._script_keys(loaded)
+        if scripts and RUN_SCRIPT in declared:
+            hosted[RUN_SCRIPT] = self._run_script
         self._core.abilities.replace_package_members(
             handlers,
             skills,
             conversations=conversations,
             readonly=readonly,
             managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
-            managed_declarations=declared,
+            managed_declarations=declared | declarations,
+            hosted=hosted,
+            skill_scripts=scripts,
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
@@ -181,7 +196,7 @@ class AbilityLibrary:
             grantable=healthy and (op is None or has_tool_entry or conversation),
             has_tool_entry=has_tool_entry,
             declarable=declarable,
-            bindable=has_tool_entry and ref not in DISCOVERY_ENTRIES and (declarable or executable),
+            bindable=has_tool_entry and ref not in SYSTEM_ENTRIES and (declarable or executable),
             executable=executable,
             managed_executor_registered=healthy and access.trusted_managed(ref),
             available=healthy and (executable or conversation or access.skill_available(ref)),
@@ -258,7 +273,12 @@ class AbilityLibrary:
         return result
 
     def _register(
-        self, row: PackageVersion, handlers: dict[ToolRef, ToolHandler], skills: set[ToolRef]
+        self,
+        row: PackageVersion,
+        handlers: dict[ToolRef, ToolHandler],
+        hosted: dict[ToolRef, HostedTool],
+        declarations: set[ToolRef],
+        skills: set[ToolRef],
     ) -> None:
         definition = row.definition
         if definition is None or row.problem is not None or row.digest is None:
@@ -284,11 +304,49 @@ class AbilityLibrary:
             ref = ToolRef(row.full_name, row.version, key)
             op = definition.operations[key]
             if row.origin == "builtin":
-                handler = self._builtin.get(ref)
+                if handler := self._builtin.get(ref):
+                    handlers[ref] = handler
+                continue
             elif op.mcp is not None:
-                handler = self._mcp.handler(self._core, ref, row, op) if self._mcp else None
+                if self._mcp is None or not self._mcp.permits(op):
+                    continue
+                source = self._mcp.handler(self._core, ref, row, op)
             else:
-                handler = self._runtime.handler(row, key, op)
-            if handler is not None:
-                handlers[ref] = handler
+                if not self._runtime.permits(row, ref, op):
+                    continue
+                source = self._runtime.handler(row, ref, op)
+            declarations.add(ref)
+            if source is not None:
+                handlers[ref] = source
+                hosted[ref] = source
         skills.update(ToolRef(row.full_name, row.version, key) for key in definition.skills)
+
+    def _script_keys(
+        self, rows: Mapping[tuple[str, str], PackageVersion]
+    ) -> dict[ToolRef, tuple[str, ...]]:
+        enabled: dict[ToolRef, set[str]] = {}
+        if os.name != "posix":
+            return {}
+        for pin in self._script_pins:
+            ref = pin.skill.ref
+            row = rows.get((ref.package, ref.version))
+            if row is None or row.problem or row.digest != pin.skill.digest or not row.definition:
+                continue
+            if (skill := row.definition.skills.get(ref.member)) and pin.script in skill.scripts:
+                enabled.setdefault(ref, set()).add(pin.script)
+        return {ref: tuple(sorted(keys)) for ref, keys in enabled.items()}
+
+    async def _run_script(
+        self, run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation
+    ) -> JsonValue:
+        ref = exact_ref(arguments["ref"])
+        script, parameters = arguments["script"], arguments["arguments"]
+        assert isinstance(script, str) and isinstance(parameters, dict)
+        access = self._core.abilities
+        if script not in access.skill_scripts(ref) or not access.explain(run.agent_id, ref).allowed:
+            raise CoreError("ABILITY_DENIED", "没有该 Skill 脚本的有效执行许可")
+        invocation.authorize()
+        row = self._rows[(ref.package, ref.version)]
+        assert row.definition is not None
+        source = read_script_source(row, row.definition.skills[ref.member], script)
+        return await run_script_process(source, parameters, invocation)
