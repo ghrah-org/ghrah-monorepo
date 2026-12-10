@@ -147,4 +147,6 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 
+`examples/core-minimal/distribution.toml` 可以在无 Subject、Room 和 Observer 的服务图中使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/core/runtime` 按会话和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
+
 Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。

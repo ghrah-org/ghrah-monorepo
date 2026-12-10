@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool
+from ghrah.ability.records import BoundTool, ToolRef
 from ghrah.agents.ask import ASK, ASK_KIND, check_questions
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall
@@ -14,7 +14,7 @@ from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 
-type HumanInputPort = Callable[[], Coroutine[Any, Any, bool]]
+type HumanInputPort = Callable[[str], Coroutine[Any, Any, bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +23,11 @@ class InputRequest:
 
     kind: str
     prompt: dict
+
+
+def needs_input(ref: ToolRef, abilities: AbilityAccess) -> bool:
+    """判断该受管工具是否须先取得人类输入。"""
+    return ref == ASK or abilities.component_tools.approval_kind(ref) is not None
 
 
 async def prepare_input(
@@ -41,7 +46,7 @@ async def prepare_input(
             if "response" in result:
                 result["answers"] = result.pop("response")
             return result
-        await _require_room(claim, check)
+        await _require_channel(check, ASK_KIND)
         questions = item.call.arguments["questions"]
         check_questions(questions)
         return InputRequest(ASK_KIND, {"questions": questions})
@@ -50,7 +55,7 @@ async def prepare_input(
     assert kind is not None
     decision = waits.decision(*key, kind=kind)
     approval = approved_plan(decision) if decision is not None else None
-    await _require_room(claim, check)
+    await _require_channel(check, kind)
     address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
     prompt = await abilities.component_tools.plan(tool.ref, address, item.call.arguments)
     if approval is None:
@@ -60,6 +65,6 @@ async def prepare_input(
     return approved_plan(decision)
 
 
-async def _require_room(claim: DeliveryClaim, check: HumanInputPort | None) -> None:
-    if claim.turn.message.room is None or check is None or not await check():
-        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "该轮次没有 Room 答复入口")
+async def _require_channel(check: HumanInputPort | None, kind: str) -> None:
+    if check is None or not await check(kind):
+        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "该轮次没有可用的人类输入渠道")

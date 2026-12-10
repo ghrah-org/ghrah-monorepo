@@ -24,6 +24,7 @@ RESPOND = "room_input_respond"
 CHECK = "room_branch_check"
 ARCHIVE = "room_history_archive"
 ACTIONS = (APPEND, READ, CHECK, ARCHIVE, RESPOND)
+INPUT_KINDS = frozenset({ASK_KIND, WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND})
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 SENDER = "project-room-viewer"
@@ -260,7 +261,7 @@ class RoomMessages:
         kind: str = ASK_KIND,
     ) -> ProviderResult:
         """提交答复并按原分支队首预约继续。"""
-        if kind != ASK_KIND and kind not in (WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND):
+        if kind not in INPUT_KINDS:
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
         if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")

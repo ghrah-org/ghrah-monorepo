@@ -11,6 +11,7 @@ import httpx2 as httpx
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
+from ghrah.agents.ask import ASK, ASK_KIND, ask_answers
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.communication.records import DeliveryState
@@ -25,6 +26,8 @@ from ghrah_kernel.worker import connect_worker
 from .executor_registry import ACTION, ExecutorRegistry, fields, tool_ref
 from .model import ChatModel
 
+_READ_INPUT = "read_human_input"
+_RESPOND_INPUT = "respond_human_input"
 _LIFECYCLE = ("admit_executor", "withdraw_executor")
 SCHEMES = [
     {
@@ -37,6 +40,8 @@ SCHEMES = [
             "run_turn",
             "read_turn",
             "tool_configuration",
+            _READ_INPUT,
+            _RESPOND_INPUT,
         ],
     },
     {"name": "registry", "contract": "ghrah.core.executors/v1", "actions": [ACTION]},
@@ -48,13 +53,15 @@ _CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 class Runtime:
     """运行一个由本 Core 持有的 Agent，等待同一轮次的持久回执。"""
 
-    def __init__(self, core: Core, model: ChatModel) -> None:
+    def __init__(self, core: Core, model: ChatModel, *, can_answer: bool) -> None:
         self.core, self.model = core, model
         agent = next(iter(core.agents.list()), None) or core.agents.create("Agent", "default")
         self._agent = agent.agent_id
         core.abilities.apply_template_grants(self._agent, [_CONVERSATION])
         self._run = core.agents.attach_run(self._agent, uuid4().hex)
         self._turns = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self._can_answer = can_answer
 
     async def invoke(self, principal: str, action: str, args: dict) -> ProviderResult:
         """把受权 Scheme 请求投影到现有 Core 应用服务。"""
@@ -86,6 +93,26 @@ class Runtime:
             case "read_turn":
                 turn = self.core.messages.turn(self._agent, fields(args, "turn_id")["turn_id"])
                 return ProviderResult(asdict(turn), "NO_EFFECT")
+            case "read_human_input":
+                args = fields(args, "session_id", "turn_id")
+                request = self.core.messages.human_inputs.latest(
+                    self._agent, args["session_id"], args["turn_id"], kind=ASK_KIND
+                )
+                return ProviderResult(request, "NO_EFFECT")
+            case "respond_human_input":
+                args = fields(args, "session_id", "turn_id", "request_id", "answers")
+                result, changed = self.core.messages.human_inputs.respond(
+                    None,
+                    self._agent,
+                    args["session_id"],
+                    args["request_id"],
+                    args["answers"],
+                    kind=ASK_KIND,
+                    normalize=ask_answers,
+                    turn_id=args["turn_id"],
+                )
+                self._wake.set()
+                return ProviderResult(result, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
             case "tool_configuration":
                 session = fields(args, "session_id")["session_id"]
                 target = self.core.messages.default_target(self._agent, session)
@@ -100,19 +127,62 @@ class Runtime:
         async with self._turns:
             receipt = self.core.messages.accept_external(sender, target, submission)
             turn, changed = receipt.turn, receipt.created
-            while turn.delivery.state == DeliveryState.PENDING:
-                claim = self.core.claim_next(self._run, 1)
-                if claim is None:
+            while turn.delivery.state in (DeliveryState.PENDING, DeliveryState.RESUME_QUEUED):
+                if not await self._run_one():
                     break
-                await self.core.run_claim(claim, self.model, TurnSignal())
                 turn = self.core.messages.turn(self._agent, turn.turn_id)
                 changed = True
             return ProviderResult(asdict(turn), "EFFECT_OCCURRED" if changed else "NO_EFFECT")
 
+    async def _input_available(self, kind: str) -> bool:
+        return kind == ASK_KIND and self._can_answer
+
+    async def _run_one(self) -> bool:
+        claim = self.core.claim_next(self._run, 1)
+        if claim is None:
+            return False
+        await self.core.run_claim(
+            claim, self.model, TurnSignal(), human_input=self._input_available
+        )
+        return True
+
+    async def resume_waits(self) -> None:
+        """处理待续轮次和到期输入，答复提交后可独立推进原调用。"""
+        while True:
+            self._wake.clear()
+            async with self._turns:
+                self.core.messages.human_inputs.maintain()
+                while await self._run_one():
+                    pass
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=1)
+            except TimeoutError:
+                pass
+
+
+def _has_answer_channel(identities: StaticIdentityConfig, service: str) -> bool:
+    subjects = {
+        principal
+        for scope in identities.scopes
+        if scope.scope_id == "system"
+        for principal in scope.subjects
+    }
+    groups = {group.group_id for group in identities.groups if subjects.intersection(group.members)}
+    return any(
+        rule.namespace_id == "system"
+        and rule.resource == service
+        and _RESPOND_INPUT in rule.actions
+        and (rule.subject in subjects or rule.group in groups)
+        for rule in identities.access
+    )
+
 
 async def run() -> None:
     """启动只持有 Core 数据的组件，复用 Kernel 的静态入口许可。"""
-    async with connect_worker() as worker, httpx.AsyncClient(timeout=30, trust_env=False) as client:
+    async with (
+        connect_worker() as worker,
+        httpx.AsyncClient(timeout=30, trust_env=False) as client,
+    ):
         config = worker.configuration
         identities = StaticIdentityConfig.from_dict(config["identities"])
         model = ChatModel(client, config["model_url"], config["model_name"])
@@ -120,10 +190,14 @@ async def run() -> None:
         with (
             open_core(Path(config["data_dir"]) / "core.sqlite3", templates=(template,)) as core,
             closing(
-                AbilityLibrary(core, None, core_tools, builtin_packages=frozenset({"ghrah.core"}))
+                AbilityLibrary(
+                    core, None, core_tools, builtin_packages=frozenset({"ghrah.core", ASK.package})
+                )
             ),
         ):
-            runtime = Runtime(core, model)
+            runtime = Runtime(
+                core, model, can_answer=_has_answer_channel(identities, config["service_id"])
+            )
             registry = ExecutorRegistry(
                 worker.caller, core.abilities.component_tools, config.get("executors", {})
             )
@@ -171,7 +245,12 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )
-            await provider.serve()
+            async with asyncio.TaskGroup() as tasks:
+                resume = tasks.create_task(runtime.resume_waits())
+                try:
+                    await provider.serve()
+                finally:
+                    resume.cancel()
 
 
 if __name__ == "__main__":

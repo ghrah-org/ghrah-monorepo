@@ -5,7 +5,7 @@ import os
 import secrets
 import signal
 import sqlite3
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from dataclasses import asdict
 from multiprocessing import Pipe
 from pathlib import Path
@@ -14,6 +14,7 @@ import pytest
 from aiohttp import web
 from core_executor_fixture import CONTRACT, REF
 from fixture_manifest import load_manifest
+from ghrah.agents.ask import ASK
 from ghrah_kernel.client import RemoteError, RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.assembly import host_configuration
@@ -82,6 +83,13 @@ kind = "operator"
 [providers.operator.schemes.echo]
 contract = "{CONTRACT}"
 actions = ["execute"]
+[providers.responder]
+module = "core_executor_fixture"
+provider = "responder"
+kind = "operator"
+[providers.responder.schemes.echo]
+contract = "{CONTRACT}"
+actions = ["execute"]
 """,
         encoding="utf-8",
     )
@@ -122,7 +130,7 @@ subject = "operator"
 resource = "core-runtime"
 actions = [
   "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn",
-  "tool_configuration", "register_executor",
+  "tool_configuration", "register_executor", "read_human_input",
 ]
 """,
         encoding="utf-8",
@@ -176,7 +184,8 @@ async def test_core_runs_without_ui_and_routes_to_restarted_process(tmp_path, mo
         await server.cleanup()
 
 
-async def _exercise(distribution, tmp_path, requests, replies):
+@asynccontextmanager
+async def _core_host(distribution):
     catalog, _ = host_configuration(distribution.host)
     kernel = Kernel(launch_catalog=catalog, version=distribution.version)
     clients = []
@@ -202,6 +211,20 @@ async def _exercise(distribution, tmp_path, requests, replies):
         manager = ServiceManager(admin, distribution.services, names=distribution.names)
         await manager.boot(distribution.initial, agent_subject=None)
         watch = asyncio.create_task(manager.watch())
+        yield manager, connect
+    finally:
+        if watch is not None:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+        if manager is not None:
+            await manager.shutdown()
+        await kernel.aclose()
+        await asyncio.gather(*(client.aclose() for client in clients))
+    assert kernel.report()["stats"]["domains_live"] == 0
+
+
+async def _exercise(distribution, tmp_path, requests, replies):
+    async with _core_host(distribution) as (manager, connect):
         original_core = manager.runtime_status()["core-runtime"]
         assert {
             name for name, item in manager.runtime_status().items() if item["phase"] == "ready"
@@ -291,12 +314,150 @@ async def _exercise(distribution, tmp_path, requests, replies):
                 "SELECT result FROM managed_tool_calls WHERE turn_id = ?", (rejoined["turn_id"],)
             ).fetchall()
         assert [json.loads(row[0]) for row in rows] == [replies["重连后"]]
+
+
+@pytest.mark.parametrize("answer_channel", [True, False], ids=["independent-reply", "no-channel"])
+async def test_core_ask_waits_and_resumes_through_independent_input(
+    tmp_path, monkeypatch, answer_channel
+):
+    paths = [str(Path(__file__).parent), *[str(path) for path in ROOT.glob("ghrah-*/src")]]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(paths))
+    questions = [{"id": "destination", "kind": "text", "prompt": "去哪里？"}]
+    answers = [{"id": "destination", "text": "上海"}]
+    received = []
+    functions = []
+
+    async def model(request):
+        body = await request.json()
+        last = body["messages"][-1]
+        if last["role"] == "tool":
+            received.append((last["tool_call_id"], json.loads(last["content"])))
+            message = {"content": "查询完成"}
+        elif last["content"] == "询问目的地":
+            functions.append([item["function"]["name"] for item in body["tools"]])
+            message = {
+                "tool_calls": [
+                    {
+                        "id": "original-ask",
+                        "type": "function",
+                        "function": {
+                            "name": "ask",
+                            "arguments": json.dumps({"questions": questions}),
+                        },
+                    }
+                ]
+            }
+        else:
+            message = {"content": "文本照常完成"}
+        return web.json_response({"choices": [{"message": message}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", model)
+    server = web.AppRunner(app)
+    await server.setup()
+    try:
+        await web.TCPSite(server, "127.0.0.1", 0).start()
+        manifest = _manifest(
+            tmp_path, f"http://127.0.0.1:{server.addresses[0][1]}/v1/chat/completions"
+        )
+        if answer_channel:
+            with manifest.open("a") as file:
+                file.write("""
+[[access]]
+subject = "responder"
+resource = "core-runtime"
+actions = ["read_human_input", "respond_human_input"]
+""")
+        async with _core_host(load_manifest(manifest)) as (manager, connect):
+            assert {
+                name
+                for name, state in manager.runtime_status().items()
+                if state["phase"] == "ready"
+            } == {"names", "core-runtime"}
+            operator = await connect("operator", "peer")
+            path = "/scheme/core/runtime"
+            handle = await operator.open(path)
+
+            async def call(action, **args):
+                return await operator.call(handle, action, args)
+
+            await call("grant_tool", ref=asdict(ASK))
+            await call("bind_tool", ref=asdict(ASK), name="ask")
+            session = (await call("open_session", name="ask", request_id="ask"))["session_id"]
+            other = (await call("open_session", name="other", request_id="other"))["session_id"]
+            turn = await call(
+                "run_turn", session_id=session, request_id="question", text="询问目的地"
+            )
+            assert turn["message"]["room"] is None
+            assert functions == [["ask"]]
+            turn_id = turn["turn_id"]
+            target = {"session_id": session, "turn_id": turn_id}
+            if not answer_channel:
+                assert turn["delivery"]["state"] == "completed"
+                assert received == [("original-ask", {"error": "HUMAN_INPUT_UNAVAILABLE"})]
+                with pytest.raises(RemoteError) as missing:
+                    await call("read_human_input", **target)
+                assert missing.value.code == "NOT_FOUND"
+                return
+
+            assert turn["delivery"]["state"] == "paused"
+            assert turn["delivery"]["error"] == "WAITING_HUMAN_INPUT"
+            request = await call("read_human_input", **target)
+            assert request["status"] == "pending"
+            assert request["call_id"] == "original-ask" and request["turn_id"] == turn_id
+            assert request["prompt"] == {"questions": questions}
+            assert not received
+            plain = await call("run_turn", session_id=other, request_id="plain", text="纯文本")
+            assert plain["reply"]["text"] == "文本照常完成"
+            with pytest.raises(RemoteError) as denied:
+                await operator.open(path, actions=["respond_human_input"])
+            assert denied.value.code == "ACCESS_DENIED"
+
+            await manager.stop("core-runtime")
+            await manager.start("core-runtime")
+            handle = await operator.open(path)
+            assert await call("read_human_input", **target) == request
+            responder = await connect("responder", "peer")
+            answer_handle = await responder.open(path, actions=["respond_human_input"])
+            payload = {**target, "request_id": request["request_id"], "answers": answers}
+            for change, expected in (
+                ({"session_id": other}, "NOT_FOUND"),
+                ({"turn_id": plain["turn_id"]}, "NOT_FOUND"),
+                ({"answers": []}, "INVALID_ARGUMENT"),
+            ):
+                with pytest.raises(RemoteError) as rejected:
+                    await responder.call(
+                        answer_handle, "respond_human_input", {**payload, **change}
+                    )
+                assert rejected.value.code == expected
+            assert (await call("read_human_input", **target))["status"] == "pending"
+            receipts = await asyncio.gather(
+                *(responder.call(answer_handle, "respond_human_input", payload) for _ in range(2))
+            )
+            assert receipts == [dict(request_id=request["request_id"], status="responded")] * 2
+
+            async with asyncio.timeout(5):
+                while (resumed := await call("read_turn", turn_id=turn_id))["reply"] is None:
+                    await asyncio.sleep(0.02)
+            assert resumed["reply"]["text"] == "查询完成"
+            assert resumed["delivery"]["execution_generation"] == 2
+            assert (await call("read_human_input", **target))["status"] == "responded"
+            with pytest.raises(RemoteError) as conflict:
+                await responder.call(
+                    answer_handle, "respond_human_input", {**payload, "answers": None}
+                )
+            assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+            assert functions == [["ask"]]
+            assert received == [("original-ask", {**receipts[0], "answers": answers})]
+            with closing(sqlite3.connect(tmp_path / "core/core.sqlite3")) as db:
+                ((call_id, state, result),) = db.execute(
+                    "SELECT call_id, state, result FROM managed_tool_calls WHERE turn_id = ?",
+                    (turn_id,),
+                ).fetchall()
+                assert (call_id, state, json.loads(result)) == (
+                    "original-ask",
+                    "returned",
+                    received[0][1],
+                )
     finally:
-        if watch is not None:
-            watch.cancel()
-            await asyncio.gather(watch, return_exceptions=True)
-        if manager is not None:
-            await manager.shutdown()
-        await kernel.aclose()
-        await asyncio.gather(*(client.aclose() for client in clients))
-    assert kernel.report()["stats"]["domains_live"] == 0
+        await server.cleanup()

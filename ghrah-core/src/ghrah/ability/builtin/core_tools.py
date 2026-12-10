@@ -133,7 +133,7 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         return TurnCompletion("Task completed")
 
     async def ask(_run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
-        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "Ask 需要受管轮次和持久 Room 续点")
+        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "Ask 需要受管轮次和可用的人类输入渠道")
 
     return {
         ASK: ask,

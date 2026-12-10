@@ -26,6 +26,7 @@ from ghrah_kernel.kernel_client import KernelClient
 from ..agent_manager_contract import TURN_ADMISSION
 from .project_model import ProjectTextModel
 from .provider_calls import call_provider
+from .room_messages import INPUT_KINDS
 from .room_model_assets import RoomModelAssets
 
 
@@ -225,7 +226,10 @@ class ProjectExecution:
             ):
                 return
             await self._core.run_claim(
-                claim, model, signal, human_input=partial(self._can_ask, claim, project_id)
+                claim,
+                model,
+                signal,
+                human_input=partial(self._room_input_available, claim, project_id),
             )
         except CoreError as exc:
             if exc.code not in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
@@ -241,7 +245,9 @@ class ProjectExecution:
             room.room_id if room else None,
         )
 
-    async def _can_ask(self, claim: DeliveryClaim, project_id: str) -> bool:
+    async def _room_input_available(self, claim: DeliveryClaim, project_id: str, kind: str) -> bool:
+        if claim.turn.message.room is None or kind not in INPUT_KINDS:
+            return False
         try:
             return (await self._admission(claim, project_id)).get("human_input") is True
         except CoreError:

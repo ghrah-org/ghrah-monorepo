@@ -16,7 +16,10 @@ requires_ready = ["names"]
 
 [providers.core-runtime.schemes.runtime]
 contract = "ghrah.core.runtime/v1"
-actions = ["open_session", "grant_tool", "bind_tool", "run_turn", "read_turn", "tool_configuration"]
+actions = [
+    "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn", "tool_configuration",
+    "read_human_input", "respond_human_input",
+]
 
 [providers.core-runtime.schemes.registry]
 contract = "ghrah.core.executors/v1"

@@ -11,11 +11,10 @@ from uuid import uuid4
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue
 from ghrah.agents.action_chain import StepKind
-from ghrah.agents.ask import ASK
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.managed_input import HumanInputPort, InputRequest, prepare_input
+from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
 from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
@@ -355,14 +354,7 @@ class TurnExecutor:
         if error is None and tool is not None and not self._abilities.trusted_managed(tool.ref):
             error = "TOOL_UNAVAILABLE"
         prepared = None
-        if (
-            error is None
-            and tool is not None
-            and (
-                tool.ref == ASK
-                or self._abilities.component_tools.approval_kind(tool.ref) is not None
-            )
-        ):
+        if error is None and tool is not None and needs_input(tool.ref, self._abilities):
             prepared, error = await self._prepare_tool_input(execution, signal, item, tool)
         approval = prepared if isinstance(prepared, ApprovedPlan) else None
         ready = {"error": error} if error is not None else prepared if approval is None else None
