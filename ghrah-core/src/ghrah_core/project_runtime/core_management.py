@@ -11,6 +11,7 @@ from ghrah.agents.execution_policy import MAX_TURN_SLOTS
 from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -63,7 +64,8 @@ async def run() -> None:
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         service = config["service_id"]
         identities = StaticIdentityConfig.from_dict(config["identities"])
-        with open_core(Path(config["data_dir"]) / "core.sqlite3") as core:
+        database = Path(config["data_dir"]).resolve() / "core.sqlite3"
+        with open_core(database) as core:
             publishers = dict(config.get("executors", {}))
             if host := config.get("workspace_tool_host"):
                 if host in publishers:
@@ -176,7 +178,8 @@ async def run() -> None:
 
             expiry = tasks.create_task(maintain_human_inputs())
             try:
-                await provider.serve()
+                async with archive_maintenance(database, config.get("action_chain_archive")):
+                    await provider.serve()
             finally:
                 expiry.cancel()
                 await asyncio.gather(expiry, return_exceptions=True)

@@ -2,13 +2,12 @@
 
 import logging
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 
+from .action_chain_archive_capacity import ArchiveCapacity, archive_capacity
 from .action_chain_archive_file import (
     AgentArchive,
     ArchivePublication,
@@ -20,7 +19,7 @@ from .action_chain_archive_format import BLOCK_NODES, ArchiveScope, BlockInfo
 from .action_chain_archive_index import NodePosition
 from .action_chain_archive_wire import ArchiveError
 from .action_chain_record import ActionNode
-from .database import transaction
+from .database import read_snapshot, transaction
 
 _logger = logging.getLogger(__name__)
 _MAX_AGENT_INDEXES = 64
@@ -34,17 +33,8 @@ LIMIT 1
 """
 
 
-@contextmanager
-def read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
-    """在需要多次读取目录和热表时固定同一个 SQL 快照。"""
-    if db.in_transaction:
-        yield
-        return
-    db.execute("BEGIN")
-    try:
-        yield
-    finally:
-        db.rollback()
+ARCHIVABLE_NODE = """n.kind NOT IN ('root','configuration_changed','summary_adopted')
+    AND NOT EXISTS (SELECT 1 FROM turn_pauses p WHERE p.head_node_id=n.node_id)"""
 
 
 def _extent(row: sqlite3.Row) -> BlockExtent:
@@ -60,6 +50,10 @@ class ActionArchives:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+
+    def capacity(self) -> ArchiveCapacity:
+        """读取当前热页、归档和待回收文件的占用。"""
+        return archive_capacity(self._db)
 
     def _root(self) -> Path:
         filename = self._db.execute("PRAGMA database_list").fetchone()[2]

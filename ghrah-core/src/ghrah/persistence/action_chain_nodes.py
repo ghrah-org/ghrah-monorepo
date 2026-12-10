@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, Literal
 from ghrah.errors import CoreError
 
 from .action_chain_archive_wire import ArchiveError
-from .action_chain_archives import ActionArchives, read_snapshot
+from .action_chain_archives import ActionArchives
 from .action_chain_record import ActionNode as ActionNode
+from .database import read_snapshot
 
 if TYPE_CHECKING:
     from ghrah.communication.records import DeliveryClaim
