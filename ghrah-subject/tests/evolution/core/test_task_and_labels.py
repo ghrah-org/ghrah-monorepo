@@ -92,6 +92,40 @@ def test_task_store_stage_order_and_delete_from(tmp_path: Path) -> None:
         ]
 
 
+def test_task_view_bundle_and_summary(tmp_path: Path) -> None:
+    from ghrah.subject.evolution.service import EvolutionConfig, EvolutionService
+
+    with TaskStore(tmp_path / "evolution.db") as store:
+        store.create_task(_task(), _context())
+        store.update_task(
+            "task-1",
+            status="done",
+            started_at="2026-11-26T00:00:00+00:00",
+            finished_at="2026-11-26T00:00:00.500000+00:00",
+        )
+        for stage in ("ingest", "analysis", "synthesis", "aggregate", "evaluation"):
+            store.record_stage("task-1", stage, {"schema_version": 2, "stage": stage})
+        bundle = store.get_task_view_bundle("task-1")
+        assert bundle.context.context_bytes > 0
+        assert all(item.payload_bytes > 0 for item in bundle.states)
+        summary = store.list_task_summaries(limit=10)
+    assert summary[0]["task_id"] == "task-1"
+    assert summary[0]["payload_bytes"] > 0
+
+    service = EvolutionService(EvolutionConfig(root=tmp_path))
+    view = service.get_view("task-1")
+    assert view["schema_version"] == "evolution.task-view/1"
+    assert view["task"]["duration_ms"] == 500
+    assert view["storage"]["rows"]["task_state"] == 5
+    assert view["storage"]["bytes"]["context_plus_stages"] > 0
+    assert view["capabilities"]["refresh"] is True
+    assert view["etag"].startswith('"sha256:')
+    assert service.get_view("task-1")["etag"] == view["etag"]
+    listed = service.list_task_summaries(limit=1)
+    assert listed["items"][0]["task_id"] == "task-1"
+    assert listed["next_cursor"] is None
+
+
 def test_task_store_subtasks(tmp_path: Path) -> None:
     with TaskStore(tmp_path / "evolution.db") as store:
         store.create_task(_task(), _context())

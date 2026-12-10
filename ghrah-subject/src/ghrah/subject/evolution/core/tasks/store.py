@@ -299,7 +299,11 @@ class TaskStore:
     def get_context(self, task_id: str) -> TaskContextRecord:
         """取任务公共上下文。"""
         row = self._connection.execute(
-            "select * from task_context where task_id = ?", (task_id,)
+            "select task_id, schema_version, context_json, context_sha256, revision, "
+            "created_at, updated_at, "
+            "length(cast(context_json as blob)) as context_bytes "
+            "from task_context where task_id = ?",
+            (task_id,),
         ).fetchone()
         if row is None:
             raise TaskNotFoundError(f"任务上下文不存在: {task_id}")
@@ -406,7 +410,10 @@ class TaskStore:
         """取一个阶段的当前状态。"""
         self._check_stage(stage)
         row = self._connection.execute(
-            "select * from task_state where task_id = ? and stage = ?",
+            "select task_id, stage, status, revision, schema_version, payload_json, "
+            "payload_sha256, created_at, updated_at, "
+            "length(cast(payload_json as blob)) as payload_bytes "
+            "from task_state where task_id = ? and stage = ?",
             (task_id, stage),
         ).fetchone()
         if row is None:
@@ -416,7 +423,10 @@ class TaskStore:
     def list_states(self, task_id: str) -> tuple[StateRecord, ...]:
         """按阶段顺序列出任务的全部阶段状态。"""
         rows = self._connection.execute(
-            "select * from task_state where task_id = ?",
+            "select task_id, stage, status, revision, schema_version, payload_json, "
+            "payload_sha256, created_at, updated_at, "
+            "length(cast(payload_json as blob)) as payload_bytes "
+            "from task_state where task_id = ?",
             (task_id,),
         ).fetchall()
         states = sorted(
@@ -523,6 +533,71 @@ class TaskStore:
             states=self.list_states(task_id),
         )
 
+    def get_task_view_bundle(self, task_id: str) -> TaskBundle:
+        """在同一读快照内返回 task/context/subtasks/states，供详情视图使用。"""
+        self._connection.execute("BEGIN")
+        try:
+            bundle = self.get_task_bundle(task_id)
+        finally:
+            self._connection.commit()
+        return bundle
+
+    def list_task_summaries(
+        self,
+        *,
+        limit: int = 50,
+        cursor: tuple[str, str] | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """一条聚合查询返回任务列表摘要；不反序列化阶段 payload。"""
+        if limit < 1:
+            raise TaskStateError("limit 必须大于 0")
+        clauses: list[str] = []
+        values: list[Any] = []
+        if status is not None:
+            self._check_status(status)
+            clauses.append("t.status = ?")
+            values.append(status)
+        if cursor is not None:
+            clauses.append("(t.created_at < ? or (t.created_at = ? and t.task_id < ?))")
+            values.extend((cursor[0], cursor[0], cursor[1]))
+        where = f"where {' and '.join(clauses)}" if clauses else ""
+        values.append(limit)
+        rows = self._connection.execute(
+            "select t.task_id, t.status, t.created_at, t.started_at, t.finished_at, "
+            "t.result_version, t.error_code, "
+            "json_extract(c.context_json, '$.ability.full_name') as ability_full_name, "
+            "json_extract(c.context_json, '$.ability.version') as ability_version, "
+            "(select count(*) from subtasks s where s.task_id = t.task_id) as subtask_count, "
+            "(select count(*) from task_state st where st.task_id = t.task_id) as stage_count, "
+            "(select json_extract(st.payload_json, '$.decision') from task_state st "
+            " where st.task_id = t.task_id and st.stage = 'evaluation') as decision, "
+            "coalesce(length(cast(c.context_json as blob)), 0) + "
+            "coalesce((select sum(length(cast(st.payload_json as blob))) from task_state st "
+            " where st.task_id = t.task_id), 0) as payload_bytes "
+            "from tasks t left join task_context c on c.task_id = t.task_id "
+            f"{where} order by t.created_at desc, t.task_id desc limit ?",
+            values,
+        ).fetchall()
+        return [
+            {
+                "task_id": str(row["task_id"]),
+                "status": str(row["status"]),
+                "created_at": str(row["created_at"]),
+                "started_at": row["started_at"],
+                "finished_at": row["finished_at"],
+                "result_version": row["result_version"],
+                "error_code": row["error_code"],
+                "ability_full_name": row["ability_full_name"],
+                "ability_version": row["ability_version"],
+                "subtask_count": int(row["subtask_count"]),
+                "stage_count": int(row["stage_count"]),
+                "decision": row["decision"],
+                "payload_bytes": int(row["payload_bytes"]),
+            }
+            for row in rows
+        ]
+
     def get_subtask_view(self, task_id: str, member_key: str) -> SubtaskView:
         """返回子任务及其父任务。"""
         return SubtaskView(
@@ -611,6 +686,7 @@ def _context(row: sqlite3.Row) -> TaskContextRecord:
         revision=int(row["revision"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
+        context_bytes=int(row["context_bytes"]),
     )
 
 
@@ -625,6 +701,7 @@ def _state(row: sqlite3.Row) -> StateRecord:
         payload_sha256=str(row["payload_sha256"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
+        payload_bytes=int(row["payload_bytes"]),
     )
 
 

@@ -284,10 +284,20 @@ def run_task(
             raise TaskStateError("没有可执行的轨迹")
     goal_report = identify_goals(selected, judge)
     if goal_report.status == "no_included":
-        store.update_task(task_id, status="rejected", error_code="E-CFG-002")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="E-CFG-002",
+            finished_at=now or datetime.now(UTC).isoformat(),
+        )
         return {"task_id": task_id, "status": "rejected", "goal_report": goal_report}
     if goal_report.status == "manual_review":
-        store.update_task(task_id, status="rejected", error_code="E-FILTER-001")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="E-FILTER-001",
+            finished_at=now or datetime.now(UTC).isoformat(),
+        )
         return {"task_id": task_id, "status": "rejected", "goal_report": goal_report}
     labels = derive_labels(goal_report, judge=label_judge)
     ability = context["ability"]
@@ -318,7 +328,12 @@ def run_task(
     )
     eval_split = build_eval_split(eval_records, task_id=task_id)
     if not participation["summary"]["evolvable"]:
-        store.update_task(task_id, status="rejected", error_code="no_evolvable_member")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="no_evolvable_member",
+            finished_at=now or datetime.now(UTC).isoformat(),
+        )
         return {
             "task_id": task_id,
             "status": "rejected",

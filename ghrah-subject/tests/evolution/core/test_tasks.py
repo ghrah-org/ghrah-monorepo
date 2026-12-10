@@ -317,7 +317,9 @@ def test_end_to_end_records_five_stages_and_no_files(tmp_path: Path) -> None:
             "aggregate": "succeeded",
             "evaluation": "succeeded",
         }
-        assert store.get_task("task-1").status == "done"
+        task = store.get_task("task-1")
+        assert task.status == "done"
+        assert task.finished_at == "2026-11-26T02:00:00+00:00"
 
 
 def test_zero_patch_is_rejected_without_candidate(tmp_path: Path) -> None:
@@ -338,7 +340,9 @@ def test_zero_patch_is_rejected_without_candidate(tmp_path: Path) -> None:
     assert result["status"] == "no_patch"
     assert not (out_root / "task-zero").exists()
     with _store(out_root) as store:
-        assert store.get_task("task-zero").status == "rejected"
+        task = store.get_task("task-zero")
+        assert task.status == "rejected"
+        assert task.finished_at == "2026-11-26T02:00:00+00:00"
 
 
 def test_end_to_end_auto_adopts_and_records_adoption(tmp_path: Path) -> None:
@@ -364,9 +368,12 @@ def test_end_to_end_auto_adopts_and_records_adoption(tmp_path: Path) -> None:
     with _store(out_root) as store:
         state = store.get_state("task-auto", "evaluation")
         adoption = state.payload["adoption"]
+        assert state.payload["candidate"] == "1.0.1"
         assert adoption["version"] == "1.0.1"
         assert Path(adoption["root"]).is_dir()
-        assert store.get_task("task-auto").result_version == "1.0.1"
+        task = store.get_task("task-auto")
+        assert task.result_version == "1.0.1"
+        assert task.finished_at == "2026-11-26T02:00:00+00:00"
 
 
 def test_create_task_across_projects_keeps_both_sources(tmp_path: Path) -> None:

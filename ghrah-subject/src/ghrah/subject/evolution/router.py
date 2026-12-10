@@ -10,11 +10,12 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from ghrah.subject.evolution.core import EvolutionError, TaskNotFoundError
@@ -81,8 +82,20 @@ def create_router(
         return await _call(resolved.list_models)
 
     @router.get("/tasks")
-    async def list_tasks() -> list[dict[str, Any]]:
-        return await _call(resolved.list_tasks)
+    async def list_tasks(
+        limit: int = 50,
+        cursor: str | None = None,
+        status_filter: str | None = Query(None, alias="status"),
+        view: str = "summary",
+    ) -> Any:
+        if view == "full":
+            return await _call(resolved.list_tasks)
+        return await _call(
+            resolved.list_task_summaries,
+            limit=limit,
+            cursor=cursor,
+            status=status_filter,
+        )
 
     @router.post("/tasks", status_code=status.HTTP_201_CREATED)
     async def create_task(body: CreateTaskBody) -> dict[str, Any]:
@@ -117,6 +130,23 @@ def create_router(
     @router.get("/tasks/{task_id}")
     async def get_task(task_id: str) -> dict[str, Any]:
         return await _call(resolved.get, task_id)
+
+    @router.get("/tasks/{task_id}/view")
+    async def get_task_view(task_id: str, request: Request) -> Response:
+        payload = await _call(resolved.get_view, task_id)
+        etag = str(payload.get("etag") or "")
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "private, no-cache",
+            "Vary": "Accept-Encoding",
+        }
+        if etag and _etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(body) >= 1024 and "gzip" in request.headers.get("accept-encoding", ""):
+            body = gzip.compress(body, compresslevel=6)
+            headers["Content-Encoding"] = "gzip"
+        return Response(content=body, media_type="application/json", headers=headers)
 
     @router.post("/tasks/{task_id}/start", status_code=status.HTTP_202_ACCEPTED)
     @router.post("/tasks/{task_id}/run", status_code=status.HTTP_202_ACCEPTED)
@@ -172,6 +202,21 @@ def create_router(
         )
 
     return router
+
+
+def _etag_matches(header: str | None, etag: str) -> bool:
+    """支持 If-None-Match 的弱比较与列表形式。"""
+    if not header:
+        return False
+    for token in header.split(","):
+        candidate = token.strip()
+        if candidate == "*":
+            return True
+        if candidate.startswith("W/"):
+            candidate = candidate[2:]
+        if candidate == etag:
+            return True
+    return False
 
 
 async def _call(function: Any, *args: Any, **kwargs: Any) -> Any:

@@ -13,6 +13,7 @@ import logging
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -201,6 +202,9 @@ def run_task_end_to_end(
     if mode not in {"full", "ingest"}:
         raise TaskStateError(f"未知运行模式: {mode}")
 
+    def finish_time() -> str:
+        return now or datetime.now(UTC).isoformat()
+
     logger.info("[evolution:%s] 阶段 1/5 数据接入开始", task_id)
     ingest = run_task(
         task_id,
@@ -235,6 +239,7 @@ def run_task_end_to_end(
         decision="rejected",
     )
     if ingest.get("status") == "rejected":
+        store.update_task(task_id, status="rejected", finished_at=finish_time())
         return {
             "task_id": task_id,
             "status": "rejected",
@@ -242,7 +247,7 @@ def run_task_end_to_end(
             "report": report,
         }
     if mode == "ingest":
-        store.update_task(task_id, status="done")
+        store.update_task(task_id, status="done", finished_at=finish_time())
         return {
             "task_id": task_id,
             "status": "done",
@@ -308,7 +313,12 @@ def run_task_end_to_end(
         _display(aggregate.get("status"), _AGGREGATE_STATUS_ZH),
     )
     if aggregate.get("status") == "no_patch":
-        store.update_task(task_id, status="rejected", error_code="no_patch")
+        store.update_task(
+            task_id,
+            status="rejected",
+            error_code="no_patch",
+            finished_at=finish_time(),
+        )
         report = build_report_from_states(
             task_id,
             context=context,
@@ -347,6 +357,8 @@ def run_task_end_to_end(
             package_root=package,
             replay=replay,
             auto_adopt=auto_adopt,
+            candidate_version=str((aggregate.get("ability") or {}).get("new_version") or "")
+            or None,
         )
         store.record_stage(task_id, "evaluation", evaluation)
         decision = str(evaluation.get("decision") or "manual_review")
@@ -367,11 +379,12 @@ def run_task_end_to_end(
                 task_id,
                 status="done",
                 result_version=str(adoption.get("version") or ""),
+                finished_at=finish_time(),
             )
             final_status = "done"
         else:
             final_status = "rejected" if decision == "reject" else "done"
-            store.update_task(task_id, status=final_status)
+            store.update_task(task_id, status=final_status, finished_at=finish_time())
         report = build_report_from_states(
             task_id,
             context=context,

@@ -37,6 +37,7 @@ def evaluate_package(
     baseline_model: str = "unknown",
     used_model: str = "unknown",
     auto_adopt: bool = False,
+    candidate_version: str | None = None,
 ) -> dict[str, Any]:
     """对临时包做校验与可选重放，返回 evaluation 阶段 payload。"""
     ability = context["ability"]
@@ -138,7 +139,7 @@ def evaluate_package(
     return {
         "schema_version": 2,
         "task_id": task_id,
-        "candidate": ability.get("version"),
+        "candidate": candidate_version or ability.get("version"),
         "baseline": str(ability.get("version", "")),
         "verification": verification,
         "eval_set": {

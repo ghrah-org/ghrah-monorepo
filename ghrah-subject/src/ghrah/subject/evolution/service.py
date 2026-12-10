@@ -11,7 +11,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import hashlib
+import json
 import logging
 import threading
 import time
@@ -104,6 +107,131 @@ def _ensure_within(path: Path, roots: tuple[Path, ...], label: str) -> None:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+_STAGE_ORDER = ("ingest", "analysis", "synthesis", "aggregate", "evaluation")
+
+
+def _duration_ms(started_at: str | None, finished_at: str | None) -> int | None:
+    """由任务时间戳派生毫秒时长；缺失或非法时返回 None。"""
+    if not started_at or not finished_at:
+        return None
+    try:
+        start = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(finished_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    return max(0, int((end - start).total_seconds() * 1000))
+
+
+def _encode_cursor(created_at: str, task_id: str) -> str:
+    raw = json.dumps([created_at, task_id], ensure_ascii=False, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _decode_cursor(value: str) -> tuple[str, str]:
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        payload = json.loads(raw)
+    except (binascii.Error, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("cursor 非法") from exc
+    if (
+        not isinstance(payload, list)
+        or len(payload) != 2
+        or not all(isinstance(item, str) and item for item in payload)
+    ):
+        raise ValueError("cursor 非法")
+    return payload[0], payload[1]
+
+
+def _build_members(
+    context: dict[str, Any],
+    subtasks: list[Any],
+    analysis: dict[str, Any] | None,
+    synthesis: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """把 context/subtasks/analysis/synthesis 的成员视图合并成页面索引。"""
+    subtask_by_key = {item.member_key: item for item in subtasks}
+    analysis_by_key = {
+        str(item.get("member_key")): item
+        for item in (analysis or {}).get("members", [])
+        if isinstance(item, dict)
+    }
+    synthesis_by_key = {
+        str(item.get("member_key")): item
+        for item in (synthesis or {}).get("members", [])
+        if isinstance(item, dict)
+    }
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in context.get("members", []):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        ordered.append(item)
+    for key in subtask_by_key:
+        if key not in seen:
+            seen.add(key)
+            ordered.append({"key": key})
+
+    members: list[dict[str, Any]] = []
+    for item in ordered:
+        key = str(item.get("key"))
+        subtask = subtask_by_key.get(key)
+        analysis_item = analysis_by_key.get(key)
+        synthesis_item = synthesis_by_key.get(key)
+        records = (analysis_item or {}).get("records", [])
+        rejected = (analysis_item or {}).get("rejected", [])
+        changed_files = (synthesis_item or {}).get("changed_files", {})
+        members.append(
+            {
+                "key": key,
+                "type": str(
+                    item.get("type") or (subtask.member_type if subtask is not None else "") or ""
+                ),
+                "member_sha256": item.get("member_sha256")
+                or item.get("sha256")
+                or (subtask.member_sha256 if subtask is not None else None),
+                "subtask": (
+                    {
+                        "status": subtask.status,
+                        "attempts": subtask.attempts,
+                        "last_error": subtask.last_error,
+                        "updated_at": subtask.updated_at,
+                    }
+                    if subtask is not None
+                    else None
+                ),
+                "analysis": (
+                    {
+                        "status": analysis_item.get("status"),
+                        "records": len(records) if isinstance(records, list) else 0,
+                        "rejected": len(rejected) if isinstance(rejected, list) else 0,
+                    }
+                    if analysis_item is not None
+                    else None
+                ),
+                "synthesis": (
+                    {
+                        "status": synthesis_item.get("status"),
+                        "patches": len(synthesis_item.get("applied") or []),
+                        "changed_files": (
+                            len(changed_files) if isinstance(changed_files, dict) else 0
+                        ),
+                    }
+                    if synthesis_item is not None
+                    else None
+                ),
+            }
+        )
+    return members
 
 
 def _safe_task_id(value: str | None) -> str:
@@ -530,6 +658,195 @@ class EvolutionService:
             "artifacts": [],
             "evaluation": evaluation,
             "decision": decision,
+        }
+
+    def get_view(self, task_id: str) -> dict[str, Any]:
+        """一次返回任务详情页所需的全部数据（含五阶段原始 payload）。"""
+        with self._store() as store:
+            bundle = store.get_task_view_bundle(task_id)
+        task = bundle.task
+        context_record = bundle.context
+        context = context_record.context
+        stages = {item.stage: item for item in bundle.states}
+        payloads = {name: item.payload for name, item in stages.items()}
+        ingest = payloads.get("ingest") or {}
+        analysis = payloads.get("analysis")
+        synthesis = payloads.get("synthesis")
+        aggregate = payloads.get("aggregate")
+        evaluation = payloads.get("evaluation")
+        adoption = (evaluation or {}).get("adoption") if isinstance(evaluation, dict) else None
+        decision = (evaluation or {}).get("decision") if isinstance(evaluation, dict) else None
+        mode = str((context.get("request") or {}).get("mode") or self.config.mode)
+        stable_at = (
+            task.finished_at
+            or max((item.updated_at for item in bundle.states), default=None)
+            or task.created_at
+        )
+        try:
+            report = build_report_from_states(
+                task_id,
+                context=context,
+                ingest=ingest,
+                analysis=analysis,
+                synthesis=synthesis,
+                aggregate=aggregate,
+                evaluation=evaluation,
+                adoption=adoption,
+                mode=mode,
+                status=task.status,
+                decision=decision,
+                error=task.error_detail,
+                generated_at=stable_at,
+            )
+        except ValueError, TypeError:
+            report = None
+
+        stage_bytes = {name: item.payload_bytes for name, item in stages.items()}
+        stage_total = sum(stage_bytes.values())
+        job = self._jobs.get(task_id)
+        running = job is not None and not job.done()
+
+        digest = hashlib.sha256()
+        digest.update(b"evolution.task-view/1")
+        digest.update(f"{task.revision}".encode())
+        digest.update(
+            f"{context_record.schema_version}:{context_record.revision}:"
+            f"{context_record.context_sha256}".encode()
+        )
+        for name in _STAGE_ORDER:
+            item = stages.get(name)
+            if item is None:
+                continue
+            digest.update(f"{name}:{item.revision}:{item.status}:{item.payload_sha256}".encode())
+        etag = f'"sha256:{digest.hexdigest()}"'
+
+        return {
+            "schema_version": "evolution.task-view/1",
+            "task": {
+                "task_id": task.task_id,
+                "status": task.status,
+                "created_at": task.created_at,
+                "started_at": task.started_at,
+                "finished_at": task.finished_at,
+                "duration_ms": _duration_ms(task.started_at, task.finished_at),
+                "running_since": task.running_since,
+                "result_version": task.result_version,
+                "error_code": task.error_code,
+                "error_detail": task.error_detail,
+                "revision": task.revision,
+            },
+            "context": context,
+            "context_meta": {
+                "schema_version": context_record.schema_version,
+                "revision": context_record.revision,
+                "sha256": context_record.context_sha256,
+                "bytes": context_record.context_bytes,
+                "created_at": context_record.created_at,
+                "updated_at": context_record.updated_at,
+            },
+            "members": _build_members(context, bundle.subtasks, analysis, synthesis),
+            "subtasks": [
+                {
+                    "member_key": item.member_key,
+                    "member_type": item.member_type,
+                    "member_sha256": item.member_sha256,
+                    "status": item.status,
+                    "attempts": item.attempts,
+                    "last_error": item.last_error,
+                    "updated_at": item.updated_at,
+                }
+                for item in bundle.subtasks
+            ],
+            "stages": {
+                name: {
+                    "stage": name,
+                    "status": item.status,
+                    "revision": item.revision,
+                    "schema_version": item.schema_version,
+                    "payload_sha256": item.payload_sha256,
+                    "created_at": item.created_at,
+                    "updated_at": item.updated_at,
+                    "payload_bytes": item.payload_bytes,
+                    "payload": item.payload,
+                }
+                for name, item in stages.items()
+            },
+            "stage_order": list(_STAGE_ORDER),
+            "report": report,
+            "storage": {
+                "measure": "UTF-8 JSON bytes; excludes SQLite page overhead",
+                "rows": {
+                    "tasks": 1,
+                    "task_context": 1,
+                    "subtasks": len(bundle.subtasks),
+                    "task_state": len(bundle.states),
+                },
+                "bytes": {
+                    "context": context_record.context_bytes,
+                    "stages": stage_bytes,
+                    "stage_total": stage_total,
+                    "context_plus_stages": context_record.context_bytes + stage_total,
+                },
+            },
+            "capabilities": {
+                "start": task.status in {"created", "queued"} and not running,
+                "retry": task.status == "failed",
+                "cancel": task.status in _ACTIVE_STATUSES,
+                "adopt": decision == "adopt" and adoption is None,
+                "rollback": bool(task.result_version),
+                "refresh": True,
+                "download_artifacts": False,
+            },
+            "etag": etag,
+        }
+
+    def list_task_summaries(
+        self,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        """任务列表摘要 + cursor 分页；不加载阶段 payload。"""
+        if not (self.config.root / "evolution.db").is_file():
+            return {"items": [], "next_cursor": None}
+        decoded = _decode_cursor(cursor) if cursor else None
+        limit = max(1, min(limit, 200))
+        with self._store() as store:
+            rows = store.list_task_summaries(
+                limit=limit + 1,
+                cursor=decoded,
+                status=status,
+            )
+        has_more = len(rows) > limit
+        visible = rows[:limit]
+        next_cursor = None
+        if has_more and visible:
+            last = visible[-1]
+            next_cursor = _encode_cursor(str(last["created_at"]), str(last["task_id"]))
+        return {
+            "items": [
+                {
+                    "task_id": item["task_id"],
+                    "status": item["status"],
+                    "created_at": item["created_at"],
+                    "started_at": item["started_at"],
+                    "finished_at": item["finished_at"],
+                    "duration_ms": _duration_ms(item["started_at"], item["finished_at"]),
+                    "result_version": item["result_version"],
+                    "error_code": item["error_code"],
+                    "ability": {
+                        "full_name": item["ability_full_name"],
+                        "version": item["ability_version"],
+                    },
+                    "subtask_count": item["subtask_count"],
+                    "stage_count": item["stage_count"],
+                    "decision": item["decision"],
+                    "payload_bytes": item["payload_bytes"],
+                }
+                for item in visible
+            ],
+            "next_cursor": next_cursor,
         }
 
     async def start(self, task_id: str) -> dict[str, Any]:

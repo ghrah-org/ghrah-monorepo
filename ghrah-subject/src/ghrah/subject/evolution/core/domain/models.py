@@ -291,6 +291,7 @@ class TaskContextRecord:
     revision: int
     created_at: str
     updated_at: str
+    context_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +307,7 @@ class StateRecord:
     payload_sha256: str
     created_at: str
     updated_at: str
+    payload_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)

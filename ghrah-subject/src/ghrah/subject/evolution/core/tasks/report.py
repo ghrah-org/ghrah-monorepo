@@ -134,6 +134,7 @@ def build_report_from_states(
     status: str = "done",
     decision: str | None = None,
     error: str | None = None,
+    generated_at: str | None = None,
 ) -> dict[str, Any]:
     """从内存阶段对象生成 ``report.json`` 等价报告，不读写任务目录。"""
     ability = _as_mapping(context.get("ability"))
@@ -176,7 +177,7 @@ def build_report_from_states(
         notices.append(error)
     return {
         "task_id": task_id,
-        "generated_at": datetime.now(UTC).isoformat(),
+        "generated_at": generated_at or datetime.now(UTC).isoformat(),
         "mode": mode,
         "status": status,
         "decision": decision,
