@@ -1,6 +1,7 @@
 """装配固定 Agent 并通过 Kernel 提供 agents 与 messages 方案。"""
 
 import asyncio
+import os
 import signal
 import sqlite3
 from contextlib import AsyncExitStack
@@ -113,14 +114,16 @@ async def run() -> None:
         )
         serve = asyncio.create_task(provider.serve())
         loop = asyncio.get_running_loop()
-        loop.add_signal_handler(signal.SIGTERM, serve.cancel)
+        if os.name != "nt":
+            loop.add_signal_handler(signal.SIGTERM, serve.cancel)
         try:
             await serve
         except asyncio.CancelledError:
             if chat is not None and chat.task.done() and not chat.task.cancelled():
                 chat.task.result()
         finally:
-            loop.remove_signal_handler(signal.SIGTERM)
+            if os.name != "nt":
+                loop.remove_signal_handler(signal.SIGTERM)
 
 
 if __name__ == "__main__":

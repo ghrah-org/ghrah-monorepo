@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sqlite3
 from contextlib import suppress
 
@@ -54,32 +55,35 @@ class AgentControl:
         return await self._request("statuses", project_id, agent_ids=agent_ids)
 
     async def _request(self, action: str, project_id: str, **scope: str | list[str]) -> dict:
+        data = json.dumps(
+            {"action": action, "project_id": project_id, "token": self._token, **scope}
+        )
+        payload = data.encode() + b"\n"
         try:
             async with asyncio.timeout(10):
-                reader, writer = await asyncio.open_unix_connection(self._path)
-                try:
-                    writer.write(
-                        json.dumps(
-                            {
-                                "action": action,
-                                "project_id": project_id,
-                                "token": self._token,
-                                **scope,
-                            }
-                        ).encode()
-                        + b"\n"
-                    )
-                    await writer.drain()
-                    reply = json.loads(await reader.readline())
-                finally:
-                    writer.close()
-                    with suppress(OSError):
-                        await writer.wait_closed()
-        except (ValueError, OSError, TimeoutError) as exc:
+                reply = json.loads(await self._exchange(payload))
+                if not isinstance(reply, dict):
+                    raise ValueError("Init 管理回执须为对象")
+        except (ValueError, OSError, EOFError) as exc:
             raise ProviderFault("AGENT_CONTROL_UNAVAILABLE", "Init 管理结果未确认") from exc
         if not reply.get("ok"):
             raise ProviderFault("AGENT_CONTROL_FAILED", reply["error"])
         return reply["result"]
+
+    async def _exchange(self, payload: bytes) -> bytes:
+        if os.name == "nt":
+            from ghrah_kernel.windows_pipe import request_line
+
+            return await asyncio.to_thread(request_line, self._path, payload, timeout=8000)
+        reader, writer = await asyncio.open_unix_connection(self._path)
+        try:
+            writer.write(payload)
+            await writer.drain()
+            return await reader.readline()
+        finally:
+            writer.close()
+            with suppress(OSError):
+                await writer.wait_closed()
 
 
 class ProjectAgents:

@@ -1,10 +1,11 @@
 """Core 各领域共用的数据库独占和事务。"""
 
-import fcntl
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+
+from .file_lock import file_lock
 
 APPLICATION_ID = 0x47485243
 
@@ -14,9 +15,9 @@ def lock_database(database: Path) -> Iterator[Path]:
     """以解析后的数据库路径持有进程锁。"""
     database = database.resolve()
     database.parent.mkdir(parents=True, exist_ok=True)
-    with database.with_suffix(database.suffix + ".lock").open("ab") as lock:
+    with ExitStack() as resources:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            resources.enter_context(file_lock(database.with_suffix(database.suffix + ".lock")))
         except BlockingIOError as exc:
             raise ValueError("Core 数据根已有运行实例") from exc
         yield database

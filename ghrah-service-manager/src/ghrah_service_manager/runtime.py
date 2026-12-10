@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import os
 import secrets
 import sqlite3
 from contextlib import AsyncExitStack, ExitStack
@@ -109,11 +110,15 @@ async def run_system(
                 else None
             )
             root = Path(resources.enter_context(TemporaryDirectory(prefix="ghrah-manager-")))
-            agent_socket = root / "agents.sock"
+            agent_socket: Path | str = root / "agents.sock"
             agent_token = None
             agent_policy = distribution.project_agents
             agent_intents = None
             if agent_policy is not None:
+                if os.name == "nt":
+                    from ghrah_kernel.windows_pipe import pipe_address
+
+                    agent_socket = pipe_address()
                 distribution, agent_token = configure(distribution, agent_socket)
                 agent_intents = resources.enter_context(open_agent_intents(agent_policy.data_dir))
             configuration = root / "host.json"

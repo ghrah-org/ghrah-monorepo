@@ -1,12 +1,13 @@
 """Project 管理的版本化 SQLite 存储与写入回执。"""
 
-import fcntl
 import json
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+
+from ghrah.persistence.file_lock import file_lock
 
 APPLICATION_ID = 0x4748504A
 SCHEMA_VERSION = 9
@@ -169,9 +170,9 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
     """独占打开并在事务内升级 Subject 数据库。"""
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.with_suffix(".lock").open("ab") as lock:
+    with ExitStack() as resources:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            resources.enter_context(file_lock(path.with_suffix(".lock")))
         except BlockingIOError as exc:
             raise ValueError("Project 数据根已有运行实例") from exc
         with closing(sqlite3.connect(path, isolation_level=None, timeout=0.25)) as db:

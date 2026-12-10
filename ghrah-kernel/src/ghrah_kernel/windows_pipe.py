@@ -9,6 +9,7 @@ import ctypes
 import struct
 import threading
 from ctypes import wintypes
+from time import monotonic
 from uuid import uuid4
 
 from .wire import MAX_MESSAGE_BYTES, MessageTooLarge
@@ -144,6 +145,46 @@ def connect_pipe(address: str, *, overlapped: bool = True) -> WindowsPipe:
         address, _CLIENT_ACCESS, 0, 0, _winapi.OPEN_EXISTING, _OVERLAPPED if overlapped else 0, 0
     )
     return WindowsPipe(handle)
+
+
+def read_line(pipe: WindowsPipe, limit: int, timeout: int) -> bytes:
+    """在同一截止时间内读取一行有界管理消息。"""
+    deadline = monotonic() + timeout / 1000
+    data = bytearray()
+    while len(data) < limit:
+        remaining = int((deadline - monotonic()) * 1000)
+        if remaining <= 0:
+            raise TimeoutError("管道消息读取超时")
+        part = pipe.read(min(4096, limit - len(data)), timeout=remaining)
+        if not part:
+            raise EOFError("管理管道提前关闭")
+        data.extend(part)
+        if b"\n" in part:
+            return bytes(data).split(b"\n", 1)[0]
+    raise ValueError("管理协议消息超过长度上限")
+
+
+def request_line(address: str, payload: bytes, *, timeout: int = 3000) -> bytes:
+    """通过受限管道提交一行并读取一行回执。"""
+    deadline = monotonic() + timeout / 1000
+
+    def remaining() -> int:
+        budget = int((deadline - monotonic()) * 1000)
+        if budget <= 0:
+            raise TimeoutError("管理管道请求超时")
+        return budget
+
+    while True:
+        try:
+            pipe = connect_pipe(address)
+            break
+        except OSError as exc:
+            if exc.winerror != 231:  # ERROR_PIPE_BUSY
+                raise
+            _winapi.WaitNamedPipe(address, remaining())
+    with pipe:
+        pipe.write(payload, timeout=remaining())
+        return read_line(pipe, 1024 * 1024, remaining())
 
 
 class WindowsPipe:

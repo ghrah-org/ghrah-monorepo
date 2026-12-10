@@ -20,7 +20,7 @@ depends_on = ["ghrah-kernel"]
 [tasks.verify-inputs]
 phase = "prepare"
 backend = "command"
-argv = ["python3.15", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
+argv = ["uv", "run", "--no-project", "python", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
 
 [tasks.wheel]
 phase = "build"

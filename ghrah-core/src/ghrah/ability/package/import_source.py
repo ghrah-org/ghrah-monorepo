@@ -208,5 +208,5 @@ def prepare_source(
     draft = parse_definition(yaml.safe_dump(header, allow_unicode=True), source=filename)
     header.update(schema_version="2", members=[member.to_wire() for member in draft.to_members()])
     rendered = yaml.safe_dump(header, allow_unicode=True, sort_keys=False)
-    index.write_text(rendered, encoding="utf-8")
+    index.write_text(rendered, encoding="utf-8", newline="\n")
     return root, parse_definition(rendered, source=filename)

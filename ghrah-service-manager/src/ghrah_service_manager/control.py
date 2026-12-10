@@ -104,9 +104,9 @@ async def _request(path: str, action: str, service: str | None) -> dict:
         request["service"] = service
     payload = json.dumps(request).encode() + b"\n"
     if os.name == "nt":
-        from .windows_control import request_pipe
+        from ghrah_kernel.windows_pipe import request_line
 
-        return json.loads(await asyncio.to_thread(request_pipe, path, payload))
+        return json.loads(await asyncio.to_thread(request_line, path, payload))
     async with asyncio.timeout(15):
         reader, writer = await asyncio.open_unix_connection(path)
         try:

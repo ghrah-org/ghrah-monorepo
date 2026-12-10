@@ -103,5 +103,5 @@ def create_mcp_snapshot(declaration: McpDeclaration, tools: list[Tool]) -> Abili
     )
     text = yaml.safe_dump(document, sort_keys=True, allow_unicode=True)
     result = parse_definition(text, source=declaration.filename)
-    (declaration.source / "ability.yaml").write_text(text, encoding="utf-8")
+    (declaration.source / "ability.yaml").write_text(text, encoding="utf-8", newline="\n")
     return result

@@ -4,6 +4,8 @@
 
 """机制入口的高层客户端，业务 codec 仍只在 SDK 使用。"""
 
+import asyncio
+import os
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -189,7 +191,18 @@ class KernelClient:
         """组合 invoke/wait/close，不增加基础入口。"""
         invocation = await self.invoke(handle, action, arguments)
         try:
-            result = await self.wait(invocation)
+            if os.name == "nt" and action == "spawn" and handle == self.session.get("proc_handle"):
+                # 较慢的受管操作沿用同一次调用。单个 wait 的 ABI 预算仍为 3 秒。
+                async with asyncio.timeout(11):
+                    while True:
+                        try:
+                            result = await self.wait(invocation, timeout_ms=3000)
+                            break
+                        except RemoteError as exc:
+                            if exc.code != "WAIT_TIMEOUT":
+                                raise
+            else:
+                result = await self.wait(invocation)
             if result.error is not None:
                 raise RemoteError(result.error)
             if result.delivery_status != "DELIVERED":

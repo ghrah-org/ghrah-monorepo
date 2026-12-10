@@ -1,6 +1,5 @@
 """将已校验的 Ability ZIP 原子安装到 Core 的版本目录。"""
 
-import fcntl
 import os
 import shutil
 from dataclasses import dataclass
@@ -11,6 +10,7 @@ from tempfile import TemporaryDirectory
 import yaml
 from ghrah.ability.records import AbilityPackage, ToolSpec
 from ghrah.errors import CoreError
+from ghrah.persistence.file_lock import file_lock
 from mcp.types import Tool
 
 from .archive import ArchiveError, detect_format, extract_package
@@ -160,12 +160,8 @@ def install_package(root: Path, package: PreparedPackage) -> dict:
     _directory(namespace)
     _directory(slot)
     target, record = slot / version, slot / lock_filename(version)
-    fd = os.open(slot / ".install", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with file_lock(slot / ".install", blocking=True, nofollow=True):
         already = _publish(target, record, package)
-    finally:
-        os.close(fd)
     return {
         "full_name": identity.full_name,
         "version": version,

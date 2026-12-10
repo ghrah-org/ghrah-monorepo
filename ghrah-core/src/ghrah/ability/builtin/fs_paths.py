@@ -10,7 +10,7 @@ from uuid import uuid4
 from ghrah.errors import CoreError
 
 MAX_FILE_BYTES = 1_048_576
-DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+DIRECTORY = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 
 def parts(root: Path, path: str, *, file: bool = False) -> tuple[str, ...]:
@@ -30,6 +30,8 @@ def parts(root: Path, path: str, *, file: bool = False) -> tuple[str, ...]:
 @contextmanager
 def directory(root: Path, path: tuple[str, ...], *, create: bool = False) -> Iterator[int]:
     """逐段持有目录句柄，拒绝符号链接。"""
+    if os.name == "nt":
+        raise CoreError("SANDBOX_UNAVAILABLE", "当前平台未接通受限文件操作")
     fd = os.open(root.anchor, DIRECTORY)
     try:
         for segment in root.parts[1:]:

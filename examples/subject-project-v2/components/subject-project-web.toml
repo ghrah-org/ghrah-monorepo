@@ -12,7 +12,7 @@ source_inputs = [
     "ghrah-observer-web",
     "ghrah-web-style",
     "ghrah-subject/web",
-    "examples/subject-project-v2/build-web.sh",
+    "examples/subject-project-v2/build-web.mjs",
 ]
 
 [tasks.install]
@@ -22,8 +22,8 @@ backend = "pnpm"
 [tasks.shell]
 phase = "build"
 backend = "command"
-argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/observer-web", "ghrah-observer-web"]
-tools = { cp = "", pnpm = "", node = "" }
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/observer-web", "ghrah-observer-web"]
+tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 
 [artifacts.shell]
@@ -35,8 +35,8 @@ path = "assets"
 [tasks.style]
 phase = "build"
 backend = "command"
-argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/web-style", "ghrah-web-style"]
-tools = { cp = "", pnpm = "", node = "" }
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/web-style", "ghrah-web-style"]
+tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 
 [artifacts.style]
@@ -48,8 +48,8 @@ path = "assets"
 [tasks.subject]
 phase = "build"
 backend = "command"
-argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/subject-web", "ghrah-subject/web"]
-tools = { cp = "", pnpm = "", node = "" }
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web"]
+tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 
 [artifacts.subject]

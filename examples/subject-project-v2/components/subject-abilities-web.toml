@@ -13,7 +13,7 @@ source_inputs = [
     "ghrah-web-style",
     "ghrah-core/web",
     "ghrah-agentconf-client/web",
-    "examples/subject-project-v2/build-web.sh",
+    "examples/subject-project-v2/build-web.mjs",
 ]
 
 [tasks.install]
@@ -23,8 +23,8 @@ backend = "pnpm"
 [tasks.core]
 phase = "build"
 backend = "command"
-argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/core-ability-web", "ghrah-core/web"]
-tools = { cp = "", pnpm = "", node = "" }
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/core-ability-web", "ghrah-core/web"]
+tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 
 [artifacts.core]
@@ -36,8 +36,8 @@ path = "assets"
 [tasks.agentconf]
 phase = "build"
 backend = "command"
-argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/agentconf-client-web", "ghrah-agentconf-client/web"]
-tools = { cp = "", pnpm = "", node = "" }
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/agentconf-client-web", "ghrah-agentconf-client/web"]
+tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 
 [artifacts.agentconf]

@@ -5,7 +5,6 @@
 """由实例独占持有的普通服务开机策略。"""
 
 import logging
-import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -129,8 +128,6 @@ def _exists(path: Path) -> bool:
 
 def preflight(distribution: Distribution) -> None:
     """只读检查候选代的有效开机图，空实例不建库。"""
-    if os.name == "nt" and distribution.project_agents is not None:
-        raise ValueError("Windows 安装代尚未接通 Project Agent 控制通道")
     if distribution.policy_dir is None:
         return
     path = distribution.policy_dir / DATABASE
