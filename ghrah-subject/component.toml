@@ -56,7 +56,7 @@ actions = [
 
 [providers.subject.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish", "admit", "withdraw", "check_agent_start"]
+actions = ["publish", "admit", "withdraw", "check_agent_start", "publish_executor"]
 
 [providers.subject.bindings.project]
 path = "/scheme/project/default"
@@ -84,5 +84,15 @@ actions = ["resolve"]
 [providers.subject.bindings.project-agent-access]
 path = "/scheme/project-agent-access/default"
 scheme = "project-agent-access"
+scope = "system"
+namespace = "system"
+
+[providers.subject.schemes.workspace-tools]
+contract = "ghrah.subject.workspace-tools/v1"
+actions = ["execute", "plan"]
+
+[providers.subject.bindings.workspace-tools]
+path = "/scheme/subject/workspace-tools"
+scheme = "workspace-tools"
 scope = "system"
 namespace = "system"

@@ -3,17 +3,19 @@ from dataclasses import asdict
 import pytest
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.builtin.fs_tools import FilesystemTools
 from ghrah_core.ability.package.library import AbilityLibrary
 from ghrah_core.ability_records import ToolRef
 from ghrah_core.agent_directory import AgentTemplate
 from ghrah_core.errors import CoreError
+from ghrah_core.executor_registry import ExecutorRegistry
 from ghrah_subject.agent_runtime.ability_api import AbilityApi
+from ghrah_subject.workspace_tools import workspace_definitions
 
 
 def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
-        library = AbilityLibrary(core, None, core_tools, filesystem=FilesystemTools({}))
+        ExecutorRegistry(None, core.abilities.component_tools, workspace_definitions("subject"))
+        library = AbilityLibrary(core, None, core_tools)
         try:
             api = AbilityApi(core, library)
             members = {}
@@ -29,8 +31,8 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
                     break
             read = members["ghrah.fs", "read_file"]
             write = members["ghrah.fs", "write_file"]
-            assert read["requirement"] == "filesystem_scope"
-            assert write["requirement"] == "filesystem_write_approval"
+            assert read["kind"] == write["kind"] == "operation"
+            assert ("ghrah.fs", "delete_file") not in members
             assert not read["executable"] and not write["executable"]
             assert members["ghrah.core", "session_info"]["executable"]
             assert not members["ghrah.shell", "execute_command"]["executable"]

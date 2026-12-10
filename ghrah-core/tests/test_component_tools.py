@@ -72,7 +72,9 @@ class EchoHost:
         self.release = asyncio.Event()
         self.invalid_output = False
 
-    async def execute(self, ref, address, arguments):
+    async def execute(self, ref, address, arguments, approval, authorize):
+        assert approval is None
+        authorize()
         self.calls.append((ref, address, arguments))
         if self.block:
             self.entered.set()

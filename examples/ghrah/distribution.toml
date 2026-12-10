@@ -126,6 +126,7 @@ subject = "subject"
 port = 4112
 
 [settings.subject]
+executor_target = "core-abilities"
 template_management = true
 room_chat = true
 workspace_protected_roots = ["~/.agentconf"]
@@ -134,10 +135,9 @@ agentconf_catalog = "/scheme/agentconf/default"
 agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthropic.messages"]
 
 [settings.core-abilities]
+workspace_tool_host = "subject"
 agentconf_mcp = true
 workspace_mount = "/scheme/project/default"
-workspace_write_approval = true
-workspace_shell_approval = true
 
 [projections.observer.web-root]
 kind = "artifact"
@@ -223,9 +223,7 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 subject = "core-abilities"
 resource = "subject"
 actions = [
-    "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
-    "workspace_file_write_plan", "workspace_file_write_execute", "workspace_permission_preview",
-    "workspace_shell_execute", "room_attachment_read", "project_agent_turn_admission",
+    "workspace_run_start", "workspace_run_stop", "room_attachment_read", "project_agent_turn_admission",
     "project_agent_managed_message_send",
 ]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
@@ -297,3 +295,23 @@ target = "observer"
 register_binding = "registration"
 assets = { component = "subject-project-web", artifact = "subject" }
 placement = { parent = "subject-instance-settings", slot = "settings" }
+
+[services.subject.bindings.workspace-tools]
+path = "/scheme/subject/workspace-tools"
+scheme = "workspace-tools"
+
+[services.core-abilities.bindings.executors]
+path = "/scheme/core/executors"
+scheme = "executors"
+
+[[access]]
+subject = "subject"
+resource = "core-abilities"
+actions = ["register_executor"]
+reason = "Subject 发布发行版核定的 Workspace 执行器"
+
+[[access]]
+subject = "core-abilities"
+resource = "subject"
+actions = ["execute", "plan"]
+reason = "Core 调用已登记的 Subject Workspace 工具"

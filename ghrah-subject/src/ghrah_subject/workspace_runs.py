@@ -221,6 +221,14 @@ class WorkspaceRuns:
         running = self._runs.get((project_id, agent_id))
         return running.owner if running and running.instance_id == instance_id else None
 
+    def project_for(self, owner: str, agent_id: str, instance_id: str) -> str:
+        """从受信执行宿主和当前运行实例定位唯一的 Workspace 项目。"""
+        for project, agent in self._runs:
+            if agent == agent_id:
+                self.require(owner, project, agent, instance_id)
+                return project
+        raise SubjectError("ACCESS_DENIED", "Agent 没有有效的 Workspace 运行绑定")
+
     def stop(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> Write:
         """结束指定运行的路径绑定。"""
         self.require(owner, project_id, agent_id, instance_id)

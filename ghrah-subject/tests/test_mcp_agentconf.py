@@ -2,7 +2,7 @@ import pytest
 from agentconf import AgentsConfig
 from ghrah.errors import CoreError
 from ghrah.mcp.runtime import Endpoint
-from ghrah_subject.agent_runtime.ability_settings import ability_ports
+from ghrah_subject.agent_runtime.ability_settings import mcp_tools
 from ghrah_subject.agent_runtime.mcp_agentconf import AgentconfMcpSource
 
 URL = "https://example.test/mcp"
@@ -76,9 +76,7 @@ async def test_named_static_mcp_route_takes_priority(tmp_path, monkeypatch):
         raise CoreError("TOOL_UNAVAILABLE", "静态测试端点没有网络")
 
     monkeypatch.setattr(Endpoint, "connect", connect)
-    _, tools = ability_ports(
-        {"agentconf_db_path": str(database), "mcp_servers": {"shared": {"url": URL}}}, None
-    )
+    tools = mcp_tools({"agentconf_db_path": str(database), "mcp_servers": {"shared": {"url": URL}}})
     with pytest.raises(CoreError) as failure:
         await tools.discover("shared")
     assert failure.value.code == "MCP_UNAVAILABLE"

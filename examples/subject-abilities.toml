@@ -26,6 +26,7 @@ core-abilities = ["observer"]
 agentconf-client = ["observer"]
 
 [settings.subject]
+executor_target = "core-abilities"
 template_management = true
 room_chat = true
 data_dir = ".ghrah-data/subject-project"
@@ -38,12 +39,11 @@ agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthrop
 publish_web = true
 
 [settings.core-abilities]
+workspace_tool_host = "subject"
 agentconf_mcp = true
 data_dir = ".ghrah-data/core-management"
 ability_install_root = ".ghrah-data/abilities"
 workspace_mount = "/scheme/project/default"
-workspace_write_approval = true
-workspace_shell_approval = true
 publish_web = true
 
 [settings.observer]
@@ -215,9 +215,7 @@ actions = ["step"]
 subject = "core-abilities"
 resource = "subject"
 actions = [
-    "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
-    "workspace_file_write_plan", "workspace_file_write_execute",
-    "workspace_permission_preview", "workspace_shell_execute", "room_attachment_read",
+    "workspace_run_start", "workspace_run_stop", "room_attachment_read",
     "project_agent_turn_admission", "project_agent_managed_message_send",
 ]
 
@@ -229,3 +227,13 @@ actions = [
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
     "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
 ]
+
+[[access]]
+subject = "subject"
+resource = "core-abilities"
+actions = ["register_executor"]
+
+[[access]]
+subject = "core-abilities"
+resource = "subject"
+actions = ["execute", "plan"]

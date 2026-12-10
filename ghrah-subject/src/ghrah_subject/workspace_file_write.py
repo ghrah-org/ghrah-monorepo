@@ -8,10 +8,11 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from time import time
 
-from ghrah.ability.builtin import fs_paths
-from ghrah.ability.builtin.fs_tools import WorkspaceFileScope
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+
+from . import fs_paths
+from .fs_tools import WorkspaceFileScope
 
 # 目录关联策略变更后，旧计划的批准失效。
 _PLAN_VERSION = 2

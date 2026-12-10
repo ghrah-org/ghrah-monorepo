@@ -10,9 +10,8 @@ from uuid import uuid4
 
 import pytest
 from fixture_manifest import load_manifest
-from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import ToolRef
+from ghrah.ability.package.definition import parse_definition
+from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah.agents.directory import AgentTemplate
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -24,8 +23,9 @@ from ghrah_kernel.kernel.runtime import Kernel
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.wire import MessageConnection
 from ghrah_service_manager.services import ServiceManager
-from ghrah_subject.agent_runtime.ability_settings import ability_ports
 from ghrah_subject.agent_runtime.workspace import WorkspaceClient, call_provider
+from ghrah_subject.fs_tools import read as scoped_read
+from ghrah_subject.workspace_tools import workspace_definitions
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "/scheme/project/default"
@@ -149,18 +149,24 @@ actions = [
 
         adapter = WorkspaceClient(host, BASE, approve)
         isolated = WorkspaceClient(other_host, BASE)
-        filesystem, mcp = ability_ports({}, host, adapter)
         shell = ToolRef("ghrah.shell", "0.1.0", "execute_command")
-        read = ToolRef("ghrah.fs", "0.1.0", "read_file")
+        definition_source = next(
+            item
+            for item in workspace_definitions("subject")["subject"]["packages"]
+            if item["package"] == shell.package
+        )
+        operation = parse_definition(
+            Path(definition_source["definition"]).read_text(), source=shell.package
+        ).operations[shell.member]
         with open_core(tmp_path / "core.sqlite3", templates=[AgentTemplate("test")]) as core:
-            library = AbilityLibrary(
-                core,
-                None,
-                core_tools,
-                filesystem=filesystem,
-                mcp=mcp,
-                shell=adapter.shell_handler,
+            core.abilities.catalog.install(
+                AbilityPackage(
+                    shell.package,
+                    shell.version,
+                    (ToolSpec(shell.member, operation.description, operation.input_schema),),
+                )
             )
+            shell_handler = adapter.shell_handler(core, shell, operation.input_schema)
             agent = core.agents.create("agent", "test").agent_id
             run = core.agents.attach_run(agent, uuid4().hex)
             path = f"{BASE}/projects/{primary}/agents/{agent}/workspace"
@@ -195,15 +201,15 @@ actions = [
             with pytest.raises(CoreError, match="其他 Project"):
                 await WorkspaceClient(host, BASE).start(foreign, run)
             core.abilities.grant(agent, shell)
-            core.abilities.grant(agent, read)
-            assert (await core.abilities.execute_granted(run, read, {"file_path": "input"}))[
-                "content"
-            ] == "visible"
+            assert (
+                scoped_read(await adapter.file_scope(run), "read_file", {"file_path": "input"})[
+                    "content"
+                ]
+                == "visible"
+            )
 
             async def execute(command, **options):
-                return await core.abilities.execute_granted(
-                    run, shell, {"command": command, **options}
-                )
+                return await shell_handler(run, {"command": command, **options})
 
             preview = await adapter.preview(run)
             if (
@@ -312,7 +318,6 @@ actions = [
             new = core.agents.attach_run(agent, uuid4().hex)
             assert (await adapter.start(primary, new))["current"] == str(alternate)
             await adapter.stop(new)
-            library.close()
         await manager.shutdown()
         await admin.shutdown()
     finally:

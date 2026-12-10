@@ -7,8 +7,9 @@ from typing import Any
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool
 from ghrah.agents.ask import ASK, ASK_KIND, check_questions
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall
-from ghrah.agents.workspace_approval import APPROVAL_KINDS, approved_plan
+from ghrah.agents.tool_approval import ApprovedPlan, approved_plan
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
@@ -31,7 +32,7 @@ async def prepare_input(
     check: HumanInputPort | None,
     waits: HumanInputs,
     abilities: AbilityAccess,
-) -> InputRequest | dict | None:
+) -> InputRequest | dict | ApprovedPlan:
     """复用已完成的问答，或为受信效果生成需要答复的精确计划。"""
     key = (claim.turn.turn_id, item.step, item.position)
     if tool.ref == ASK:
@@ -45,20 +46,18 @@ async def prepare_input(
         check_questions(questions)
         return InputRequest(ASK_KIND, {"questions": questions})
 
-    kind = APPROVAL_KINDS[tool.ref]
+    kind = abilities.component_tools.approval_kind(tool.ref)
+    assert kind is not None
     decision = waits.decision(*key, kind=kind)
-    plan_id = approved_plan(decision)[0] if decision is not None else None
+    approval = approved_plan(decision) if decision is not None else None
     await _require_room(claim, check)
-    planner = abilities.managed_planner(tool.ref)
-    if planner is None:
-        raise CoreError("TOOL_UNAVAILABLE", "Workspace 试算入口不可用")
-    prompt = await planner(claim.run, item.call.arguments)
-    if plan_id is None:
+    address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
+    prompt = await abilities.component_tools.plan(tool.ref, address, item.call.arguments)
+    if approval is None:
         return InputRequest(kind, prompt)
-    if prompt["plan_id"] != plan_id:
-        raise CoreError("WORKSPACE_PLAN_CHANGED", "Workspace 执行计划已改变")
-    approved_plan(decision)
-    return None
+    if prompt["plan_id"] != approval.plan_id:
+        raise CoreError("WORKSPACE_PLAN_CHANGED", "工具执行计划已改变")
+    return approved_plan(decision)
 
 
 async def _require_room(claim: DeliveryClaim, check: HumanInputPort | None) -> None:

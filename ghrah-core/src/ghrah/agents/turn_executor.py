@@ -24,12 +24,12 @@ from ghrah.agents.managed_tools import (
 )
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.agents.turn_budget import TurnBudget
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
-from ghrah.agents.workspace_approval import APPROVAL_KINDS
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
@@ -354,10 +354,18 @@ class TurnExecutor:
         error = managed_tool_error(item, tool)
         if error is None and tool is not None and not self._abilities.trusted_managed(tool.ref):
             error = "TOOL_UNAVAILABLE"
-        answer = None
-        if error is None and tool is not None and (tool.ref == ASK or tool.ref in APPROVAL_KINDS):
-            answer, error = await self._prepare_tool_input(execution, signal, item, tool)
-        ready = {"error": error} if error is not None else answer
+        prepared = None
+        if (
+            error is None
+            and tool is not None
+            and (
+                tool.ref == ASK
+                or self._abilities.component_tools.approval_kind(tool.ref) is not None
+            )
+        ):
+            prepared, error = await self._prepare_tool_input(execution, signal, item, tool)
+        approval = prepared if isinstance(prepared, ApprovedPlan) else None
+        ready = {"error": error} if error is not None else prepared if approval is None else None
         with transaction(self._db):
             self._ledger.start(claim, item)
             execution.head = self._chains.step(
@@ -374,7 +382,9 @@ class TurnExecutor:
         address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
         token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
         try:
-            result = await signal.work(self._invoke_managed_tool(claim, tool, call, address))
+            result = await signal.work(
+                self._invoke_managed_tool(claim, tool, call, address, approval)
+            )
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
             value = result
@@ -402,7 +412,7 @@ class TurnExecutor:
 
     async def _prepare_tool_input(
         self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, tool: BoundTool
-    ) -> tuple[dict[str, JsonValue] | None, str | None]:
+    ) -> tuple[dict[str, JsonValue] | ApprovedPlan | None, str | None]:
         claim = execution.claim
         waits = self._messages.human_inputs
         try:
@@ -441,11 +451,22 @@ class TurnExecutor:
         raise _WaitingForInputError(turn)
 
     async def _invoke_managed_tool(
-        self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall, address: ManagedCallAddress
+        self,
+        claim: DeliveryClaim,
+        tool: BoundTool,
+        call: ToolCall,
+        address: ManagedCallAddress,
+        approval: ApprovedPlan | None,
     ) -> JsonValue | TurnCompletion:
         self._messages.require_claim(claim)
         return await self._abilities.execute(
-            claim.run, tool, call.arguments, managed=True, address=address
+            claim.run,
+            tool,
+            call.arguments,
+            managed=True,
+            address=address,
+            approval=approval,
+            check_claim=lambda: self._messages.require_claim(claim),
         )
 
     def _settle_managed_tool(

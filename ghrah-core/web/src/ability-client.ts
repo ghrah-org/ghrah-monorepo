@@ -19,7 +19,7 @@ export interface Member {
 
 export interface PackageVersion {
   version: string;
-  origin: "builtin" | "installed";
+  origin: "builtin" | "installed" | "component";
   operations: string[];
   skills: string[];
   problem: string | null;
@@ -117,7 +117,7 @@ function member(value: unknown): Member {
 
 function version(value: unknown): PackageVersion {
   const row = record(value);
-  if ((row.origin !== "builtin" && row.origin !== "installed") || !Array.isArray(row.operations)
+  if ((row.origin !== "builtin" && row.origin !== "installed" && row.origin !== "component") || !Array.isArray(row.operations)
     || !Array.isArray(row.skills) || typeof row.is_latest !== "boolean"
     || typeof row.shadowed_builtin !== "boolean") throw new TypeError("能力版本无效");
   return {

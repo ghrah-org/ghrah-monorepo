@@ -1,16 +1,19 @@
-"""Workspace 工具的审批类型与一次性执行前提。"""
+"""受管工具的持久审批与一次性执行前提。"""
 
+from dataclasses import dataclass
 from time import time
 
-from ghrah.ability.records import JsonValue, ToolRef
+from ghrah.ability.records import JsonValue
 from ghrah.errors import CoreError
 from ghrah.validation import text_value
 
-WORKSPACE_WRITE = ToolRef("ghrah.fs", "0.1.0", "write_file")
-WORKSPACE_WRITE_KIND = "workspace_write"
-WORKSPACE_SHELL = ToolRef("ghrah.shell", "0.1.0", "execute_command")
-WORKSPACE_SHELL_KIND = "workspace_shell"
-APPROVAL_KINDS = {WORKSPACE_WRITE: WORKSPACE_WRITE_KIND, WORKSPACE_SHELL: WORKSPACE_SHELL_KIND}
+
+@dataclass(frozen=True, slots=True)
+class ApprovedPlan:
+    """Core 从原调用的持久批准取得的计划及期限。"""
+
+    plan_id: str
+    expires_at: int
 
 
 def approval_answer(_prompt: dict, response: object) -> JsonValue:
@@ -26,7 +29,7 @@ def approval_answer(_prompt: dict, response: object) -> JsonValue:
     return response
 
 
-def approved_plan(decision: dict | None) -> tuple[str, int]:
+def approved_plan(decision: dict | None) -> ApprovedPlan:
     """读取仍有效的原调用批准及其冻结计划。"""
     if decision is None:
         raise CoreError("APPROVAL_REQUIRED", "原调用还没有持久审批")
@@ -37,4 +40,4 @@ def approved_plan(decision: dict | None) -> tuple[str, int]:
     expires_at = decision["expires_at"]
     if expires_at <= time():
         raise CoreError("APPROVAL_EXPIRED", "审批已经到期")
-    return decision["prompt"]["plan_id"], expires_at
+    return ApprovedPlan(decision["prompt"]["plan_id"], expires_at)

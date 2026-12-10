@@ -3,12 +3,7 @@
 from inspect import signature
 
 from ghrah.agents.ask import ASK_KIND, ask_answers
-from ghrah.agents.workspace_approval import (
-    APPROVAL_KINDS,
-    WORKSPACE_SHELL_KIND,
-    WORKSPACE_WRITE_KIND,
-    approval_answer,
-)
+from ghrah.agents.tool_approval import approval_answer
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.queries import RoomToolStatus
 from ghrah.communication.records import MessageBatchReceipt, RoomAddress, RoomTarget, TurnRecord
@@ -18,6 +13,8 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderResult
+
+from ..workspace_tools import WORKSPACE_SHELL_KIND, WORKSPACE_WRITE_KIND
 
 SCHEME = "project-room-messages"
 CONTRACT = "ghrah.project-room-messages/v1"
@@ -263,7 +260,7 @@ class RoomMessages:
         kind: str = ASK_KIND,
     ) -> ProviderResult:
         """提交答复并按原分支队首预约继续。"""
-        if kind != ASK_KIND and kind not in APPROVAL_KINDS.values():
+        if kind != ASK_KIND and kind not in (WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND):
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
         if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")

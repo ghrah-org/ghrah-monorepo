@@ -11,8 +11,8 @@ members:
   name: fs
   member: ghrah.fs.delete_file
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -58,13 +58,13 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/delete_file.py
+    path: ghrah/fs/0.1.0/operations/delete_file.py
 - namespace: ghrah
   name: fs
   member: ghrah.fs.edit_file
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -122,13 +122,13 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/edit_file.py
+    path: ghrah/fs/0.1.0/operations/edit_file.py
 - namespace: ghrah
   name: fs
   member: ghrah.fs.list_directory
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -235,13 +235,13 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/list_directory.py
+    path: ghrah/fs/0.1.0/operations/list_directory.py
 - namespace: ghrah
   name: fs
   member: ghrah.fs.move_file
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -299,13 +299,13 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/move_file.py
+    path: ghrah/fs/0.1.0/operations/move_file.py
 - namespace: ghrah
   name: fs
   member: ghrah.fs.read_file
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -374,13 +374,13 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/read_file.py
+    path: ghrah/fs/0.1.0/operations/read_file.py
 - namespace: ghrah
   name: fs
   member: ghrah.fs.search_files
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -489,13 +489,13 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/search_files.py
+    path: ghrah/fs/0.1.0/operations/search_files.py
 - namespace: ghrah
   name: fs
   member: ghrah.fs.write_file
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -552,4 +552,4 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/fs/operations/write_file.py
+    path: ghrah/fs/0.1.0/operations/write_file.py

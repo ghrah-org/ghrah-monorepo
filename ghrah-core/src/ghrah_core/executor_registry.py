@@ -1,6 +1,7 @@
 """把 Core 的执行器登记绑定到 Kernel 主体和精确服务实例。"""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 from ghrah.ability.component_tools import ComponentAbility, ComponentTools, ExecutorInstance
 from ghrah.ability.records import JsonValue, ToolRef
 from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
@@ -16,6 +18,8 @@ from ghrah_kernel.kernel_client import KernelClient
 
 ACTION = "register_executor"
 EXECUTE = "execute"
+PLAN = "plan"
+_UNAVAILABLE = {"STALE_REFERENCE", "INVALID_HANDLE", "PROVIDER_UNAVAILABLE", "REVOKED"}
 
 
 def fields(args: object, *keys: str) -> dict:
@@ -54,7 +58,13 @@ class ExecutorRegistry:
                 raise CoreError("INVALID_ARGUMENT", "执行器须交付至少一个核定的能力包")
             self._allowed[principal] = _Publisher(path, contract)
             for package in item["packages"]:
-                pkg = fields(package, "package", "version", "digest", "definition", "readonly")
+                if not isinstance(package, dict):
+                    raise CoreError("INVALID_ARGUMENT", "执行器定义必须使用配置表")
+                pkg = package.copy()
+                approvals = pkg.pop("approvals", {})
+                if not isinstance(approvals, dict):
+                    raise CoreError("INVALID_ARGUMENT", "审批成员必须使用配置表")
+                fields(pkg, "package", "version", "digest", "definition", "readonly")
                 source = ComponentAbility(
                     pkg["package"],
                     pkg["version"],
@@ -62,8 +72,10 @@ class ExecutorRegistry:
                     principal,
                     contract,
                     tuple(pkg["readonly"]),
+                    tuple(approvals.items()),
                 )
-                self._registry.register_definition(source, Path(pkg["definition"]).read_bytes())
+                path = Path(pkg["definition"])
+                self._registry.register_definition(source, path.read_bytes(), definition_path=path)
 
     def lifecycle(self, action: str, args: dict) -> bool:
         """消费 Service Manager 的接纳和撤回回执。"""
@@ -93,34 +105,95 @@ class ExecutorRegistry:
         if not isinstance(args["refs"], list):
             raise CoreError("INVALID_ARGUMENT", "执行器成员须为完整引用列表")
         refs = tuple(tool_ref(item) for item in args["refs"])
-        await self._close(await self._open(instance, publisher))
+        requires_plan = any(self._registry.approval_kind(ref) is not None for ref in refs)
+        actions = [EXECUTE, PLAN] if requires_plan else [EXECUTE]
+        await self._close(await self._open(instance, publisher, actions))
 
         async def execute(
-            ref: ToolRef, address: ManagedCallAddress, arguments: dict[str, JsonValue]
+            ref: ToolRef,
+            address: ManagedCallAddress,
+            arguments: dict[str, JsonValue],
+            approval: ApprovedPlan | None,
+            authorize: Callable[[], None],
         ) -> JsonValue:
-            handle = await self._open(instance, publisher)
+            payload = {"ref": asdict(ref), "address": address.wire(), "arguments": arguments}
+            if approval is not None:
+                payload["approval"] = asdict(approval)
+            handle = await self._open(instance, publisher, [EXECUTE])
             try:
-                return await self._caller.call(
-                    handle,
-                    EXECUTE,
-                    {"ref": asdict(ref), "address": address.wire(), "arguments": arguments},
-                )
-            except RemoteError as exc:
-                if exc.code in {
-                    "STALE_REFERENCE",
-                    "INVALID_HANDLE",
-                    "PROVIDER_UNAVAILABLE",
-                    "REVOKED",
-                }:
-                    raise CoreError("TOOL_UNAVAILABLE", "执行器实例不可用") from exc
-                raise CoreError(exc.code, str(exc)) from exc
+                authorize()
+                return await self._invoke(handle, EXECUTE, payload, effectful=approval is not None)
             finally:
                 await self._close(handle)
 
-        return self._registry.register(instance, publisher.contract, refs, execute)
+        async def plan(ref: ToolRef, address: ManagedCallAddress, arguments: dict) -> dict:
+            async with asyncio.timeout(5):
+                handle = await self._open(instance, publisher, [PLAN])
+                try:
+                    return await self._invoke(
+                        handle,
+                        PLAN,
+                        {
+                            "ref": asdict(ref),
+                            "address": address.wire(),
+                            "arguments": arguments,
+                        },
+                    )
+                finally:
+                    await self._close(handle)
 
-    async def _open(self, instance: ExecutorInstance, publisher: _Publisher) -> str:
-        opening = asyncio.create_task(self._caller.open_receipt(publisher.path, actions=[EXECUTE]))
+        return self._registry.register(
+            instance, publisher.contract, refs, execute, plan if requires_plan else None
+        )
+
+    async def _invoke(
+        self, handle: str, action: str, payload: dict, *, effectful: bool = False
+    ) -> JsonValue:
+        pending = asyncio.create_task(self._caller.invoke(handle, action, payload))
+        invocation = None
+        try:
+            invocation = await asyncio.shield(pending)
+            while True:
+                try:
+                    reply = await self._caller.wait(invocation)
+                    break
+                except RemoteError as exc:
+                    if exc.code != "WAIT_TIMEOUT":
+                        raise
+        except asyncio.CancelledError:
+            with suppress(RemoteError, OSError, TimeoutError):
+                invocation = invocation or await pending
+                await self._caller.cancel(invocation)
+            raise
+        except (RemoteError, OSError, TimeoutError) as exc:
+            if effectful:
+                raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认组件执行效果") from exc
+            raise CoreError("TOOL_UNAVAILABLE", "组件执行端口不可用") from exc
+        finally:
+            if invocation is not None:
+                await self._close(invocation)
+        no_effect = reply.effect_evidence in {"NOT_DISPATCHED", "PROVIDER_REPORTED_NO_EFFECT"}
+        delivered = reply.delivery_status == "DELIVERED"
+        if effectful and (
+            ((reply.error is not None or not delivered) and not no_effect)
+            or (
+                reply.error is None
+                and delivered
+                and reply.effect_evidence != "PROVIDER_REPORTED_EFFECT"
+            )
+        ):
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "组件执行回执缺少明确的效果证据")
+        if reply.error is not None:
+            code = "TOOL_UNAVAILABLE" if reply.error.code in _UNAVAILABLE else reply.error.code
+            raise CoreError(code, reply.error.message)
+        if not delivered:
+            raise CoreError("TOOL_UNAVAILABLE", "组件执行结果未能交付")
+        return reply.value
+
+    async def _open(
+        self, instance: ExecutorInstance, publisher: _Publisher, actions: list[str]
+    ) -> str:
+        opening = asyncio.create_task(self._caller.open_receipt(publisher.path, actions=actions))
         try:
             receipt = await asyncio.shield(opening)
         except asyncio.CancelledError:

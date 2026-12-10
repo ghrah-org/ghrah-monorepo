@@ -45,7 +45,7 @@ actions = [
 contract = "ghrah.service-lifecycle/v1"
 actions = [
     "publish_ui", "admit", "withdraw",
-    "check_agent_start",
+    "check_agent_start", "publish_executor",
 ]
 
 [schemes.agent-templates]
@@ -174,3 +174,7 @@ room-member-set-default-branch = { method = "POST", path = "/api/project-room/de
 room-chat-archive-history = { method = "POST", path = "/api/project-room/transcript/archive", action = "room_chat_archive_history" }
 room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond" }
 instance-storage-read = { method = "GET", path = "/api/subject/instance-storage", action = "instance_storage_read" }
+
+[schemes.workspace-tools]
+contract = "ghrah.subject.workspace-tools/v1"
+actions = ["execute", "plan"]

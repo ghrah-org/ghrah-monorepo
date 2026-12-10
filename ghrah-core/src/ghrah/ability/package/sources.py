@@ -25,7 +25,7 @@ class PackageVersion:
     namespace: str
     name: str | None
     version: str
-    origin: Literal["builtin", "installed"]
+    origin: Literal["builtin", "installed", "component"]
     root: Path
     lock_state: str
     problem: str | None = None

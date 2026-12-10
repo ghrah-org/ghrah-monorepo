@@ -17,7 +17,7 @@ from .activation import Instance, activate, withdraw_admissions
 from .agent_intents import AgentIntents
 from .bindings import BindingPublisher, PublicationConflictError
 from .manifest import Service
-from .observer_publication import ObserverPublications
+from .observer_publication import ServicePublications
 from .recovery import Recovery, retryable, start_job
 from .service_policy import BootPolicy
 
@@ -64,14 +64,7 @@ class ServiceManager:
         self._activation: dict[str, asyncio.Task] = {}
         self._unconfirmed: set[str] = set()
         self._recovery: dict[str, Recovery] = {}
-        self._ui = ObserverPublications(
-            {
-                key: service.observer_target
-                for key, service in services.items()
-                if service.observer_target
-            },
-            self._hook,
-        )
+        self._publications = ServicePublications(services, self._hook)
         self._booting = True
         self._closing = False
 
@@ -89,7 +82,7 @@ class ServiceManager:
                 await self._reserve_paths()
         if agent_subject is not None:
             await self._restore_agents(agent_subject)
-        await self._ui.initial()
+        await self._publications.initial()
         by_id = {
             record["domain_id"]: record
             for record in (await self.client.process_snapshot())["domains"]
@@ -105,7 +98,7 @@ class ServiceManager:
         """在变更边界读取服务状态及实例数量。"""
         async with self._lock:
             services = {
-                key: {**self._status(key), **self._ui.status(key)}
+                key: {**self._status(key), **self._publications.status(key)}
                 for key in self.services
                 if key != self.agent_template
             }
@@ -150,7 +143,7 @@ class ServiceManager:
         return {
             **status,
             **(recovery or Recovery()).snapshot(),
-            **self._ui.status(key),
+            **self._publications.status(key),
             "phase": phase,
             "enabled": enabled,
             "enabled_source": source,
@@ -372,7 +365,7 @@ class ServiceManager:
                 self._activation.pop(key, None)
                 self._starting.discard(key)
             self.failed.pop(key, None)
-            self._ui.ready(key, self._running[key])
+            self._publications.ready(key, self._running[key])
             return self._status(key, changed=True if agent or modern else None)
 
     async def _recover_spawn(
@@ -459,7 +452,7 @@ class ServiceManager:
     async def _remove(self, key: str) -> None:
         instance = self._running[key]
         instance.phase = "stopping"
-        self._ui.retire(key, instance)
+        self._publications.retire(key, instance)
         await self._withdraw_paths(instance)
         errors = await withdraw_admissions(self, key, instance)
         if self.namespace is not None:
@@ -564,7 +557,7 @@ class ServiceManager:
     async def shutdown(self) -> list[str]:
         """按成功启动的反序收束所有服务。"""
         self._closing = True
-        await self._ui.close()
+        await self._publications.close()
         for recovery in self._recovery.values():
             if recovery.wake is not None:
                 recovery.wake.set()

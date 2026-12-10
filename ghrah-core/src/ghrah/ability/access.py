@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from uuid import uuid4
 
 from ghrah.ability.catalog import AbilityCatalog, require_member
@@ -22,11 +22,10 @@ from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
-
-type ToolPlanner = Callable[[AgentRun, dict[str, JsonValue]], Awaitable[dict]]
 
 VISIBLE_TOOLS = """
 SELECT b.binding_id, b.name, b.package, b.version, b.member, m.description, m.parameters
@@ -70,7 +69,6 @@ class AbilityAccess:
         self._managed_declarations: frozenset[ToolRef] = frozenset()
         self._readonly: frozenset[ToolRef] = frozenset()
         self._effects: frozenset[ToolRef] = frozenset()
-        self._planners: dict[ToolRef, ToolPlanner] = {}
         self.catalog = AbilityCatalog(db)
         self.component_tools = ComponentTools(self.catalog)
 
@@ -82,7 +80,6 @@ class AbilityAccess:
         conversations: Iterable[ToolRef] = (),
         readonly: Iterable[ToolRef] = (),
         managed_effects: Iterable[ToolRef] = (),
-        managed_planners: Mapping[ToolRef, ToolPlanner] | None = None,
         managed_declarations: Iterable[ToolRef] = (),
     ) -> None:
         """替换能力声明、执行器及已捕获技能。"""
@@ -90,10 +87,7 @@ class AbilityAccess:
         self._skills = set(skills)
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
-        self._planners = {
-            ref: planner for ref, planner in (managed_planners or {}).items() if ref in handlers
-        }
-        self._effects = frozenset((set(managed_effects) | self._planners.keys()) & handlers.keys())
+        self._effects = frozenset(managed_effects) & handlers.keys()
         self._managed_declarations = (
             frozenset(managed_declarations) | self._readonly | self._effects
         )
@@ -101,10 +95,6 @@ class AbilityAccess:
     def managed_declarable(self, ref: ToolRef) -> bool:
         """核对 Core 是否认可该版本的受管工具声明。"""
         return ref in self._managed_declarations or self.component_tools.declares(ref)
-
-    def managed_planner(self, ref: ToolRef) -> ToolPlanner | None:
-        """返回受信宿主为当前工具提供的启动前试算入口。"""
-        return self._planners.get(ref)
 
     def trusted_managed(self, ref: ToolRef) -> bool:
         """检查当前是否装配经验证的受管入口。"""
@@ -295,6 +285,8 @@ class AbilityAccess:
         *,
         managed: bool = False,
         address: ManagedCallAddress | None = None,
+        approval: ApprovedPlan | None = None,
+        check_claim: Callable[[], object] | None = None,
     ) -> ToolOutcome:
         """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
         require_run(self._db, run)
@@ -312,7 +304,19 @@ class AbilityAccess:
             if self.component_tools.declares(ref):
                 if address is None:
                     raise CoreError("ABILITY_DENIED", "组件工具执行缺少受管调用地址")
-                return await self.component_tools.execute(ref, address, arguments)
+
+                def authorize() -> None:
+                    if check_claim is not None:
+                        check_claim()
+                    require_run(self._db, run)
+                    if not self._db.execute(
+                        VISIBLE_TOOLS + " AND b.binding_id = ?", (run.agent_id, bound.binding_id)
+                    ).fetchone():
+                        raise CoreError("ABILITY_DENIED", "受管工具授权或绑定已变更")
+
+                return await self.component_tools.execute(
+                    ref, address, arguments, approval=approval, authorize=authorize
+                )
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(

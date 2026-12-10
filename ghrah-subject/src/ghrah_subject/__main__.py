@@ -6,6 +6,7 @@ import os
 import sqlite3
 from contextlib import ExitStack
 
+from ghrah.errors import CoreError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -37,9 +38,13 @@ from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
 from .template_protocol import TemplateProtocol, model_endpoint_names
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
+from .workspace_tools import PUBLISH as PUBLISH_TOOLS
+from .workspace_tools import SCHEME as WORKSPACE_TOOL_SCHEME
+from .workspace_tools import WorkspaceTools
 from .workspaces import WorkspacePathError
 
 SCHEMES = [
+    WORKSPACE_TOOL_SCHEME,
     {
         "name": "project",
         "contract": "ghrah.projects/v1",
@@ -67,7 +72,7 @@ SCHEMES = [
     {
         "name": "lifecycle",
         "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "admit", "withdraw", "check_agent_start"],
+        "actions": ["publish", "admit", "withdraw", "check_agent_start", PUBLISH_TOOLS],
     },
 ]
 NODE = "project.management"
@@ -198,6 +203,9 @@ async def run() -> None:
                 if agent_routes
                 else None,
             )
+            tools = WorkspaceTools(
+                worker.caller, protocol.workspace_effects, config.get("executor_target")
+            )
             lifetime.callback(protocol.attachments.close)
             lifetime.callback(protocol.appearance.close)
             storage_report = (
@@ -213,7 +221,13 @@ async def run() -> None:
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]["name"]
-                if scheme == "agent-templates" and path == "/":
+                if (
+                    scheme == WORKSPACE_TOOL_SCHEME["name"]
+                    and path == "/"
+                    and tools.permits(context.principal)
+                ):
+                    resource = WORKSPACE_TOOL_SCHEME["name"]
+                elif scheme == "agent-templates" and path == "/":
                     resource = TEMPLATE_RESOURCE
                 elif scheme in ("project", AGENT_ACCESS_SCHEME):
                     resource = path
@@ -228,7 +242,11 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
-                    if scheme == AGENT_ACCESS_SCHEME:
+                    if scheme == WORKSPACE_TOOL_SCHEME["name"]:
+                        actions = sorted(
+                            set(WORKSPACE_TOOL_SCHEME["actions"]) & set(grant["allowed_actions"])
+                        )
+                    elif scheme == AGENT_ACCESS_SCHEME:
                         actions = (
                             [RESOLVE_AGENT] if RESOLVE_AGENT in grant["allowed_actions"] else []
                         )
@@ -274,6 +292,15 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
+                if action in WORKSPACE_TOOL_SCHEME["actions"]:
+                    try:
+                        return await tools.invoke(context, action, arguments)
+                    except (CoreError, SubjectError) as exc:
+                        raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                if action == PUBLISH_TOOLS:
+                    if context.principal != config["administrator"]:
+                        raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    return await tools.publish()
                 if action in ("admit", "withdraw", "check_agent_start"):
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")

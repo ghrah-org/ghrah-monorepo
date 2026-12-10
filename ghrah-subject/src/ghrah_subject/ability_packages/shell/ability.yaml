@@ -11,8 +11,8 @@ members:
   name: shell
   member: ghrah.shell.execute_command
   type: operation
-  version: null
-  ability_type: kernel
+  version: 0.1.0
+  ability_type: external
   axes:
     visible: true
     bind: true
@@ -55,6 +55,9 @@ members:
         working_dir:
           description: Working directory; empty when the caller omitted one
           type: string
+        receipt:
+          description: Subject execution receipt and observed effects.
+          type: object
       required:
       - exit_code
       - stdout
@@ -62,6 +65,7 @@ members:
       - timed_out
       - command
       - working_dir
+      - receipt
       type: object
     tags:
     - execution
@@ -74,9 +78,9 @@ members:
     resources: {}
     execution:
       mode: request
-      timeout_ms: 300000
+      timeout_ms: 305000
       cancellation: unsupported
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/shell/operations/execute_command.py
+    path: ghrah/shell/0.1.0/operations/execute_command.py

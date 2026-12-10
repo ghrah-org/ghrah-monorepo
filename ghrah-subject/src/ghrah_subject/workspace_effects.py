@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import time
 
-from ghrah.ability.builtin.fs_tools import WorkspaceFileScope
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
+from .fs_tools import WorkspaceFileScope, read
 from .linux_sandbox import (
     MountChangedError,
     Mounts,
@@ -49,6 +49,29 @@ def _shell_denied(receipt: dict, code: str, message: str, *, managed: bool) -> P
     return ProviderResult(
         {**receipt, "outcome": "denied", "reason": {"code": code, "message": message}}, "NO_EFFECT"
     )
+
+
+def shell_result(command: str, result: dict) -> dict:
+    """投影 Shell 输出和 Subject 的实际执行证据。"""
+    return {
+        "exit_code": result.get("exit_code", -1),
+        "stdout": result.get("stdout", ""),
+        "stderr": result.get("stderr", result.get("reason", {}).get("message", "")),
+        "timed_out": result.get("timed_out", False),
+        "command": command,
+        "working_dir": (result.get("actual") or {}).get("cwd", ""),
+        "receipt": {
+            key: value
+            for key, value in result.items()
+            if key
+            not in {
+                "exit_code",
+                "stdout",
+                "stderr",
+                "timed_out",
+            }
+        },
+    }
 
 
 class WorkspaceEffects:
@@ -163,6 +186,21 @@ class WorkspaceEffects:
             "write_roots": list(map(str, scope.write)),
             "revision": scope.revision,
         }
+
+    def tool_identity(self, owner: str, agent: str, instance: str) -> dict[str, str]:
+        """读取当前运行的项目和精确实例，供登记工具共用。"""
+        return {
+            "project_id": self._runs.project_for(owner, agent, instance),
+            "agent_id": agent,
+            "instance_id": instance,
+        }
+
+    def read_file_tool(
+        self, owner: str, *, agent: str, instance: str, member: str, arguments: dict
+    ) -> dict:
+        """在持有当前工作区授权的 Subject 进程内完成只读文件操作。"""
+        project = self._runs.project_for(owner, agent, instance)
+        return read(self._file_scope(owner, project, agent, instance), member, arguments)
 
     def preview(
         self,

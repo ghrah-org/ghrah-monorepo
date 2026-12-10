@@ -36,6 +36,12 @@ function pill(label: string, warning = false) {
   return h("span", { class: ["ability-pill", { "ability-pill-warn": warning }] }, label);
 }
 
+export const sourceLabels = { builtin: "内核件", component: "组件交付", installed: "已安装" } as const;
+
+export function packageSource(group: PackageGroup): keyof typeof sourceLabels {
+  return preferred(group)?.origin ?? (group.ability_type === "kernel" ? "builtin" : "installed");
+}
+
 export function packageCard(group: PackageGroup, state: CardState) {
   const title = group.title ?? group.full_name;
   const primary = preferred(group);
@@ -43,7 +49,7 @@ export function packageCard(group: PackageGroup, state: CardState) {
   const open = multi ? state.groups.has(group.full_name)
     : Boolean(primary && state.versions.has(versionKey(group.full_name, primary.version)));
   const problem = group.versions.find((version) => version.problem)?.problem;
-  const label = group.ability_type === "kernel" ? "内核件" : "已安装";
+  const label = sourceLabels[packageSource(group)];
   const sorted = [...group.versions].reverse();
   const hue = [...group.full_name].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % 360, 0);
   return h("li", { class: "ability-package", "data-open": open, key: group.full_name }, [

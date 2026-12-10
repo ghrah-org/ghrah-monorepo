@@ -320,7 +320,6 @@ dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
     { name = "pyyaml" },
-    { name = "regex" },
 ]
 
 [package.metadata]
@@ -331,7 +330,6 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
-    { name = "regex", specifier = ">=2026.9.29" },
 ]
 
 [[package]]
@@ -426,6 +424,7 @@ dependencies = [
     { name = "ghrah-core" },
     { name = "ghrah-kernel" },
     { name = "pydantic" },
+    { name = "regex" },
 ]
 
 [package.metadata]
@@ -435,6 +434,7 @@ requires-dist = [
     { name = "ghrah-core", editable = "ghrah-core" },
     { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "regex", specifier = ">=2026.9.29" },
 ]
 
 [[package]]
