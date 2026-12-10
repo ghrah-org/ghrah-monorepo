@@ -156,6 +156,8 @@ class ProjectAgents:
                 "TOOL_UNAVAILABLE",
                 "ABILITY_MEMBER_NOT_FOUND",
                 "TOOL_NAME_CONFLICT",
+                "INVALID_TOOL_NAME",
+                "INVALID_TOOL_SELECTION",
                 "SESSION_NAME_CONFLICT",
                 "BRANCH_NAME_CONFLICT",
                 "BRANCH_HEAD_CONFLICT",

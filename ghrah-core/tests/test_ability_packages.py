@@ -38,6 +38,8 @@ def test_only_builtin_workspace_reads_are_available_to_managed_turns(tmp_path, m
         with closing(
             AbilityLibrary(core, None, core_tools, filesystem=FilesystemTools(scopes, approve))
         ):
+            assert all(core.abilities.managed_declarable(ref) for ref in WORKSPACE_READ_TOOLS)
+            assert core.abilities.managed_declarable(write)
             assert not any(core.abilities.trusted_managed(ref) for ref in WORKSPACE_READ_TOOLS)
         filesystem = FilesystemTools(
             scopes, approve, workspace=workspace, workspace_active=lambda _agent: True
@@ -58,6 +60,7 @@ def test_only_builtin_workspace_reads_are_available_to_managed_turns(tmp_path, m
             )
             assert library.reload()
             assert not any(core.abilities.trusted_managed(ref) for ref in WORKSPACE_READ_TOOLS)
+            assert not any(core.abilities.managed_declarable(ref) for ref in WORKSPACE_READ_TOOLS)
 
 
 async def test_installed_versions_load_verified_python_and_skill(tmp_path, install_fixture):

@@ -22,6 +22,64 @@ _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 _WORKSPACE_READ = ToolRef("ghrah.fs", "0.1.0", "read_file")
 
 
+@pytest.mark.parametrize("mounted", [False, True])
+async def test_core_declares_the_same_branch_tool_with_or_without_workspace(tmp_path, mounted):
+    (tmp_path / "note.txt").write_text("对照", encoding="utf-8")
+
+    async def scope(_run):
+        return WorkspaceFileScope(tmp_path, (tmp_path,), (), 1)
+
+    class Model:
+        managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+        async def step_for_turn(self, inputs, tools, call_id):
+            assert [tool.name for tool in tools] == ["read_file"]
+            if isinstance(inputs[-1], Message):
+                return MeteredReply(
+                    call_id,
+                    "endpoint",
+                    "model",
+                    None,
+                    None,
+                    None,
+                    (ToolCall("read-note", "read_file", {"file_path": "note.txt"}),),
+                )
+            assert isinstance(inputs[-1], ToolResult)
+            assert inputs[-1].call_id == "read-note"
+            if mounted:
+                assert inputs[-1].value["content"] == "对照"
+            else:
+                assert inputs[-1].value == {"error": "TOOL_UNAVAILABLE"}
+            return "已收到回执"
+
+    filesystem = FilesystemTools({}, workspace=scope, workspace_active=lambda _: True)
+    with (
+        open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools, filesystem=filesystem if mounted else None)),
+    ):
+        agent = core.agents.create("Agent", "worker").agent_id
+        for ref in (_DIALOGUE, _WORKSPACE_READ):
+            core.abilities.grant(agent, ref)
+        core.abilities.bind(agent, "read_file", _WORKSPACE_READ)
+        context, _ = core.contexts.create(agent, "工具对照", "create")
+        target = core.messages.default_target(agent, context["session_id"])
+        snapshot = core.contexts.configuration(agent, context["session_id"], target.branch_id)
+        assert snapshot["tools"] == [
+            {
+                "name": "read_file",
+                "ref": asdict(_WORKSPACE_READ),
+                "declared": True,
+                "reason": None,
+                "executor_registered": mounted,
+            }
+        ]
+        run = core.agents.attach_run(agent, "instance")
+        core.messages.accept_external("viewer", target, Submission("read", "读取"))
+        claim = core.claim_next(run, 1)
+        turn = await core.run_claim(claim, Model(), TurnSignal())
+        assert turn.reply.text == "已收到回执"
+
+
 @pytest.mark.parametrize("active", [False, True], ids=["no-workspace", "rebind"])
 async def test_managed_workspace_requires_runtime_scope_and_current_binding(tmp_path, active):
     (tmp_path / "note.txt").write_text("未获当前调用授权的文件", encoding="utf-8")

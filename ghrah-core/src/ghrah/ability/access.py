@@ -15,6 +15,7 @@ from ghrah.ability.records import (
     ToolRef,
     ToolSpec,
     encode_tool_json,
+    valid_model_tool_name,
 )
 from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.retirement import require_live_agent
@@ -64,6 +65,7 @@ class AbilityAccess:
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._skills: set[ToolRef] = set()
         self._conversations: frozenset[ToolRef] = frozenset()
+        self._managed_declarations: frozenset[ToolRef] = frozenset()
         self._readonly: frozenset[ToolRef] = frozenset()
         self._effects: frozenset[ToolRef] = frozenset()
         self._planners: dict[ToolRef, ToolPlanner] = {}
@@ -78,8 +80,9 @@ class AbilityAccess:
         readonly: Iterable[ToolRef] = (),
         managed_effects: Iterable[ToolRef] = (),
         managed_planners: Mapping[ToolRef, ToolPlanner] | None = None,
+        managed_declarations: Iterable[ToolRef] = (),
     ) -> None:
-        """替换由当前宿主能力包发布的执行器及已捕获技能。"""
+        """替换能力声明、执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
         self._skills = set(skills)
         self._conversations = frozenset(conversations)
@@ -88,6 +91,13 @@ class AbilityAccess:
             ref: planner for ref, planner in (managed_planners or {}).items() if ref in handlers
         }
         self._effects = frozenset((set(managed_effects) | self._planners.keys()) & handlers.keys())
+        self._managed_declarations = (
+            frozenset(managed_declarations) | self._readonly | self._effects
+        )
+
+    def managed_declarable(self, ref: ToolRef) -> bool:
+        """核对 Core 是否认可该版本的受管工具声明。"""
+        return ref in self._managed_declarations
 
     def managed_planner(self, ref: ToolRef) -> ToolPlanner | None:
         """返回受信宿主为当前工具提供的启动前试算入口。"""
@@ -215,6 +225,10 @@ class AbilityAccess:
     def bind(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
         """为一个已获授权的工具成员配置模型可用的名字。"""
         identifier(name, "工具绑定名")
+        if self.managed_declarable(ref) and not valid_model_tool_name(name):
+            raise CoreError(
+                "INVALID_TOOL_NAME", "受管工具名仅支持 1 至 64 个字母、数字、下划线或连字符"
+            )
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
         with transaction(self._db) as db:
@@ -248,14 +262,27 @@ class AbilityAccess:
             == 1
         )
 
+    def authorized_tools(self, agent_id: str) -> tuple[BoundTool, ...]:
+        """读取 Agent 当前获授的持久工具绑定及定义。"""
+        require_agent(self._db, agent_id)
+        return tuple(
+            map(_bound_tool, self._db.execute(VISIBLE_TOOLS + " ORDER BY b.name", (agent_id,)))
+        )
+
     def tools(self, run: AgentRun) -> tuple[BoundTool, ...]:
         """投影本次运行已获授权且宿主可以执行的工具。"""
         require_run(self._db, run)
-        bound = map(
-            _bound_tool,
-            self._db.execute(VISIBLE_TOOLS + " ORDER BY b.name", (run.agent_id,)),
+        return tuple(
+            tool for tool in self.authorized_tools(run.agent_id) if self.executable(tool.ref)
         )
-        return tuple(tool for tool in bound if self.executable(tool.ref))
+
+    def has_tool_bindings(self, run: AgentRun) -> bool:
+        """判断本次运行是否有需要独占处理的工具绑定。"""
+        require_run(self._db, run)
+        return any(
+            self.managed_declarable(tool.ref) or self.executable(tool.ref)
+            for tool in self.authorized_tools(run.agent_id)
+        )
 
     async def execute(
         self,
@@ -273,8 +300,11 @@ class AbilityAccess:
         if row is None:
             raise CoreError("ABILITY_DENIED", "工具绑定已失效")
         ref = ToolRef(row["package"], row["version"], row["member"])
-        if managed and (ref != bound.ref or not self.trusted_managed(ref)):
-            raise CoreError("ABILITY_DENIED", "受管工具执行入口已变更")
+        if managed:
+            if ref != bound.ref or not self.managed_declarable(ref):
+                raise CoreError("ABILITY_DENIED", "受管工具声明已变更")
+            if not self.trusted_managed(ref):
+                raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(

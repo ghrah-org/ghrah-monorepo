@@ -6,8 +6,10 @@ import logging
 import sqlite3
 from dataclasses import asdict, dataclass
 
+from ghrah.ability.access import AbilityAccess
 from ghrah.agents.branch_configuration import BranchConfiguration
 from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
+from ghrah.agents.managed_tools import branch_tools, validate_tool_selection
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_executor import ToolModel
@@ -54,9 +56,11 @@ class ContextOperations:
         db: sqlite3.Connection,
         agents: AgentDirectory,
         messages: MessageService,
+        abilities: AbilityAccess,
         usage: ModelUsage,
     ) -> None:
-        self._db, self._agents, self._messages, self._usage = db, agents, messages, usage
+        self._db, self._agents, self._messages = db, agents, messages
+        self._abilities, self._usage = abilities, usage
 
     def recover(self) -> None:
         """新 Core 实例启动时结算上一进程尚未完成的压缩。"""
@@ -132,7 +136,9 @@ class ContextOperations:
         identifier(branch_id, "分支标识")
         with transaction(self._db):
             require_session(self._db, agent_id, session_id)
-            return self._messages.action_chains.configuration(session_id, branch_id).wire()
+            snapshot = self._messages.action_chains.configuration(session_id, branch_id)
+            tools = branch_tools(self._abilities, agent_id, snapshot.configuration)
+            return {**snapshot.wire(), "tools": [tool.wire(self._abilities) for tool in tools]}
 
     def configure(
         self,
@@ -159,9 +165,11 @@ class ContextOperations:
             if replay is not None:
                 return replay, False
             require_live_agent(self._db, agent_id)
-            snapshot, changed = self._messages.action_chains.configure(
-                session_id, branch_id, expected_head, config
-            )
+            chains = self._messages.action_chains
+            previous = chains.configuration(session_id, branch_id)
+            snapshot, changed = chains.configure(session_id, branch_id, expected_head, config)
+            if changed:
+                validate_tool_selection(self._abilities, agent_id, previous.configuration, config)
             value = snapshot.wire()
             self._remember(agent_id, request_id, "configure_branch", signature, "done", value)
             return value, changed

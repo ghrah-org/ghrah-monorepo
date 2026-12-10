@@ -1,6 +1,6 @@
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
@@ -11,6 +11,62 @@ from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+
+
+def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historical_reads(tmp_path):
+    with (
+        open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent = core.agents.create("Agent", "worker").agent_id
+        context, _ = core.contexts.create(agent, "工作上下文", "create")
+        session_id = context["session_id"]
+        (branch,) = core.action_chains.branches(agent, session_id)
+        scope = (agent, session_id, branch.branch_id)
+        ref = ToolRef("ghrah.core", "0.1.0", "session_info")
+        core.abilities.grant(agent, ref)
+        with pytest.raises(CoreError) as invalid_name:
+            core.abilities.bind(agent, "session.info", ref)
+        assert invalid_name.value.code == "INVALID_TOOL_NAME"
+        core.abilities.bind(agent, "session_info", ref)
+
+        initial = core.contexts.configuration(*scope)
+        assert initial["tools"][0]["reason"] == "TOOL_NOT_SELECTED"
+        binding = {"name": "session_info", "ref": asdict(ref)}
+        with pytest.raises(CoreError, match="ABILITY_NOT_SELECTED") as invalid_config:
+            core.contexts.configure(
+                *scope,
+                initial["head_node_id"],
+                {**initial["configuration"], "bindings": [binding]},
+                "bad-selection",
+            )
+        assert invalid_config.value.code == "INVALID_TOOL_SELECTION"
+        assert core.contexts.configuration(*scope) == initial
+
+        selected = {**initial["configuration"], "abilities": [asdict(ref)], "bindings": [binding]}
+        wrong_ref = asdict(ToolRef("ghrah.core", "0.2.0", "session_info"))
+        with pytest.raises(CoreError, match="BINDING_MISMATCH"):
+            core.contexts.configure(
+                *scope,
+                initial["head_node_id"],
+                {
+                    **selected,
+                    "abilities": [wrong_ref],
+                    "bindings": [{**binding, "ref": wrong_ref}],
+                },
+                "wrong-version",
+            )
+        saved, _ = core.contexts.configure(*scope, initial["head_node_id"], selected, "select")
+        assert core.contexts.configuration(*scope)["tools"][0]["declared"]
+        core.abilities.revoke(agent, ref)
+        revoked = core.contexts.configuration(*scope)
+        assert revoked["configuration"] == selected
+        assert revoked["tools"][0]["reason"] == "BINDING_UNAVAILABLE"
+        _, changed = core.contexts.configure(
+            *scope, saved["head_node_id"], {**selected, "system_prompt": "改提示词"}, "prompt"
+        )
+        assert changed
+        assert core.contexts.configuration(*scope)["tools"] == revoked["tools"]
 
 
 def test_reopen_replaces_old_session_seed_trigger_without_changing_data_version(tmp_path):

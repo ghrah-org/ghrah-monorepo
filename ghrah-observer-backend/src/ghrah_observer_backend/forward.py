@@ -6,6 +6,8 @@ from ghrah_kernel.kernel_client import KernelClient
 
 INPUT_ERRORS = {
     "INVALID_ARGUMENT": 400,
+    "INVALID_TOOL_NAME": 400,
+    "INVALID_TOOL_SELECTION": 400,
     "ACCESS_DENIED": 403,
     "ABILITY_DENIED": 403,
     "WORKSPACE_PATH_PROTECTED": 403,

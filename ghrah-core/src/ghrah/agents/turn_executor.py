@@ -352,6 +352,8 @@ class TurnExecutor:
             return self._settle_managed_tool(execution, item, value, error)
         tool = self._live_tool(claim, call.name)
         error = managed_tool_error(item, tool)
+        if error is None and tool is not None and not self._abilities.trusted_managed(tool.ref):
+            error = "TOOL_UNAVAILABLE"
         answer = None
         if error is None and tool is not None and (tool.ref == ASK or tool.ref in APPROVAL_KINDS):
             answer, error = await self._prepare_tool_input(execution, signal, item, tool)

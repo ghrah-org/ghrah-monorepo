@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ghrah.ability.builtin.fs_tools import FilesystemTools
+from ghrah.ability.builtin.fs_tools import WORKSPACE_READ_TOOLS, FilesystemTools
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
 from ghrah.agents.ask import ASK
@@ -24,6 +24,14 @@ if TYPE_CHECKING:
     from ghrah.mcp.runtime import McpTools
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
+_MANAGED_BUILTINS = (
+    ToolRef("ghrah.core", "0.1.0", "session_info"),
+    ASK,
+    *WORKSPACE_READ_TOOLS,
+    DIRECTED_SEND,
+    WORKSPACE_WRITE,
+    WORKSPACE_SHELL,
+)
 
 
 class AbilityLibrary:
@@ -92,18 +100,20 @@ class AbilityLibrary:
             and conversation_member(row, "conversation")
         )
         # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
+        declared = {
+            ref
+            for ref in _MANAGED_BUILTINS
+            if (row := loaded.get((ref.package, ref.version))) is not None
+            and row.origin == "builtin"
+            and row.problem is None
+            and row.definition is not None
+            and ref.member in row.definition.operations
+        }
         workspace_reads = self._filesystem.managed_read_tools() if self._filesystem else ()
         readonly = tuple(
             ref
             for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK, *workspace_reads)
-            if (package := loaded.get((ref.package, ref.version))) is not None
-            and package.origin == "builtin"
-        )
-        project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
-        effects = (
-            (DIRECTED_SEND,)
-            if project_package is not None and project_package.origin == "builtin"
-            else ()
+            if ref in declared
         )
         planners = {
             ref: planner
@@ -111,17 +121,16 @@ class AbilityLibrary:
                 (WORKSPACE_WRITE, self._filesystem.write_planner if self._filesystem else None),
                 (WORKSPACE_SHELL, self._shell_planner),
             )
-            if planner
-            and (package := loaded.get((ref.package, ref.version)))
-            and package.origin == "builtin"
+            if planner and ref in declared
         }
         self._core.abilities.replace_package_members(
             handlers,
             skills,
             conversations=conversations,
             readonly=readonly,
-            managed_effects=effects,
+            managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
             managed_planners=planners,
+            managed_declarations=declared,
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
@@ -204,12 +213,18 @@ class AbilityLibrary:
             return "conversation"
         return None
 
+    def configuration_kind(self, ref: ToolRef, agent_id: str | None = None) -> str | None:
+        """读取可配置的成员类型，保留有效受管声明及其绑定。"""
+        if self._core.abilities.managed_declarable(ref):
+            return "operation"
+        return self.member_status(ref, agent_id)
+
     def template_candidate(self, ref: ToolRef) -> dict | None:
         """查询模板可保存的成员及其授予前置条件。"""
         row = self._rows.get((ref.package, ref.version))
         kind = self.member_status(ref)
-        if ref.package == "ghrah.fs" and self._filesystem is not None:
-            requirement = self._filesystem.template_requirement(ref.member)
+        if ref.package == "ghrah.fs":
+            requirement = FilesystemTools.template_requirement(ref.member)
             if (
                 requirement is not None
                 and row is not None
@@ -224,6 +239,8 @@ class AbilityLibrary:
                 }
         if kind == "conversation":
             return {"kind": "operation", "executable": False, "requirement": "conversation_model"}
+        if kind is None and self._core.abilities.managed_declarable(ref):
+            return {"kind": "operation", "executable": False}
         if kind is None:
             return None
         return {"kind": kind, "executable": kind != "skill"}

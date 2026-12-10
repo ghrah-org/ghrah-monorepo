@@ -89,7 +89,11 @@ class Core:
         )
 
     def _turn_admission(self, run: AgentRun) -> TurnAdmission:
-        return TurnAdmission.EXCLUSIVE if self.abilities.tools(run) else TurnAdmission.SHARED
+        return (
+            TurnAdmission.EXCLUSIVE
+            if self.abilities.has_tool_bindings(run)
+            else TurnAdmission.SHARED
+        )
 
     async def run_claim(
         self,
@@ -138,7 +142,7 @@ def open_core(
         messages.human_inputs.maintain(recover=True)
         abilities = AbilityAccess(db, tools or {})
         usage = ModelUsage(db)
-        contexts = ContextOperations(db, agents, messages, usage)
+        contexts = ContextOperations(db, agents, messages, abilities, usage)
         contexts.recover()
         recover_branch_compactions(db)
         compactions = BranchCompactions(db, messages.action_chains, usage)

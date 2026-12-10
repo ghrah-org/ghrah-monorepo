@@ -130,7 +130,6 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
                 )
 
             await configure_paths([work, extra])
-            await call(_AGENT + "start", agent)
             for member in _TOOLS:
                 await call(_AGENT + "ability-grant", {**agent, "ref": _ref(member)})
                 await call(_AGENT + "ability-bind", {**agent, "ref": _ref(member), "name": member})
@@ -138,6 +137,22 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             baseline = await call(_AGENT + "branch-configuration", scope)
+            assert {item["name"]: item["reason"] for item in baseline["tools"]} == dict.fromkeys(
+                _TOOLS, "TOOL_NOT_SELECTED"
+            )
+            await call(
+                _AGENT + "branch-configure",
+                {
+                    **scope,
+                    "request_id": "invalid-selection",
+                    "expected_head": baseline["head_node_id"],
+                    "configuration": {
+                        **baseline["configuration"],
+                        "bindings": [{"name": "read_file", "ref": _ref("read_file")}],
+                    },
+                },
+                expected_error="INVALID_TOOL_SELECTION",
+            )
             await call(
                 _AGENT + "branch-configure",
                 {
@@ -151,6 +166,9 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
                     },
                 },
             )
+            updated = await call(_AGENT + "branch-configuration", scope)
+            assert [item["name"] for item in updated["tools"] if item["declared"]] == list(_TOOLS)
+            await call(_AGENT + "start", agent)
             address = {"project_id": room.project_id, "room_id": room.room_id}
 
             async def send(prompt):

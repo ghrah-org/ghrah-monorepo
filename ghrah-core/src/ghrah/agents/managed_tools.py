@@ -1,13 +1,12 @@
 """受管对话的工具选择与持久调用记录。"""
 
 import json
-import re
 import sqlite3
 from dataclasses import dataclass
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool, JsonValue, encode_tool_json
-from ghrah.agents.turn_contracts import TurnAdmission
+from ghrah.ability.records import BoundTool, JsonValue, encode_tool_json, valid_model_tool_name
+from ghrah.agents.branch_configuration import BranchBinding, BranchConfiguration
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim
 from ghrah.communication.turn_control import require_claim
@@ -16,20 +15,77 @@ from ghrah.persistence.database import transaction
 from jsonschema import Draft202012Validator
 
 
-def managed_tools(abilities: AbilityAccess, claim: DeliveryClaim) -> tuple[BoundTool, ...]:
-    """按已冻结的分支选择及实时有效授权声明受信的受管工具。"""
-    admission = TurnAdmission.EXCLUSIVE if claim.turn.delivery.exclusive else TurnAdmission.SHARED
-    if admission is TurnAdmission.SHARED:
-        return ()
-    config = claim.configuration.configuration
-    selected = {(item.name, item.ref) for item in config.bindings if item.ref in config.abilities}
-    return tuple(
-        tool
-        for tool in abilities.tools(claim.run)
-        if abilities.trusted_managed(tool.ref)
-        and (tool.name, tool.ref) in selected
-        and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tool.name)
+@dataclass(frozen=True, slots=True)
+class BranchTool:
+    """描述分支中的一个工具名及 Core 的声明决定。"""
+
+    binding: BranchBinding
+    tool: BoundTool | None
+    reason: str | None
+
+    def wire(self, abilities: AbilityAccess) -> dict:
+        """导出生效状态和独立的执行入口装配状态。"""
+        return {
+            **self.binding.model_dump(mode="json"),
+            "declared": self.tool is not None,
+            "reason": self.reason,
+            "executor_registered": abilities.trusted_managed(self.binding.ref),
+        }
+
+
+def branch_tools(
+    abilities: AbilityAccess, agent_id: str, config: BranchConfiguration
+) -> tuple[BranchTool, ...]:
+    """按分支快照和实时授权解析工具，供管理读面与模型共用。"""
+    current = {tool.name: tool for tool in abilities.authorized_tools(agent_id)}
+    selected = set(config.abilities)
+    rows = []
+    for binding in config.bindings:
+        bound = current.pop(binding.name, None)
+        reason = None
+        if binding.ref not in selected:
+            reason = "ABILITY_NOT_SELECTED"
+        elif bound is None:
+            reason = "BINDING_UNAVAILABLE"
+        elif bound.ref != binding.ref:
+            reason = "BINDING_MISMATCH"
+        elif not abilities.managed_declarable(binding.ref):
+            reason = "TOOL_NOT_MANAGED"
+        elif not valid_model_tool_name(binding.name):
+            reason = "INVALID_TOOL_NAME"
+        rows.append(BranchTool(binding, bound if reason is None else None, reason))
+    rows.extend(
+        BranchTool(BranchBinding(name=tool.name, ref=tool.ref), None, "TOOL_NOT_SELECTED")
+        for tool in current.values()
     )
+    return tuple(sorted(rows, key=lambda row: row.binding.name))
+
+
+def managed_tools(abilities: AbilityAccess, claim: DeliveryClaim) -> tuple[BoundTool, ...]:
+    """从领取所固定的分支工具中取出模型可以使用的声明。"""
+    if not claim.turn.delivery.exclusive:
+        return ()
+    rows = branch_tools(abilities, claim.run.agent_id, claim.configuration.configuration)
+    return tuple(row.tool for row in rows if row.tool is not None)
+
+
+def validate_tool_selection(
+    abilities: AbilityAccess,
+    agent_id: str,
+    before: BranchConfiguration,
+    after: BranchConfiguration,
+) -> None:
+    """拒绝新增的无效工具选择，允许保留原有历史问题。"""
+    if (before.abilities, before.bindings) == (after.abilities, after.bindings):
+        return
+    previous = {(row.binding, row.reason) for row in branch_tools(abilities, agent_id, before)}
+    for row in branch_tools(abilities, agent_id, after):
+        if (
+            row.reason is not None
+            and row.reason not in ("TOOL_NOT_SELECTED", "TOOL_NOT_MANAGED")
+            and (row.binding, row.reason) not in previous
+        ):
+            raise CoreError("INVALID_TOOL_SELECTION", f"工具 {row.binding.name}：{row.reason}")
 
 
 @dataclass(frozen=True, slots=True)

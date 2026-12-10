@@ -51,7 +51,7 @@ async def prepare_input(
     await _require_room(claim, check)
     planner = abilities.managed_planner(tool.ref)
     if planner is None:
-        raise CoreError("ABILITY_DENIED", "Workspace 试算入口已失效")
+        raise CoreError("TOOL_UNAVAILABLE", "Workspace 试算入口不可用")
     prompt = await planner(claim.run, item.call.arguments)
     if plan_id is None:
         return InputRequest(kind, prompt)

@@ -33,7 +33,7 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
             assert write["requirement"] == "filesystem_write_approval"
             assert not read["executable"] and not write["executable"]
             assert members["ghrah.core", "session_info"]["executable"]
-            assert ("ghrah.shell", "execute_command") not in members
+            assert not members["ghrah.shell", "execute_command"]["executable"]
             assert ("ghrah.cluster", "spawn_agent") not in members
             agent = core.agents.create("甲", "local")
             conversation = members["ghrah.core", "conversation"]
@@ -60,9 +60,11 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
                     "agent_id": agent.agent_id,
                     "ref": asdict(ToolRef("ghrah.fs", "0.1.0", key)),
                 }
-                assert api.invoke("ability_inspect", target).value["grantable"] is False
-                with pytest.raises(CoreError, match="能力成员尚未装配"):
-                    api.invoke("ability_grant", target)
+                status = api.invoke("ability_inspect", target).value
+                assert status["grantable"] and status["bindable"]
+                assert api.invoke("ability_grant", target).value == {"allowed": True}
+                assert api.invoke("ability_bind", {**target, "name": key}).value["name"] == key
+            assert [tool.name for tool in core.abilities.tools(run)] == ["end_task"]
         finally:
             library.close()
 
@@ -79,9 +81,9 @@ async def test_management_grants_change_the_real_runtime_tools(tmp_path):
             first_page = api.invoke("catalog_list", {}).value
             assert any(member["kind"] == "skill" for member in first_page["items"])
             tail = api.invoke("catalog_list", {"cursor": first_page["next_cursor"]}).value
-            assert [(item["package"], item["member"]) for item in tail["items"]] == [
-                ("ghrah.human_input", "ask")
-            ]
+            assert ("ghrah.human_input", "ask") in {
+                (item["package"], item["member"]) for item in tail["items"]
+            }
             assert tail["next_cursor"] is None
             target = {"agent_id": agent.agent_id, "ref": asdict(ref)}
             assert core.abilities.tools(run) == ()

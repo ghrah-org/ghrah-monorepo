@@ -17,6 +17,11 @@ type ToolHandler = Callable[[AgentRun, dict[str, JsonValue]], Awaitable[ToolOutc
 MAX_TOOL_BYTES = 32_768
 
 
+def valid_model_tool_name(value: object) -> bool:
+    """判断工具名能否用于模型函数声明。"""
+    return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value))
+
+
 def encode_tool_json(value: JsonValue) -> str:
     """按线上的 JSON 约束校验工具声明、入参或结果。"""
     try:
