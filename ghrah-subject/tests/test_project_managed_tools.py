@@ -170,9 +170,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             selection = {
                 "abilities": [_READ_REF, _EFFECT_REF],
                 "tool_mode": "override",
-                "bindings": [
-                    {"name": ref["member"], "ref": ref} for ref in (_READ_REF, _EFFECT_REF)
-                ],
+                "bindings": [{"name": _READ_REF["member"], "ref": _READ_REF}],
             }
             await configure(call, scope, "selected", **selection)
             await configure(

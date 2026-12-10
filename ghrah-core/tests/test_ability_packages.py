@@ -5,6 +5,7 @@ from runpy import run_path
 
 import pytest
 import yaml
+from ghrah.ability.execution.trust import ExecutablePin
 from ghrah.ability.package.sources import capture_packages
 from ghrah.ability.records import AbilityPackage, ToolSpec
 from ghrah.agents.managed_effects import DIRECTED_SEND
@@ -36,10 +37,16 @@ def test_core_without_subject_has_no_workspace_package(tmp_path):
 async def test_installed_versions_load_verified_python_and_skill(tmp_path, install_fixture):
     root = tmp_path / "installed"
     older_path = install_fixture(root, "0.2.0")
-    install_fixture(root, "0.10.0")
+    newer_path = install_fixture(root, "0.10.0")
+    pins = frozenset(
+        ExecutablePin(
+            ToolRef("example.report", path.name, "render"), tree_digest(collect_files(path))
+        )
+        for path in (older_path, newer_path)
+    )
     database = tmp_path / "core.sqlite3"
     with open_core(database, templates=(AgentTemplate("local"),)) as core:
-        library = AbilityLibrary(core, root, core_tools)
+        library = AbilityLibrary(core, root, core_tools, python_readonly=pins)
         try:
             groups = library.groups()
             assert groups["format"] == "ghrah.ability-control.package-groups.v1"
@@ -103,7 +110,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
             library.close()
 
     with open_core(database) as core:
-        library = AbilityLibrary(core, root, core_tools)
+        library = AbilityLibrary(core, root, core_tools, python_readonly=pins)
         try:
             assert library.groups()["groups"][0]["versions"][0]["problem"] == "definition_changed"
             assert all(

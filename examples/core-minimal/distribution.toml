@@ -50,6 +50,8 @@ scheme = "ability"
 [settings.core-runtime]
 model_url = "http://127.0.0.1:11434/v1/chat/completions"
 model_name = "local-model"
+# 由部署填写受信成员和脚本的精确引用及包摘要。
+execution_trust = { python_readonly = [], skill_scripts = [] }
 
 [projections.core-runtime.data-dir]
 kind = "instance-path"

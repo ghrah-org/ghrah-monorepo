@@ -1,0 +1,187 @@
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import asdict
+
+import pytest
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.ability.records import ToolRef
+from ghrah.ability.system_entries import (
+    BIND_MEMBER,
+    END_TASK,
+    EXECUTE_TOOL,
+    RECALL_CONTEXT,
+    UNBIND_MEMBER,
+)
+from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.chat.actor import Message
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+
+CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
+INFO = ToolRef("ghrah.core", "0.1.0", "session_info")
+
+
+class Model:
+    managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+    def __init__(self, calls, declared, results):
+        self.calls, self.declared, self.results = calls, declared, results
+        self.steps = 0
+
+    async def step_for_turn(self, inputs, tools, call_id):
+        self.steps += 1
+        assert {tool.name for tool in tools} == self.declared
+        if isinstance(inputs[-1], Message):
+            return MeteredReply(call_id, "test", "model", None, None, None, self.calls)
+        assert self.results is not None
+        assert {item.call_id: item.value for item in inputs if isinstance(item, ToolResult)} == (
+            self.results
+        )
+        return "已结算"
+
+
+async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_path):
+    with (
+        open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        agent = core.agents.create("Agent", "worker").agent_id
+        for ref in (CONVERSATION, INFO, BIND_MEMBER, EXECUTE_TOOL):
+            core.abilities.grant(agent, ref)
+        session = core.contexts.create(agent, "继承分支", "create")[0]["session_id"]
+        target = core.messages.default_target(agent, session)
+        scope = agent, session, target.branch_id
+        run = core.agents.attach_run(agent, "worker")
+        bind = ToolCall("bind", BIND_MEMBER.member, {"ref": asdict(INFO), "name": "inspect"})
+        unbind = ToolCall("unbind", UNBIND_MEMBER.member, {"ref": asdict(INFO), "name": "inspect"})
+        recursive = ToolCall(
+            "recursive",
+            EXECUTE_TOOL.member,
+            {"ref": asdict(BIND_MEMBER), "arguments": bind.arguments},
+        )
+
+        async def next_claim(key):
+            core.messages.accept_external("viewer", target, Submission(key, "工具配置"))
+            return core.claim_next(run, 1)
+
+        def declared(branch_scope):
+            snapshot = core.contexts.configuration(*branch_scope)
+            return {item["name"] for item in snapshot["tools"] if item["declared"]}
+
+        claim = await next_claim("bind")
+        core.abilities.grant(agent, UNBIND_MEMBER)
+        first = Model(
+            (bind, recursive),
+            {"bind_member", "execute_tool"},
+            {
+                "bind": {"name": "inspect", "changed": True},
+                "recursive": {"error": "ABILITY_DENIED"},
+            },
+        )
+        assert (await core.run_claim(claim, first, TurnSignal())).reply.text == "已结算"
+        assert declared(scope) == {"bind_member", "unbind_member", "execute_tool", "inspect"}
+        bound = core.abilities.binding_snapshot(agent)["bindings"][0]
+
+        initial = core.contexts.configuration(*scope)
+        fork, _ = core.contexts.fork(*scope, initial["head_node_id"], "显式分支", "fork")
+        fork_scope = agent, session, fork["branch_id"]
+        config = core.contexts.configuration(*fork_scope)
+        core.contexts.configure(
+            *fork_scope,
+            config["head_node_id"],
+            {
+                **config["configuration"],
+                "tool_mode": "override",
+                "abilities": [asdict(INFO)],
+                "bindings": [bound],
+            },
+            "override",
+        )
+        second = Model(
+            (unbind,),
+            {"bind_member", "unbind_member", "execute_tool", "inspect"},
+            {"unbind": {"name": "inspect", "changed": True}},
+        )
+        assert (
+            await core.run_claim(await next_claim("unbind"), second, TurnSignal())
+        ).reply.text == "已结算"
+        assert core.abilities.binding_snapshot(agent)["bindings"] == []
+        assert "inspect" not in declared(scope)
+        assert "inspect" in declared(fork_scope)
+        assert core.abilities.explain(agent, INFO).allowed
+
+        revoked = await next_claim("revoked")
+        core.abilities.revoke(agent, BIND_MEMBER)
+        model = Model(
+            (bind,),
+            {"bind_member", "unbind_member", "execute_tool"},
+            {"bind": {"error": "ABILITY_DENIED"}},
+        )
+        assert (await core.run_claim(revoked, model, TurnSignal())).reply.text == "已结算"
+        assert core.abilities.binding_snapshot(agent)["bindings"] == []
+        recall = library.member(RECALL_CONTEXT)
+        assert recall["requirement"] == "branch_context"
+        assert recall["registered"] and not recall["managed_executor_registered"]
+
+
+@pytest.mark.parametrize("withdraw", [False, True])
+async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path, withdraw):
+    database = tmp_path / "core.sqlite3"
+    with (
+        open_core(database, templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent = core.agents.create("Agent", "worker").agent_id
+        refs = (
+            (END_TASK, BIND_MEMBER, INFO, CONVERSATION)
+            if withdraw
+            else (END_TASK, BIND_MEMBER, INFO)
+        )
+        for ref in refs:
+            core.abilities.grant(agent, ref)
+        core.abilities.bind(agent, "finish", END_TASK)
+        session = core.contexts.create(agent, "终止分支", "create")[0]["session_id"]
+        target = core.messages.default_target(agent, session)
+        run = core.agents.attach_run(agent, "worker")
+        pending = core.messages.accept_external(
+            "viewer", target, Submission("request", "结束任务")
+        ).turn
+        claim = core.claim_next(run, 1)
+        if withdraw:
+            core.abilities.revoke(agent, END_TASK)
+        end = ToolCall("finish", "finish", {"summary": "原始结算文本"})
+        later = ToolCall("late", BIND_MEMBER.member, {"ref": asdict(INFO)})
+        model = Model(
+            (end,) if withdraw else (end, later),
+            {"finish", "bind_member"},
+            {"finish": {"error": "ABILITY_DENIED"}} if withdraw else None,
+        )
+        result = await core.run_claim(claim, model, TurnSignal())
+        assert result.reply.text == ("已结算" if withdraw else "原始结算文本")
+        assert model.steps == (2 if withdraw else 1)
+        assert all(
+            binding["name"] != "session_info"
+            for binding in core.abilities.binding_snapshot(agent)["bindings"]
+        )
+        assert core.claim_next(run, 1) is None
+    with open_core(database) as core, closing(sqlite3.connect(database)) as db:
+        assert core.messages.turn(agent, pending.turn_id) == result
+        if not withdraw:
+            rows = db.execute(
+                "SELECT call_id, state, result FROM managed_tool_calls "
+                "WHERE turn_id = ? ORDER BY position",
+                (pending.turn_id,),
+            ).fetchall()
+            assert [(call, state) for call, state, _ in rows] == [
+                ("finish", "returned"),
+                ("late", "pending"),
+            ]
+            assert json.loads(rows[0][2]) == {"response": "原始结算文本"}
+        assert db.execute(
+            "SELECT count(*) FROM messages WHERE sender_turn_id = ?", (pending.turn_id,)
+        ).fetchone() == (1,)

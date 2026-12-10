@@ -10,8 +10,15 @@ from types import ModuleType
 from uuid import uuid4
 
 from ghrah.ability.execution.execution_services import ExecutionServices
-from ghrah.ability.execution.invocation import InvocationIdentity, MemberReference, OperationCall
-from ghrah.ability.records import JsonValue, ToolHandler
+from ghrah.ability.execution.invocation import (
+    HostInvocation,
+    InvocationIdentity,
+    MemberReference,
+    OperationCall,
+    SourceTool,
+)
+from ghrah.ability.execution.trust import ExecutablePin
+from ghrah.ability.records import JsonValue, ToolRef
 from ghrah.agents.directory import AgentRun
 from ghrah.errors import CoreError
 from ghrah.types.results import ActionOutcome, ActionResult
@@ -25,8 +32,11 @@ from .sources import PackageVersion
 class InstalledRuntime:
     """由 Core 装配已安装代码，隔离不同包和版本的 Python 模块名。"""
 
-    def __init__(self, agent_name: Callable[[str], str]) -> None:
+    def __init__(
+        self, agent_name: Callable[[str], str], readonly: frozenset[ExecutablePin] = frozenset()
+    ) -> None:
         self._agent_name = agent_name
+        self._readonly = readonly
         self._modules: dict[tuple[str, str], ModuleType] = {}
         self._names: set[str] = set()
 
@@ -37,23 +47,37 @@ class InstalledRuntime:
         self._names.clear()
         self._modules.clear()
 
+    def permits(
+        self, version: PackageVersion, ref: ToolRef, operation: OperationDefinition
+    ) -> bool:
+        """核对部署许可和只读契约，许可缺失时不加载 Python。"""
+        return bool(
+            version.digest
+            and ExecutablePin(ref, version.digest) in self._readonly
+            and operation.entry is not None
+            and not operation.effects
+            and not operation.resources.get("paths")
+            and not any(operation.permissions.values())
+        )
+
     def handler(
-        self, version: PackageVersion, key: str, operation: OperationDefinition
-    ) -> ToolHandler | None:
-        """给有本地执行入口且无需未装配权限端口的成员绑定适配器。"""
-        if (
-            operation.entry is None
-            or operation.resources.get("paths")
-            or any(operation.permissions.values())
-        ):
+        self, version: PackageVersion, ref: ToolRef, operation: OperationDefinition
+    ) -> SourceTool | None:
+        """为受信本地 Operation 装配同一精确版本的运行端口。"""
+        if not self.permits(version, ref, operation):
             return None
+        assert operation.entry is not None
         relative = operation.entry.path
         assert version.digest is not None
         digest = version.digest
 
-        async def invoke(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
+        async def invoke(
+            run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation | None = None
+        ) -> JsonValue:
             if not version.available():
                 raise CoreError("TOOL_UNAVAILABLE", "安装版本已撤回或摘要已改变")
+            if invocation is not None:
+                invocation.authorize()
             try:
                 module = self._operation(version, relative, operation)
             except (ValueError, OSError, ImportError, SyntaxError) as exc:
@@ -66,11 +90,11 @@ class InstalledRuntime:
                 member=MemberReference(
                     instance_id=version.full_name,
                     alias=version.name or version.namespace,
-                    member=key,
+                    member=ref.member,
                     version_digest=digest,
                 ),
                 arguments=checked,
-                tool_call_id=uuid4().hex,
+                tool_call_id=invocation.call_id if invocation is not None else uuid4().hex,
                 identity=InvocationIdentity(
                     agent=run.agent_id,
                     run=run.instance_id,
@@ -80,6 +104,8 @@ class InstalledRuntime:
             )
             try:
                 async with asyncio.timeout(operation.execution.timeout_ms / 1000):
+                    if invocation is not None:
+                        invocation.authorize()
                     result = await module.execute(call, ExecutionServices())
                 if (
                     not isinstance(result, ActionResult)

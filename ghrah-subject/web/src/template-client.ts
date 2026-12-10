@@ -12,6 +12,7 @@ export type AbilityChoice = AbilityRef & {
   description: string;
   requirement: AbilityRequirement | null;
   declarable: boolean;
+  bindable: boolean;
 };
 export type TemplateCursor = { template_id: string; revision: number };
 export type TemplateSummary = TemplateCursor & {
@@ -106,7 +107,11 @@ function abilityChoice(value: unknown): AbilityChoice {
   if (requirement !== null && (ref.kind !== "operation" || requirement !== "conversation_model")) {
     throw new TypeError("能力前置条件无效");
   }
-  return { ...ref, description: string(item.description), requirement, declarable: item.declarable === true };
+  const declarable = item.declarable === true;
+  return {
+    ...ref, description: string(item.description), requirement, declarable,
+    bindable: item.bindable === undefined ? declarable : item.bindable === true,
+  };
 }
 
 function template(value: unknown): Template {

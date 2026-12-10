@@ -31,11 +31,13 @@ class Output(BaseModel, extra="forbid"):
     text: str
 
 async def execute(call, services):
+    if call.arguments["text"] == "call-id":
+        return ActionResult(ActionOutcome.SUCCESS, {"text": call.tool_call_id})
     return ActionResult(ActionOutcome.SUCCESS, {"text": PREFIX + call.arguments["text"]})
 """
 
 
-def install_fixture(root: Path, version: str) -> Path:
+def install_fixture(root: Path, version: str, *, with_scripts: bool = False) -> Path:
     """创建一个 Operation 和两个 Skill 的旧版安装。"""
     package = "example/report"
     target = root / package / version
@@ -74,6 +76,29 @@ def install_fixture(root: Path, version: str) -> Path:
             attachment.parent.mkdir()
             attachment.write_text(role, encoding="utf-8")
             resources[role] = {"example": {"path": relative, "media_type": "text/markdown"}}
+        if with_scripts and key == "report-guide":
+            scripts = target / f"skills/{key}/scripts"
+            scripts.mkdir()
+            examples = {
+                "render": (
+                    "import json, os, sys\n"
+                    "request = json.load(sys.stdin)\n"
+                    "assert request['protocol'] == 'ghrah.skill-script.request.v1'\n"
+                    "assert request['tool_call_id'] == 'script'\n"
+                    "data = request['arguments']\n"
+                    "secret = bool(os.getenv('GHRAH_TEST_SECRET'))\n"
+                    "print(json.dumps({'result': data['value'], 'secret': secret}))\n"
+                ),
+                "slow": "import time\ntime.sleep(30)\n",
+                "large": "print('x' * 100000)\n",
+                "other": "print('{}')\n",
+            }
+            for name, body in examples.items():
+                (scripts / f"{name}.py").write_text(body)
+            resources["scripts"] = {
+                name: {"path": f"skills/{key}/scripts/{name}.py", "media_type": "text/x-python"}
+                for name in examples
+            }
         members.append(
             {
                 **identity,

@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
@@ -52,6 +52,7 @@ class RoomToolStatus(TypedDict):
     name: str
     state: str
     error: str | None
+    target_ref: NotRequired[dict[str, str]]
 
 
 def turn_record(row: sqlite3.Row) -> TurnRecord:
@@ -300,11 +301,13 @@ def room_tool_statuses(
     if not turn_ids:
         return {}
     rows = db.execute(
-        """SELECT c.turn_id, c.call_id, c.tool_name,
+        """SELECT c.turn_id, c.call_id, c.tool_name, c.target_ref,
                   CASE WHEN effect.message_id IS NULL THEN c.error_code END AS error_code,
                   CASE
                     WHEN effect.message_id IS NOT NULL THEN 'completed'
                     WHEN c.error_code IN ('TOOL_INTERRUPTED', 'TOOL_EFFECT_UNKNOWN') THEN 'unknown'
+                    WHEN c.error_code IS NOT NULL
+                         AND json_extract(c.result, '$.effect') = 'unknown' THEN 'unknown'
                     WHEN c.error_code IS NOT NULL THEN 'failed'
                     WHEN c.state = 'returned' THEN 'completed'
                     WHEN c.state = 'running' THEN CASE
@@ -328,12 +331,14 @@ def room_tool_statuses(
     )
     calls: dict[str, list[RoomToolStatus]] = {}
     for row in rows:
-        calls.setdefault(row["turn_id"], []).append(
-            {
-                "call_id": row["call_id"],
-                "name": row["tool_name"],
-                "state": row["display_state"],
-                "error": row["error_code"],
-            }
-        )
+        status: RoomToolStatus = {
+            "call_id": row["call_id"],
+            "name": row["tool_name"],
+            "state": row["display_state"],
+            "error": row["error_code"],
+        }
+        if row["target_ref"] is not None:
+            package, version, member = json.loads(row["target_ref"])
+            status["target_ref"] = {"package": package, "version": version, "member": member}
+        calls.setdefault(row["turn_id"], []).append(status)
     return calls

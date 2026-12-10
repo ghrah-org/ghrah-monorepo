@@ -56,7 +56,8 @@ export default defineComponent({
           props.selected.map((ref) => h("li", { key: memberKey(ref) }, [
             h("span", ref.package + " · " + ref.version + " · " + ref.member),
             requirementLabel(current.get(memberKey(ref))),
-            (current.get(memberKey(ref))?.declarable || ref.default_binding != null) &&
+            ((current.get(memberKey(ref))?.declarable && current.get(memberKey(ref))?.bindable)
+              || ref.default_binding != null) &&
               h("label", [
                 h("input", {
                   type: "checkbox", checked: ref.default_binding != null,

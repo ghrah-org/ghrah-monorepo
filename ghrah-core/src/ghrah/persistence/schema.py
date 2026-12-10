@@ -44,7 +44,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
@@ -79,6 +79,7 @@ CREATE TABLE managed_tool_calls (
     visible_text TEXT NOT NULL,
     binding_id TEXT,
     tool_ref TEXT,
+    target_ref TEXT CHECK (target_ref IS NULL OR json_valid(target_ref)),
     model_generation INTEGER NOT NULL CHECK (model_generation > 0),
     model_instance_id TEXT NOT NULL,
     configuration_node_id TEXT NOT NULL,
@@ -338,6 +339,14 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
             _upgrade_branch_execution(db)
+            if not any(
+                row[1] == "target_ref"
+                for row in db.execute("PRAGMA table_info(managed_tool_calls)")
+            ):
+                db.execute(
+                    "ALTER TABLE managed_tool_calls ADD COLUMN target_ref TEXT "
+                    "CHECK (target_ref IS NULL OR json_valid(target_ref))"
+                )
             db.execute(TURN_TOOL_SNAPSHOTS)
             if not any(
                 row[1] == "agent_default" for row in db.execute("PRAGMA table_info(tool_bindings)")
@@ -351,7 +360,7 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
             else:
                 db.execute(RESTORE_PENDING_INPUT_WAIT)
-            if version < 24:
+            if version < 25:
                 upgrade_branch_management(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")

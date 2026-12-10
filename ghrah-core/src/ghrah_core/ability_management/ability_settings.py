@@ -3,8 +3,10 @@
 from pathlib import Path
 
 from agentconf import AgentsConfig
+from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
+from ghrah.ability.records import ToolRef
 from ghrah.mcp.runtime import Endpoint, McpTools
-from ghrah.validation import identifier
+from ghrah.validation import identifier, text_value
 
 from .mcp_agentconf import AgentconfMcpSource
 
@@ -42,4 +44,40 @@ def mcp_tools(config: dict) -> McpTools:
         else None
     )
 
-    return McpTools(servers, source.resolve if source else None)
+    readonly = {}
+    for name, tools in _mapping(config, "mcp_readonly").items():
+        text_value(name, "MCP 服务器名称", max_length=256)
+        if not isinstance(tools, list) or not all(
+            isinstance(tool, str) and 0 < len(tool) <= 256 for tool in tools
+        ):
+            raise ValueError("MCP 只读许可需要远端工具名列表")
+        readonly[name] = frozenset(tools)
+    return McpTools(servers, source.resolve if source else None, readonly)
+
+
+def execution_pins(config: dict) -> tuple[frozenset[ExecutablePin], frozenset[ScriptPin]]:
+    """从受信发行版配置读取本地 Operation 与 Skill 脚本的独立许可。"""
+    table = _mapping(config, "execution_trust")
+    if table.keys() - {"python_readonly", "skill_scripts"}:
+        raise ValueError("执行许可包含未知配置")
+
+    def entries(key: str, *, script: bool) -> list[dict]:
+        rows = table.get(key, [])
+        fields = {"package", "version", "member", "digest"}
+        if script:
+            fields.add("script")
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and row.keys() == fields for row in rows
+        ):
+            raise ValueError("执行许可需要精确成员、摘要及所需的脚本键")
+        return rows
+
+    def pin(row: dict) -> ExecutablePin:
+        return ExecutablePin(ToolRef(row["package"], row["version"], row["member"]), row["digest"])
+
+    return (
+        frozenset(pin(row) for row in entries("python_readonly", script=False)),
+        frozenset(
+            ScriptPin(pin(row), row["script"]) for row in entries("skill_scripts", script=True)
+        ),
+    )

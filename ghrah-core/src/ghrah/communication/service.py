@@ -1,7 +1,7 @@
 """消息受理、定向队列与一次运行实例的轮次结算。"""
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
@@ -422,7 +422,12 @@ class MessageService:
         return turn_context(self._db, self.require_claim(claim))
 
     def complete(
-        self, claim: DeliveryClaim, reply: str | None = None, *, expected_head: str | None = None
+        self,
+        claim: DeliveryClaim,
+        reply: str | None = None,
+        *,
+        expected_head: str | None = None,
+        before_settle: Callable[[], None] | None = None,
     ) -> TurnRecord:
         """原子提交请求回复和完成状态，通知只提交完成状态。"""
         with transaction(self._db) as db:
@@ -450,6 +455,8 @@ class MessageService:
                 )
             elif reply is not None:
                 raise CoreError("INVALID_ARGUMENT", "通知无需回复")
+            if before_settle is not None:
+                before_settle()
             db.execute(
                 "UPDATE deliveries SET state = 'completed', reply_message_id = ?, "
                 "finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "

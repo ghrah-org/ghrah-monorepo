@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool, ToolRef
+from ghrah.ability.records import ToolRef
 from ghrah.agents.ask import ASK, ASK_KIND, check_questions
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall
 from ghrah.agents.tool_approval import ApprovedPlan, approved_plan
+from ghrah.agents.tool_invocation import ManagedInvocation
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
@@ -32,32 +33,37 @@ def needs_input(ref: ToolRef, abilities: AbilityAccess) -> bool:
 
 async def prepare_input(
     claim: DeliveryClaim,
-    tool: BoundTool,
+    invocation: ManagedInvocation,
     item: LogicalToolCall,
     check: HumanInputPort | None,
     waits: HumanInputs,
     abilities: AbilityAccess,
+    authorize: Callable[[], None],
 ) -> InputRequest | dict | ApprovedPlan:
     """复用已完成的问答，或为受信效果生成需要答复的精确计划。"""
     key = (claim.turn.turn_id, item.step, item.position)
-    if tool.ref == ASK:
+    if invocation.ref == ASK:
         result = waits.result(*key, kind=ASK_KIND)
         if result is not None:
             if "response" in result:
                 result["answers"] = result.pop("response")
             return result
         await _require_channel(check, ASK_KIND)
-        questions = item.call.arguments["questions"]
+        authorize()
+        questions = invocation.arguments["questions"]
         check_questions(questions)
         return InputRequest(ASK_KIND, {"questions": questions})
 
-    kind = abilities.component_tools.approval_kind(tool.ref)
+    kind = abilities.component_tools.approval_kind(invocation.ref)
     assert kind is not None
     decision = waits.decision(*key, kind=kind)
     approval = approved_plan(decision) if decision is not None else None
     await _require_channel(check, kind)
-    address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
-    prompt = await abilities.component_tools.plan(tool.ref, address, item.call.arguments)
+    authorize()
+    address = ManagedCallAddress.claimed(
+        claim, item.step, item.position, invocation.declaration.binding_id
+    )
+    prompt = await abilities.component_tools.plan(invocation.ref, address, invocation.arguments)
     if approval is None:
         return InputRequest(kind, prompt)
     if prompt["plan_id"] != approval.plan_id:

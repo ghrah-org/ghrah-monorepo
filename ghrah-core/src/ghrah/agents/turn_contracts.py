@@ -45,7 +45,7 @@ class BranchAdmission:
     model: ModelToolSupport | None = None
 
 
-type ToolEffect = Literal["read", "skill", "input", "approval", "effect", "dispatch"]
+type ToolEffect = Literal["read", "skill", "script", "input", "approval", "effect", "dispatch"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +54,7 @@ class ToolTarget:
 
     ref: ToolRef
     effect: ToolEffect
+    script: str | None = None
 
 
 class TurnToolPolicy(BaseModel):
