@@ -1,8 +1,6 @@
 name: Distribution release verification
 
 on:
-  push:
-    branches: [ci/t2-release]
   workflow_dispatch:
     inputs:
       product_commit:
@@ -22,8 +20,8 @@ permissions:
   contents: read
 
 env:
-  PRODUCT_COMMIT: ${{ inputs.product_commit || github.sha }}
-  TOOLCHAIN_COMMIT: ${{ inputs.toolchain_commit || '817f4d48028b623848bc29b63149188d2012b826' }}
+  PRODUCT_COMMIT: ${{ inputs.product_commit }}
+  TOOLCHAIN_COMMIT: ${{ inputs.toolchain_commit }}
 
 jobs:
   prepare-toolchain:
@@ -195,7 +193,7 @@ jobs:
           overwrite: true
 
   upgrade-and-rollback:
-    if: ${{ github.event_name == 'push' || inputs.baseline_run != '' }}
+    if: ${{ inputs.baseline_run != '' }}
     needs: build-distributions
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -203,7 +201,7 @@ jobs:
       contents: read
       actions: read
     env:
-      BASELINE_RUN: ${{ inputs.baseline_run || '48369066572' }}
+      BASELINE_RUN: ${{ inputs.baseline_run }}
     steps:
       - uses: actions/checkout@v4
         with:
