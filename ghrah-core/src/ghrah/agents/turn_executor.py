@@ -213,7 +213,9 @@ class TurnExecutor:
         inputs.extend(self._messages.context(claim))
         history = (start, len(inputs))
         inputs.append(claim.turn.message.prompt())
-        return ExecutionCheckpoint(inputs, uncompressed_history=history)
+        return ExecutionCheckpoint(
+            inputs, endpoint_revision=claim.endpoint_revision, uncompressed_history=history
+        )
 
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
         claim, state = execution.claim, execution.state
@@ -243,7 +245,8 @@ class TurnExecutor:
             if managed:
                 tools = (
                     managed_tools(self._abilities, claim)
-                    if getattr(model, "supports_tool_calls", False) is True
+                    if claim.turn.delivery.exclusive
+                    and getattr(model, "supports_tool_calls", False) is True
                     else ()
                 )
             else:

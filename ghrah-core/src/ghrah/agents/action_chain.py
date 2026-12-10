@@ -181,6 +181,18 @@ class ActionChains:
         )
         return self.configurations.record(branch_id, node_id, configuration), True
 
+    def admission_configuration(self, turn: TurnRecord, *, resume: bool) -> BranchConfiguration:
+        """为候选轮次读取将使用的配置，保留主分支起点的按需创建。"""
+        if resume:
+            return self.claimed_configuration(turn).configuration
+        delivery = turn.delivery
+        branch = self._branch(delivery.session_id, delivery.branch_id)
+        if branch.head_node_id is None:
+            return self.configurations.seed(branch.session_id)
+        return self.configurations.current(
+            branch.branch_id, branch.session_id, branch.head_node_id, remember=False
+        ).configuration
+
     def claimed_configuration(self, turn: TurnRecord) -> ConfigurationSnapshot:
         """从该轮起点的父边读取实际领取时固定的配置。"""
         row = self._db.execute(

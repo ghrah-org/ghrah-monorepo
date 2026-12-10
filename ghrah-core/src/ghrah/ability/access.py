@@ -285,14 +285,6 @@ class AbilityAccess:
             tool for tool in self.authorized_tools(run.agent_id) if self.executable(tool.ref)
         )
 
-    def has_tool_bindings(self, run: AgentRun) -> bool:
-        """判断本次运行是否有需要独占处理的工具绑定。"""
-        require_run(self._db, run)
-        return any(
-            self.managed_declarable(tool.ref) or self.executable(tool.ref)
-            for tool in self.authorized_tools(run.agent_id)
-        )
-
     async def execute(
         self,
         run: AgentRun,

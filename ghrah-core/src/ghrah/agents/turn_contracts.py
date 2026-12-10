@@ -1,10 +1,12 @@
 """分支领取前的准入类别和模型请求提交前的输入预算。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
 from ghrah.ability.records import BoundTool
+from ghrah.agents.branch_configuration import BranchConfiguration
 from ghrah.agents.turn_state import ModelInput
 
 
@@ -13,6 +15,30 @@ class TurnAdmission(StrEnum):
 
     SHARED = "shared"
     EXCLUSIVE = "exclusive"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCandidate:
+    """调度器当前候选轮次所选的模型入口。"""
+
+    turn_id: str
+    endpoint: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TextOnlyModel:
+    """受信模型宿主确认的候选端点及其纯文本修订。"""
+
+    candidate: ModelCandidate
+    revision: str
+
+
+@dataclass(frozen=True, slots=True)
+class BranchAdmission:
+    """用同一个分支工具解析器判定领取和调度状态。"""
+
+    has_tools: Callable[[str, BranchConfiguration], bool]
+    text_only_model: TextOnlyModel | None = None
 
 
 @dataclass(frozen=True, slots=True)

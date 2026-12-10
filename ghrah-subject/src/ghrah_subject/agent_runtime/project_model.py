@@ -107,11 +107,17 @@ class ProjectTextModel:
         self._revision = expected_revision
         result = await self._exchange(self._address(uuid4().hex), ())
         revision = result.get("revision") if isinstance(result, dict) else None
-        if not isinstance(revision, str):
+        tool_support = result.get("supports_tool_calls") if isinstance(result, dict) else None
+        if (
+            not isinstance(revision, str)
+            or not revision
+            or type(tool_support) is not bool
+            or (expected_revision is not None and revision != expected_revision)
+        ):
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
         self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
-        self.supports_tool_calls = result.get("supports_tool_calls") is True
+        self.supports_tool_calls = tool_support
         return revision
 
     async def step(

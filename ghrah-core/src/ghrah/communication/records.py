@@ -153,6 +153,7 @@ class DeliveryClaim:
     turn: TurnRecord
     configuration: ConfigurationSnapshot
     checkpoint: str | None = None
+    endpoint_revision: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
