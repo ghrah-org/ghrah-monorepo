@@ -4,6 +4,7 @@ id = "subject-project"
 version = "0.3.0-alpha.1"
 
 [system]
+python_version = "==3.15.*"
 kernel = { component = "ghrah-kernel", artifact = "wheel" }
 names = "names"
 

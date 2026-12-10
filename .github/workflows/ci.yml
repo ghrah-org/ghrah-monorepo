@@ -12,6 +12,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -26,18 +29,21 @@ jobs:
         run: |
           uv build --package ghrah-kernel --out-dir dist/kernel-check
           for wheel in dist/kernel-check/*.whl; do
-            uv run --isolated --no-project --with "$wheel" python -I ghrah-kernel/tests/verify_install.py
+            uv run --isolated --no-project --python "$(command -v python)" --with "$wheel" python -I ghrah-kernel/tests/verify_install.py
           done
 
   observer-web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6.1.1
       - run: uv sync --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build

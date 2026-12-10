@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-python_version=3.15.1
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python_version=$(<"$script_dir/../.python-version")
 
 digest() { sha256sum -- "$1" | cut -d ' ' -f 1; }
 
