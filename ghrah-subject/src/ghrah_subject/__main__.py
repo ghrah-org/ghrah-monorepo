@@ -22,7 +22,12 @@ from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .agent_deletion import DELETE
-from .agent_manager_contract import BRANCH_CONFIGURE, manager_browser_grants
+from .agent_manager_contract import (
+    ABILITY_BIND,
+    BRANCH_CONFIGURATION,
+    BRANCH_CONFIGURE,
+    manager_browser_grants,
+)
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
@@ -291,6 +296,10 @@ async def run() -> None:
                     "grant": {**grant, "allowed_actions": actions},
                 }
 
+            def can_bind_tools(context: ProviderContext) -> bool:
+                grant = identities.grant(context.principal, "system", service)
+                return ABILITY_BIND in grant["allowed_actions"]
+
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
@@ -403,6 +412,13 @@ async def run() -> None:
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
                 try:
+                    if (
+                        action == BRANCH_CONFIGURE
+                        and isinstance(arguments, dict)
+                        and arguments.get("tool_selection") is not None
+                        and not can_bind_tools(context)
+                    ):
+                        raise SubjectError("ACCESS_DENIED", "批量配置需要 Agent 工具绑定权限")
                     if action == RESOLVE_AGENT:
                         result = protocol.agent_access.resolve(
                             context.provider_object_id, arguments
@@ -434,6 +450,8 @@ async def run() -> None:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "项目数据操作失败") from exc
+                if action == BRANCH_CONFIGURATION:
+                    result = {**result, "tool_selection_editable": can_bind_tools(context)}
                 if isinstance(result, ProviderResult):
                     return result
                 if isinstance(result, Write):

@@ -2,11 +2,17 @@
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
-from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool, JsonValue, encode_tool_json, valid_model_tool_name
-from ghrah.agents.branch_configuration import BranchBinding, BranchConfiguration
+from ghrah.ability.access import AbilityAccess, tool_name_conflict
+from ghrah.ability.records import (
+    BoundTool,
+    JsonValue,
+    ToolRef,
+    encode_tool_json,
+    valid_model_tool_name,
+)
+from ghrah.agents.branch_configuration import BranchBinding, BranchConfiguration, BranchToolChoice
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim
 from ghrah.communication.turn_control import require_claim
@@ -59,6 +65,72 @@ def branch_tools(
         for tool in current.values()
     )
     return tuple(sorted(rows, key=lambda row: row.binding.name))
+
+
+def _selectable_aliases(abilities: AbilityAccess, agent_id: str) -> dict[ToolRef, list[str]]:
+    aliases: dict[ToolRef, list[str]] = {
+        ref: [] for ref in abilities.granted_members(agent_id) if abilities.managed_declarable(ref)
+    }
+    for tool in abilities.authorized_tools(agent_id):
+        if tool.ref in aliases and valid_model_tool_name(tool.name):
+            aliases[tool.ref].append(tool.name)
+    return aliases
+
+
+def tool_candidates(abilities: AbilityAccess, agent_id: str) -> list[dict]:
+    """列出获授权且可声明的成员，包含尚未绑定和离线的工具。"""
+    return [
+        {
+            "ref": asdict(ref),
+            "aliases": aliases,
+            "executor_registered": abilities.trusted_managed(ref),
+        }
+        for ref, aliases in _selectable_aliases(abilities, agent_id).items()
+    ]
+
+
+def select_branch_tools(
+    abilities: AbilityAccess,
+    agent_id: str,
+    configuration: BranchConfiguration,
+    choices: list[BranchToolChoice],
+) -> tuple[BranchConfiguration, bool]:
+    """在分支写事务内补齐绑定并更新本分支的可选工具集合。"""
+    aliases = _selectable_aliases(abilities, agent_id)
+    retained = {
+        binding.name: binding for binding in configuration.bindings if binding.ref not in aliases
+    }
+    preferred: dict[ToolRef, str] = {}
+    for item in configuration.bindings:
+        if item.name in aliases.get(item.ref, ()):
+            preferred.setdefault(item.ref, item.name)
+
+    selected: dict[str, BranchBinding] = {}
+    changed = False
+    for choice in choices:
+        ref = choice.ref
+        if not abilities.explain(agent_id, ref).allowed:
+            raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
+        if ref not in aliases:
+            raise CoreError("INVALID_TOOL_SELECTION", "该能力成员不能声明为受管工具")
+        names = aliases[ref]
+        default = ref.member if not names or ref.member in names else names[0]
+        name = choice.name if choice.name is not None else preferred.get(ref, default)
+        previous = retained.get(name) or selected.get(name)
+        if previous is not None:
+            if previous.ref != ref:
+                raise tool_name_conflict(name, ref, previous.ref)
+            raise CoreError("INVALID_TOOL_SELECTION", "分支工具名重复")
+        bound = abilities.bind_in_transaction(agent_id, name, ref)
+        changed |= name not in names
+        selected[name] = BranchBinding(name=bound.name, ref=bound.ref)
+
+    refs = dict.fromkeys(ref for ref in configuration.abilities if ref not in aliases)
+    refs.update(dict.fromkeys(binding.ref for binding in selected.values()))
+    config = configuration.model_copy(
+        update={"abilities": tuple(refs), "bindings": (*retained.values(), *selected.values())}
+    )
+    return config, changed
 
 
 def managed_tools(abilities: AbilityAccess, claim: DeliveryClaim) -> tuple[BoundTool, ...]:

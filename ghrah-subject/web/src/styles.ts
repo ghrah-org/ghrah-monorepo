@@ -497,6 +497,39 @@ export const styles = `
 .subject-project .project-agent-config-form input { inline-size: min(100%, 28rem); }
 .subject-project .project-agent-config-form textarea { inline-size: 100%; resize: vertical; }
 .subject-project .project-agent-config-form button { justify-self: start; }
+.subject-project .project-agent-branch-tools {
+  min-inline-size: 0;
+  margin: 0;
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-sm);
+}
+.subject-project .project-agent-branch-tools ul {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.subject-project .project-agent-branch-tools li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 14rem);
+  align-items: baseline;
+  gap: var(--project-space-1) var(--project-space-3);
+  padding: var(--project-space-2);
+}
+.subject-project .project-agent-branch-tools li + li { border-block-start: var(--project-border-width) solid var(--project-border); }
+.subject-project .project-agent-branch-tools small { color: var(--project-muted); overflow-wrap: anywhere; }
+.subject-project .project-agent-tool-choice {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--project-space-2);
+  overflow-wrap: anywhere;
+}
+.subject-project .project-agent-tool-choice input[type=checkbox] { inline-size: auto; }
+.subject-project .project-agent-tool-alias { display: grid; gap: var(--project-space-1); }
+@media (max-width: 560px) {
+  .subject-project .project-agent-branch-tools li { grid-template-columns: minmax(0, 1fr); }
+}
 .subject-project :where(.project-agent-identity, .project-agent-empty) { color: var(--project-muted); }
 .subject-project :where(.project-agent-status, .project-agent-actions) {
   display: flex;

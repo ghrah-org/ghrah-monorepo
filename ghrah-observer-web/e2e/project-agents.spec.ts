@@ -9,7 +9,7 @@ async function callerMode(pid: number) {
   return environment.split("\0").find((value) => value.startsWith("GHRAH_PYTHON_CALLER_IPC="));
 }
 
-test("按指定模板修订创建 Project Agent，受管启停同步 Workspace", async ({ page, request }) => {
+test("按指定模板修订创建 Project Agent，受管启停保持 Workspace 按需绑定", async ({ page, request }) => {
   test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "ghrah-project-agents-"));
   const manifest = join(directory, "test.toml");
@@ -198,7 +198,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
       expect(await callerMode(first.runtime.pid)).toBe(`GHRAH_PYTHON_CALLER_IPC=${expected}`);
     }
     expect(first.runtime.instance_id).toBe(first.core.instance_id);
-    expect(first.workspace).toMatchObject({ current: workspace, instance_id: first.core.instance_id });
+    expect(first.workspace).toMatchObject({ current: null, instance_id: null });
     expect(await project("project-agent-start", scope)).toMatchObject({
       instance_id: first.core.instance_id, desired_state: "running", changed: false,
     });
@@ -273,7 +273,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     expect(restored.core).toMatchObject({
       instance_id: restored.runtime.instance_id, system_prompt: "下次启动使用",
     });
-    expect(restored.workspace).toMatchObject({ current: workspace, instance_id: restored.runtime.instance_id });
+    expect(restored.workspace).toMatchObject({ current: null, instance_id: null });
     const archived = await project("project-agent-get", secondScope);
     expect(archived.runtime).toMatchObject({ phase: "disabled", desired_state: "running", instance_id: null });
     expect(archived.core.instance_id).toBeNull();

@@ -5,11 +5,18 @@ import json
 import logging
 import sqlite3
 from dataclasses import asdict, dataclass
+from typing import Annotated
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.agents.branch_configuration import BranchConfiguration
+from ghrah.ability.records import MAX_MODEL_TOOLS
+from ghrah.agents.branch_configuration import BranchConfiguration, BranchToolChoice
 from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
-from ghrah.agents.managed_tools import branch_tools, validate_tool_selection
+from ghrah.agents.managed_tools import (
+    branch_tools,
+    select_branch_tools,
+    tool_candidates,
+    validate_tool_selection,
+)
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_executor import ToolModel
@@ -21,10 +28,11 @@ from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.persistence.legacy_summary_migration import anchor_session_summaries
 from ghrah.validation import encoded_size, identifier, text_value
-from pydantic import ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 _logger = logging.getLogger(__name__)
 
+_TOOL_SELECTION = TypeAdapter(Annotated[list[BranchToolChoice], Field(max_length=MAX_MODEL_TOOLS)])
 _KEEP_RECENT = 4
 _BATCH_SIZE = 8
 _MAX_INPUT = 28_000
@@ -138,7 +146,11 @@ class ContextOperations:
             require_session(self._db, agent_id, session_id)
             snapshot = self._messages.action_chains.configuration(session_id, branch_id)
             tools = branch_tools(self._abilities, agent_id, snapshot.configuration)
-            return {**snapshot.wire(), "tools": [tool.wire(self._abilities) for tool in tools]}
+            return {
+                **snapshot.wire(),
+                "tools": [tool.wire(self._abilities) for tool in tools],
+                "tool_candidates": tool_candidates(self._abilities, agent_id),
+            }
 
     def configure(
         self,
@@ -148,17 +160,25 @@ class ContextOperations:
         expected_head: str,
         configuration: dict,
         request_id: str,
+        *,
+        tool_selection: list[dict] | None = None,
     ) -> tuple[dict, bool]:
-        """按预期分支头幂等提交明确的执行配置。"""
+        """按预期分支头幂等保存配置及本次选择需要的 Agent 绑定。"""
         identifier(branch_id, "分支标识")
         identifier(expected_head, "预期分支头")
         try:
             config = BranchConfiguration.model_validate(configuration)
+            choices = (
+                _TOOL_SELECTION.validate_python(tool_selection)
+                if tool_selection is not None
+                else None
+            )
         except ValidationError as exc:
             raise CoreError("INVALID_ARGUMENT", "分支配置字段无效") from exc
-        signature = json.dumps(
-            [session_id, branch_id, expected_head, config.model_dump(mode="json")]
-        )
+        identity = [session_id, branch_id, expected_head, config.model_dump(mode="json")]
+        if choices is not None:
+            identity.append([choice.model_dump(mode="json") for choice in choices])
+        signature = json.dumps(identity)
         with transaction(self._db):
             require_session(self._db, agent_id, session_id)
             replay = self._replay(agent_id, request_id, "configure_branch", signature)
@@ -167,12 +187,19 @@ class ContextOperations:
             require_live_agent(self._db, agent_id)
             chains = self._messages.action_chains
             previous = chains.configuration(session_id, branch_id)
+            bindings_changed = False
+            if choices is not None:
+                if previous.head_node_id != expected_head:
+                    raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
+                config, bindings_changed = select_branch_tools(
+                    self._abilities, agent_id, config, choices
+                )
             snapshot, changed = chains.configure(session_id, branch_id, expected_head, config)
             if changed:
                 validate_tool_selection(self._abilities, agent_id, previous.configuration, config)
             value = snapshot.wire()
             self._remember(agent_id, request_id, "configure_branch", signature, "done", value)
-            return value, changed
+            return value, changed or bindings_changed
 
     def prepare(
         self, run: AgentRun, session_id: str, room: RoomAddress | None, request_id: str

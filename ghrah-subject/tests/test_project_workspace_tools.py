@@ -432,3 +432,32 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
             assert {item["function"]["name"] for item in declarations[0]} == refs.keys()
     finally:
         await server.cleanup()
+
+
+async def test_branch_tool_batch_requires_separate_agent_binding_permission(tmp_path):
+    manifest = model_edition(tmp_path, 1)
+    binding = '"project_agent_ability_bind", '
+    document = manifest.read_text()
+    assert document.count(binding) == 2
+    manifest.write_text(document.replace(binding, "", 1))
+    async with _edition(manifest, {}) as call:
+        agent, ((_, session), _) = await _create_agent(call, None)
+        scope = {**agent, "session_id": session.session_id}
+        (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
+        scope["branch_id"] = branch["branch_id"]
+        initial = await call(_AGENT + "branch-configuration", scope)
+        assert initial["tool_selection_editable"] is False
+        change = {
+            **scope,
+            "expected_head": initial["head_node_id"],
+            "request_id": "change-branch",
+            "configuration": {**initial["configuration"], "system_prompt": "可以编辑分支"},
+        }
+        await call(
+            _AGENT + "branch-configure",
+            {**change, "tool_selection": []},
+            expected_error="ACCESS_DENIED",
+        )
+        assert await call(_AGENT + "branch-configuration", scope) == initial
+        saved = await call(_AGENT + "branch-configure", change)
+        assert saved["changed"]

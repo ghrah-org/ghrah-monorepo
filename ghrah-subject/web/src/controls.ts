@@ -12,6 +12,8 @@ const ERRORS: Record<string, string> = {
   ABILITY_DENIED: "该 Agent 尚未获得此能力。",
   TOOL_UNAVAILABLE: "当前运行环境无法使用此工具。",
   TOOL_NAME_CONFLICT: "此 Agent 已使用该工具名。",
+  INVALID_TOOL_NAME: "工具名需要 1 至 64 个字母、数字、下划线或连字符。",
+  INVALID_TOOL_SELECTION: "工具选择无效，请检查别名或刷新分支配置。",
   CREATION_PENDING: "创建结果待确认。请保留当前输入，再次提交以继续对账。",
   AGENT_CONFIG_CONFLICT: "Agent 配置已变化，已尝试刷新。",
   AGENT_EXECUTION_CONFLICT: "Agent 并发配置已变化，已尝试刷新。",
@@ -38,6 +40,7 @@ const ERRORS: Record<string, string> = {
 
 export function errorText(error: unknown, fallback: string): string {
   const code = error instanceof Error && "code" in error ? error.code : null;
+  if (code === "TOOL_NAME_CONFLICT" && error instanceof Error && error.message !== code) return error.message;
   return typeof code === "string" && Object.hasOwn(ERRORS, code) ? ERRORS[code] ?? fallback : fallback;
 }
 

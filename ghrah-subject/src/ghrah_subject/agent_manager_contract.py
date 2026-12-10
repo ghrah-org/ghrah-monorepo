@@ -24,10 +24,11 @@ CONTEXT_WRITES = (CONTEXT_CREATE, CONTEXT_COMPACT, CHAIN_FORK)
 CONTEXT_ACTIONS = (*CONTEXT_WRITES, CONTEXT_STATUS)
 
 ABILITY_LIST = "project_agent_ability_list"
+ABILITY_BIND = "project_agent_ability_bind"
 ABILITY_WRITES = {
     "project_agent_ability_grant": "ability_grant",
     "project_agent_ability_revoke": "ability_revoke",
-    "project_agent_ability_bind": "ability_bind",
+    ABILITY_BIND: "ability_bind",
     "project_agent_ability_unbind": "ability_unbind",
 }
 ABILITY_ACTIONS = (ABILITY_LIST, *ABILITY_WRITES)

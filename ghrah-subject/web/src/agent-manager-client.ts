@@ -37,6 +37,9 @@ export const nodeLabels: Readonly<Record<string, string>> = {
 export interface BranchConfigurationSnapshot {
   branch_id: string;
   head_node_id: string;
+  tools: BranchTool[];
+  tool_candidates: BranchToolCandidate[];
+  tool_selection_editable: boolean;
   configuration: Record<string, unknown> & { model_endpoint: string | null; system_prompt: string };
 }
 
@@ -55,10 +58,24 @@ export interface ChainNode {
   error_code: string | null;
 }
 
-interface AbilityRef {
+type AbilityRef = {
   package: string;
   version: string;
   member: string;
+};
+
+export interface BranchTool {
+  name: string;
+  ref: AbilityRef;
+  declared: boolean;
+  reason: string | null;
+  executor_registered: boolean;
+}
+
+export interface BranchToolCandidate {
+  ref: AbilityRef;
+  aliases: string[];
+  executor_registered: boolean;
 }
 
 export interface AgentAbility {
@@ -139,6 +156,23 @@ function ability(value: unknown): AgentAbility {
   };
 }
 
+function branchTool(value: unknown): BranchTool {
+  const row = record(value);
+  if (typeof row.declared !== "boolean" || typeof row.executor_registered !== "boolean") {
+    throw new TypeError("分支工具状态无效");
+  }
+  return {
+    name: text(row.name), ref: abilityRef(row.ref), declared: row.declared,
+    reason: nullable(row.reason), executor_registered: row.executor_registered,
+  };
+}
+
+function toolCandidate(value: unknown): BranchToolCandidate {
+  const row = record(value);
+  if (typeof row.executor_registered !== "boolean") throw new TypeError("分支工具候选无效");
+  return { ref: abilityRef(row.ref), aliases: rows(row.aliases, text), executor_registered: row.executor_registered };
+}
+
 export function branchConfiguration(value: unknown, branchId: string): BranchConfigurationSnapshot {
   const snapshot = record(value);
   if (snapshot.branch_id !== branchId) throw new TypeError("分支配置回执归属不符");
@@ -146,6 +180,9 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
   return {
     branch_id: branchId,
     head_node_id: text(snapshot.head_node_id),
+    tools: rows(snapshot.tools, branchTool),
+    tool_candidates: rows(snapshot.tool_candidates, toolCandidate),
+    tool_selection_editable: snapshot.tool_selection_editable === true,
     configuration: {
       ...configuration,
       model_endpoint: nullable(configuration.model_endpoint),

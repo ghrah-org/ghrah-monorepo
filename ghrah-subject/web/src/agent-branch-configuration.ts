@@ -1,9 +1,42 @@
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, useId, watch } from "vue";
 import { branchConfiguration } from "./agent-manager-client.ts";
-import type { BranchConfigurationSnapshot, SessionScope } from "./agent-manager-client.ts";
+import type { BranchConfigurationSnapshot, BranchTool, SessionScope } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
 import { fieldValue, notice, submit, useCommands } from "./controls.ts";
+
+function toolKey(ref: BranchTool["ref"], name: string) {
+  return JSON.stringify([ref.package, ref.version, ref.member, name]);
+}
+
+function toolRows(snapshot: BranchConfigurationSnapshot) {
+  const saved = new Map(snapshot.tools.map((tool) => [toolKey(tool.ref, tool.name), tool]));
+  return snapshot.tool_candidates.flatMap(({ ref, aliases, executor_registered }) =>
+    (aliases.length ? aliases : [ref.member]).map((name) => {
+      const key = toolKey(ref, name);
+      return {
+        key, ref, name, registered: executor_registered, saved: saved.get(key),
+        label: name === ref.member ? name : `${ref.member} · ${name}`,
+      };
+    }));
+}
+
+function enabled(tool?: BranchTool) {
+  return !!tool && tool.reason !== "TOOL_NOT_SELECTED" && tool.reason !== "ABILITY_NOT_SELECTED";
+}
+
+const reasons: Readonly<Record<string, string>> = {
+  BINDING_UNAVAILABLE: "绑定或授权已失效",
+  BINDING_MISMATCH: "绑定指向了其他成员",
+  TOOL_NOT_MANAGED: "当前未发布为受管工具",
+  INVALID_TOOL_NAME: "工具名不适用于模型",
+};
+
+function toolStatus(tool: BranchTool | undefined, registered: boolean): string {
+  if (tool?.declared) return registered ? "已启用，执行端口已登记" : "已启用，执行端口不可用";
+  if (tool && enabled(tool)) return reasons[tool.reason ?? ""] ?? "当前不可声明";
+  return registered ? "未启用，执行端口已登记" : "未启用，执行端口不可用";
+}
 
 export const BranchConfigurationEditor = defineComponent({
   props: {
@@ -19,15 +52,19 @@ export const BranchConfigurationEditor = defineComponent({
     const state = shallowRef<BranchConfigurationSnapshot | null>(null);
     const reading = ref(false);
     const error = ref("");
+    const dirty = ref(false);
+    const revision = ref(0);
     const listId = useId();
     const headId = useId();
     let request: AbortController | undefined;
-    const commands = useCommands(props.api, async () => {});
+    const commands = useCommands(props.api, read);
     onUnmounted(() => request?.abort());
 
     function show(value: unknown) {
       const snapshot = branchConfiguration(value, props.branchId);
       state.value = snapshot;
+      dirty.value = false;
+      revision.value += 1;
       emit("observed", snapshot.head_node_id);
     }
 
@@ -50,11 +87,16 @@ export const BranchConfigurationEditor = defineComponent({
     }
     onMounted(read);
     watch(() => props.expectedHead, (head) => {
-      if (state.value?.head_node_id !== head) void read();
+      if (!dirty.value && !commands.busy.value && state.value?.head_node_id !== head) void read();
     });
 
     return () => {
       const snapshot = state.value;
+      const tools = snapshot ? toolRows(snapshot) : [];
+      const keys = new Set(tools.map((tool) => tool.key));
+      const unavailable = snapshot?.tools.filter((tool) =>
+        enabled(tool) && !keys.has(toolKey(tool.ref, tool.name))) ?? [];
+      const editable = props.editable && !!snapshot?.tool_selection_editable;
       return h("section", { class: "project-agent-stack", "aria-label": "分支配置", "aria-busy": reading.value }, [
         h("div", { class: "project-agent-actions" }, [
           snapshot && h("p", { id: headId, class: "project-agent-identity" }, ["Branch Head ", h("code", snapshot.head_node_id)]),
@@ -69,18 +111,25 @@ export const BranchConfigurationEditor = defineComponent({
         notice(error.value || commands.error.value),
         reading.value && !snapshot && h("p", { role: "status" }, "正在读取分支配置…"),
         snapshot && h("form", {
-          key: snapshot.head_node_id,
+          key: revision.value,
+          onInput: () => { dirty.value = true; },
           class: "project-agent-config-form",
           "aria-describedby": headId,
           onSubmit: (event: Event) => submit(event, async (data) => {
             if (!props.editable || reading.value || error.value) return;
+            const selection = tools.flatMap((tool, index) => {
+              if (!data.has(`enabled-${index}`)) return [];
+              const name = fieldValue(data, `alias-${index}`).trim() || tool.name;
+              return [{ ref: tool.ref, name }];
+            });
             await commands.run("project-agent-branch-configure", {
               ...props.scope, branch_id: props.branchId, expected_head: snapshot.head_node_id,
               configuration: {
                 ...snapshot.configuration, model_endpoint: fieldValue(data, "endpoint") || null,
                 system_prompt: fieldValue(data, "prompt"),
               },
-            }, show, true);
+              ...(editable ? { tool_selection: selection } : {}),
+            }, () => { dirty.value = false; }, true);
           }),
         }, [
           h("label", ["分支模型端点", h("input", {
@@ -91,6 +140,30 @@ export const BranchConfigurationEditor = defineComponent({
           h("label", ["分支系统提示词", h("textarea", {
             name: "prompt", rows: 8, readonly: !props.editable, defaultValue: snapshot.configuration.system_prompt,
           })]),
+          h("fieldset", { class: "project-agent-branch-tools", disabled: !editable || reading.value || commands.busy.value }, [
+            h("legend", "已授权工具"),
+            !tools.length && h("p", "暂无已授权且可声明的工具。"),
+            tools.length > 0 && h("ul", tools.map((tool, index) => h("li", { key: tool.key }, [
+              h("label", { class: "project-agent-tool-choice" }, [
+                h("input", { type: "checkbox", name: `enabled-${index}`, defaultChecked: enabled(tool.saved) }),
+                h("span", tool.label),
+                h("small", `${tool.ref.package} · ${tool.ref.version}`),
+              ]),
+              h("label", { class: "project-agent-tool-alias" }, [
+                "工具名",
+                h("input", {
+                  name: `alias-${index}`, "aria-label": `工具名 ${tool.label}`, maxlength: 64,
+                  defaultValue: tool.name === tool.ref.member ? "" : tool.name, placeholder: tool.name,
+                }),
+              ]),
+              h("small", toolStatus(tool.saved, tool.registered)),
+            ]))),
+            unavailable.length > 0 && h("ul", { "aria-label": "当前不可选的分支工具" }, unavailable.map((tool) =>
+              h("li", { key: toolKey(tool.ref, tool.name) }, [
+                h("span", `${tool.name} · ${tool.ref.package} · ${tool.ref.version} · ${tool.ref.member}`),
+                h("small", toolStatus(tool, tool.executor_registered)),
+              ]))),
+          ]),
           props.editable && h("button", {
             type: "submit", disabled: reading.value || commands.busy.value || !!error.value,
           }, "保存分支配置"),

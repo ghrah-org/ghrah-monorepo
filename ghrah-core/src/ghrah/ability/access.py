@@ -57,6 +57,15 @@ def _remove_denied_bindings(db: sqlite3.Connection, agent_id: str) -> None:
     )
 
 
+def tool_name_conflict(name: str, requested: ToolRef, existing: ToolRef) -> CoreError:
+    """报告同一个模型工具名冲突的两份精确成员。"""
+    return CoreError(
+        "TOOL_NAME_CONFLICT",
+        f"工具名 {name} 已绑定 {existing.package}@{existing.version}/{existing.member}，"
+        f"无法用于 {requested.package}@{requested.version}/{requested.member}。",
+    )
+
+
 class AbilityAccess:
     """宿主写入授权，Agent 实例只能调用当下仍有效的绑定。"""
 
@@ -217,6 +226,14 @@ class AbilityAccess:
 
     def bind(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
         """为一个已获授权的工具成员配置模型可用的名字。"""
+        with transaction(self._db):
+            return self.bind_in_transaction(agent_id, name, ref)
+
+    def bind_in_transaction(self, agent_id: str, name: str, ref: ToolRef) -> BoundTool:
+        """在调用方事务中创建或复用同一成员的持久名字。"""
+        db = self._db
+        if not db.in_transaction:
+            raise RuntimeError("工具绑定须在写事务内提交")
         identifier(name, "工具绑定名")
         if self.managed_declarable(ref) and not valid_model_tool_name(name):
             raise CoreError(
@@ -224,26 +241,25 @@ class AbilityAccess:
             )
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
-        with transaction(self._db) as db:
-            require_live_agent(db, agent_id)
-            if not self.explain(agent_id, ref).allowed:
-                raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
-            existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
-            if existing is not None:
-                bound = _bound_tool(existing)
-                if bound.ref != ref:
-                    raise CoreError("TOOL_NAME_CONFLICT", "Agent 的工具绑定名已占用")
-                return bound
-            db.execute(
-                """
-                INSERT INTO tool_bindings (binding_id, agent_id, name, package, version, member)
-                VALUES (?, ?, ?, ?, ?, ?)
+        require_live_agent(db, agent_id)
+        if not self.explain(agent_id, ref).allowed:
+            raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
+        existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
+        if existing is not None:
+            bound = _bound_tool(existing)
+            if bound.ref != ref:
+                raise tool_name_conflict(name, ref, bound.ref)
+            return bound
+        db.execute(
+            """
+            INSERT INTO tool_bindings (binding_id, agent_id, name, package, version, member)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-                (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member),
-            )
-            return _bound_tool(
-                db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
-            )
+            (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member),
+        )
+        return _bound_tool(
+            db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
+        )
 
     def unbind(self, agent_id: str, name: str) -> bool:
         """移除一个模型工具名，保留底层授权。"""

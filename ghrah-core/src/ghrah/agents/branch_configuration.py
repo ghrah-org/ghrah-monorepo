@@ -28,6 +28,14 @@ class BranchBinding(BaseModel):
         return name
 
 
+class BranchToolChoice(BaseModel):
+    """选择一个获授权的受管工具，可指定或复用 Agent 工具名。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    ref: ToolRef
+    name: StrictStr | None = None
+
+
 class BranchConfiguration(BaseModel):
     """一次配置提交采用的模型、能力和轮次参数。"""
 
