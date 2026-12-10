@@ -1,0 +1,14 @@
+[project]
+name = "ghrah-agent-room-example"
+version = "0.3.0a0"
+requires-python = "==3.15.*"
+dependencies = [
+    "ghrah-core==0.3.0a0", "ghrah-kernel==0.1.0a0", "ghrah-subject==0.3.0a0",
+    "ghrah-observer-backend==0.1.0a0",
+]
+license = "Apache-2.0"
+license-files = ["LICENSES/*"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

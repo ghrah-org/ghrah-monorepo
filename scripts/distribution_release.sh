@@ -75,7 +75,10 @@ build_ghrah() {
     --distribution-manifest "$manifest" --cache-dir "$scratch/component-cache" --out "$release"
   jq -e --arg product "$product" --slurpfile tool "$tool/toolchain.json" \
     '.source_commit == $product and .schema == 2 and .id == "ghrah" and
-     .system.python == $tool[0].python and .services.observer.settings.port == 4112' \
+     .system.python == $tool[0].python and .services.observer.settings.port == 4112 and
+     (.services | (has("agent-runtime") or has("room") or has("room-composer")) | not) and
+     (.components | has("ghrah-agent-room-example") | not) and
+     (.templates | has("project-agent-runtime"))' \
     "$release/runtime-plan.json" >/dev/null
   jq -e --arg product "$product" '.source_commit == $product' "$release/build-receipt.json" >/dev/null
   [[ -d $release/components && -f $release/runtime-requirements.txt ]]

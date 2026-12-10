@@ -15,9 +15,8 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
-
-from .models import open_model
-from .settings import ConfigurationError, load_settings
+from ghrah_subject.agent_runtime.models import open_model
+from ghrah_subject.agent_runtime.settings import ConfigurationError, load_settings
 
 SCHEMES = [
     {"name": "agent", "contract": "ghrah.agents/v1", "actions": ["status"]},

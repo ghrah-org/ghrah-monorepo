@@ -5,7 +5,8 @@
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
 - `ghrah-core/` 持有 Agent 与消息事实。
-- `ghrah-subject/` 持有 Subject 配置，提供 Project、Room、Workspace、Agent 模板管理，以及项目 Agent 工作者和固定 Room 装配。
+- `ghrah-subject/` 持有 Subject 配置，提供 Project、Project Room、Workspace、Agent 模板管理，以及项目 Agent 工作者。
+- `ghrah-agent-room-example/` 提供固定 Agent 和聊天 Room，发行版清单位于 `examples/agent-room-v2/`。
 - `ghrah-agentconf-client/` 提供实例模型配置、只读 LLM 端点目录和设置构件。
 
 ## 开发与验收

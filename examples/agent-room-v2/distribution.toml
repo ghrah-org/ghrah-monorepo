@@ -2,6 +2,10 @@ kind = "distribution"
 schema = 3
 id = "agent-room"
 version = "0.3.0-alpha.1"
+description = "独立的固定 Agent 聊天示例，包含 Observer、Room 和输入框。"
+
+[components.ghrah-agent-room-example]
+manifest = "component.toml"
 
 [components.ghrah-core]
 manifest = "../subject-project-v2/components/ghrah-core.toml"
@@ -37,7 +41,7 @@ component = "ghrah-kernel"
 definition = "definition"
 
 [services.agent-runtime]
-component = "ghrah-subject"
+component = "ghrah-agent-room-example"
 definition = "agent-runtime"
 
 [services.agent-runtime.dependencies]
@@ -63,7 +67,7 @@ path = "/observer"
 scheme = "observer"
 
 [services.room]
-component = "ghrah-subject"
+component = "ghrah-agent-room-example"
 definition = "room"
 
 [services.room.dependencies]
@@ -74,7 +78,7 @@ path = "/room/default"
 scheme = "room"
 
 [services.room-composer]
-component = "ghrah-subject"
+component = "ghrah-agent-room-example"
 definition = "room-composer"
 
 [services.room-composer.dependencies]
@@ -118,13 +122,13 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-project-web", artifact = "subject" }
+assets = { component = "ghrah-agent-room-example", artifact = "web" }
 binding = "chat"
 
 [integrations.observer.room-composer]
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-project-web", artifact = "subject" }
+assets = { component = "ghrah-agent-room-example", artifact = "web" }
 binding = "composer"
 placement = { parent = "room", slot = "composer" }

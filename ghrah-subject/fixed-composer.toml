@@ -9,7 +9,7 @@ depends_on = ["ghrah-subject-fixed-room"]
 outputs = ["web/dist/composer.js"]
 
 [providers.room-composer]
-module = "ghrah_subject.room"
+module = "ghrah_agent_room_example.room"
 provider = "room-composer"
 kind = "room-composer"
 requires_ready = ["room", "observer"]

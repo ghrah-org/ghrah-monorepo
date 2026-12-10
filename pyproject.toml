@@ -12,7 +12,7 @@ dependencies = [
 [tool.uv.workspace]
 members = [
     "ghrah-service-manager", "ghrah-kernel", "ghrah-observer-backend", "ghrah-core",
-    "ghrah-subject", "ghrah-agentconf-client",
+    "ghrah-subject", "ghrah-agentconf-client", "ghrah-agent-room-example",
 ]
 
 [tool.uv.sources]
@@ -22,9 +22,11 @@ ghrah-observer-backend = { workspace = true }
 ghrah-core = { workspace = true }
 ghrah-subject = { workspace = true }
 ghrah-agentconf-client = { workspace = true }
+ghrah-agent-room-example = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "ghrah-agent-room-example",
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "ruff>=0.17.3",

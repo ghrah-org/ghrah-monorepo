@@ -2,7 +2,7 @@ kind = "distribution"
 schema = 3
 id = "ghrah"
 version = "0.3.0-alpha.1"
-description = "ghrah 上游主发行版，包含 Project、固定 Agent Room、Ability、Agentconf 和 Observer。"
+description = "ghrah 上游主发行版，包含 Project、Project Room、Ability、Agentconf 和 Observer。"
 
 [components.ghrah-agentconf-client]
 manifest = "../subject-project-v2/components/ghrah-agentconf-client.toml"
@@ -37,7 +37,7 @@ component = "ghrah-kernel"
 artifact = "wheel"
 
 [boot]
-enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client", "agent-runtime", "room", "room-composer"]
+enabled = ["names", "observer", "subject", "subject-agent-manager", "subject-navigation", "subject-instance-settings", "subject-settings", "subject-agent-templates", "core-abilities", "agentconf-client"]
 
 [services.names]
 component = "ghrah-kernel"
@@ -53,21 +53,6 @@ names = "names"
 [services.observer.bindings.registration]
 path = "/observer"
 scheme = "observer"
-
-[services.agent-runtime]
-component = "ghrah-subject"
-definition = "agent-runtime"
-
-[services.agent-runtime.dependencies]
-names = "names"
-
-[services.agent-runtime.bindings.agent]
-path = "/scheme/agent/default"
-scheme = "agent"
-
-[services.agent-runtime.bindings.message]
-path = "/scheme/message/default"
-scheme = "message"
 
 [services.subject]
 component = "ghrah-subject"
@@ -128,28 +113,6 @@ definition = "agentconf-client"
 [services.agentconf-client.bindings.agentconf]
 path = "/scheme/agentconf/default"
 scheme = "agentconf"
-
-[services.room]
-component = "ghrah-subject"
-definition = "room"
-
-[services.room.dependencies]
-agent-runtime = "agent-runtime"
-
-[services.room.bindings.chat]
-path = "/room/default"
-scheme = "room"
-
-[services.room-composer]
-component = "ghrah-subject"
-definition = "room-composer"
-
-[services.room-composer.dependencies]
-agent-runtime = "agent-runtime"
-
-[services.room-composer.bindings.composer]
-path = "/room/composer"
-scheme = "composer"
 
 [templates.project-agent-runtime]
 component = "ghrah-subject"
@@ -218,12 +181,6 @@ base = "data"
 path = "abilities"
 to = "/ability_install_root"
 
-[projections.agent-runtime.data-dir]
-kind = "instance-path"
-base = "data"
-path = "agent-room"
-to = "/data_dir"
-
 [[access]]
 subject = "subject"
 resource = "agentconf-client"
@@ -273,18 +230,6 @@ actions = [
 ]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 
-[[access]]
-subject = "room"
-resource = "agent-runtime"
-actions = ["list"]
-reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
-
-[[access]]
-subject = "room-composer"
-resource = "agent-runtime"
-actions = ["append"]
-reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
-
 [project_agents]
 subject = "subject"
 template = "project-agent-runtime"
@@ -310,21 +255,6 @@ register_binding = "registration"
 assets = { component = "subject-abilities-web", artifact = "core" }
 binding = "ability"
 placement = { parent = "subject-settings", slot = "ability" }
-
-[integrations.observer.room]
-feature = "web"
-target = "observer"
-register_binding = "registration"
-assets = { component = "subject-project-web", artifact = "subject" }
-binding = "chat"
-
-[integrations.observer.room-composer]
-feature = "web"
-target = "observer"
-register_binding = "registration"
-assets = { component = "subject-project-web", artifact = "subject" }
-binding = "composer"
-placement = { parent = "room", slot = "composer" }
 
 [integrations.observer.subject]
 feature = "abilities"

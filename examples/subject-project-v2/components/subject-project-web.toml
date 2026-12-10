@@ -48,7 +48,10 @@ path = "assets"
 [tasks.subject]
 phase = "build"
 backend = "command"
-argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web"]
+argv = [
+    "node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web",
+    "project.js", "agent-manager.js", "navigation.js", "instance.js", "settings.js", "template-page.js", "room-card.js",
+]
 tools = { pnpm = "", node = "" }
 depends_on = ["install"]
 

@@ -28,6 +28,8 @@ class ReleaseCheck:
         self.ghrah = [str(args.ghrah), "distro"]
         self.runtime: subprocess.Popen[bytes] | None = None
         self.interrupted: int | None = None
+        self.user_home = root / "user"
+        self.user_home.mkdir()
         self.env = {**os.environ, "GHRAH_EVIDENCE_DIR": str(args.evidence)}
         for key, directory in {
             "GHRAH_HOME": "home",
@@ -153,11 +155,8 @@ class ReleaseCheck:
             self.args.install_timeout,
         )
         self.check_signal()
-        runtime_env = self.env.copy()
+        runtime_env = {**self.env, "HOME": str(self.user_home)}
         if self.args.prepare:
-            user_home = self.instance.parent.parent / "user"
-            user_home.mkdir()
-            runtime_env["HOME"] = str(user_home)
             python = self.instance / "current" / "env" / ".venv" / "bin" / "python"
             self.command(
                 "prepare", [str(python), "-I", str(self.args.prepare)], 30, environment=runtime_env

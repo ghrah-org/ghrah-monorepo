@@ -7,7 +7,7 @@ service_kind = "room-composer"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "ghrah_subject.room"
+module = "ghrah_agent_room_example.room"
 
 [schemes.composer]
 contract = "ghrah.room-composer/v1"

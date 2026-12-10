@@ -4,6 +4,7 @@ requires-python = "==3.15.*"
 
 [manifest]
 members = [
+    "ghrah-agent-room-example",
     "ghrah-agentconf-client",
     "ghrah-core",
     "ghrah-kernel",
@@ -273,6 +274,25 @@ wheels = [
 ]
 
 [[package]]
+name = "ghrah-agent-room-example"
+version = "0.3.0a0"
+source = { editable = "ghrah-agent-room-example" }
+dependencies = [
+    { name = "ghrah-core" },
+    { name = "ghrah-kernel" },
+    { name = "ghrah-observer-backend" },
+    { name = "ghrah-subject" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ghrah-core", editable = "ghrah-core" },
+    { name = "ghrah-kernel", editable = "ghrah-kernel" },
+    { name = "ghrah-observer-backend", editable = "ghrah-observer-backend" },
+    { name = "ghrah-subject", editable = "ghrah-subject" },
+]
+
+[[package]]
 name = "ghrah-agentconf-client"
 version = "0.3.0a0"
 source = { editable = "ghrah-agentconf-client" }
@@ -338,6 +358,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "ghrah-agent-room-example" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -355,6 +376,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "ghrah-agent-room-example", editable = "ghrah-agent-room-example" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.17.3" },

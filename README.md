@@ -18,7 +18,7 @@ uv build --all-packages
 
 ## 从源码安装 ghrah 上游主发行版
 
-`ghrah` 是上游主发行版。当前装配包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer，组件选择由发行版清单定义。当前运行时组件只支持从 monorepo 源码安装。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH`。如果 `uv python find 3.15` 找不到解释器，先运行 `uv python install 3.15`。构建还需要 Node.js 26 和 pnpm 12。从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
+`ghrah` 是上游主发行版，提供 Project、Project Room、Ability、Agentconf 和 Observer。首次启动后，可在实例设置里添加模型端点，再通过 Agent 模板创建 Project Agent。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH`。如果 `uv python find 3.15` 找不到解释器，先运行 `uv python install 3.15`。构建还需要 Node.js 26 和 pnpm 12。从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
 
 ```sh
 ghrah build --repo . --ref commit:HEAD \
@@ -33,6 +33,8 @@ ghrah distro status ghrah --json
 再次构建 `ghrah` 时可继续使用 `./dist/ghrah`，工具链会复用有效的组件缓存，并在校验通过后替换交付。重复安装相同产物会复用当前安装代。构建生成新产物时，先停止原实例，再将新产物安装到原实例名，以保留实例数据。
 
 如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
+
+旧版主发行版的固定聊天记录仍保存在原实例数据根的 `agent-room/chat.sqlite3`。需要读取这份历史时，停机后切回原安装代，或将数据库副本放入独立 `agent-room` 实例数据根下的同一相对路径。
 
 ## Observer 与树外组件
 
@@ -52,7 +54,7 @@ pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
 
 ## 启动固定 Agent 聊天
 
-示例发行版在启动时装配单 Agent、Observer 和 Room。模型从当前用户的 Agentconf 读取。默认端点由 `ghrah-subject/agent.toml` 指定。如需使用其他端点，在 `ghrah-subject/agent.local.toml` 写入已有的端点名。
+独立的 `agent-room` 示例在启动时装配单 Agent、Observer、Room 和输入框。模型从当前用户的 Agentconf 读取，默认端点由 `ghrah-subject/agent.toml` 指定。需要改用其他端点时，在用于构建的源码提交中更新该文件。
 
 ```toml
 [model]
@@ -99,7 +101,7 @@ ghrah distro install subject-abilities --release ./dist/subject-abilities
 ghrah start subject-abilities
 ```
 
-完整发行版由 `subject` 发布 Project、Room 和输入框。在自定义清单中可用 `settings.subject.room_chat = true` 启用内建聊天，同时装配项目 Agent 并授予 Observer `room_chat_read` 和 `room_chat_send` 动作。升级现有清单时，沿用原有 `data_dir` 和 Project 数据根即可读回既有记录。
+`subject` 发布 Project、Project Room 和项目输入框。在自定义清单中可用 `settings.subject.room_chat = true` 启用项目聊天，同时装配项目 Agent 并授予 Observer `room_chat_read` 和 `room_chat_send` 动作。升级现有清单时，沿用原有 `data_dir` 和 Project 数据根即可读回既有记录。
 
 在 Project 左下角用头像或齿轮打开实例菜单。选择「能力管理」、「Agent 模板设置」或「模型与 MCP 管理」会打开实例设置，并定位到左栏的相应页面。同一区域显示 Observer 目录连接状态和实际地址，点地址可断开或重连。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
 

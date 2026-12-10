@@ -7,7 +7,7 @@ service_kind = "agent"
 [entry]
 type = "python-module"
 artifact = "wheel"
-module = "ghrah_subject.agent_runtime"
+module = "ghrah_agent_room_example.agent"
 
 [schemes.agent]
 contract = "ghrah.agents/v1"

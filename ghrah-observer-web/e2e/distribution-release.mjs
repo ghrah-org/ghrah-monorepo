@@ -11,7 +11,7 @@ const address = process.env.GHRAH_OBSERVER_URL;
 const evidence = process.env.GHRAH_EVIDENCE_DIR;
 const upstream = distro === "ghrah" || distro === "full";
 const project = distro !== "agent-room";
-const room = distro === "agent-room" || upstream;
+const room = distro === "agent-room" || distro === "full";
 const abilities = distro === "subject-abilities" || upstream;
 const expectedNodes = [
   ...(project ? ["project.management"] : []),
@@ -32,6 +32,11 @@ try {
   if (distro === "ghrah") expect(address).toBe("http://127.0.0.1:4112");
   await expect.poll(() => catalog(address), { timeout: 20_000 }).toEqual(expect.arrayContaining(expectedNodes));
   const nodes = await catalog(address);
+  if (distro === "ghrah") {
+    expect(nodes).not.toContain("room.default");
+    expect(nodes).not.toContain("room.composer");
+    expect((await context.request.get(`${address}/api/room/chat`)).status()).toBe(404);
+  }
   if (project) {
     const create = await context.request.post(`${address}/api/subject/project/project-create`, {
       data: { name: "发行版验收项目", request_id: "distribution-release-project" },
@@ -77,7 +82,11 @@ try {
       if (key !== "observer" && service.pid) expect(current.init.services[key].pid).toBe(service.pid);
     }
     await page.goto(recoveredAddress);
-    await expect(page.getByText("发行版验收回环回复", { exact: true })).toHaveCount(1);
+    if (room) {
+      await expect(page.getByText("发行版验收回环回复", { exact: true })).toHaveCount(1);
+    } else {
+      await expect(page.getByRole("button", { name: "发行版验收项目", exact: true })).toBeVisible();
+    }
   }
   await page.screenshot({ path: join(evidence, "browser.png") });
   console.log(JSON.stringify({ distro, observer_nodes: nodes, project, room, abilities }));
