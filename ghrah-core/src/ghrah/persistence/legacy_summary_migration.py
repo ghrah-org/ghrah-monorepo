@@ -3,10 +3,15 @@
 import sqlite3
 
 
-def anchor_session_summaries(db: sqlite3.Connection, session_id: str | None = None) -> None:
+def anchor_session_summaries(
+    db: sqlite3.Connection, session_id: str | None = None, *, archived: bool = False
+) -> None:
     """按原可见范围保存摘要版本，保留分支头与暂停检查点。"""
+    terminals = "SELECT turn_id, node_id FROM action_chain_nodes WHERE kind = 'turn_completed'"
+    if archived:
+        terminals += " UNION ALL SELECT turn_id, node_id FROM action_archive_turn_ends"
     db.execute(
-        """
+        f"""
         INSERT INTO branch_summary_versions (
             node_id, session_id, project_id, room_id, first_turn_id, last_turn_id,
             through_sequence, summary
@@ -36,8 +41,7 @@ def anchor_session_summaries(db: sqlite3.Connection, session_id: str | None = No
          AND delivery.sequence = checkpoint.through_sequence
         JOIN messages message ON message.message_id = delivery.message_id
         JOIN turns turn ON turn.delivery_id = delivery.delivery_id
-        JOIN action_chain_nodes node
-          ON node.turn_id = turn.turn_id AND node.kind = 'turn_completed'
+        JOIN ({terminals}) node ON node.turn_id = turn.turn_id
         WHERE (? IS NULL OR checkpoint.session_id = ?)
           AND delivery.state = 'completed' AND delivery.reply_message_id IS NOT NULL
           AND message.project_id IS checkpoint.project_id AND message.room_id IS checkpoint.room_id

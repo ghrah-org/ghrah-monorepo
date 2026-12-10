@@ -26,6 +26,7 @@ from ghrah.agents.turn_contracts import (
 from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
 from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
+from ghrah.persistence.action_chain_archives import ActionArchives
 from ghrah.persistence.database import lock_database
 from ghrah.persistence.schema import initialize_database
 
@@ -41,6 +42,11 @@ class Core:
     contexts: ContextOperations
     branch_compactions: BranchCompactions
     _executor: TurnExecutor
+
+    @property
+    def archives(self) -> ActionArchives:
+        """返回受信 Core 宿主使用的显式节点封存入口。"""
+        return self.action_chains.nodes.archives
 
     @property
     def action_chains(self) -> ActionChains:
@@ -164,6 +170,7 @@ def open_core(
         retire_runs(db)
         abilities = AbilityAccess(db, tools or {})
         messages = MessageService(db, abilities)
+        messages.action_chains.nodes.archives.recover()
         messages.human_inputs.maintain(recover=True)
         usage = ModelUsage(db)
         contexts = ContextOperations(db, agents, messages, abilities, usage)

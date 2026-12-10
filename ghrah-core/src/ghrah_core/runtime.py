@@ -16,6 +16,7 @@ from ghrah.communication.records import DeliveryState
 from ghrah.communication.submission import Submission
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -191,8 +192,9 @@ async def run() -> None:
         identities = StaticIdentityConfig.from_dict(config["identities"])
         model = ChatModel(client, config["model_url"], config["model_name"])
         template = AgentTemplate("default", "core")
+        database = Path(config["data_dir"]).resolve() / "core.sqlite3"
         with (
-            open_core(Path(config["data_dir"]) / "core.sqlite3", templates=(template,)) as core,
+            open_core(database, templates=(template,)) as core,
             closing(AbilityManagement(core, config)) as abilities,
         ):
             runtime = Runtime(
@@ -250,7 +252,8 @@ async def run() -> None:
             async with asyncio.TaskGroup() as tasks:
                 resume = tasks.create_task(runtime.resume_waits())
                 try:
-                    await provider.serve()
+                    async with archive_maintenance(database, config.get("action_chain_archive")):
+                        await provider.serve()
                 finally:
                     resume.cancel()
 

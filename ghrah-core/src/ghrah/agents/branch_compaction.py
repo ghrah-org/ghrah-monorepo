@@ -9,7 +9,6 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease, compaction_scope
@@ -309,12 +308,8 @@ class BranchCompactions:
 
     def _insert_version(self, lease: BranchCompactionLease, draft: _Draft) -> str:
         history = draft.history
-        node_id = uuid4().hex
-        self._db.execute(
-            """INSERT INTO action_chain_nodes (
-                   node_id, session_id, branch_id, parent_node_id, kind
-               ) VALUES (?, ?, ?, ?, 'summary_adopted')""",
-            (node_id, lease.session_id, lease.branch_id, lease.expected_head),
+        node_id = self._chains.nodes.append(
+            lease.session_id, lease.branch_id, lease.expected_head, "summary_adopted"
         )
         self._db.execute(
             """INSERT INTO branch_summary_versions (

@@ -6,7 +6,7 @@ from typing import Literal
 
 from ghrah.ability.records import ToolRef
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_schema import ANCESTORS
+from ghrah.persistence.action_chain_nodes import ActionNodes
 from ghrah.validation import identifier, text_value
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
@@ -116,13 +116,15 @@ class BranchConfigurations:
 
     def at_node(self, branch_id: str, session_id: str, node_id: str) -> ConfigurationSnapshot:
         """沿指定节点的祖先取得最近的配置提交或历史根基线。"""
+        lineage, params = ActionNodes(self._db).lineage(
+            session_id, node_id, kinds=("configuration_changed",)
+        )
         row = self._db.execute(
-            ANCESTORS
-            + """SELECT n.node_id AS source, 'node' AS origin, c.configuration
+            lineage
+            + """SELECT a.node_id AS source, 'node' AS origin, c.configuration
                  FROM ancestors a JOIN node_configurations c USING (node_id)
-                 JOIN action_chain_nodes n USING (node_id)
-                 ORDER BY n.sequence DESC LIMIT 1""",
-            (node_id,),
+                 WHERE a.session_id = ? ORDER BY a.sequence DESC LIMIT 1""",
+            (*params, session_id),
         ).fetchone()
         if row is None:
             row = self._db.execute(

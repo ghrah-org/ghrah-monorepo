@@ -1,7 +1,9 @@
 import asyncio
 import json
 import secrets
+import sqlite3
 import sys
+from contextlib import closing
 from multiprocessing import Pipe
 from pathlib import Path
 
@@ -19,21 +21,54 @@ from ghrah_service_manager.services import ServiceManager
 WORKSPACE = Path(__file__).resolve().parents[2]
 
 
-async def test_core_ability_distribution_starts_without_observer_or_subject(tmp_path):
+@pytest.mark.parametrize(
+    ("service", "component", "disabled"),
+    [
+        ("core-abilities", "ghrah-core/core-management.toml", True),
+        ("core-abilities", "ghrah-core/core-management.toml", False),
+        ("core-runtime", "ghrah-core/component.toml", False),
+    ],
+    ids=["management-disabled", "management-default", "minimal-default"],
+)
+async def test_core_ability_distribution_starts_without_observer_or_subject(
+    tmp_path, service, component, disabled
+):
+    from ghrah.agents.directory import AgentTemplate
+    from ghrah.communication.submission import Submission
+    from ghrah.core import open_core
+
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("archive", "worker").agent_id
+        (session,) = core.agents.sessions(agent)
+        target = core.messages.default_target(agent, session.session_id)
+        run = core.agents.attach_run(agent, "initial-run")
+        core.messages.accept_external("viewer", target, Submission("archive-msg", "回读历史"))
+        core.messages.complete(core.messages.claim(run), "历史回复")
+        path_scope = (agent, session.session_id, target.branch_id)
+        expected_ids = [node.node_id for node in core.action_chains.history(*path_scope)]
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute("UPDATE action_chain_nodes SET recorded_at='2023-11-14T22:13:20Z'")
     path = tmp_path / "headless-abilities.toml"
     components = [
         str(WORKSPACE / "ghrah-kernel/component.toml"),
-        str(WORKSPACE / "ghrah-core/core-management.toml"),
+        str(WORKSPACE / component),
     ]
+    archive_config = (
+        f"[settings.{service}.action_chain_archive]\nenabled = false\n" if disabled else ""
+    )
     path.write_text(
         f"""
 schema = 1
 version = "test-headless-abilities"
-services = ["names", "core-abilities"]
+services = ["names", "{service}"]
 components = {json.dumps(components, ensure_ascii=False)}
-[settings.core-abilities]
+[settings.{service}]
 data_dir = {json.dumps(str(tmp_path), ensure_ascii=False)}
-""",
+model_url = "http://127.0.0.1:1/unused"
+model_name = "unused"
+"""
+        + archive_config,
         encoding="utf-8",
     )
     process = await asyncio.create_subprocess_exec(
@@ -47,13 +82,21 @@ data_dir = {json.dumps(str(tmp_path), ensure_ascii=False)}
     try:
         ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["event"] == "ready", ready
-        assert set(ready["services"]) == {"names", "core-abilities"}
+        assert set(ready["services"]) == {"names", service}
+        if not disabled:
+            with closing(sqlite3.connect(database)) as db:
+                async with asyncio.timeout(8):
+                    while not db.execute("SELECT 1 FROM action_archive_batches LIMIT 1").fetchone():
+                        await asyncio.sleep(0.02)
     finally:
         if process.returncode is None:
             process.terminate()
         stdout, stderr = await asyncio.wait_for(process.communicate(), 10)
     assert process.returncode == 0, (stdout, stderr)
-    assert (tmp_path / "core.sqlite3").is_file()
+    assert database.is_file()
+    with open_core(database) as core:
+        assert [node.node_id for node in core.action_chains.history(*path_scope)] == expected_ids
+        assert (core.archives.capacity().published_data_bytes == 0) is disabled
 
 
 async def test_agent_runs_and_restores_via_kernel_without_room_or_observer(tmp_path):

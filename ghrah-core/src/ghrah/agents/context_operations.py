@@ -406,7 +406,7 @@ class ContextOperations:
                            summary = excluded.summary""",
                     (job.session_id, *scope, through, output),
                 )
-                anchor_session_summaries(self._db, job.session_id)
+                anchor_session_summaries(self._db, job.session_id, archived=True)
         except asyncio.CancelledError:
             self.fail(job, "CONTEXT_INTERRUPTED")
             raise
