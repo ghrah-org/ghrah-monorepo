@@ -22,7 +22,7 @@ actions = ["publish_ui"]
 [observer.web]
 module = "room.js"
 node = "room.default"
-slots = ["composer"]
+slots = ["composer", "connections"]
 scheme = "room"
 
 [observer.web.routes]

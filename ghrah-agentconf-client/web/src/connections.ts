@@ -10,7 +10,7 @@ export default defineComponent({
   inheritAttrs: false,
   props: {
     host: { type: Object as PropType<ObserverHost>, required: true },
-    scope: { type: Object as PropType<ObserverSettingsPageScope>, required: true },
+    scope: { type: Object as PropType<ObserverSettingsPageScope> },
   },
   setup(props) {
     const active = ref<"model" | "mcp">("model");
@@ -22,8 +22,8 @@ export default defineComponent({
     const stayButton = ref<HTMLButtonElement | null>(null);
     let previousFocus: HTMLElement | null = null;
     const scope: ObserverSettingsPageScope = {
-      setDirty(value) { dirty.value = value; props.scope.setDirty(value); },
-      setPending(value) { pending.value = value; props.scope.setPending(value); },
+      setDirty(value) { dirty.value = value; props.scope?.setDirty(value); },
+      setPending(value) { pending.value = value; props.scope?.setPending(value); },
     };
 
     function change(next: typeof active.value) {

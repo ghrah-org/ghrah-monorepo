@@ -30,6 +30,8 @@ ghrah distro status ghrah --json
 
 状态进入 `running` 后，打开 `http://127.0.0.1:4112`。该地址也会出现在 `data.addresses.observer`。Observer 沿用旧网关的端口，启动前请确保本机的 `4112` 可用。
 
+主发行版默认使用启动用户的 `~/.agentconf/config.db`。实例设置、Project Agent 与 Core 的 MCP 解析共用这份配置库，已有模型端点可直接使用。
+
 再次构建 `ghrah` 时可继续使用 `./dist/ghrah`，工具链会复用有效的组件缓存，并在校验通过后替换交付。重复安装相同产物会复用当前安装代。构建生成新产物时，先停止原实例，再将新产物安装到原实例名，以保留实例数据。
 
 如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
@@ -54,7 +56,7 @@ pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
 
 ## 启动固定 Agent 聊天
 
-独立的 `agent-room` 示例在启动时装配单 Agent、Observer、Room 和输入框。模型从当前用户的 Agentconf 读取，默认端点由 `ghrah-subject/agent.toml` 指定。需要改用其他端点时，在用于构建的源码提交中更新该文件。
+独立的 `agent-room` 示例在启动时装配单 Agent、Observer、Room、输入框和 Agentconf 配置客户端。首次启动后，可在 Room 顶部展开「模型配置」，新建提供商和页面所示名称的模型端点。端点名称默认为 `deepseek-v4.1-flash`，请求模型和提供商由用户选择。保存后即可发消息。需要改用其他端点名称时，在用于构建的源码提交中更新 `ghrah-subject/agent.toml`。
 
 ```toml
 [model]
@@ -129,7 +131,7 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 从左下角的「模型与 MCP 管理」进入「模型」。在「提供商」保存基础地址和密钥，在「模型端点」选择提供商、接口格式及请求的模型。可以在「能力表」查看本地档案，也可以将档案绑定到端点并查看静态解析结果。模板和 Project Agent 从同一份目录取得 LLM 端点，本示例提供 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种接口格式的候选。已运行的 Agent 会在下次启动时重新读取配置。端点改名后，需更新引用该名称的模板和 Agent。
 
-默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
+`subject-abilities` 示例使用实例数据根下的 `agentconf.sqlite3`。未指定路径时，Agentconf 默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
 
 自定义发行版若使用另一份配置库，可在 `settings.subject.agentconf_db_path` 配置绝对路径，也可以使用旧版 `GHRAH_SUBJECT_AGENTCONF_DB_PATH`。Init 会为 Agentconf Client、项目 Agent 工作者和 Core 投影该路径。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
 

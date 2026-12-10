@@ -163,12 +163,6 @@ base = "data"
 path = "abilities"
 to = "/ability_install_root"
 
-[projections.subject.agentconf-db]
-kind = "instance-path"
-base = "data"
-path = "agentconf.sqlite3"
-to = "/agentconf_db_path"
-
 [projections.core-abilities.data-dir]
 kind = "instance-path"
 base = "data"

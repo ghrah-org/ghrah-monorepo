@@ -180,8 +180,12 @@ class ReleaseCheck:
             observer_url = state["addresses"].get("observer")
             if not observer_url:
                 raise RuntimeError("实例未报告 Observer 地址")
-            self.env["GHRAH_OBSERVER_URL"] = observer_url
-            self.command("probe", self.args.probe, self.args.probe_timeout)
+            self.command(
+                "probe",
+                self.args.probe,
+                self.args.probe_timeout,
+                environment={**runtime_env, "GHRAH_OBSERVER_URL": observer_url},
+            )
         self.check_signal()
         if self.runtime.poll() is not None:
             raise RuntimeError(f"实例在验收过程中退出，退出码为 {self.runtime.returncode}")
