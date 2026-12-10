@@ -10,8 +10,6 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import BinaryIO
 
-from ghrah.agents.action_chain import ActionNode
-
 from .action_chain_archive_format import (
     FRAME_NODES,
     ArchiveScope,
@@ -21,6 +19,7 @@ from .action_chain_archive_format import (
 )
 from .action_chain_archive_index import MAX_INDEX_ENTRIES, IndexReader, NodePosition, encode_index
 from .action_chain_archive_wire import ArchiveError, Region
+from .action_chain_record import ActionNode
 from .file_lock import file_lock
 
 PACK_FILE = "nodes-v1.pack"
@@ -83,12 +82,8 @@ def prepare_archive(
             sequences.add(node.sequence)
         first, last = nodes[0], nodes[-1]
         if previous := last_by_branch.get(scope.branch_id):
-            if (
-                previous.session_id != scope.session_id
-                or previous.sequence >= first.sequence
-                or previous.node_id != first.parent_node_id
-            ):
-                raise ArchiveError("同一创建分支的新块必须按父链顺序追加")
+            if previous.session_id != scope.session_id or previous.sequence >= first.sequence:
+                raise ArchiveError("同一创建分支的新块必须按原序号顺序追加")
         last_by_branch[scope.branch_id] = last
         size += len(data)
         if size > MAX_BATCH_BYTES:
@@ -99,7 +94,8 @@ def prepare_archive(
     return PreparedArchive(agent_id, tuple(encoded), encode_index(agent_id, index))
 
 
-def _sync_directory(path: Path) -> None:
+def sync_archive_directory(path: Path) -> None:
+    """在支持目录同步的平台持久化归档目录项。"""
     if os.name != "nt":
         handle = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -135,7 +131,7 @@ class AgentArchive:
     def writer(self) -> Iterator[ArchiveWriter]:
         """持有 Agent 写锁，调用者需在退出前明确 SQL 发布结果。"""
         self.directory.mkdir(exist_ok=True)
-        _sync_directory(self.directory.parent)
+        sync_archive_directory(self.directory.parent)
         with file_lock(self.directory / "archive.lock", blocking=True, nofollow=True):
             writer = ArchiveWriter(self)
             try:
@@ -251,7 +247,7 @@ class ArchiveWriter:
                 file.unlink()
                 changed = True
         if changed:
-            _sync_directory(self._archive.directory)
+            sync_archive_directory(self._archive.directory)
 
     def append(self, published_end: int, prepared: PreparedArchive) -> ArchivePublication:
         """追加并同步已准备的批次，返回尚待 SQL 发布的文件引用。"""
@@ -273,7 +269,7 @@ class ArchiveWriter:
         except FileNotFoundError as exc:
             raise ArchiveError(f"{self._archive.agent_id}/{PACK_FILE} 已发布文件缺失") from exc
         index_id = self._write_index(prepared.index)
-        _sync_directory(self._archive.directory)
+        sync_archive_directory(self._archive.directory)
         return ArchivePublication(
             prepared.agent_id, published_end, offset, index_id, tuple(extents)
         )

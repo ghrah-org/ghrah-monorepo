@@ -16,7 +16,7 @@ from ghrah.communication.records import (
     TurnRecord,
 )
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_nodes import ANCESTORS, turn_parent
+from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
 
 _TURN_FIELDS = """
 d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
@@ -144,12 +144,15 @@ def adopted_summary(
         ).fetchone()
     ):
         return None
+    lineage, params = ActionNodes(db).lineage(
+        session_id, head, kinds=("summary_adopted", "turn_completed")
+    )
     return db.execute(
-        ANCESTORS
+        lineage
         + """SELECT v.* FROM ancestors a JOIN branch_summary_versions v USING (node_id)
                        WHERE v.session_id = ? AND v.project_id IS ? AND v.room_id IS ?
                        ORDER BY a.sequence DESC LIMIT 1""",
-        (head, session_id, *(scope or (None, None))),
+        (*params, session_id, *(scope or (None, None))),
     ).fetchone()
 
 
@@ -167,9 +170,10 @@ def summary_history(
         f"WHERE {_VISIBLE_HISTORY} AND d.state = 'completed' AND r.message_id IS NOT NULL "
         "AND m.project_id IS ? AND m.room_id IS ? AND d.sequence > ?"
     )
-    params = (head, session_id, *(scope or (None, None)), covered)
+    lineage, ancestors = ActionNodes(db).lineage(session_id, head, kinds=("turn_completed",))
+    params = (*ancestors, session_id, *(scope or (None, None)), covered)
     cutoff = db.execute(
-        ANCESTORS
+        lineage
         + "SELECT d.sequence "
         + _TURN_JOINS
         + where
@@ -179,7 +183,7 @@ def summary_history(
     if cutoff is None:
         return []
     return db.execute(
-        ANCESTORS + TURN_VIEW + where + " AND d.sequence < ? ORDER BY d.sequence LIMIT ?",
+        lineage + TURN_VIEW + where + " AND d.sequence < ? ORDER BY d.sequence LIMIT ?",
         (*params, cutoff[0], batch),
     ).fetchall()
 
@@ -201,7 +205,10 @@ def _history(
         if head is None:
             raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
     if branch["name"] != "main":
-        lineage, arguments = ANCESTORS, (head, delivery.session_id)
+        lineage, ancestors = ActionNodes(db).lineage(
+            delivery.session_id, head, kinds=("turn_completed",)
+        )
+        arguments = (*ancestors, delivery.session_id)
         visible = _VISIBLE_HISTORY
     candidates = (
         _TURN_JOINS

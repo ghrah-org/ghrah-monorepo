@@ -19,6 +19,7 @@ from ghrah.persistence.action_chain_schema import (
     SUMMARIZED_ACTION_CHAIN_SCHEMA,
     action_node_table,
 )
+from ghrah.persistence.schema import SCHEMA_VERSION
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 FIRST = ToolRef("example.tools", "1.0", "example")
@@ -133,7 +134,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
 
     with open_core(database) as core:
         with closing(sqlite3.connect(database)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (24,)
+            assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
             assert db.execute("SELECT * FROM turn_tool_snapshots").fetchall() == prior_policy
             assert (
                 db.execute("SELECT * FROM action_chain_nodes ORDER BY sequence").fetchall()

@@ -16,7 +16,7 @@ from .action_chain_archive_wire import (
     read_directory,
     text,
 )
-from .action_chain_nodes import ActionNode
+from .action_chain_record import ActionNode
 
 BLOCK_NODES = 512
 FRAME_NODES = 64

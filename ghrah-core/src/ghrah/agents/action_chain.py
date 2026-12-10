@@ -63,7 +63,12 @@ class ActionChains:
         validate_page(0 if before is None else before, limit)
         branch = self._branch(session_id, branch_id)
         return self.nodes.history(
-            branch_id, branch.head_node_id, main=branch.name == "main", before=before, limit=limit
+            session_id,
+            branch_id,
+            branch.head_node_id,
+            main=branch.name == "main",
+            before=before,
+            limit=limit,
         )
 
     def _branch(self, session_id: str, branch_id: str) -> ActionBranch:
@@ -85,7 +90,7 @@ class ActionChains:
         identifier(source_branch_id, "来源分支标识")
         text_value(name, "分支名称", max_length=128)
         source = self._branch(session_id, source_branch_id)
-        if not self.nodes.includes(source.head_node_id, node_id):
+        if not self.nodes.includes(session_id, source.head_node_id, node_id):
             raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
         branch_id = uuid4().hex
         inserted = self._db.execute(

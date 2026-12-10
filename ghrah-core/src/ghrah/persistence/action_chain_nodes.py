@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from dataclasses import dataclass
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Literal
+
+from ghrah.errors import CoreError
+
+from .action_chain_archive_wire import ArchiveError
+from .action_chain_archives import ActionArchives, read_snapshot
+from .action_chain_record import ActionNode as ActionNode
 
 if TYPE_CHECKING:
     from ghrah.communication.records import DeliveryClaim
@@ -29,25 +36,6 @@ _NEXT_NODE_ID = """'node-v1-' || (
 _LAST_SEQUENCE = 2**63 - 1
 
 
-@dataclass(frozen=True, slots=True)
-class ActionNode:
-    """单个持久执行节点，正文与回复沿轮次引用读取。"""
-
-    sequence: int
-    node_id: str
-    session_id: str
-    branch_id: str
-    parent_node_id: str | None
-    turn_id: str | None
-    instance_id: str | None
-    kind: str
-    recorded_at: str
-    call_id: str | None
-    tool_name: str | None
-    error_code: str | None
-    execution_generation: int
-
-
 def turn_parent(db: sqlite3.Connection, turn_id: str) -> str | None:
     """读取首领时的原父边，独立于起点节点的位置。"""
     row = db.execute(
@@ -61,17 +49,47 @@ class ActionNodes:
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
+        self.archives = ActionArchives(db)
 
     def node(self, session_id: str, node_id: str) -> ActionNode | None:
         """按原会话和节点 ID 点查。"""
-        row = self._db.execute(
-            "SELECT * FROM action_chain_nodes WHERE session_id = ? AND node_id = ?",
-            (session_id, node_id),
-        ).fetchone()
-        return ActionNode(**row) if row is not None else None
+        with read_snapshot(self._db):
+            row = self._db.execute(
+                "SELECT * FROM action_chain_nodes WHERE session_id = ? AND node_id = ?",
+                (session_id, node_id),
+            ).fetchone()
+            if row is not None:
+                return ActionNode(**row)
+            try:
+                return self.archives.node(session_id, node_id)
+            except ArchiveError as exc:
+                raise CoreError("ACTION_CHAIN_ARCHIVE_UNAVAILABLE", str(exc)) from exc
+
+    def _walk(self, session_id: str, head: str | None) -> Iterator[ActionNode]:
+        while head is not None:
+            rows = self._db.execute(
+                ANCESTORS
+                + """, page AS MATERIALIZED (
+                    SELECT node_id, sequence FROM ancestors WHERE session_id=? LIMIT 64
+                )
+                SELECT n.* FROM page p JOIN action_chain_nodes n USING (node_id)
+                ORDER BY p.sequence DESC""",
+                (head, session_id),
+            ).fetchall()
+            nodes = tuple(ActionNode(**row) for row in rows)
+            if not nodes:
+                try:
+                    nodes = self.archives.path(session_id, head, 64)
+                except ArchiveError as exc:
+                    raise CoreError("ACTION_CHAIN_ARCHIVE_UNAVAILABLE", str(exc)) from exc
+            if not nodes:
+                raise CoreError("ACTION_CHAIN_CORRUPT", f"ActionChain 父节点 {head} 缺失")
+            yield from nodes
+            head = nodes[-1].parent_node_id
 
     def history(
         self,
+        session_id: str,
         branch_id: str,
         head: str | None,
         *,
@@ -81,6 +99,18 @@ class ActionNodes:
     ) -> tuple[ActionNode, ...]:
         """以原序号为排他上界，读取选定分支的可见历史。"""
         upper = _LAST_SEQUENCE if before is None else before - 1
+        with read_snapshot(self._db):
+            if self.archives.has_session(session_id):
+                nodes = []
+                for node in self._walk(session_id, head):
+                    if node.sequence <= upper:
+                        nodes.append(node)
+                        if len(nodes) == limit:
+                            break
+                return tuple(nodes)
+            return self._hot_history(branch_id, head, main=main, upper=upper, limit=limit)
+
+    def _hot_history(self, branch_id, head, *, main, upper, limit):
         if main:
             rows = self._db.execute(
                 """SELECT * FROM action_chain_nodes WHERE branch_id = ? AND sequence <= ?
@@ -100,13 +130,36 @@ class ActionNodes:
             )
         return tuple(ActionNode(**row) for row in rows)
 
-    def includes(self, head: str | None, node_id: str) -> bool:
+    def includes(self, session_id: str, head: str | None, node_id: str) -> bool:
         """检查节点是否属于从所选链头可达的父链。"""
+        with read_snapshot(self._db):
+            if self.archives.has_session(session_id):
+                return any(node.node_id == node_id for node in self._walk(session_id, head))
+            return (
+                self._db.execute(
+                    ANCESTORS + "SELECT 1 FROM ancestors WHERE node_id = ? LIMIT 1", (head, node_id)
+                ).fetchone()
+                is not None
+            )
+
+    def lineage(
+        self, session_id: str, head: str | None, *, kinds: tuple[str, ...]
+    ) -> tuple[str, tuple[str | None, ...]]:
+        """提供配置、摘要或已完成轮次的祖先投影，热库沿用 SQL 快路径。"""
+        with read_snapshot(self._db):
+            if not self.archives.has_session(session_id):
+                return ANCESTORS, (head,)
+            rows = [
+                (node.node_id, node.session_id, node.sequence, node.kind, node.turn_id)
+                for node in self._walk(session_id, head)
+                if node.kind in kinds
+            ]
         return (
-            self._db.execute(
-                ANCESTORS + "SELECT 1 FROM ancestors WHERE node_id = ? LIMIT 1", (head, node_id)
-            ).fetchone()
-            is not None
+            """WITH ancestors(node_id, session_id, sequence, kind, turn_id) AS (
+            SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4
+            FROM json_each(?)
+        ) """,
+            (json.dumps(rows, separators=(",", ":")),),
         )
 
     def append(
