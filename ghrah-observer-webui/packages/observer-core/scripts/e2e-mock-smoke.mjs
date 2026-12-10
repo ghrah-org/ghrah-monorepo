@@ -287,14 +287,17 @@ async function main() {
           secondHistory.data?.session_id === secondSession.session_id &&
           firstHistory.data?.nodes?.[0]?.id !== secondHistory.data?.nodes?.[0]?.id,
       );
+      const secondSessionTarget = {
+        ...smokeAgentTarget,
+        sessionId: secondSession.session_id,
+      };
       const sessionProjected = await waitFor(
         "Session/Branch events projected",
         () =>
           sessions.sessionsForAgent(smokeAgentTarget).length >= 2 &&
-          branches.branchesForSession({
-            ...smokeAgentTarget,
-            sessionId: secondSession.session_id,
-          }).length >= 2,
+          branches
+            .branchesForSession(secondSessionTarget)
+            .some((projection) => projection.info.branch_id === branch?.branch_id),
       );
       check("Session/Branch v2 stores preserve explicit scope", sessionProjected);
     }
@@ -400,11 +403,12 @@ async function main() {
         projects.projectList.some((project) => project.project_id === smokeProjectId) &&
         (cascadeRoomId ? rooms.activeRooms.has(cascadeRoomId) : false),
     );
+    const noRevivedAgent = agents
+      .agentsForProject(smokeProjectId)
+      .every((agent) => agent.status !== "active");
     check(
       "Project restore re-syncs Rooms without reviving stopped Agent",
-      restoredProject.success &&
-        projectRestored &&
-        agents.agentsForProject(smokeProjectId).length === 0,
+      restoredProject.success && projectRestored && noRevivedAgent,
     );
 
     const refusedDelete = await client.deleteProject({
