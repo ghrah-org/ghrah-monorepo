@@ -3,7 +3,7 @@
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-python_version=$(<"$script_dir/../.python-version")
+python_request=$(<"$script_dir/../.python-version")
 # 默认分支的旧调度工作流仍使用 release-full 作为内部制品名。
 artifact_suffix=${GHRAH_RELEASE_ARTIFACT_SUFFIX:-full}
 
@@ -14,14 +14,26 @@ verify_commit() {
   [[ $(git -C "$1" rev-parse HEAD) == "$2" ]]
 }
 
+verify_python_version() {
+  local version=$1
+  if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    [[ $version != "$python_request" && ${version%.*} != "$python_request" ]]; then
+    printf 'Python 版本 %s 不满足源码请求 %s\n' "$version" "$python_request" >&2
+    return 1
+  fi
+}
+
 prepare() (
-  local repo=$1 commit=$2 output=$3
+  local repo=$1 commit=$2 output=$3 python python_version
   verify_commit "$repo" "$commit"
+  python=$(uv python find --system "${UV_PYTHON:-$python_request}")
+  python_version=$("$python" -c 'import platform; print(platform.python_version())')
+  verify_python_version "$python_version"
   mkdir -- "$output"
   cd -- "$repo"
-  uv export --locked --python "$python_version" --no-dev --no-emit-project \
+  uv export --locked --python "$python" --no-dev --no-emit-project \
     --format requirements.txt --output-file "$output/requirements.txt"
-  uv build --python "$python_version" --wheel --out-dir "$output" .
+  uv build --python "$python" --wheel --out-dir "$output" .
   local wheels=("$output"/ghrah_toolchain-*.whl)
   [[ ${#wheels[@]} == 1 && -f ${wheels[0]} ]]
   jq -n --arg commit "$commit" --arg lock "$(digest uv.lock)" \
@@ -33,14 +45,17 @@ prepare() (
 )
 
 install_tool() {
-  local input=$1 commit=$2 env_dir=$3 wheel
-  jq -e --arg commit "$commit" --arg python "$python_version" \
-    '.commit == $commit and .python == $python and
+  local input=$1 commit=$2 env_dir=$3 wheel python_version
+  jq -e --arg commit "$commit" \
+    '.commit == $commit and
      (.wheel | test("^ghrah_toolchain-[A-Za-z0-9_.-]+\\.whl$"))' "$input/toolchain.json" >/dev/null
+  python_version=$(jq -er '.python | strings' "$input/toolchain.json")
+  verify_python_version "$python_version"
   wheel=$(jq -r .wheel "$input/toolchain.json")
   [[ $(digest "$input/$wheel") == "$(jq -r .wheel_sha256 "$input/toolchain.json")" ]]
   [[ $(digest "$input/requirements.txt") == "$(jq -r .requirements_sha256 "$input/toolchain.json")" ]]
   uv venv --python "$python_version" "$env_dir" >&2
+  [[ $("$env_dir/bin/python" -c 'import platform; print(platform.python_version())') == "$python_version" ]]
   uv pip sync --python "$env_dir/bin/python" --require-hashes "$input/requirements.txt" >&2
   uv pip install --python "$env_dir/bin/python" --no-deps "$input/$wheel" >&2
   uv pip check --python "$env_dir/bin/python" >&2
@@ -55,11 +70,12 @@ build_ghrah() {
   install_tool "$tool" "$tool_commit" "$scratch/tool-env"
   wheel_sha=$(jq -r .wheel_sha256 "$tool/toolchain.json")
   "$scratch/tool-env/bin/ghrah" check --distribution-manifest "$repo/$manifest" --json
-  "$scratch/tool-env/bin/ghrah" build --repo "$repo" --ref "commit:$product" \
+  UV_PYTHON="$scratch/tool-env/bin/python" \
+    "$scratch/tool-env/bin/ghrah" build --repo "$repo" --ref "commit:$product" \
     --distribution-manifest "$manifest" --cache-dir "$scratch/component-cache" --out "$release"
-  jq -e --arg product "$product" --arg python "$python_version" \
+  jq -e --arg product "$product" --slurpfile tool "$tool/toolchain.json" \
     '.source_commit == $product and .schema == 2 and .id == "ghrah" and
-     .system.python == $python and .services.observer.settings.port == 4112' \
+     .system.python == $tool[0].python and .services.observer.settings.port == 4112' \
     "$release/runtime-plan.json" >/dev/null
   jq -e --arg product "$product" '.source_commit == $product' "$release/build-receipt.json" >/dev/null
   [[ -d $release/components && -f $release/runtime-requirements.txt ]]
@@ -83,7 +99,7 @@ accept_ghrah() {
     '.id == "ghrah" and .product_commit == $product and .toolchain_commit == $tool and
      .wheel_sha256 == $wheel' "$receipt" >/dev/null
   unpack_release "$input" "$release" ghrah
-  uv run --no-project --python "$python_version" python "$script_dir/release_smoke.py" \
+  "$scratch/tool-env/bin/python" "$script_dir/release_smoke.py" \
     ghrah "$scratch/tool-env/bin/ghrah" "$release" "$output" "${GHRAH_RELEASE_TMP_PARENT:-/tmp}"
   jq -e '.exit_code == 0 and .temp_removed' "$output/cleanup.json" >/dev/null
   jq --slurpfile ready "$output/ready.json" --slurpfile stopped "$output/final-status.json" \
@@ -144,7 +160,7 @@ upgrade() {
     --arg wheel "$wheel" '{baseline:$a[0], candidate:$b[0], validating_wheel_sha256:$wheel}' \
     > "$output/inputs.json"
   export UV_PYTHON_INSTALL_DIR="$(uv python dir)"
-  uv run --no-project --python "$python_version" python "$script_dir/verify_release_upgrade.py" \
+  "$scratch/tool-env/bin/python" "$script_dir/verify_release_upgrade.py" \
     --ghrah "$scratch/tool-env/bin/ghrah" --a "$scratch/a" --b "$scratch/b" \
     --evidence "$output" --temp-parent "${GHRAH_RELEASE_TMP_PARENT:-/tmp}"
 }

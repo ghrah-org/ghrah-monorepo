@@ -15,6 +15,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
+          check-latest: true
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -39,6 +40,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
+          check-latest: true
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:

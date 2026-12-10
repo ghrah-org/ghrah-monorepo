@@ -28,6 +28,8 @@ jobs:
   prepare-toolchain:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      python-version: ${{ steps.python.outputs.python-version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,12 +47,16 @@ jobs:
           path: toolchain-source
           persist-credentials: false
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version-file: .python-version
+          check-latest: true
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
       - name: 构建单一工具链 wheel
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
         run: bash scripts/distribution_release.sh prepare "$GITHUB_WORKSPACE/toolchain-source" "$TOOLCHAIN_COMMIT" "$RUNNER_TEMP/toolchain"
       - uses: actions/upload-artifact@v4
         with:
@@ -70,7 +76,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version-file: .python-version
+          python-version: ${{ needs.prepare-toolchain.outputs.python-version }}
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
@@ -97,7 +103,7 @@ jobs:
 
   accept-ghrah:
     runs-on: ubuntu-24.04
-    needs: build-ghrah
+    needs: [prepare-toolchain, build-ghrah]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -106,7 +112,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version-file: .python-version
+          python-version: ${{ needs.prepare-toolchain.outputs.python-version }}
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
@@ -200,7 +206,7 @@ jobs:
 
   upgrade-and-rollback:
     if: ${{ inputs.baseline_run != '' }}
-    needs: build-ghrah
+    needs: [prepare-toolchain, build-ghrah]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -215,7 +221,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version-file: .python-version
+          python-version: ${{ needs.prepare-toolchain.outputs.python-version }}
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'

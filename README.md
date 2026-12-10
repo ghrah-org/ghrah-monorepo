@@ -18,7 +18,7 @@ uv build --all-packages
 
 ## 从源码安装 ghrah 上游主发行版
 
-`ghrah` 是上游主发行版。当前装配包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer，组件选择由发行版清单定义。当前运行时组件只支持从 monorepo 源码安装。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH` 后，从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
+`ghrah` 是上游主发行版。当前装配包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer，组件选择由发行版清单定义。当前运行时组件只支持从 monorepo 源码安装。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH`。如果 `uv python find 3.15` 找不到解释器，先运行 `uv python install 3.15`。构建还需要 Node.js 26 和 pnpm 12。从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
 
 ```sh
 ghrah build --repo . --ref commit:HEAD \
