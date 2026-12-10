@@ -10,6 +10,7 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
+    BRANCH_UPDATE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_READS,
@@ -40,9 +41,11 @@ class AgentManager:
         core: Callable[[str, dict], Awaitable[dict]],
         *,
         human_input_enabled: bool = False,
+        lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
     ) -> None:
         self._store, self._rooms, self._core = store, rooms, core
         self._human_input_enabled = human_input_enabled
+        self._lookup_endpoint = lookup_endpoint
 
     def handlers(self) -> dict:
         """返回 AgentManager 专用的链读取和能力动作。"""
@@ -50,7 +53,10 @@ class AgentManager:
             **{
                 action: partial(self.session_read, action)
                 for action in (*CHAIN_READS, BRANCH_CONFIGURATION)
+                if action != CHAIN_BRANCHES
             },
+            CHAIN_BRANCHES: self.branches,
+            BRANCH_UPDATE: partial(self.session_write, BRANCH_UPDATE),
             CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
             EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
             CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
@@ -70,12 +76,49 @@ class AgentManager:
             **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
         }
 
+    async def branches(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str | None = None,
+        cursor: str | None = None,
+    ) -> dict:
+        """在 Agent 分支目录中补充每个分支可用的 Room 收件设置。"""
+        if session_id is not None:
+            return await self.session_read(
+                CHAIN_BRANCHES,
+                project_id=project_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                cursor=cursor,
+            )
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        result = await self._core(
+            CHAIN_BRANCHES, {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
+        )
+        rooms = {
+            session: self._rooms.agent_session_room(
+                project_id, agent_id, session, include_delivery=True
+            )
+            for session in dict.fromkeys(row["session_id"] for row in result["items"])
+        }
+        return {
+            **result,
+            "items": [
+                {**row, "room_delivery": rooms[row["session_id"]]} for row in result["items"]
+            ],
+        }
+
     async def session_read(
         self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
     ) -> dict:
         """复用持久 Room 绑定转发 Session 和 ActionChain 的只读动作。"""
         scope = self._session_scope(project_id, agent_id, session_id, arguments)
         result = await self._core(action, {**arguments, **scope})
+        if action == BRANCH_CONFIGURATION and self._lookup_endpoint is not None:
+            if endpoint := result["configuration"]["model_endpoint"]:
+                result["endpoint_profile"] = await self._lookup_endpoint(endpoint)
         if action == CHAIN_BRANCHES and scope["room_id"]:
             room = self._rooms.agent_session_room(
                 project_id, agent_id, session_id, include_delivery=True
@@ -120,6 +163,11 @@ class AgentManager:
             scope = self._session_scope(
                 project_id, agent_id, session_id, arguments, write=action != TURN_ABORT
             )
+        if action == BRANCH_UPDATE:
+            room = self._rooms.agent_session_room(
+                project_id, agent_id, session_id, include_delivery=True
+            )
+            arguments["default_branch_id"] = room["default_branch_id"] if room else None
         result = await self._core(action, {**arguments, **scope})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 

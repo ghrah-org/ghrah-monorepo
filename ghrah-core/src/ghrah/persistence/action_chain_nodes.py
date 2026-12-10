@@ -189,13 +189,21 @@ class ActionNodes:
         """检查节点是否属于从所选链头可达的父链。"""
         with read_snapshot(self._db):
             if self.archives.has_session(session_id):
-                return any(node.node_id == node_id for node in self._walk(session_id, head))
+                node = self.node(session_id, node_id)
+                if node is None:
+                    return False
+                prefix = self.prefix_heads(session_id, head).get(node.branch_id)
+                return prefix is not None and node.sequence <= prefix.sequence
             return (
                 self._db.execute(
                     ANCESTORS + "SELECT 1 FROM ancestors WHERE node_id = ? LIMIT 1", (head, node_id)
                 ).fetchone()
                 is not None
             )
+
+    def ancestors(self, session_id: str, head: str | None) -> Iterator[ActionNode]:
+        """沿指定节点逐页读取冷热父边，调用方在同一事务中消费。"""
+        return self._walk(session_id, head)
 
     def lineage(
         self, session_id: str, head: str | None, *, kinds: tuple[str, ...]
@@ -227,14 +235,15 @@ class ActionNodes:
         turn_id: str | None = None,
         instance_id: str | None = None,
         generation: int = 0,
+        call_id: str | None = None,
     ) -> str:
         """在当前 SQL 写入中追加根、配置、摘要或轮次起点。"""
         (row,) = self._db.execute(
             f"""INSERT INTO action_chain_nodes (
                    node_id, session_id, branch_id, parent_node_id, kind, turn_id, instance_id,
-                   execution_generation
-               ) VALUES ({_NEXT_NODE_ID}, ?, ?, ?, ?, ?, ?, ?) RETURNING node_id""",
-            (session_id, branch_id, parent, kind, turn_id, instance_id, generation),
+                   execution_generation, call_id
+               ) VALUES ({_NEXT_NODE_ID}, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING node_id""",
+            (session_id, branch_id, parent, kind, turn_id, instance_id, generation, call_id),
         ).fetchall()
         return row[0]
 

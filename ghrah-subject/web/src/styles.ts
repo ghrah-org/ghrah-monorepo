@@ -492,8 +492,12 @@ export const styles = `
 .subject-project .project-agent-config-form {
   display: grid;
   justify-self: stretch;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
   inline-size: min(100%, 58rem);
 }
+.subject-project fieldset.project-agent-config-form { margin-inline: 0; }
 .subject-project .project-agent-config-form input { inline-size: min(100%, 28rem); }
 .subject-project .project-agent-config-form textarea { inline-size: 100%; resize: vertical; }
 .subject-project .project-agent-config-form button { justify-self: start; }

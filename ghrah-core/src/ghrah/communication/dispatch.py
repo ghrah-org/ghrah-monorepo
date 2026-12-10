@@ -183,7 +183,9 @@ def model_candidate(
     configuration = _candidate_configuration(chains, turn, resume=False)
     if configuration is None or not policies.has_tools(run.agent_id, configuration):
         return None
-    return ModelCandidate(turn.turn_id, configuration.model_endpoint)
+    return ModelCandidate(
+        turn.turn_id, configuration.model_endpoint, configuration.model_options.tools
+    )
 
 
 def _heads(

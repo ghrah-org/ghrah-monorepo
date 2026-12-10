@@ -4,6 +4,7 @@ import json
 import sqlite3
 from typing import NotRequired, TypedDict
 
+from ghrah.agents.branch_fork import visible_fork_history
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
@@ -120,12 +121,30 @@ def read_turn(db: sqlite3.Connection, agent_id: str, turn_id: str) -> TurnRecord
 
 def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
     """读取本轮起点之前的已完成对话，派生分支沿父边继承历史。"""
-    summary, rows = _history(db, turn, before_claim=False)
+    with read_snapshot(db):
+        return _turn_context(db, turn)
+
+
+def _turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
+    summary, rows, head = _history(db, turn, before_claim=False)
     prefix = (Message("user", "此前对话摘要：\n" + summary),) if summary is not None else ()
+    room = turn.message.room
+    scope = (room.project_id, room.room_id) if room else (None, None)
+    history = [
+        (sequence, (item,))
+        for sequence, item in visible_fork_history(
+            db, turn.delivery.session_id, turn.delivery.branch_id, head, scope
+        )
+    ]
+    history.extend(
+        (
+            row["sequence"],
+            (turn_record(row).message.prompt(), Message("assistant", row["reply_text"])),
+        )
+        for row in rows
+    )
     return prefix + tuple(
-        message
-        for row in reversed(rows)
-        for message in (turn_record(row).message.prompt(), Message("assistant", row["reply_text"]))
+        message for _, items in sorted(history, key=lambda item: item[0])[-16:] for message in items
     )
 
 
@@ -133,7 +152,7 @@ def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
     """领取时只检查本轮和可见历史的内容块，不组装模型输入。"""
     if any(block.type != "text" for block in turn.message.blocks):
         return True
-    _, rows = _history(db, turn, before_claim=True)
+    _, rows, _ = _history(db, turn, before_claim=True)
     return any(
         block.type != "text" for row in rows for block in content_blocks(json.loads(row["blocks"]))
     )
@@ -212,7 +231,7 @@ def summary_history(
 
 def _history(
     db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
-) -> tuple[str | None, list[sqlite3.Row]]:
+) -> tuple[str | None, list[sqlite3.Row], str | None]:
     delivery, room = turn.delivery, turn.message.room
     scope = (room.project_id, room.room_id) if room else (None, None)
     with read_snapshot(db):
@@ -257,7 +276,7 @@ def _history(
         fields = "m.blocks, d.sequence" if before_claim else _TURN_FIELDS
         rows = _latest_context_rows(db, fields, scope, bounds, covered, legacy, upper)
         summary = checkpoint["summary"] if checkpoint and not before_claim else None
-    return summary, rows
+    return summary, rows, head if legacy is not None else None
 
 
 def _checkpoint_visible(
@@ -331,8 +350,9 @@ def recent_turns(
     *,
     target: DeliveryTarget | None = None,
     after: int = 0,
+    branch_id: str | None = None,
 ) -> tuple[TurnRecord, ...]:
-    """从持久投递倒序读取 Room 或单一会话的轮次。"""
+    """从持久投递倒序读取 Room、会话或分支可见的轮次。"""
     validate_page(0 if before is None else before, limit)
     project_id, room_id = (room.project_id, room.room_id) if room else (None, None)
     query = (
@@ -346,8 +366,30 @@ def recent_turns(
     if target is not None:
         query += " AND d.agent_id = ? AND d.session_id = ?"
         arguments += (target.agent_id, target.session_id)
-    rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
-    return tuple(turn_record(row) for row in rows)
+    with read_snapshot(db):
+        if branch_id is not None and target is not None:
+            branch = db.execute(
+                "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
+                (branch_id,),
+            ).fetchone()
+            if branch["name"] == "main":
+                query += " AND d.branch_id = ?"
+                arguments += (branch_id,)
+            else:
+                nodes = ActionNodes(db)
+                prefixes = nodes.prefix_heads(target.session_id, branch["head_node_id"])
+                bounds = nodes.prefix_delivery_bounds(prefixes, (before or 2**63) - 1)
+                query += f""" AND (
+                    d.branch_id = ?
+                    OR (d.branch_id = ({_MAIN_BRANCH}) AND {_NO_ORIGIN})
+                    OR (d.state = 'completed' AND EXISTS (
+                        SELECT 1 FROM json_each(?) b
+                        WHERE b.key = d.branch_id AND d.sequence <= b.value
+                    ))
+                )"""
+                arguments += (branch_id, target.session_id, json.dumps(bounds))
+        rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
+        return tuple(turn_record(row) for row in rows)
 
 
 def room_tool_statuses(

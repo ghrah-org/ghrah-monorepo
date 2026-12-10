@@ -6,6 +6,7 @@ from .action_chain_schema import action_node_table
 from .action_chain_storage_schema import HOT_ACTION_CHAIN_SCHEMA
 from .branch_compaction_schema import BRANCH_COMPACTION_SCHEMA
 from .branch_configuration_schema import BRANCH_CONFIGURATION_SCHEMA
+from .branch_management_schema import BRANCH_ARCHIVED, BRANCH_DISPLAY, upgrade_branch_management
 
 _COLD_NODES = dict(
     configurable=True, controlled=True, summarized=True, durable_sequence=True, archive_parents=True
@@ -24,8 +25,13 @@ def _without_line(statement: str, line: str) -> str:
     return "\n".join(part for part in statement.split("\n") if part.strip().rstrip(",") != line)
 
 
-_BRANCHES = _without_line(HOT_ACTION_CHAIN_SCHEMA[0], _BRANCH_HEAD).replace(
-    "UNIQUE (session_id, branch_id),", "UNIQUE (session_id, branch_id)"
+_BRANCHES = (
+    _without_line(HOT_ACTION_CHAIN_SCHEMA[0], _BRANCH_HEAD)
+    .replace("UNIQUE (session_id, branch_id),", "UNIQUE (session_id, branch_id)")
+    .replace(
+        "UNIQUE (session_id, name),",
+        f"{BRANCH_DISPLAY}, {BRANCH_ARCHIVED}, UNIQUE (session_id, name),",
+    )
 )
 _SNAPSHOTS = BRANCH_CONFIGURATION_SCHEMA[2].replace(
     "head_node_id TEXT NOT NULL" + _SNAPSHOT_HEAD, "head_node_id TEXT NOT NULL"
@@ -120,10 +126,13 @@ def upgrade_archive_indexes(db: sqlite3.Connection) -> None:
     """)
 
 
-def _replace(db: sqlite3.Connection, table: str, ddl: str) -> None:
+def _replace(db: sqlite3.Connection, table: str, ddl: str, columns: str = "") -> None:
     temporary = f"{table}_new"
     db.execute(ddl.replace(f"CREATE TABLE {table} (", f"CREATE TABLE {temporary} (", 1))
-    db.execute(f"INSERT INTO {temporary} SELECT * FROM {table}")
+    if columns:
+        db.execute(f"INSERT INTO {temporary} ({columns}) SELECT {columns} FROM {table}")
+    else:
+        db.execute(f"INSERT INTO {temporary} SELECT * FROM {table}")
     db.execute(f"DROP TABLE {table}")
     db.execute(f"ALTER TABLE {temporary} RENAME TO {table}")
 
@@ -135,11 +144,17 @@ def upgrade_cold_action_chain(db: sqlite3.Connection) -> None:
     ).fetchone()
     for trigger in ("action_chain_settle_turn", "follow_branch_configuration_head"):
         db.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+    upgrade_branch_management(db)
     # 更换两张相互引用的表时，现有触发器和引用保留正式名称。
     db.execute("PRAGMA legacy_alter_table = ON")
     try:
         _replace(db, "action_chain_nodes", COLD_ACTION_CHAIN_SCHEMA[1])
-        _replace(db, "action_chain_branches", _BRANCHES)
+        _replace(
+            db,
+            "action_chain_branches",
+            _BRANCHES,
+            "branch_id, session_id, name, head_node_id, display_name, archived",
+        )
         _replace(db, "branch_configuration_snapshots", _SNAPSHOTS)
         _replace(db, "branch_compaction_requests", _COMPACTIONS)
         _replace(db, "branch_summary_versions", _SUMMARIES)

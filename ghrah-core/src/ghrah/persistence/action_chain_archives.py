@@ -18,6 +18,7 @@ from .action_chain_archive_file import (
 from .action_chain_archive_format import BLOCK_NODES, ArchiveScope, BlockInfo
 from .action_chain_archive_index import NodePosition
 from .action_chain_archive_indexes import MAX_AGENT_INDEXES, ArchiveIndexes
+from .action_chain_archive_receipts import publish_model_receipts
 from .action_chain_archive_wire import ArchiveError
 from .action_chain_record import ActionNode
 from .database import read_snapshot, transaction
@@ -128,6 +129,20 @@ class ActionArchives:
             "SELECT COALESCE(MAX(published_end),0) FROM action_archive_batches WHERE agent_id=?",
             (agent_id,),
         ).fetchone()[0]
+
+    def backfill_model_receipts(self) -> None:
+        """升级时从已发布冷块还原模型回执索引，保留已整并的归档索引。"""
+        for row in self._db.execute(
+            """SELECT blocks.*, batches.published_end FROM action_archive_blocks blocks
+               JOIN action_archive_batches batches USING (agent_id, request_id)
+               ORDER BY blocks.agent_id, blocks.byte_offset"""
+        ):
+            extent = _extent(row)
+            archive = AgentArchive(self._root(), row["agent_id"])
+            with archive.open_block(extent, published_end=row["published_end"]) as block:
+                publish_model_receipts(
+                    self._db, block.history(before=extent.info.last + 1, limit=extent.info.count)
+                )
 
     def compact_indexes(self, agent_id: str) -> bool:
         """整并一个 Agent 的一组已发布索引。"""
@@ -347,6 +362,7 @@ class ActionArchives:
                 ),
             )
         nodes = [node for _, rows in groups for node in rows]
+        publish_model_receipts(self._db, nodes)
         self._db.executemany(
             "INSERT INTO action_archive_turn_ends VALUES (?, ?)",
             ((node.turn_id, node.node_id) for node in nodes if node.kind == "turn_completed"),

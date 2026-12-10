@@ -258,8 +258,9 @@ class ProjectAgents:
         session_id: str,
         room_id: str | None = None,
         before: str | None = None,
+        branch_id: str | None = None,
     ) -> ProviderResult:
-        """按已核定的 Agent、会话与来源读取持久轮次。"""
+        """按已核定的 Agent、会话和分支读取持久轮次。"""
         scope = session_room(
             self._core,
             _id(project_id),
@@ -273,6 +274,7 @@ class ProjectAgents:
                 RoomAddress(*scope) if scope else None,
                 before=history_before(before),
                 limit=PAGE_SIZE + 1,
+                branch_id=branch_id,
             )
         )
 
@@ -323,6 +325,7 @@ class ProjectAgents:
         expected_revision: int,
         model_endpoint: str | None,
         system_prompt: str,
+        model_options: dict | None = None,
     ) -> ProviderResult:
         """在 Core 自己的配置修订上写入下次启动使用的配置。"""
         self._core.agents.project_agent(_id(project_id), _id(agent_id))
@@ -331,6 +334,7 @@ class ProjectAgents:
             expected_revision=expected_revision,
             model_endpoint=model_endpoint,
             system_prompt=system_prompt,
+            model_options=model_options,
         )
         return ProviderResult(asdict(record), "EFFECT_OCCURRED")
 

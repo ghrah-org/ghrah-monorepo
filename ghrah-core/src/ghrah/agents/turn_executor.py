@@ -251,9 +251,9 @@ class TurnExecutor:
             answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
             state.iterations += 1
             receipt = answer if isinstance(answer, MeteredReply) else None
-            if receipt:
-                self._usage.record(claim, receipt)
-            self._step(execution, "model_replied", call_id=receipt.call_id if receipt else call_id)
+            execution.head = self._usage.record_reply(
+                self._chains, claim, execution.head, answer, call_id
+            )
             if receipt:
                 if receipt.error is not None:
                     raise ModelError(receipt.error)

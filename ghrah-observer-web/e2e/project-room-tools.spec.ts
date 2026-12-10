@@ -304,7 +304,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await page.getByRole("button", { name: "分支工具项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "分支工具助手", exact: true }).click();
-    await page.getByLabel("配置范围").selectOption(configured.session_id);
+    await page.getByRole("combobox", { name: "分支", exact: true }).selectOption(branch.branch_id);
     await expect(page.getByText("Room 默认分支 · FS 收件分支")).toBeVisible();
     const form = page.getByRole("region", { name: "分支配置" });
     const save = form.getByRole("button", { name: "保存分支配置" });

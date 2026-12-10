@@ -6,6 +6,8 @@ from ghrah.agents.directory import AgentSession
 from ghrah.agents.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
+from ghrah.persistence.action_chain_archive_receipts import ARCHIVE_MODEL_RECEIPTS_SCHEMA
+from ghrah.persistence.action_chain_archives import ActionArchives
 from ghrah.persistence.action_chain_cold_schema import (
     ARCHIVE_DIRECTORY_SCHEMA,
     ARCHIVE_INDEX_SCHEMA,
@@ -34,6 +36,11 @@ from ghrah.persistence.branch_configuration_schema import (
     migrate_branch_configurations,
     replace_session_seed_trigger,
 )
+from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA, upgrade_branch_fork
+from ghrah.persistence.branch_management_schema import (
+    BRANCH_MANAGEMENT_SCHEMA,
+    upgrade_branch_management,
+)
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
 from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA, RESTORE_PENDING_INPUT_WAIT
@@ -48,7 +55,8 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 29
+_MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
@@ -134,14 +142,15 @@ CHECK (execution_generation >= 0)
 """
 
 SCHEMA = (
-    """
+    f"""
     CREATE TABLE agents (
         agent_id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
         template_id TEXT NOT NULL,
         model_endpoint TEXT,
         system_prompt TEXT NOT NULL,
-        config_revision INTEGER NOT NULL DEFAULT 0
+        config_revision INTEGER NOT NULL DEFAULT 0,
+        {_MODEL_OPTIONS}
     )
     """,
     """
@@ -224,6 +233,9 @@ SCHEMA = (
     *COLD_ACTION_CHAIN_SCHEMA,
     *ARCHIVE_DIRECTORY_SCHEMA,
     ARCHIVE_INDEX_SCHEMA,
+    BRANCH_MANAGEMENT_SCHEMA[-1],
+    *BRANCH_FORK_SCHEMA,
+    *ARCHIVE_MODEL_RECEIPTS_SCHEMA,
     *TURN_CONTROL_SCHEMA,
     AGENT_EXECUTION_POLICIES,
     *CONTEXT_SCHEMA,
@@ -260,6 +272,9 @@ def initialize_database(db: sqlite3.Connection) -> None:
             "action_archive_blocks",
             "action_archive_turn_ends",
             "action_archive_indexes",
+            "action_archive_model_receipts",
+            "action_model_replies",
+            "action_fork_history",
         )
         if not all(_has_table(db, table) for table in required):
             raise ValueError("Core 数据库来自未合并的迁移分支")
@@ -298,6 +313,10 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
     try:
         with transaction(db):
             db.execute(AGENT_RETIREMENT_SCHEMA)
+            if not any(
+                row[1] == "model_options" for row in db.execute("PRAGMA table_info(agents)")
+            ):
+                db.execute(f"ALTER TABLE agents ADD COLUMN {_MODEL_OPTIONS}")
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
             if version <= 3:
@@ -374,10 +393,16 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 db.execute(RESTORE_PENDING_INPUT_WAIT)
             if version < 24 or not _has_table(db, "action_chain_turn_origins"):
                 upgrade_action_chain_storage(db)
-            if version < 25:
+            if version < 25 or not _has_table(db, "action_archive_blocks"):
                 upgrade_cold_action_chain(db)
-            if version < 27:
+            if not _has_table(db, "action_archive_indexes"):
                 upgrade_archive_indexes(db)
+            upgrade_branch_management(db)
+            upgrade_branch_fork(db)
+            if not _has_table(db, "action_archive_model_receipts"):
+                for statement in ARCHIVE_MODEL_RECEIPTS_SCHEMA:
+                    db.execute(statement)
+                ActionArchives(db).backfill_model_receipts()
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

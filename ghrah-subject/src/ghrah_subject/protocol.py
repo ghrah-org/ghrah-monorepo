@@ -3,7 +3,7 @@
 import asyncio
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from ghrah_core.project_runtime.manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
+    BRANCH_UPDATE,
     CONTEXT_WRITES,
     EXECUTION_CONFIGURE,
     MANAGER_ACTIONS,
@@ -117,6 +118,7 @@ ADMISSION_WRITES = frozenset(
         *ABILITY_WRITES,
         *CONTEXT_WRITES,
         BRANCH_CONFIGURE,
+        BRANCH_UPDATE,
         *TURN_ACTIONS,
     )
 )
@@ -153,6 +155,7 @@ class ProjectProtocol:
         project_data_root: Path | None = None,
         attachments_enabled: bool = False,
         human_input_enabled: bool = False,
+        lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         self._admission = asyncio.Lock()
@@ -201,6 +204,7 @@ class ProjectProtocol:
                 AgentControl(control),
                 self._rooms,
                 human_input_enabled=human_input_enabled,
+                lookup_endpoint=lookup_endpoint,
             )
             candidates.update(agents.handlers())
             self.agent_deletions = agents.deletions(db, self.workspaces)

@@ -10,18 +10,17 @@ from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
+from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
 from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
 
+from .endpoint_options import CHAT, MESSAGES, RESPONSES, model_parameters
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
 from .model_receipts import EndpointReply, read_usage
 from .settings import AgentSettings, ConfigurationError, resolve_endpoint
 
-CHAT = "openai.chat_completions"
-RESPONSES = "openai.responses"
-MESSAGES = "anthropic.messages"
 ENDPOINTS = {
     CHAT: ("https://api.openai.com/v1", "/chat/completions"),
     RESPONSES: ("https://api.openai.com/v1", "/responses"),
@@ -37,19 +36,36 @@ class EndpointModel:
     """使用已解析的受信配置发送有限的文本请求。"""
 
     def __init__(
-        self, session: ClientSession, endpoint: ResolvedModelEndpoint, *, managed: bool = False
+        self,
+        session: ClientSession,
+        endpoint: ResolvedModelEndpoint,
+        *,
+        managed: bool = False,
+        model_options: ModelOptions | None = None,
     ) -> None:
         self.session = session
         self.model = endpoint.model.model_name
-        self.token_limits = EndpointTokenLimits.resolve(endpoint) if managed else None
-        self.supports_vision = endpoint.capabilities.supports_vision
+        overrides = model_options or ModelOptions()
+        self.token_limits = (
+            EndpointTokenLimits.resolve(endpoint, overrides.context_window_tokens)
+            if managed
+            else None
+        )
+        caps = endpoint.capabilities
+        self.supports_vision = (
+            caps.supports_vision if overrides.vision is None else overrides.vision
+        )
         connection = endpoint.connection
         self.format = connection.api_format
         self.supports_tool_calls = (
-            self.format == CHAT and endpoint.capabilities.supports_function_calling is True
+            self.format == CHAT
+            and (caps.supports_function_calling if overrides.tools is None else overrides.tools)
+            is True
         )
         if self.format not in ENDPOINTS:
             raise ConfigurationError("Agentconf 端点接口格式尚不支持文本聊天")
+        reasoning = caps.supports_reasoning if overrides.reasoning is None else overrides.reasoning
+        self.parameters = model_parameters(self.format, overrides, reasoning)
         default, suffix = ENDPOINTS[self.format]
         base = (connection.base_url.get_secret_value() or default).rstrip("/")
         try:
@@ -187,6 +203,7 @@ class EndpointModel:
         return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
 
     async def _send(self, body: dict) -> EndpointReply:
+        body.update(self.parameters)
         if self.token_limits is not None:
             self.token_limits.cap_response(self.format, body)
         try:
@@ -259,7 +276,9 @@ class ProjectModels:
         self._offline = _offline(config) if mode == "offline" else None
         self._session = session
 
-    def resolve(self, name: str | None, expected_revision: str | None) -> tuple[TextModel, str]:
+    def resolve(
+        self, name: str | None, expected_revision: str | None, options: ModelOptions | None = None
+    ) -> tuple[TextModel, str]:
         """按目录的非秘密修订校验模型，凭证仅在工作进程内使用。"""
         if self._offline is not None:
             revision = f"offline:{self._offline.delay}"
@@ -280,7 +299,7 @@ class ProjectModels:
                 metadata.base_fingerprint if metadata else None,
             )
             revision = sha256(repr(identity).encode()).hexdigest()
-            model = EndpointModel(self._session, endpoint, managed=True)
+            model = EndpointModel(self._session, endpoint, managed=True, model_options=options)
         if expected_revision is not None and expected_revision != revision:
             raise ConfigurationError("模型端点已变更，原修订不可继续")
         return model, revision

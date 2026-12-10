@@ -12,6 +12,7 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
 )
+from ghrah_core.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
@@ -28,6 +29,7 @@ from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
 from .agent_access import project_scope
 from .agent_deletion import DELETE
 from .agent_manager_contract import manager_browser_grants
+from .agent_runtime.endpoint_options import endpoint_profile
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
@@ -191,6 +193,22 @@ async def run() -> None:
             *(appearance.ACTIONS if appearance_routes else ()),
         )
         instance_storage = config.get("instance_storage", {})
+
+        async def current_endpoint_profile(name: str) -> dict | None:
+            if agentconf_catalog:
+                try:
+                    result = await call_provider(
+                        worker.caller,
+                        agentconf_catalog,
+                        "model_endpoint_names",
+                        {"name": name, "api_formats": agentconf_formats},
+                        timeout_ms=1000,
+                    )
+                    return result.get("profile")
+                except CoreError, OSError:
+                    return None
+            return await asyncio.to_thread(endpoint_profile, name, subject_config.agentconf_db_path)
+
         with open_database(subject_config.database) as db, ExitStack() as lifetime:
             protocol = ProjectProtocol(
                 db,
@@ -203,6 +221,7 @@ async def run() -> None:
                 project_data_root=subject_config.project_data_root,
                 attachments_enabled=attachments_enabled,
                 human_input_enabled=human_input_enabled,
+                lookup_endpoint=current_endpoint_profile,
                 agent_management=(worker.caller, agent_catalog, agent_routes)
                 if agent_routes
                 else None,

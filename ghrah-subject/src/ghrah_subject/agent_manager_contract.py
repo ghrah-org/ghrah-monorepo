@@ -6,6 +6,7 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION_ACTIONS,
+    BRANCH_UPDATE,
     CHAIN_READS,
     CONTEXT_ACTIONS,
     EXECUTION_CONFIGURE,
@@ -28,6 +29,7 @@ def manager_browser_grants(
         if chain and sessions_enabled and set(BRANCH_CONFIGURATION_ACTIONS) <= granted
         else ()
     )
+    branch_update = bool(chain) and BRANCH_UPDATE in granted
     turns = TURN_ACTIONS if enabled and set(TURN_ACTIONS) <= granted else ()
     execution = enabled and EXECUTION_CONFIGURE in granted
     branch_compaction_read = (
@@ -38,6 +40,7 @@ def manager_browser_grants(
         *chain,
         *contexts,
         *branch_configuration,
+        *((BRANCH_UPDATE,) if branch_update else ()),
         *turns,
         *((EXECUTION_CONFIGURE,) if execution else ()),
         *((BRANCH_COMPACTION_STATUS,) if branch_compaction_read else ()),
@@ -45,6 +48,7 @@ def manager_browser_grants(
         *abilities,
         *(ABILITY_WRITES if writable else ()),
     ), {
+        "agent_branch_update": branch_update,
         "agent_branch_configuration": bool(branch_configuration),
         "agent_turn_control": bool(turns),
         "agent_execution_write": execution,

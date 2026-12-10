@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 
 from ghrah_core.project_runtime.manager_contract import MANAGER_ACTIONS, TURN_ADMISSION
@@ -100,11 +100,17 @@ class ProjectAgents:
         rooms: Rooms,
         *,
         human_input_enabled: bool = False,
+        lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
     ) -> None:
         self._store, self._workspace, self._caller = store, workspace, caller
         self._target, self._control, self._rooms = target, control, rooms
+        self._lookup_endpoint = lookup_endpoint
         self._manager = AgentManager(
-            store, rooms, self._core, human_input_enabled=human_input_enabled
+            store,
+            rooms,
+            self._core,
+            human_input_enabled=human_input_enabled,
+            lookup_endpoint=lookup_endpoint,
         )
 
     def handlers(self) -> dict:
@@ -163,6 +169,12 @@ class ProjectAgents:
                 "SESSION_NAME_CONFLICT",
                 "BRANCH_NAME_CONFLICT",
                 "BRANCH_HEAD_CONFLICT",
+                "BRANCH_CHANGED",
+                "BRANCH_ARCHIVED",
+                "BRANCH_DEFAULT",
+                "BRANCH_FORK_UNAVAILABLE",
+                "ACTION_CHAIN_ARCHIVE_UNAVAILABLE",
+                "ACTION_CHAIN_CORRUPT",
                 "BRANCH_CONFIGURATION_UNAVAILABLE",
                 "CONTEXT_BUSY",
                 "CONTEXT_CONFLICT",
@@ -299,6 +311,8 @@ class ProjectAgents:
             return_exceptions=True,
         )
         core = core if isinstance(core, dict) else None
+        if self._lookup_endpoint is not None and core is not None and core.get("model_endpoint"):
+            core["endpoint_profile"] = await self._lookup_endpoint(core["model_endpoint"])
         runtime = runtime if isinstance(runtime, dict) else {"phase": "unavailable"}
         matching = (
             core is not None
@@ -355,15 +369,22 @@ class ProjectAgents:
         return {"items": items, "next_cursor": result["next_cursor"]}
 
     async def session_history(
-        self, *, project_id: str, agent_id: str, session_id: str, before: str | None = None
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        before: str | None = None,
+        branch_id: str | None = None,
     ) -> dict:
-        """按持久 Room 绑定转发会话历史，查询过程只读取数据。"""
+        """按持久 Room 绑定转发展示会话或分支对话。"""
         return await self._manager.session_read(
             SESSION_HISTORY,
             project_id=project_id,
             agent_id=agent_id,
             session_id=session_id,
             before=before,
+            **({"branch_id": branch_id} if branch_id is not None else {}),
         )
 
     async def usage(
@@ -391,6 +412,7 @@ class ProjectAgents:
         expected_revision: int,
         model_endpoint: str | None,
         system_prompt: str,
+        model_options: dict | None = None,
     ) -> ProviderResult:
         """修改 Core 配置，保留项目展示修订。"""
         self._store.writable(project_id, agent_id)
@@ -402,6 +424,7 @@ class ProjectAgents:
                 "expected_revision": expected_revision,
                 "model_endpoint": model_endpoint,
                 "system_prompt": system_prompt,
+                **({"model_options": model_options} if model_options is not None else {}),
             },
         )
         return ProviderResult(result, "EFFECT_OCCURRED")

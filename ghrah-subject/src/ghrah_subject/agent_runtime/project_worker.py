@@ -3,6 +3,7 @@
 import asyncio
 
 from aiohttp import ClientSession
+from ghrah.agents.model_options import ModelOptions
 from ghrah.chat.actor import ModelError
 from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value
@@ -35,7 +36,8 @@ def _model_scope(identity: dict, arguments: dict) -> None:
     if (
         purpose not in ("dialogue", "compaction")
         or not required <= arguments.keys()
-        or not arguments.keys() <= required | {"messages", "attachment_token", "tools"}
+        or not arguments.keys()
+        <= required | {"messages", "attachment_token", "tools", "model_options"}
         or (
             ({"attachment_token", "tools"} & arguments.keys())
             and (purpose != "dialogue" or "messages" not in arguments)
@@ -104,7 +106,12 @@ async def run() -> None:
                 _model_scope(ready, arguments)
                 endpoint = arguments["model_endpoint"]
                 try:
-                    model, revision = models.resolve(endpoint, arguments["endpoint_revision"])
+                    options = ModelOptions.validate_wire(arguments.get("model_options", {}))
+                    model, revision = models.resolve(
+                        endpoint, arguments["endpoint_revision"], options
+                    )
+                except CoreError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except ConfigurationError as exc:
                     raise ProviderFault(
                         "MODEL_CONFIGURATION_UNAVAILABLE", str(exc), effect="NO_EFFECT"

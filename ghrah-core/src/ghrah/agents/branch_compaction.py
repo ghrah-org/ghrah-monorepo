@@ -55,6 +55,7 @@ class _Draft:
     text: str
     endpoint: str | None
     revision: str | None
+    call_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +95,7 @@ class BranchCompactions:
                     raise CoreError("IDEMPOTENCY_CONFLICT", "请求标识已经用于另一项分支压缩")
                 return _receipt(previous), False
             require_live_agent(db, agent_id)
+            self._chains.require_writable(session_id, branch_id)
             if head != expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新分支")
             row = db.execute(
@@ -195,13 +197,14 @@ class BranchCompactions:
         revision = await prepare(expected_revision) if callable(prepare) else None
         output = await model.step(history.inputs, ())
         endpoint = lease.model_endpoint
+        call_id = None
         if isinstance(output, MeteredReply):
             self._usage.record_compaction(history.last, output, branch_id=lease.branch_id)
             if output.error:
                 raise ModelError(output.error)
-            endpoint, output = output.endpoint, output.text
+            endpoint, call_id, output = output.endpoint, output.call_id, output.text
         text_value(output, "分支上下文摘要", max_length=_MAX_SUMMARY)
-        return _Draft(history, output.strip(), endpoint, revision)
+        return _Draft(history, output.strip(), endpoint, revision, call_id)
 
     async def preview_for_turn(
         self,
@@ -309,7 +312,11 @@ class BranchCompactions:
     def _insert_version(self, lease: BranchCompactionLease, draft: _Draft) -> str:
         history = draft.history
         node_id = self._chains.nodes.append(
-            lease.session_id, lease.branch_id, lease.expected_head, "summary_adopted"
+            lease.session_id,
+            lease.branch_id,
+            lease.expected_head,
+            "summary_adopted",
+            call_id=draft.call_id,
         )
         self._db.execute(
             """INSERT INTO branch_summary_versions (

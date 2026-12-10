@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ghrah.ability.records import ToolRef
+from ghrah.agents.model_options import ModelOptions
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_nodes import ActionNodes
 from ghrah.validation import identifier, text_value
@@ -50,6 +51,9 @@ class BranchConfiguration(BaseModel):
     abilities: tuple[ToolRef, ...]
     bindings: tuple[BranchBinding, ...]
     tool_mode: ToolMode = "override"
+    model_options: ModelOptions = Field(
+        default_factory=ModelOptions, exclude_if=lambda options: not options.model_fields_set
+    )
 
     @field_validator("model_endpoint")
     @classmethod

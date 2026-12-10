@@ -22,6 +22,7 @@ from .manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
+    BRANCH_UPDATE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_HISTORY,
@@ -69,6 +70,7 @@ class AgentManager:
             CHAIN_HISTORY: self.history,
             CHAIN_NODE: self.node,
             CHAIN_FORK: self.fork,
+            BRANCH_UPDATE: self.update_branch,
             BRANCH_CONFIGURATION: self.configuration,
             BRANCH_CONFIGURE: self.configure,
             CONTEXT_CREATE: self.create_context,
@@ -138,9 +140,25 @@ class AgentManager:
         return _write_result((turn_wire(turn), changed))
 
     def branches(
-        self, *, project_id: str, agent_id: str, session_id: str, room_id: str | None = None
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str | None = None,
+        room_id: str | None = None,
+        cursor: str | None = None,
     ) -> ProviderResult:
-        """返回该会话的链分支和分支头。"""
+        """按 Agent 分页列出分支，或读取已核定的会话目录。"""
+        if session_id is None:
+            if room_id is not None:
+                raise CoreError("INVALID_ARGUMENT", "分支目录按 Agent 查询")
+            self._core.agents.project_agent(project_id, agent_id)
+            rows = self._core.action_chains.directory(agent_id, after=cursor, limit=PAGE_SIZE + 1)
+            items = [{**asdict(row), "session_name": label} for row, label in rows[:PAGE_SIZE]]
+            next_cursor = items[-1]["branch_id"] if len(rows) > PAGE_SIZE else None
+            return ProviderResult({"items": items, "next_cursor": next_cursor}, "NO_EFFECT")
+        if cursor is not None:
+            raise CoreError("INVALID_ARGUMENT", "会话目录不使用 Agent 游标")
         session_room(self._core, project_id, agent_id, session_id, room_id)
         rows = self._core.action_chains.branches(agent_id, session_id)
         return ProviderResult({"items": [asdict(row) for row in rows]}, "NO_EFFECT")
@@ -161,18 +179,22 @@ class AgentManager:
         identifier(branch_id, "分支标识")
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise CoreError("INVALID_ARGUMENT", "ActionChain 分页条数无效")
-        rows = self._core.action_chains.history(
-            agent_id,
-            session_id,
-            branch_id,
-            before=history_before(before),
-            limit=limit + 1,
-        )
+        chains = self._core.action_chains
+        with chains.snapshot():
+            rows = chains.history(
+                agent_id, session_id, branch_id, before=history_before(before), limit=limit + 1
+            )
+            usage = (
+                self._core.usage.visible(agent_id, session_id, rows[0].node_id if rows else None)
+                if before is None
+                else None
+            )
         items = [_node_data(row) for row in rows[:limit]]
         return ProviderResult(
             {
                 "items": items,
                 "next_cursor": items[-1]["sequence"] if len(rows) > limit else None,
+                "usage": usage,
             },
             "NO_EFFECT",
         )
@@ -185,21 +207,46 @@ class AgentManager:
         session_id: str,
         node_id: str,
         room_id: str | None = None,
+        branch_id: str | None = None,
     ) -> ProviderResult:
         """读取该会话内节点的执行引用和错误回执。"""
         session_room(self._core, project_id, agent_id, session_id, room_id)
         identifier(node_id, "节点标识")
-        node = self._core.action_chains.node(agent_id, session_id, node_id)
-        return ProviderResult(_node_data(node), "NO_EFFECT")
+        chains = self._core.action_chains
+        with chains.snapshot():
+            node = chains.node(agent_id, session_id, node_id)
+            if branch_id is None:
+                return ProviderResult(_node_data(node), "NO_EFFECT")
+            identifier(branch_id, "分支标识")
+            head = chains.visible_head(session_id, branch_id, node_id)
+            reason = chains.fork_reason(node, branch_id)
+            usage = (
+                self._core.usage.visible(agent_id, session_id, head, node.turn_id)
+                if node.turn_id
+                else None
+            )
+        return ProviderResult(
+            {**_node_data(node), "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT"
+        )
 
     def create_context(
-        self, *, project_id: str, agent_id: str, name: str, request_id: str
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        name: str,
+        request_id: str,
+        named_branch: bool = False,
     ) -> ProviderResult:
         """在项目 Agent 下创建一个独立上下文。"""
         identifier(project_id, "项目标识")
         identifier(agent_id, "Agent 标识")
         self._core.agents.project_agent(project_id, agent_id)
-        return _write_result(self._core.contexts.create(agent_id, name, request_id))
+        if type(named_branch) is not bool:
+            raise CoreError("INVALID_ARGUMENT", "分支创建模式无效")
+        return _write_result(
+            self._core.contexts.create(agent_id, name, request_id, named_branch=named_branch)
+        )
 
     def fork(
         self,
@@ -212,11 +259,55 @@ class AgentManager:
         node_id: str,
         name: str,
         request_id: str,
+        terminal_only: bool = False,
     ) -> ProviderResult:
         """从选定分支的节点派生另一个分支。"""
+        if type(terminal_only) is not bool:
+            raise CoreError("INVALID_ARGUMENT", "派生模式无效")
         session_room(self._core, project_id, agent_id, session_id, room_id)
         return _write_result(
-            self._core.contexts.fork(agent_id, session_id, branch_id, node_id, name, request_id)
+            self._core.contexts.fork(
+                agent_id,
+                session_id,
+                branch_id,
+                node_id,
+                name,
+                request_id,
+                terminal_only=terminal_only,
+                checked=not terminal_only,
+            )
+        )
+
+    def update_branch(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        room_id: str | None,
+        branch_id: str,
+        name: str | None = None,
+        expected_name: str | None = None,
+        archive: bool = False,
+        default_branch_id: str | None = None,
+    ) -> ProviderResult:
+        """沿已核定作用域重命名或归档分支。"""
+        if type(archive) is not bool:
+            raise CoreError("INVALID_ARGUMENT", "分支更新模式无效")
+        if default_branch_id is not None:
+            identifier(default_branch_id, "Room 默认分支")
+        session_room(self._core, project_id, agent_id, session_id, room_id)
+        return _write_result(
+            self._core.contexts.update_branch(
+                agent_id,
+                session_id,
+                branch_id,
+                name=name,
+                expected_name=expected_name,
+                archive=archive,
+                room_bound=room_id is not None,
+                default_branch=default_branch_id,
+            )
         )
 
     def configuration(

@@ -53,7 +53,8 @@ class TurnBudget:
         observations = self._compactions.observations
         observations.record_budget(claim, budget)
         factory = getattr(model, "for_compaction", None)
-        if callable(factory) and budget.near_limit(_COMPACTION_WATERMARK):
+        threshold = claim.configuration.configuration.model_options.compaction_threshold
+        if callable(factory) and budget.near_limit(threshold or _COMPACTION_WATERMARK):
             texts = tuple(item for item in state.inputs if isinstance(item, Message))
             structured = bool(tools) or len(texts) != len(state.inputs)
             if structured and managed and state.uncompressed_history is not None:

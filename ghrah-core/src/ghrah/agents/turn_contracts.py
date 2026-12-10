@@ -23,6 +23,7 @@ class ModelCandidate:
 
     turn_id: str
     endpoint: str | None
+    tools_override: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

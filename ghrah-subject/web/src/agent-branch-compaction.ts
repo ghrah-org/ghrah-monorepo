@@ -33,7 +33,7 @@ const reasons: Readonly<Record<string, string>> = {
   CONTEXT_INTERRUPTED: "原轮次已暂停或结束",
 };
 
-function usage(label: string, row: BranchUsage | null | undefined) {
+export function renderUsage(label: string, row: BranchUsage | null | undefined) {
   if (!row) return null;
   const tokens = row.inputTokens !== null && row.outputTokens !== null
     ? `输入 ${row.inputTokens}、输出 ${row.outputTokens} Token` : "暂无 Token 计量";
@@ -41,8 +41,9 @@ function usage(label: string, row: BranchUsage | null | undefined) {
 }
 
 function budgetLine(budget: NonNullable<BranchCompactionStatus["budget"]>) {
-  const tokenBudget = budget.inputTokens !== null && budget.windowTokens !== null
-    ? `估算输入 ${budget.inputTokens}、输出预留 ${budget.reservedOutputTokens}，窗口 ${budget.windowTokens} Token`
+  const inputLimit = budget.windowTokens === null ? 0 : budget.windowTokens - budget.reservedOutputTokens;
+  const tokenBudget = budget.inputTokens !== null && inputLimit > 0
+    ? `占用 ${(100 * budget.inputTokens / inputLimit).toFixed(1)}% · 估算输入 ${budget.inputTokens}/${inputLimit} Token · 总窗口 ${budget.windowTokens}，输出预留 ${budget.reservedOutputTokens}`
     : "模型窗口占用未知";
   const endpoint = budget.modelEndpoint ? `（${budget.modelEndpoint}）` : "";
   return `最近一次预算预检${endpoint} · ${tokenBudget} · IPC ${budget.encodedBytes}/${budget.ipcLimitBytes} 字节`;
@@ -122,8 +123,8 @@ export const BranchCompaction = defineComponent({
         automatic && h("p", { "aria-live": "polite" },
           `${automaticStates[automatic.state]}${automatic.reason ? `（${reasons[automatic.reason] ?? automatic.reason}）` : ""}。`),
         current?.budget && h("p", budgetLine(current.budget)),
-        usage("对话", current?.usage.dialogue),
-        usage("压缩", current?.usage.compaction),
+        renderUsage("本分支实际对话", current?.usage.dialogue),
+        renderUsage("本分支实际压缩", current?.usage.compaction),
         current?.request?.state === "failed" && notice(`分支压缩未完成（${current.request.error}）。`),
         notice(command.error.value),
         notice(readError.value),

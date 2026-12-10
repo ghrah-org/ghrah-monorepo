@@ -1,6 +1,7 @@
 """读取 Agent 会话的链，并记录当前受管轮次的执行节点。"""
 
 import sqlite3
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from ghrah.agents.branch_configuration import (
     BranchConfigurations,
     ConfigurationSnapshot,
 )
+from ghrah.agents.branch_fork import TERMINAL_NODES, fork_history, inherit_fork_history
 from ghrah.agents.directory import require_run, require_session
 from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
@@ -18,7 +20,14 @@ from ghrah.persistence.action_chain_nodes import ActionNode as ActionNode
 from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
 from ghrah.persistence.action_chain_nodes import StepKind as StepKind
 from ghrah.persistence.action_chain_schema import reserve_main
+from ghrah.persistence.branch_management_schema import require_writable_branch
+from ghrah.persistence.database import read_snapshot
 from ghrah.validation import identifier, text_value
+
+_BRANCH_FIELDS = """
+b.branch_id, b.session_id, COALESCE(b.display_name, b.name) AS name,
+b.head_node_id, b.archived, (b.name = 'main') AS is_main
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +38,8 @@ class ActionBranch:
     session_id: str
     name: str
     head_node_id: str | None
+    archived: bool
+    is_main: bool
 
 
 class ActionChains:
@@ -39,15 +50,34 @@ class ActionChains:
         self.configurations = BranchConfigurations(db)
         self.nodes = ActionNodes(db)
 
+    def snapshot(self) -> AbstractContextManager[None]:
+        """固定节点详情、分支血缘和统计共同使用的读取视图。"""
+        return read_snapshot(self._db)
+
     def branches(self, agent_id: str, session_id: str) -> tuple[ActionBranch, ...]:
         """读取有可见起点的分支及分支头。"""
         require_session(self._db, agent_id, session_id)
         rows = self._db.execute(
-            "SELECT * FROM action_chain_branches WHERE session_id = ? "
-            "AND head_node_id IS NOT NULL ORDER BY name",
+            f"SELECT {_BRANCH_FIELDS} FROM action_chain_branches b WHERE b.session_id = ? "
+            "AND b.head_node_id IS NOT NULL ORDER BY b.archived, name",
             (session_id,),
         )
-        return tuple(ActionBranch(**row) for row in rows)
+        return tuple(_branch_record(row) for row in rows)
+
+    def directory(
+        self, agent_id: str, *, after: str | None = None, limit: int = 21
+    ) -> tuple[tuple[ActionBranch, str], ...]:
+        """跨会话读取 Agent 的分支目录及对应历史范围。"""
+        if after is not None:
+            identifier(after, "分支目录游标")
+        rows = self._db.execute(
+            f"""SELECT {_BRANCH_FIELDS}, s.name AS session_name
+                FROM action_chain_branches b JOIN sessions s USING (session_id)
+                WHERE s.agent_id = ? AND b.branch_id > ? AND b.head_node_id IS NOT NULL
+                ORDER BY b.branch_id LIMIT ?""",
+            (agent_id, after or "", limit),
+        )
+        return tuple((_branch_record(row), row["session_name"]) for row in rows)
 
     def history(
         self,
@@ -66,22 +96,31 @@ class ActionChains:
             session_id,
             branch_id,
             branch.head_node_id,
-            main=branch.name == "main",
+            main=branch.is_main,
             before=before,
             limit=limit,
         )
 
     def _branch(self, session_id: str, branch_id: str) -> ActionBranch:
         row = self._db.execute(
-            "SELECT * FROM action_chain_branches WHERE session_id = ? AND branch_id = ?",
+            f"SELECT {_BRANCH_FIELDS} FROM action_chain_branches b "
+            "WHERE b.session_id = ? AND b.branch_id = ?",
             (session_id, branch_id),
         ).fetchone()
         if row is None:
             raise CoreError("BRANCH_NOT_FOUND", "会话的 ActionChain 分支不存在")
-        return ActionBranch(**row)
+        return _branch_record(row)
 
     def fork(
-        self, agent_id: str, session_id: str, source_branch_id: str, node_id: str, name: str
+        self,
+        agent_id: str,
+        session_id: str,
+        source_branch_id: str,
+        node_id: str,
+        name: str,
+        *,
+        terminal_only: bool = False,
+        checked: bool = False,
     ) -> ActionBranch:
         """将新分支头指向来源分支中的真实节点，原分支继续执行。"""
         require_session(self._db, agent_id, session_id)
@@ -90,18 +129,80 @@ class ActionChains:
         identifier(source_branch_id, "来源分支标识")
         text_value(name, "分支名称", max_length=128)
         source = self._branch(session_id, source_branch_id)
-        if not self.nodes.includes(session_id, source.head_node_id, node_id):
+        match = self.nodes.node(session_id, node_id)
+        if match is None or not self.nodes.includes(session_id, source.head_node_id, node_id):
             raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
+        if terminal_only and match.kind not in TERMINAL_NODES:
+            raise CoreError("INVALID_ARGUMENT", "该节点不是已结算轮次的结尾")
+        history = None
+        if checked:
+            history, reason = fork_history(self._db, match, source_branch_id)
+            if reason is not None:
+                raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
         branch_id = uuid4().hex
         inserted = self._db.execute(
-            """INSERT INTO action_chain_branches (branch_id, session_id, name, head_node_id)
-               VALUES (?, ?, ?, ?) ON CONFLICT(session_id, name) DO NOTHING""",
-            (branch_id, session_id, name, node_id),
+            """INSERT INTO action_chain_branches
+               (branch_id, session_id, name, head_node_id, display_name)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+            (branch_id, session_id, branch_id, node_id, name),
         ).rowcount
         if not inserted:
             raise CoreError("BRANCH_NAME_CONFLICT", "会话下已有同名分支")
+        inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
         self.configurations.current(branch_id, session_id, node_id)
         return self._branch(session_id, branch_id)
+
+    def rename(
+        self, session_id: str, branch_id: str, expected_name: str, name: str
+    ) -> tuple[ActionBranch, bool]:
+        """核对显示名称后更新分支元数据，保留内部主分支身份。"""
+        current = self._branch(session_id, branch_id)
+        if current.name == name:
+            return current, False
+        require_writable_branch(self._db, branch_id)
+        if current.name != expected_name:
+            raise CoreError("BRANCH_CHANGED", "分支名称已更新，请刷新后重试")
+        try:
+            self._db.execute(
+                "UPDATE action_chain_branches SET display_name = ? WHERE branch_id = ?",
+                (name, branch_id),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise CoreError("BRANCH_NAME_CONFLICT", "会话下已有同名分支") from exc
+        return self._branch(session_id, branch_id), True
+
+    def archive(
+        self, session_id: str, branch_id: str, *, room_bound: bool, default_branch: str | None
+    ) -> tuple[ActionBranch, bool]:
+        """归档空闲且未被 Room 用作默认收件地址的分支。"""
+        branch = self._branch(session_id, branch_id)
+        if branch.archived:
+            return branch, False
+        if room_bound and (
+            branch_id == default_branch or (default_branch is None and branch.is_main)
+        ):
+            raise CoreError("BRANCH_DEFAULT", "请先切换 Room 默认分支")
+        busy = self._db.execute(
+            """SELECT 1 FROM deliveries WHERE branch_id = ?
+                   AND state IN ('pending', 'processing', 'paused', 'resume_queued')
+               UNION ALL SELECT 1 FROM branch_compaction_requests
+                   WHERE branch_id = ? AND state IN ('queued', 'running')
+               UNION ALL SELECT 1 FROM context_requests
+                   WHERE ? AND action = 'compact' AND state = 'running'
+                   AND json_extract(value, '$.session_id') = ? LIMIT 1""",
+            (branch_id, branch_id, branch.is_main, session_id),
+        ).fetchone()
+        if busy:
+            raise CoreError("CONTEXT_BUSY", "该分支仍有未结束的工作")
+        self._db.execute(
+            "UPDATE action_chain_branches SET archived = 1 WHERE branch_id = ?", (branch_id,)
+        )
+        return self._branch(session_id, branch_id), True
+
+    def require_writable(self, session_id: str, branch_id: str) -> None:
+        """核对分支属于指定会话并且仍可写入。"""
+        self._branch(session_id, branch_id)
+        require_writable_branch(self._db, branch_id)
 
     def node(self, agent_id: str, session_id: str, node_id: str) -> ActionNode:
         """读取指定 Agent 会话内的单个节点。"""
@@ -110,6 +211,19 @@ class ActionChains:
         if node is None:
             raise CoreError("NODE_NOT_FOUND", "会话的 ActionChain 节点不存在")
         return node
+
+    def fork_reason(self, node: ActionNode, branch_id: str | None = None) -> str | None:
+        """返回管理面从该节点派生时会遇到的状态限制。"""
+        return fork_history(self._db, node, branch_id or node.branch_id)[1]
+
+    def visible_head(self, session_id: str, branch_id: str, node_id: str) -> str:
+        """核对节点在所选分支的父链上，返回该分支的有效链头。"""
+        branch = self._branch(session_id, branch_id)
+        if branch.head_node_id is None or not self.nodes.includes(
+            session_id, branch.head_node_id, node_id
+        ):
+            raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
+        return branch.head_node_id
 
     def configuration(self, session_id: str, branch_id: str) -> ConfigurationSnapshot:
         """读取分支头对应的配置。"""
@@ -126,6 +240,7 @@ class ActionChains:
         configuration: BranchConfiguration,
     ) -> tuple[ConfigurationSnapshot, bool]:
         """在配置修订的分支头仍有效且空闲时追加节点。"""
+        self.require_writable(session_id, branch_id)
         current = self.configuration(session_id, branch_id)
         if current.head_node_id != expected_head:
             raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
@@ -225,3 +340,14 @@ class ActionChains:
             require_run(self._db, claim.run)
             raise CoreError("STALE_DELIVERY", "轮次已失去写入 ActionChain 的资格")
         return node_id
+
+
+def _branch_record(row: sqlite3.Row) -> ActionBranch:
+    return ActionBranch(
+        row["branch_id"],
+        row["session_id"],
+        row["name"],
+        row["head_node_id"],
+        bool(row["archived"]),
+        bool(row["is_main"]),
+    )

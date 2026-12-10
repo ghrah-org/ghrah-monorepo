@@ -49,6 +49,7 @@ _SEED_CONFIGURATION = """
     INSERT INTO session_configuration_seeds (session_id, origin, configuration)
     SELECT s.session_id, {origin}, json_object(
         'model_endpoint', a.model_endpoint, 'system_prompt', a.system_prompt,
+        'model_options', json(a.model_options),
         'max_iterations', COALESCE(p.max_iterations, -1),
         'communication_timeout', COALESCE(p.communication_timeout, 300.0),
         'tool_mode', {tool_mode},
