@@ -1,0 +1,81 @@
+import type { RoomBlock } from "./attachment-data.ts";
+import { isRoomBlock, object } from "./attachment-data.ts";
+import { isNodeStatus } from "./card/nodes.ts";
+import type { NodeStatus } from "./card/nodes.ts";
+import { isHumanInput, type HumanInput } from "./human-input-data.ts";
+
+export const turnStateLabels = {
+  pending: "等待执行", processing: "执行中", pausing: "正在暂停", paused: "已暂停",
+  resume_queued: "等待继续", completed: "已完成", failed: "失败", interrupted: "已中断",
+} as const;
+
+export interface TurnControlTarget {
+  readonly turn_id: string;
+  readonly delivery_id: string;
+  readonly agent_id: string;
+  readonly session_id: string;
+  readonly branch_id: string;
+  readonly instance_id: string | null;
+  readonly generation: number;
+  readonly state: keyof typeof turnStateLabels;
+  readonly pause_mode: "soft" | "hard" | null;
+  readonly error: string | null;
+}
+
+export interface TurnData extends TurnControlTarget {
+  readonly sequence: string;
+  readonly message_id: string;
+  readonly client_request_id: string | null;
+  readonly text: string;
+  readonly blocks?: readonly RoomBlock[];
+  readonly tool_calls?: readonly RoomToolCall[];
+  readonly human_input?: HumanInput;
+  readonly submitted_at: string | null;
+  readonly started_at: string | null;
+  readonly finished_at: string | null;
+  readonly reply: { readonly message_id: string; readonly text: string } | null;
+}
+
+interface RoomToolCall {
+  readonly call_id: string;
+  readonly name: string;
+  readonly state: NodeStatus;
+  readonly error: string | null;
+}
+
+function isRoomToolCall(input: unknown): input is RoomToolCall {
+  return object(input) && typeof input.call_id === "string" && typeof input.name === "string"
+    && isNodeStatus(input.state) && optionalText(input.error);
+}
+
+function optionalText(input: unknown): input is string | null {
+  return input === null || typeof input === "string";
+}
+
+export function turnSequence(input: unknown): input is string {
+  return typeof input === "string" && /^[1-9][0-9]{0,18}$/.test(input);
+}
+
+export function isTurnControlTarget(input: unknown): input is TurnControlTarget {
+  return object(input)
+    && typeof input.turn_id === "string" && typeof input.delivery_id === "string"
+    && typeof input.agent_id === "string" && typeof input.session_id === "string"
+    && typeof input.branch_id === "string" && optionalText(input.instance_id)
+    && typeof input.generation === "number" && Number.isSafeInteger(input.generation)
+    && input.generation >= 0 && (input.pause_mode === null || input.pause_mode === "soft" || input.pause_mode === "hard")
+    && optionalText(input.error) && typeof input.state === "string" && Object.hasOwn(turnStateLabels, input.state);
+}
+
+export function isTurnData(input: unknown): input is TurnData {
+  if (!object(input) || !turnSequence(input.sequence)
+      || typeof input.message_id !== "string"
+      || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
+      || (input.tool_calls !== undefined && (!Array.isArray(input.tool_calls) || !input.tool_calls.every(isRoomToolCall)))
+      || (input.human_input !== undefined && !isHumanInput(input.human_input))
+      || typeof input.text !== "string" || !optionalText(input.client_request_id)
+      || !optionalText(input.submitted_at)
+      || !optionalText(input.started_at) || !optionalText(input.finished_at)
+      || !isTurnControlTarget(input)) return false;
+  return input.reply === null || input.state === "completed" && object(input.reply)
+    && typeof input.reply.message_id === "string" && typeof input.reply.text === "string";
+}

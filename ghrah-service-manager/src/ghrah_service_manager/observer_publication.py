@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+"""按发布者、网关和登记代次协调 Observer 界面登记。"""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from itertools import count
+
+from .activation import Instance
+from .recovery import retryable
+
+Hook = Callable[[str, str, dict, Instance], Awaitable[dict]]
+
+
+@dataclass(slots=True)
+class Registration:
+    """当前仍有资格发布的一对精确域。"""
+
+    service: str
+    publisher: Instance
+    target: str
+    observer: Instance
+    generation: int
+    phase: str = "publishing"
+    error: str | None = None
+    task: asyncio.Task | None = None
+
+    def admission(self) -> dict:
+        """当前代次在目标 Observer 中的接纳身份。"""
+        return {
+            "service": self.service,
+            "domain_id": self.publisher.domain_id,
+            "generation": self.generation,
+        }
+
+
+class ObserverPublications:
+    """独立推进 UI 发布，Manager 通过及时通知维护精确活动实例。"""
+
+    def __init__(self, targets: dict[str, str], hook: Hook) -> None:
+        self.targets = targets.copy()
+        self._hook = hook
+        self._ready: dict[str, Instance] = {}
+        self._jobs: dict[str, Registration] = {}
+        self._tasks: set[asyncio.Task] = set()
+        self._generation = count(1)
+        self._closing = False
+
+    def _schedule(self, operation: Awaitable[None]) -> asyncio.Task:
+        task = asyncio.create_task(operation)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    def ready(self, key: str, instance: Instance) -> None:
+        """业务就绪后，为已具备两侧实例的声明安排登记。"""
+        if self._closing or (key not in self.targets and key not in self.targets.values()):
+            return
+        self._ready[key] = instance
+        for publisher, observer in self.targets.items():
+            if (
+                key in (publisher, observer)
+                and publisher not in self._jobs
+                and publisher in self._ready
+                and observer in self._ready
+            ):
+                job = Registration(
+                    publisher,
+                    self._ready[publisher],
+                    observer,
+                    self._ready[observer],
+                    next(self._generation),
+                )
+                self._jobs[publisher] = job
+                job.task = self._schedule(self._publish(job))
+
+    def retire(self, key: str, instance: Instance) -> None:
+        """终止属于退场域的登记作业，并向仍活动的目标精确撤回。"""
+        if self._ready.get(key) is not instance:
+            return
+        del self._ready[key]
+        for publisher, job in tuple(self._jobs.items()):
+            if key not in (job.service, job.target):
+                continue
+            del self._jobs[publisher]
+            if job.task is not None:
+                job.task.cancel()
+            if key == job.service and not self._closing:
+                self._schedule(self._withdraw(job))
+
+    async def _call(self, key: str, action: str, arguments: dict, instance: Instance) -> dict:
+        async with asyncio.timeout(3):
+            return await self._hook(key, action, arguments, instance)
+
+    async def _publish(self, job: Registration) -> None:
+        for attempt in range(3):
+            if self._jobs.get(job.service) is not job:
+                return
+            try:
+                await self._call(job.target, "admit", job.admission(), job.observer)
+                await self._call(
+                    job.service,
+                    "publish_ui",
+                    {"observer_domain": job.observer.domain_id, "generation": job.generation},
+                    job.publisher,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                if not retryable(exc) or attempt == 2:
+                    job.error = str(exc) or "Observer 登记超时"
+                    job.phase = "failed"
+                    await self._withdraw(job)
+                    return
+                await asyncio.sleep(0.25 * (attempt + 1))
+            else:
+                job.phase = "published"
+                return
+
+    async def _withdraw(self, job: Registration) -> None:
+        for attempt in range(3):
+            if self._ready.get(job.target) is not job.observer:
+                return
+            try:
+                await self._call(job.target, "withdraw", job.admission(), job.observer)
+                return
+            except (OSError, RuntimeError, ValueError) as exc:
+                if not retryable(exc) or attempt == 2:
+                    job.error = f"{job.error or '界面发布已撤销'}，撤回反馈：{exc}"
+                    return
+                await asyncio.sleep(0.25 * (attempt + 1))
+
+    def status(self, key: str) -> dict:
+        """显示当前 UI 发布状态，与业务实例阶段保持独立。"""
+        target = self.targets.get(key)
+        if target is None:
+            return {}
+        job = self._jobs.get(key)
+        return {
+            "observer_publication": {
+                "target": target,
+                "phase": job.phase if job else "waiting",
+                "domain_id": job.observer.domain_id if job else None,
+                "error": job.error if job else None,
+            }
+        }
+
+    async def initial(self) -> None:
+        """为已具备两侧实例的首轮登记提供有限等待。"""
+        if self._tasks:
+            await asyncio.wait(tuple(self._tasks), timeout=6)
+
+    async def close(self) -> None:
+        """停机时结束后台作业，随后由实例止服关闭网关。"""
+        self._closing = True
+        tasks = tuple(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)

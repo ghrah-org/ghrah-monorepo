@@ -20,7 +20,7 @@ export const catalogStyles = `
     justify-content: space-between;
     gap: 0.875rem 1.25rem;
     padding: 0.8125rem 0.875rem 0.8125rem 1rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-lg);
     background: var(--color-surface);
   }
@@ -68,7 +68,7 @@ export const catalogStyles = `
     align-items: baseline;
     gap: 0.3125rem;
     padding: 0.1875rem 0.5rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
     color: var(--color-text-muted);
@@ -93,7 +93,7 @@ export const catalogStyles = `
   .ability-notice {
     margin: 0;
     padding: var(--spacing-2) var(--spacing-3);
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
     color: var(--color-text-muted);
@@ -122,9 +122,9 @@ export const catalogStyles = `
 
   .ability-filter {
     display: inline-flex;
-    gap: 0.125rem;
-    padding: 0.125rem;
-    border: 1px solid var(--color-border);
+    gap: var(--ghrah-ui-space-text-1, 0.125em);
+    padding: var(--ghrah-ui-space-text-1, 0.125em);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
   }
@@ -134,7 +134,7 @@ export const catalogStyles = `
   }
 
   .ability-filter-button {
-    padding: 0.125rem 0.5rem;
+    padding: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-5, 0.625em);
     border: none;
     border-radius: 0.25rem;
     background: transparent;
@@ -177,7 +177,7 @@ export const catalogStyles = `
   }
 
   .ability-sort-button {
-    padding: 0 0.3125rem;
+    padding: 0 var(--ghrah-ui-space-text-3, 0.375em);
     border: none;
     border-radius: 0.25rem;
     background: transparent;
@@ -246,7 +246,7 @@ export const catalogStyles = `
     align-items: center;
     gap: var(--spacing-2);
     padding: var(--spacing-4);
-    border: 1px dashed var(--color-border-strong);
+    border: var(--ghrah-ui-border-width, 1px) dashed var(--color-border-strong);
     border-radius: var(--radius-md);
     color: var(--color-text-muted);
     font-size: var(--font-ui-note);

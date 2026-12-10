@@ -52,6 +52,20 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(nav.getByRole("button", { name: "模型与 MCP" })).toHaveAttribute("aria-current", "page");
     await settings.getByRole("button", { name: "新建提供商" }).click();
     const provider = settings.getByRole("dialog", { name: "提供商详情" });
+    const theme = await page.addStyleTag({ content: `:root {
+      --ghrah-ui-color-surface: #f3f5f7;
+      --ghrah-ui-color-field: #d6e1ed;
+      --ghrah-ui-font-size-body: 1rem;
+      --ghrah-ui-border-width: 2px;
+      --ghrah-ui-space-text-6: 1em;
+    }` });
+    await expect(provider).toHaveCSS("background-color", "rgb(243, 245, 247)");
+    const providerName = provider.getByLabel("名称", { exact: true });
+    await expect(providerName).toHaveCSS("background-color", "rgb(214, 225, 237)");
+    await expect(providerName).toHaveCSS("font-size", "16px");
+    await expect(providerName).toHaveCSS("padding-inline-start", "16px");
+    await expect(providerName).toHaveCSS("border-top-width", "2px");
+    await theme.evaluate((element) => element.remove());
     await provider.getByLabel("名称", { exact: true }).fill("本机提供方");
     await provider.getByLabel("提供方类型").fill("openai");
     await provider.getByLabel("基础地址").fill(origin + "/v1");
@@ -182,19 +196,19 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(page.getByLabel("模型端点")).toHaveValue(endpointName);
     await expect(page.locator("datalist option")).toHaveAttribute("value", endpointName);
     await page.getByLabel("模型端点").fill(unsupported.name);
-    await page.getByRole("button", { name: "保存下次启动配置" }).click();
+    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect(page.getByText("当前端点不在可选目录中。", { exact: false })).toBeVisible();
     await page.getByLabel("模型端点").fill(endpointName);
-    await page.getByRole("button", { name: "保存下次启动配置" }).click();
+    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect(page.getByText("当前端点不在可选目录中。", { exact: false })).toBeHidden();
     await entry.click();
     await page.getByRole("menuitem", { name: "模型与 MCP 管理" }).click();
 
-    await runtime.control("disable", "agentconf-client");
+    await runtime.control("stop", "agentconf-client");
     await expect(nav.getByRole("button", { name: "模型与 MCP" })).toBeDisabled();
     const gone = await request.post(url + "/api/agentconf/status", { data: {} });
     expect(gone.ok()).toBe(false);
-    await runtime.control("enable", "agentconf-client");
+    await runtime.control("start", "agentconf-client");
     await expect(nav.getByRole("button", { name: "模型与 MCP" })).toBeEnabled();
     expect(await post("subject/agent-templates/endpoints")).toMatchObject({ items: [endpointName] });
 
@@ -204,12 +218,12 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     const component = join(directory, "agent-component.toml");
     const agentConfig = join(directory, "agent.toml");
     const roomSource = await readFile(join(root, "examples/agent-room.toml"), "utf8");
-    const agentSource = await readFile(join(root, "ghrah-agent-runtime/component.toml"), "utf8");
+    const agentSource = await readFile(join(root, "ghrah-subject/fixed-agent.toml"), "utf8");
     await writeFile(agentConfig,
       `[agent]\nname = "模型接线 Agent"\n[model]\nendpoint_name = ${JSON.stringify(endpointName)}\n${dbSetting}\n`);
     await writeFile(component, agentSource);
     await writeFile(roomManifest, roomSource
-      .replace('"../ghrah-agent-runtime/component.toml"', JSON.stringify(component))
+      .replace('"../ghrah-subject/fixed-agent.toml"', JSON.stringify(component))
       .replaceAll("../ghrah-", root + "ghrah-")
       .replace('".ghrah-data/agent-room"', JSON.stringify(join(directory, "chat"))));
     runtime = await start(roomManifest, socket);

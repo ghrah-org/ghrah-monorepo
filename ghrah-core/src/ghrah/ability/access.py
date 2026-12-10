@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from uuid import uuid4
 
 from ghrah.ability.catalog import AbilityCatalog, require_member
@@ -17,10 +17,13 @@ from ghrah.ability.records import (
     encode_tool_json,
 )
 from ghrah.agents.directory import AgentRun, require_agent, require_run
+from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
+
+type ToolPlanner = Callable[[AgentRun, dict[str, JsonValue]], Awaitable[dict]]
 
 VISIBLE_TOOLS = """
 SELECT b.binding_id, b.name, b.package, b.version, b.member, m.description, m.parameters
@@ -61,6 +64,9 @@ class AbilityAccess:
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._skills: set[ToolRef] = set()
         self._conversations: frozenset[ToolRef] = frozenset()
+        self._readonly: frozenset[ToolRef] = frozenset()
+        self._effects: frozenset[ToolRef] = frozenset()
+        self._planners: dict[ToolRef, ToolPlanner] = {}
         self.catalog = AbilityCatalog(db)
 
     def replace_package_members(
@@ -69,11 +75,31 @@ class AbilityAccess:
         skills: Iterable[ToolRef],
         *,
         conversations: Iterable[ToolRef] = (),
+        readonly: Iterable[ToolRef] = (),
+        managed_effects: Iterable[ToolRef] = (),
+        managed_planners: Mapping[ToolRef, ToolPlanner] | None = None,
     ) -> None:
         """替换由当前宿主能力包发布的执行器及已捕获技能。"""
         self._package_handlers = dict(handlers)
         self._skills = set(skills)
         self._conversations = frozenset(conversations)
+        self._readonly = frozenset(readonly) & handlers.keys()
+        self._planners = {
+            ref: planner for ref, planner in (managed_planners or {}).items() if ref in handlers
+        }
+        self._effects = frozenset((set(managed_effects) | self._planners.keys()) & handlers.keys())
+
+    def managed_planner(self, ref: ToolRef) -> ToolPlanner | None:
+        """返回受信宿主为当前工具提供的启动前试算入口。"""
+        return self._planners.get(ref)
+
+    def trusted_managed(self, ref: ToolRef) -> bool:
+        """检查当前是否装配经验证的受管入口。"""
+        return ref in self._readonly or ref in self._effects
+
+    def trusted_managed_effect(self, ref: ToolRef) -> bool:
+        """检查当前是否装配有独立提交边界的受管效果入口。"""
+        return ref in self._effects
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
         if self.conversation_available(ref):
@@ -107,6 +133,7 @@ class AbilityAccess:
     def _admin_decision(self, agent_id: str, ref: ToolRef, allowed: bool) -> bool:
         with transaction(self._db) as db:
             require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
             require_member(db, ref)
             changed = (
                 db.execute(
@@ -169,6 +196,7 @@ class AbilityAccess:
         desired = set(refs)
         with transaction(self._db) as db:
             require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
             for ref in desired:
                 require_member(db, ref)
             db.execute(
@@ -190,6 +218,7 @@ class AbilityAccess:
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
         with transaction(self._db) as db:
+            require_live_agent(db, agent_id)
             if not self.explain(agent_id, ref).allowed:
                 raise CoreError("ABILITY_DENIED", "Agent 尚未获授该能力成员")
             existing = db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
@@ -229,9 +258,14 @@ class AbilityAccess:
         return tuple(tool for tool in bound if self.executable(tool.ref))
 
     async def execute(
-        self, run: AgentRun, bound: BoundTool, arguments: dict[str, JsonValue]
+        self,
+        run: AgentRun,
+        bound: BoundTool,
+        arguments: dict[str, JsonValue],
+        *,
+        managed: bool = False,
     ) -> ToolOutcome:
-        """重新核定精确绑定后，由注入的效果宿主执行工具。"""
+        """重新核定精确绑定与受管只读来源，再由宿主执行工具。"""
         require_run(self._db, run)
         row = self._db.execute(
             VISIBLE_TOOLS + " AND b.binding_id = ?", (run.agent_id, bound.binding_id)
@@ -239,6 +273,8 @@ class AbilityAccess:
         if row is None:
             raise CoreError("ABILITY_DENIED", "工具绑定已失效")
         ref = ToolRef(row["package"], row["version"], row["member"])
+        if managed and (ref != bound.ref or not self.trusted_managed(ref)):
+            raise CoreError("ABILITY_DENIED", "受管工具执行入口已变更")
         return await self._invoke(run, ref, arguments)
 
     async def execute_granted(

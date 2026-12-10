@@ -1,0 +1,84 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity: {namespace: ghrah, name: human_input, version: 0.1.0}
+title: Human Input
+description: Ask people in the current Room for information and resume with their structured answers.
+members:
+- namespace: ghrah
+  name: human_input
+  member: ghrah.human_input.ask
+  type: operation
+  version: null
+  ability_type: kernel
+  axes: {visible: true, bind: true}
+  data:
+    title: Ask
+    description: Ask one to three related questions. Use text for a written answer or choice for a selection.
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, prompt, kind]
+            properties:
+              id: {type: string, pattern: '^[A-Za-z0-9_.-]{1,40}$'}
+              prompt: {type: string, minLength: 1, maxLength: 320}
+              kind: {type: string, enum: [text, choice]}
+              multiple: {type: boolean}
+              allow_other: {type: boolean}
+              options:
+                type: array
+                minItems: 2
+                maxItems: 6
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [value, label]
+                  properties:
+                    value: {type: string, pattern: '^[A-Za-z0-9_.-]{1,40}$'}
+                    label: {type: string, minLength: 1, maxLength: 80}
+                    description: {type: string, maxLength: 120}
+            if:
+              properties: {kind: {const: choice}}
+            then:
+              required: [options]
+            else:
+              not:
+                anyOf: [{required: [options]}, {required: [multiple]}, {required: [allow_other]}]
+    output_schema:
+      type: object
+      additionalProperties: false
+      required: [request_id, status]
+      properties:
+        request_id: {type: string}
+        status: {type: string, enum: [responded, cancelled, expired]}
+        answers:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id]
+            properties:
+              id: {type: string}
+              text: {type: string}
+              selected: {type: array, items: {type: string}}
+              other: {type: string}
+    tags: [communication]
+    effects: []
+    permissions: {}
+    resources: {}
+    execution:
+      mode: request
+      timeout_ms: 5000
+      cancellation: unsupported
+      on_revoke: drain
+      retry: never
+    expose: true
+    path: ghrah/human_input/operations/ask.py

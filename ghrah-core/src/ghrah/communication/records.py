@@ -3,7 +3,11 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from ghrah.agents.branch_configuration import ConfigurationSnapshot
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.turn_state import PauseMode
+from ghrah.chat.actor import Message
+from ghrah.chat.content import ContentBlock
 from ghrah.validation import identifier
 
 
@@ -20,6 +24,8 @@ class DeliveryState(StrEnum):
 
     PENDING = "pending"
     PROCESSING = "processing"
+    PAUSED = "paused"
+    RESUME_QUEUED = "resume_queued"
     COMPLETED = "completed"
     FAILED = "failed"
     INTERRUPTED = "interrupted"
@@ -39,10 +45,28 @@ class RoomAddress:
 
 @dataclass(frozen=True, slots=True)
 class DeliveryTarget:
-    """一条投递的接收 Agent 与会话。"""
+    """会话历史读取与旧回执对账使用的地址。"""
 
     agent_id: str
     session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BranchTarget:
+    """一条投递的稳定目标，Core 核对分支是否属于该 Agent。"""
+
+    agent_id: str
+    branch_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RoomTarget:
+    """Room 成员的会话及本次解析的分支，区分默认路由与显式选择。"""
+
+    agent_id: str
+    session_id: str
+    branch_id: str
+    explicit: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,22 +82,41 @@ class MessageRecord:
     kind: MessageKind
     reply_to: str | None = None
     room: RoomAddress | None = None
+    blocks: tuple[ContentBlock, ...] = ()
+    sender_branch_id: str | None = None
+    sender_turn_id: str | None = None
+
+    def prompt(self) -> Message:
+        """保留 Room 作用域，向当前领取者投影输入。"""
+        address = (self.room.project_id, self.room.room_id) if self.room else None
+        return Message("user", self.text, self.blocks, address)
 
 
 @dataclass(frozen=True, slots=True)
 class DeliveryRecord:
-    """一个会话的接收进度，保留最后领取实例。"""
+    """一个分支的接收进度，保留最后领取实例和兼容会话引用。"""
 
     sequence: int
     delivery_id: str
     agent_id: str
     session_id: str
+    branch_id: str
     state: DeliveryState
     instance_id: str | None
     error: str | None
     submitted_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    execution_generation: int = 0
+    exclusive: bool = True
+    pause_mode: PauseMode | None = None
+
+    @property
+    def control_state(self) -> str:
+        """从当前投递和暂停意图读取产品所见的轮次状态。"""
+        if self.state == DeliveryState.PROCESSING and self.pause_mode is not None:
+            return "pausing"
+        return self.state.value
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,3 +151,17 @@ class DeliveryClaim:
 
     run: AgentRun
     turn: TurnRecord
+    configuration: ConfigurationSnapshot
+    checkpoint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnControlCommand:
+    """控制调用所持的目标、代次和请求编号。"""
+
+    branch_id: str
+    turn_id: str
+    delivery_id: str
+    generation: int
+    request_id: str
+    instance_id: str | None = None

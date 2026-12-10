@@ -16,7 +16,7 @@ export const importStyles = `
   flex-direction: column;
   gap: 0.75rem;
   padding: 1rem 1.125rem;
-  border: 1px solid var(--color-border-strong);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
@@ -39,7 +39,7 @@ export const importStyles = `
   align-items: center;
   gap: 0.25rem;
   padding: 1.25rem 1rem;
-  border: 1px dashed var(--color-border-strong);
+  border: var(--ghrah-ui-border-width, 1px) dashed var(--color-border-strong);
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
   cursor: pointer;

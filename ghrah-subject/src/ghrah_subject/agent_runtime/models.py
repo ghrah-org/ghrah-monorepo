@@ -1,0 +1,300 @@
+"""现有 Agentconf 端点的最小文本适配。"""
+
+import asyncio
+import math
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from hashlib import sha256
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from agentconf.models.resolved import ResolvedModelEndpoint
+from aiohttp import ClientError, ClientSession, ClientTimeout
+from ghrah.agents.turn_state import ModelInput
+from ghrah.chat.actor import Message, ModelError, TextModel
+
+from .endpoint_token_budget import EndpointTokenLimits
+from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
+from .model_receipts import EndpointReply, read_usage
+from .model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
+from .settings import AgentSettings, ConfigurationError, resolve_endpoint
+
+CHAT = "openai.chat_completions"
+RESPONSES = "openai.responses"
+MESSAGES = "anthropic.messages"
+ENDPOINTS = {
+    CHAT: ("https://api.openai.com/v1", "/chat/completions"),
+    RESPONSES: ("https://api.openai.com/v1", "/responses"),
+    MESSAGES: ("https://api.anthropic.com/v1", "/messages"),
+}
+
+
+def _texts(items: list[dict], kind: str) -> str:
+    return "\n".join(item["text"] for item in items if item.get("type") == kind)
+
+
+class EndpointModel:
+    """使用已解析的受信配置发送有限的文本请求。"""
+
+    def __init__(
+        self, session: ClientSession, endpoint: ResolvedModelEndpoint, *, managed: bool = False
+    ) -> None:
+        self.session = session
+        self.model = endpoint.model.model_name
+        self.token_limits = EndpointTokenLimits.resolve(endpoint) if managed else None
+        self.supports_vision = endpoint.capabilities.supports_vision
+        connection = endpoint.connection
+        self.format = connection.api_format
+        self.supports_tool_calls = (
+            self.format == CHAT and endpoint.capabilities.supports_function_calling is True
+        )
+        if self.format not in ENDPOINTS:
+            raise ConfigurationError("Agentconf 端点接口格式尚不支持文本聊天")
+        default, suffix = ENDPOINTS[self.format]
+        base = (connection.base_url.get_secret_value() or default).rstrip("/")
+        try:
+            parsed = urlsplit(base)
+        except ValueError as exc:
+            raise ConfigurationError("Agentconf 端点地址无效") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.query
+            or parsed.fragment
+            or parsed.username is not None
+        ):
+            raise ConfigurationError("Agentconf 端点地址无效")
+        self.url = base if base.endswith(suffix) else base + suffix
+        options = connection.connection_options.get_secret_value() or {}
+        if not isinstance(options, dict) or any(
+            options.get(key) is not None and not isinstance(options[key], dict)
+            for key in ("default_headers", "default_query")
+        ):
+            raise ConfigurationError("Agentconf 端点连接选项无效")
+        seconds = options.get("timeout") if options.get("timeout") is not None else 60
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+            raise ConfigurationError("Agentconf 端点超时配置无效")
+        self.timeout = ClientTimeout(total=seconds)
+        self.headers = {"anthropic-version": "2023-06-01"} if self.format == MESSAGES else {}
+        if connection.api_key:
+            key = connection.api_key.get_secret_value()
+            if self.format == MESSAGES:
+                self.headers["x-api-key"] = key
+            else:
+                self.headers["Authorization"] = f"Bearer {key}"
+        self.headers.update(options.get("default_headers") or {})
+        self.query = options.get("default_query")
+
+    def _request(self, messages: tuple[Message, ...]) -> dict:
+        def wire(message: Message) -> dict:
+            return {"role": message.role, "content": message.text}
+
+        if self.format == CHAT:
+            return {"model": self.model, "messages": [wire(message) for message in messages]}
+        system = "\n".join(message.text for message in messages if message.role == "system")
+        dialogue = [wire(message) for message in messages if message.role != "system"]
+        if self.format == RESPONSES:
+            body = {"model": self.model, "input": dialogue, "store": False}
+            if system:
+                body["instructions"] = system
+            return body
+        body = {"model": self.model, "messages": dialogue, "max_tokens": 2048}
+        if system:
+            body["system"] = system
+        return body
+
+    def _response(self, result: dict) -> str:
+        if self.format == CHAT:
+            message = result["choices"][0]["message"]
+            return message.get("content") or message.get("refusal") or ""
+        if self.format == MESSAGES:
+            return _texts(result["content"], "text")
+        if result.get("status", "completed") != "completed":
+            raise ModelError("MODEL_INCOMPLETE")
+        return "\n".join(
+            _texts(item["content"], "output_text")
+            for item in result["output"]
+            if item.get("type") == "message"
+        )
+
+    async def generate(self, messages: tuple[Message, ...]) -> str:
+        """提交一轮文本推理，保留对端错误类别。"""
+        return (await self.generate_measured(messages)).require_text()
+
+    async def generate_with_assets(
+        self, messages: tuple[Message, ...], token: str, read: ReadBlock
+    ) -> str:
+        """读取已授权附件，按已配置的模型接口编码图像和文本文件。"""
+        return (await self.generate_measured(messages, token, read)).require_text()
+
+    async def generate_measured(
+        self, messages: tuple[Message, ...], token: str | None = None, read: ReadBlock | None = None
+    ) -> EndpointReply:
+        """调用模型并保留计量，即使收到的输出无法用于当前轮次。"""
+        body = self._request(messages)
+        dialogue = body["input"] if self.format == RESPONSES else body["messages"]
+        selected = (item for item in messages if self.format == CHAT or item.role != "system")
+        await self._attach_assets(list(zip(dialogue, selected, strict=True)), token, read)
+        return await self._send(body)
+
+    async def generate_tool_step(
+        self,
+        inputs: tuple[ModelInput, ...],
+        tools: tuple[ToolDefinition, ...],
+        token: str | None,
+        read: ReadBlock,
+    ) -> EndpointReply:
+        """在已验证的 Chat Completions 端点续跑工具对话。"""
+        if not self.supports_tool_calls:
+            raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+        dialogue = chat_dialogue(inputs)
+        sources = (item for item in inputs if isinstance(item, Message))
+        targets = (item for item in dialogue if item["role"] != "tool" and "tool_calls" not in item)
+        await self._attach_assets(list(zip(targets, sources, strict=True)), token, read)
+        body = {"model": self.model, "messages": dialogue}
+        if tools:
+            body["tools"] = [{"type": "function", "function": tool} for tool in tools]
+        return await self._send(body)
+
+    async def _attach_assets(
+        self, messages: list[tuple[dict, Message]], token: str | None, read: ReadBlock | None
+    ) -> None:
+        with_blocks = [(target, source) for target, source in messages if source.blocks]
+        if not with_blocks:
+            return
+        if token is None or read is None:
+            raise ModelError("MODEL_ATTACHMENT_UNSUPPORTED")
+        if self.supports_vision is False and any(
+            block.type == "image" for _, source in with_blocks for block in source.blocks
+        ):
+            raise ModelError("MODEL_IMAGE_UNSUPPORTED")
+        remaining = MAX_MODEL_ASSET_BYTES
+        for target, source in with_blocks:
+            blocks, total = await model_content(source, token, read, remaining)
+            remaining -= total
+            target["content"] = [self._wire_content(block) for block in blocks]
+
+    def _wire_content(self, block: dict) -> dict:
+        if self.format == CHAT:
+            return block
+        if block["type"] == "text":
+            return {**block, "type": "input_text"} if self.format == RESPONSES else block
+        uri = block["image_url"]["url"]
+        if self.format == RESPONSES:
+            return {"type": "input_image", "image_url": uri}
+        header, data = uri.split(",", 1)
+        mime = header.removeprefix("data:").removesuffix(";base64")
+        return {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+
+    async def _send(self, body: dict) -> EndpointReply:
+        if self.token_limits is not None:
+            self.token_limits.cap_response(self.format, body)
+        try:
+            async with self.session.post(
+                self.url,
+                json=body,
+                headers=self.headers,
+                params=self.query,
+                timeout=self.timeout,
+                allow_redirects=False,
+            ) as response:
+                if response.status == 429:
+                    raise ModelError("MODEL_RATE_LIMITED")
+                if response.status in {401, 403}:
+                    raise ModelError("MODEL_ACCESS_DENIED")
+                if response.status != 200:
+                    raise ModelError("MODEL_REQUEST_FAILED")
+                result = await response.json()
+        except TimeoutError as exc:
+            raise ModelError("MODEL_TIMEOUT") from exc
+        except (ClientError, KeyError, IndexError, ValueError, TypeError) as exc:
+            if isinstance(exc, ModelError):
+                raise
+            raise ModelError("MODEL_UNAVAILABLE") from exc
+        usage = read_usage(self.format, result.get("usage")) if isinstance(result, dict) else None
+        try:
+            if self.format == CHAT and (message := result["choices"][0]["message"]).get(
+                "tool_calls"
+            ):
+                if "tools" not in body:
+                    raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+                return EndpointReply(None, usage, tool_calls=read_chat_calls(message))
+            return EndpointReply(self._response(result), usage)
+        except ModelError as exc:
+            return EndpointReply(None, usage, exc.code)
+        except KeyError, IndexError, ValueError, TypeError, AttributeError:
+            return EndpointReply(None, usage, "MODEL_UNAVAILABLE")
+
+
+class OfflineModel:
+    """显式的离线测试模型，验证第二轮读取已提交的上下文。"""
+
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+
+    async def generate(self, messages: tuple[Message, ...]) -> str:
+        """以确定性文本回显当前输入与上一条输入。"""
+        await asyncio.sleep(self.delay)
+        inputs = [message.text for message in messages if message.role == "user"]
+        previous = f"。上一条是：{inputs[-2]}" if len(inputs) > 1 else ""
+        return f"收到：{inputs[-1]}{previous}"
+
+
+def _offline(config: dict) -> OfflineModel:
+    delay = config.get("offline_delay", 0)
+    if type(delay) not in (float, int) or not 0 <= delay <= 30:
+        raise ConfigurationError("离线模型延迟必须在 0 到 30 秒之间")
+    return OfflineModel(delay)
+
+
+class ProjectModels:
+    """在受管实例内共用连接池，按受信引用及修订取得模型。"""
+
+    def __init__(self, config: dict, session: ClientSession) -> None:
+        mode = config.get("model_mode", "agentconf")
+        if mode not in ("offline", "agentconf"):
+            raise ConfigurationError("未知 Agent 模型装配模式")
+        database = config.get("agentconf_db_path")
+        self._database = Path(database).expanduser() if database else None
+        self._offline = _offline(config) if mode == "offline" else None
+        self._session = session
+
+    def resolve(self, name: str | None, expected_revision: str | None) -> tuple[TextModel, str]:
+        """按目录的非秘密修订校验模型，凭证仅在工作进程内使用。"""
+        if self._offline is not None:
+            revision = f"offline:{self._offline.delay}"
+            model = self._offline
+        else:
+            if not name:
+                raise ConfigurationError("请为该分支选择模型端点")
+            endpoint = resolve_endpoint(AgentSettings("", "", name, self._database))
+            metadata = endpoint.metadata
+            identity = (
+                endpoint.endpoint_id,
+                endpoint.revision,
+                endpoint.connection.provider_id,
+                endpoint.connection.provider_revision,
+                endpoint.model.model_name,
+                metadata.model_key if metadata else None,
+                metadata.revision if metadata else None,
+                metadata.base_fingerprint if metadata else None,
+            )
+            revision = sha256(repr(identity).encode()).hexdigest()
+            model = EndpointModel(self._session, endpoint, managed=True)
+        if expected_revision is not None and expected_revision != revision:
+            raise ConfigurationError("模型端点已变更，原修订不可继续")
+        return model, revision
+
+
+@asynccontextmanager
+async def open_model(settings: AgentSettings, config: dict) -> AsyncIterator[TextModel]:
+    """由发行版选择真实端点或显式离线测试模型。"""
+    mode = config.get("model_mode", "agentconf")
+    if mode == "offline":
+        yield _offline(config)
+        return
+    if mode != "agentconf":
+        raise ConfigurationError("未知 Agent 模型装配模式")
+    endpoint = resolve_endpoint(settings)
+    async with ClientSession() as session:
+        yield EndpointModel(session, endpoint)

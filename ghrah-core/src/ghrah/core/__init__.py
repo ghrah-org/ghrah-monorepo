@@ -8,9 +8,18 @@ from pathlib import Path
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolHandler, ToolRef
+from ghrah.agents.action_chain import ActionChains
+from ghrah.agents.branch_compaction import BranchCompactions
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_branch_compactions
+from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
-from ghrah.agents.turn_executor import ToolModel, TurnExecutor
-from ghrah.communication.records import TurnRecord
+from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.managed_input import HumanInputPort
+from ghrah.agents.model_usage import ModelUsage
+from ghrah.agents.turn_contracts import TurnAdmission
+from ghrah.agents.turn_executor import ToolModel, TurnExecutor, TurnSignal
+from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.persistence.database import lock_database
 from ghrah.persistence.schema import initialize_database
@@ -23,11 +32,75 @@ class Core:
     agents: AgentDirectory
     messages: MessageService
     abilities: AbilityAccess
+    usage: ModelUsage
+    contexts: ContextOperations
+    branch_compactions: BranchCompactions
     _executor: TurnExecutor
+
+    @property
+    def action_chains(self) -> ActionChains:
+        """读取 Core 持久化的 Agent 会话执行链。"""
+        return self.messages.action_chains
 
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """用宿主提供的模型和获授工具推进该 Agent 的下一个轮次。"""
         return await self._executor.run_next(run, model)
+
+    def claim_next(
+        self,
+        run: AgentRun,
+        slots: int | SlotLimits,
+        *,
+        local_branches: tuple[str, ...] = (),
+        local_deliveries: tuple[DeliveryRecord, ...] = (),
+    ) -> DeliveryClaim | None:
+        """为受管运行领取一轮，已发布工具的轮次只使用独占槽。"""
+        return self.messages.claim(
+            run,
+            slots=slots,
+            admission=self._turn_admission(run),
+            local_branches=local_branches,
+            local_deliveries=local_deliveries,
+        )
+
+    def scheduling_status(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        local_deliveries: tuple[DeliveryRecord, ...],
+        local_compactions: tuple[BranchCompactionLease, ...] = (),
+    ) -> tuple[int, str | None]:
+        """读取与受管领取使用同一准入规则的调度状态。"""
+        return self.messages.scheduling_status(
+            run, slots, self._turn_admission(run), local_deliveries, local_compactions
+        )
+
+    def claim_work(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        *,
+        local_deliveries: tuple[DeliveryRecord, ...] = (),
+        local_compactions: tuple[BranchCompactionLease, ...] = (),
+    ) -> DeliveryClaim | BranchCompactionLease | None:
+        """领取能推进分支的对话或摘要工作。"""
+        return self.messages.claim_work(
+            run, slots, self._turn_admission(run), local_deliveries, local_compactions
+        )
+
+    def _turn_admission(self, run: AgentRun) -> TurnAdmission:
+        return TurnAdmission.EXCLUSIVE if self.abilities.tools(run) else TurnAdmission.SHARED
+
+    async def run_claim(
+        self,
+        claim: DeliveryClaim,
+        model: ToolModel,
+        signal: TurnSignal,
+        *,
+        human_input: HumanInputPort | None = None,
+    ) -> TurnRecord:
+        """以领取绑定的模型和精确取消信号执行一轮。"""
+        return await self._executor.execute(claim, model, signal, human_input=human_input)
 
     def active_session(self, run: AgentRun) -> str | None:
         """读取当前工具调用所在的会话。"""
@@ -36,6 +109,10 @@ class Core:
     def active_reply(self, run: AgentRun) -> tuple[str, str] | None:
         """读取轮次中当前和上一次模型可见回复。"""
         return self._executor.active_reply(run)
+
+    def active_managed_call(self, run: AgentRun) -> ManagedCallAddress | None:
+        """读取当前受管工具的领取和逻辑地址。"""
+        return self._executor.active_managed_call(run)
 
 
 @contextmanager
@@ -58,13 +135,22 @@ def open_core(
         db.execute("PRAGMA synchronous = FULL")
         retire_runs(db)
         messages = MessageService(db)
+        messages.human_inputs.maintain(recover=True)
         abilities = AbilityAccess(db, tools or {})
+        usage = ModelUsage(db)
+        contexts = ContextOperations(db, agents, messages, usage)
+        contexts.recover()
+        recover_branch_compactions(db)
+        compactions = BranchCompactions(db, messages.action_chains, usage)
         try:
             yield Core(
                 agents,
                 messages,
                 abilities,
-                TurnExecutor(agents, messages, abilities),
+                usage,
+                contexts,
+                compactions,
+                TurnExecutor(db, messages, abilities, usage, compactions),
             )
         finally:
             retire_runs(db)

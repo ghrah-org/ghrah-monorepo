@@ -110,6 +110,7 @@ class Session:
     supervision_gap: bool = False
     waiting_supervision: bool = False
     resolution_scope: str | None = None
+    invocation_records: int = 0
 
 
 @dataclass

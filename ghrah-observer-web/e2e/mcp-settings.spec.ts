@@ -239,10 +239,10 @@ test("从实例设置配置 MCP 提供商、服务与静态认证绑定", async 
     await server.getByRole("button", { name: "确认删除" }).click();
     await expect(server).toBeHidden();
     await expect(settings.getByRole("button", { name: "回环工具", exact: true })).toHaveCount(0);
-    await runtime.control("disable", "agentconf-client");
+    await runtime.control("stop", "agentconf-client");
     await expect(settings.getByRole("navigation").getByRole("button", { name: "模型与 MCP" })).toBeDisabled();
     expect((await request.post(baseUrl + "/api/agentconf/mcp-server-list", { data: {} })).ok()).toBe(false);
-    await runtime.control("enable", "agentconf-client");
+    await runtime.control("start", "agentconf-client");
     await expect(settings.getByRole("navigation").getByRole("button", { name: "模型与 MCP" })).toBeEnabled();
     expect((await call("mcp-server-list")).items.map((item: { name: string }) => item.name)).toEqual(["只保存的 stdio"]);
   } finally {

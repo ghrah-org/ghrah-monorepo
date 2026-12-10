@@ -3,13 +3,13 @@ import {
   DeliveryList,
   RoomCard,
   roomCardStyles,
-} from "../../../../ghrah-room/web/src/room-card.ts";
+} from "../../../../ghrah-subject/web/src/room/room-card.ts";
 import type {
   ActionNode,
   TranscriptEntryView,
   TurnCardView,
   TurnDetailView,
-} from "../../../../ghrah-room/web/src/room-card.ts";
+} from "../../../../ghrah-subject/web/src/room/room-card.ts";
 
 const params = new URLSearchParams(location.search);
 const scenario = params.get("case");

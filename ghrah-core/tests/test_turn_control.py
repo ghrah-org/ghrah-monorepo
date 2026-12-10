@@ -1,0 +1,196 @@
+import asyncio
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+
+import pytest
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.ability.records import ToolRef
+from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.communication.records import BranchTarget, TurnControlCommand
+from ghrah.communication.submission import Submission
+from ghrah.core import open_core
+from ghrah.errors import CoreError
+
+
+def command(turn, request_id):
+    delivery = turn.delivery
+    return TurnControlCommand(
+        delivery.branch_id,
+        turn.turn_id,
+        delivery.delivery_id,
+        delivery.execution_generation,
+        request_id,
+        delivery.instance_id,
+    )
+
+
+def _targets(core):
+    agent = core.agents.create("工作者", "worker").agent_id
+    first, _ = core.contexts.create(agent, "主会话", "create")
+    (main,) = core.action_chains.branches(agent, first["session_id"])
+    fork, _ = core.contexts.fork(
+        agent, main.session_id, main.branch_id, main.head_node_id, "派生分支", "fork"
+    )
+    return agent, BranchTarget(agent, main.branch_id), BranchTarget(agent, fork["branch_id"])
+
+
+def _send(core, target, key):
+    return core.messages.accept_external_many("viewer", (target,), Submission(key, key)).turns[0]
+
+
+@pytest.mark.parametrize("slots", [1, 2])
+def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
+    path = tmp_path / "core.db"
+    with open_core(path, templates=(AgentTemplate("worker"),)) as core:
+        agent, a, b = _targets(core)
+        first, second, peer = (
+            _send(core, target, key) for target, key in ((a, "a1"), (a, "a2"), (b, "b1"))
+        )
+        run = core.agents.attach_run(agent, "initial")
+        claim = core.messages.claim(run, slots=slots, allow_shared=True)
+        assert claim.turn.turn_id == first.turn_id
+        paused, changed = core.messages.controls.request(agent, command(claim.turn, "soft"), "soft")
+        assert changed and paused.delivery.control_state == "pausing"
+        hard = command(claim.turn, "upgrade")
+        assert core.messages.controls.request(agent, hard, "hard")[0].delivery.pause_mode == "hard"
+        assert not core.messages.controls.request(agent, hard, "hard")[1]
+        with pytest.raises(CoreError, match="不同操作"):
+            core.messages.controls.request(agent, hard, "soft")
+
+        state = ExecutionCheckpoint([first.message.prompt()])
+        head = core.action_chains.head(claim.turn)
+        with pytest.raises(CoreError, match="分支头"):
+            core.messages.controls.suspend(claim, "old-head", state)
+        assert core.messages.turn(agent, first.turn_id).delivery.control_state == "pausing"
+        with closing(sqlite3.connect(path)) as fault:
+            fault.execute("""
+                CREATE TRIGGER reject_suspend BEFORE UPDATE OF state ON deliveries
+                WHEN NEW.state = 'paused' BEGIN SELECT RAISE(ABORT, 'pause failed'); END
+            """)
+            with pytest.raises(sqlite3.IntegrityError, match="pause failed"):
+                core.messages.controls.suspend(claim, head, state)
+            assert fault.execute("SELECT checkpoint FROM turn_pauses").fetchone() == (None,)
+            assert core.messages.turn(agent, first.turn_id).delivery.control_state == "pausing"
+            fault.execute("DROP TRIGGER reject_suspend")
+        pause = core.messages.controls.suspend(claim, head, state)
+        assert pause.delivery.state == "paused"
+        with pytest.raises(CoreError, match="失去"):
+            core.messages.complete(claim, "已过期")
+
+    with open_core(path) as core:
+        control = command(pause, "resume")
+        assert (
+            core.messages.controls.request(agent, control, "resume")[0].delivery.state
+            == "resume_queued"
+        )
+        assert not core.messages.controls.request(agent, control, "resume")[1]
+        run = core.agents.attach_run(agent, "second")
+        renewed = core.messages.claim(run, slots=slots, allow_shared=True)
+        assert renewed.turn.turn_id == first.turn_id
+        assert renewed.turn.delivery.delivery_id == first.delivery.delivery_id
+        assert renewed.turn.delivery.sequence == first.delivery.sequence
+        assert renewed.turn.delivery.execution_generation == 2
+        assert renewed.checkpoint == state.encode()
+        with pytest.raises(CoreError, match="代次已改变"):
+            core.messages.controls.request(agent, command(pause, "stale-abort"), "abort")
+        nodes = core.action_chains.history(agent, pause.delivery.session_id, a.branch_id)
+        assert [(node.kind, node.execution_generation) for node in nodes[:2]] == [
+            ("turn_resumed", 2),
+            ("turn_started", 1),
+        ]
+        other = core.messages.claim(run, slots=slots, allow_shared=True)
+        if slots == 2:
+            assert other.turn.turn_id == peer.turn_id
+            assert core.messages.processing_claim(run) is None
+            assert len(core.messages.active_turns(run)) == 2
+        else:
+            assert other is None
+        assert core.messages.claim(run, slots=slots, allow_shared=True) is None
+        assert core.messages.complete(renewed, "继续完成").reply.text == "继续完成"
+        assert (
+            core.messages.claim(run, slots=slots, allow_shared=True).turn.turn_id == second.turn_id
+        )
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_failed_resume_keeps_queue_head_until_abort(tmp_path):
+    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
+        agent, a, b = _targets(core)
+        first, second, peer = (
+            _send(core, target, key) for target, key in ((a, "a1"), (a, "a2"), (b, "b1"))
+        )
+        run = core.agents.attach_run(agent, "one")
+        claim = core.messages.claim(run, slots=2, allow_shared=True)
+        core.messages.controls.request(agent, command(claim.turn, "pause"), "hard")
+        paused = core.messages.controls.suspend(
+            claim,
+            core.action_chains.head(claim.turn),
+            ExecutionCheckpoint([first.message.prompt()]),
+        )
+        core.messages.controls.request(agent, command(paused, "resume"), "resume")
+        scope = (agent, first.delivery.session_id, a.branch_id)
+        snapshot = core.contexts.configuration(*scope)
+        core.contexts.configure(
+            *scope,
+            snapshot["head_node_id"],
+            {**snapshot["configuration"], "system_prompt": "分支头改变"},
+            "configure",
+        )
+        other = core.messages.claim(run, slots=2, allow_shared=True)
+        assert other.turn.turn_id == peer.turn_id
+        current = core.messages.turn(agent, first.turn_id)
+        assert current.delivery.control_state == "paused"
+        assert current.delivery.error == "BRANCH_HEAD_CONFLICT"
+        assert core.messages.claim(run, slots=2, allow_shared=True) is None
+        aborted, changed = core.messages.controls.request(agent, command(paused, "abort"), "abort")
+        assert changed and aborted.delivery.error == "TURN_ABORTED"
+        assert core.messages.claim(run, slots=2, allow_shared=True).turn.turn_id == second.turn_id
+
+
+async def test_soft_pause_keeps_confirmed_reply_and_same_instance_rejects_old_claim(tmp_path):
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    class Model:
+        supports_conversation = True
+
+        async def step(self, inputs, tools):
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await finish.wait()
+            return "已确认回复"
+
+    with (
+        open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        agent, a, _ = _targets(core)
+        core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
+        _send(core, a, "first")
+        run = core.agents.attach_run(agent, "single")
+        claim = core.claim_next(run, 1)
+        async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
+            executing = tasks.create_task(core.run_claim(claim, Model(), TurnSignal()))
+            await entered.wait()
+            pause = command(claim.turn, "pause")
+            assert (
+                core.messages.controls.request(agent, pause, "soft")[0].delivery.control_state
+                == "pausing"
+            )
+            finish.set()
+            paused = await executing
+            assert paused.delivery.state == "paused" and paused.reply is None
+        core.messages.controls.request(agent, replace(pause, request_id="continue"), "resume")
+        continued = core.claim_next(run, 1)
+        with pytest.raises(CoreError, match="失去"):
+            core.messages.abort_claim(claim)
+        with pytest.raises(CoreError, match="失去"):
+            core.action_chains.step(claim, "model_replied")
+        assert (await core.run_claim(continued, Model(), TurnSignal())).reply.text == "已确认回复"
+        assert calls == 1

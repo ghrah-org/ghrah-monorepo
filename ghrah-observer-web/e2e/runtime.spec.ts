@@ -22,6 +22,9 @@ test("真实 Node Provider 可登记、调用并撤回构件", async ({ page, re
     join(workspace, "ghrah-observer-web/component.toml"),
     join(probe, "component.toml"),
   ];
+  const callerMode = process.platform === "linux"
+    ? '\n[python_caller_ipc]\nnames = "nonblocking"\nobserver = "nonblocking"\n'
+    : "";
 
   await writeFile(manifest, `
 schema = 1
@@ -44,9 +47,10 @@ actions = ["register"]
 subject = "observer"
 resource = "probe"
 actions = ["read"]
+${callerMode}
 `);
 
-  const runtime = spawn(join(bin, "ghrah-init"), ["--manifest", manifest, "--control-socket", socket], {
+  const runtime = spawn(join(bin, "python"), [join(workspace, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket], {
     cwd: directory,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -62,7 +66,7 @@ actions = ["read"]
     runtime.once("close", resolve);
   });
   const control = async (action: string) => {
-    const { stdout } = await execute(join(bin, "ghrah-initctl"), ["--socket", socket, action, "probe"]);
+    const { stdout } = await execute(join(bin, "ghrah-servicectl"), ["--socket", socket, action, "probe"]);
     return JSON.parse(stdout).result;
   };
 
@@ -70,17 +74,20 @@ actions = ["read"]
     await expect.poll(() => ready, { message: "初始服务图应就绪" }).toBeDefined();
     const url = ready.services.observer.details.observer_url;
     await page.goto(url);
+    const theme = await request.get(`${url}/shell/theme.css`);
+    await expect(theme).toBeOK();
+    expect(await theme.text()).toBe("");
     await expect(page.locator("main > *")).toHaveCount(0);
     await expect(page.locator("footer")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Observer" })).toHaveCount(0);
-    const opened = await control("enable");
+    const opened = await control("start");
     expect(opened).toMatchObject({ phase: "ready" });
     const command = (await readFile(`/proc/${opened.pid}/cmdline`, "utf8")).split("\0").slice(0, 2);
     expect(command).toEqual([expect.stringMatching(/\/node$/), join(probe, "main.mjs")]);
     await expect(page.getByText("测试 Provider 已连接")).toBeVisible();
     expect(await (await request.get(`${url}/api/probe`)).json()).toEqual({ status: "ready" });
 
-    await control("disable");
+    await control("stop");
     await expect(page.getByText("测试 Provider 已连接")).toHaveCount(0);
     expect((await request.get(`${url}/api/probe`)).status()).toBe(404);
     expect(() => process.kill(opened.pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));

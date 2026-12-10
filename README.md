@@ -4,17 +4,31 @@
 
 v0.3.0 正在独立的推进实施，
 
-当前提供 [ghrah-kernel](ghrah-kernel/README.md)、[ghrah-init](ghrah-init/README.md)，以及 Observer 和 Counter 运行示例。内核负责进程与访问机制，Init 启动和关闭系统。
+当前提供 [ghrah-kernel](ghrah-kernel/README.md)、[ghrah-service-manager](ghrah-service-manager/README.md)，以及 Observer 和 Counter 运行示例。内核负责进程与访问机制，服务管理器负责引导、服务生命周期和整实例收尾。
 
 使用 Python 3.15.x 和 uv，在仓库根目录执行：
 
 ```sh
 uv sync --locked
-uv run pytest ghrah-kernel ghrah-init -q
+uv run pytest ghrah-kernel ghrah-service-manager -q
 uv build --all-packages
 ```
 
-[空服务图启动说明](ghrah-init/README.md)提供最小清单和运行命令。跨进程测试使用 Unix 本地 IPC。
+[空服务图启动说明](ghrah-service-manager/README.md)提供最小清单和运行命令。跨进程测试使用 Unix 本地 IPC。
+
+## 从源码构建并启动整仓发行版
+
+整仓组合包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer。安装工具链并将 `ghrah` 加入 `PATH` 后，从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
+
+```sh
+ghrah build --repo . --ref commit:HEAD \
+  --distribution-manifest examples/full-v0.3.0/distribution.toml --out ./dist/full
+ghrah distro install full --release ./dist/full
+ghrah start full
+ghrah distro status full --json
+```
+
+状态进入 `running` 后，打开 `data.addresses.observer`。
 
 ## Observer 与树外组件
 
@@ -34,7 +48,7 @@ pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
 
 ## 启动固定 Agent 聊天
 
-示例发行版在启动时装配单 Agent、Observer 和 Room。模型从当前用户的 Agentconf 读取。默认端点由 `ghrah-agent-runtime/agent.toml` 指定。如需使用其他端点，在 `ghrah-agent-runtime/agent.local.toml` 写入已有的端点名。
+示例发行版在启动时装配单 Agent、Observer 和 Room。模型从当前用户的 Agentconf 读取。默认端点由 `ghrah-subject/agent.toml` 指定。如需使用其他端点，在 `ghrah-subject/agent.local.toml` 写入已有的端点名。
 
 ```toml
 [model]
@@ -45,50 +59,65 @@ endpoint_name = "my-chat"
 配置只引用 Agentconf 端点，连接地址和密钥仍由 Agentconf 管理。从仓库根运行下面的命令。
 
 ```sh
-uv sync --locked
-pnpm install --frozen-lockfile
-pnpm -r build
-uv run --locked ghrah-init --manifest examples/agent-room.toml
+ghrah build --repo . --ref commit:HEAD \
+  --distribution-manifest examples/agent-room-v2/distribution.toml --out ./dist/agent-room
+ghrah distro install agent-room --release ./dist/agent-room
+ghrah start agent-room
 ```
 
-在启动回执的 `services.observer.details.observer_url` 打开 Room，输入文本即可聊天。默认数据位于 `.ghrah-data/agent-room/chat.sqlite3`，重启后继续读取同一会话。按 Ctrl+C 关闭系统。
+在启动回执的 `services.observer.details.observer_url` 打开 Room，输入文本即可聊天。数据位于实例数据根的 `agent-room/chat.sqlite3`，重启后继续读取同一会话。用 `ghrah distro stop agent-room` 关闭系统。
 
-示例清单把独立的 `room-composer` 挂在 Room 的 `composer` 插槽。带 `--control-socket` 启动后可用 `ghrah-initctl` 装卸 `room-composer`，同一页面的 Room 仍可读取已有对话。
+示例清单把独立的 `room-composer` 挂在 Room 的 `composer` 插槽。用 `ghrah distro agent-room service stop room-composer` 停止 Composer，Room 仍可读取已有对话。用 `start` 重新启动 Composer。用 `enable` 或 `disable` 保存下次开机的选择。
 
 ## 启动 Project 管理
 
 Subject 示例发行版以 Project 管理作为 Observer 根构件，可创建和归档项目，管理项目下的 Room，或关联已有本地目录作为 Workspace。
 
 ```sh
-uv sync --locked
-pnpm install --frozen-lockfile
-pnpm -r build
-uv run --locked ghrah-init --manifest examples/subject-project.toml
+ghrah build --repo . --ref commit:HEAD \
+  --distribution-manifest examples/subject-project-v2/distribution.toml --out ./dist/subject-project
+ghrah distro install subject-project --release ./dist/subject-project
+ghrah start subject-project
 ```
 
-打开启动回执里的 `services.observer.details.observer_url`。Workspace 表单接受已有本地目录的绝对路径。通过清单里的 `workspace_roots` 配置允许挂载的目录根，并用 `workspace_protected_roots` 保护其他组件的数据和凭据。选择与受保护位置互不重叠的工作目录。解除关联保留原目录。Project 管理记录保存在 `.ghrah-data/subject-project/project.sqlite3`，Workspace 挂载和 Agent 工作目录保存在各 Project 数据根中的 `.ghrah-workspaces.sqlite3`。
+打开启动回执里的 `services.observer.details.observer_url`。有 Workspace 管理权限的操作者可直接关联服务端已有目录，填写绝对路径并避开受保护的数据位置。清单中的 `workspace_protected_roots` 可追加保护项。关联完成后，Agent 的读写范围由其显式授权决定。解除关联保留原目录。Project 管理记录保存在 有效数据根下的 `subject-project/project.sqlite3`，Workspace 挂载和 Agent 工作目录保存在各 Project 数据根中的 `.ghrah-workspaces.sqlite3`。
 
-Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通过发行版配置挂入 Project 根节点的 `project` 插槽，通过 `@ghrah/subject-project-web/project-slot` 引用选中项目的参数类型。
+Project 的 Scheme 挂载点为 `/scheme/project/default`。其他构件可通过发行版配置挂入 Project 根节点的 `project` 插槽，通过 `@ghrah/subject-web/project-slot` 引用选中项目的参数类型。
 
 ## 启动 Project、实例设置与能力管理
 
 完成相同的安装和前端构建后，启动包含 Ability 的发行版。
 
 ```sh
-uv run --locked ghrah-init --manifest examples/subject-abilities.toml
+ghrah build --repo . --ref commit:HEAD \
+  --distribution-manifest examples/subject-abilities-v2/distribution.toml --out ./dist/subject-abilities
+ghrah distro install subject-abilities --release ./dist/subject-abilities
+ghrah start subject-abilities
 ```
+
+完整发行版由 `subject` 发布 Project、Room 和输入框。在自定义清单中可用 `settings.subject.room_chat = true` 启用内建聊天，同时装配项目 Agent 并授予 Observer `room_chat_read` 和 `room_chat_send` 动作。升级现有清单时，沿用原有 `data_dir` 和 Project 数据根即可读回既有记录。
 
 在 Project 左下角用头像或齿轮打开实例菜单。选择「能力管理」、「Agent 模板设置」或「模型与 MCP 管理」会打开实例设置，并定位到左栏的相应页面。同一区域显示 Observer 目录连接状态和实际地址，点地址可断开或重连。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
 
-在清单的 `settings.core-abilities.ability_install_root` 中指定安装目录，示例默认使用 `.ghrah-data/abilities`。在能力目录点「导入能力包」，可选择或拖入最大 256 MiB 的 ZIP。Core 校验归档、安装指定版本并刷新能力目录。同版本同摘要可重复导入，同版本内容不同会报冲突。安装后的定义位于 `<namespace>/<name>/<version>/ability.yaml`，记录位于同级的 `<version>.lock.yaml`。目录若由其他方式改动，可点「重新加载能力包」。
+在清单的 `settings.core-abilities.ability_install_root` 中指定安装目录，发行版示例将它投影到有效数据根下的 `abilities/`。在能力目录点「导入能力包」，可选择或拖入最大 256 MiB 的 ZIP。Core 校验归档、安装指定版本并刷新能力目录。同版本同摘要可重复导入，同版本内容不同会报冲突。安装后的定义位于 `<namespace>/<name>/<version>/ability.yaml`，记录位于同级的 `<version>.lock.yaml`。目录若由其他方式改动，可点「重新加载能力包」。
 
 ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` / `Output` 的 Python Operation 和 `origin: mcp` 声明。需要动态生成模型的 Operation 应随包提供构建好的 `ability.yaml`。导入阶段只读取 Python 源码。获得授权的 Operation 在实际调用时通过受信安装目录加载。MCP 声明通过 `mcp.server` 引用服务名称，Core 连接该服务读取工具并生成快照。
 
-「Agent 模板」归当前 Subject 实例管理，可以在尚未选择 Project 时新建、编辑、查看历史修订和归档。模板存入 Subject 的 `project.sqlite3`，能力选择读取 Core 的实时目录。模板表单通过 Agentconf 客户端读取 LLM 端点，另有手动填写入口。自定义发行版中，`settings.subject-project.template_management = true` 启用模板 Web 路由。
+「Agent 模板」归当前 Subject 实例管理，可以在尚未选择 Project 时新建、编辑、查看历史修订和归档。模板存入 Subject 的 `project.sqlite3`，能力选择读取 Core 的实时目录。模板表单通过 Agentconf 客户端读取 LLM 端点，另有手动填写入口。自定义发行版中，`settings.subject.template_management = true` 启用模板 Web 路由。
 
-Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
+Core 数据位于 有效数据根下的 `core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
 
 选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。启动时固定 Workspace 工作目录，停止时释放绑定。
+
+AgentManager 的详情集中展示当前状态、生命周期操作、能力授权和工具绑定。打开「Session 会话」并选择会话后，可查看轮次历史和 ActionChain 画布。画布按分支显示节点及父边，支持加载更早节点和打开详情。浏览选择独立于 Agent 当前执行的会话。
+
+Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全部已记录时间查看，支持按 Room 会话筛选和按模型端点展开。输入、输出、缓存读取和缓存写入使用模型接口返回的计量。缓存是输入的拆分。统计涵盖启用记录后的模型回执，缺少计量的回执会单独计数。
+
+### 实例目录与存储
+
+在实例管理菜单打开「目录与存储」，查看本次启动使用的发行版清单、有效数据路径和来源，以及 Workspace 允许关联的目录根和受保护位置。配置来源会标明清单字段、兼容环境变量或默认值。Project 持久化根下的 Workspace 配置库以项目 ID 模板显示。Agent 的读写授权可在项目的 Agent 详情中查看。
+
+该页面读取启动快照，修改清单或环境变量后需要重启。自定义发行版可以给 Observer 授予 `instance_storage_read` 来开放此页面的数据入口。
 
 ### 实例模型设置
 
@@ -96,7 +125,7 @@ Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版�
 
 默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
 
-自定义发行版若使用另一份配置库，请在 `settings.agentconf-client.agentconf_db_path`、`settings.project-agent-runtime.agentconf_db_path` 和 `settings.core-abilities.agentconf_db_path` 填入相同的绝对路径，并将库的父目录加入 `settings.subject-project.workspace_protected_roots`。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject-project.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject-project.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
+自定义发行版若使用另一份配置库，可在 `settings.subject.agentconf_db_path` 配置绝对路径，也可以使用旧版 `GHRAH_SUBJECT_AGENTCONF_DB_PATH`。Init 会为 Agentconf Client、项目 Agent 工作者和 Core 投影该路径。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
 
 ### 实例 MCP 设置
 
@@ -106,7 +135,7 @@ Core 数据位于 `.ghrah-data/core-management/core.sqlite3`，包括能力版�
 
 ### 独立 Core Ability 装配
 
-独立发行版可以使用 `ghrah-agent-runtime/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
+独立发行版可以使用 `ghrah-subject/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
 
 - `settings.core-abilities.filesystem_scopes` 以稳定 Agent ID 为键。每项配置绝对路径 `root` 和可选的 `writable`。装配写操作时还需设置 `filesystem_approval` 并授权 Core 调用该 Scheme 的 `approve_filesystem` 动作。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。

@@ -1,0 +1,59 @@
+kind = "component"
+schema = 3
+id = "subject-project-web"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "tsconfig.web.json",
+    "ghrah-observer-web",
+    "ghrah-web-style",
+    "ghrah-subject/web",
+    "examples/subject-project-v2/build-web.sh",
+]
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.shell]
+phase = "build"
+backend = "command"
+argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/observer-web", "ghrah-observer-web"]
+tools = { cp = "", pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.shell]
+kind = "assets"
+format = "web-assets"
+task = "shell"
+path = "assets"
+
+[tasks.style]
+phase = "build"
+backend = "command"
+argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/web-style", "ghrah-web-style"]
+tools = { cp = "", pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.style]
+kind = "assets"
+format = "web-assets"
+task = "style"
+path = "assets"
+
+[tasks.subject]
+phase = "build"
+backend = "command"
+argv = ["sh", "examples/subject-project-v2/build-web.sh", "@ghrah/subject-web", "ghrah-subject/web"]
+tools = { cp = "", pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.subject]
+kind = "assets"
+format = "web-assets"
+task = "subject"
+path = "assets"

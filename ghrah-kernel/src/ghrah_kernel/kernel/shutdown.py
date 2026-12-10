@@ -118,7 +118,7 @@ class Shutdown:
         kernel.policy_requests.clear()
         for reference, invocation in list(kernel.invocations.items()):
             if invocation.task.done():
-                kernel.invocations.pop(reference)
+                kernel.calls.remove_record(reference)
         # 等待被关闭事件/pipe 唤醒的请求释放等待者声明。
         pending = [
             task for task, op in kernel._requests.items() if op != "shutdown" and not task.done()

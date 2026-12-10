@@ -1,6 +1,7 @@
 """将单文件 multipart 上传逐块交给已注册的组件。"""
 
 import base64
+import re
 from contextlib import suppress
 
 from aiohttp import BodyPartReader, web
@@ -34,8 +35,14 @@ async def upload(
         if current is None or current[0] is not publication or current[1] is not route:
             raise ForwardError("ROUTE_UNAVAILABLE")
 
+    arguments = {"filename": part.filename}
+    if config.requires_upload_token:
+        tokens = request.query.getall("upload_token", [])
+        if len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{32}", tokens[0]):
+            raise ForwardError("INVALID_ARGUMENT")
+        arguments["upload_token"] = tokens[0]
     ensure_live()
-    receipt = await invoke(registry.caller, handle, route.action, {"filename": part.filename})
+    receipt = await invoke(registry.caller, handle, route.action, arguments)
     if not isinstance(receipt, dict) or not isinstance(receipt.get("upload_id"), str):
         raise ForwardError("PROVIDER_UNAVAILABLE")
     args = {"upload_id": receipt["upload_id"]}

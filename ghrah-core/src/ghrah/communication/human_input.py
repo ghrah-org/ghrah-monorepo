@@ -1,0 +1,233 @@
+"""人类输入的持久登记、答复和原投递续跑。"""
+
+import json
+import sqlite3
+from collections.abc import Callable
+from time import time
+from uuid import uuid4
+
+from ghrah.ability.records import JsonValue, encode_tool_json
+from ghrah.agents.turn_state import ExecutionCheckpoint
+from ghrah.communication.queries import read_turn
+from ghrah.communication.records import DeliveryClaim, DeliveryState, RoomAddress, TurnRecord
+from ghrah.communication.turn_control import (
+    WAITING_HUMAN_INPUT,
+    require_claim,
+    resume_checkpoint,
+    save_checkpoint,
+)
+from ghrah.errors import CoreError
+from ghrah.persistence.database import transaction
+from ghrah.validation import identifier
+
+DEFAULT_WAIT_SECONDS = 24 * 60 * 60
+MAX_INPUT_BYTES = 4096
+type ResponseNormalizer = Callable[[dict, object], JsonValue]
+_REQUESTS = """SELECT h.*, d.agent_id, d.delivery_id, d.state,
+                      m.project_id, m.room_id, d.session_id
+               FROM human_input_requests h
+               JOIN turns t ON t.turn_id = h.turn_id
+               JOIN deliveries d USING (delivery_id)
+               JOIN messages m ON m.message_id = d.message_id"""
+
+
+def _payload(value: JsonValue) -> str:
+    encoded = encode_tool_json(value)
+    if len(encoded.encode("utf-8")) > MAX_INPUT_BYTES:
+        raise CoreError("INVALID_ARGUMENT", "问题或答复超过大小限制")
+    return encoded
+
+
+class HumanInputs:
+    """以原工具逻辑调用为续点，每个请求只提交一次终态。"""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+
+    def wait(
+        self,
+        claim: DeliveryClaim,
+        step: int,
+        position: int,
+        binding_id: str,
+        head: str,
+        checkpoint: ExecutionCheckpoint,
+        *,
+        kind: str,
+        prompt: dict,
+    ) -> TurnRecord:
+        """在工具取得启动资格前原子登记请求与暂停检查点。"""
+        payload = _payload(prompt)
+        key = (claim.turn.turn_id, step, position)
+        with transaction(self._db) as db:
+            turn = require_claim(db, claim)
+            if turn.message.room is None:
+                raise CoreError("HUMAN_INPUT_UNAVAILABLE", "该轮次没有 Room 答复入口")
+            call = db.execute(
+                """SELECT state, binding_id FROM managed_tool_calls
+                   WHERE turn_id = ? AND model_step = ? AND position = ?""",
+                key,
+            ).fetchone()
+            if call is None or tuple(call) != ("pending", binding_id):
+                raise CoreError("STALE_DELIVERY", "工具调用已失去登记资格")
+            previous = db.execute(
+                """SELECT kind, prompt, status FROM human_input_requests
+                   WHERE turn_id = ? AND model_step = ? AND position = ?""",
+                key,
+            ).fetchone()
+            if previous is None:
+                db.execute(
+                    """INSERT INTO human_input_requests
+                       (request_id, turn_id, model_step, position, kind, prompt, expires_at, status)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')""",
+                    (uuid4().hex, *key, kind, payload, int(time()) + DEFAULT_WAIT_SECONDS),
+                )
+            elif tuple(previous) != (kind, payload, "pending"):
+                raise CoreError("IDEMPOTENCY_CONFLICT", "原工具调用已有不同的等待记录")
+            save_checkpoint(db, turn, head, checkpoint.encode(), WAITING_HUMAN_INPUT)
+            return read_turn(db, turn.delivery.agent_id, turn.turn_id)
+
+    def result(
+        self, turn_id: str, step: int, position: int, *, kind: str
+    ) -> dict[str, JsonValue] | None:
+        """为原逻辑调用回读已提交的结果。"""
+        row = self._db.execute(
+            """SELECT request_id, status, response FROM human_input_requests
+               WHERE turn_id = ? AND model_step = ? AND position = ?
+                 AND kind = ? AND status != 'pending'""",
+            (turn_id, step, position, kind),
+        ).fetchone()
+        if row is None:
+            return None
+        value = {"request_id": row["request_id"], "status": row["status"]}
+        if row["response"] is not None:
+            value["response"] = json.loads(row["response"])
+        return value
+
+    def decision(self, turn_id: str, step: int, position: int, *, kind: str) -> dict | None:
+        """回读原逻辑调用已结算的决定、冻结计划和截止时间。"""
+        row = self._db.execute(
+            """SELECT status, prompt, response, expires_at FROM human_input_requests
+               WHERE turn_id = ? AND model_step = ? AND position = ?
+                 AND kind = ? AND status != 'pending'""",
+            (turn_id, step, position, kind),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "status": row["status"],
+            "prompt": json.loads(row["prompt"]),
+            "response": json.loads(row["response"]) if row["response"] is not None else None,
+            "expires_at": row["expires_at"],
+        }
+
+    def pending(
+        self, room: RoomAddress, turn_ids: tuple[str, ...], *, kind: str
+    ) -> dict[str, dict]:
+        """只投影同一 Room 当前页的待答问题。"""
+        return {
+            row["turn_id"]: {
+                "request_id": row["request_id"],
+                "expires_at": row["expires_at"],
+                "prompt": json.loads(row["prompt"]),
+            }
+            for row in self._db.execute(
+                _REQUESTS
+                + """ WHERE m.project_id = ? AND m.room_id = ? AND h.kind = ?
+                                AND h.status = 'pending'
+                                AND h.turn_id IN (SELECT value FROM json_each(?))""",
+                (room.project_id, room.room_id, kind, json.dumps(turn_ids)),
+            )
+        }
+
+    def respond(
+        self,
+        room: RoomAddress,
+        agent_id: str,
+        session_id: str,
+        request_id: str,
+        response: object,
+        *,
+        kind: str,
+        normalize: ResponseNormalizer,
+    ) -> tuple[dict, bool]:
+        """首次有效答复或取消结算请求，重复提交返回原结果。"""
+        identifier(request_id, "人类输入请求")
+        with transaction(self._db):
+            row = self._db.execute(
+                _REQUESTS
+                + """ WHERE h.request_id = ? AND h.kind = ? AND m.project_id = ? AND m.room_id = ?
+                                AND d.agent_id = ? AND d.session_id = ?""",
+                (request_id, kind, room.project_id, room.room_id, agent_id, session_id),
+            ).fetchone()
+            if row is None:
+                raise CoreError("NOT_FOUND", "该 Room 没有此人类输入请求")
+            current = row["status"]
+            if current in ("expired", "orphaned"):
+                return {"request_id": request_id, "status": current}, False
+            if current == "pending" and row["expires_at"] <= time():
+                status = self._finish(row, "expired")
+                return {"request_id": request_id, "status": status}, True
+            status = "cancelled" if response is None else "responded"
+            value = (
+                None
+                if response is None
+                else _payload(normalize(json.loads(row["prompt"]), response))
+            )
+            if current != "pending":
+                if (current, row["response"]) != (status, value):
+                    raise CoreError("IDEMPOTENCY_CONFLICT", "该请求已有另一答复")
+                return {"request_id": request_id, "status": current}, False
+            status = self._finish(row, status, value)
+            return {"request_id": request_id, "status": status}, True
+
+    def maintain(self, *, recover: bool = False) -> None:
+        """定期结算到期请求，启动时一并检查剩余等待的续点。"""
+        now = int(time())
+        rows = self._db.execute(
+            _REQUESTS + " WHERE h.status = 'pending' AND (? OR h.expires_at <= ?)",
+            (recover, now),
+        ).fetchall()
+        if not rows:
+            return
+        with transaction(self._db):
+            for row in rows:
+                if row["expires_at"] <= now:
+                    self._finish(row, "expired")
+                else:
+                    self._check_wait(row)
+
+    def _check_wait(self, row: sqlite3.Row) -> bool:
+        turn = read_turn(self._db, row["agent_id"], row["turn_id"])
+        delivery = turn.delivery
+        if delivery.state == DeliveryState.PAUSED and delivery.error == WAITING_HUMAN_INPUT:
+            try:
+                resume_checkpoint(self._db, turn)
+            except CoreError as exc:
+                self._db.execute(
+                    """UPDATE deliveries SET state = 'interrupted', error = ?,
+                              finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                       WHERE delivery_id = ?""",
+                    (exc.code, delivery.delivery_id),
+                )
+            else:
+                return True
+        self._db.execute(
+            "UPDATE human_input_requests SET status = 'orphaned' WHERE request_id = ?",
+            (row["request_id"],),
+        )
+        return False
+
+    def _finish(self, row: sqlite3.Row, status: str, response: str | None = None) -> str:
+        if not self._check_wait(row):
+            return "orphaned"
+        self._db.execute(
+            """UPDATE human_input_requests SET status = ?, response = ?
+               WHERE request_id = ? AND status = 'pending'""",
+            (status, response, row["request_id"]),
+        )
+        self._db.execute(
+            "UPDATE deliveries SET state = 'resume_queued', error = NULL WHERE delivery_id = ?",
+            (row["delivery_id"],),
+        )
+        return status

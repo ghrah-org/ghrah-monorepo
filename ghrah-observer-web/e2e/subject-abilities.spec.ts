@@ -38,9 +38,17 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     runtime = await start(manifest, socket);
     await page.goto(runtime.url);
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
-    const [project, navigation, instance, settings, templates, abilities, connections, room, composer] = catalog.nodes;
-    expect(catalog.nodes).toHaveLength(9);
-    expect(project).toMatchObject({ id: "project.management", slot: "main" });
+    const manager = catalog.nodes.find((node: { id: string }) => node.id === "subject.agent-manager");
+    const [project, navigation, instance, settings, templates, abilities, connections] =
+      catalog.nodes.filter((node: { id: string }) => node.id !== "subject.agent-manager");
+    expect(catalog.nodes).toHaveLength(8);
+    expect(project).toMatchObject({
+      id: "project.management", slot: "main", module: "/components/subject/project.js",
+    });
+    expect(manager).toMatchObject({
+      slot: "agent-manager", parent: { id: project.id, owner: project.owner },
+      module: "/components/subject-agent-manager/agent-manager.js",
+    });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },
     });
@@ -59,13 +67,7 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     expect(connections).toMatchObject({
       id: "agentconf.connections", slot: "connections", parent: { id: settings.id, owner: settings.owner },
     });
-    expect(room).toMatchObject({
-      id: "room.project", slot: "room", parent: { id: project.id, owner: project.owner },
-    });
-    expect(composer).toMatchObject({
-      id: "room.project.composer", slot: "composer", parent: { id: room.id, owner: room.owner },
-    });
-    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(9);
+    expect(new Set(catalog.nodes.map((node: { owner: string }) => node.owner)).size).toBe(8);
 
     const subjectChoices = `${runtime.url}/api/subject/project/ability-choices`;
     const coreCatalog = `${runtime.url}/api/core/ability/catalog-groups`;
@@ -106,11 +108,52 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(abilityEntry).toBeHidden();
     await openAbility();
     await expect(dialog).toBeVisible();
-    expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
+    await expect(nav.getByRole("button")).toHaveCount(5);
+    await expect(nav.getByRole("button", { name: "模型与 MCP", exact: true })).toBeEnabled();
+    expect(await dialog.evaluate((element) => element.parentElement?.matches(".subject-project > .project-settings-layer"))).toBe(true);
+    await test.step("实例设置弹窗和嵌入页同步消费公共字号、间距及配色", async () => {
+      const theme = await page.addStyleTag({ content: `:root {
+        --ghrah-ui-color-canvas: #182534;
+        --ghrah-ui-color-surface: #f3f5f7;
+        --ghrah-ui-font-family: serif;
+        --ghrah-ui-font-size-body: 1rem;
+        --ghrah-ui-font-size-page-title: 1.5rem;
+        --ghrah-ui-space-text-6: 1em;
+      }` });
+      const heading = dialog.locator(".instance-settings-toolbar h1");
+      const ability = dialog.getByRole("region", { name: "能力管理", exact: true });
+      await expect(dialog).toHaveCSS("background-color", "rgb(24, 37, 52)");
+      await expect(heading).toHaveCSS("font-size", "24px");
+      await expect(abilityNav).toHaveCSS("column-gap", "16px");
+      await expect(ability).toHaveCSS("font-family", "serif");
+      await expect(ability).toHaveCSS("font-size", "16px");
+      await expect(ability.getByRole("searchbox", { name: "搜索能力包" })).toHaveCSS("padding-inline-start", "16px");
+      await expect(dialog.locator(".ability-package").first()).toHaveCSS("background-color", "rgb(243, 245, 247)");
+      await templateNav.click();
+      const templates = dialog.getByRole("region", { name: "Agent 模板管理" });
+      await expect(templates).toHaveCSS("font-family", "serif");
+      await expect(templates).toHaveCSS("font-size", "16px");
+      await expect(templates.getByRole("button", { name: "新建模板" })).toHaveCSS("padding-inline-start", "16px");
+      await abilityNav.click();
+      await theme.evaluate((element) => element.remove());
+    });
     for (const size of [{ width: 1280, height: 720 }, { width: 390, height: 570 }]) {
       await page.setViewportSize(size);
       await expect.poll(() => dialog.boundingBox()).toEqual({ ...size, x: 0, y: 0 });
     }
+    await nav.getByRole("button", { name: "目录与存储", exact: true }).click();
+    const locations = dialog.getByRole("region", { name: "生效数据路径" });
+    await expect(locations.getByText(join(directory, "subject/project.sqlite3"), { exact: true })).toBeVisible();
+    await expect(locations.getByText(join(directory, "subject/projects"), { exact: true })).toBeVisible();
+    await expect(locations.getByText(join(coreData, "core.sqlite3"), { exact: true })).toBeVisible();
+    await expect(locations.getByText(installRoot, { exact: true })).toBeVisible();
+    await expect(locations.getByText("发行版清单 · settings.subject.data_dir", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(manifest, { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("region", { name: "允许关联的目录根" })).toHaveCount(0);
+    const protectedRoots = dialog.getByRole("region", { name: "受保护的目录和文件" });
+    await expect(protectedRoots.getByText("自动保护 · Init 运行意图库").first()).toBeVisible();
+    const content = dialog.locator(".instance-settings-content");
+    expect(await content.evaluate((element) => element.scrollWidth)).toBe(await content.evaluate((element) => element.clientWidth));
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(entry).toBeFocused();
@@ -253,11 +296,11 @@ description: Test notes
     await templatePage.getByRole("checkbox", { name: "显示已归档" }).check();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();
 
-    await runtime.control("disable", "subject-agent-templates");
+    await runtime.control("stop", "subject-agent-templates");
     await expect(templateNav).toBeDisabled();
     await expect(abilityNav).toHaveAttribute("aria-current", "page");
     await expect(templatePage).toHaveCount(0);
-    await runtime.control("enable", "subject-agent-templates");
+    await runtime.control("start", "subject-agent-templates");
     await expect(templateNav).toBeEnabled();
     await expect(abilityNav).toHaveAttribute("aria-current", "page");
     await dialog.getByRole("button", { name: "关闭实例设置" }).click();
@@ -266,8 +309,8 @@ description: Test notes
     await expect(templateNav).toHaveAttribute("aria-current", "page");
     await abilityNav.click();
 
-    await runtime.control("disable", "subject-agent-templates");
-    await runtime.control("disable", "subject-settings");
+    await runtime.control("stop", "subject-agent-templates");
+    await runtime.control("stop", "subject-settings");
     await expect(dialog).toBeHidden();
     await expect(entry).toBeVisible();
     await entry.click();
@@ -275,12 +318,12 @@ description: Test notes
     await page.keyboard.press("Escape");
     expect((await request.post(coreCatalog, { data: {} })).status()).toBe(404);
     expect(await choices()).toEqual(updatedChoices);
-    await runtime.control("enable", "subject-settings");
-    await runtime.control("enable", "subject-agent-templates");
+    await runtime.control("start", "subject-settings");
+    await runtime.control("start", "subject-agent-templates");
     await openAbility();
     await expect(dialog.getByText("example.report", { exact: true })).toBeVisible();
 
-    await runtime.control("disable", "core-abilities");
+    await runtime.control("stop", "core-abilities");
     await expect(dialog).toBeVisible();
     await expect(abilityNav).toBeDisabled();
     await expect(templateNav).toHaveAttribute("aria-current", "page");
@@ -288,7 +331,7 @@ description: Test notes
     expect(unavailable.status()).toBe(503);
     expect(await unavailable.json()).toMatchObject({ error: "PROVIDER_UNAVAILABLE" });
     expect((await request.post(`${runtime.url}/api/subject/project/project-list`, { data: {} })).ok()).toBe(true);
-    await runtime.control("enable", "core-abilities");
+    await runtime.control("start", "core-abilities");
     expect(await choices()).toEqual(updatedChoices);
     await expect(abilityNav).toBeEnabled();
     await abilityNav.click();
@@ -317,7 +360,8 @@ components = [
     "${root}ghrah-kernel/component.toml",
     "${root}ghrah-observer-backend/component.toml",
     "${root}ghrah-observer-web/component.toml",
-    "${root}ghrah-agent-runtime/core-management.toml",
+    "${root}ghrah-web-style/component.toml",
+    "${root}ghrah-subject/core-management.toml",
 ]
 
 [ready_dependencies]
@@ -329,6 +373,7 @@ publish_web = true
 
 [settings.observer]
 web_root = "ghrah-observer-web/dist"
+style_root = "ghrah-web-style/dist"
 
 [settings.observer.asset_roots]
 core-abilities = "ghrah-core/web/dist"
@@ -348,11 +393,25 @@ actions = [
 ]
 `);
     runtime = await start(manifest, join(directory, "control.sock"));
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(runtime.url);
     const open = page.getByRole("button", { name: "能力管理", exact: true });
+    await expect(open).toHaveCSS("font-size", "14px");
+    await expect(open).toHaveCSS("padding-inline-start", "10.5px");
     await open.click();
     const dialog = page.getByRole("dialog", { name: "能力管理", exact: true });
     await expect(dialog.getByText("ghrah.core", { exact: true })).toBeVisible();
+    expect(await dialog.evaluate((element) => element.parentElement === document.body)).toBe(true);
+    await expect(dialog).toHaveCSS("background-color", "rgb(16, 19, 18)");
+    await expect(dialog.locator(".core-ability-page")).toHaveCSS("font-size", "14px");
+    await page.addStyleTag({ content: `:root {
+      --ghrah-ui-color-canvas: #182534;
+      --ghrah-ui-font-size-body: 1rem;
+      --ghrah-ui-space-text-6: 1em;
+    }` });
+    await expect(dialog).toHaveCSS("background-color", "rgb(24, 37, 52)");
+    await expect(dialog.locator(".core-ability-page")).toHaveCSS("font-size", "16px");
+    await expect(dialog.getByRole("searchbox", { name: "搜索能力包" })).toHaveCSS("padding-inline-start", "16px");
     await expect(dialog.getByRole("button", { name: "导入能力包" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

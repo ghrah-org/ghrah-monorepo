@@ -26,6 +26,17 @@ test("Room 子节点可装卸，父节点恢复后继续同一对话", async ({ 
     const room = page.getByRole("region", { name: "对话" });
     const composer = room.getByRole("textbox", { name: "消息" });
     const log = page.getByRole("log", { name: "对话记录" });
+    const theme = await page.addStyleTag({ content: `:root {
+      --ghrah-ui-color-surface: #f3f5f7;
+      --ghrah-ui-font-size-body: 1rem;
+      --ghrah-ui-border-width: 2px;
+      --ghrah-ui-space-text-6: 1em;
+    }` });
+    await expect(room).toHaveCSS("background-color", "rgb(243, 245, 247)");
+    await expect(composer).toHaveCSS("font-size", "16px");
+    await expect(composer).toHaveCSS("padding-inline-start", "16px");
+    await expect(composer).toHaveCSS("border-top-width", "2px");
+    await theme.evaluate((element) => element.remove());
     const catalog = await (await request.get(`${runtime.url}/observer/directory`)).json();
     const parent = catalog.nodes.find((node) => node.id === "room.default");
     expect(catalog.nodes).toContainEqual(expect.objectContaining({
@@ -52,12 +63,12 @@ test("Room 子节点可装卸，父节点恢复后继续同一对话", async ({ 
 
     await composer.fill("上次说了什么？");
     await room.evaluate((element) => { element.dataset.testInstance = "same-room"; });
-    await runtime.control("disable", "room-composer");
+    await runtime.control("stop", "room-composer");
     await expect(composer).toHaveCount(0);
     await expect(log.getByText("收到：记住苹果", { exact: true })).toBeVisible();
     expect((await request.get(`${runtime.url}/api/room/chat`)).status()).toBe(200);
     expect((await request.post(`${runtime.url}/api/room/chat`, { data })).status()).toBe(404);
-    await runtime.control("enable", "room-composer");
+    await runtime.control("start", "room-composer");
     await expect(composer).toHaveValue("上次说了什么？");
     await expect(room).toHaveAttribute("data-test-instance", "same-room");
     await page.getByRole("button", { name: "发送" }).click();
@@ -71,11 +82,11 @@ test("Room 子节点可装卸，父节点恢复后继续同一对话", async ({ 
     await expect(room).toHaveCount(0);
     expect((await request.get(`${runtime.url}/api/room/chat`)).status()).toBe(404);
     expect((await request.post(`${runtime.url}/api/room/chat`, { data })).status()).toBe(404);
-    await runtime.control("enable", "room");
+    await runtime.control("start", "room");
     await expect(log.getByText("收到：记住苹果", { exact: true })).toBeVisible();
     await expect(composer).toHaveCount(0);
     expect((await request.post(`${runtime.url}/api/room/chat`, { data })).status()).toBe(404);
-    await runtime.control("enable", "room-composer");
+    await runtime.control("start", "room-composer");
     await expect(composer).toBeVisible();
 
     await runtime.stop();

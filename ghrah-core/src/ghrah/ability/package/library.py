@@ -8,6 +8,9 @@ from typing import TYPE_CHECKING
 from ghrah.ability.builtin.fs_tools import FilesystemTools
 from ghrah.ability.content import names, read_skill
 from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
+from ghrah.agents.ask import ASK
+from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.agents.workspace_approval import WORKSPACE_SHELL, WORKSPACE_WRITE
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
@@ -17,6 +20,7 @@ from .profile import profile
 from .sources import PackageVersion, capture_packages
 
 if TYPE_CHECKING:
+    from ghrah.ability.access import ToolPlanner
     from ghrah.mcp.runtime import McpTools
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
@@ -34,6 +38,7 @@ class AbilityLibrary:
         filesystem: FilesystemTools | None = None,
         mcp: McpTools | None = None,
         shell: Callable[[Core, ToolRef, dict], ToolHandler] | None = None,
+        shell_planner: ToolPlanner | None = None,
     ) -> None:
         self._core = core
         self._root = root
@@ -42,6 +47,7 @@ class AbilityLibrary:
         self._filesystem = filesystem
         self._mcp = mcp
         self._shell = shell
+        self._shell_planner = shell_planner
         self._available = False
         self._rows: dict[tuple[str, str], PackageVersion] = {}
         self.reload()
@@ -85,7 +91,38 @@ class AbilityLibrary:
             and "conversation" in row.definition.operations
             and conversation_member(row, "conversation")
         )
-        self._core.abilities.replace_package_members(handlers, skills, conversations=conversations)
+        # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
+        workspace_reads = self._filesystem.managed_read_tools() if self._filesystem else ()
+        readonly = tuple(
+            ref
+            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK, *workspace_reads)
+            if (package := loaded.get((ref.package, ref.version))) is not None
+            and package.origin == "builtin"
+        )
+        project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
+        effects = (
+            (DIRECTED_SEND,)
+            if project_package is not None and project_package.origin == "builtin"
+            else ()
+        )
+        planners = {
+            ref: planner
+            for ref, planner in (
+                (WORKSPACE_WRITE, self._filesystem.write_planner if self._filesystem else None),
+                (WORKSPACE_SHELL, self._shell_planner),
+            )
+            if planner
+            and (package := loaded.get((ref.package, ref.version)))
+            and package.origin == "builtin"
+        }
+        self._core.abilities.replace_package_members(
+            handlers,
+            skills,
+            conversations=conversations,
+            readonly=readonly,
+            managed_effects=effects,
+            managed_planners=planners,
+        )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
         self._rows = loaded

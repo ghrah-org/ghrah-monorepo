@@ -1,16 +1,16 @@
 # ghrah v0.3.0 工作区
 
 - [ghrah-kernel](ghrah-kernel/README.md) 提供微内核、服务监督者和结构化消息 SDK。
-- [ghrah-init](ghrah-init/README.md) 提供系统启动和关闭入口。
+- [ghrah-service-manager](ghrah-service-manager/README.md) 提供系统引导、服务生命周期和停机收尾。
 - `ghrah-observer-backend/` 与 `ghrah-observer-web/` 提供运行期登记、同源 HTTP 入口和 Web 壳。
 - `ghrah-kernel-node/` 提供通用 Node.js Caller 和 Provider 接入层。
-- `ghrah-core/` 持有 Agent 与消息事实，`ghrah-agent-runtime/` 装配固定 Agent，`ghrah-room/` 提供聊天构件和路由。
-- `ghrah-subject-project/` 提供 Project、Room 和 Workspace 管理，以及对应的 Observer 根构件。
+- `ghrah-core/` 持有 Agent 与消息事实。
+- `ghrah-subject/` 持有 Subject 配置，提供 Project、Room、Workspace、Agent 模板管理，以及项目 Agent 工作者和固定 Room 装配。
 - `ghrah-agentconf-client/` 提供实例模型配置、只读 LLM 端点目录和设置构件。
 
 ## 开发与验收
 
-- 使用 uv 和 Python 3.15.x。依赖锁在仓库根维护。
+- 使用 uv、Python 3.15.x 和 pnpm 12。默认 Python 补丁版本见 `.python-version`，依赖锁在仓库根维护。
 - 公开 Python 函数带类型标注与中文 docstring。测试使用 pytest，测试目录按被测模块组织。
 - 生产 Python 文件的设计预算为 400 行，CI 上限为 600 行。测试文件的设计预算为 600 行，CI 上限为 800 行。按文件全部物理行计数。
 - 领域数据、业务策略和 UI 归内核之外的组件。共享事实只有一个权威写者，其他副本由权威派生且可重建。
@@ -20,14 +20,14 @@
 
 ```sh
 uv sync --locked
-uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-uv run ruff check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-uv run ruff format --check ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client
-uv run pytest ghrah-kernel ghrah-init ghrah-observer-backend ghrah-core ghrah-agent-runtime ghrah-room ghrah-subject-project ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
+uv run python ghrah-kernel/tools/check_file_lengths.py ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff check ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run ruff format --check ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client
+uv run pytest ghrah-kernel ghrah-service-manager ghrah-observer-backend ghrah-core ghrah-subject ghrah-agentconf-client -q -W error -o faulthandler_timeout=30
 uv build --all-packages
 pnpm install --frozen-lockfile
 pnpm -r build
-pnpm --filter @ghrah/observer-web --filter @ghrah/room-web --filter @ghrah/room-composer-web test:unit
+pnpm --filter @ghrah/observer-web --filter @ghrah/subject-web test:unit
 pnpm --filter @ghrah/kernel-node test
 pnpm --filter @ghrah/observer-web exec playwright test
 ```

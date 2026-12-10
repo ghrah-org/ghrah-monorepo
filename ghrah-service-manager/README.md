@@ -1,0 +1,47 @@
+# ghrah-service-manager
+
+服务管理器负责启动、监督和回收发行版服务。Init 在同一进程内管理系统引导和独立 Kernel 进程。具名实例由 `ghrah start <实例名>` 或 `ghrah distro start <实例名>` 启动。
+
+## 管理实例和服务
+
+从已构建的发布目录安装具名实例，然后查询实际状态。
+
+```sh
+ghrah distro install full --release ./dist/full
+ghrah start full
+ghrah distro full service status
+ghrah distro full service stop room-composer
+ghrah distro full service disable room-composer
+```
+
+`status` 返回开机选择及来源、本次运行期望和实际阶段。`start` 与 `stop` 修改当次运行。 `enable` 与 `disable` 保存下次开机的实例覆盖，当前进程保持原状态。开机覆盖位于有效数据根的 `init/service-policy.sqlite3`，候选安装代预检与实际启动按相同规则合并覆盖和发行版的 `boot.enabled`。命名根和负责 Project Agent 恢复的 Subject 参与开机校验。
+
+显式套接字可以使用安装代提供的独立客户端。
+
+```sh
+ghrah-servicectl --socket /path/to/init.sock status
+```
+
+工具链从发行版所选的 `ghrah-service-manager` 组件解析引导 wheel。代内 Init 在创建 Kernel 前核验运行描述及相关制品，并通过 `ready`、`stopped` 或 `failed` JSON 回执报告生命周期。源码构建和完整发行版入口见[产品 README](../README.md)。
+
+## IPC 模式
+
+在 Linux x86_64 上，内核和受管 Python Caller 默认使用非阻塞 Unix 流端点。其他已支持的宿主平台使用线程式缺省，Linux 的其他架构可显式选择非阻塞模式。内核通过 `GHRAH_KERNEL_IPC` 独立选用 `threaded` 或 `nonblocking`，在下一次受控重启时生效。
+
+发行版清单可独立选择 Python Caller 的模式。`system.python_caller_ipc` 设置默认值，逐服务条目优先。以下 Linux 清单配置将 Python `module` 服务组切回线程式，并让 `observer` 使用非阻塞模式。
+
+```toml
+[system]
+python_caller_ipc = "threaded"
+
+[services.observer]
+python_caller_ipc = "nonblocking"
+```
+
+从 `connect_worker()` 和 `ghrah_kernel.integration.entry` 发起的调用都使用这个模式。Project Agent 采用其声明的启动模板配置。Init 管理连接、各服务的 Provider 端点和 Node.js SDK 使用各自的接入方式。整组 Caller 回退时，将发行版默认值和显式非阻塞条目设为 `threaded` 后受控重启。
+
+## Project Agent 的期望状态
+
+声明 `[project_agents]` 的发行版由 Init 在 Project 管理服务的 `data_dir` 中维护 `project-agent-desired.sqlite3`。启动或停止 Agent 时，Init 先保存 `running` 或 `stopped` 意图，再执行进程操作。Project Agent 详情的 `runtime` 同时返回 `desired_state` 和实际的 `phase`。新建及升级前已存在的 Agent 在首次显式启动前默认期望停止。
+
+发行版重启时，Init 在初始服务就绪后恢复期望运行的 Agent。Project 管理服务通过 `check_agent_start` 按当前归属、归档状态和项目的 `on_restart` 策略核准恢复。默认策略 `resume` 恢复运行，`pause` 和 `drop` 分别记录暂停或跳过结果，保留启动意图。单个 Agent 恢复失败会留下诊断，其他服务继续启动。系统正常关停会回收进程并保留已保存的意图。运行期进程异常退出后，用户可从 Agent 详情重试启动或取消运行意图。

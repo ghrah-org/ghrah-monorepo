@@ -16,4 +16,4 @@ kind = "namespace"
 
 [providers.names.schemes.ns]
 contract = "ghrah.namespace/v1"
-actions = ["bind", "unbind", "inspect"]
+actions = ["bind", "unbind", "inspect", "replace_bindings", "binding_result"]

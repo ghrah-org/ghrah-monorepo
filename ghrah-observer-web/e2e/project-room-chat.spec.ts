@@ -17,12 +17,15 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
   const socket = join(directory, "control.sock");
   const database = join(directory, "agentconf.db");
   const prompts: unknown[] = [];
+  const secondRoomPrompt = "另室首轮提示\n" + "x".repeat(18_000);
   const firstReply = ["收到项目消息", "**已完成实际执行**",
     "### 消息流标题", "1. 列表第一项\n2. 列表第二项",
     ...Array.from({ length: 24 }, (_, index) => `用于验证阅读位置的回复段落 ${index + 1}`),
   ].join("\n\n");
   let releaseReply = () => {};
   const release = new Promise<void>((resolve) => { releaseReply = resolve; });
+  const stopText = "从 Agent 管理器停止这一轮";
+  const heldForStop = Promise.withResolvers<void>();
   const model = createServer(async (incoming, response) => {
     if (incoming.method !== "POST" || incoming.url !== "/v1/chat/completions") {
       response.writeHead(404).end();
@@ -34,9 +37,14 @@ test("正式 Project Room 真实发送、展示 RoomCard，并在刷新和运行
       const input = JSON.parse(raw);
       prompts.push(input);
       await release;
+      if (input.messages?.at(-1)?.content === stopText) await heldForStop.promise;
+      const summarizing = input.messages?.[0]?.content?.startsWith("压缩以下已完成的对话");
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
-        choices: [{ message: { content: prompts.length === 1
+        choices: [{ message: { content: summarizing ? "另一间 Room 摘要" : prompts.length === 1
           ? firstReply : "另一间 Room 的回复" } }],
+        usage: prompts.length === 1 ? {
+          prompt_tokens: 20, completion_tokens: 6, prompt_tokens_details: { cached_tokens: 3 },
+        } : undefined,
       }));
     } catch {
       response.writeHead(400).end();
@@ -58,6 +66,7 @@ from agentconf import AgentsConfig
 with AgentsConfig(Path(sys.argv[1])) as config:
     config.create_provider("browser-provider", "openai", sys.argv[2])
     config.create_model_endpoint("browser-provider", "room-model", "test-model", "openai.chat_completions")
+    config.create_model_endpoint("browser-provider", "另室未来端点", "second-model", "openai.chat_completions")
 `, database, `http://127.0.0.1:${address.port}/v1`]);
 
     const workspace = join(directory, "workspace");
@@ -112,6 +121,39 @@ with AgentsConfig(Path(sys.argv[1])) as config:
 
     const external = { ...scope, project_id: foreign.project_id };
     expect((await post("project-room/transcript", external)).status()).toBe(404);
+    expect((await post("project-room/transcript/archive", external)).status()).toBe(404);
+    expect((await post("subject/project/project-agent-usage", { ...external, agent_id })).status()).toBe(404);
+    const sessionScope = { project_id, agent_id };
+    const readSessions = () => call("subject/project/project-agent-sessions", sessionScope);
+    const readSession = (session_id: string) => call("subject/project/project-agent-session-history", {
+      ...sessionScope, session_id,
+    });
+    const chainPath = (action: string) => `subject/project/project-agent-chain-${action}`;
+    const firstChain = { ...sessionScope, session_id: member.session_id };
+    const secondChain = { ...sessionScope, session_id: secondMember.session_id };
+    const initialBranches = (await call(chainPath("branches"), firstChain)).items;
+    expect(initialBranches).toHaveLength(1);
+    expect(initialBranches[0]).toMatchObject({ name: "main", head_node_id: expect.any(String) });
+    expect((await post(chainPath("branches"), { ...firstChain, project_id: foreign.project_id })).status()).toBe(404);
+    expect((await post(chainPath("branches"), { ...firstChain, room_id: room_id })).status()).toBe(400);
+    expect((await readSessions()).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ session_id: member.session_id, room: { room_id, name: "工作讨论", archived: false } }),
+      expect.objectContaining({ session_id: secondMember.session_id, room: {
+        room_id: secondRoom.room_id, name: "另室复盘", archived: false,
+      } }),
+    ]));
+    expect((await post("subject/project/project-agent-sessions", {
+      ...sessionScope, project_id: foreign.project_id,
+    })).status()).toBe(404);
+    expect((await post("subject/project/project-agent-session-history", {
+      ...sessionScope, project_id: foreign.project_id, session_id: member.session_id,
+    })).status()).toBe(404);
+    expect((await post("subject/project/project-agent-session-history", {
+      ...sessionScope, session_id: "f".repeat(32),
+    })).status()).toBe(404);
+    expect((await post("subject/project/project-agent-session-history", {
+      ...sessionScope, session_id: member.session_id, room_id: secondRoom.room_id,
+    })).status()).toBe(400);
     expect((await post("project-room/messages", {
       ...external, agent_id, client_request_id: "foreign-post", text: "跨项目投递",
     })).status()).toBe(404);
@@ -133,7 +175,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const room = page.getByRole("region", { name: "Project Room 聊天" });
     await expect(room.getByRole("heading", { name: "工作讨论" })).toBeVisible();
     const recipient = room.getByLabel("收件 Agent");
-    await recipient.selectOption(agent_id);
+    await expect(recipient).toHaveValue(agent_id);
     const openDetails = room.getByRole("button", { name: "详情", exact: true });
     await openDetails.click();
     const drawer = page.getByRole("dialog", { name: "Room 详情" });
@@ -165,6 +207,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await recipient.selectOption(agent_id);
     const editor = room.getByLabel("消息", { exact: true });
     const inputPanel = room.locator(".room-message-input");
+    expect(await inputPanel.evaluate((form) => Array.from(form.childNodes).some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === "0",
+    ))).toBe(false);
+    await expect(inputPanel.getByRole("button", { name: "发送", exact: true })).toHaveText("↑");
     const messageColumn = room.locator(".project-room-column");
     const handle = room.getByRole("separator", { name: "从右侧调节消息列宽度" });
     await expect(handle).toHaveAttribute("aria-valuenow", "56");
@@ -176,6 +222,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect((await inputPanel.boundingBox())?.width).toBeCloseTo(58 * 16, 0);
     await handle.dblclick({ position: { x: 5, y: 20 } });
     await expect(handle).toHaveAttribute("aria-valuenow", "56");
+
+    const unfocusedPanel = await inputPanel.boundingBox();
+    const unfocusedEditor = await editor.boundingBox();
+    await editor.click();
+    await expect(editor).toBeFocused();
+    expect(await inputPanel.boundingBox()).toEqual(unfocusedPanel);
+    expect(await editor.boundingBox()).toEqual(unfocusedEditor);
 
     await editor.fill("输入法候选");
     await editor.dispatchEvent("keydown", { key: "Enter", isComposing: true });
@@ -196,6 +249,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const response = await delivered;
     expect(response.ok(), await response.text()).toBe(true);
     const payload = response.request().postDataJSON();
+    expect(payload).not.toHaveProperty("branch_id");
     const receipt = await response.json();
     expect(receipt).toMatchObject({
       created: true, client_request_id: payload.client_request_id,
@@ -207,7 +261,178 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect.poll(() => prompts).toMatchObject([
       { model: "test-model", messages: [{ content: "项目交谈" }, { content: text }] },
     ]);
-    releaseReply();
+    const management = await page.context().newPage();
+    try {
+      await management.goto(runtime.url);
+      await management.getByRole("button", { name: "正式项目", exact: true }).click();
+      await management.getByRole("button", { name: "Agent 管理", exact: true }).click();
+      await management.getByRole("button", { name: "项目协作者", exact: true }).click();
+      const detail = management.getByRole("region", { name: "Agent 详情" });
+      await expect(detail.getByRole("status").filter({ hasText: "处理中" })).toBeVisible();
+      const executing = {
+        busy: true, turn_id: receipt.deliveries[0].turn_id, instance_id: started.instance_id,
+        executing_session_id: member.session_id,
+      };
+      const sessions = detail.getByRole("region", { name: "Session 浏览" });
+      const picker = detail.getByLabel("配置范围");
+      const sessionHistory = sessions.getByRole("region", { name: "会话历史" });
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
+      await sessions.getByLabel("上下文名称").fill("独立复盘");
+      await sessions.getByRole("button", { name: "新建上下文" }).click();
+      await expect(sessionHistory.getByRole("heading")).toHaveText("正在查看 独立复盘（独立会话）");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
+      await picker.selectOption(member.session_id);
+      await expect(sessionHistory.getByText(text, { exact: true })).toBeVisible();
+      const lateHistory = Promise.withResolvers<void>();
+      const historyHeld = Promise.withResolvers<void>();
+      const historyReleased = Promise.withResolvers<void>();
+      await management.route("**/project-agent-session-history", async (route) => {
+        const held = await route.fetch();
+        historyHeld.resolve();
+        await lateHistory.promise;
+        try {
+          await route.fulfill({ response: held });
+        } catch {
+          // 切换会话时浏览器可以直接撤销旧请求。
+        } finally {
+          historyReleased.resolve();
+        }
+      }, { times: 1 });
+      try {
+        await sessionHistory.getByRole("button", { name: "刷新历史" }).click();
+        await historyHeld.promise;
+        await picker.selectOption(secondMember.session_id);
+        await expect(sessionHistory.getByRole("heading")).toHaveText("正在查看 另室复盘");
+        await expect(sessionHistory.getByText("此会话暂无轮次。")).toBeVisible();
+      } finally {
+        lateHistory.resolve();
+      }
+      await historyReleased.promise;
+      await expect(sessionHistory.getByText(text, { exact: true })).toHaveCount(0);
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行会话 工作讨论更新");
+      expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
+      const activeTurn = detail.getByRole("list", { name: "活动与挂起轮次" });
+      const turnControls = card.getByRole("group", { name: "轮次控制" });
+      const pause = turnControls.getByRole("button", { name: "暂停", exact: true });
+      const resume = turnControls.getByRole("button", { name: "继续", exact: true });
+      await expect(turnControls.getByRole("button")).toHaveCount(1);
+      await expect(activeTurn.getByRole("button", { name: "停止", exact: true })).toBeEnabled();
+      await expect(pause).toBeEmpty();
+      await expect(pause.locator(".turn-icon-pause")).toHaveCSS("border-inline-start-style", "solid");
+      await expect(pause.locator(".turn-icon-pause")).toHaveCSS("border-inline-end-style", "solid");
+      const lightButton = await pause.evaluate((button) => getComputedStyle(button).backgroundColor);
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(pause).not.toHaveCSS("background-color", lightButton);
+      await page.setViewportSize({ width: 390, height: 680 });
+      await expect(pause).toBeVisible();
+      expect(await turnControls.evaluate((group) => group.scrollWidth <= group.clientWidth)).toBe(true);
+      await page.setViewportSize({ width: 1600, height: 760 });
+      await page.emulateMedia({ colorScheme: "light" });
+      const pauseRequest = page.waitForRequest((value) => value.url().endsWith("/project-agent-turn-pause"));
+      await pause.press("Enter");
+      expect((await pauseRequest).postDataJSON()).toMatchObject({ mode: "soft", turn_id: executing.turn_id });
+      await expect(card.getByRole("status").filter({ hasText: /^正在暂停$/ })).toBeVisible();
+      await expect(pause).toBeDisabled();
+      await expect(activeTurn.getByText("正在暂停", { exact: false })).toBeVisible();
+      releaseReply();
+      await expect(turnControls.getByRole("button")).toHaveCount(1);
+      await expect(resume).toBeEmpty();
+      await expect(resume.locator(".turn-icon-play")).toHaveCSS("border-inline-start-style", "solid");
+      await resume.click();
+      await expect(detail.getByRole("status").filter({ hasText: "空闲" })).toBeVisible();
+      await expect(turnControls).toHaveCount(0);
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前没有执行中的会话。");
+      await expect(picker).toHaveValue(secondMember.session_id);
+      const chain = sessions.getByRole("region", { name: "ActionChain" });
+      await expect(chain.getByRole("button", { name: "会话起点", exact: true })).toBeAttached();
+      const secondConfiguration = detail.getByRole("region", { name: "分支配置" });
+      const secondPromptInput = secondConfiguration.getByLabel("分支系统提示词");
+      const secondEndpointInput = secondConfiguration.getByLabel("分支模型端点");
+      const saveSecondConfiguration = secondConfiguration.getByRole("button", { name: "保存分支配置" });
+      await expect(secondPromptInput).toHaveValue("项目交谈");
+      await secondPromptInput.fill(secondRoomPrompt);
+      await saveSecondConfiguration.click();
+      await expect(chain.getByRole("button", { name: "分支配置变更", exact: true })).toHaveCount(1);
+      await secondEndpointInput.fill("另室未来端点");
+      await saveSecondConfiguration.click();
+      await expect(chain.getByRole("button", { name: "分支配置变更", exact: true })).toHaveCount(2);
+      await expect(secondPromptInput).toHaveValue(secondRoomPrompt);
+      await management.route("**/project-agent-chain-history", (route) => route.continue({
+        postData: JSON.stringify({ ...route.request().postDataJSON(), limit: 2 }),
+      }));
+      await picker.selectOption(member.session_id);
+      await management.setViewportSize({ width: 430, height: 800 });
+      await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main");
+      const canvas = chain.getByRole("group", { name: "ActionChain 画布" });
+      const viewport = chain.locator(".ac-canvas-viewport");
+      const headNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
+      await expect(canvas.getByRole("button")).toHaveCount(2);
+      await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(1);
+      await management.emulateMedia({ colorScheme: "light" });
+      await expect(headNode.locator(".ac-node-box")).toHaveCSS("fill", "rgb(255, 255, 255)");
+      await management.emulateMedia({ colorScheme: "dark" });
+      await expect(headNode.locator(".ac-node-box")).toHaveCSS("fill", "rgb(23, 26, 24)");
+      expect(await viewport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+      await expect.poll(() => viewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      await headNode.focus();
+      await headNode.press("Enter");
+      await expect(headNode).toHaveAttribute("aria-pressed", "true");
+      const nodeDetail = chain.getByRole("region", { name: "节点详情" });
+      await expect(nodeDetail.getByText(receipt.deliveries[0].turn_id, { exact: true })).toBeVisible();
+      await expect(nodeDetail.getByText(started.instance_id, { exact: true })).toBeVisible();
+      const offset = () => headNode.evaluate((element) => element.getBoundingClientRect().x
+        - element.closest(".ac-canvas-viewport")!.getBoundingClientRect().x);
+      const originalOffset = await offset();
+      await chain.getByRole("button", { name: "加载更早节点" }).click();
+      await expect(canvas.getByRole("button", { name: "请求模型", exact: true })).toBeAttached();
+      await expect.poll(async () => Math.abs(await offset() - originalOffset)).toBeLessThanOrEqual(1);
+      await expect(headNode).toHaveAttribute("aria-pressed", "true");
+      await chain.getByRole("button", { name: "加载更早节点" }).click();
+      await expect(canvas.getByRole("button", { name: "会话起点", exact: true })).toBeAttached();
+      await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(0);
+      await viewport.click({ position: { x: 8, y: 8 } });
+      await expect(nodeDetail).toHaveCount(0);
+      const forkPoint = canvas.getByRole("button", { name: "请求模型", exact: true });
+      await forkPoint.focus();
+      await forkPoint.press("Enter");
+      await chain.getByLabel("分支名称").fill("模型前缀");
+      await chain.getByRole("button", { name: "从选中节点创建分支" }).click();
+      await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("模型前缀");
+      await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(0);
+      await forkPoint.focus();
+      await forkPoint.press("Enter");
+      await expect(nodeDetail.getByRole("heading")).toHaveText("请求模型");
+      const configuration = detail.getByRole("region", { name: "分支配置" });
+      const branchControls = detail.getByRole("region", { name: "会话与分支" });
+      const branchPicker = branchControls.getByRole("combobox", { name: "分支", exact: true });
+      await expect(configuration.getByLabel("分支模型端点")).toHaveValue("room-model");
+      await configuration.getByLabel("分支模型端点").fill("独立端点配置");
+      await configuration.getByLabel("分支系统提示词").fill("只用于该派生分支");
+      await configuration.getByRole("button", { name: "保存分支配置" }).click();
+      await expect(canvas.getByRole("button", { name: "分支配置变更", exact: true })).toBeAttached();
+      await branchPicker.selectOption({ label: "main" });
+      await expect(configuration.getByLabel("分支模型端点")).toHaveValue("room-model");
+      await expect(configuration.getByLabel("分支系统提示词")).toHaveValue("项目交谈");
+      await branchPicker.selectOption({ label: "模型前缀" });
+      await expect(configuration.getByLabel("分支模型端点")).toHaveValue("独立端点配置");
+      await expect(configuration.getByLabel("分支系统提示词")).toHaveValue("只用于该派生分支");
+      await branchControls.getByRole("button", { name: "设为 Room 默认分支" }).click();
+      await expect(branchControls.getByRole("status")).toHaveText("Room 默认分支 · 模型前缀");
+      await picker.selectOption(secondMember.session_id);
+      await expect(nodeDetail).toHaveCount(0);
+      await expect(configuration.getByLabel("分支系统提示词")).toHaveValue(secondRoomPrompt);
+      await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(0);
+      await management.setViewportSize({ width: 1280, height: 800 });
+      const usage = detail.getByRole("region", { name: "Token 用量" });
+      await usage.getByRole("button", { name: "刷新用量" }).click();
+      await expect(usage.getByText("已计量 1 次模型回执。")).toBeVisible();
+      await expect(usage.locator("dl").first().getByText("26", { exact: true })).toBeVisible();
+      await expect(usage.getByLabel("Room 会话")).toHaveValue("");
+      await usage.getByLabel("Room 会话").selectOption(room_id);
+      await expect(usage.locator("dl").first().getByText("20", { exact: true })).toBeVisible();
+    } finally {
+      await management.close();
+    }
     await expect(card).toHaveAttribute("data-status", "closed");
     await expect(card.locator(".tc-last")).toHaveText("收到项目消息");
     await card.locator(".tc-toggle").click();
@@ -244,13 +469,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await openRoom("另室复盘");
     await expect(room.getByRole("heading", { name: "另室复盘" })).toBeVisible();
     await expect(room.getByText("暂无消息。", { exact: true })).toBeVisible();
-    await room.getByLabel("收件 Agent").selectOption(agent_id);
+    await expect(recipient).toHaveValue(agent_id);
+    const branchTarget = room.getByRole("combobox", { name: "目标分支" });
+    await expect(branchTarget.locator("option:checked")).toHaveText("Room 默认（main）");
+    await expect(branchTarget.getByRole("option", { name: "模型前缀", exact: true })).toHaveCount(0);
     await room.getByLabel("消息", { exact: true }).fill("另一间 Room 的文本");
     await room.getByLabel("消息", { exact: true }).press("Enter");
     await expect(room.locator(".tc-last")).toHaveText("另一间 Room 的回复");
     expect(prompts).toMatchObject([
       { messages: [{ content: "项目交谈" }, { content: text }] },
-      { messages: [{ content: "项目交谈" }, { content: "另一间 Room 的文本" }] },
+      { model: "second-model", messages: [{ content: secondRoomPrompt }, { content: "另一间 Room 的文本" }] },
     ]);
     expect(secondMember.session_id).not.toBe(member.session_id);
     await page.getByRole("tab", { name: "工作讨论更新", exact: true }).click();
@@ -273,13 +501,89 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await card.locator(".tc-toggle").click();
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
     expect((await call("project-room/transcript", scope)).turns).toEqual(durable);
+    expect((await readSession(member.session_id)).turns).toMatchObject([{
+      turn_id: receipt.deliveries[0].turn_id, text, reply: { text: firstReply },
+    }]);
+    expect((await readSession(secondMember.session_id)).turns).toMatchObject([{
+      session_id: secondMember.session_id, text: "另一间 Room 的文本", reply: { text: "另一间 Room 的回复" },
+    }]);
+    expect((await readSessions()).items).toContainEqual(expect.objectContaining({ name: "独立复盘", room: null }));
+    const [branch, forked] = (await call(chainPath("branches"), firstChain)).items;
+    expect(forked.name).toBe("模型前缀");
+    const inherited = await call(chainPath("history"), { ...firstChain, branch_id: forked.branch_id });
+    expect(inherited.items.slice(0, 2)).toMatchObject([
+      { node_id: forked.head_node_id, branch_id: forked.branch_id, kind: "configuration_changed" },
+      { node_id: inherited.items[0].parent_node_id, branch_id: branch.branch_id, kind: "model_requested" },
+    ]);
+    expect(await call("subject/project/project-agent-branch-configuration", {
+      ...firstChain, branch_id: forked.branch_id,
+    })).toMatchObject({
+      source_node_id: forked.head_node_id,
+      configuration: { model_endpoint: "独立端点配置", system_prompt: "只用于该派生分支" },
+    });
+    expect((await post(chainPath("fork"), {
+      ...firstChain, branch_id: forked.branch_id, node_id: branch.head_node_id, name: "越过分支头", request_id: "out-of-branch",
+    })).status()).toBe(404);
+    const nodeScope = { ...firstChain, node_id: branch.head_node_id };
+    const chainHead = await call(chainPath("node"), nodeScope);
+    expect(chainHead).toMatchObject({
+      branch_id: branch.branch_id, kind: "turn_completed", turn_id: receipt.deliveries[0].turn_id,
+    });
+    const slice = { ...firstChain, branch_id: branch.branch_id, limit: 1 };
+    const latestChain = await call(chainPath("history"), slice);
+    expect(latestChain.items).toEqual([chainHead]);
+    const previousNodes = await call(chainPath("history"), { ...slice, before: latestChain.next_cursor });
+    expect(previousNodes.items[0].node_id).toBe(chainHead.parent_node_id);
+    expect((await post(chainPath("history"), { ...slice, ...secondChain })).status()).toBe(404);
+    expect((await post(chainPath("node"), { ...nodeScope, ...secondChain })).status()).toBe(404);
+    expect((await post(chainPath("history"), { ...slice, limit: 21 })).status()).toBe(400);
+    const usage = await call("subject/project/project-agent-usage", { project_id, agent_id, window: "all" });
+    expect(usage.totals).toMatchObject({ calls: 2, measured_calls: 1, input_tokens: 20, output_tokens: 6 });
+    expect(usage.rooms).toEqual(expect.arrayContaining([
+      { room_id, name: "工作讨论更新" }, { room_id: secondRoom.room_id, name: "另室复盘" },
+    ]));
+
+    await expect(branchTarget.locator("option:checked")).toHaveText("Room 默认（模型前缀）");
+    await branchTarget.selectOption(branch.branch_id);
+    const explicitText = "明确投递到 main";
+    await editor.fill(explicitText);
+    await page.reload();
+    await expect(branchTarget).toHaveValue(branch.branch_id);
+    await expect(editor).toHaveValue(explicitText);
+    await expect(room.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
+    const roomSend = "**/api/project-room/messages";
+    await page.route(roomSend, (route) => route.abort(), { times: 1 });
+    const firstAttempt = page.waitForRequest((request) => request.url().endsWith("/project-room/messages"));
+    await editor.press("Enter");
+    const explicitPayload = (await firstAttempt).postDataJSON();
+    expect(explicitPayload).toMatchObject({ ...scope, agent_id, branch_id: branch.branch_id, text: explicitText });
+    await expect(room.getByRole("alert").filter({ hasText: "投递结果待确认" })).toBeVisible();
+    const retried = page.waitForResponse((response) => response.url().endsWith("/project-room/messages"));
+    await editor.press("Enter");
+    const explicitResponse = await retried;
+    expect(explicitResponse.request().postDataJSON()).toEqual(explicitPayload);
+    expect(explicitResponse.ok(), await explicitResponse.text()).toBe(true);
+    const explicitReceipt = await explicitResponse.json();
+    expect(explicitReceipt).toMatchObject({
+      created: true, deliveries: [{ branch_id: branch.branch_id, session_id: member.session_id }],
+    });
+    await expect(editor).toHaveValue("");
+    const explicitTurn = {
+      turn_id: explicitReceipt.deliveries[0].turn_id, branch_id: branch.branch_id, text: explicitText, state: "completed",
+    };
+    await expect.poll(async () => (await readSession(member.session_id)).turns.find(
+      (turn: { turn_id: string }) => turn.turn_id === explicitTurn.turn_id,
+    )).toMatchObject(explicitTurn);
+    expect((await call("subject/project/room-member-list", scope)).items).toMatchObject([
+      { agent_id, default_branch_id: forked.branch_id },
+    ]);
 
     const latest = await call("subject/project/room-get", scope);
     const removed = await call("subject/project/room-member-remove", { ...scope, agent_id, expected_revision: latest.revision });
     const replay = await call("project-room/messages", payload);
     expect(replay).toMatchObject({
       created: false, message_id: receipt.message_id,
-      deliveries: [{ turn_id: receipt.deliveries[0].turn_id, state: "completed" }],
+      deliveries: [{ turn_id: receipt.deliveries[0].turn_id, branch_id: branch.branch_id, state: "completed" }],
     });
     const refused = await post("project-room/messages", { ...payload, client_request_id: "after-removal" });
     expect(refused.status()).toBe(409);
@@ -287,8 +591,19 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await call("subject/project/room-archive", { ...scope, expected_revision: removed.revision });
     await expect(room.getByLabel("消息", { exact: true })).toBeDisabled();
     await expect(card).toBeVisible();
-    expect(prompts).toHaveLength(2);
-    expect(submittedTexts).toEqual([text, "另一间 Room 的文本"]);
+    expect((await post("project-room/transcript/archive", scope)).status()).toBe(409);
+    await call("subject/project/project-agent-stop", sessionScope);
+    expect((await readSessions()).items).toContainEqual(expect.objectContaining({
+      session_id: member.session_id, room: { room_id, name: "工作讨论更新", archived: true },
+    }));
+    expect((await readSession(member.session_id)).turns).toMatchObject([{
+      turn_id: receipt.deliveries[0].turn_id, reply: { text: firstReply },
+    }, explicitTurn]);
+    expect(prompts).toHaveLength(3);
+    expect(submittedTexts).toEqual([text, "另一间 Room 的文本", explicitText, explicitText]);
+    expect((await post(chainPath("fork"), {
+      ...firstChain, branch_id: branch.branch_id, node_id: branch.head_node_id, name: "归档后", request_id: "archived-room",
+    })).status()).toBe(409);
 
     await page.setViewportSize({ width: 390, height: 680 });
     await page.emulateMedia({ colorScheme: "dark" });
@@ -298,8 +613,127 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(source.locator(".project-room-opener-text")).toHaveCSS("background-color", "rgb(31, 35, 32)");
     await expect(editor).toBeInViewport();
     expect(await room.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(390);
+
+    // 用真实 Worker 验证摘要用于下一次对话，且旧轮次仍可回读。
+    const restarted = await call("subject/project/project-agent-start", sessionScope);
+    const sendSecond = (text: string) => call("project-room/messages", {
+      project_id, room_id: secondRoom.room_id, agent_id, client_request_id: crypto.randomUUID(), text,
+    });
+    for (const text of ["近期一", "近期二", "近期三", "近期四"]) await sendSecond(text);
+    await expect.poll(async () => (await readSession(secondMember.session_id)).turns.filter(
+      (turn: { state: string }) => turn.state === "completed",
+    )).toHaveLength(5);
+    const [beforeCompaction] = (await call(chainPath("branches"), secondChain)).items;
+    const branchScope = { ...secondChain, branch_id: beforeCompaction.branch_id };
+    const statusPath = "subject/project/project-agent-branch-compaction-status";
+    const compactPath = "subject/project/project-agent-branch-compact";
+    const earlier = await call(chainPath("fork"), {
+      ...branchScope, node_id: beforeCompaction.head_node_id, name: "压缩前分支", request_id: "before-compaction",
+    });
+    const controls = await page.context().newPage();
+    try {
+      await controls.goto(runtime.url);
+      await controls.getByRole("button", { name: "正式项目", exact: true }).click();
+      await controls.getByRole("button", { name: "Agent 管理", exact: true }).click();
+      await controls.getByRole("button", { name: "项目协作者", exact: true }).click();
+      await controls.getByLabel("配置范围").selectOption(secondMember.session_id);
+      const chain = controls.getByRole("region", { name: "ActionChain" });
+      const compact = chain.getByRole("region", { name: "分支上下文压缩" });
+      const receiptResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-branch-compact"));
+      await compact.getByRole("button", { name: "压缩所选分支" }).click();
+      const accepted = await receiptResponse;
+      expect(accepted.ok(), await accepted.text()).toBe(true);
+      const { request_id } = await accepted.json();
+      expect(accepted.request().postDataJSON()).toMatchObject({
+        ...branchScope, expected_head: beforeCompaction.head_node_id,
+      });
+      await expect(compact.getByRole("status")).toHaveText("分支上下文已压缩。");
+      const status = await call(statusPath, { ...branchScope, request_id });
+      expect(status.request).toMatchObject({ request_id, state: "done", outcome: "compacted" });
+      expect(status.summary).toMatchObject({ node_id: expect.any(String), through_sequence: expect.any(String) });
+      await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
+      await expect(compact.getByText(/最近一次预算预检.*模型窗口占用未知/)).toBeVisible();
+      await expect(compact.getByText(/压缩用量.*0\/1 次调用有计量/)).toBeVisible();
+      expect(status.usage).toMatchObject({ dialogue: { calls: 5 }, compaction: { calls: 1 } });
+      expect(await call(statusPath, { ...branchScope, branch_id: earlier.branch_id })).toMatchObject({ summary: null });
+      const later = await call(chainPath("fork"), {
+        ...branchScope, node_id: status.summary.node_id, name: "压缩后分支", request_id: "after-compaction",
+      });
+      expect(await call(statusPath, { ...branchScope, branch_id: later.branch_id })).toMatchObject({ summary: status.summary });
+      await chain.getByRole("button", { name: "刷新 ActionChain" }).click();
+      const branchPicker = controls.getByRole("combobox", { name: "分支", exact: true });
+      await branchPicker.selectOption(earlier.branch_id);
+      await expect(compact).toHaveAttribute("aria-busy", "false");
+      await expect(compact.getByText(/摘要已覆盖至投递序号/)).toHaveCount(0);
+      await branchPicker.selectOption(later.branch_id);
+      await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
+      await expect(compact.getByText(/压缩用量/)).toHaveCount(0);
+      expect((await post(statusPath, { ...branchScope, branch_id: earlier.branch_id, request_id })).status()).toBe(404);
+      expect((await post(compactPath, {
+        ...branchScope, expected_head: beforeCompaction.head_node_id, request_id: "stale-compaction",
+      })).status()).toBe(409);
+      expect((await post("subject/project/project-agent-context-compact", {
+        ...secondChain, request_id: "wrong-instance", instance_id: started.instance_id,
+      })).status()).toBe(409);
+      expect(restarted.instance_id).not.toBe(started.instance_id);
+      await sendSecond("压缩后一轮");
+      await expect.poll(() => prompts.at(-1)).toMatchObject({ messages: [
+        { content: secondRoomPrompt }, { role: "user", content: "此前对话摘要：\n另一间 Room 摘要" },
+        { content: "近期一" }, { content: "另一间 Room 的回复" },
+        { content: "近期二" }, { content: "另一间 Room 的回复" },
+        { content: "近期三" }, { content: "另一间 Room 的回复" },
+        { content: "近期四" }, { content: "另一间 Room 的回复" }, { content: "压缩后一轮" },
+      ] });
+      expect((await readSession(secondMember.session_id)).turns).toEqual(expect.arrayContaining([
+        expect.objectContaining({ text: "另一间 Room 的文本" }),
+      ]));
+      for (let index = 1; index <= 6; index++) await sendSecond(`归档验收 ${index}`);
+      const secondScope = { project_id, room_id: secondRoom.room_id };
+      await expect.poll(async () => (await call("project-room/transcript", secondScope)).turns.filter(
+        (turn: { state: string }) => turn.state === "completed",
+      )).toHaveLength(12);
+      const heldTurn = await sendSecond(stopText);
+      const stopping = controls.getByRole("list", { name: "活动与挂起轮次" });
+      await expect.poll(() => prompts.at(-1)).toMatchObject({
+        messages: expect.arrayContaining([{ role: "user", content: stopText }]),
+      });
+      const stopResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-turn-pause"));
+      await stopping.getByRole("button", { name: "停止", exact: true }).click();
+      const stopped = await stopResponse;
+      expect(stopped.ok(), await stopped.text()).toBe(true);
+      expect(stopped.request().postDataJSON()).toMatchObject({
+        mode: "hard", turn_id: heldTurn.deliveries[0].turn_id,
+      });
+      await expect(stopping.getByText(/已暂停/)).toBeVisible();
+
+      const secondUrl = new URL(previous.pathname + previous.search, runtime.url);
+      secondUrl.searchParams.set("room", secondRoom.room_id);
+      await page.goto(secondUrl.href);
+      const roomDetails = room.getByRole("button", { name: "详情", exact: true });
+      await expect(roomDetails).toBeVisible();
+      await expect(page.getByRole("button", { name: "归档较早消息" })).toHaveCount(0);
+      await roomDetails.click();
+      const drawer = page.getByRole("dialog", { name: "Room 详情" });
+      const archiveButton = drawer.getByRole("button", { name: "归档较早消息" });
+      await archiveButton.click();
+      await expect(drawer.getByText("已归档较早的历史。")).toBeVisible();
+      await drawer.getByRole("button", { name: "关闭 Room 详情" }).click();
+      await expect(roomDetails).toBeFocused();
+      const archivedMessage = room.getByText("近期一", { exact: true });
+      await expect(archivedMessage).toHaveCount(0);
+      await expect(room.getByText("归档验收 6", { exact: true })).toBeAttached();
+      const more = room.getByRole("button", { name: "加载更多归档消息" });
+      await more.click();
+      await expect(archivedMessage).toBeVisible();
+      await page.reload();
+      await expect(more).toBeVisible();
+      await expect(archivedMessage).toHaveCount(0);
+    } finally {
+      await controls.close();
+    }
   } finally {
     releaseReply();
+    heldForStop.resolve();
     await runtime?.stop();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });

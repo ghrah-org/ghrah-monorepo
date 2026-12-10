@@ -1,0 +1,13 @@
+{
+  "name": "@ghrah/web-style",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mts",
+    "test:unit": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "postcss": "8.5.26",
+    "typescript": "5.9.3"
+  }
+}

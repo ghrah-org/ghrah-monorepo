@@ -25,8 +25,8 @@ export const detailStyles = `
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.125rem;
-    padding: 0.125rem;
+    gap: var(--ghrah-ui-space-text-1, 0.125em);
+    padding: var(--ghrah-ui-space-text-1, 0.125em);
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
   }
@@ -34,8 +34,8 @@ export const detailStyles = `
   .ability-member-tab {
     display: inline-flex;
     align-items: center;
-    gap: 0.3125rem;
-    padding: 0.1875rem 0.5rem;
+    gap: var(--ghrah-ui-space-text-3, 0.375em);
+    padding: var(--ghrah-ui-space-text-2, 0.25em) var(--ghrah-ui-space-text-5, 0.625em);
     border: none;
     border-radius: 0.25rem;
     background: transparent;
@@ -86,7 +86,7 @@ export const detailStyles = `
     flex-direction: column;
     gap: 0.375rem;
     padding: 0.75rem 0;
-    border-top: 1px solid var(--color-border);
+    border-top: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   }
 
   .ability-ops > .ability-op:first-child {
@@ -103,8 +103,8 @@ export const detailStyles = `
   }
 
   .ability-op-key {
-    padding: 0 0.3125rem;
-    border: 1px solid var(--color-border);
+    padding: 0 var(--ghrah-ui-space-text-3, 0.375em);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: 0.25rem;
     background: var(--color-surface-2);
     color: var(--color-text-muted);
@@ -190,7 +190,7 @@ export const detailStyles = `
     align-items: center;
     gap: 0.1875rem;
     padding: 0 0.3125rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: 0.25rem;
     background: var(--color-surface-2);
     color: var(--color-text-muted);
@@ -231,7 +231,7 @@ export const detailStyles = `
     align-items: baseline;
     gap: 0.1875rem;
     padding: 0 0.3125rem;
-    border: 1px solid var(--color-border);
+    border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
     border-radius: 0.25rem;
     color: var(--color-text-muted);
     font-size: 0.6875rem;

@@ -1,9 +1,8 @@
 packages:
   - ghrah-observer-web
+  - ghrah-web-style
   - ghrah-kernel-node
-  - ghrah-room/web
-  - ghrah-room-composer/web
-  - ghrah-subject-project/web
+  - ghrah-subject/web
   - ghrah-agentconf-client/web
   - ghrah-core/web
 

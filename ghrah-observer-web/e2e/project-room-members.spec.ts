@@ -116,11 +116,13 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
       revision: 1,
     });
     expect(first.session_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(first.default_branch_id).toMatch(/^[a-f0-9]{32}$/);
     expect(await add(1)).toEqual(first);
     expect((await read()).items).toEqual([
       {
         agent_id,
         session_id: first.session_id,
+        default_branch_id: first.default_branch_id,
         archived: false,
         name: "成员",
         active: true,
@@ -145,6 +147,7 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
       expected_revision: 0,
     });
     expect(distinct.session_id).not.toBe(first.session_id);
+    expect(distinct.default_branch_id).not.toBe(first.default_branch_id);
 
     const removed = page.waitForResponse((response) =>
       response.url().endsWith("/room-member-remove"),
@@ -178,6 +181,25 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
     expect((await read()).items).toMatchObject([
       { session_id: first.session_id, active: true },
     ]);
+
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "甲", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    const agentList = page.getByRole("list", { name: "项目 Agent" });
+    const card = agentList.getByRole("button", { name: "成员", exact: true });
+    await card.click();
+    const removeAgent = page.getByRole("button", { name: "永久删除 Agent", exact: true });
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await removeAgent.click();
+    await expect(card).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await removeAgent.click();
+    await expect(card).toHaveCount(0);
+    expect((await read(true)).items).toEqual([]);
+    const secondMembers = await call("project/room-member-list", {
+      project_id, room_id: second.room_id, include_removed: true,
+    });
+    expect(secondMembers.items).toEqual([]);
   } finally {
     await runtime?.stop();
     await rm(directory, { recursive: true, force: true });

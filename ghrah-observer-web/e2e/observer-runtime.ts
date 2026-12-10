@@ -17,7 +17,6 @@ export async function writeAgentconfManifest(directory: string, database: string
     .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
     .replace('".ghrah-data/core-management"', JSON.stringify(join(directory, "core")))
     .replace('".ghrah-data/abilities"', JSON.stringify(join(directory, "installed")))
-    .replace('workspace_roots = ["."]', "workspace_roots = [" + JSON.stringify(directory) + "]")
     .replace("[settings.agentconf-client]\n", "[settings.agentconf-client]\n" + dbSetting + "\n")
     .replace("[settings.core-abilities]\n", "[settings.core-abilities]\n" + dbSetting + "\n")
     + "\n[settings.project-agent-runtime]\n" + dbSetting + "\n");
@@ -30,8 +29,8 @@ interface Ready {
 }
 
 export async function start(manifest: string, socket: string) {
-  const runtime = spawn(join(root, ".venv/bin/ghrah-init"), [
-    "--manifest", manifest, "--control-socket", socket,
+  const runtime = spawn(join(root, ".venv/bin/python"), [
+    join(root, "ghrah-service-manager/tests/fixture_runtime.py"), "--fixture", manifest, "--control-socket", socket,
   ], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   let ready: Ready | undefined;
@@ -51,8 +50,8 @@ export async function start(manifest: string, socket: string) {
     terminate();
     expect(await closed, stderr).toBe(0);
   }
-  async function control(action: "enable" | "disable", service: string) {
-    await execute(join(root, ".venv/bin/ghrah-initctl"), ["--socket", socket, action, service]);
+  async function control(action: "start" | "stop", service: string) {
+    await execute(join(root, ".venv/bin/ghrah-servicectl"), ["--socket", socket, action, service]);
   }
   try {
     await expect.poll(() => ready?.event ?? (stderr || runtime.exitCode)).toBe("ready");

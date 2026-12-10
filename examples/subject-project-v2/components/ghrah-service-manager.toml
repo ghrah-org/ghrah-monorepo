@@ -1,0 +1,36 @@
+kind = "component"
+schema = 3
+id = "ghrah-service-manager"
+version = "0.1.0-alpha.0"
+
+[build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-service-manager/src",
+    "ghrah-service-manager/LICENSES",
+    "ghrah-service-manager/README.md",
+    "examples/subject-project-v2/check-inputs.py",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+depends_on = ["ghrah-kernel"]
+
+[tasks.verify-inputs]
+phase = "prepare"
+backend = "command"
+argv = ["python3.15", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-service-manager"
+member = "ghrah-service-manager"
+depends_on = ["verify-inputs"]
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"

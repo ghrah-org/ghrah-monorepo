@@ -1,0 +1,41 @@
+kind = "component"
+schema = 3
+id = "ghrah-agentconf-client"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-agentconf-client/src",
+    "ghrah-agentconf-client/LICENSES",
+    "examples/subject-project-v2/check-inputs.py",
+    "examples/subject-project-v2/services/agentconf-client.toml",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+depends_on = ["ghrah-kernel"]
+
+[tasks.verify-inputs]
+phase = "prepare"
+backend = "command"
+argv = ["python3.15", "examples/subject-project-v2/check-inputs.py", "ghrah-kernel"]
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-agentconf-client"
+member = "ghrah-agentconf-client"
+depends_on = ["verify-inputs"]
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"
+
+[artifacts.agentconf-client]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/subject-project-v2/services/agentconf-client.toml"
