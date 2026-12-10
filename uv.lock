@@ -314,6 +314,7 @@ name = "ghrah-core"
 version = "0.3.0a0"
 source = { editable = "ghrah-core" }
 dependencies = [
+    { name = "ghrah-kernel" },
     { name = "httpx2" },
     { name = "jsonschema" },
     { name = "mcp" },
@@ -324,6 +325,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "ghrah-kernel", editable = "ghrah-kernel" },
     { name = "httpx2", specifier = ">=2.17,<3" },
     { name = "jsonschema", specifier = ">=4.26,<5" },
     { name = "mcp", specifier = ">=2.3,<3" },

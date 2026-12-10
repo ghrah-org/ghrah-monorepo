@@ -11,8 +11,10 @@ source_inputs = [
     "ghrah-*/pyproject.toml",
     "ghrah-core/src",
     "ghrah-core/LICENSES",
+    "examples/core-minimal/services/core-runtime.toml",
 ]
 uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+depends_on = ["ghrah-kernel"]
 
 [tasks.wheel]
 phase = "build"
@@ -25,3 +27,8 @@ kind = "package"
 format = "wheel"
 task = "wheel"
 path = "*.whl"
+
+[artifacts.core-runtime]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/core-minimal/services/core-runtime.toml"

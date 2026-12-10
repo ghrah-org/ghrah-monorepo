@@ -8,11 +8,12 @@ import asyncio
 import secrets
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import count
 
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 
-from .activation import Instance, activate
+from .activation import Instance, activate, withdraw_admissions
 from .agent_intents import AgentIntents
 from .bindings import BindingPublisher, PublicationConflictError
 from .manifest import Service
@@ -51,6 +52,7 @@ class ServiceManager:
         self.agent_recovery: dict[str, str] = {}
         self.agents: dict[str, dict] = {}
         self._running: dict[str, Instance] = {}
+        self._generations = count(1)
         self.failed: dict[str, str] = {}
         self._lock = asyncio.Lock()
         self.namespace: str | None = None
@@ -333,6 +335,7 @@ class ServiceManager:
                     self.failed[key] = reason
                 raise ValueError(f"{key} {reason}")
             spawn_key = secrets.token_hex(16)
+            generation = next(self._generations)
             instance = None
             if agent is None:
                 self._desired[key] = "running"
@@ -346,7 +349,7 @@ class ServiceManager:
             )
             try:
                 async with asyncio.timeout(service.start_policy.timeout_ms / 1000):
-                    instance = Instance(await asyncio.shield(spawn))
+                    instance = Instance(await asyncio.shield(spawn), generation=generation)
                     self._running[key] = instance
                     operation = asyncio.create_task(activate(self, key, service, instance, agent))
                     self._activation[key] = operation
@@ -356,7 +359,7 @@ class ServiceManager:
                     "服务启动超时" if isinstance(exc, TimeoutError) else "服务启动已取消"
                 )
                 if instance is None:
-                    await self._recover_spawn(key, spawn_key, spawn)
+                    await self._recover_spawn(key, spawn_key, spawn, generation)
                 if key in self._running and not self._closing:
                     await self._remove(key)
                 if (
@@ -372,10 +375,12 @@ class ServiceManager:
             self._ui.ready(key, self._running[key])
             return self._status(key, changed=True if agent or modern else None)
 
-    async def _recover_spawn(self, key: str, spawn_key: str, spawn: asyncio.Task) -> None:
+    async def _recover_spawn(
+        self, key: str, spawn_key: str, spawn: asyncio.Task, generation: int
+    ) -> None:
         try:
             async with asyncio.timeout(2):
-                self._running[key] = Instance(await asyncio.shield(spawn))
+                self._running[key] = Instance(await asyncio.shield(spawn), generation=generation)
         except (ValueError, RuntimeError, OSError) as exc:
             if retryable(exc):
                 spawn.add_done_callback(lambda task: None if task.cancelled() else task.exception())
@@ -387,7 +392,7 @@ class ServiceManager:
                 if domain := next(
                     (item for item in domains if item["spawn_key"] == spawn_key), None
                 ):
-                    self._running[key] = Instance(domain)
+                    self._running[key] = Instance(domain, generation=generation)
                 else:
                     # 无法确定请求是否创建了域，保留停机收尾责任并拒绝创建替代。
                     self._unconfirmed.add(key)
@@ -456,17 +461,7 @@ class ServiceManager:
         instance.phase = "stopping"
         self._ui.retire(key, instance)
         await self._withdraw_paths(instance)
-        errors = []
-        identity = self.agents.get(key)
-        withdrawal = {"domain_id": instance.domain_id}
-        if identity and "instance_id" in instance.ready:
-            withdrawal.update(identity, instance_id=instance.ready["instance_id"])
-        for dependency in reversed(self.services[key].dependencies):
-            if dependency in self._running and not self._running[dependency].status["reaped"]:
-                try:
-                    await self._hook(dependency, "withdraw", withdrawal)
-                except (ValueError, RuntimeError, OSError) as exc:
-                    errors.append(str(exc))
+        errors = await withdraw_admissions(self, key, instance)
         if self.namespace is not None:
             for path, scope in reversed(instance.bound):
                 try:

@@ -1,4 +1,4 @@
-"""受管模型端口与 Chat Completions 的结构化工具编码。"""
+"""受管模型端口与 Chat Completions 共用的结构化工具编码。"""
 
 import json
 from typing import TypedDict

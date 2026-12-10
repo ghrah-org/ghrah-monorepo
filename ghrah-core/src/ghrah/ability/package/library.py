@@ -47,6 +47,7 @@ class AbilityLibrary:
         mcp: McpTools | None = None,
         shell: Callable[[Core, ToolRef, dict], ToolHandler] | None = None,
         shell_planner: ToolPlanner | None = None,
+        builtin_packages: frozenset[str] | None = None,
     ) -> None:
         self._core = core
         self._root = root
@@ -56,6 +57,7 @@ class AbilityLibrary:
         self._mcp = mcp
         self._shell = shell
         self._shell_planner = shell_planner
+        self._builtin_packages = builtin_packages
         self._available = False
         self._rows: dict[tuple[str, str], PackageVersion] = {}
         self.reload()
@@ -77,6 +79,12 @@ class AbilityLibrary:
         skills: set[ToolRef] = set()
         loaded = {}
         for row in rows:
+            if (
+                row.origin == "builtin"
+                and self._builtin_packages is not None
+                and row.full_name not in self._builtin_packages
+            ):
+                continue
             try:
                 self._register(row, handlers, skills)
             except CoreError as exc:
