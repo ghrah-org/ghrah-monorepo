@@ -22,16 +22,16 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize(
-    ("service", "component", "enabled"),
+    ("service", "component", "disabled"),
     [
-        ("core-abilities", "ghrah-core/core-management.toml", False),
         ("core-abilities", "ghrah-core/core-management.toml", True),
-        ("core-runtime", "ghrah-core/component.toml", True),
+        ("core-abilities", "ghrah-core/core-management.toml", False),
+        ("core-runtime", "ghrah-core/component.toml", False),
     ],
-    ids=["management-disabled", "management-enabled", "minimal-enabled"],
+    ids=["management-disabled", "management-default", "minimal-default"],
 )
 async def test_core_ability_distribution_starts_without_observer_or_subject(
-    tmp_path, service, component, enabled
+    tmp_path, service, component, disabled
 ):
     from ghrah.agents.directory import AgentTemplate
     from ghrah.communication.submission import Submission
@@ -54,6 +54,9 @@ async def test_core_ability_distribution_starts_without_observer_or_subject(
         str(WORKSPACE / "ghrah-kernel/component.toml"),
         str(WORKSPACE / component),
     ]
+    archive_config = (
+        f"[settings.{service}.action_chain_archive]\nenabled = false\n" if disabled else ""
+    )
     path.write_text(
         f"""
 schema = 1
@@ -64,11 +67,8 @@ components = {json.dumps(components, ensure_ascii=False)}
 data_dir = {json.dumps(str(tmp_path), ensure_ascii=False)}
 model_url = "http://127.0.0.1:1/unused"
 model_name = "unused"
-[settings.{service}.action_chain_archive]
-enabled = {str(enabled).lower()}
-interval_seconds = 1
-idle_seconds = 1
-""",
+"""
+        + archive_config,
         encoding="utf-8",
     )
     process = await asyncio.create_subprocess_exec(
@@ -83,7 +83,7 @@ idle_seconds = 1
         ready = json.loads(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["event"] == "ready", ready
         assert set(ready["services"]) == {"names", service}
-        if enabled:
+        if not disabled:
             with closing(sqlite3.connect(database)) as db:
                 async with asyncio.timeout(8):
                     while not db.execute("SELECT 1 FROM action_archive_batches LIMIT 1").fetchone():
@@ -96,7 +96,7 @@ idle_seconds = 1
     assert database.is_file()
     with open_core(database) as core:
         assert [node.node_id for node in core.action_chains.history(*path_scope)] == expected_ids
-        assert (core.archives.capacity().published_data_bytes > 0) is enabled
+        assert (core.archives.capacity().published_data_bytes == 0) is disabled
 
 
 async def test_agent_runs_and_restores_via_kernel_without_room_or_observer(tmp_path):

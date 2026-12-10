@@ -169,7 +169,16 @@ def test_worker_isolates_capacity_limit_and_continues_other_agent(hot_history, m
         }
 
 
-async def test_core_worker_is_opt_in_and_waits_for_inflight_thread(hot_history, monkeypatch):
+@pytest.mark.parametrize(
+    ("config", "policy"),
+    [
+        pytest.param(None, ArchivePolicy(), id="default"),
+        pytest.param({"idle_seconds": 120}, ArchivePolicy(idle_seconds=120), id="custom"),
+    ],
+)
+async def test_core_worker_defaults_on_and_waits_for_inflight_thread(
+    hot_history, monkeypatch, config, policy
+):
     data = hot_history
     loop = asyncio.get_running_loop()
     started = asyncio.Event()
@@ -179,6 +188,7 @@ async def test_core_worker_is_opt_in_and_waits_for_inflight_thread(hot_history, 
 
     def run(worker, database):
         assert threading.current_thread() is not threading.main_thread()
+        assert worker.policy == policy
         loop.call_soon_threadsafe(started.set)
         assert release.wait(timeout=5)
         try:
@@ -197,7 +207,7 @@ async def test_core_worker_is_opt_in_and_waits_for_inflight_thread(hot_history, 
                 pytest.fail("未知配置字段应在调度前报错")
 
         async def run_scope():
-            async with archive_maintenance(data.database, {"enabled": True, "idle_seconds": 1}):
+            async with archive_maintenance(data.database, config):
                 await asyncio.wait_for(started.wait(), timeout=3)
 
         task = asyncio.create_task(run_scope())

@@ -1,4 +1,4 @@
-"""可选的低优先级 ActionChain 归档维护。"""
+"""低优先级 ActionChain 后台归档维护。"""
 
 import asyncio
 import logging
@@ -210,11 +210,11 @@ class ArchiveMaintenance:
 
 def _enabled_policy(config: object) -> ArchivePolicy | None:
     if config is None:
-        return None
+        return ArchivePolicy()
     if not isinstance(config, dict):
         raise ValueError("action_chain_archive 必须是配置表")
     options = dict(config)
-    enabled = options.pop("enabled", False)
+    enabled = options.pop("enabled", True)
     if type(enabled) is not bool:
         raise ValueError("action_chain_archive.enabled 必须是布尔值")
     try:
@@ -226,7 +226,7 @@ def _enabled_policy(config: object) -> ArchivePolicy | None:
 
 @asynccontextmanager
 async def archive_maintenance(database: Path, config: object) -> AsyncIterator[None]:
-    """随 Core 运行可选维护，并在释放数据锁前等当前批次结束。"""
+    """默认随 Core 运行后台维护，并在释放数据锁前等当前批次结束。"""
     policy = _enabled_policy(config)
     if policy is None:
         yield
