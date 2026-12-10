@@ -18,17 +18,17 @@ uv build --all-packages
 
 ## 从发布目录启动
 
-Linux x86_64 候选使用与工具链仓相同的 [验收批次 48369066572](https://github.com/ghrah-org/ghrah-monorepo/actions/runs/48369066572)。下载该批的 `release-toolchain`、`release-summary` 与四份发布包中的任意一份。按汇总清单校验 wheel 和归档摘要，再安装 wheel、解包发行版。 [工具链安装步骤](https://github.com/ghrah-org/ghrah-toolchain/tree/ci/t2-release#安装已验收的-v030-候选)
+从同一次成功的 Linux x86_64 发行版验收运行下载 `release-toolchain`、`release-summary` 和整仓包 `release-full`。按汇总清单校验 wheel 和归档摘要，再安装 wheel、解包发行版。可以用 [已验收批次 48369066572](https://github.com/ghrah-org/ghrah-monorepo/actions/runs/48369066572) 复现安装。 [工具链安装步骤](https://github.com/ghrah-org/ghrah-toolchain/tree/ci/t2-release#安装已验收的-v030-候选)
 
-下面以解包到 `./dist/subject-project` 的发布目录为例。将该批 wheel 安装环境中的 `ghrah` 加入 `PATH` 后，在独立数据根启动具名实例。
+下面以解包到 `./dist/full` 的发布目录为例。将该批 wheel 安装环境中的 `ghrah` 加入 `PATH` 后，在独立数据根启动具名实例。
 
 ```sh
-ghrah distro install subject-project --release ./dist/subject-project
-ghrah start subject-project
-ghrah distro status subject-project --json
+ghrah distro install full --release ./dist/full
+ghrah start full
+ghrah distro status full --json
 ```
 
-状态进入 `running` 后打开 `data.addresses.observer`。固定 Agent Room、Subject Ability 和整仓组合各有独立发布包。整仓组合包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer。下方源码构建命令用于开发复现。
+状态进入 `running` 后打开 `data.addresses.observer`。整仓组合包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer。下方源码构建命令用于开发复现，后续各节提供裁剪清单的本地构建示例。
 
 ```sh
 ghrah build --repo . --ref commit:HEAD \
