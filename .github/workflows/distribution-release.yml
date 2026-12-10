@@ -43,10 +43,12 @@ jobs:
           ref: ${{ env.TOOLCHAIN_COMMIT }}
           path: toolchain-source
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
-      - run: uv python install 3.15.1
       - name: 构建单一工具链 wheel
         run: bash scripts/distribution_release.sh prepare "$GITHUB_WORKSPACE/toolchain-source" "$TOOLCHAIN_COMMIT" "$RUNNER_TEMP/toolchain"
       - uses: actions/upload-artifact@v4
@@ -65,14 +67,16 @@ jobs:
         with:
           ref: ${{ env.PRODUCT_COMMIT }}
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
-      - run: uv python install 3.15.1
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6.1.1
       - uses: actions/download-artifact@v4
         with:
           name: release-toolchain
@@ -99,14 +103,16 @@ jobs:
         with:
           ref: ${{ env.PRODUCT_COMMIT }}
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
-      - run: uv python install 3.15.1
       - uses: actions/setup-node@v4
         with:
           node-version: '26.13.0'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6.1.1
       - uses: actions/download-artifact@v4
         with:
           name: release-toolchain
@@ -206,10 +212,12 @@ jobs:
         with:
           ref: ${{ env.PRODUCT_COMMIT }}
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
       - uses: astral-sh/setup-uv@v5
         with:
           version: '0.13.5'
-      - run: uv python install 3.15.1
       - name: 验证基线运行身份与结论
         env:
           GH_TOKEN: ${{ github.token }}
