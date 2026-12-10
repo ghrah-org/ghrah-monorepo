@@ -26,6 +26,10 @@ from ghrah.persistence.branch_configuration_schema import (
     migrate_branch_configurations,
     replace_session_seed_trigger,
 )
+from ghrah.persistence.branch_management_schema import (
+    BRANCH_MANAGEMENT_SCHEMA,
+    upgrade_branch_management,
+)
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
 from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA, RESTORE_PENDING_INPUT_WAIT
@@ -40,7 +44,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
@@ -213,6 +217,7 @@ SCHEMA = (
     *MODEL_USAGE_SCHEMA,
     USAGE_GENERATION,
     *SUMMARIZED_ACTION_CHAIN_SCHEMA,
+    *BRANCH_MANAGEMENT_SCHEMA,
     *CONTROLLED_ACTION_CHAIN_TRIGGERS,
     *TURN_CONTROL_SCHEMA,
     AGENT_EXECUTION_POLICIES,
@@ -346,6 +351,8 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
             else:
                 db.execute(RESTORE_PENDING_INPUT_WAIT)
+            if version < 24:
+                upgrade_branch_management(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

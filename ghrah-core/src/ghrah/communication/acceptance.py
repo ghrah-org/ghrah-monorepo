@@ -18,6 +18,7 @@ from ghrah.communication.records import (
 )
 from ghrah.communication.submission import InputError, Submission
 from ghrah.errors import CoreError
+from ghrah.persistence.branch_management_schema import require_writable_branch
 from ghrah.validation import identifier
 
 type MessageTarget = DeliveryTarget | BranchTarget | RoomTarget
@@ -104,8 +105,9 @@ class MessageAcceptance:
         addresses = tuple(self._resolve(target) for target in targets)
         if len(set(addresses)) != len(addresses):
             raise InputError("INVALID_ARGUMENT", "接收目标解析到同一分支")
-        for agent_id, _, _ in addresses:
+        for agent_id, _, branch_id in addresses:
             require_live_agent(self._db, agent_id)
+            require_writable_branch(self._db, branch_id)
         if sender.is_agent:
             require_live_agent(self._db, sender.sender_id)
         return self._insert(sender, addresses, submission, kind, room, explicit)

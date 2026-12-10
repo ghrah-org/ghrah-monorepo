@@ -163,6 +163,9 @@ class ProjectAgents:
                 "SESSION_NAME_CONFLICT",
                 "BRANCH_NAME_CONFLICT",
                 "BRANCH_HEAD_CONFLICT",
+                "BRANCH_CHANGED",
+                "BRANCH_ARCHIVED",
+                "BRANCH_DEFAULT",
                 "BRANCH_CONFIGURATION_UNAVAILABLE",
                 "CONTEXT_BUSY",
                 "CONTEXT_CONFLICT",
@@ -355,15 +358,22 @@ class ProjectAgents:
         return {"items": items, "next_cursor": result["next_cursor"]}
 
     async def session_history(
-        self, *, project_id: str, agent_id: str, session_id: str, before: str | None = None
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str,
+        before: str | None = None,
+        branch_id: str | None = None,
     ) -> dict:
-        """按持久 Room 绑定转发会话历史，查询过程只读取数据。"""
+        """按持久 Room 绑定转发展示会话或分支对话。"""
         return await self._manager.session_read(
             SESSION_HISTORY,
             project_id=project_id,
             agent_id=agent_id,
             session_id=session_id,
             before=before,
+            **({"branch_id": branch_id} if branch_id is not None else {}),
         )
 
     async def usage(

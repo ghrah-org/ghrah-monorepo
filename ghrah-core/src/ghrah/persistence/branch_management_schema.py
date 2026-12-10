@@ -1,0 +1,35 @@
+"""分支展示元数据与写入边界。"""
+
+import sqlite3
+
+from ghrah.errors import CoreError
+
+BRANCH_MANAGEMENT_SCHEMA = (
+    "ALTER TABLE action_chain_branches ADD COLUMN display_name TEXT",
+    "ALTER TABLE action_chain_branches ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 "
+    "CHECK (archived IN (0, 1))",
+    "CREATE UNIQUE INDEX IF NOT EXISTS action_branch_display_name ON action_chain_branches "
+    "(session_id, COALESCE(display_name, name))",
+)
+
+
+def upgrade_branch_management(db: sqlite3.Connection) -> None:
+    """补齐分支管理字段及索引。"""
+    fields = {row[1] for row in db.execute("PRAGMA table_info(action_chain_branches)")}
+    for field, statement in zip(
+        ("display_name", "archived"), BRANCH_MANAGEMENT_SCHEMA[:2], strict=True
+    ):
+        if field not in fields:
+            db.execute(statement)
+    db.execute(BRANCH_MANAGEMENT_SCHEMA[-1])
+
+
+def require_writable_branch(db: sqlite3.Connection, branch_id: str) -> None:
+    """拒绝向保留历史的已归档分支写入。"""
+    row = db.execute(
+        "SELECT archived FROM action_chain_branches WHERE branch_id = ?", (branch_id,)
+    ).fetchone()
+    if row is None:
+        raise CoreError("BRANCH_NOT_FOUND", "投递分支不存在")
+    if row["archived"]:
+        raise CoreError("BRANCH_ARCHIVED", "分支已归档")

@@ -207,11 +207,19 @@ class MessageService:
         return read_turn(self._db, agent_id, turn_id)
 
     def session_turns(
-        self, target: DeliveryTarget, room: RoomAddress | None, *, before: int | None, limit: int
+        self,
+        target: DeliveryTarget,
+        room: RoomAddress | None,
+        *,
+        before: int | None,
+        limit: int,
+        branch_id: str | None = None,
     ) -> tuple[TurnRecord, ...]:
-        """按持久顺序读取会话的一页，限定在指定 Room 或独立会话内。"""
+        """按持久顺序读取会话或指定分支的一页，限定在原投递范围内。"""
         require_session(self._db, target.agent_id, target.session_id)
-        return recent_turns(self._db, room, before, limit, target=target)
+        if branch_id is not None:
+            self.branch_target(target.agent_id, target.session_id, branch_id)
+        return recent_turns(self._db, room, before, limit, target=target, branch_id=branch_id)
 
     def mailbox(
         self, agent_id: str, session_id: str, *, after: int = 0, limit: int = 30

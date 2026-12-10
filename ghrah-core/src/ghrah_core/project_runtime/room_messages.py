@@ -141,6 +141,7 @@ class RoomMessages:
 
     def __init__(self, core: Core) -> None:
         self._messages, self._agents = core.messages, core.agents
+        self._chains = core.action_chains
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
         """校验项目聊天请求形状并分发。"""
@@ -198,6 +199,7 @@ class RoomMessages:
         """确认可设为 Room 成员默认入口的分支归属。"""
         self._session(project_id, room_id, agent_id, session_id)
         target = self._messages.branch_target(agent_id, session_id, branch_id)
+        self._chains.require_writable(session_id, target.branch_id)
         return ProviderResult({"branch_id": target.branch_id}, "NO_EFFECT")
 
     def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:

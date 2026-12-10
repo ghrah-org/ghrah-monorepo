@@ -12,6 +12,7 @@ from ghrah_core.project_runtime.manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
+    BRANCH_UPDATE,
     CONTEXT_WRITES,
     EXECUTION_CONFIGURE,
     MANAGER_ACTIONS,
@@ -117,6 +118,7 @@ ADMISSION_WRITES = frozenset(
         *ABILITY_WRITES,
         *CONTEXT_WRITES,
         BRANCH_CONFIGURE,
+        BRANCH_UPDATE,
         *TURN_ACTIONS,
     )
 )

@@ -106,6 +106,7 @@ export const AgentPanel = defineComponent({
     actionChainEnabled: Boolean,
     contextWriteEnabled: Boolean,
     roomDefaultBranchWrite: Boolean,
+    branchUpdateEnabled: Boolean,
     branchConfigurationEnabled: Boolean,
     branchCompactionEnabled: Boolean,
     branchCompactionEditable: Boolean,
@@ -265,7 +266,7 @@ export const AgentPanel = defineComponent({
       const busy = command.busy.value;
       const configRevision = state.phase === "ready" ? state.details?.config_revision : undefined;
       const turns = [...(state.active_turns ?? []), ...(state.suspended_turns ?? [])].filter(isTurnControlTarget);
-      function sections({ selector, configuration, sessions, usesBranch }: Partial<AgentSessionSections> = {}) {
+      function sections({ configuration, sessions, usesBranch }: Partial<AgentSessionSections> = {}) {
         return [
           h("section", { class: "project-agent-block", "aria-label": "Agent 概览" }, [
             h("h4", current.name),
@@ -289,7 +290,7 @@ export const AgentPanel = defineComponent({
             state.recovery === "drop" && h("p", "按项目设置跳过了本次重启恢复。"),
             current.core === null && h("p", "Core 配置暂不可用。"),
             current.core && configRevision !== undefined && configRevision !== current.core.config_revision &&
-              h("p", "已保存的新配置用于之后创建的上下文。"),
+              h("p", "已保存的新配置用于之后创建的分支。"),
             h("div", { class: "project-agent-actions" }, [
               editable && (state.phase === "disabled" || state.phase === "failed") && h("button", {
                 type: "button", disabled: busy || !!error.value, onClick: () => changeLifecycle("start", item),
@@ -315,6 +316,7 @@ export const AgentPanel = defineComponent({
                 },
               }, current.deletion_state === "deleting" ? "继续删除 Agent" : "永久删除 Agent"),
             ]),
+            props.actionChainEnabled && sessions,
             editable && h("form", {
               key: item.revision, onSubmit: (event: Event) => submit(event, (data) =>
                 command.run("project-agent-update", {
@@ -325,9 +327,6 @@ export const AgentPanel = defineComponent({
               field("展示名称", "displayName", item.name),
               field("说明", "description", item.description, true),
               h("button", { type: "submit", disabled: busy }, "保存展示"),
-            ]),
-            selector && h("section", { class: "project-agent-subsection", "aria-label": "会话与分支" }, [
-              h("h5", "会话与分支"), selector,
             ]),
             h("div", { class: "project-agent-subsection" }, [
               h("h5", "模型与系统提示词"),
@@ -380,7 +379,7 @@ export const AgentPanel = defineComponent({
             key: item.agent_id, api: props.api, scope,
             editable: editable && props.abilityAccess === "write",
           }),
-          sessions,
+          !props.actionChainEnabled && sessions,
           props.usageEnabled && h(AgentUsage, {
             key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,
           }),
@@ -404,13 +403,14 @@ export const AgentPanel = defineComponent({
         actionChainEnabled: props.actionChainEnabled,
         contextEditable: editable && props.contextWriteEnabled,
         roomDefaultBranchEditable: editable && props.roomDefaultBranchWrite,
+        branchUpdateEnabled: editable && props.branchUpdateEnabled,
         branchConfigurationEnabled: props.branchConfigurationEnabled,
         branchConfigurationEditable: editable,
         branchCompactionEnabled: props.branchCompactionEnabled,
         branchCompactionEditable: editable && props.branchCompactionEditable,
         modelNames: names.value,
         refreshVersion: detailVersion.value,
-        idleInstanceId: !error.value && state.phase === "ready" && state.busy === false ? state.instance_id : null,
+
       }, { default: sections });
     }
 

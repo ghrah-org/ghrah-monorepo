@@ -107,20 +107,27 @@ class ContextOperations:
             (agent_id, request_id, action, signature, state, json.dumps(value)),
         )
 
-    def create(self, agent_id: str, name: str, request_id: str) -> tuple[dict, bool]:
+    def create(
+        self, agent_id: str, name: str, request_id: str, *, named_branch: bool = False
+    ) -> tuple[dict, bool]:
         """创建一个独立上下文及其主分支，保留当前执行关系。"""
         text_value(name, "上下文名称", max_length=128)
         name = name.strip()
         if name.startswith("room/"):
             raise CoreError("INVALID_ARGUMENT", "上下文名称使用了 Room 的保留前缀")
+        signature = f"room/branch:{name}" if named_branch else name
         with transaction(self._db):
-            replay = self._replay(agent_id, request_id, "create", name)
+            replay = self._replay(agent_id, request_id, "create", signature)
             if replay is not None:
                 return replay, False
             session = self._agents.create_session(agent_id, name)
-            self._messages.action_chains.ensure_main(session.session_id)
+            chains = self._messages.action_chains
+            branch_id, _ = chains.ensure_main(session.session_id)
             value = {"session_id": session.session_id, "name": session.name, "room": None}
-            self._remember(agent_id, request_id, "create", name, "done", value)
+            if named_branch:
+                branch, _ = chains.rename(session.session_id, branch_id, "main", name)
+                value = asdict(branch)
+            self._remember(agent_id, request_id, "create", signature, "done", value)
             return value, True
 
     def fork(
@@ -131,21 +138,54 @@ class ContextOperations:
         node_id: str,
         name: str,
         request_id: str,
+        *,
+        terminal_only: bool = False,
     ) -> tuple[dict, bool]:
         """从来源分支的节点派生新分支，保留原分支的进度。"""
         text_value(name, "分支名称", max_length=128)
         name = name.strip()
-        signature = json.dumps([session_id, branch_id, node_id, name])
+        keys = [session_id, branch_id, node_id, name]
+        signature = json.dumps([*keys, "turn_end"] if terminal_only else keys)
         with transaction(self._db):
             replay = self._replay(agent_id, request_id, "fork", signature)
             if replay is not None:
                 return replay, False
             branch = self._messages.action_chains.fork(
-                agent_id, session_id, branch_id, node_id, name
+                agent_id, session_id, branch_id, node_id, name, terminal_only=terminal_only
             )
             value = asdict(branch)
             self._remember(agent_id, request_id, "fork", signature, "done", value)
             return value, True
+
+    def update_branch(
+        self,
+        agent_id: str,
+        session_id: str,
+        branch_id: str,
+        *,
+        name: str | None,
+        expected_name: str | None,
+        archive: bool,
+        room_bound: bool,
+        default_branch: str | None,
+    ) -> tuple[dict, bool]:
+        """事务内核对写入权限并更新分支展示元数据。"""
+        identifier(branch_id, "分支标识")
+        with transaction(self._db):
+            require_session(self._db, agent_id, session_id)
+            require_live_agent(self._db, agent_id)
+            chains = self._messages.action_chains
+            if archive and name is None and expected_name is None:
+                branch, changed = chains.archive(
+                    session_id, branch_id, room_bound=room_bound, default_branch=default_branch
+                )
+            elif not archive and name is not None and expected_name is not None:
+                text_value(name, "分支名称", max_length=128)
+                text_value(expected_name, "原分支名称", max_length=128)
+                branch, changed = chains.rename(session_id, branch_id, expected_name, name.strip())
+            else:
+                raise CoreError("INVALID_ARGUMENT", "请选择重命名或归档")
+            return asdict(branch), changed
 
     def configuration(self, agent_id: str, session_id: str, branch_id: str) -> dict:
         """读取该 Agent 分支的当前配置和来源节点。"""
@@ -264,6 +304,8 @@ class ContextOperations:
             if replay is not None:
                 return None, replay, False
             require_live_agent(self._db, run.agent_id)
+            chains = self._messages.action_chains
+            chains.require_writable(session_id, chains.reserve_main(session_id))
             if (
                 self._messages.active_turns(run)
                 or self._db.execute(

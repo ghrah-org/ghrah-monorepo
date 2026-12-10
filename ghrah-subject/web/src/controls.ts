@@ -25,7 +25,10 @@ const ERRORS: Record<string, string> = {
   INVALID_ARGUMENT: "请检查填写的内容。",
   CONFLICT: "该目录已关联到此项目。",
   SESSION_NAME_CONFLICT: "该 Agent 已有同名上下文。",
-  BRANCH_NAME_CONFLICT: "该会话已有同名分支。",
+  BRANCH_NAME_CONFLICT: "该历史范围已有同名分支。",
+  BRANCH_CHANGED: "分支名称已变化，已尝试刷新。",
+  BRANCH_ARCHIVED: "此分支已归档，历史仍可浏览。",
+  BRANCH_DEFAULT: "请先切换 Room 默认分支。",
   BRANCH_HEAD_CONFLICT: "分支已新增节点，请刷新分支配置后重试。",
   BRANCH_CONFIGURATION_UNAVAILABLE: "无法读取该分支的配置基线。",
   CONTEXT_BUSY: "Agent 正在执行轮次或压缩上下文，请稍后重试。",
@@ -108,7 +111,7 @@ export function useCommands(api: ManagementApi, refresh: () => Promise<void>) {
       error.value = errorText(failure, "操作未确认，请刷新后核对结果。");
       if (failure instanceof Error && "code" in failure &&
           (failure.code === "REVISION_CONFLICT" || failure.code === "AGENT_CONFIG_CONFLICT"
-           || failure.code === "AGENT_EXECUTION_CONFLICT"
+           || failure.code === "AGENT_EXECUTION_CONFLICT" || failure.code === "BRANCH_CHANGED"
            || failure.code === "STALE_DELIVERY" || failure.code === "TURN_NOT_PAUSED")) {
         requests.delete(key);
         await refresh();

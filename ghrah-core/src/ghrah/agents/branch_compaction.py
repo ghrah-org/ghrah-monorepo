@@ -95,6 +95,7 @@ class BranchCompactions:
                     raise CoreError("IDEMPOTENCY_CONFLICT", "请求标识已经用于另一项分支压缩")
                 return _receipt(previous), False
             require_live_agent(db, agent_id)
+            self._chains.require_writable(session_id, branch_id)
             if head != expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新分支")
             row = db.execute(

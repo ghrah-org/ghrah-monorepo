@@ -23,6 +23,7 @@ from ghrah_core.executor_registry import ExecutorRegistry
 
 from . import room_model_assets
 from .contracts import CORE_MANAGED_SEND, CORE_RETIRE
+from .manager_contract import BRANCH_UPDATE
 from .project_agents import ACTIONS as AGENT_ACTIONS
 from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
@@ -34,7 +35,7 @@ from .room_messages import RoomMessages
 from .workspace_publication import workspace_definitions
 
 _SUBJECT = Subject("ghrah", "subject", "service").ref
-_SUBJECT_ACTIONS = {"project_agent_create", CORE_MANAGED_SEND, CORE_RETIRE}
+_SUBJECT_ACTIONS = {"project_agent_create", CORE_MANAGED_SEND, CORE_RETIRE, BRANCH_UPDATE}
 SCHEMES = [
     ABILITY_SCHEME,
     {"name": "executors", "contract": "ghrah.core.executors/v1", "actions": [REGISTER_EXECUTOR]},

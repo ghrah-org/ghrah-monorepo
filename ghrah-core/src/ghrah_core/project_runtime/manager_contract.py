@@ -9,6 +9,7 @@ CONTEXT_CREATE = "project_agent_context_create"
 CONTEXT_COMPACT = "project_agent_context_compact"
 CONTEXT_STATUS = "project_agent_context_status"
 CHAIN_FORK = "project_agent_chain_fork"
+BRANCH_UPDATE = "project_agent_branch_update"
 BRANCH_CONFIGURATION = "project_agent_branch_configuration"
 BRANCH_CONFIGURE = "project_agent_branch_configure"
 BRANCH_CONFIGURATION_ACTIONS = (BRANCH_CONFIGURATION, BRANCH_CONFIGURE)
@@ -37,6 +38,7 @@ MANAGER_ACTIONS = (
     *ABILITY_ACTIONS,
     *CONTEXT_ACTIONS,
     *BRANCH_CONFIGURATION_ACTIONS,
+    BRANCH_UPDATE,
     *TURN_ACTIONS,
     EXECUTION_CONFIGURE,
     BRANCH_COMPACT,

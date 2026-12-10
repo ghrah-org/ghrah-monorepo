@@ -262,8 +262,9 @@ def recent_turns(
     *,
     target: DeliveryTarget | None = None,
     after: int = 0,
+    branch_id: str | None = None,
 ) -> tuple[TurnRecord, ...]:
-    """从持久投递倒序读取 Room 或单一会话的轮次。"""
+    """从持久投递倒序读取 Room、会话或分支可见的轮次。"""
     validate_page(0 if before is None else before, limit)
     project_id, room_id = (room.project_id, room.room_id) if room else (None, None)
     query = (
@@ -277,6 +278,17 @@ def recent_turns(
     if target is not None:
         query += " AND d.agent_id = ? AND d.session_id = ?"
         arguments += (target.agent_id, target.session_id)
+    if branch_id is not None and target is not None:
+        branch = db.execute(
+            "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
+            (branch_id,),
+        ).fetchone()
+        if branch["name"] == "main":
+            query += " AND d.branch_id = ?"
+            arguments += (branch_id,)
+        else:
+            query = ANCESTORS + query + f" AND (d.branch_id = ? OR {_VISIBLE_HISTORY})"
+            arguments = (branch["head_node_id"], *arguments, branch_id, target.session_id)
     rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
     return tuple(turn_record(row) for row in rows)
 

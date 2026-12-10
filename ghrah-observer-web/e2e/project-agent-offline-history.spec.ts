@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, start } from "./observer-runtime.ts";
 
-test("AgentManager 停启保留动作链，空缓存页面可读离线历史", async ({ page, browser, request }) => {
+test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ page, browser, request }) => {
   test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "ghrah-agent-offline-history-"));
   const manifest = join(directory, "test.toml");
@@ -57,6 +57,8 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       return delivery.turn_id as string;
     }
     const firstTurn = await send("停止前执行");
+    const scope = { ...identity, session_id };
+    const { items: [main] } = await project("project-agent-chain-branches", scope);
 
     async function openHistory(view: Page) {
       await view.goto(url);
@@ -64,7 +66,7 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       await view.getByRole("button", { name: "Agent 管理", exact: true }).click();
       await view.getByRole("button", { name: "历史协作者", exact: true }).click();
       const agent = view.getByRole("region", { name: "Agent 详情" });
-      await agent.getByLabel("配置范围").selectOption(session_id);
+      await agent.getByRole("combobox", { name: "分支", exact: true }).selectOption(main.branch_id);
       return agent;
     }
 
@@ -88,7 +90,7 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
       const offline = await openHistory(cold);
       await expect(offline.getByRole("button", { name: "启动 Agent", exact: true })).toBeVisible();
       const history = offline.getByRole("region", { name: "ActionChain" });
-      await expect(offline.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main");
+      await expect(offline.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main · 运行记录");
       await history.getByRole("button", { name: "轮次完成", exact: true }).click();
       await expect(history.getByRole("region", { name: "节点详情" })
         .getByText(firstTurn, { exact: true })).toBeVisible();
@@ -114,8 +116,6 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
     const configuration = agent.getByRole("region", { name: "分支配置" });
     const prompt = configuration.getByRole("textbox", { name: "分支系统提示词" });
     const head = configuration.locator("code");
-    const scope = { ...identity, session_id };
-    const { items: [main] } = await project("project-agent-chain-branches", scope);
     const branch = { ...scope, branch_id: main.branch_id };
     const baseline = await project("project-agent-branch-configuration", branch);
     await expect(head).toHaveText(baseline.head_node_id);
@@ -130,6 +130,40 @@ test("AgentManager 停启保留动作链，空缓存页面可读离线历史", a
     await configuration.getByRole("button", { name: "刷新分支配置" }).click();
     await expect(head).toHaveText(concurrent.head_node_id);
     await expect(prompt).toHaveValue("另一窗口更新的提示词");
+
+    await canvas.getByRole("button", { name: "轮次完成", exact: true }).first().click();
+    await chain.getByLabel("分支名称", { exact: true }).fill("历史结尾分支");
+    await chain.getByRole("button", { name: "从轮次结尾派生" }).click();
+    const picker = chain.getByRole("combobox", { name: "分支", exact: true });
+    await expect(picker.locator("option:checked")).toHaveText("历史结尾分支 · 运行记录");
+    const forkId = await picker.inputValue();
+    await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(1);
+    await chain.getByRole("button", { name: "设为 Room 默认分支" }).click();
+    await expect(chain.getByText("Room 默认分支 · 历史结尾分支")).toBeVisible();
+    const delivered = await call("project-room/messages", {
+      ...identity, room_id, text: "验证默认分支投递", client_request_id: "branch-default",
+    });
+    expect(delivered.deliveries[0].branch_id).toBe(forkId);
+    await expect.poll(async () => (await call("project-room/transcript", { project_id, room_id }))
+      .turns.find((turn: { turn_id: string }) => turn.turn_id === delivered.deliveries[0].turn_id)?.state).toBe("completed");
+
+    await chain.getByRole("button", { name: "重命名分支" }).click();
+    await chain.getByLabel("新的分支名称").fill("已更名的分支");
+    await chain.getByRole("button", { name: "保存分支名称" }).click();
+    await expect(picker.locator("option:checked")).toHaveText("已更名的分支 · 运行记录");
+    await expect(chain.getByRole("button", { name: "归档分支", exact: true })).toBeDisabled();
+    await picker.selectOption(main.branch_id);
+    await chain.getByRole("button", { name: "设为 Room 默认分支" }).click();
+    await expect(chain.getByText("Room 默认分支 · main")).toBeVisible();
+    await picker.selectOption(forkId);
+    await chain.getByRole("button", { name: "归档分支", exact: true }).click();
+    await chain.getByRole("button", { name: "确认归档分支" }).click();
+    await expect(picker.locator("option:checked")).toHaveText("已更名的分支 · 运行记录 · 已归档");
+    const rejected = await request.post(url + "/api/project-room/messages", { data: {
+      ...identity, room_id, branch_id: forkId, text: "归档后消息", client_request_id: "branch-archived",
+    } });
+    expect(rejected.status()).toBe(409);
+    await picker.selectOption(main.branch_id);
 
     for (const width of [1600, 1024]) {
       await page.setViewportSize({ width, height: 900 });

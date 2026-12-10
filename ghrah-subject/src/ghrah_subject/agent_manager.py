@@ -10,6 +10,7 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
+    BRANCH_UPDATE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_READS,
@@ -50,7 +51,10 @@ class AgentManager:
             **{
                 action: partial(self.session_read, action)
                 for action in (*CHAIN_READS, BRANCH_CONFIGURATION)
+                if action != CHAIN_BRANCHES
             },
+            CHAIN_BRANCHES: self.branches,
+            BRANCH_UPDATE: partial(self.session_write, BRANCH_UPDATE),
             CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
             EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
             CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
@@ -68,6 +72,40 @@ class AgentManager:
             },
             ABILITY_LIST: self.abilities,
             **{action: partial(self.agent_write, action) for action in ABILITY_WRITES},
+        }
+
+    async def branches(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        session_id: str | None = None,
+        cursor: str | None = None,
+    ) -> dict:
+        """在 Agent 分支目录中补充每个分支可用的 Room 收件设置。"""
+        if session_id is not None:
+            return await self.session_read(
+                CHAIN_BRANCHES,
+                project_id=project_id,
+                agent_id=agent_id,
+                session_id=session_id,
+                cursor=cursor,
+            )
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        result = await self._core(
+            CHAIN_BRANCHES, {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
+        )
+        rooms = {
+            session: self._rooms.agent_session_room(
+                project_id, agent_id, session, include_delivery=True
+            )
+            for session in dict.fromkeys(row["session_id"] for row in result["items"])
+        }
+        return {
+            **result,
+            "items": [
+                {**row, "room_delivery": rooms[row["session_id"]]} for row in result["items"]
+            ],
         }
 
     async def session_read(
@@ -120,6 +158,11 @@ class AgentManager:
             scope = self._session_scope(
                 project_id, agent_id, session_id, arguments, write=action != TURN_ABORT
             )
+        if action == BRANCH_UPDATE:
+            room = self._rooms.agent_session_room(
+                project_id, agent_id, session_id, include_delivery=True
+            )
+            arguments["default_branch_id"] = room["default_branch_id"] if room else None
         result = await self._core(action, {**arguments, **scope})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 

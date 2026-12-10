@@ -18,10 +18,19 @@ export interface ChainBranch {
   session_id: string;
   name: string;
   head_node_id: string;
+  archived: boolean;
+  is_main: boolean;
+}
+
+export interface DirectoryBranch extends ChainBranch {
+  sessionName: string;
+  delivery: RoomBranchDelivery | null;
 }
 
 export interface RoomBranchDelivery {
   roomId: string;
+  name: string;
+  archived: boolean;
   revision: number;
   active: boolean;
   defaultBranchId: string | null;
@@ -126,12 +135,26 @@ function rows<T>(input: unknown, decode: (item: unknown) => T) {
   return input.map(decode);
 }
 
-function branch(value: unknown, scope: SessionScope): ChainBranch {
+export function branchRecord(value: unknown, scope?: SessionScope): ChainBranch {
   const data = record(value);
-  if (data.session_id !== scope.session_id) throw new TypeError("分支会话不匹配");
+  if (scope && data.session_id !== scope.session_id) throw new TypeError("分支会话不匹配");
   return {
-    branch_id: text(data.branch_id), session_id: data.session_id,
+    branch_id: text(data.branch_id), session_id: text(data.session_id),
     name: text(data.name), head_node_id: text(data.head_node_id),
+    archived: data.archived === true, is_main: (data.is_main ?? (data.name === "main")) === true,
+  };
+}
+
+function roomDelivery(value: unknown): RoomBranchDelivery | null {
+  if (value == null) return null;
+  const room = record(value);
+  if (typeof room.active !== "boolean" || typeof room.archived !== "boolean") {
+    throw new TypeError("Room 分支投递状态无效");
+  }
+  return {
+    roomId: text(room.room_id), name: text(room.name), archived: room.archived,
+    revision: count(room.revision), active: room.active && !room.archived,
+    defaultBranchId: nullable(room.default_branch_id),
   };
 }
 
@@ -227,16 +250,14 @@ export function agentManagerApi(api: ManagementApi) {
   return {
     async branches(scope: SessionScope, signal: AbortSignal) {
       const result = record(await api.call("project-agent-chain-branches", { ...scope }, signal));
-      const room = result.room_delivery == null ? null : record(result.room_delivery);
-      if (room && (typeof room.active !== "boolean" || typeof room.archived !== "boolean")) {
-        throw new TypeError("Room 分支投递状态无效");
-      }
-      const delivery: RoomBranchDelivery | null = room && {
-        roomId: text(room.room_id), revision: count(room.revision),
-        active: room.active === true && room.archived === false,
-        defaultBranchId: nullable(room.default_branch_id),
-      };
-      return { items: rows(result.items, (item) => branch(item, scope)), delivery };
+      return { items: rows(result.items, (item) => branchRecord(item, scope)), delivery: roomDelivery(result.room_delivery) };
+    },
+    async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<DirectoryBranch>> {
+      const result = record(await api.call("project-agent-chain-branches", { ...scope, cursor }, signal));
+      return { items: rows(result.items, (item) => {
+        const row = record(item);
+        return { ...branchRecord(row), sessionName: text(row.session_name), delivery: roomDelivery(row.room_delivery) };
+      }), next: nullable(result.next_cursor), revision: null };
     },
     async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode>> {
       const result = record(await api.call("project-agent-chain-history", { ...scope, branch_id, before }, signal));
@@ -293,7 +314,7 @@ export function createdContext(value: unknown): AgentSession {
 }
 
 export function forkedBranch(value: unknown, scope: SessionScope, nodeId: string): ChainBranch {
-  const result = branch(value, scope);
+  const result = branchRecord(value, scope);
   if (result.head_node_id !== nodeId) throw new TypeError("分支起点不匹配");
   return result;
 }
