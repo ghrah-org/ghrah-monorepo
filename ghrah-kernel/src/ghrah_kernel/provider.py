@@ -95,6 +95,7 @@ class Provider:
         self.download_handler = download_handler
         self.channel_caller = channel_caller
         self._downloads: dict[str, tuple[DownloadSource, asyncio.TimerHandle]] = {}
+        self._sending_downloads: dict[str, asyncio.Task] = {}
         self._download_prefix = f"download:{secrets.token_hex(16)}:"
         self._next_download = 0
         self.bound: dict[str, dict] = {}
@@ -149,8 +150,13 @@ class Provider:
                     return
                 if event.get("type") != "channel_installed" or event.get("transport") != TRANSPORT:
                     continue
-                source = self._take_download(event["provider_object_id"])
-                deliveries.create_task(self._send_download(caller, event, source))
+                reference = event["provider_object_id"]
+                source = self._take_download(reference)
+                sender = deliveries.create_task(self._send_download(caller, event, source))
+                self._sending_downloads[reference] = sender
+                sender.add_done_callback(
+                    lambda _, reference=reference: self._sending_downloads.pop(reference, None)
+                )
 
     async def _send_download(self, caller, event, source) -> None:
         try:
@@ -283,7 +289,11 @@ class Provider:
             return {"cancel_requested": task is not None}, None
         if op == "close":
             if meta["provider_object_id"].startswith(self._download_prefix):
-                self._take_download(meta["provider_object_id"])
+                reference = meta["provider_object_id"]
+                self._take_download(reference)
+                if sender := self._sending_downloads.get(reference):
+                    # 发送者可能正在读上游；结束本端时也应解除这个等待。
+                    sender.cancel()
                 return {"closed": True}, None
             if self.close_handler is not None:
                 result = self.close_handler(meta["scheme_id"], meta["provider_object_id"])

@@ -8,7 +8,8 @@ import asyncio
 import os
 import secrets
 import time
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -171,6 +172,38 @@ class KernelClient:
                 await self.close(reference)
             raise
         return DataEndpoint(self, reference, endpoint)
+
+    @asynccontextmanager
+    async def download(
+        self, path: str, action: str, parameters: dict
+    ) -> AsyncIterator[tuple[dict, DataEndpoint]]:
+        """以暂用资源引用申请并领取下载，退出时完整收尾。"""
+        handle = await self.open(path, actions=[action])
+        cancelled = False
+        try:
+            receipt = await self.channel(
+                handle,
+                direction="download",
+                transport=TRANSPORT,
+                action=action,
+                parameters=parameters,
+            )
+            async with await self.receive_channel(receipt) as endpoint:
+                yield receipt["data_metadata"], endpoint
+        except asyncio.CancelledError, TimeoutError:
+            cancelled = True
+            raise
+        finally:
+
+            async def finish():
+                if cancelled:
+                    # 回执可能尚未到达，撤回源引用可清除在途端点。
+                    with suppress(RemoteError, OSError, TimeoutError):
+                        await self.revoke({"type": "handle", "handle": handle})
+                with suppress(RemoteError, OSError, TimeoutError):
+                    await self.close(handle)
+
+            await asyncio.shield(asyncio.create_task(finish()))
 
     async def read(self, handle, max_bytes=16384, *, timeout_ms=2000) -> ReadResult:
         reply = await self._request(

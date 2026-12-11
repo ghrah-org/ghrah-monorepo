@@ -337,6 +337,9 @@ class Streams:
         self.wake(stream)
         if stream.direct is not None:
             direction = "read" if node.handle_id == stream.reader else "write"
+            if direction == "read":
+                self.stop(stream, "CHANNEL_CLOSED", forget=True)
+                return
             if direction not in stream.direct.delivered:
                 self.stop(stream, "CHANNEL_CLOSED")
                 return
