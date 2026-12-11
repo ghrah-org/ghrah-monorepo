@@ -5,6 +5,7 @@
 """机制入口的高层客户端，业务 codec 仍只在 SDK 使用。"""
 
 import asyncio
+import json
 import os
 import time
 from collections.abc import AsyncIterator
@@ -217,6 +218,16 @@ class KernelClient:
 
         return receive_mapping(self.rpc, meta, payload, self._mapping_requests)
 
+    @property
+    def supports_mapping_windows(self) -> bool:
+        """核对当前会话是否可顺序读取共享映射。"""
+        selected = self.session.get(SHARED_MAPPING)
+        if selected is not None:
+            return selected.get("version") == MAPPING_VERSION and "window" in selected.get(
+                "modes", ()
+            )
+        return "mapping_v2" in self.session
+
     @asynccontextmanager
     async def map_windows(
         self,
@@ -271,6 +282,21 @@ class KernelClient:
                                 ErrorRecord("PROTOCOL_ERROR", "内核未返回连续传输标识")
                             )
                         issued = window.transfer
+                        if selected and (trace := os.getenv("GHRAH_MAPPING_VERIFY_TRACE")):
+                            event = {
+                                "backend": selected["backend"],
+                                "protocol_version": selected["version"],
+                                "session": self.session["session_id"],
+                                "domain": self.session["domain_id"],
+                                "action": action,
+                                "transfer": issued,
+                                "offset": position,
+                                "bytes": len(window.data),
+                                "eof": window.eof,
+                                "pid": os.getpid(),
+                            }
+                            with open(trace, "a", encoding="utf-8") as stream:
+                                stream.write(json.dumps(event) + "\n")
                         position += len(window.data)
                         version = window.version
                         yield window

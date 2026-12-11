@@ -1,6 +1,7 @@
 """受管 Project Agent 工作进程加载指定模型配置。"""
 
 import asyncio
+import os
 
 from aiohttp import ClientSession
 from ghrah.agents.model_options import ModelOptions
@@ -129,14 +130,17 @@ async def _model_input(
 
 async def run() -> None:
     """由 Init 确认可承接受信模型步骤的受管实例。"""
-    async with connect_worker() as worker, ClientSession() as session:
+    async with (
+        connect_worker(accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1") as worker,
+        ClientSession() as session,
+    ):
         config = worker.configuration
         ready = None
         models = None
         identities = StaticIdentityConfig.from_dict(config["identities"])
         core_agent_path = config.get("core_agent_catalog", CORE_AGENT_PATH)
         mapping_windows = False
-        result_windows = "mapping_v2" in worker.caller.session
+        result_windows = worker.caller.supports_mapping_windows
         results = ModelResults()
 
         def open_resource(context: ProviderContext, path: str) -> dict:
@@ -242,7 +246,7 @@ async def run() -> None:
                     timeout_ms=2000,
                 )
                 models = ProjectModels(config, session)
-                if "mapping_v2" in worker.caller.session:
+                if worker.caller.supports_mapping_windows:
                     try:
                         async with provider_reference(worker.caller, core_agent_path, INPUT_ACTION):
                             mapping_windows = True
