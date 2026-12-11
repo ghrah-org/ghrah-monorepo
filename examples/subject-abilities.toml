@@ -205,7 +205,7 @@ actions = ["catalog_list", "project_agent_create", "project_agent_get", "project
 [[access]]
 subject = "project-agent-runtime"
 resource = "core-abilities"
-actions = ["project_agent_model", "room_model_attachment"]
+actions = ["project_agent_model", "room_model_attachment", "project_model_input"]
 
 [[access]]
 subject = "core-abilities"

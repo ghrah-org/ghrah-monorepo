@@ -107,6 +107,7 @@ class Processes:
                 )
             self.kernel.events.domain_closed(domain.domain_id)
             self.kernel.streams.domain_closed(domain.domain_id)
+            self.kernel.mappings.invalidate()
 
         domain.peer.failure_handler = disconnected
         self.spawn_keys[(service_key, spawn_key)] = domain
@@ -166,6 +167,7 @@ class Processes:
         self.kernel.streams.domain_closed(domain.domain_id)
         if domain.state not in ("stopped", "failed"):
             domain.state = "stopped" if domain.expected_stop else "failed"
+        self.kernel.mappings.invalidate()
         self.kernel.notify_supervision(
             {"type": "process_exited", "domain": self.status(domain.domain_id)}
         )
@@ -228,6 +230,7 @@ class Processes:
             # 在途 read 会偶发返回 eof=True，与 monitor 里的 domain_closed 抢跑。
             # stop() 幂等，monitor 之后重复调用无副作用。
             self.kernel.streams.domain_closed(domain.domain_id)
+            self.kernel.mappings.invalidate()
             try:
                 if force:
                     domain.forced = True

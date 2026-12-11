@@ -13,12 +13,24 @@ class Shutdown:
     def __init__(self, kernel):
         self.kernel = kernel
         self.task = None
+        self.response_task = None
         self.parameters = None
         self.report = None
 
     @property
     def active(self):
         return self.task is not None
+
+    def commit_response(self):
+        if self.response_task is None:
+            self.response_task = asyncio.create_task(self._finish_responses())
+
+    async def _finish_responses(self):
+        # 报告提交给管理连接后才退出宿主。
+        replies = [task for task, op in self.kernel._requests.items() if op == "shutdown"]
+        if replies:
+            await asyncio.wait(replies, timeout=0.1)
+        self.kernel.stop.set()
 
     async def request(self, session, meta):
         # 即使已有停机任务，也必须先核验调用者的管理能力。
@@ -90,6 +102,7 @@ class Shutdown:
         kernel._closing = True
         kernel.events.aclose()
         kernel.streams.aclose()
+        kernel.mappings.aclose()
         kernel.changed.set()
         unfinished = []
         sequence = order + [x for x in kernel.processes.domains if x not in order]

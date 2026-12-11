@@ -7,10 +7,18 @@
 import asyncio
 import os
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
 from .client import RemoteError, RpcClient
+from .mapping import (
+    MAX_MAPPING_BYTES,
+    ReadOnlyMapping,
+    receive_mapping,
+)
 from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
 
@@ -38,6 +46,7 @@ class KernelClient:
         self.rpc = rpc
         self.session: dict = {}
         self.shutdown_report = None
+        self._mapping_requests = asyncio.Semaphore(8)
 
     async def _request(self, op: str, *, payload: bytes | None = None, **parameters):
         reply = await self.rpc.exchange({"op": op, **parameters}, payload, timeout=4)
@@ -127,6 +136,104 @@ class KernelClient:
         return (
             await self._request("channel", handle=handle, direction=direction, quota=quota)
         ).meta
+
+    @asynccontextmanager
+    async def map_readonly(
+        self,
+        handle: str,
+        action: str,
+        arguments: Any,
+        *,
+        capacity: int,
+        offset: int = 0,
+        deadline: float | None = None,
+    ) -> AsyncIterator[ReadOnlyMapping]:
+        """领取受权的只读映射，退出上下文即解除本进程视图。"""
+        async with self._mapping_view(
+            handle,
+            action,
+            encode_payload(arguments),
+            capacity,
+            offset,
+            mode="snapshot",
+            deadline=deadline,
+        ) as view:
+            yield view
+
+    def _mapping_view(
+        self,
+        handle,
+        action,
+        payload,
+        capacity,
+        offset,
+        *,
+        mode,
+        version=None,
+        deadline=None,
+        transfer=None,
+    ):
+        meta = {
+            "op": "map",
+            "handle": handle,
+            "action": action,
+            "capacity": capacity,
+            "offset": offset,
+        }
+        formal = "mapping_v2" in self.session
+        if formal:
+            meta.update(mapping_mode=mode, version=version)
+            if transfer is not None:
+                meta["mapping_transfer"] = transfer
+        if deadline is not None:
+            meta["deadline"] = deadline
+
+        return receive_mapping(self.rpc, meta, payload, self._mapping_requests)
+
+    @asynccontextmanager
+    async def map_windows(
+        self,
+        handle: str,
+        action: str,
+        arguments: Any,
+        *,
+        capacity: int | None = None,
+        offset: int = 0,
+        deadline: float | None = None,
+    ) -> AsyncIterator[AsyncIterator[ReadOnlyMapping]]:
+        """逐窗读取；归还当前视图后才领取下一窗，提前退出也解除映射。"""
+
+        negotiated = self.session.get("mapping_v2", {}).get("window_bytes", MAX_MAPPING_BYTES)
+        capacity = negotiated if capacity is None else min(capacity, negotiated)
+        payload = encode_payload(arguments)
+        transfer = uuid4().hex
+
+        async def windows() -> AsyncIterator[ReadOnlyMapping]:
+            position = offset
+            version = None
+            while True:
+                async with self._mapping_view(
+                    handle,
+                    action,
+                    payload,
+                    capacity,
+                    position,
+                    mode="window",
+                    version=version,
+                    deadline=deadline,
+                    transfer=transfer,
+                ) as window:
+                    position += len(window.data)
+                    version = window.version
+                    yield window
+                    if window.eof:
+                        return
+
+        sequence = windows()
+        try:
+            yield sequence
+        finally:
+            await sequence.aclose()
 
     async def read(self, handle, max_bytes=16384, *, timeout_ms=2000) -> ReadResult:
         reply = await self._request(

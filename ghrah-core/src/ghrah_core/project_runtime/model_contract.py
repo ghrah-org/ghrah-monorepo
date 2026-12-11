@@ -3,5 +3,7 @@
 SCHEME = "project-agent-model"
 CONTRACT = "ghrah.project-agent-model/v1"
 ACTION = "step"
+INPUT_ACTION = "project_model_input"
+CORE_AGENT_PATH = "/scheme/agent/project"
 MAX_INPUT_BYTES = 56 * 1024
 TIMEOUT_MS = 65_000

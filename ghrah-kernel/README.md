@@ -86,6 +86,22 @@ Linux 继续尝试调整并查询物理 pipe 容量，额度不超过已知物�
 完整接收所有数据；调用方须继续处理部分进度。额度满时不监听可写 FD，避免宿主缓冲仍有
 余量时出现空转。关闭读端会丢弃剩余数据，关闭写端仍允许读取已缓冲数据直至 EOF。
 
+## 只读共享映射
+
+Linux 在会话握手和 `kernel.sys/info` 宣告 `mapping_v2`。Python SDK 可从已授权的 Scheme 资源调用 `KernelClient.map_readonly`。支持映射的 Provider 提供 `map_handler(context, action, arguments, offset, target)`，写入给定的视图后返回 `MappingWindow(length, eof, version)`。进程间的 E1 消息只承载参数、回执和描述符领取信息。`mapping_max_bytes` 保留原型协议的上限含义，正式单快照按宿主能力及部署额度接纳。
+
+Kernel 每次分配新的定长对象，并在交付 Caller 前封印内容。撤权会终止尚未交付的许可，已取得的视图可继续读取原来的快照。SDK 上下文负责解除视图，其派生的 `memoryview` 应在上下文结束前释放。
+
+`async with client.map_windows(...) as windows` 支持以 `async for window in windows` 读取连续窗口。窗口容量可以省略，SDK 使用会话的协商值。在解除和归还上一窗口后才申请下一窗口。每窗核对原资源授权，同一序列关联同一个 `context.mapping_transfer` 及 Provider 声明的 `version`。有效长度推进偏移，`eof` 结束序列，累计正文不受单窗口额度约束。可选 `deadline` 为绝对单调时钟，作用于一次映射或整条窗口迭代。
+
+内核环境中的 `GHRAH_MAPPING_WINDOW_BYTES` 控制窗口大小，`GHRAH_MAPPING_OBJECTS` 和 `GHRAH_MAPPING_SESSION_OBJECTS` 控制在途对象数，`GHRAH_MAPPING_BYTES` 和 `GHRAH_MAPPING_SESSION_BYTES` 可选地限制在途字节。等待队列由 `GHRAH_MAPPING_WAITERS` 约束，Provider 回复可用 `GHRAH_MAPPING_PRODUCE_SECONDS` 设定单次预算。窗口和对象额度归还后唤醒等待任务。`MAPPING_QUOTA_EXCEEDED` 表示配置额度，`MAPPING_RESOURCE_EXHAUSTED` 表示宿主分配或映射失败。宿主交付和 SDK 确认分别计量。归还回执按合作式 SDK 处理，已跟踪进程退出时内核释放该域的记账。
+
+### Windows 受管进程
+
+在内核启动环境设置 `GHRAH_WINDOWS_MAPPING=1` 后，Windows 的受管会话可以协商同一 `mapping_v2` 接口。内核通过受限命名管道验证接收进程和一次性领取凭证，使用受管进程句柄交付映射。管道仅传送凭证和句柄值，Provider 和 Caller 通过映射读写正文。
+
+内核把 Provider 的匿名暂存对象复制到独立文件后备，创建只读 Section，并关闭原文件句柄以摘除路径。临时目录所在文件系统须支持 Win32 的 POSIX 删除语义。发布会占用临时存储以及宿主提交额度。撤权后，已领取的视图可以继续读取原快照。若宿主已复制句柄但领取回执丢失，额度保留至 SDK 明确归还或受管接收进程退出。
+
 ## 开发
 
 ```sh

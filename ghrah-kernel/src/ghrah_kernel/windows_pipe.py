@@ -76,6 +76,7 @@ _create_pipe = _bind(
 )
 _disconnect = _bind(_kernel, "DisconnectNamedPipe", _BOOLEAN, _HANDLE)
 _client_pid = _bind(_kernel, "GetNamedPipeClientProcessId", _BOOLEAN, _HANDLE, _POINTER)
+_server_pid = _bind(_kernel, "GetNamedPipeServerProcessId", _BOOLEAN, _HANDLE, _POINTER)
 
 
 def _check(value):
@@ -236,6 +237,12 @@ class WindowsPipe:
         """读取实际打开服务端管道的本机进程标识。"""
         pid = _DWORD()
         _check(_client_pid(self.handle, ctypes.byref(pid)))
+        return pid.value
+
+    def server_pid(self) -> int:
+        """读取命名管道的实际服务端进程标识。"""
+        pid = _DWORD()
+        _check(_server_pid(self.handle, ctypes.byref(pid)))
         return pid.value
 
     def disconnect(self) -> None:

@@ -23,7 +23,13 @@ CONVERSATION = {
 
 
 @asynccontextmanager
-async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | None = None):
+async def _edition(
+    manifest: Path,
+    environment: dict[str, str],
+    *,
+    cwd: Path | None = None,
+    runtime: dict | None = None,
+):
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         str(ROOT / "ghrah-service-manager/tests/fixture_runtime.py"),
@@ -47,6 +53,8 @@ async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | N
         line = await asyncio.wait_for(process.stdout.readline(), 10)
         ready = json.loads(line) if line else {}
         assert ready.get("event") == "ready", ready
+        if runtime is not None:
+            runtime.update(ready)
         base = ready["services"]["observer"]["details"]["observer_url"]
         if environment and sys.platform == "linux":
             for key in ("observer", "core-abilities", "subject"):
@@ -207,7 +215,9 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        manifest = model_edition(
+            tmp_path, runner.addresses[0][1], mapping_grant=not legacy_environment
+        )
         workspace = tmp_path / "workspace"
         environment = {}
         if legacy_environment:
