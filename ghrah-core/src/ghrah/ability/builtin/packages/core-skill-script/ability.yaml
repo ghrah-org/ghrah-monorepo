@@ -1,0 +1,35 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity: {namespace: ghrah, name: core, version: '0.3.0'}
+title: Core Skill Scripts
+description: Execute a deployed script declared by a granted Skill.
+members:
+- namespace: ghrah
+  name: core
+  member: ghrah.core.run_script
+  type: operation
+  ability_type: kernel
+  data:
+    title: Run Skill Script
+    description: Run a declared script by exact Skill reference and its deployed script key.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        ref:
+          type: object
+          additionalProperties: false
+          properties:
+            package: {type: string}
+            version: {type: string}
+            member: {type: string}
+          required: [package, version, member]
+        script: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.-]+$'}
+        arguments: {type: object}
+      required: [ref, script, arguments]
+    output_schema:
+      type: object
+      additionalProperties: false
+      patternProperties: {'.*': {}}
+    execution: {mode: request, timeout_ms: 8000, cancellation: cooperative, on_revoke: drain, retry: never}
+    path: ghrah/core/operations/run_script.py

@@ -14,6 +14,7 @@ export type ChatTurn = TurnBase & (
 
 export interface ChatSnapshot {
   readonly agent_name: string;
+  readonly model_endpoint?: string;
   readonly turns: readonly ChatTurn[];
   readonly has_more: boolean;
 }
@@ -43,5 +44,8 @@ export function decodeSnapshot(input: unknown): ChatSnapshot {
       || !Array.isArray(input.turns) || !input.turns.every(isTurn)) {
     throw new TypeError("无法读取 Room 对话快照");
   }
-  return { agent_name: input.agent_name, turns: input.turns, has_more: input.has_more };
+  return {
+    agent_name: input.agent_name, turns: input.turns, has_more: input.has_more,
+    ...(typeof input.model_endpoint === "string" ? { model_endpoint: input.model_endpoint } : {}),
+  };
 }

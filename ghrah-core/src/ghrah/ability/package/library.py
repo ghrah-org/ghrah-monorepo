@@ -1,29 +1,66 @@
 """把 Ability 定义的可授予成员接到 Core 的授权和运行时。"""
 
+import os
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ghrah.ability.builtin.fs_tools import FilesystemTools
-from ghrah.ability.content import names, read_skill
-from ghrah.ability.records import AbilityPackage, ToolHandler, ToolRef, ToolSpec
+from ghrah.ability.content import names, read_script_source, read_skill
+from ghrah.ability.execution.invocation import HostedTool, HostInvocation
+from ghrah.ability.execution.skill_process import run_script_process
+from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
+from ghrah.ability.records import AbilityPackage, JsonValue, ToolHandler, ToolRef, ToolSpec
+from ghrah.ability.system_entries import (
+    END_TASK,
+    RECALL_CONTEXT,
+    RUN_SCRIPT,
+    SYSTEM_ENTRIES,
+    TRANSACTIONAL_ACTIONS,
+    exact_ref,
+)
 from ghrah.agents.ask import ASK
+from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import DIRECTED_SEND
-from ghrah.agents.workspace_approval import WORKSPACE_SHELL, WORKSPACE_WRITE
 from ghrah.core import Core
 from ghrah.errors import CoreError
 
 from .groups import conversation_member, grantable_operations, package_groups
 from .installed_runtime import InstalledRuntime
+from .member import MemberType
 from .profile import profile
 from .sources import PackageVersion, capture_packages
 
 if TYPE_CHECKING:
-    from ghrah.ability.access import ToolPlanner
     from ghrah.mcp.runtime import McpTools
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
+_MANAGED_BUILTINS = (
+    ToolRef("ghrah.core", "0.1.0", "session_info"),
+    ASK,
+    *SYSTEM_ENTRIES,
+    DIRECTED_SEND,
+    END_TASK,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MemberState:
+    """以捕获的定义为准，分别描述配置资格、受管声明和执行入口。"""
+
+    kind: MemberType
+    member_source: str
+    problem: str | None
+    registered: bool
+    grantable: bool
+    has_tool_entry: bool
+    declarable: bool
+    bindable: bool
+    executable: bool
+    managed_executor_registered: bool
+    available: bool
+    conversation: bool
+    requirement: str | None = None
 
 
 class AbilityLibrary:
@@ -35,19 +72,18 @@ class AbilityLibrary:
         root: Path | None,
         builtin_handlers: BuiltinHandlers,
         *,
-        filesystem: FilesystemTools | None = None,
         mcp: McpTools | None = None,
-        shell: Callable[[Core, ToolRef, dict], ToolHandler] | None = None,
-        shell_planner: ToolPlanner | None = None,
+        builtin_packages: frozenset[str] | None = None,
+        python_readonly: frozenset[ExecutablePin] = frozenset(),
+        scripts: frozenset[ScriptPin] = frozenset(),
     ) -> None:
         self._core = core
         self._root = root
-        self._runtime = InstalledRuntime(lambda agent: core.agents.get(agent).name)
+        self._runtime = InstalledRuntime(lambda agent: core.agents.get(agent).name, python_readonly)
+        self._script_pins = scripts
         self._builtin = builtin_handlers(core, self)
-        self._filesystem = filesystem
         self._mcp = mcp
-        self._shell = shell
-        self._shell_planner = shell_planner
+        self._builtin_packages = builtin_packages
         self._available = False
         self._rows: dict[tuple[str, str], PackageVersion] = {}
         self.reload()
@@ -66,11 +102,25 @@ class AbilityLibrary:
     def _load(self) -> bool:
         available, rows = capture_packages(self._root)
         handlers: dict[ToolRef, ToolHandler] = {}
+        hosted: dict[ToolRef, HostedTool] = {}
+        declarations: set[ToolRef] = set()
         skills: set[ToolRef] = set()
+        components = {
+            (row.full_name, row.version): row
+            for row in self._core.abilities.component_tools.versions()
+        }
         loaded = {}
         for row in rows:
+            if (row.full_name, row.version) in components:
+                continue
+            if (
+                row.origin == "builtin"
+                and self._builtin_packages is not None
+                and row.full_name not in self._builtin_packages
+            ):
+                continue
             try:
-                self._register(row, handlers, skills)
+                self._register(row, handlers, hosted, declarations, skills)
             except CoreError as exc:
                 if exc.code == "ABILITY_VERSION_CONFLICT":
                     row = replace(row, problem="definition_changed")
@@ -91,37 +141,31 @@ class AbilityLibrary:
             and "conversation" in row.definition.operations
             and conversation_member(row, "conversation")
         )
-        # 安装件可以覆盖同名同版本的内核件，来源须和成员标识一起核验。
-        workspace_reads = self._filesystem.managed_read_tools() if self._filesystem else ()
-        readonly = tuple(
+        declared = {
             ref
-            for ref in (ToolRef("ghrah.core", "0.1.0", "session_info"), ASK, *workspace_reads)
-            if (package := loaded.get((ref.package, ref.version))) is not None
-            and package.origin == "builtin"
-        )
-        project_package = loaded.get((DIRECTED_SEND.package, DIRECTED_SEND.version))
-        effects = (
-            (DIRECTED_SEND,)
-            if project_package is not None and project_package.origin == "builtin"
-            else ()
-        )
-        planners = {
-            ref: planner
-            for ref, planner in (
-                (WORKSPACE_WRITE, self._filesystem.write_planner if self._filesystem else None),
-                (WORKSPACE_SHELL, self._shell_planner),
-            )
-            if planner
-            and (package := loaded.get((ref.package, ref.version)))
-            and package.origin == "builtin"
+            for ref in _MANAGED_BUILTINS
+            if (row := loaded.get((ref.package, ref.version))) is not None
+            and row.origin == "builtin"
+            and row.problem is None
+            and row.definition is not None
+            and ref.member in row.definition.operations
         }
+        readonly = tuple(
+            ref for ref in _MANAGED_BUILTINS if ref in declared and ref != DIRECTED_SEND
+        )
+        scripts = self._script_keys(loaded)
+        if scripts and RUN_SCRIPT in declared:
+            hosted[RUN_SCRIPT] = self._run_script
         self._core.abilities.replace_package_members(
             handlers,
             skills,
             conversations=conversations,
             readonly=readonly,
-            managed_effects=effects,
-            managed_planners=planners,
+            managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
+            managed_declarations=declared | declarations,
+            hosted=hosted,
+            skill_scripts=scripts,
+            transactional_actions=declared.intersection(TRANSACTIONAL_ACTIONS),
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
@@ -130,30 +174,68 @@ class AbilityLibrary:
 
     def groups(self) -> dict:
         """读取旧版发行版范围的完整包组。"""
-        return package_groups(self._available, self._rows.values())
+        components = self._core.abilities.component_tools.versions()
+        rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
+        return package_groups(self._available, rows.values())
+
+    def _version(self, package: str, version: str) -> PackageVersion | None:
+        return self._core.abilities.component_tools.version(package, version) or self._rows.get(
+            (package, version)
+        )
+
+    def state(self, ref: ToolRef) -> MemberState | None:
+        """读取精确成员的定义和装配状态，包括离线或捕获失败的版本。"""
+        row = self._version(ref.package, ref.version)
+        if row is None or row.definition is None:
+            return None
+        op = row.definition.operations.get(ref.member)
+        if op is None and ref.member not in row.definition.skills:
+            return None
+        access = self._core.abilities
+        registered = access.catalog.has_member(ref)
+        healthy = registered and row.problem is None and row.digest is not None
+        conversation = healthy and access.conversation_available(ref)
+        has_tool_entry = op is not None and op.expose
+        executable = healthy and access.executor_registered(ref)
+        declarable = healthy and has_tool_entry and access.managed_declarable(ref)
+        return MemberState(
+            kind="operation" if op is not None else "skill",
+            member_source="mcp" if op is not None and op.mcp is not None else row.origin,
+            problem=row.problem,
+            registered=registered,
+            grantable=healthy and (op is None or has_tool_entry or conversation),
+            has_tool_entry=has_tool_entry,
+            declarable=declarable,
+            bindable=has_tool_entry and ref not in SYSTEM_ENTRIES and (declarable or executable),
+            executable=executable,
+            managed_executor_registered=healthy and access.trusted_managed(ref),
+            available=healthy and (executable or conversation or access.skill_available(ref)),
+            conversation=conversation,
+            requirement=(
+                "conversation_model"
+                if conversation
+                else "branch_context"
+                if ref == RECALL_CONTEXT
+                else None
+            ),
+        )
 
     def member(self, ref: ToolRef) -> dict:
-        """读取一条包含 Operation、MCP 或 Skill 数据的旧版成员记录。"""
-        row = self._rows.get((ref.package, ref.version))
-        if row and row.definition:
+        """读取管理目录的精确成员定义和当前装配状态。"""
+        row = self._version(ref.package, ref.version)
+        state = self.state(ref)
+        if row and row.definition and state is not None:
             ability_type = "kernel" if row.origin == "builtin" else "external"
             for member in row.definition.to_members(ability_type=ability_type):
                 if member.key == ref.member:
-                    result = member.to_wire()
-                    result["executable"] = self._core.abilities.executable(ref)
-                    result["conversation"] = self._core.abilities.conversation_available(ref)
-                    result["available"] = (
-                        result["executable"]
-                        or result["conversation"]
-                        or self._core.abilities.skill_available(ref)
-                    )
-                    result["registered"] = self._core.abilities.catalog.has_member(ref)
-                    return result
+                    fields = asdict(state)
+                    fields.pop("kind")
+                    return {**member.to_wire(), **fields, "ref": asdict(ref)}
         raise CoreError("NOT_FOUND", "能力成员不存在")
 
     def profile(self, package: str, version: str) -> dict:
         """返回指定版本的来源、快照健康和文件校验。"""
-        row = self._rows.get((package, version))
+        row = self._version(package, version)
         if row is None:
             raise CoreError("NOT_FOUND", "能力包版本不存在")
         return profile(row)
@@ -184,52 +266,36 @@ class AbilityLibrary:
             raise CoreError("ABILITY_DENIED", "没有唯一获授权的技能")
         return self.skill(agent_id, matches[0], path)
 
-    def member_status(self, ref: ToolRef, agent_id: str | None = None) -> str | None:
-        """返回已装配且满足当前 Agent 条件的成员类型。"""
-        row = self._rows.get((ref.package, ref.version))
-        if row is None or row.problem is not None:
+    def member_status(self, ref: ToolRef, agent_id: str | None = None) -> MemberType | None:
+        """返回可授权成员类型。给定 Agent 时核对实时有效授权。"""
+        state = self.state(ref)
+        if state is None or not state.grantable:
             return None
-        if self._core.abilities.executable(ref):
-            if (
-                ref.package == "ghrah.fs"
-                and self._filesystem
-                and not self._filesystem.supports(ref.member, agent_id)
-            ):
-                return None
-            operation = row.definition.operations.get(ref.member) if row.definition else None
-            return "mcp" if operation and operation.mcp else "operation"
-        if self._core.abilities.skill_available(ref):
-            return "skill"
-        if self._core.abilities.conversation_available(ref):
-            return "conversation"
-        return None
+        if agent_id is not None and not self._core.abilities.explain(agent_id, ref).allowed:
+            return None
+        return state.kind
 
     def template_candidate(self, ref: ToolRef) -> dict | None:
         """查询模板可保存的成员及其授予前置条件。"""
-        row = self._rows.get((ref.package, ref.version))
-        kind = self.member_status(ref)
-        if ref.package == "ghrah.fs" and self._filesystem is not None:
-            requirement = self._filesystem.template_requirement(ref.member)
-            if (
-                requirement is not None
-                and row is not None
-                and row.origin == "builtin"
-                and row.problem is None
-                and ref.member in grantable_operations(row)
-            ):
-                return {
-                    "kind": "operation",
-                    "executable": kind == "operation",
-                    "requirement": requirement,
-                }
-        if kind == "conversation":
-            return {"kind": "operation", "executable": False, "requirement": "conversation_model"}
-        if kind is None:
+        state = self.state(ref)
+        if (
+            state is None
+            or not state.grantable
+            or not (state.available or state.declarable or state.member_source == "mcp")
+        ):
             return None
-        return {"kind": kind, "executable": kind != "skill"}
+        result = asdict(state)
+        if state.conversation:
+            result["requirement"] = "conversation_model"
+        return result
 
     def _register(
-        self, row: PackageVersion, handlers: dict[ToolRef, ToolHandler], skills: set[ToolRef]
+        self,
+        row: PackageVersion,
+        handlers: dict[ToolRef, ToolHandler],
+        hosted: dict[ToolRef, HostedTool],
+        declarations: set[ToolRef],
+        skills: set[ToolRef],
     ) -> None:
         definition = row.definition
         if definition is None or row.problem is not None or row.digest is None:
@@ -255,15 +321,49 @@ class AbilityLibrary:
             ref = ToolRef(row.full_name, row.version, key)
             op = definition.operations[key]
             if row.origin == "builtin":
-                handler = self._builtin.get(ref)
-                if row.full_name == "ghrah.fs" and self._filesystem is not None:
-                    handler = self._filesystem.handler(self._core, ref, op.input_schema)
-                if row.full_name == "ghrah.shell" and key == "execute_command" and self._shell:
-                    handler = self._shell(self._core, ref, op.input_schema)
+                if handler := self._builtin.get(ref):
+                    handlers[ref] = handler
+                continue
             elif op.mcp is not None:
-                handler = self._mcp.handler(self._core, ref, row, op) if self._mcp else None
+                if self._mcp is None or not self._mcp.permits(op):
+                    continue
+                source = self._mcp.handler(self._core, ref, row, op)
             else:
-                handler = self._runtime.handler(row, key, op)
-            if handler is not None:
-                handlers[ref] = handler
+                if not self._runtime.permits(row, ref, op):
+                    continue
+                source = self._runtime.handler(row, ref, op)
+            declarations.add(ref)
+            if source is not None:
+                handlers[ref] = source
+                hosted[ref] = source
         skills.update(ToolRef(row.full_name, row.version, key) for key in definition.skills)
+
+    def _script_keys(
+        self, rows: Mapping[tuple[str, str], PackageVersion]
+    ) -> dict[ToolRef, tuple[str, ...]]:
+        enabled: dict[ToolRef, set[str]] = {}
+        if os.name != "posix":
+            return {}
+        for pin in self._script_pins:
+            ref = pin.skill.ref
+            row = rows.get((ref.package, ref.version))
+            if row is None or row.problem or row.digest != pin.skill.digest or not row.definition:
+                continue
+            if (skill := row.definition.skills.get(ref.member)) and pin.script in skill.scripts:
+                enabled.setdefault(ref, set()).add(pin.script)
+        return {ref: tuple(sorted(keys)) for ref, keys in enabled.items()}
+
+    async def _run_script(
+        self, run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation
+    ) -> JsonValue:
+        ref = exact_ref(arguments["ref"])
+        script, parameters = arguments["script"], arguments["arguments"]
+        assert isinstance(script, str) and isinstance(parameters, dict)
+        access = self._core.abilities
+        if script not in access.skill_scripts(ref) or not access.explain(run.agent_id, ref).allowed:
+            raise CoreError("ABILITY_DENIED", "没有该 Skill 脚本的有效执行许可")
+        invocation.authorize()
+        row = self._rows[(ref.package, ref.version)]
+        assert row.definition is not None
+        source = read_script_source(row, row.definition.skills[ref.member], script)
+        return await run_script_process(source, parameters, invocation)

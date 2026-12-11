@@ -9,7 +9,7 @@ async function callerMode(pid: number) {
   return environment.split("\0").find((value) => value.startsWith("GHRAH_PYTHON_CALLER_IPC="));
 }
 
-test("按指定模板修订创建 Project Agent，受管启停同步 Workspace", async ({ page, request }) => {
+test("按指定模板修订创建 Project Agent，受管启停保持 Workspace 按需绑定", async ({ page, request }) => {
   test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "ghrah-project-agents-"));
   const manifest = join(directory, "test.toml");
@@ -43,7 +43,10 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     });
     const converse = { package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation" };
     const end = { ...converse, member: "end_task" };
-    const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [converse, end] };
+    const sessionInfo = { ...converse, member: "session_info" };
+    const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [
+      converse, end, { ...sessionInfo, default_binding: "session_info" },
+    ] };
     const template = await post("subject/agent-templates/create", {
       request_id: "base", config: { namespace: "test", name: "assistant", ...config },
     });
@@ -59,9 +62,10 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     await page.getByLabel("Agent 模板").selectOption(template.template_id);
     await page.getByLabel("模板修订").selectOption("1");
     await page.getByLabel("Agent 名称").fill("历史实例");
-    await expect(page.getByRole("checkbox", { name: /conversation/ })).not.toBeChecked();
-    await expect(page.getByRole("checkbox", { name: /end_task/ })).not.toBeChecked();
-    await page.getByRole("checkbox", { name: /conversation/ }).check();
+    await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
+    await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
+    await page.getByLabel("默认工具名 session_info").fill("session_details");
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
     await expect(page.getByLabel("系统提示词")).toHaveValue("历史提示词");
@@ -78,13 +82,22 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
 
     expect((await inspect(converse)).allowed).toBe(true);
     expect((await inspect(end)).allowed).toBe(false);
+    expect((await inspect(sessionInfo)).bindings).toEqual(["session_details"]);
+    const defaults = await post("core/ability/ability-bindings", { agent_id });
+    expect(defaults.bindings.map((item: { name: string }) => item.name)).toEqual(["session_details"]);
+    const { kind: _sessionKind, ...sessionRef } = sessionInfo;
+    const updated = await post("core/ability/ability-bindings-replace", {
+      agent_id, expected_version: defaults.version, bindings: [{ ref: sessionRef, name: "session_snapshot" }],
+    });
+    expect(updated.version).not.toBe(defaults.version);
+    expect((await inspect(sessionInfo)).bindings).toEqual(["session_snapshot"]);
     const managerAbilities = page.getByRole("region", { name: "Agent 能力管理" });
-        const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
+    const corePackage = managerAbilities.getByRole("region", { name: "ghrah.core", exact: true });
     const fsPackage = managerAbilities.getByRole("region", { name: "ghrah.fs", exact: true });
     await expect(corePackage.getByRole("heading", { name: "conversation", exact: true })).toBeVisible();
-    await expect(fsPackage.getByRole("heading", { name: "list_directory", exact: true })).toBeVisible();
     await managerAbilities.getByRole("button", { name: "加载更多" }).click();
     await expect(managerAbilities).toHaveAttribute("aria-busy", "false");
+    await expect(fsPackage.getByRole("heading", { name: "list_directory", exact: true })).toBeVisible();
     await expect(fsPackage).toHaveCount(1);
     const endMember = corePackage.locator(".agent-ability-members > li").filter({
       has: page.getByRole("heading", { name: "end_task", exact: true }),
@@ -198,7 +211,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
       expect(await callerMode(first.runtime.pid)).toBe(`GHRAH_PYTHON_CALLER_IPC=${expected}`);
     }
     expect(first.runtime.instance_id).toBe(first.core.instance_id);
-    expect(first.workspace).toMatchObject({ current: workspace, instance_id: first.core.instance_id });
+    expect(first.workspace).toMatchObject({ current: null, instance_id: null });
     expect(await project("project-agent-start", scope)).toMatchObject({
       instance_id: first.core.instance_id, desired_state: "running", changed: false,
     });
@@ -273,7 +286,7 @@ test("按指定模板修订创建 Project Agent，受管启停同步 Workspace",
     expect(restored.core).toMatchObject({
       instance_id: restored.runtime.instance_id, system_prompt: "下次启动使用",
     });
-    expect(restored.workspace).toMatchObject({ current: workspace, instance_id: restored.runtime.instance_id });
+    expect(restored.workspace).toMatchObject({ current: null, instance_id: null });
     const archived = await project("project-agent-get", secondScope);
     expect(archived.runtime).toMatchObject({ phase: "disabled", desired_state: "running", instance_id: null });
     expect(archived.core.instance_id).toBeNull();

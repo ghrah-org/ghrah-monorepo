@@ -1,4 +1,4 @@
-"""用部署指定的 MCP 服务生成旧版 Ability 快照。"""
+"""用部署指定的 MCP 服务生成 Ability 快照。"""
 
 import hashlib
 import re
@@ -67,7 +67,7 @@ def _tool_key(name: str, used: Collection[str]) -> str:
 
 
 def create_mcp_snapshot(declaration: McpDeclaration, tools: list[Tool]) -> AbilityDefinition:
-    """把服务发现的工具写为同一安装存储使用的 v2 包定义。"""
+    """把服务发现的工具写为来源为 MCP 的 Operation。"""
     if not tools or len({tool.name for tool in tools}) != len(tools):
         raise ManifestValidationError("MCP 服务没有工具或返回了重复的工具名")
     operations = {}

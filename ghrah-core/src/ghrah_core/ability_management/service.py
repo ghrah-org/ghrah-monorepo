@@ -1,0 +1,101 @@
+"""Core Ability 的受管资源及 Web 发布。"""
+
+import sqlite3
+from pathlib import Path
+
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary, BuiltinHandlers
+from ghrah.core import Core
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.provider import ProviderFault, ProviderResult
+
+from .ability_api import ACTIONS as API_ACTIONS
+from .ability_api import AbilityApi
+from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
+from .ability_settings import execution_pins, mcp_tools
+
+MOUNT = "/scheme/ability/default"
+HTTP_ROOT = "/api/core/ability"
+ACTIONS = (*API_ACTIONS, *IMPORT_ACTIONS)
+SCHEME = {"name": "ability", "contract": "ghrah.abilities/v1", "actions": list(ACTIONS)}
+
+
+class AbilityManagement:
+    """复用同一 Core 实例的权威目录和安装根。"""
+
+    def __init__(self, core: Core, config: dict, handlers: BuiltinHandlers = core_tools) -> None:
+        install_root = config.get("ability_install_root")
+        if install_root is not None and (not isinstance(install_root, str) or not install_root):
+            raise ValueError("ability_install_root 必须是非空目录路径")
+        self._root = Path(install_root) if install_root else None
+        self._config = config
+        mcp = mcp_tools(config)
+        python, scripts = execution_pins(config)
+        self.library = AbilityLibrary(
+            core, self._root, handlers, mcp=mcp, python_readonly=python, scripts=scripts
+        )
+        self.api = AbilityApi(core, self.library)
+        self._importer = AbilityImport(
+            core, self.library, self._root, Path(config["data_dir"]), mcp
+        )
+
+    def close(self) -> None:
+        """关闭上传和安装能力的运行期资源。"""
+        self._importer.close()
+        self.library.close()
+
+    async def invoke(self, context: ProviderContext, action: str, args: dict) -> ProviderResult:
+        """在当前 Core 的目录、配置和安装端口分发。"""
+        try:
+            if action in IMPORT_ACTIONS:
+                owner = context.caller_domain_id or context.session_id
+                return await self._importer.invoke(owner, action, args)
+            return self.api.invoke(action, args)
+        except sqlite3.Error as exc:
+            raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
+
+    async def publish(self, caller: KernelClient, args: dict) -> ProviderResult:
+        """由 Core 向 Observer 登记自己的构件和管理 HTTP 路由。"""
+        config = self._config
+        if "observer_publication" in config:
+            from ghrah_observer_backend.publication import publish_ui
+
+            return await publish_ui(caller, config, args)
+        if not config.get("publish_web", False):
+            return ProviderResult({"published": False}, "NO_EFFECT")
+        routes = [
+            {"method": "POST", "path": f"{HTTP_ROOT}/{name.replace('_', '-')}", "action": name}
+            for name in (*API_ACTIONS, "catalog_import_status")
+            if name != "catalog_list"
+        ]
+        if self._root is not None:
+            routes.append(
+                {
+                    "method": "POST",
+                    "path": f"{HTTP_ROOT}/catalog-import",
+                    "action": "import_begin",
+                    "upload": {
+                        "append": "import_append",
+                        "finish": "import_finish",
+                        "abort": "import_abort",
+                        "max_bytes": IMPORT_MAX_BYTES,
+                    },
+                }
+            )
+        handle = await caller.open("/observer", actions=["register"])
+        try:
+            await caller.call(
+                handle,
+                "register",
+                {
+                    "component": config["service_id"],
+                    "target": MOUNT,
+                    "node": "core.ability-management",
+                    "module": "ability.js",
+                    "routes": routes,
+                },
+            )
+        finally:
+            await caller.close(handle)
+        return ProviderResult({"published": True}, "EFFECT_OCCURRED")

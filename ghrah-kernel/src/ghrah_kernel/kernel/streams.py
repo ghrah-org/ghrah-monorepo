@@ -79,10 +79,7 @@ class Streams:
                 raise KernelFault("ACCESS_DENIED", "对端会话不属于提供者实例")
             if peer.events.full():
                 raise KernelFault("EVENT_QUEUE_FULL", "无法预留通道安装通知")
-            if (
-                len(self.records) >= 32
-                or len(self.kernel.references.nodes) + 2 > self.kernel.references.max_nodes
-            ):
+            if len(self.records) >= 32 or not self.kernel.references.has_capacity(2):
                 raise KernelFault("QUOTA_EXCEEDED", "双端引用或通道额度不足")
             self.kernel.references.capacity(peer)
             self.kernel.references.capacity(session)
@@ -328,10 +325,10 @@ class Streams:
         reference = reply.meta.get("stream_handle")
         if reply.error or reference is None:
             return reply
-        node = self.kernel.references.nodes[reference]
-        stream = self.records.get(node.object_id)
+        node = self.kernel.references.nodes.get(reference)
+        stream = self.records.get(node.object_id) if node is not None else None
         try:
-            if stream is None:
+            if node is None or stream is None:
                 raise KernelFault("CHANNEL_CLOSED", "流已关闭")
             self.check(session, node, stream, "read")
         except KernelFault as exc:

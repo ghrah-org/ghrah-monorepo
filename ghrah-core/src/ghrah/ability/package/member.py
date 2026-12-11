@@ -1,43 +1,13 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""成员记录：项目内**唯一**的成员数据实体。
-
-一个 :class:`Member` 就是一「个」能力成员（operation / skill / mcp），既携带
-包身份与装载位置，也携带该成员的定义数据。所有场景（写 ``ability.yaml``、
-查询接口、Agent 模板、Agent 创建、上下文注入）在内部一律先转成这个实体再做
-操作，只在**写文件 / 写表 / 出接口**的边界上换成目标格式。
-
-**本实体是 Core 的内部数据类，不进入 wire 契约**：对外（``ghrah-protocol``、
-Subject、前端）一律是既有的 ``members[]`` / ``packages[]`` / 装配规格形状；
-Core 在收到这些数据后自行解析成 :class:`Member`。
-
-字段口径（与 wire 完全一致）：
-
-- ``namespace`` / ``name`` / ``member``：包身份与成员全名，三者必须一致；
-  ``member = "<package>.<key>"``，``package`` 在 ``identity.name`` 缺省时退化为
-  ``namespace``（此时成员全名只有两段）。冗余是有意的——一条记录必须**自定位**，
-  消费方不需要另外知道它属于哪个包。
-- ``type``：``operation`` / ``skill`` / ``mcp``，直接决定装载模式。
-- ``version``：``external`` 包的定义态必填（SemVer 三段）；引用态可留空（装配规格
-  不总带版本）；``kernel``（内置件随源码发布）恒为 ``None``。
-- ``ability_type``：``kernel`` / ``external``，决定 ``data.path`` 相对哪个根。
-- ``axes``：``visible`` / ``bind`` 两轴，彼此独立：``visible`` 决定能否被发现
-  （``search_tools`` / 目录），``bind`` 决定是否常驻模型上下文。
-- ``data``：类型专属数据。两种形态共用同一个实体：
-  **定义态**（``ability.yaml`` / 版本画像）字段齐全，构造期按 ``type`` 校验必填键
-  与未知键；**引用态**（模板勾选 / 授权申请）``data`` 为空，只记录身份与轴。
-
-``data.path`` 是**相对 ability 根**的路径（自带 ``<ns>/<name>[/<version>]/`` 前缀），
-拿对应根拼上就能找到文件：``external`` 拼安装根，``kernel`` 拼内置树根
-（内置树按包名放置，因此解析时去掉 ``namespace`` 段）。
-"""
+"""归一后的 Ability 成员定义及清单序列化。"""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal
 
 __all__ = [
@@ -45,18 +15,17 @@ __all__ = [
     "MEMBER_TYPES",
     "AbilityType",
     "Member",
-    "MemberAxes",
     "MemberError",
     "MemberType",
 ]
 
-MemberType = Literal["operation", "skill", "mcp"]
+MemberType = Literal["operation", "skill"]
 """成员类型；决定装载模式。"""
 
 AbilityType = Literal["kernel", "external"]
 """所属包类型；决定 ``version`` 语义与 ``data.path`` 的解析根。"""
 
-MEMBER_TYPES: frozenset[str] = frozenset({"operation", "skill", "mcp"})
+MEMBER_TYPES: frozenset[str] = frozenset({"operation", "skill"})
 ABILITY_TYPES: frozenset[str] = frozenset({"kernel", "external"})
 
 _IDENTITY_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*$")
@@ -65,14 +34,12 @@ _SKILL_KEY_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SEMVER_PATTERN = re.compile(r"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")
 
 _ENVELOPE_KEYS: frozenset[str] = frozenset(
-    {"namespace", "name", "member", "type", "version", "ability_type", "axes", "data"}
+    {"namespace", "name", "member", "type", "version", "ability_type", "data"}
 )
-_AXES_KEYS: frozenset[str] = frozenset({"visible", "bind"})
 
 _REQUIRED_DATA: dict[str, tuple[str, ...]] = {
-    "operation": ("title", "description", "path", "input_schema", "output_schema", "execution"),
+    "operation": ("title", "description", "input_schema", "output_schema", "execution"),
     "skill": ("title", "description", "path", "media_type"),
-    "mcp": ("title", "description", "server", "tool", "input_schema", "output_schema", "execution"),
 }
 """按 ``type`` 的 ``data`` 必填键：缺任一项即拒绝，不做隐式补默认。"""
 
@@ -82,6 +49,7 @@ _ALLOWED_DATA: dict[str, frozenset[str]] = {
             "title",
             "description",
             "path",
+            "mcp",
             "input_schema",
             "output_schema",
             "tags",
@@ -104,23 +72,6 @@ _ALLOWED_DATA: dict[str, frozenset[str]] = {
             "scripts",
         }
     ),
-    "mcp": frozenset(
-        {
-            "title",
-            "description",
-            "server",
-            "tool",
-            "input_schema",
-            "output_schema",
-            "read_only",
-            "tags",
-            "effects",
-            "permissions",
-            "resources",
-            "execution",
-            "expose",
-        }
-    ),
 }
 """按 ``type`` 的 ``data`` 允许键：未知键一律拒绝（与契约 ``extra="forbid"`` 同口径）。"""
 
@@ -130,52 +81,8 @@ class MemberError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class MemberAxes:
-    """成员的两条轴：模型可见、绑定为工具。
-
-    两轴描述**授予之后**的状态，彼此独立：
-
-    - ``visible``：能否被发现（``search_tools`` / 目录可见）；
-    - ``bind``：是否绑定进模型上下文（工具 schema 常驻）。
-
-    ``visible=true, bind=false`` 是常见状态——可发现但未绑定，模型可通过
-    ``bind_member`` 显式装上，或直接经 ``execute_tool`` 调用。
-    ``visible=false, bind=true`` 用于「常驻但不进发现面」的成员（内置
-    ``search_tools`` 在实例创建时固定为这一状态），因此不再要求绑定必然可见。
-    """
-
-    visible: bool = True
-    bind: bool = True
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.visible, bool) or not isinstance(self.bind, bool):
-            raise MemberError("axes.visible / axes.bind 必须是 bool")
-
-    @classmethod
-    def from_wire(cls, raw: Any) -> MemberAxes:
-        """从 wire 形状解析。
-
-        wire 沿用历史字段名：``visible`` 与新语义一致；绑定轴在过渡期由
-        ``available`` 承载，也接受 ``bind`` 直写。
-        """
-        if raw is None:
-            return cls()
-        if not isinstance(raw, Mapping):
-            raise MemberError("axes 必须是映射")
-        unknown = set(raw) - _AXES_KEYS - {"available"}
-        if unknown:
-            raise MemberError(f"axes 未知字段 {sorted(unknown)}")
-        bind = raw.get("bind", raw.get("available", True))
-        return cls(visible=bool(raw.get("visible", True)), bind=bool(bind))
-
-    def to_wire(self) -> dict[str, bool]:
-        """输出 wire 形状。"""
-        return {"visible": self.visible, "bind": self.bind}
-
-
-@dataclass(frozen=True, slots=True)
 class Member:
-    """一个成员的完整记录（身份 + 类型 + 轴 + 类型专属数据）。
+    """一个成员的完整记录（身份、类型及类型专属数据）。
 
     Args:
         namespace: 包命名空间（``^[a-z][a-z0-9_-]*$``）。
@@ -184,7 +91,6 @@ class Member:
         type: 成员类型。
         version: 包版本；``kernel`` 恒为 ``None``。
         ability_type: 所属包类型。
-        axes: 可见/绑定轴。
         data: 类型专属数据（构造期按 ``type`` 校验必填键）。
 
     Raises:
@@ -195,10 +101,9 @@ class Member:
     name: str
     member: str
     type: MemberType
-    version: str | None = None
-    ability_type: AbilityType = "external"
-    axes: MemberAxes = field(default_factory=MemberAxes)
-    data: Mapping[str, Any] = field(default_factory=dict)
+    version: str | None
+    ability_type: AbilityType
+    data: Mapping[str, Any]
 
     def __post_init__(self) -> None:
         if self.type not in MEMBER_TYPES:
@@ -230,34 +135,31 @@ class Member:
         if self.ability_type == "kernel":
             if self.version is not None:
                 raise MemberError("ability_type=kernel 时 version 必须为 null（内置件没有版本层）")
-        elif self.version is not None:
-            if not isinstance(self.version, str) or not _SEMVER_PATTERN.fullmatch(self.version):
-                raise MemberError(
-                    f"ability_type=external 时 version 必须是 SemVer core 三段: {self.version!r}"
-                )
-        elif self.data:
-            raise MemberError("定义态 external 成员必须带 version（引用态记录可留空）")
-        if not isinstance(self.axes, MemberAxes):
-            raise MemberError("member.axes 必须是 MemberAxes")
+        elif not isinstance(self.version, str) or not _SEMVER_PATTERN.fullmatch(self.version):
+            raise MemberError(
+                f"ability_type=external 时 version 必须是 SemVer core 三段: {self.version!r}"
+            )
         if not isinstance(self.data, Mapping):
             raise MemberError("member.data 必须是映射")
-        if not self.data:
-            # 引用态（模板勾选 / 授权申请）：只有身份与轴，没有类型专属数据。
-            return
         missing = [name for name in _REQUIRED_DATA[self.type] if name not in self.data]
         if missing:
             raise MemberError(f"{self.type} 成员缺少 data 必填键 {missing}")
         unknown = set(self.data) - _ALLOWED_DATA[self.type]
         if unknown:
             raise MemberError(f"{self.type} 成员的 data 含未知键 {sorted(unknown)}")
-        if (
-            self.type == "mcp"
-            and "read_only" in self.data
-            and not isinstance(self.data["read_only"], bool)
-        ):
-            raise MemberError("mcp 成员的 data.read_only 必须是 bool")
-
-    # ---------------------------------------------------------------- identity
+        if self.type == "operation" and (("path" in self.data) == ("mcp" in self.data)):
+            raise MemberError("Operation 必须声明 data.path 或 data.mcp 其中之一")
+        if "mcp" in self.data:
+            mcp = self.data["mcp"]
+            if (
+                not isinstance(mcp, Mapping)
+                or set(mcp) - {"server", "tool", "read_only"}
+                or any(
+                    not isinstance(mcp.get(key), str) or not mcp[key] for key in ("server", "tool")
+                )
+                or type(mcp.get("read_only", False)) is not bool
+            ):
+                raise MemberError("data.mcp 必须声明 server、tool 及可选的布尔型 read_only")
 
     @property
     def key(self) -> str:
@@ -308,7 +210,6 @@ class Member:
             "type": self.type,
             "version": self.version,
             "ability_type": self.ability_type,
-            "axes": self.axes.to_wire(),
             "data": dict(self.data),
         }
 
@@ -333,12 +234,12 @@ class Member:
             raise MemberError(f"{source}: 成员未知字段 {sorted(unknown)}")
         missing = [
             name
-            for name in ("namespace", "name", "member", "type", "ability_type")
+            for name in ("namespace", "name", "member", "type", "ability_type", "data")
             if name not in raw
         ]
         if missing:
             raise MemberError(f"{source}: 成员缺少必填字段 {missing}")
-        data = raw.get("data") or {}
+        data = raw["data"]
         if not isinstance(data, Mapping):
             raise MemberError(f"{source}: 成员 data 必须是映射")
         return cls(
@@ -348,6 +249,5 @@ class Member:
             type=raw["type"],
             version=raw.get("version"),
             ability_type=raw["ability_type"],
-            axes=MemberAxes.from_wire(raw.get("axes")),
             data=dict(data),
         )

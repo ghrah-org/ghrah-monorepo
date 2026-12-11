@@ -25,9 +25,6 @@ actions = [
     "template_list", "template_get", "template_revisions", "template_create",
     "template_update", "template_archive", "template_endpoints",
     "workspace_agent_get", "workspace_agent_configure",
-    "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
-    "workspace_file_write_plan", "workspace_file_write_execute",
-    "workspace_permission_preview", "workspace_shell_execute",
     "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
     "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
     "project_agent_delete",
@@ -38,7 +35,7 @@ actions = [
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
-    "project_agent_branch_configuration", "project_agent_branch_configure",
+    "project_agent_branch_configuration", "project_agent_branch_configure", "project_agent_branch_update",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "project_agent_execution_configure",
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
@@ -56,7 +53,7 @@ actions = [
 
 [providers.subject.schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish", "admit", "withdraw", "check_agent_start"]
+actions = ["publish", "admit", "withdraw", "check_agent_start", "publish_executor"]
 
 [providers.subject.bindings.project]
 path = "/scheme/project/default"
@@ -84,5 +81,15 @@ actions = ["resolve"]
 [providers.subject.bindings.project-agent-access]
 path = "/scheme/project-agent-access/default"
 scheme = "project-agent-access"
+scope = "system"
+namespace = "system"
+
+[providers.subject.schemes.workspace-tools]
+contract = "ghrah.subject.workspace-tools/v1"
+actions = ["execute", "plan"]
+
+[providers.subject.bindings.workspace-tools]
+path = "/scheme/subject/workspace-tools"
+scheme = "workspace-tools"
 scope = "system"
 namespace = "system"

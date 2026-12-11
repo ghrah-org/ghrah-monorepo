@@ -1,10 +1,13 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import asdict
 
 import pytest
 from aiohttp import web
+from ghrah.ability.system_entries import EXECUTE_TOOL
 from ghrah.persistence.action_chain_schema import upgrade_controlled_action_chain
+from ghrah.persistence.schema import SCHEMA_VERSION
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 from test_project_managed_tools import _function, _reply
@@ -15,8 +18,13 @@ _RESPOND = "/api/project-room/respond"
 _REF = {"package": "ghrah.fs", "version": "0.1.0", "member": "write_file"}
 
 
-@pytest.mark.parametrize("version", [18, 20])
+@pytest.mark.parametrize(
+    "version", [18, 20, None], ids=["v18-direct", "v20-direct", "managed-dispatch"]
+)
 async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(tmp_path, version):
+    forwarded = version is None
+    model_name = EXECUTE_TOOL.member if forwarded else _REF["member"]
+    tool_wire = {"name": model_name, **({"target_ref": _REF} if forwarded else {})}
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     database = tmp_path / "core/core.sqlite3"
@@ -48,9 +56,11 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
         prompt = last["content"]
         if prompt == "独立轮次":
             return _reply(text="执行槽已释放")
-        assert [tool["function"]["name"] for tool in body["tools"]] == ["write_file"]
+        assert [tool["function"]["name"] for tool in body["tools"]] == [model_name]
         arguments = {"file_path": files[prompt], "content": content}
-        return _reply(calls=[_function(ids[prompt], "write_file", json.dumps(arguments))])
+        if forwarded:
+            arguments = {"ref": _REF, "arguments": arguments}
+        return _reply(calls=[_function(ids[prompt], model_name, json.dumps(arguments))])
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", infer)
@@ -98,7 +108,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
             turn = await read_turn(call, turn_id, target)
             assert turn["error"] == "WAITING_HUMAN_INPUT"
             assert turn["tool_calls"] == [
-                {"call_id": ids[prompt], "name": "write_file", "state": "queued", "error": None}
+                {"call_id": ids[prompt], **tool_wire, "state": "queued", "error": None}
             ]
             request = turn["human_input"]
             assert request == {
@@ -128,7 +138,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
             assert turn["tool_calls"] == [
                 {
                     "call_id": ids[prompt],
-                    "name": "write_file",
+                    **tool_wire,
                     "state": "failed" if "error" in result else "completed",
                     "error": result.get("error"),
                 }
@@ -149,7 +159,8 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
                     "configuration": {
                         **baseline["configuration"],
                         "abilities": [_REF],
-                        "bindings": [{"name": "write_file", "ref": _REF}],
+                        "tool_mode": "override",
+                        "bindings": [] if forwarded else [{"name": "write_file", "ref": _REF}],
                     },
                 },
             )
@@ -159,7 +170,10 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
             await configure_paths(call, write=True)
             await call(_AGENT + "start", agent)
             await call(_AGENT + "ability-grant", {**agent, "ref": _REF})
-            await call(_AGENT + "ability-bind", {**agent, "ref": _REF, "name": "write_file"})
+            if forwarded:
+                await call(_AGENT + "ability-grant", {**agent, "ref": asdict(EXECUTE_TOOL)})
+            else:
+                await call(_AGENT + "ability-bind", {**agent, "ref": _REF, "name": "write_file"})
             await select_write_tool(call, session.session_id)
             denied, response = await wait_for_approval(call, "拒绝")
             assert not (workspace / "denied").exists()
@@ -206,19 +220,21 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
                 db.execute("DROP TRIGGER action_chain_check_turn")
                 db.execute("DROP TRIGGER action_chain_settle_turn")
                 upgrade_controlled_action_chain(db)
-            else:
+            elif version == 20:
                 # v20 的旧继续入口可预约未答的轮次，批准记录仍处于待答状态。
                 db.execute(
                     "UPDATE deliveries SET state = 'resume_queued', error = NULL "
                     "WHERE delivery_id = ?",
                     (waiting["delivery_id"],),
                 )
-            db.execute(f"PRAGMA user_version = {version}")
+            if version is not None:
+                db.execute("ALTER TABLE managed_tool_calls DROP COLUMN target_ref")
+                db.execute(f"PRAGMA user_version = {version}")
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
         async with _edition(manifest, {}) as call:
             with closing(sqlite3.connect(database)) as db:
-                assert db.execute("PRAGMA user_version").fetchone() == (22,)
+                assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
                 assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             restored = await read_turn(call, waiting["turn_id"], other)
             assert restored["human_input"] == waiting["human_input"]

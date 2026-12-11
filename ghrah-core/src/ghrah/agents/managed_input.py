@@ -5,15 +5,17 @@ from dataclasses import dataclass
 from typing import Any
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool
+from ghrah.ability.records import ToolRef
 from ghrah.agents.ask import ASK, ASK_KIND, check_questions
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall
-from ghrah.agents.workspace_approval import APPROVAL_KINDS, approved_plan
+from ghrah.agents.tool_approval import ApprovedPlan, approved_plan
+from ghrah.agents.tool_invocation import ManagedInvocation
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 
-type HumanInputPort = Callable[[], Coroutine[Any, Any, bool]]
+type HumanInputPort = Callable[[str], Coroutine[Any, Any, bool]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,43 +26,51 @@ class InputRequest:
     prompt: dict
 
 
+def needs_input(ref: ToolRef, abilities: AbilityAccess) -> bool:
+    """判断该受管工具是否须先取得人类输入。"""
+    return ref == ASK or abilities.component_tools.approval_kind(ref) is not None
+
+
 async def prepare_input(
     claim: DeliveryClaim,
-    tool: BoundTool,
+    invocation: ManagedInvocation,
     item: LogicalToolCall,
     check: HumanInputPort | None,
     waits: HumanInputs,
     abilities: AbilityAccess,
-) -> InputRequest | dict | None:
+    authorize: Callable[[], None],
+) -> InputRequest | dict | ApprovedPlan:
     """复用已完成的问答，或为受信效果生成需要答复的精确计划。"""
     key = (claim.turn.turn_id, item.step, item.position)
-    if tool.ref == ASK:
+    if invocation.ref == ASK:
         result = waits.result(*key, kind=ASK_KIND)
         if result is not None:
             if "response" in result:
                 result["answers"] = result.pop("response")
             return result
-        await _require_room(claim, check)
-        questions = item.call.arguments["questions"]
+        await _require_channel(check, ASK_KIND)
+        authorize()
+        questions = invocation.arguments["questions"]
         check_questions(questions)
         return InputRequest(ASK_KIND, {"questions": questions})
 
-    kind = APPROVAL_KINDS[tool.ref]
+    kind = abilities.component_tools.approval_kind(invocation.ref)
+    assert kind is not None
     decision = waits.decision(*key, kind=kind)
-    plan_id = approved_plan(decision)[0] if decision is not None else None
-    await _require_room(claim, check)
-    planner = abilities.managed_planner(tool.ref)
-    if planner is None:
-        raise CoreError("ABILITY_DENIED", "Workspace 试算入口已失效")
-    prompt = await planner(claim.run, item.call.arguments)
-    if plan_id is None:
+    approval = approved_plan(decision) if decision is not None else None
+    await _require_channel(check, kind)
+    authorize()
+    address = ManagedCallAddress.claimed(
+        claim, item.step, item.position, invocation.declaration.binding_id
+    )
+    prompt = await abilities.component_tools.plan(invocation.ref, address, invocation.arguments)
+    if approval is None:
         return InputRequest(kind, prompt)
-    if prompt["plan_id"] != plan_id:
-        raise CoreError("WORKSPACE_PLAN_CHANGED", "Workspace 执行计划已改变")
-    approved_plan(decision)
-    return None
+    if prompt["plan_id"] != approval.plan_id:
+        raise CoreError("WORKSPACE_PLAN_CHANGED", "工具执行计划已改变")
+    return approved_plan(decision)
 
 
-async def _require_room(claim: DeliveryClaim, check: HumanInputPort | None) -> None:
-    if claim.turn.message.room is None or check is None or not await check():
-        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "该轮次没有 Room 答复入口")
+async def _require_channel(check: HumanInputPort | None, kind: str) -> None:
+    if check is None or not await check(kind):
+        raise CoreError("HUMAN_INPUT_UNAVAILABLE", "该轮次没有可用的人类输入渠道")

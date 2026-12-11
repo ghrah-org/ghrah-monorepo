@@ -8,21 +8,16 @@ metadata:
 
 # Ability 包开发指南
 
-> Ability 包是 九夏/ghrah 最常用和泛用的扩展点，可以在不改动内核的任何源码的情况下扩展系统的功能
-> Ability 包是 对于当前智能体的常用扩展点的统一收纳，支持通过MCP、Skill、Tool来拓展智能体的行为边界
-> 统一定义扩展的目的之一是为了统一的管理权限，Ability包组的安装，启用，可见，授权，执行是完全分离的
-> 最细的粒度可以控制到哪一个Agent可以看到和使用哪一个具体的脚本或者进行什么具体的行为
-> 本文定义一个 Ability 包的目录结构、开发者的开发范式、如何声明 Operation 与 Skill。本文本身也是Skill形式，可供Agent参考。
-> 本说明文档部分由九夏生成
+> Ability 包汇集 Agent 可获授权的 Operation 与 Skill。Core 以包名、版本和成员键识别每个成员。安装包后，管理员或受信的 Agent 创建流程可以按成员授予权限。绑定为模型工具需要单独配置。
 
 ## 术语
 
 | 术语 | 定义 | 说明 |
 | --- | --- | --- |
 | **Ability** | 能力包组，一种九夏的统一化智能体行为边界拓展包 | 本文中与“Ability 包”“能力包组”同义；一个 Ability 是一个目录，包含 `ability.yaml`，可以带多个 Operation 与多个 Skill |
-| **Operation** | 可以绑定为工具调用的一个具体 `.py` 入口 | 一个 Operation 对应一个工具调用；声明与实现都在 `operations/<键>.py` |
+| **Operation** | 一个具有参数、返回值及执行约束的操作 | 源码包的入口位于 `operations/<键>.py`。MCP 快照保存服务名与远端工具名 |
 | **Skill** | 标准术语；本指南以 Claude Skill 标准为准 | 以 `SKILL.md` 为正文，可带 `references/`、`assets/`、`scripts/`；属于内容型能力，不是 Operation |
-| **MCP** | 标准术语；Model Context Protocol | 本指南以 2026-07-28 版 MCP 规范为基准；MCP 连接包从服务器的 `tools/list` 生成 Operation |
+| **MCP** | 标准术语；Model Context Protocol | MCP 连接包从服务器的 `tools/list` 生成 Operation |
 
 ## 1. 一个包是什么
 
@@ -66,11 +61,11 @@ reporting/
 
 ## 3. `ability.yaml` 的手写字段
 
-定义ability包的元数据，源码包的最小头段：
+定义ability包的元数据，以下是源码包的最小头段。
 
 ```yaml
 format: ghrah.ability-definition
-schema_version: '1'
+schema_version: '2'
 identity:
   namespace: acme
   name: reporting
@@ -82,7 +77,7 @@ description: 生成周报与月报，按模板渲染。
 | 字段 | 必填 | 取值 | 说明 |
 | --- | --- | --- | --- |
 | `format` | 是 | `ghrah.ability-definition` | 固定值 |
-| `schema_version` | 是 | 字符串 `'1'` | 必须带引号；YAML 的整数 `1` 不是 `'1'` |
+| `schema_version` | 是 | 字符串 `'2'` | 使用带引号的版本号 |
 | `identity.namespace` | 是 | `^[a-z][a-z0-9_-]*$` | 身份第一段；`ghrah` 与 `mcp` 保留 |
 | `identity.name` | 否 | `^[a-z][a-z0-9_-]*$` | 源码包可省略；省略时全名退化为 `namespace` |
 | `identity.version` | 是 | `MAJOR.MINOR.PATCH` | 三段十进制，无前导零、无 `v`或者`a`后缀 |
@@ -91,46 +86,49 @@ description: 生成周报与月报，按模板渲染。
 | `origin` | 否 | `source` / `mcp` | 缺省 `source` |
 | `mcp.server` | 条件 | Agentconf `mcp_servers.name` | 仅 `origin: mcp`；不要写 URL、headers 或密钥 |
 
-不要再手写其他顶层字段。`members` 由构建工具生成；`permissions` / `hooks` / `provider_requirements` 之类不要放进 `ability.yaml`。
+顶层字段包含包头和 `members`。权限申请写在各 Operation 的 `data.permissions` 中。
 
 `origin: mcp` 时 `identity.namespace` 固定为 `mcp`，`identity.name` 必填（服务器 slug），并且不能有 `operations/` 或 `skills/`。
 
-## 4. `members` 是生成物
+## 4. `members` 成员清单
 
-`build` 会读取每个 Operation 模块的模型与常量，生成 `members`，写回 `ability.yaml`。开发者不应当手改 `members`；如果yaml失效，（由于 Operation 模块契约改动或新增 `SKILL.md`），可重新 `build`。
+源码包可随包提供 `members` 清单。导入缺少清单的 ZIP 时，Core 从 Operation 模块的静态声明和 Skill 文档生成清单。已有包的两段式成员表在解析时归一。
 
-生成后的结构大致如下（省略了部分契约细节）：
+下面的两个成员属于 `acme.reporting@1.4.0`。Operation 的 `data.path` 指向实现文件，Skill 的 `data.path` 指向正文。外部包的路径以 `<namespace>/<name>/<version>/` 开头。
 
 ```yaml
 members:
-  operations:
-    render:
+  - namespace: acme
+    name: reporting
+    member: acme.reporting.render
+    type: operation
+    version: '1.4.0'
+    ability_type: external
+    data:
       title: Render Report
       description: 按模板渲染一份报告。
-      entry: operations/render.py
-      input_schema: {type: object, additionalProperties: false}   # properties / required 省略
-      output_schema: {type: object, additionalProperties: false}  # properties / required 省略
-      tags: [render, reporting]
-      effects: [filesystem:write]
-      permissions: {fs_write: true, require_hitl: true}
-      resources: {paths: [template, rows]}
+      path: acme/reporting/1.4.0/operations/render.py
+      input_schema: {type: object, additionalProperties: false}
+      output_schema: {type: object, additionalProperties: false}
       execution: {mode: request, timeout_ms: 120000, cancellation: unsupported, on_revoke: drain, retry: never}
       expose: true
-  skills:
-    reporting-guide:
+  - namespace: acme
+    name: reporting
+    member: acme.reporting.reporting-guide
+    type: skill
+    version: '1.4.0'
+    ability_type: external
+    data:
       title: Reporting Guide
       description: 写周报与月报的步骤、模板与检查清单。
-      tags: [reporting]
-      body: {path: skills/reporting-guide/SKILL.md, media_type: text/markdown}
-      assets: {}
-      references: {}
-      scripts: {}
+      path: acme/reporting/1.4.0/skills/reporting-guide/SKILL.md
+      media_type: text/markdown
 ```
 
-- `entry` 永远等于 `operations/<键>.py`。
-- `tags`、`effects`、`permissions`、`execution` 由模块常量生成。
-- 外部包必须随包分发生成好的 `ability.yaml`；安装器会做校验。
-- `ability.lock.yaml` 由安装Ability包时候通过校验生成，包含文件的hash；安装后它在版本目录旁，文件名是 `<version>.lock.yaml`。
+- Core 以 `{"package":"acme.reporting","version":"1.4.0","member":"render"}` 定位该 Operation，每个版本独立授予。
+- `data.expose` 表明 Operation 定义提供直接工具入口。Core 按 Agent 的有效授权决定可发现成员，再按受管契约与实际配置决定是否声明给模型。
+- 安装记录 `<version>.lock.yaml` 核对包文件及摘要。内容变化时发布新版本，由管理员或受信创建策略明确选择。
+- MCP 快照也写 `type: operation`，并以 `data.mcp: {server: demo, tool: render_report}` 声明执行来源。服务器地址和凭据由 Agentconf 配置。
 
 ## 5. Operation
 
@@ -271,7 +269,7 @@ MCP 连接包只声明“用 Agentconf 的解析连接端点”，成员由 `too
 
 ```yaml
 format: ghrah.ability-definition
-schema_version: '1'
+schema_version: '2'
 origin: mcp
 identity:
   namespace: mcp
@@ -289,7 +287,7 @@ mcp:
 - 连接与工具清单按 2026-07-28 版 MCP 规范；`tools/list` 分页取尽。
 - 不要写 `operations/` 或 `skills/`，也不要手写 `members`。
 - `install` / `refresh` 会尝试拉取 `tools/list` 并生成成员；工具集为空时不生成包。
-- 每个工具生成一个 Operation，原始工具名保留在 `mcp.tool`，成员键由工具名规范化得到。
+- 每个工具生成一个 Operation，原始工具名保留在 `data.mcp.tool`，成员键由工具名规范化得到。
 - MCP 成员固定 `expose: true`，可被授予；具体执行能力由运行时决定。
 
 ## 8. 构建、安装与版本

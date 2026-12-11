@@ -25,14 +25,13 @@ class PackageVersion:
     namespace: str
     name: str | None
     version: str
-    origin: Literal["builtin", "installed"]
-    root: Path
+    origin: Literal["builtin", "installed", "component"]
+    root: Path | None
     lock_state: str
     problem: str | None = None
     definition: AbilityDefinition | None = None
     files: dict[str, str] | None = None
     digest: str | None = None
-    shadowed_builtin: bool = False
 
     def read(self, relative: str) -> bytes:
         """按捕获摘要读取一个包内文件。"""
@@ -41,7 +40,7 @@ class PackageVersion:
         if not expected:
             raise ValueError("能力包文件未登记")
         target = self.root
-        if is_link(target):
+        if target is None or is_link(target):
             raise ValueError("能力包目录不可用")
         for segment in path.split("/"):
             target = target / segment
@@ -56,9 +55,9 @@ class PackageVersion:
 
     def available(self) -> bool:
         """校验安装记录和实际版本目录仍与捕获结果一致。"""
-        if self.origin == "builtin":
+        if self.origin != "installed":
             return self.problem is None
-        if self.problem or not self.digest:
+        if self.problem or not self.digest or self.root is None:
             return False
         store = InstalledStore(self.root.parents[2])
         item = store.resolve(self.full_name, self.version)
@@ -124,6 +123,10 @@ def _capture_installed(item: InstalledVersion) -> PackageVersion:
         return replace(row, problem=row.problem or "definition_unreadable")
     if item.lock is None:
         return row
+    if (item.lock.source.kind == "mcp") != (definition.origin == "mcp") or (
+        definition.identity.namespace == "mcp" and definition.origin != "mcp"
+    ):
+        return replace(row, problem="source_conflict")
     try:
         files = collect_files(item.root)
         if files != item.lock.files or tree_digest(files) != item.lock.package_digest:
@@ -136,7 +139,7 @@ def _capture_installed(item: InstalledVersion) -> PackageVersion:
 
 
 def capture_packages(root: Path | None) -> tuple[bool, tuple[PackageVersion, ...]]:
-    """枚举内核件并按安装事实叠加外部版本。"""
+    """先捕获内建定义，再读取安装版本并隔离来源冲突。"""
     rows: dict[tuple[str, str], PackageVersion] = {}
     for path in sorted(BUILTIN_ROOT.glob(f"*/{DEFINITION_FILE_NAME}")):
         definition = parse_definition(path.read_text(encoding="utf-8"), source=path.parent.name)
@@ -170,5 +173,9 @@ def capture_packages(root: Path | None) -> tuple[bool, tuple[PackageVersion, ...
             for item in package.versions:
                 row = _capture_installed(item)
                 key = (row.full_name, row.version)
-                rows[key] = replace(row, shadowed_builtin=key in rows)
+                if key in rows:
+                    continue
+                if row.namespace == "ghrah":
+                    row = replace(row, problem="source_conflict")
+                rows[key] = row
     return installed_available, tuple(rows.values())

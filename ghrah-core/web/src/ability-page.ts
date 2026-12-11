@@ -18,7 +18,7 @@ function errorText(error: unknown): string {
   switch (code) {
     case "ABILITY_DENIED": return "请先授予该能力成员。";
     case "TOOL_UNAVAILABLE": return "当前宿主未装配该成员，或安装版本已发生变化。";
-    case "TOOL_NAME_CONFLICT": return "此 Agent 已使用该工具名称。";
+    case "TOOL_NAME_CONFLICT": return error instanceof Error ? error.message : "工具名称冲突。";
     case "INVALID_ARGUMENT": return "请核对能力成员和工具名称。";
     default: return "能力管理请求失败，请重试。";
   }
@@ -223,15 +223,16 @@ export default defineComponent({
           h("p", { class: "ability-meta" }, `${ref.package} · ${ref.version} · ${item.type}`),
         ]),
         typeof item.data.description === "string" && h("p", item.data.description),
-        h("p", { class: "ability-meta" }, item.conversation ? "需显式授权，且模型须支持纯文本回复" : item.executable ? "已装配执行器"
-          : item.available ? "可授予技能内容" : "当前宿主未装配此成员"),
+        h("p", { class: "ability-meta" }, item.conversation ? "需显式授权，且模型须支持纯文本回复"
+          : item.declarable && !item.managedExecutorRegistered ? "可配置默认工具，执行器当前离线"
+          : item.executable ? "已装配执行器" : item.available ? "可授予技能内容" : "当前宿主未装配此成员"),
         item.type === "skill" ? [
           typeof item.data.path === "string" && h("p", [h("span", "正文 "), h("code", item.data.path)]),
           fact("素材", item.data.assets), fact("参考文档", item.data.references), fact("脚本", item.data.scripts),
         ] : [
           fact("输入参数", item.data.input_schema), fact("返回结果", item.data.output_schema),
           fact("效果", item.data.effects), fact("执行约束", item.data.execution),
-          fact("权限", item.data.permissions),
+          fact("权限", item.data.permissions), fact("MCP 来源", item.data.mcp),
         ],
         item.registered && h("label", [
           "Agent",
@@ -255,7 +256,7 @@ export default defineComponent({
             onClick: () => run(selected.allowed ? "ability-revoke" : "ability-grant", body, readAccess),
           }, selected.allowed ? "撤销授权" : "授予能力"),
           !selected.grantable && h("p", { class: "ability-meta" }, "当前 Agent 的执行条件未满足"),
-          selected.allowed && selected.grantable && item.executable && h("form", { onSubmit: (event: Event) => submit(event, (data) => {
+          selected.allowed && selected.bindable && h("form", { onSubmit: (event: Event) => submit(event, (data) => {
             void run("ability-bind", { ...body, name: String(data.get("name") ?? "") }, readAccess);
           }) }, [
             h("label", ["工具名称", h("input", { name: "name", required: true, value: ref.member })]),

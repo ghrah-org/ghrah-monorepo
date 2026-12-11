@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,7 +98,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       request_id: "tools",
       expected_head: baseline.head_node_id,
       configuration: {
-        ...baseline.configuration, abilities: [sessionInfo],
+        ...baseline.configuration, tool_mode: "override", abilities: [sessionInfo],
         bindings: [{ name: "session_info", ref: sessionInfo }],
       },
     });
@@ -134,6 +134,240 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(tools.nth(1)).toHaveAttribute("data-status", "failed");
   } finally {
     finishReply();
+    await runtime?.stop();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("从 Room 收件分支一次选择三个 FS 工具并保留自定义别名", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-branch-fs-tools-"));
+  const socket = join(directory, "control.sock");
+  const database = join(directory, "agentconf.db");
+  const workspace = join(directory, "workspace");
+  const content = "分支文件标记\n";
+  const names = ["list_directory", "read_file", "search_files"];
+  const fs = (member: string) => ({ package: "ghrah.fs", version: "0.1.0", member });
+  const declarations = new Map<string, { function: { name: string; parameters: object } }[]>();
+  const results = new Map<string, Record<string, unknown>>();
+  const settingsWrites: string[] = [];
+  const model = createServer(async (incoming, response) => {
+    try {
+      let raw = "";
+      for await (const chunk of incoming) raw += chunk;
+      const body = JSON.parse(raw);
+      const messages = body.messages;
+      const last = messages.at(-1);
+      const prompt = messages.findLast((item: { role: string }) => item.role === "user").content;
+      let message;
+      if (last.role === "tool") {
+        const returned = messages.slice(-3);
+        expect(body.tools).toEqual(declarations.get(prompt));
+        expect(returned.map((item: { tool_call_id: string }) => item.tool_call_id))
+          .toEqual(["list", "read", "search"]);
+        results.set(prompt, Object.fromEntries(returned.map(
+          (item: { tool_call_id: string; content: string }) => [item.tool_call_id, JSON.parse(item.content)],
+        )));
+        message = { content: "三个文件工具均已结算" };
+      } else {
+        declarations.set(prompt, body.tools ?? []);
+        const readName = prompt === "通过别名读取" ? "read_note" : "read_file";
+        const batch = [
+          ["list", "list_directory", { dir_path: "." }],
+          ["read", readName, { file_path: "note.txt" }],
+          ["search", "search_files", { path: ".", pattern: "分支文件标记" }],
+        ] as const;
+        message = ["首轮使用模板默认工具", "用默认名读取", "通过别名读取"].includes(prompt)
+          ? { content: null, tool_calls: batch.map(([id, name, args]) => ({
+            id, type: "function", function: { name, arguments: JSON.stringify(args) },
+          })) }
+          : { content: "纯文本已结算" };
+      }
+      response.writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ choices: [{ message }] }));
+    } catch {
+      response.writeHead(400).end();
+    }
+  });
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      model.once("error", reject);
+      model.listen(0, "127.0.0.1", resolve);
+    });
+    const address = model.address();
+    if (!address || typeof address === "string") throw new Error("模型测试端点缺少端口");
+    await execute(join(root, ".venv/bin/python"), ["-c", `
+import sys
+from pathlib import Path
+from agentconf import AgentsConfig
+with AgentsConfig(Path(sys.argv[1])) as config:
+    config.create_provider("browser", "openai", sys.argv[2])
+    config.create_model_endpoint("browser", "fs", "test-fs", "openai.chat_completions")
+`, database, `http://127.0.0.1:${address.port}/v1`]);
+    await mkdir(workspace);
+    const note = join(workspace, "note.txt");
+    await writeFile(note, content);
+    const manifest = await writeAgentconfManifest(directory, database);
+    runtime = await start(manifest, socket);
+
+    async function call(path: string, data: object) {
+      const answer = await request.post(`${runtime!.url}/api/${path}`, { data });
+      expect(answer.ok(), `${path} ${await answer.text()}`).toBe(true);
+      return answer.json();
+    }
+
+    const project = (action: string, data: object) => call(`subject/project/${action}`, data);
+    const { project_id } = await project("project-create", { request_id: "project", name: "分支工具项目" });
+    await project("workspace-attach", {
+      project_id, request_id: "workspace", name: "FS 工作区", path: workspace, expected_revision: 0,
+    });
+    const { template_id } = await call("subject/agent-templates/create", {
+      request_id: "template",
+      config: {
+        namespace: "e2e", name: "branch_fs", endpoint_name: "fs",
+        abilities: [conversation, ...names.map((name) => ({
+          ...fs(name), kind: "operation", default_binding: name,
+        }))],
+      },
+    });
+    const { agent_id } = await project("project-agent-create", {
+      project_id, request_id: "agent", name: "分支工具助手", template_id,
+      template_revision: 1,
+    });
+    const agent = { project_id, agent_id };
+    async function room(name: string, key: string) {
+      const { room_id } = await project("room-create", { project_id, request_id: key, name });
+      const { session_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
+      return { room_id, session_id };
+    }
+    const configured = await room("配置房间", "target");
+    const untouched = await room("独立房间", "other");
+    const workspaceConfig = await project("workspace-agent-get", agent);
+    await project("workspace-agent-configure", {
+      ...agent, expected_revision: workspaceConfig.revision, override: null,
+      read_roots: [workspace], write_roots: [],
+    });
+    const plainSession = { ...agent, session_id: untouched.session_id };
+    const { items: [plainBranch] } = await project("project-agent-chain-branches", plainSession);
+    const plainScope = { ...plainSession, branch_id: plainBranch.branch_id };
+    const plain = await project("project-agent-branch-configuration", plainScope);
+    await project("project-agent-branch-configure", {
+      ...plainScope, request_id: "text-only", expected_head: plain.head_node_id,
+      configuration: { ...plain.configuration, tool_mode: "text_only" },
+    });
+    await project("project-agent-start", agent);
+
+    async function turn(roomId: string, requestId: string, text: string) {
+      const { deliveries: [{ turn_id }] } = await call("project-room/messages", {
+        ...agent, room_id: roomId, client_request_id: requestId, text,
+      });
+      async function current() {
+        const { turns } = await call("project-room/transcript", { project_id, room_id: roomId });
+        return turns.find((row: { turn_id: string }) => row.turn_id === turn_id);
+      }
+      await expect.poll(current).toMatchObject({ state: "completed" });
+      return current();
+    }
+
+    const first = await turn(configured.room_id, "first", "首轮使用模板默认工具");
+    expect(first.tool_calls.map((item: { name: string }) => item.name)).toEqual(names);
+    expect(declarations.get("首轮使用模板默认工具")?.map((item) => item.function.name)).toEqual(names);
+    expect(declarations.get("首轮使用模板默认工具")?.[1]?.function.parameters)
+      .toMatchObject({ required: ["file_path"], properties: { file_path: { type: "string" } } });
+    const session = { ...agent, session_id: configured.session_id };
+    const initial = await project("project-agent-chain-branches", session);
+    const [main] = initial.items;
+    const branch = await project("project-agent-chain-fork", {
+      ...session, branch_id: main.branch_id, node_id: main.head_node_id, name: "FS 收件分支", request_id: "fork",
+    });
+    await call("project-room/default-branch", {
+      ...agent, room_id: configured.room_id, branch_id: branch.branch_id,
+      expected_revision: initial.room_delivery.revision,
+    });
+    const scope = { ...session, branch_id: branch.branch_id };
+    const configuration = () => project("project-agent-branch-configuration", scope);
+    let snapshot = await configuration();
+    expect(snapshot.configuration.tool_mode).toBe("inherit");
+    expect(snapshot.tools.filter((item: { declared: boolean }) => item.declared)).toHaveLength(3);
+    expect(snapshot.tool_candidates.map((item: { aliases: string[] }) => item.aliases)).toEqual(names.map((name) => [name]));
+
+    page.on("request", (outgoing) => {
+      if (outgoing.method() !== "POST") return;
+      const action = new URL(outgoing.url()).pathname.split("/").at(-1) ?? "";
+      if (["project-agent-branch-configure", "project-agent-ability-bind"].includes(action)) {
+        settingsWrites.push(action);
+      }
+    });
+    await page.goto(runtime.url);
+    await page.getByRole("button", { name: "分支工具项目", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+    await page.getByRole("button", { name: "分支工具助手", exact: true }).click();
+    await page.getByRole("combobox", { name: "分支", exact: true }).selectOption(branch.branch_id);
+    await expect(page.getByText("Room 默认分支 · FS 收件分支")).toBeVisible();
+    const form = page.getByRole("region", { name: "分支配置" });
+    const save = form.getByRole("button", { name: "保存分支配置" });
+    await form.getByLabel("分支工具策略").selectOption("override");
+    for (const name of names) await form.getByRole("checkbox", { name: new RegExp(`^${name}\\b`) }).check();
+    await save.click();
+    await expect(form.getByText("已启用，执行端口已登记", { exact: true })).toHaveCount(3);
+    snapshot = await configuration();
+    expect(snapshot.configuration.bindings).toEqual(names.map((name) => ({
+      name, ref: fs(name), binding_id: expect.any(String),
+    })));
+    expect(settingsWrites).toEqual(["project-agent-branch-configure"]);
+    expect(snapshot.tools.map((item: { declared: boolean }) => item.declared)).toEqual([true, true, true]);
+
+    async function verifyFiles(prompt: string, key: string, readName: string) {
+      const completed = await turn(configured.room_id, key, prompt);
+      expect(completed.branch_id).toBe(branch.branch_id);
+      expect(completed.tool_calls).toEqual(["list_directory", readName, "search_files"].map(
+        (name, i) => ({ call_id: ["list", "read", "search"][i], name, state: "completed", error: null }),
+      ));
+      expect(declarations.get(prompt)?.map((item) => item.function.name)).toEqual(
+        ["list_directory", readName, "search_files"],
+      );
+      expect(results.get(prompt)).toMatchObject({
+        list: { entries: [{ name: "note.txt" }] },
+        read: { content },
+        search: { matches: [{ file: note, line: 1, text: content.trim() }] },
+      });
+    }
+    await verifyFiles("用默认名读取", "default", "read_file");
+    expect((await configuration()).last_claim).toMatchObject({
+      exclusive: true, supports_tool_calls: true, declarations: names.map((name) => ({ name })),
+    });
+    await form.getByRole("button", { name: "刷新分支配置" }).click();
+    await expect(form.getByText("已启用，执行端口已登记", { exact: true })).toHaveCount(3);
+
+    const alias = form.getByRole("textbox", { name: "工具名 read_file", exact: true });
+    await alias.fill("list_directory");
+    await save.click();
+    await expect(form.getByRole("alert")).toContainText("ghrah.fs@0.1.0/list_directory");
+    await expect(form.getByRole("alert")).toContainText("ghrah.fs@0.1.0/read_file");
+    expect((await configuration()).configuration.bindings).toEqual(snapshot.configuration.bindings);
+
+    await alias.fill("read_note");
+    await save.click();
+    await expect(form.getByRole("checkbox", { name: /^read_file · read_note/ })).toBeChecked();
+    await expect(form.getByRole("checkbox", { name: /^read_file ghrah\.fs/ })).not.toBeChecked();
+    expect(settingsWrites).toEqual(Array(3).fill("project-agent-branch-configure"));
+    const saved = await configuration();
+    await runtime.stop();
+    runtime = undefined;
+    runtime = await start(manifest, socket);
+    expect((await configuration()).configuration.bindings).toEqual(saved.configuration.bindings);
+    if ((await project("project-agent-get", agent)).runtime.phase === "disabled") {
+      await project("project-agent-start", agent);
+    }
+    await verifyFiles("通过别名读取", "custom", "read_note");
+    await turn(untouched.room_id, "other-text", "独立房间仍然用纯文本");
+    expect(declarations.get("独立房间仍然用纯文本")).toEqual([]);
+    expect((await project("project-agent-branch-configuration", {
+      ...session, branch_id: main.branch_id,
+    })).configuration.bindings).toEqual([]);
+  } finally {
     await runtime?.stop();
     await new Promise<void>((resolve) => model.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });

@@ -8,13 +8,15 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx2
+from ghrah.ability.execution.invocation import HostInvocation, SourceTool
 from ghrah.ability.package.definition import OperationDefinition
 from ghrah.ability.package.sources import PackageVersion
-from ghrah.ability.records import JsonValue, ToolHandler, ToolRef
+from ghrah.ability.records import JsonValue, ToolRef
 from ghrah.agents.directory import AgentRun
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from jsonschema import Draft202012Validator, ValidationError
+from referencing import Registry
 
 from mcp.client import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -93,9 +95,11 @@ class McpTools:
         self,
         servers: Mapping[str, Endpoint],
         source: Callable[[str], ConnectionSnapshot] | None = None,
+        readonly: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         self._servers = dict(servers)
         self._source = source
+        self._readonly = dict(readonly or {})
         self._snapshots: dict[str, ConnectionSnapshot] = {}
 
     def reconfigure(self, reload: Callable[[], bool]) -> bool:
@@ -130,40 +134,37 @@ class McpTools:
                 ClientSession(streams[0], streams[1]) as session,
             ):
                 await session.initialize()
-                tools, cursors, size = [], set(), 0
-                params = None
-                for _ in range(32):
-                    page = await session.list_tools(params=params)
-                    size += len(page.model_dump_json().encode())
-                    tools.extend(page.tools)
-                    if size > 2 << 20 or len(tools) > 2000:
-                        raise CoreError("MCP_UNAVAILABLE", "工具目录超过安装预算")
-                    if page.next_cursor is None:
-                        return tools
-                    if page.next_cursor in cursors:
-                        break
-                    cursors.add(page.next_cursor)
-                    params = PaginatedRequestParams(cursor=page.next_cursor)
+                return await _list_tools(session)
         except CoreError as exc:
             if exc.code != "TOOL_UNAVAILABLE":
                 raise
             raise CoreError("MCP_UNAVAILABLE", "无法发现已配置的 MCP 工具") from None
         except Exception:
             raise CoreError("MCP_UNAVAILABLE", "无法发现已配置的 MCP 工具") from None
-        raise CoreError("MCP_UNAVAILABLE", "MCP 工具分页无效或超过预算")
+
+    def permits(self, operation: OperationDefinition) -> bool:
+        """只接纳部署批准的只读服务器成员。"""
+        member = operation.mcp
+        return (
+            member is not None
+            and member.read_only
+            and member.tool in self._readonly.get(member.server, ())
+        )
 
     def handler(
         self, core: Core, ref: ToolRef, version: PackageVersion, operation: OperationDefinition
-    ) -> ToolHandler | None:
+    ) -> SourceTool | None:
         """关联快照中的 server/tool 与受信端点。"""
         member = operation.mcp
-        if member is None:
+        if member is None or not self.permits(operation):
             return None
         try:
             endpoint = self._snapshot(member.server)
         except CoreError:
             return None
-        validator = Draft202012Validator(operation.input_schema)
+        registry = Registry()
+        validator = Draft202012Validator(operation.input_schema, registry=registry)
+        output = Draft202012Validator(operation.output_schema, registry=registry)
 
         def require_access(run: AgentRun) -> None:
             if not version.available():
@@ -174,13 +175,14 @@ class McpTools:
             ):
                 raise CoreError("ABILITY_DENIED", "MCP 成员授权或实例已撤回")
 
-        async def invoke(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
+        async def invoke(
+            run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation | None = None
+        ) -> JsonValue:
             require_access(run)
             try:
                 validator.validate(arguments)
             except ValidationError as exc:
                 raise CoreError("INVALID_ARGUMENT", "MCP 请求参数不符合快照定义") from exc
-            sent = False
             try:
                 connection = await asyncio.to_thread(endpoint.connect)
                 require_access(run)
@@ -191,22 +193,55 @@ class McpTools:
                     ClientSession(streams[0], streams[1]) as session,
                 ):
                     await session.initialize()
+                    tools = [
+                        item for item in await _list_tools(session) if item.name == member.tool
+                    ]
+                    if (
+                        len(tools) != 1
+                        or not (tools[0].annotations and tools[0].annotations.read_only_hint)
+                        or tools[0].input_schema != operation.input_schema
+                        or (tools[0].output_schema or {}) != operation.output_schema
+                    ):
+                        raise CoreError("MCP_DEFINITION_CHANGED", "远端工具契约与已安装快照不符")
+                    if await asyncio.to_thread(endpoint.connect) != connection:
+                        raise CoreError("MCP_CONFIG_CHANGED", "MCP 连接或凭据已变化")
                     require_access(run)
-                    sent = True
+                    if invocation is not None:
+                        invocation.authorize()
                     response = await session.call_tool(member.tool, arguments=arguments)
             except Exception as exc:
                 if error := _contains_core_error(exc):
                     raise error from None
-                if sent and not member.read_only:
-                    raise CoreError("TOOL_OUTCOME_UNKNOWN", "MCP 写入效果未确认") from None
                 code = "TOOL_TIMEOUT" if isinstance(exc, TimeoutError) else "TOOL_FAILED"
                 raise CoreError(code, "MCP 请求未完成") from None
             outcome = project_result(response)
             if outcome.is_error:
                 raise CoreError("TOOL_FAILED", "MCP 服务报告工具执行失败")
+            if operation.output_schema:
+                if outcome.structured is None or not output.is_valid(outcome.structured):
+                    raise CoreError("INVALID_TOOL_OUTPUT", "MCP 结果不符合已安装契约")
+                return dict(outcome.structured)
             return {"content": outcome.render_for_model()}
 
         return invoke
+
+
+async def _list_tools(session: ClientSession) -> list[Tool]:
+    tools, cursors, size = [], set(), 0
+    params = None
+    for _ in range(32):
+        page = await session.list_tools(params=params)
+        size += len(page.model_dump_json().encode())
+        tools.extend(page.tools)
+        if size > 2 << 20 or len(tools) > 2000:
+            raise CoreError("MCP_UNAVAILABLE", "工具目录超过安装预算")
+        if page.next_cursor is None:
+            return tools
+        if page.next_cursor in cursors:
+            break
+        cursors.add(page.next_cursor)
+        params = PaginatedRequestParams(cursor=page.next_cursor)
+    raise CoreError("MCP_UNAVAILABLE", "MCP 工具分页无效或超过预算")
 
 
 def _contains_core_error(error: BaseException) -> CoreError | None:

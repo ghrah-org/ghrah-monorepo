@@ -24,8 +24,11 @@ manifest = "../subject-project-v2/components/ghrah-subject.toml"
 [components.subject-project-web]
 manifest = "../subject-project-v2/components/subject-project-web.toml"
 
-[components.subject-abilities-web]
-manifest = "../subject-project-v2/components/subject-abilities-web.toml"
+[components.agentconf-settings-web]
+manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
+
+[components.core-ability-web]
+manifest = "../subject-project-v2/components/core-ability-web.toml"
 
 [system]
 python_version = "==3.15.*"
@@ -90,7 +93,7 @@ component = "ghrah-subject"
 definition = "subject-agent-templates"
 
 [services.core-abilities]
-component = "ghrah-subject"
+component = "ghrah-core"
 definition = "core-abilities"
 
 [services.core-abilities.bindings.project-room-messages]
@@ -122,6 +125,7 @@ core-abilities = "core-abilities"
 subject = "subject"
 
 [settings.subject]
+executor_target = "core-abilities"
 template_management = true
 room_chat = true
 workspace_protected_roots = ["~/.agentconf"]
@@ -130,10 +134,8 @@ agentconf_catalog = "/scheme/agentconf/default"
 agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthropic.messages"]
 
 [settings.core-abilities]
+workspace_tool_host = "subject"
 agentconf_mcp = true
-workspace_mount = "/scheme/project/default"
-workspace_write_approval = true
-workspace_shell_approval = true
 
 [projections.observer.web-root]
 kind = "artifact"
@@ -171,6 +173,12 @@ base = "data"
 path = "core-management"
 to = "/data_dir"
 
+[projections.core-abilities.workspace-ability-root]
+kind = "artifact"
+component = "ghrah-subject"
+artifact = "workspace-abilities"
+to = "/workspace_ability_root"
+
 [projections.core-abilities.ability-install-root]
 kind = "instance-path"
 base = "data"
@@ -195,7 +203,7 @@ actions = [
     "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
     "project_agent_ability_unbind", "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status",
-    "project_agent_branch_configuration", "project_agent_branch_configure",
+    "project_agent_branch_configuration", "project_agent_branch_configure", "project_agent_branch_update",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "project_agent_execution_configure", "project_agent_branch_compact",
     "project_agent_branch_compaction_status", "project_agent_message_send",
@@ -219,9 +227,7 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 subject = "core-abilities"
 resource = "subject"
 actions = [
-    "workspace_run_start", "workspace_run_stop", "workspace_file_scope",
-    "workspace_file_write_plan", "workspace_file_write_execute", "workspace_permission_preview",
-    "workspace_shell_execute", "room_attachment_read", "project_agent_turn_admission",
+    "room_attachment_read", "project_agent_turn_admission",
     "project_agent_managed_message_send",
 ]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
@@ -240,7 +246,7 @@ reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-abilities-web", artifact = "agentconf" }
+assets = { component = "agentconf-settings-web", artifact = "agentconf" }
 binding = "agentconf"
 placement = { parent = "subject-settings", slot = "connections" }
 
@@ -248,7 +254,7 @@ placement = { parent = "subject-settings", slot = "connections" }
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-abilities-web", artifact = "core" }
+assets = { component = "core-ability-web", artifact = "core" }
 binding = "ability"
 placement = { parent = "subject-settings", slot = "ability" }
 
@@ -293,3 +299,23 @@ target = "observer"
 register_binding = "registration"
 assets = { component = "subject-project-web", artifact = "subject" }
 placement = { parent = "subject-instance-settings", slot = "settings" }
+
+[services.subject.bindings.workspace-tools]
+path = "/scheme/subject/workspace-tools"
+scheme = "workspace-tools"
+
+[services.core-abilities.bindings.executors]
+path = "/scheme/core/executors"
+scheme = "executors"
+
+[[access]]
+subject = "subject"
+resource = "core-abilities"
+actions = ["register_executor"]
+reason = "Subject 发布发行版核定的 Workspace 执行器"
+
+[[access]]
+subject = "core-abilities"
+resource = "subject"
+actions = ["execute", "plan"]
+reason = "Core 调用已登记的 Subject Workspace 工具"

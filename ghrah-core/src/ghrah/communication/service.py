@@ -1,7 +1,7 @@
 """消息受理、定向队列与一次运行实例的轮次结算。"""
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
@@ -10,7 +10,8 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.directory import AgentRun, require_run, require_session
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.turn_contracts import TurnAdmission
+from ghrah.agents.turn_contracts import BranchAdmission, ModelCandidate, TurnAdmission
+from ghrah.agents.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,
@@ -18,7 +19,7 @@ from ghrah.communication.acceptance import (
     Sender,
     branch_session,
 )
-from ghrah.communication.dispatch import claim_next, scheduling_status
+from ghrah.communication.dispatch import claim_next, model_candidate, scheduling_status
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
@@ -53,9 +54,10 @@ from ghrah.validation import encoded_size, identifier
 class MessageService:
     """由 Core 独占写入消息、接收进度与回复。"""
 
-    def __init__(self, db: sqlite3.Connection) -> None:
+    def __init__(self, db: sqlite3.Connection, abilities: AbilityAccess) -> None:
         self._db, self.action_chains = db, ActionChains(db)
         self._acceptance = MessageAcceptance(db)
+        self.tool_policies = TurnToolPolicies(db, abilities)
         self.controls = TurnControl(db)
         self.human_inputs = HumanInputs(db)
 
@@ -205,11 +207,19 @@ class MessageService:
         return read_turn(self._db, agent_id, turn_id)
 
     def session_turns(
-        self, target: DeliveryTarget, room: RoomAddress | None, *, before: int | None, limit: int
+        self,
+        target: DeliveryTarget,
+        room: RoomAddress | None,
+        *,
+        before: int | None,
+        limit: int,
+        branch_id: str | None = None,
     ) -> tuple[TurnRecord, ...]:
-        """按持久顺序读取会话的一页，限定在指定 Room 或独立会话内。"""
+        """按持久顺序读取会话或指定分支的一页，限定在原投递范围内。"""
         require_session(self._db, target.agent_id, target.session_id)
-        return recent_turns(self._db, room, before, limit, target=target)
+        if branch_id is not None:
+            self.branch_target(target.agent_id, target.session_id, branch_id)
+        return recent_turns(self._db, room, before, limit, target=target, branch_id=branch_id)
 
     def mailbox(
         self, agent_id: str, session_id: str, *, after: int = 0, limit: int = 30
@@ -265,15 +275,22 @@ class MessageService:
         slots: int | SlotLimits = 1,
         allow_shared: bool = False,
         local_branches: tuple[str, ...] = (),
-        admission: TurnAdmission | None = None,
+        admission: TurnAdmission | BranchAdmission | None = None,
         local_deliveries: tuple[DeliveryRecord, ...] = (),
     ) -> DeliveryClaim | None:
         """按槽位上限领取分支队首，兼容入口默认独占。"""
         admission = admission or (TurnAdmission.SHARED if allow_shared else TurnAdmission.EXCLUSIVE)
-        if slots == 1:
+        if slots == 1 and not isinstance(admission, BranchAdmission):
             admission = TurnAdmission.EXCLUSIVE
         claim = claim_next(
-            self._db, self.action_chains, run, slots, admission, local_branches, local_deliveries
+            self._db,
+            self.action_chains,
+            self.tool_policies,
+            run,
+            slots,
+            admission,
+            local_branches,
+            local_deliveries,
         )
         assert claim is None or isinstance(claim, DeliveryClaim)
         return claim
@@ -282,7 +299,7 @@ class MessageService:
         self,
         run: AgentRun,
         slots: SlotLimits,
-        admission: TurnAdmission,
+        admission: TurnAdmission | BranchAdmission,
         local_deliveries: tuple[DeliveryRecord, ...],
         local_compactions: tuple[BranchCompactionLease, ...],
     ) -> DeliveryClaim | BranchCompactionLease | None:
@@ -290,6 +307,7 @@ class MessageService:
         return claim_next(
             self._db,
             self.action_chains,
+            self.tool_policies,
             run,
             slots,
             admission,
@@ -303,13 +321,38 @@ class MessageService:
         self,
         run: AgentRun,
         slots: SlotLimits,
-        admission: TurnAdmission,
+        admission: TurnAdmission | BranchAdmission,
         local_deliveries: tuple[DeliveryRecord, ...],
         local_compactions: tuple[BranchCompactionLease, ...] = (),
     ) -> tuple[int, str | None]:
         """读取实例队列的占用及等待原因。"""
         return scheduling_status(
-            self._db, run, slots, admission, local_deliveries, local_compactions
+            self._db,
+            self.action_chains,
+            self.tool_policies,
+            run,
+            slots,
+            admission,
+            local_deliveries,
+            local_compactions,
+        )
+
+    def model_candidate(
+        self,
+        run: AgentRun,
+        slots: SlotLimits,
+        local_deliveries: tuple[DeliveryRecord, ...],
+        local_compactions: tuple[BranchCompactionLease, ...],
+    ) -> ModelCandidate | None:
+        """取得下一个可能声明工具的候选端点，随后仍须在领取事务内复核。"""
+        return model_candidate(
+            self._db,
+            self.action_chains,
+            self.tool_policies,
+            run,
+            slots,
+            local_deliveries,
+            local_compactions,
         )
 
     def processing_claim(self, run: AgentRun) -> DeliveryClaim | None:
@@ -318,7 +361,15 @@ class MessageService:
         if turn_id is None:
             return None
         turn = self.turn(run.agent_id, turn_id)
-        return DeliveryClaim(run, turn, self.action_chains.claimed_configuration(turn))
+        configuration = self.action_chains.claimed_configuration(turn)
+        policy = self.tool_policies.read(turn_id, configuration)
+        return DeliveryClaim(
+            run,
+            turn,
+            configuration,
+            endpoint_revision=policy.endpoint_revision if policy else None,
+            tool_policy=policy,
+        )
 
     def processing_turn_id(self, run: AgentRun) -> str | None:
         """读取当前实例正在处理的轮次标识。"""
@@ -371,7 +422,12 @@ class MessageService:
         return turn_context(self._db, self.require_claim(claim))
 
     def complete(
-        self, claim: DeliveryClaim, reply: str | None = None, *, expected_head: str | None = None
+        self,
+        claim: DeliveryClaim,
+        reply: str | None = None,
+        *,
+        expected_head: str | None = None,
+        before_settle: Callable[[], None] | None = None,
     ) -> TurnRecord:
         """原子提交请求回复和完成状态，通知只提交完成状态。"""
         with transaction(self._db) as db:
@@ -399,6 +455,8 @@ class MessageService:
                 )
             elif reply is not None:
                 raise CoreError("INVALID_ARGUMENT", "通知无需回复")
+            if before_settle is not None:
+                before_settle()
             db.execute(
                 "UPDATE deliveries SET state = 'completed', reply_message_id = ?, "
                 "finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "

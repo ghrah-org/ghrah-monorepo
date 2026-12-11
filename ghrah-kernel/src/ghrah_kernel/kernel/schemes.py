@@ -56,9 +56,9 @@ class ProviderSchemes:
             )
             for spec in specs
         ]
-        if (
-            len(session.handles) + len(records) > self.kernel.references.max_handles
-            or len(self.kernel.references.nodes) + len(records) > self.kernel.references.max_nodes
+        root_count = len(records)
+        if len(session.handles) + root_count > self.kernel.references.max_handles or (
+            not self.kernel.references.has_capacity(root_count)
         ):
             raise KernelFault("QUOTA_EXCEEDED", "整包发布缺少根引用额度")
         if domain.domain_id in self.kernel.references.domains:
@@ -94,6 +94,10 @@ class ProviderSchemes:
 
     async def open(self, session, meta):
         parent, base, scheme = self.kernel._target(session, meta["base"])
+        with self.kernel.references.hold_open_source(parent):
+            return await self._open(session, parent, base, scheme, meta)
+
+    async def _open(self, session, parent, base, scheme, meta):
         if not parent.can_open:
             raise KernelFault("ACCESS_DENIED", "此引用没有打开子资源的权限")
         path = meta["path"]

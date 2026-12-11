@@ -17,9 +17,8 @@ actions = [
     "ability_choices", "template_list", "template_get",
     "template_revisions", "template_create", "template_update",
     "template_archive", "template_endpoints", "workspace_agent_get",
-    "workspace_agent_configure", "workspace_run_start", "workspace_run_stop",
-    "workspace_file_scope", "workspace_file_write_plan", "workspace_file_write_execute",
-    "workspace_permission_preview", "workspace_shell_execute", "project_agent_list",
+    "workspace_agent_configure",
+    "project_agent_list",
     "project_agent_create", "project_agent_get", "project_agent_update",
     "project_agent_archive", "project_agent_configure", "project_agent_start",
     "project_agent_stop", "project_agent_delete", "project_agent_usage",
@@ -28,7 +27,7 @@ actions = [
     "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
     "project_agent_ability_unbind", "project_agent_context_create", "project_agent_context_compact",
     "project_agent_chain_fork", "project_agent_context_status", "project_agent_branch_configuration",
-    "project_agent_branch_configure", "project_agent_turn_pause", "project_agent_turn_resume",
+    "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
     "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
     "project_agent_branch_compaction_status", "project_agent_turn_admission", "room_member_list",
     "room_member_add", "room_member_remove", "room_chat_send",
@@ -45,7 +44,7 @@ actions = [
 contract = "ghrah.service-lifecycle/v1"
 actions = [
     "publish_ui", "admit", "withdraw",
-    "check_agent_start",
+    "check_agent_start", "publish_executor",
 ]
 
 [schemes.agent-templates]
@@ -137,6 +136,7 @@ project-agent-chain-node = { method = "POST", path = "/api/subject/project/proje
 project-agent-context-create = { method = "POST", path = "/api/subject/project/project-agent-context-create", action = "project_agent_context_create", timeout_ms = 12000 }
 project-agent-context-compact = { method = "POST", path = "/api/subject/project/project-agent-context-compact", action = "project_agent_context_compact", timeout_ms = 12000 }
 project-agent-chain-fork = { method = "POST", path = "/api/subject/project/project-agent-chain-fork", action = "project_agent_chain_fork", timeout_ms = 12000 }
+project-agent-branch-update = { method = "POST", path = "/api/subject/project/project-agent-branch-update", action = "project_agent_branch_update", timeout_ms = 12000 }
 project-agent-context-status = { method = "POST", path = "/api/subject/project/project-agent-context-status", action = "project_agent_context_status", timeout_ms = 12000 }
 project-agent-branch-configuration = { method = "POST", path = "/api/subject/project/project-agent-branch-configuration", action = "project_agent_branch_configuration", timeout_ms = 12000 }
 project-agent-branch-configure = { method = "POST", path = "/api/subject/project/project-agent-branch-configure", action = "project_agent_branch_configure", timeout_ms = 12000, request_body_bytes = 393216 }
@@ -174,3 +174,7 @@ room-member-set-default-branch = { method = "POST", path = "/api/project-room/de
 room-chat-archive-history = { method = "POST", path = "/api/project-room/transcript/archive", action = "room_chat_archive_history" }
 room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond" }
 instance-storage-read = { method = "GET", path = "/api/subject/instance-storage", action = "instance_storage_read" }
+
+[schemes.workspace-tools]
+contract = "ghrah.subject.workspace-tools/v1"
+actions = ["execute", "plan"]

@@ -4,7 +4,8 @@ function requestError(data: unknown, status: number): ObserverRequestError {
   const payload = data !== null && typeof data === "object" ? data : {};
   const code = "error" in payload && typeof payload.error === "string" ? payload.error : undefined;
   const effect = "effect" in payload && typeof payload.effect === "string" ? payload.effect : undefined;
-  return Object.assign(new Error(code ?? `HTTP ${status}`), { code, effect });
+  const message = "message" in payload && typeof payload.message === "string" ? payload.message : undefined;
+  return Object.assign(new Error(message ?? code ?? `HTTP ${status}`), { code, effect });
 }
 
 /** 同源构件路由的统一浏览器入口。 */

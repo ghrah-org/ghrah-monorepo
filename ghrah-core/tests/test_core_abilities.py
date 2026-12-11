@@ -218,7 +218,7 @@ async def test_hard_pause_preserves_unconfirmed_tool_result_without_replaying_ef
             core.messages.default_target(agent, session.session_id),
             Submission("test", "工具"),
         )
-        claim = core.claim_next(run, 2)
+        claim = core.messages.claim(run, slots=2)
         assert claim.turn.delivery.exclusive
         turn = claim.turn
         args = (turn.delivery.branch_id, turn.turn_id, turn.delivery.delivery_id, 1)
@@ -233,7 +233,7 @@ async def test_hard_pause_preserves_unconfirmed_tool_result_without_replaying_ef
             paused = await executing
             assert paused.delivery.state == "paused"
         core.messages.controls.request(agent, TurnControlCommand(*args, "resume"), "resume")
-        resumed = core.claim_next(run, 2)
+        resumed = core.messages.claim(run, slots=2)
         assert resumed.turn.delivery.exclusive
         assert (
             await core.run_claim(resumed, Model(), TurnSignal())

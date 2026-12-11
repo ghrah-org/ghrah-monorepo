@@ -18,10 +18,19 @@ export interface ChainBranch {
   session_id: string;
   name: string;
   head_node_id: string;
+  archived: boolean;
+  is_main: boolean;
+}
+
+export interface DirectoryBranch extends ChainBranch {
+  sessionName: string;
+  delivery: RoomBranchDelivery | null;
 }
 
 export interface RoomBranchDelivery {
   roomId: string;
+  name: string;
+  archived: boolean;
   revision: number;
   active: boolean;
   defaultBranchId: string | null;
@@ -34,10 +43,23 @@ export const nodeLabels: Readonly<Record<string, string>> = {
   summary_adopted: "分支上下文压缩",
 };
 
+export type BranchToolMode = "inherit" | "override" | "text_only";
+
 export interface BranchConfigurationSnapshot {
+  source: string;
+  endpointProfile: Record<string, unknown> | null;
   branch_id: string;
   head_node_id: string;
-  configuration: Record<string, unknown> & { model_endpoint: string | null; system_prompt: string };
+  tools: BranchTool[];
+  tool_candidates: BranchToolCandidate[];
+  tool_selection_editable: boolean;
+  configuration: Record<string, unknown> & {
+    model_endpoint: string | null; system_prompt: string; tool_mode: BranchToolMode;
+    bindings: { name: string; ref: AbilityRef; binding_id?: string }[];
+    model_options: Record<string, unknown>;
+  };
+  endpointLimited: boolean;
+  lastClaim: { declarations: string[]; exclusive: boolean } | null;
 }
 
 export interface ChainNode {
@@ -53,12 +75,37 @@ export interface ChainNode {
   call_id: string | null;
   tool_name: string | null;
   error_code: string | null;
+  model_text?: string | null;
+  fork_reason?: string | null;
+  turn_usage?: BranchUsage | null;
 }
 
-interface AbilityRef {
+export function chainNodeLabel(node: ChainNode): string {
+  if (node.kind === "model_replied" && node.error_code) {
+    return node.error_code === "MODEL_INCOMPLETE" ? "模型响应未完成" : "模型步骤失败";
+  }
+  return nodeLabels[node.kind] ?? node.kind;
+}
+
+type AbilityRef = {
   package: string;
   version: string;
   member: string;
+};
+
+export interface BranchTool {
+  name: string;
+  ref: AbilityRef;
+  declared: boolean;
+  reason: string | null;
+  executor_registered: boolean;
+}
+
+export interface BranchToolCandidate {
+  ref: AbilityRef;
+  aliases: string[];
+  binding_ids: Record<string, string>;
+  executor_registered: boolean;
 }
 
 export interface AgentAbility {
@@ -101,12 +148,26 @@ function rows<T>(input: unknown, decode: (item: unknown) => T) {
   return input.map(decode);
 }
 
-function branch(value: unknown, scope: SessionScope): ChainBranch {
+export function branchRecord(value: unknown, scope?: SessionScope): ChainBranch {
   const data = record(value);
-  if (data.session_id !== scope.session_id) throw new TypeError("分支会话不匹配");
+  if (scope && data.session_id !== scope.session_id) throw new TypeError("分支会话不匹配");
   return {
-    branch_id: text(data.branch_id), session_id: data.session_id,
+    branch_id: text(data.branch_id), session_id: text(data.session_id),
     name: text(data.name), head_node_id: text(data.head_node_id),
+    archived: data.archived === true, is_main: (data.is_main ?? (data.name === "main")) === true,
+  };
+}
+
+function roomDelivery(value: unknown): RoomBranchDelivery | null {
+  if (value == null) return null;
+  const room = record(value);
+  if (typeof room.active !== "boolean" || typeof room.archived !== "boolean") {
+    throw new TypeError("Room 分支投递状态无效");
+  }
+  return {
+    roomId: text(room.room_id), name: text(room.name), archived: room.archived,
+    revision: count(room.revision), active: room.active && !room.archived,
+    defaultBranchId: nullable(room.default_branch_id),
   };
 }
 
@@ -119,6 +180,9 @@ function node(value: unknown, scope: SessionScope): ChainNode {
     parent_node_id: nullable(data.parent_node_id), turn_id: nullable(data.turn_id),
     instance_id: nullable(data.instance_id), call_id: nullable(data.call_id),
     tool_name: nullable(data.tool_name), error_code: nullable(data.error_code),
+    ...(data.model_text !== undefined ? { model_text: nullable(data.model_text) } : {}),
+    ...(data.fork_reason !== undefined ? { fork_reason: nullable(data.fork_reason) } : {}),
+    ...(data.turn_usage !== undefined ? { turn_usage: branchUsage(data.turn_usage) } : {}),
   };
 }
 
@@ -139,16 +203,63 @@ function ability(value: unknown): AgentAbility {
   };
 }
 
+function branchTool(value: unknown): BranchTool {
+  const row = record(value);
+  if (typeof row.declared !== "boolean" || typeof row.executor_registered !== "boolean") {
+    throw new TypeError("分支工具状态无效");
+  }
+  return {
+    name: text(row.name), ref: abilityRef(row.ref), declared: row.declared,
+    reason: nullable(row.reason), executor_registered: row.executor_registered,
+  };
+}
+
+function toolCandidate(value: unknown): BranchToolCandidate {
+  const row = record(value);
+  if (typeof row.executor_registered !== "boolean") throw new TypeError("分支工具候选无效");
+  return {
+    ref: abilityRef(row.ref), aliases: rows(row.aliases, text),
+    binding_ids: Object.fromEntries(Object.entries(record(row.binding_ids ?? {}))
+      .map(([name, id]) => [name, text(id)])),
+    executor_registered: row.executor_registered,
+  };
+}
+
 export function branchConfiguration(value: unknown, branchId: string): BranchConfigurationSnapshot {
   const snapshot = record(value);
   if (snapshot.branch_id !== branchId) throw new TypeError("分支配置回执归属不符");
   const configuration = record(snapshot.configuration);
+  const toolMode = configuration.tool_mode ?? "override";
+  if (toolMode !== "inherit" && toolMode !== "override" && toolMode !== "text_only") {
+    throw new TypeError("分支工具策略无效");
+  }
+  const resolution = snapshot.tool_resolution == null ? null : record(snapshot.tool_resolution);
+  const claimed = snapshot.last_claim == null ? null : record(snapshot.last_claim);
   return {
     branch_id: branchId,
+    source: snapshot.origin === "node" ? "来源为分支配置节点" : "来源为该分支的初始配置",
+    endpointProfile: snapshot.endpoint_profile == null ? null : record(snapshot.endpoint_profile),
     head_node_id: text(snapshot.head_node_id),
+    tools: rows(snapshot.tools, branchTool),
+    tool_candidates: rows(snapshot.tool_candidates, toolCandidate),
+    endpointLimited: resolution?.declaration_limit === "ENDPOINT_TOOLS_UNSUPPORTED",
+    lastClaim: claimed === null ? null : {
+      declarations: rows(claimed.declarations, (value) => text(record(value).name)),
+      exclusive: claimed.exclusive === true,
+    },
+    tool_selection_editable: snapshot.tool_selection_editable === true,
     configuration: {
       ...configuration,
+      bindings: rows(configuration.bindings, (value) => {
+        const binding = record(value);
+        return {
+          name: text(binding.name), ref: abilityRef(binding.ref),
+          ...(binding.binding_id == null ? {} : { binding_id: text(binding.binding_id) }),
+        };
+      }),
+      tool_mode: toolMode,
       model_endpoint: nullable(configuration.model_endpoint),
+      model_options: record(configuration.model_options ?? {}),
       system_prompt: text(configuration.system_prompt),
     },
   };
@@ -158,22 +269,23 @@ export function agentManagerApi(api: ManagementApi) {
   return {
     async branches(scope: SessionScope, signal: AbortSignal) {
       const result = record(await api.call("project-agent-chain-branches", { ...scope }, signal));
-      const room = result.room_delivery == null ? null : record(result.room_delivery);
-      if (room && (typeof room.active !== "boolean" || typeof room.archived !== "boolean")) {
-        throw new TypeError("Room 分支投递状态无效");
-      }
-      const delivery: RoomBranchDelivery | null = room && {
-        roomId: text(room.room_id), revision: count(room.revision),
-        active: room.active === true && room.archived === false,
-        defaultBranchId: nullable(room.default_branch_id),
-      };
-      return { items: rows(result.items, (item) => branch(item, scope)), delivery };
+      return { items: rows(result.items, (item) => branchRecord(item, scope)), delivery: roomDelivery(result.room_delivery) };
     },
-    async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode>> {
+    async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<DirectoryBranch>> {
+      const result = record(await api.call("project-agent-chain-branches", { ...scope, cursor }, signal));
+      return { items: rows(result.items, (item) => {
+        const row = record(item);
+        return { ...branchRecord(row), sessionName: text(row.session_name), delivery: roomDelivery(row.room_delivery) };
+      }), next: nullable(result.next_cursor), revision: null };
+    },
+    async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode> & { usage: BranchUsage | null }> {
       const result = record(await api.call("project-agent-chain-history", { ...scope, branch_id, before }, signal));
-      return { items: rows(result.items, (item) => node(item, scope)), next: nullable(result.next_cursor), revision: null };
+      return {
+        items: rows(result.items, (item) => node(item, scope)), next: nullable(result.next_cursor),
+        revision: null, usage: branchUsage(result.usage),
+      };
     },
-    async node(scope: SessionScope, node_id: string, signal: AbortSignal) {
+    async node(scope: BranchScope, node_id: string, signal: AbortSignal) {
       const result = node(await api.call("project-agent-chain-node", { ...scope, node_id }, signal), scope);
       if (result.node_id !== node_id) throw new TypeError("节点标识不匹配");
       return result;
@@ -224,7 +336,7 @@ export function createdContext(value: unknown): AgentSession {
 }
 
 export function forkedBranch(value: unknown, scope: SessionScope, nodeId: string): ChainBranch {
-  const result = branch(value, scope);
+  const result = branchRecord(value, scope);
   if (result.head_node_id !== nodeId) throw new TypeError("分支起点不匹配");
   return result;
 }
@@ -255,7 +367,7 @@ export interface BranchUsage {
 }
 
 function branchUsage(value: unknown): BranchUsage | null {
-  if (value === undefined) return null;
+  if (value == null) return null;
   const row = record(value);
   return {
     calls: count(row.calls), measuredCalls: count(row.measured_calls),

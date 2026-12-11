@@ -41,6 +41,10 @@ class UpgradeCheck:
         (root / "user").mkdir()
         (root / "tmp").mkdir()
         self.records: dict = {}
+        self.boot_sets: dict[str, set[str]] = {}
+        self.policy: tuple[str, str, str, int] | None = None
+        self.fixed_chat = self.data / "agent-room" / "chat.sqlite3"
+        self.fixed_history: bytes | None = None
 
     def cli(self, *args: str, document: bool = False, error: str | None = None) -> dict:
         """执行一次正式 CLI 命令并把输出留在证据目录。"""
@@ -98,7 +102,14 @@ class UpgradeCheck:
             self.records[label]["toolchain_error"] = state.get("error")
         else:
             assert receipts[-1]["event"] == "ready", receipts
-            assert receipts[-1]["service_count"] == (13 if initial else 12), receipts
+            expected = self.boot_sets[generation]
+            if self.policy is not None and not initial:
+                expected = expected - {self.policy[0]}
+            ready = receipts[-1]
+            assert ready["service_count"] == len(expected), receipts
+            assert {
+                key for key, service in ready["services"].items() if service["phase"] == "ready"
+            } == expected, receipts
         return state
 
     def stop(self, started: dict, label: str) -> None:
@@ -127,39 +138,56 @@ class UpgradeCheck:
             rows = connection.execute(
                 "SELECT service, component, definition, enabled FROM boot_policy"
             ).fetchall()
-        assert rows == [("room-composer", "ghrah-subject", "room-composer", 0)], rows
+        assert rows == [self.policy], rows
         return rows
 
-    def verify_data(self, started: dict, project: str, marker: Path, label: str) -> None:
-        """从运行中的安装代回读项目、Room 和 Workspace 记录。"""
+    def verify_data(self, started: dict, project: str, room: str, marker: Path, label: str) -> None:
+        """从运行中的安装代回读项目、Project Room 与 Workspace。"""
         address = started["addresses"]["observer"]
         routes = "/api/subject/project/"
         items = request(address, routes + "project-list", {})["items"]
         assert any(item["project_id"] == project for item in items), items
+        rooms = request(address, routes + "room-list", {"project_id": project})["items"]
+        assert any(item["room_id"] == room for item in rooms), rooms
         mounts = request(address, routes + "workspace-list", {"project_id": project})
         assert str(marker.parent) in json.dumps(mounts, ensure_ascii=False), mounts
         assert marker.read_text() == "workspace retained\n"
-        messages = json.dumps(request(address, "/api/room/chat"), ensure_ascii=False)
-        assert messages.count(REPLY) == 1 and "正式代换代样本" in messages, messages
         services = self.cli("upgrade", "service", "status", document=True)["result"]
-        assert services["room-composer"]["enabled"] is False
-        assert services["room-composer"]["phase"] == "stopped"
+        assert self.policy is not None
+        policy_service = self.policy[0]
+        if policy_service in services:
+            assert services[policy_service]["enabled"] is False
+            assert services[policy_service]["phase"] == "stopped"
+        if "room" in services:
+            messages = json.dumps(request(address, "/api/room/chat"), ensure_ascii=False)
+            assert messages.count(REPLY) == 1 and "正式代换代样本" in messages, messages
+        else:
+            request(address, "/api/room/chat", expected=404)
+            if self.fixed_history is not None:
+                assert self.fixed_chat.read_bytes() == self.fixed_history
         self.records[label]["business"] = {
             "project": project,
-            "room_replies": 1,
+            "project_room": room,
             "workspace": "retained",
+            "fixed_room": "readable" if "room" in services else "absent",
         }
         self.records[label]["boot_policy"] = self.override()
 
     def update(self, release: Path) -> str:
         """更新停止实例并返回实际选择的安装代。"""
-        return self.cli("update", "upgrade", "--release", str(release), document=True)["generation"]
+        generation = self.cli("update", "upgrade", "--release", str(release), document=True)[
+            "generation"
+        ]
+        self.boot_sets[generation] = set(read_plan(release)["boot"])
+        return generation
 
-    def use(self, release: Path, generation: str, project: str, marker: Path, label: str) -> None:
+    def use(
+        self, release: Path, generation: str, project: str, room: str, marker: Path, label: str
+    ) -> None:
         """显式选择并启动指定代，随后验证业务数据并正常停机。"""
         assert self.update(release) == generation
         started = self.start(generation, label)
-        self.verify_data(started, project, marker, label)
+        self.verify_data(started, project, room, marker, label)
         self.stop(started, label)
         assert self.selected() == (generation, generation)
 
@@ -167,20 +195,31 @@ class UpgradeCheck:
         """运行干净首装、成功升级及三类故障场景。"""
         assert not self.data.exists()
         a_id = self.cli("install", "upgrade", "--release", str(a), document=True)["generation"]
-        interpreter = self.instance / "current" / "env" / ".venv" / "bin" / "python"
-        subprocess.run(
-            [str(interpreter), "-I", str(Path(__file__).with_name("release_smoke.py"))],
-            env=self.env,
-            check=True,
-        )
+        baseline = read_plan(a)
+        self.boot_sets[a_id] = set(baseline["boot"])
+        legacy_room = "room" in self.boot_sets[a_id]
+        policy_service = "room-composer" if legacy_room else "subject-agent-templates"
+        definition = baseline["services"][policy_service]["definition"]
+        self.policy = (policy_service, definition["component"], definition["id"], 0)
+        if legacy_room:
+            interpreter = self.instance / "current" / "env" / ".venv" / "bin" / "python"
+            subprocess.run(
+                [str(interpreter), "-I", str(Path(__file__).with_name("release_smoke.py"))],
+                env=self.env,
+                check=True,
+            )
         first = self.start(a_id, "clean_install", initial=True)
         address = first["addresses"]["observer"]
         routes = "/api/subject/project/"
         assert request(address, routes + "project-list", {})["items"] == []
-        assert REPLY not in json.dumps(request(address, "/api/room/chat"), ensure_ascii=False)
         project = request(
             address, routes + "project-create", {"name": "正式代验收", "request_id": "upgrade"}
         )["project_id"]
+        room = request(
+            address,
+            routes + "room-create",
+            {"project_id": project, "name": "换代项目 Room", "request_id": "upgrade-room"},
+        )["room_id"]
         workspace = self.root / "workspace"
         workspace.mkdir()
         marker = workspace / "probe.txt"
@@ -197,33 +236,28 @@ class UpgradeCheck:
             routes + "workspace-attach",
             {**mount, "path": str(workspace), "request_id": "mount"},
         )
-        request(
-            address,
-            "/api/room/chat",
-            {"text": "正式代换代样本", "client_request_id": "upgrade-turn"},
-        )
-        for _ in range(160):
-            if REPLY in json.dumps(request(address, "/api/room/chat"), ensure_ascii=False):
-                break
-            time.sleep(0.15)
+        if legacy_room:
+            self.seed_fixed_history(address)
         else:
-            raise TimeoutError("未收到用于换代验证的 Room 回复")
-        self.cli("upgrade", "service", "disable", "room-composer")
+            request(address, "/api/room/chat", expected=404)
+        self.cli("upgrade", "service", "disable", policy_service)
         self.override()
         self.stop(first, "clean_install")
+        if legacy_room:
+            self.fixed_history = self.fixed_chat.read_bytes()
 
         check = self.cli("update", "upgrade", "--release", str(b), "--check", document=True)
         b_id = check["candidate"]
         assert check["current"] == a_id and b_id != a_id
-        self.use(b, b_id, project, marker, "upgrade")
-        self.use(a, a_id, project, marker, "restore_baseline")
+        self.use(b, b_id, project, room, marker, "upgrade")
+        self.use(a, a_id, project, room, marker, "restore_baseline")
 
         corrupt, _ = self.variant(b, "corrupt")
         (corrupt / "components" / "ghrah-kernel" / "manifest.json").write_text("{}")
         self.cli("update", "upgrade", "--release", str(corrupt), error="摘要")
         assert self.selected() == (a_id, a_id)
         again = self.start(a_id, "preflight_rejected")
-        self.verify_data(again, project, marker, "preflight_rejected")
+        self.verify_data(again, project, room, marker, "preflight_rejected")
         self.stop(again, "preflight_rejected")
 
         blocked, plan = self.variant(b, "port-blocked")
@@ -237,7 +271,7 @@ class UpgradeCheck:
             self.start(blocked_id, "before_ready_failure", fail=True)
         assert self.selected() == (a_id, a_id)
         resumed = self.start(a_id, "automatic_rollback")
-        self.verify_data(resumed, project, marker, "automatic_rollback")
+        self.verify_data(resumed, project, room, marker, "automatic_rollback")
         self.stop(resumed, "automatic_rollback")
 
         business, plan = self.variant(b, "business-failure")
@@ -254,17 +288,36 @@ class UpgradeCheck:
         self.records["after_ready_failure"]["business_http_status"] = 404
         self.override()
         self.stop(failed, "after_ready_failure")
-        self.use(a, a_id, project, marker, "explicit_rollback")
+        self.use(a, a_id, project, room, marker, "explicit_rollback")
+
+    def seed_fixed_history(self, address: str) -> None:
+        """为带固定 Room 的旧安装代生成一条可验证的聊天记录。"""
+        assert REPLY not in json.dumps(request(address, "/api/room/chat"), ensure_ascii=False)
+        request(
+            address,
+            "/api/room/chat",
+            {"text": "正式代换代样本", "client_request_id": "upgrade-turn"},
+        )
+        for _ in range(160):
+            if REPLY in json.dumps(request(address, "/api/room/chat"), ensure_ascii=False):
+                return
+            time.sleep(0.15)
+        raise TimeoutError("未收到用于换代验证的 Room 回复")
 
     def variant(self, release: Path, name: str) -> tuple[Path, dict]:
         """从 B 派生故障用副本，并给它独立的安装代身份。"""
         target = self.root / name
         shutil.copytree(release, target, symlinks=True)
         plan_path = target / "runtime-plan.json"
-        plan = json.loads(plan_path.read_text())
+        plan = read_plan(target)
         plan["version"] += f".{name}"
         write_json(plan_path, plan)
         return target, plan
+
+
+def read_plan(release: Path) -> dict:
+    """读取发布目录的运行描述。"""
+    return json.loads((release / "runtime-plan.json").read_text(encoding="utf-8"))
 
 
 def read_events(path: Path) -> list[dict]:

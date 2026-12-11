@@ -1,0 +1,66 @@
+kind = "distribution"
+schema = 3
+id = "core-minimal"
+version = "0.3.0-alpha.1"
+description = "由独立 Core 提供受管 Agent 轮次和工具登记。"
+
+[components.ghrah-core]
+manifest = "../subject-project-v2/components/ghrah-core.toml"
+
+[components.ghrah-kernel]
+manifest = "../subject-project-v2/components/ghrah-kernel.toml"
+
+[components.ghrah-service-manager]
+manifest = "../subject-project-v2/components/ghrah-service-manager.toml"
+
+[system]
+python_version = "==3.15.*"
+names = "names"
+
+[system.kernel]
+component = "ghrah-kernel"
+artifact = "wheel"
+
+[boot]
+enabled = ["names", "core-runtime"]
+
+[services.names]
+component = "ghrah-kernel"
+definition = "definition"
+
+[services.core-runtime]
+component = "ghrah-core"
+definition = "core-runtime"
+
+[services.core-runtime.dependencies]
+names = "names"
+
+[services.core-runtime.bindings.runtime]
+path = "/scheme/core/runtime"
+scheme = "runtime"
+
+[services.core-runtime.bindings.registry]
+path = "/scheme/core/executors"
+scheme = "registry"
+
+[services.core-runtime.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
+
+[settings.core-runtime]
+model_url = "http://127.0.0.1:11434/v1/chat/completions"
+model_name = "local-model"
+# 由部署填写受信成员和脚本的精确引用及包摘要。
+execution_trust = { python_readonly = [], skill_scripts = [] }
+
+[projections.core-runtime.data-dir]
+kind = "instance-path"
+base = "data"
+path = "core"
+to = "/data_dir"
+
+[projections.core-runtime.ability-install-root]
+kind = "instance-path"
+base = "data"
+path = "abilities"
+to = "/ability_install_root"

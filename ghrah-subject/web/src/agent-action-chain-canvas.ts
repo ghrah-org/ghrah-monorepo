@@ -1,7 +1,7 @@
 import type { PropType } from "vue";
 import { computed, defineComponent, h, nextTick, onMounted, ref, useId, watch } from "vue";
 import type { ChainNode } from "./agent-manager-client.ts";
-import { nodeLabels } from "./agent-manager-client.ts";
+import { chainNodeLabel } from "./agent-manager-client.ts";
 import { layoutActionChain, NODE_HEIGHT, NODE_WIDTH } from "./agent-action-chain-layout.ts";
 import { actionChainCanvasStyles } from "./agent-action-chain-styles.ts";
 
@@ -10,7 +10,8 @@ const legend = [
   { key: "turn", label: "轮次" }, { key: "problem", label: "失败或中断" },
 ] as const;
 
-function category(kind: string) {
+function category({ kind, error_code }: ChainNode) {
+  if (error_code && (kind === "model_replied" || kind === "tool_returned")) return "problem";
   if (kind.startsWith("model_")) return "model";
   if (kind.startsWith("tool_")) return "tool";
   if (kind === "turn_failed" || kind === "turn_interrupted") return "problem";
@@ -67,10 +68,10 @@ export const ActionChainCanvas = defineComponent({
               key: edge.toId, class: ["ac-edge", edge.dashed && "ac-edge--dashed"], d: edge.path, "aria-hidden": "true",
             })),
             ...layout.nodes.map(({ node, x, y }) => {
-              const label = `${nodeLabels[node.kind] ?? node.kind}${node.tool_name ? ` · ${node.tool_name}` : ""}`;
+              const label = `${chainNodeLabel(node)}${node.tool_name ? ` · ${node.tool_name}` : ""}`;
               const time = new Date(node.recorded_at).toLocaleTimeString("zh-CN");
               return h("g", {
-                key: node.node_id, class: ["ac-node", `ac-kind-${category(node.kind)}`],
+                key: node.node_id, class: ["ac-node", `ac-kind-${category(node)}`],
                 transform: `translate(${x}, ${y - NODE_HEIGHT / 2})`, tabindex: 0, role: "button",
                 "aria-label": label, "aria-description": time, "aria-pressed": props.selected === node.node_id,
                 onClick: (event: MouseEvent) => select(event, node.node_id),

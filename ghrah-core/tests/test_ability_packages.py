@@ -5,8 +5,7 @@ from runpy import run_path
 
 import pytest
 import yaml
-from ghrah.ability.builtin.fs_tools import WORKSPACE_READ_TOOLS, FilesystemScope, FilesystemTools
-from ghrah.ability.package import library as library_module
+from ghrah.ability.execution.trust import ExecutablePin
 from ghrah.ability.package.sources import capture_packages
 from ghrah.ability.records import AbilityPackage, ToolSpec
 from ghrah.agents.managed_effects import DIRECTED_SEND
@@ -25,48 +24,29 @@ def install_fixture():
     return run_path(str(Path(__file__).parent / "fixtures/install_ability.py"))["install_fixture"]
 
 
-def test_only_builtin_workspace_reads_are_available_to_managed_turns(tmp_path, monkeypatch):
-    async def approve(*_):
-        return True
-
-    async def workspace(_run):
-        pytest.fail("发布阶段不应读取 Agent 的运行范围")
-
-    write = ToolRef("ghrah.fs", "0.1.0", "write_file")
-    scopes = {"agent": FilesystemScope(tmp_path, writable=True)}
-    with open_core(tmp_path / "core.sqlite3") as core:
-        with closing(
-            AbilityLibrary(core, None, core_tools, filesystem=FilesystemTools(scopes, approve))
-        ):
-            assert not any(core.abilities.trusted_managed(ref) for ref in WORKSPACE_READ_TOOLS)
-        filesystem = FilesystemTools(
-            scopes, approve, workspace=workspace, workspace_active=lambda _agent: True
-        )
-        with closing(AbilityLibrary(core, None, core_tools, filesystem=filesystem)) as library:
-            assert all(core.abilities.trusted_managed(ref) for ref in WORKSPACE_READ_TOOLS)
-            assert core.abilities.executable(write)
-            assert not core.abilities.trusted_managed(write)
-            available, rows = capture_packages(None)
-            shadowed = tuple(
-                replace(row, origin="installed", shadowed_builtin=True)
-                if (row.full_name, row.version) == (write.package, write.version)
-                else row
-                for row in rows
-            )
-            monkeypatch.setattr(
-                library_module, "capture_packages", lambda _root: (available, shadowed)
-            )
-            assert library.reload()
-            assert not any(core.abilities.trusted_managed(ref) for ref in WORKSPACE_READ_TOOLS)
+def test_core_without_subject_has_no_workspace_package(tmp_path):
+    with (
+        open_core(tmp_path / "core.sqlite3") as core,
+        closing(AbilityLibrary(core, None, core_tools)),
+    ):
+        ref = ToolRef("ghrah.fs", "0.1.0", "read_file")
+        assert not core.abilities.catalog.has_member(ref)
+        assert not core.abilities.managed_declarable(ref)
 
 
 async def test_installed_versions_load_verified_python_and_skill(tmp_path, install_fixture):
     root = tmp_path / "installed"
     older_path = install_fixture(root, "0.2.0")
-    install_fixture(root, "0.10.0")
+    newer_path = install_fixture(root, "0.10.0")
+    pins = frozenset(
+        ExecutablePin(
+            ToolRef("example.report", path.name, "render"), tree_digest(collect_files(path))
+        )
+        for path in (older_path, newer_path)
+    )
     database = tmp_path / "core.sqlite3"
     with open_core(database, templates=(AgentTemplate("local"),)) as core:
-        library = AbilityLibrary(core, root, core_tools)
+        library = AbilityLibrary(core, root, core_tools, python_readonly=pins)
         try:
             groups = library.groups()
             assert groups["format"] == "ghrah.ability-control.package-groups.v1"
@@ -76,10 +56,8 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
                 "ghrah.ability-builder",
                 "ghrah.cluster",
                 "ghrah.core",
-                "ghrah.fs",
                 "ghrah.human_input",
                 "ghrah.project_message",
-                "ghrah.shell",
             ]
             external = groups["groups"][0]
             assert external["latest_version"] == "0.10.0"
@@ -95,7 +73,9 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
             run = core.agents.attach_run(agent.agent_id, "run-1")
             for idx, version in enumerate(("0.2.0", "0.10.0")):
                 ref = ToolRef("example.report", version, "render")
+                assert library.member_status(ref, agent.agent_id) is None
                 core.abilities.grant(agent.agent_id, ref)
+                assert library.member_status(ref, agent.agent_id) == "operation"
                 tool = core.abilities.bind(agent.agent_id, f"render_{idx}", ref)
                 assert await core.abilities.execute(run, tool, {"text": "a"}) == {
                     "text": version + "a"
@@ -108,6 +88,9 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
                 await core.abilities.execute(run, older, {"text": "a"})
             library.reload()
             assert library.groups()["groups"][0]["versions"][0]["problem"] == "lock_digest_mismatch"
+            assert library.member_status(older.ref, agent.agent_id) is None
+            assert library.member(older.ref)["problem"] == "lock_digest_mismatch"
+            assert core.abilities.explain(agent.agent_id, older.ref).allowed
             assert [tool.name for tool in core.abilities.tools(run)] == ["render_1"]
             lock_path = older_path.parent / "0.2.0.lock.yaml"
             files = collect_files(older_path)
@@ -127,7 +110,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
             library.close()
 
     with open_core(database) as core:
-        library = AbilityLibrary(core, root, core_tools)
+        library = AbilityLibrary(core, root, core_tools, python_readonly=pins)
         try:
             assert library.groups()["groups"][0]["versions"][0]["problem"] == "definition_changed"
             assert all(
@@ -153,9 +136,7 @@ def test_missing_install_lock_is_visible_but_cannot_be_used(tmp_path, install_fi
             library.close()
 
 
-def test_v1_installed_definitions_and_mcp_snapshots_keep_their_member_types(
-    tmp_path, install_fixture
-):
+def test_v1_installed_definitions_and_mcp_snapshots_share_operation_type(tmp_path, install_fixture):
     root = tmp_path / "installed"
     path = install_fixture(root, "1.0.0")
     definition = path / "ability.yaml"
@@ -199,16 +180,27 @@ def test_v1_installed_definitions_and_mcp_snapshots_keep_their_member_types(
             mcp=McpLock(fetched_at=original.installed_at, stale=False),
         ),
     )
-    with open_core(tmp_path / "core.sqlite3") as core:
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
         library = AbilityLibrary(core, root, core_tools)
         try:
             operation_ref = ToolRef("example.report", "1.0.0", "render")
             mcp_ref = ToolRef("mcp.demo", "1.0.0", "render")
             assert library.member(operation_ref)["type"] == "operation"
             assert library.member_status(operation_ref) == "operation"
-            assert library.member(mcp_ref)["data"]["tool"] == "remote_render"
-            assert library.member(mcp_ref)["type"] == "mcp"
-            assert library.member_status(mcp_ref) is None
+            member = library.member(mcp_ref)
+            assert member["data"]["mcp"]["tool"] == "remote_render"
+            assert member["type"] == "operation" and member["member_source"] == "mcp"
+            assert member["grantable"] and not member["executable"] and not member["declarable"]
+            assert "axes" not in member
+            agent = core.agents.create("甲", "local")
+            assert library.member_status(mcp_ref, agent.agent_id) is None
+            core.abilities.apply_template_grants(agent.agent_id, (mcp_ref,))
+            assert library.member_status(mcp_ref, agent.agent_id) == "operation"
+            core.abilities.revoke(agent.agent_id, mcp_ref)
+            core.abilities.apply_template_grants(agent.agent_id, (mcp_ref,))
+            assert library.member_status(mcp_ref, agent.agent_id) is None
+            assert not core.abilities.granted_members(agent.agent_id)
+            assert library.member_status(mcp_ref) == "operation"
         finally:
             library.close()
 
@@ -244,7 +236,7 @@ def test_core_catalog_recovers_previously_omitted_members_without_resetting_gran
             assert not core.abilities.explain(agent.agent_id, ref).allowed
 
 
-def test_only_hosted_builtin_directed_message_is_trusted_for_managed_effects(tmp_path, monkeypatch):
+def test_only_hosted_builtin_directed_message_is_trusted_for_managed_effects(tmp_path):
     async def send(_run, _arguments):
         return None
 
@@ -263,13 +255,33 @@ def test_only_hosted_builtin_directed_message_is_trusted_for_managed_effects(tmp
                 ToolRef("ghrah.cluster", "0.1.0", "send_message")
             )
 
-            _, rows = capture_packages(None)
-            shadowed = tuple(
-                replace(row, origin="installed", shadowed_builtin=True)
-                if (row.full_name, row.version) == (DIRECTED_SEND.package, DIRECTED_SEND.version)
-                else row
-                for row in rows
-            )
-            monkeypatch.setattr(library_module, "capture_packages", lambda _root: (True, shadowed))
-            assert library.reload()
-            assert not core.abilities.trusted_managed_effect(DIRECTED_SEND)
+
+def test_installed_identity_cannot_replace_builtin_on_first_load(tmp_path, install_fixture):
+    root = tmp_path / "installed"
+    source = install_fixture(root, "0.1.0")
+    index = source / "ability.yaml"
+    raw = yaml.safe_load(index.read_text())
+    raw["identity"].update(namespace="ghrah", name="core")
+    for member in raw["members"]:
+        member.update(namespace="ghrah", name="core")
+        member["member"] = member["member"].replace("example.report.", "ghrah.core.")
+        member["data"]["path"] = member["data"]["path"].replace("example/report/", "ghrah/core/")
+    index.write_text(yaml.safe_dump(raw))
+    files = collect_files(source)
+    lock = read_lock(source.parent / "0.1.0.lock.yaml")
+    target = root / "ghrah/core/0.1.0"
+    target.parent.mkdir(parents=True)
+    source.rename(target)
+    write_lock(
+        target.parent / "0.1.0.lock.yaml",
+        replace(lock, files=files, package_digest=tree_digest(files)),
+    )
+
+    with (
+        open_core(tmp_path / "core.sqlite3") as core,
+        closing(AbilityLibrary(core, root, core_tools)) as library,
+    ):
+        info = ToolRef("ghrah.core", "0.1.0", "session_info")
+        assert library.member(info)["member_source"] == "builtin"
+        assert core.abilities.managed_declarable(info)
+        assert not core.abilities.catalog.has_member(ToolRef("ghrah.core", "0.1.0", "render"))

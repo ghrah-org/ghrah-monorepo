@@ -38,17 +38,20 @@ def _publish(core):
 
 
 @pytest.mark.parametrize("decision", ["responded", "cancelled", "expired", "abort", "orphaned"])
+@pytest.mark.parametrize("independent", [False, True], ids=["room", "independent"])
 async def test_durable_input_releases_slot_and_reloads_original_call(
-    tmp_path, monkeypatch, decision
+    tmp_path, monkeypatch, decision, independent
 ):
     database = tmp_path / "core.sqlite3"
-    room, other = RoomAddress("project", "room"), RoomAddress("project", "other")
+    room = None if independent else RoomAddress("project", "room")
+    other = RoomAddress("project", "other")
     clock = [1000]
     monkeypatch.setattr(human_input, "time", lambda: clock[0])
     tool_results = []
     model_calls = []
 
-    async def available():
+    async def available(kind):
+        assert kind == ASK_KIND
         return True
 
     class Model:
@@ -72,6 +75,12 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
                 None,
                 (ToolCall("original-call", "ask", {"questions": _QUESTIONS}),),
             )
+
+    def pending(core):
+        requests = core.messages.human_inputs
+        if room is None:
+            return requests.latest(agent, session_id, first.turn_id, kind=ASK_KIND)
+        return requests.pending(room, (first.turn_id,), kind=ASK_KIND)[first.turn_id]
 
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         for ref in (ASK, _DIALOGUE):
@@ -97,6 +106,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
             {
                 **snapshot["configuration"],
                 "abilities": [ref],
+                "tool_mode": "override",
                 "bindings": [{"name": "ask", "ref": ref}],
             },
             "select-ask",
@@ -118,8 +128,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         claim = core.claim_next(run, 1)
         parked = await core.run_claim(claim, Model(), TurnSignal(), human_input=available)
         assert parked.delivery.error == "WAITING_HUMAN_INPUT"
-        pending = core.messages.human_inputs.pending(room, (first.turn_id,), kind=ASK_KIND)
-        request = pending[first.turn_id]
+        request = pending(core)
         request_id = request["request_id"]
         control = (first.delivery.branch_id, first.turn_id, first.delivery.delivery_id, 1)
         with pytest.raises(CoreError) as failure:
@@ -155,6 +164,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
                 value,
                 kind=ASK_KIND,
                 normalize=ask_answers,
+                turn_id=first.turn_id,
             )
 
         run = core.agents.attach_run(agent, "next-instance")
@@ -164,7 +174,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
             assert inputs.result(first.turn_id, 1, 0, kind=ASK_KIND)["status"] == expected
             return
         if decision != "expired":
-            assert inputs.pending(room, (first.turn_id,), kind=ASK_KIND)[first.turn_id] == request
+            assert pending(core) == request
             assert core.claim_next(run, 1) is None
         answers = [{"id": "choice", "selected": ["b", "a"]}, {"id": "text", "text": "说明"}]
         payload = answers if decision == "responded" else None

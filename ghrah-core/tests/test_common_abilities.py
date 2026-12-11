@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 from runpy import run_path
 
@@ -9,9 +10,13 @@ from aiohttp import web
 from ghrah.ability.package.import_mcp import read_mcp_declaration
 from ghrah.ability.package.installer import install_package, prepare_mcp
 from ghrah.ability.package.lock import read_lock
+from ghrah.ability.system_entries import EXECUTE_TOOL
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolResult
+from ghrah.chat.actor import Message
 from ghrah_core import open_core
 from ghrah_core.ability.builtin.core_tools import core_tools
-from ghrah_core.ability.builtin.fs_tools import FilesystemScope, FilesystemTools
 from ghrah_core.ability.package.library import AbilityLibrary
 from ghrah_core.ability.records import AbilityPackage, ToolRef, ToolSpec
 from ghrah_core.agents.directory import AgentTemplate
@@ -21,76 +26,6 @@ from ghrah_core.communication.records import DeliveryState
 from ghrah_core.communication.submission import Submission
 from ghrah_core.errors import CoreError
 from ghrah_core.mcp.runtime import Endpoint, McpTools
-
-
-async def test_filesystem_respects_scopes_and_rechecks_approval(tmp_path):
-    root = tmp_path / "workspace"
-    root.mkdir()
-    note = root / "note.txt"
-    note.write_text("first\nsecond\n")
-    (root / "linked").symlink_to(tmp_path / "outside")
-    (tmp_path / "outside").write_text("outside")
-    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
-        agent = core.agents.create("甲", "test")
-        run = core.agents.attach_run(agent.agent_id, "run-1")
-        key = ToolRef("ghrah.fs", "0.1.0", "write_file")
-
-        async def approve(_run, _operation, paths):
-            assert all(Path(path).is_relative_to(root.resolve()) for path in paths)
-            if revoke:
-                core.abilities.revoke(agent.agent_id, key)
-            return allow
-
-        scopes = {agent.agent_id: FilesystemScope(root, writable=True)}
-        library = AbilityLibrary(
-            core, None, core_tools, filesystem=FilesystemTools(scopes, approve)
-        )
-        try:
-
-            async def call(operation, arguments):
-                ref = ToolRef("ghrah.fs", "0.1.0", operation)
-                core.abilities.grant(agent.agent_id, ref)
-                return await core.abilities.execute_granted(run, ref, arguments)
-
-            content = await call("read_file", {"file_path": "note.txt", "offset": 1, "limit": 1})
-            assert content["content"] == "2: second"
-            result = await call("list_directory", {"dir_path": ".", "limit": 1})
-            assert result["entries"][0]["name"] == "note.txt"
-            assert (
-                len((await call("search_files", {"path": ".", "pattern": "sec.nd"}))["matches"])
-                == 1
-            )
-            for path in ("linked", "../outside"):
-                with pytest.raises(CoreError):
-                    await call("read_file", {"file_path": path})
-            allow = revoke = False
-            with pytest.raises(CoreError, match="未获批准"):
-                await call("write_file", {"file_path": "write.txt", "content": "写入"})
-            assert not (root / "write.txt").exists()
-            allow = revoke = True
-            with pytest.raises(CoreError, match="授权已改变"):
-                await call("write_file", {"file_path": "write.txt", "content": "写入"})
-            assert not (root / "write.txt").exists()
-            revoke = False
-            await call("write_file", {"file_path": "write.txt", "content": "写入"})
-            assert (root / "write.txt").read_text() == "写入"
-            await call(
-                "edit_file", {"file_path": "write.txt", "old_str": "写入", "new_str": "更新"}
-            )
-            await call(
-                "move_file", {"source_path": "write.txt", "destination_path": "sub/next.txt"}
-            )
-            assert (root / "sub" / "next.txt").read_text() == "更新"
-            await call("delete_file", {"file_path": "sub/next.txt"})
-            assert not (root / "sub" / "next.txt").exists()
-            other = core.agents.create("乙", "test")
-            other_run = core.agents.attach_run(other.agent_id, "run-2")
-            read_ref = ToolRef("ghrah.fs", "0.1.0", "read_file")
-            core.abilities.grant(other.agent_id, read_ref)
-            with pytest.raises(CoreError, match="文件权限不足"):
-                await core.abilities.execute_granted(other_run, read_ref, {"file_path": "note.txt"})
-        finally:
-            library.close()
 
 
 async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_path):
@@ -233,6 +168,7 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
     root = tmp_path / "installed"
     fixtures["install_mcp_fixture"](root)
     calls = []
+    schema_changed = False
 
     async def endpoint(request):
         if request.method == "DELETE":
@@ -254,7 +190,11 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
             calls.append(value)
             if value == "slow":
                 await asyncio.sleep(0.7)
-            result = {"content": [{"type": "text", "text": value}], "isError": value == "failed"}
+            result = {
+                "content": [{"type": "text", "text": value}],
+                "structuredContent": {"content": value},
+                "isError": value == "failed",
+            }
         elif method == "tools/list":
             assert message.get("params", {}).get("cursor") in {None, "second-page"}
             result = {
@@ -264,10 +204,15 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                         "inputSchema": {
                             "type": "object",
                             "properties": {"text": {"type": "string"}},
-                            "required": ["text"],
+                            "required": ["text", "extra"] if schema_changed else ["text"],
                             "additionalProperties": False,
                         },
                         "annotations": {"readOnlyHint": True},
+                        "outputSchema": {
+                            "type": "object",
+                            "properties": {"content": {"type": "string"}},
+                            "required": ["content"],
+                        },
                     }
                 ]
             }
@@ -286,12 +231,16 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
         with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("test"),)) as core:
             agent = core.agents.create("甲", "test")
             run = core.agents.attach_run(agent.agent_id, "run-1")
-            mcp = McpTools({"demo": Endpoint(f"http://127.0.0.1:{unused_tcp_port}/mcp")})
+            mcp = McpTools(
+                {"demo": Endpoint(f"http://127.0.0.1:{unused_tcp_port}/mcp")},
+                readonly={"demo": frozenset({"render_document"})},
+            )
             library = AbilityLibrary(core, root, core_tools, mcp=mcp)
             try:
                 ref = ToolRef("mcp.demo", "1.0.0", "render")
                 core.abilities.grant(agent.agent_id, ref)
-                assert library.member_status(ref) == "mcp"
+                assert library.member_status(ref) == "operation"
+                assert library.member(ref)["member_source"] == "mcp"
                 for value in ("one", "two"):
                     result = await core.abilities.execute_granted(run, ref, {"text": value})
                     assert result == {"content": value}
@@ -312,6 +261,50 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                     "initialize",
                     "slow",
                 ]
+                core.abilities.grant(agent.agent_id, ref)
+                core.abilities.grant(agent.agent_id, EXECUTE_TOOL)
+                core.abilities.grant(agent.agent_id, ToolRef("ghrah.core", "0.1.0", "conversation"))
+                (session,) = core.agents.sessions(agent.agent_id)
+                target = core.messages.default_target(agent.agent_id, session.session_id)
+
+                class Forward:
+                    managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+                    async def step_for_turn(self, inputs, tools, call_id):
+                        assert [tool.ref for tool in tools] == [EXECUTE_TOOL]
+                        if isinstance(inputs[-1], Message):
+                            return MeteredReply(
+                                call_id,
+                                "test",
+                                "model",
+                                None,
+                                None,
+                                None,
+                                (
+                                    ToolCall(
+                                        "mcp-origin",
+                                        EXECUTE_TOOL.member,
+                                        {
+                                            "ref": asdict(ref),
+                                            "arguments": {"text": "managed"},
+                                        },
+                                    ),
+                                ),
+                            )
+                        assert inputs[-1] == ToolResult("mcp-origin", {"content": "managed"})
+                        return "完成"
+
+                core.messages.accept_external("viewer", target, Submission("mcp", "MCP"))
+                assert (
+                    await core.run_claim(core.claim_next(run, 1), Forward(), TurnSignal())
+                ).reply.text == "完成"
+                schema_changed = True
+                with pytest.raises(CoreError) as changed:
+                    await core.abilities.execute_granted(run, ref, {"text": "must-not-dispatch"})
+                assert changed.value.code == "MCP_DEFINITION_CHANGED"
+                assert "must-not-dispatch" not in calls
+                schema_changed = False
+                core.abilities.revoke(agent.agent_id, ref)
                 source = tmp_path / "mcp-source"
                 source.mkdir()
                 header = yaml.safe_load((root / "mcp/demo/1.0.0/ability.yaml").read_text())
@@ -325,9 +318,13 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 lock = read_lock(root / "mcp/demo/2.0.0.lock.yaml")
                 assert lock.mcp and not lock.mcp.stale
                 library.reload()
-                assert (
-                    library.member_status(ToolRef("mcp.demo", "2.0.0", "render_document")) == "mcp"
-                )
+                new_ref = ToolRef("mcp.demo", "2.0.0", "render_document")
+                assert library.member_status(new_ref) == "operation"
+                assert library.member_status(new_ref, agent.agent_id) is None
+                snapshot = yaml.safe_load((root / "mcp/demo/2.0.0/ability.yaml").read_text())
+                (member,) = snapshot["members"]
+                assert member["type"] == "operation" and "axes" not in member
+                assert member["data"]["mcp"]["tool"] == "render_document"
             finally:
                 library.close()
     finally:

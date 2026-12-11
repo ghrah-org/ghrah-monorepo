@@ -15,8 +15,8 @@ from ghrah.agents.directory import AgentRun
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message, ModelError
 from ghrah.chat.content import ContentBlock
+from ghrah_core.project_runtime.project_model import ProjectTextModel
 from ghrah_kernel.payloads import encode_payload
-from ghrah_subject.agent_runtime.project_model import ProjectTextModel
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 
@@ -169,12 +169,13 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             other_scope = await branch(call, other_session)
             selection = {
                 "abilities": [_READ_REF, _EFFECT_REF],
-                "bindings": [
-                    {"name": ref["member"], "ref": ref} for ref in (_READ_REF, _EFFECT_REF)
-                ],
+                "tool_mode": "override",
+                "bindings": [{"name": _READ_REF["member"], "ref": _READ_REF}],
             }
             await configure(call, scope, "selected", **selection)
-            await configure(call, other_scope, "unselected", abilities=[], bindings=[])
+            await configure(
+                call, other_scope, "unselected", tool_mode="override", abilities=[], bindings=[]
+            )
             await call(_AGENT + "start", agent)
             text = await send(call, other, "unselected", "未选择")
             await _wait_state(database, text, "completed")
@@ -188,6 +189,11 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             )
             text_disabled = await send(call, other, "disabled-provider", "已禁用工具调用")
             await _wait_state(database, text_disabled, "completed")
+            endpoint_limited = await call(_AGENT + "branch-configuration", other_scope)
+            assert endpoint_limited["tool_resolution"]["declaration_limit"] == (
+                "ENDPOINT_TOOLS_UNSUPPORTED"
+            )
+            assert endpoint_limited["last_claim"]["declarations"] == []
 
             turn_id = await send(call, room, "tool", "读取两次")
             await asyncio.wait_for(following.wait(), 5)
@@ -285,6 +291,89 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             if body.get("messages", [{}])[-1].get("tool_call_id") == "call_b"
         ]
         assert len(followups) == 2 and followups[0] == followups[1]
+    finally:
+        await runner.cleanup()
+
+
+async def test_real_managed_tool_counts_do_not_limit_a_model_step_or_turn(tmp_path):
+    first = [f"first-{index}" for index in range(10)]
+    second = [f"second-{index}" for index in range(3)]
+    observations = {}
+
+    async def infer(request):
+        messages = (await request.json())["messages"]
+        start = max(index for index, item in enumerate(messages) if item["role"] == "user")
+        prompt = messages[start]["content"]
+        ids = [item["tool_call_id"] for item in messages[start + 1 :] if item["role"] == "tool"]
+        observations.setdefault(prompt, []).append(ids)
+        if not ids:
+            return _reply(calls=[_function(call_id) for call_id in first])
+        if prompt == "重复调用":
+            return _reply(calls=[_function(first[0])])
+        if ids == first:
+            return _reply(calls=[_function(call_id) for call_id in second])
+        assert ids == [*first, *second]
+        return _reply(text="全部工具已完成")
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        database = tmp_path / "core/core.sqlite3"
+        async with _edition(manifest, {}) as call:
+            agent, ((room, session), _) = await _create_agent(call, workspace)
+            await call(_AGENT + "ability-grant", {**agent, "ref": _READ_REF})
+            await call(_AGENT + "ability-bind", {**agent, "ref": _READ_REF, "name": "session_info"})
+            scope = {**agent, "session_id": session.session_id}
+            (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
+            scope["branch_id"] = branch["branch_id"]
+            await call(_AGENT + "start", agent)
+
+            async def send(key, prompt, state):
+                result = await call(
+                    _SEND,
+                    {**agent, "room_id": room.room_id, "client_request_id": key, "text": prompt},
+                )
+                turn_id = result["deliveries"][0]["turn_id"]
+                await _wait_state(database, turn_id, state)
+                transcript = await call(
+                    _READ, {"project_id": room.project_id, "room_id": room.room_id}
+                )
+                return next(turn for turn in transcript["turns"] if turn["turn_id"] == turn_id)
+
+            result = await send("multi-batch", "多批调用", "completed")
+            assert result["reply"]["text"] == "全部工具已完成"
+            assert result["tool_calls"] == [
+                {"call_id": key, "name": "session_info", "state": "completed", "error": None}
+                for key in [*first, *second]
+            ]
+            assert observations["多批调用"] == [[], first, [*first, *second]]
+
+            duplicate = await send("duplicate", "重复调用", "failed")
+            assert duplicate["error"] == "INVALID_TOOL_SEQUENCE"
+            assert [item["call_id"] for item in duplicate["tool_calls"]] == first
+            assert observations["重复调用"] == [[], first]
+
+            baseline = await call(_AGENT + "branch-configuration", scope)
+            assert baseline["configuration"]["max_iterations"] == -1
+            await call(
+                _AGENT + "branch-configure",
+                {
+                    **scope,
+                    "expected_head": baseline["head_node_id"],
+                    "request_id": "single-model-request",
+                    "configuration": {**baseline["configuration"], "max_iterations": 1},
+                },
+            )
+            limited = await send("limited", "限制模型请求", "failed")
+            assert limited["error"] == "TURN_BUDGET_EXHAUSTED"
+            assert [item["call_id"] for item in limited["tool_calls"]] == first
+            assert observations["限制模型请求"] == [[]]
     finally:
         await runner.cleanup()
 

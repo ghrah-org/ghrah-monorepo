@@ -2,6 +2,13 @@ kind = "distribution"
 schema = 3
 id = "agent-room"
 version = "0.3.0-alpha.1"
+description = "独立的固定 Agent 聊天示例，包含 Observer、Room、输入框和模型配置。"
+
+[components.ghrah-agent-room-example]
+manifest = "component.toml"
+
+[components.ghrah-agentconf-client]
+manifest = "../subject-project-v2/components/ghrah-agentconf-client.toml"
 
 [components.ghrah-core]
 manifest = "../subject-project-v2/components/ghrah-core.toml"
@@ -21,6 +28,9 @@ manifest = "../subject-project-v2/components/ghrah-subject.toml"
 [components.subject-project-web]
 manifest = "../subject-project-v2/components/subject-project-web.toml"
 
+[components.agentconf-settings-web]
+manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
+
 [system]
 python_version = "==3.15.*"
 names = "names"
@@ -30,14 +40,14 @@ component = "ghrah-kernel"
 artifact = "wheel"
 
 [boot]
-enabled = ["names", "agent-runtime", "observer", "room", "room-composer"]
+enabled = ["names", "agent-runtime", "observer", "room", "room-composer", "agentconf-client"]
 
 [services.names]
 component = "ghrah-kernel"
 definition = "definition"
 
 [services.agent-runtime]
-component = "ghrah-subject"
+component = "ghrah-agent-room-example"
 definition = "agent-runtime"
 
 [services.agent-runtime.dependencies]
@@ -51,6 +61,14 @@ scheme = "agent"
 path = "/scheme/message/default"
 scheme = "message"
 
+[services.agentconf-client]
+component = "ghrah-agentconf-client"
+definition = "agentconf-client"
+
+[services.agentconf-client.bindings.agentconf]
+path = "/scheme/agentconf/default"
+scheme = "agentconf"
+
 [services.observer]
 component = "ghrah-observer-backend"
 definition = "definition"
@@ -63,7 +81,7 @@ path = "/observer"
 scheme = "observer"
 
 [services.room]
-component = "ghrah-subject"
+component = "ghrah-agent-room-example"
 definition = "room"
 
 [services.room.dependencies]
@@ -74,7 +92,7 @@ path = "/room/default"
 scheme = "room"
 
 [services.room-composer]
-component = "ghrah-subject"
+component = "ghrah-agent-room-example"
 definition = "room-composer"
 
 [services.room-composer.dependencies]
@@ -118,13 +136,21 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-project-web", artifact = "subject" }
+assets = { component = "ghrah-agent-room-example", artifact = "web" }
 binding = "chat"
 
 [integrations.observer.room-composer]
 feature = "web"
 target = "observer"
 register_binding = "registration"
-assets = { component = "subject-project-web", artifact = "subject" }
+assets = { component = "ghrah-agent-room-example", artifact = "web" }
 binding = "composer"
 placement = { parent = "room", slot = "composer" }
+
+[integrations.observer.agentconf-client]
+feature = "web"
+target = "observer"
+register_binding = "registration"
+assets = { component = "agentconf-settings-web", artifact = "agentconf" }
+binding = "agentconf"
+placement = { parent = "room", slot = "connections" }

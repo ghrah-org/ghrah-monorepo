@@ -12,8 +12,6 @@ _ALIASES = {
     "ability.access": "ghrah.ability.access",
     "ability.builtin": "ghrah.ability.builtin",
     "ability.builtin.core_tools": "ghrah.ability.builtin.core_tools",
-    "ability.builtin.fs_paths": "ghrah.ability.builtin.fs_paths",
-    "ability.builtin.fs_tools": "ghrah.ability.builtin.fs_tools",
     "ability.catalog": "ghrah.ability.catalog",
     "ability.content": "ghrah.ability.content",
     "ability.package": "ghrah.ability.package",

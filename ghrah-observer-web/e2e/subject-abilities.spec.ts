@@ -17,14 +17,19 @@ test("实例设置在 Core Ability 和 Subject Agent 模板之间切换", async 
     const install = (version: string) => promisify(execFile)(join(root, ".venv/bin/python"), [
       join(root, "ghrah-core/tests/fixtures/install_ability.py"), installRoot, version,
     ], { cwd: root });
+    await install("1.0.0");
+    const lock = await readFile(join(installRoot, "example/report/1.0.0.lock.yaml"), "utf8");
+    const digest = lock.match(/^package_digest: (sha256:[0-9a-f]{64})$/m)?.[1];
+    if (!digest) throw new Error("测试执行许可缺少包摘要");
     const sample = await readFile(join(root, "examples/subject-abilities.toml"), "utf8");
     await writeFile(manifest, sample.replaceAll("../ghrah-", `${root}ghrah-`)
       .replace('".ghrah-data/subject-project"', JSON.stringify(join(directory, "subject")))
       .replace('".ghrah-data/abilities"', JSON.stringify(installRoot))
       .replace('".ghrah-data/core-management"', JSON.stringify(coreData))
+      .replace("[settings.core-abilities]\n",
+        `[settings.core-abilities]\nexecution_trust = { python_readonly = [{ package = "example.report", version = "1.0.0", member = "render", digest = "${digest}" }] }\n`)
       .replace("[settings.agentconf-client]\n",
         `[settings.agentconf-client]\nagentconf_db_path = ${JSON.stringify(join(directory, "agentconf.db"))}\n`));
-    await install("1.0.0");
     await promisify(execFile)(join(root, ".venv/bin/python"), ["-c", `
 import sys
 from pathlib import Path
@@ -85,13 +90,13 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     };
     const initialChoices = await choices();
     expect(initialChoices).toEqual(expect.arrayContaining([
-      expect.objectContaining({ package: "example.report", version: "1.0.0", member: "render", kind: "operation" }),
+      expect.objectContaining({ package: "example.report", version: "1.0.0", member: "render", kind: "operation", declarable: true }),
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "report-guide", kind: "skill" }),
       expect.objectContaining({ package: "ghrah.core", member: "session_info", kind: "operation" }),
       expect.objectContaining({ package: "ghrah.core", member: "conversation", requirement: "conversation_model", executable: false }),
       expect.objectContaining({ package: "ghrah.core", member: "end_task", executable: true }),
-      expect.objectContaining({ package: "ghrah.fs", member: "read_file", executable: false, requirement: "filesystem_scope" }),
-      expect.objectContaining({ package: "ghrah.fs", member: "write_file", executable: false, requirement: "filesystem_write_approval" }),
+      expect.objectContaining({ package: "ghrah.fs", member: "read_file", executable: true }),
+      expect.objectContaining({ package: "ghrah.fs", member: "write_file", executable: true }),
     ]));
 
     const entry = page.locator(".project-profile .instance-menu-trigger");
@@ -174,6 +179,12 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     await expect(dialog.locator(".ability-section-head")).toHaveCount(0);
     await dialog.getByRole("group", { name: "排序" }).getByRole("button", { name: "成员数" }).click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
+    const discoveryVersion = coreCard.getByRole("button", { name: /^0\.2\.0/ });
+    await discoveryVersion.click();
+    await coreCard.getByRole("button", { name: "search_skills", exact: true }).click();
+    await expect(coreCard.getByRole("heading", { name: "search_skills", exact: true })).toBeVisible();
+    await discoveryVersion.click();
+    await coreCard.getByRole("button", { name: /^0\.1\.0/ }).click();
     for (const member of ["conversation", "end_task"]) {
       await coreCard.getByRole("button", { name: member, exact: true }).click();
       const memberDetail = coreCard.getByRole("region", { name: "能力成员详情" });
@@ -237,8 +248,11 @@ description: Test notes
     expect(updatedChoices).toContainEqual(expect.objectContaining({
       package: "test-notes", version: "0.1.0", member: "test-notes", kind: "skill",
     }));
-    expect(updatedChoices).toContainEqual(expect.objectContaining({
+    expect(updatedChoices).not.toContainEqual(expect.objectContaining({
       package: "example.report", version: "1.1.0", member: "render", kind: "operation",
+    }));
+    expect(updatedChoices).toContainEqual(expect.objectContaining({
+      package: "example.report", version: "1.1.0", member: "report-guide", kind: "skill",
     }));
 
     await templateNav.click();
@@ -263,8 +277,10 @@ description: Test notes
     }
     await editor.getByRole("checkbox", { name: "session_info Operation" }).check();
     await editor.getByText("ghrah.fs · 0.1.0", { exact: true }).click();
-    await editor.getByRole("checkbox", { name: "read_file Operation 需要文件访问范围" }).check();
-    await expect(editor.getByRole("checkbox", { name: "write_file Operation 需要可写文件范围和审批" })).toBeEnabled();
+    await editor.getByRole("checkbox", { name: "read_file Operation" }).check();
+    await editor.getByRole("checkbox", { name: "默认绑定 read_file" }).check();
+    await editor.getByLabel("默认工具名 read_file").fill("inspect_file");
+    await expect(editor.getByRole("checkbox", { name: "write_file Operation" })).toBeEnabled();
     await editor.getByText("test-notes · 0.1.0", { exact: true }).click();
     await editor.getByRole("checkbox", { name: "test-notes Skill" }).check();
 
@@ -283,7 +299,7 @@ description: Test notes
     await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toBeVisible();
     await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
     await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
-    await expect(selected.getByText("需要文件访问范围", { exact: true })).toBeVisible();
+    await expect(selected.getByLabel("默认工具名 read_file")).toHaveValue("inspect_file");
     await editor.getByRole("textbox", { name: "系统提示词" }).fill("第二个修订");
     await editor.getByRole("button", { name: "保存模板" }).click();
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v2" })).toBeVisible();
@@ -336,6 +352,7 @@ description: Test notes
     await expect(abilityNav).toBeEnabled();
     await abilityNav.click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
+    await coreCard.getByRole("button", { name: /^0\.1\.0/ }).click();
     await coreCard.getByRole("button", { name: "session_info", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "解除绑定" })).toBeVisible();
     await dialog.getByRole("button", { name: "撤销授权" }).click();
@@ -361,7 +378,7 @@ components = [
     "${root}ghrah-observer-backend/component.toml",
     "${root}ghrah-observer-web/component.toml",
     "${root}ghrah-web-style/component.toml",
-    "${root}ghrah-subject/core-management.toml",
+    "${root}ghrah-core/core-management.toml",
 ]
 
 [ready_dependencies]
@@ -389,6 +406,7 @@ resource = "core-abilities"
 actions = [
   "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list",
   "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+  "ability_bindings", "ability_bindings_replace",
   "catalog_import_status",
 ]
 `);

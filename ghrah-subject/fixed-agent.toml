@@ -4,12 +4,12 @@ version = "0.3.0a0"
 
 [build]
 backend = "uv"
-member = "ghrah-subject"
+member = "ghrah-agent-room-example"
 depends_on = ["ghrah-core", "ghrah-kernel"]
 outputs = ["dist/*.whl"]
 
 [providers.agent-runtime]
-module = "ghrah_subject.agent_runtime"
+module = "ghrah_agent_room_example.agent"
 provider = "agent"
 kind = "agent"
 config = "agent.toml"

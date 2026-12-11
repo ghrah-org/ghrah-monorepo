@@ -16,6 +16,7 @@ const FAILURES: Readonly<Record<string, string>> = {
   MODEL_TIMEOUT: "模型请求超时",
   MODEL_RATE_LIMITED: "模型端点暂时限流",
   MODEL_ACCESS_DENIED: "模型端点拒绝访问",
+  MODEL_CONFIGURATION_REQUIRED: "请在模型配置中添加或修复当前端点，再发送消息",
   REPLY_TOO_LARGE: "模型回复超过当前显示限制",
 };
 
@@ -37,6 +38,9 @@ const styles = `
 .room-chat .room-who { font-size:var(--ghrah-ui-font-size-secondary, 0.8125rem); font-weight:600;
   color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)); margin-bottom:var(--ghrah-ui-space-text-2, 0.25em) }
 .room-chat .room-state { font-size:var(--ghrah-ui-font-size-body, 0.875rem); color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)) }
+.room-chat details { margin-block-start:0.5em }
+.room-chat summary { cursor:pointer }
+.room-chat details[open] { max-block-size:45vh; overflow:auto }
 `;
 
 function turnRow(turn: ChatTurn, agent: string) {
@@ -100,6 +104,11 @@ export default defineComponent({
         h("header", [
           h("h2", current?.agent_name ?? "对话"),
           disconnected.value && h("p", { role: "status", class: "room-state" }, "Agent 暂不可用，正在重连。"),
+          slots.connections && h("details", [
+            h("summary", "模型配置"),
+            current?.model_endpoint && h("p", { class: "room-state" }, ["本 Room 使用端点 ", h("code", current.model_endpoint)]),
+            slots.connections(),
+          ]),
         ]),
         h("div", { class: "room-history", role: "log", "aria-label": "对话记录", tabindex: 0 }, history),
         slots.composer?.(scope),

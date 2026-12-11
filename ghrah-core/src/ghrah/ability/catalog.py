@@ -38,6 +38,17 @@ class AbilityCatalog:
             is not None
         )
 
+    def tool_spec(self, ref: ToolRef) -> ToolSpec | None:
+        """读取精确成员已登记的工具描述与参数。"""
+        row = self._db.execute(
+            "SELECT description, parameters FROM ability_members "
+            "WHERE (package, version, member) = (?, ?, ?)",
+            (ref.package, ref.version, ref.member),
+        ).fetchone()
+        if row is None:
+            return None
+        return ToolSpec(ref.member, row["description"], json.loads(row["parameters"]))
+
     def install(
         self,
         package: AbilityPackage,
@@ -92,6 +103,16 @@ class AbilityCatalog:
             )
             self._insert_members(db, key, members)
         return True
+
+    def has_version(self, package: str, version: str) -> bool:
+        """检查版本是否已经登记，包括早期未记录摘要的目录行。"""
+        return (
+            self._db.execute(
+                "SELECT 1 FROM ability_packages WHERE (package, version) = (?, ?)",
+                (package, version),
+            ).fetchone()
+            is not None
+        )
 
     @staticmethod
     def _insert_members(

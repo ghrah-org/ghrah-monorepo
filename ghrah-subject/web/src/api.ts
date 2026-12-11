@@ -22,6 +22,7 @@ export interface Project {
   agent_action_chain?: boolean;
   agent_context_write?: boolean;
   agent_branch_configuration?: boolean;
+  agent_branch_update?: boolean;
   agent_branch_compaction_read?: boolean;
   agent_branch_compaction_write?: boolean;
   agent_turn_control?: boolean;
@@ -174,6 +175,7 @@ export function project(value: unknown): Project {
     agent_action_chain: row.agent_action_chain === true,
     agent_context_write: row.agent_context_write === true,
     agent_branch_configuration: row.agent_branch_configuration === true,
+    agent_branch_update: row.agent_branch_update === true,
     agent_branch_compaction_read: row.agent_branch_compaction_read === true,
     agent_branch_compaction_write: row.agent_branch_compaction_write === true,
     agent_turn_control: row.agent_turn_control === true,
@@ -293,9 +295,10 @@ export function managementApi(host: ObserverHost) {
       page(await call("project-agent-sessions", { project_id, agent_id, cursor }, signal), agentSession),
     agentSessionHistory: async (
       project_id: string, agent_id: string, session_id: string, before: string | null, signal: AbortSignal,
+      branch_id?: string,
     ): Promise<Page<TurnData>> => {
       const data = record(await call("project-agent-session-history", {
-        project_id, agent_id, session_id, before,
+        project_id, agent_id, session_id, before, ...(branch_id ? { branch_id } : {}),
       }, signal));
       const { turns, next_before } = data;
       if (!Array.isArray(turns) || !turns.every(isTurnData) || turns.some((turn) => turn.session_id !== session_id)

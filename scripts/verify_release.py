@@ -28,6 +28,8 @@ class ReleaseCheck:
         self.ghrah = [str(args.ghrah), "distro"]
         self.runtime: subprocess.Popen[bytes] | None = None
         self.interrupted: int | None = None
+        self.user_home = root / "user"
+        self.user_home.mkdir()
         self.env = {**os.environ, "GHRAH_EVIDENCE_DIR": str(args.evidence)}
         for key, directory in {
             "GHRAH_HOME": "home",
@@ -153,11 +155,8 @@ class ReleaseCheck:
             self.args.install_timeout,
         )
         self.check_signal()
-        runtime_env = self.env.copy()
+        runtime_env = {**self.env, "HOME": str(self.user_home)}
         if self.args.prepare:
-            user_home = self.instance.parent.parent / "user"
-            user_home.mkdir()
-            runtime_env["HOME"] = str(user_home)
             python = self.instance / "current" / "env" / ".venv" / "bin" / "python"
             self.command(
                 "prepare", [str(python), "-I", str(self.args.prepare)], 30, environment=runtime_env
@@ -181,8 +180,12 @@ class ReleaseCheck:
             observer_url = state["addresses"].get("observer")
             if not observer_url:
                 raise RuntimeError("实例未报告 Observer 地址")
-            self.env["GHRAH_OBSERVER_URL"] = observer_url
-            self.command("probe", self.args.probe, self.args.probe_timeout)
+            self.command(
+                "probe",
+                self.args.probe,
+                self.args.probe_timeout,
+                environment={**runtime_env, "GHRAH_OBSERVER_URL": observer_url},
+            )
         self.check_signal()
         if self.runtime.poll() is not None:
             raise RuntimeError(f"实例在验收过程中退出，退出码为 {self.runtime.returncode}")

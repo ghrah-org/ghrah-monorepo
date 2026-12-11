@@ -104,7 +104,7 @@ class ExecutionSpec(BaseModel):
     retry: Literal["never"]
 
 
-class McpMember(BaseModel):
+class McpSource(BaseModel):
     """固定服务器引用与远端原始工具名；不接受连接参数。"""
 
     model_config = ConfigDict(extra="forbid")
@@ -126,7 +126,7 @@ class OperationDefinition(BaseModel):
     effects: list[str] = Field(default_factory=list)
     resources: dict[str, Any] = Field(default_factory=dict)
     execution: ExecutionSpec
-    mcp: McpMember | None = Field(default=None, exclude_if=lambda value: value is None)
+    mcp: McpSource | None = Field(default=None, exclude_if=lambda value: value is None)
     entry: ContentResource | None = None
     """成员实现文件（v1 ``entry`` 的归一形状）：``operations/<键>.py``。
 
@@ -142,12 +142,7 @@ class OperationDefinition(BaseModel):
     """权限**申请值**（``PERMISSIONS``）；授权结果不在这里。"""
 
     expose: bool = True
-    """是否进入模型工具面。
-
-    ``True``（缺省）表示该成员按定义面投影成一个模型工具，工具名即成员键；
-    ``False`` 表示只在内部可用（如 ``conversation``——它存在但没有工具绑定）。
-    本字段是"是否进工具面"的**唯一权威**：实现脚本不再声明同名开关。
-    """
+    """定义是否有直接工具入口。授权、受管声明和工具别名由 Core 独立核定。"""
 
 
 class SkillBody(BaseModel):
@@ -222,6 +217,8 @@ class AbilityDefinition(BaseModel):
     @model_validator(mode="after")
     def validate_members(self) -> AbilityDefinition:
         """所有入口（包括持久恢复）都核对成员键、成员集与来源字段。"""
+        if self.operations.keys() & self.skills.keys():
+            raise ValueError("Operation 与 Skill 的成员键重复")
         for key in self.operations:
             if not _OPERATION_KEY_PATTERN.fullmatch(key):
                 raise ValueError("非法成员键")
@@ -266,7 +263,7 @@ class AbilityDefinition(BaseModel):
             ability_type: 所属包类型。
 
         Returns:
-            按成员键升序的记录列表（operation / skill / mcp 混排）。
+            Operation 与 Skill 的成员记录列表。
 
         Raises:
             ManifestValidationError: source 成员缺少 ``entry``。
@@ -294,24 +291,19 @@ class AbilityDefinition(BaseModel):
                 "expose": operation.expose,
             }
             if operation.mcp is not None:
-                kind = "mcp"
-                data["server"] = operation.mcp.server
-                data["tool"] = operation.mcp.tool
-                if operation.mcp.read_only:
-                    data["read_only"] = True
+                data["mcp"] = operation.mcp.model_dump(mode="json", exclude_defaults=True)
             else:
                 if operation.entry is None:
                     raise ManifestValidationError(
                         f"{self.container_name}: 成员 {key!r} 缺少 entry（source 包必须有实现文件）"
                     )
-                kind = "operation"
                 data["path"] = f"{prefix}{operation.entry.path}"
             members.append(
                 Member(
                     namespace=namespace,
                     name=name,
                     member=f"{package}.{key}",
-                    type=kind,  # type: ignore[arg-type]
+                    type="operation",
                     version=version,
                     ability_type=ability_type,
                     data=data,

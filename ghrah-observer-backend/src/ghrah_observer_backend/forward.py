@@ -6,6 +6,8 @@ from ghrah_kernel.kernel_client import KernelClient
 
 INPUT_ERRORS = {
     "INVALID_ARGUMENT": 400,
+    "INVALID_TOOL_NAME": 400,
+    "INVALID_TOOL_SELECTION": 400,
     "ACCESS_DENIED": 403,
     "ABILITY_DENIED": 403,
     "WORKSPACE_PATH_PROTECTED": 403,
@@ -15,6 +17,7 @@ INPUT_ERRORS = {
     "ROUTE_UNAVAILABLE": 404,
     "CONFLICT": 409,
     "TOOL_NAME_CONFLICT": 409,
+    "BINDING_VERSION_CONFLICT": 409,
     "IDEMPOTENCY_CONFLICT": 409,
     "REVISION_CONFLICT": 409,
     "MCP_CONFIG_CHANGED": 409,
@@ -24,6 +27,12 @@ INPUT_ERRORS = {
     "SESSION_NAME_CONFLICT": 409,
     "BRANCH_NAME_CONFLICT": 409,
     "BRANCH_HEAD_CONFLICT": 409,
+    "BRANCH_CHANGED": 409,
+    "BRANCH_ARCHIVED": 409,
+    "BRANCH_DEFAULT": 409,
+    "BRANCH_FORK_UNAVAILABLE": 409,
+    "ACTION_CHAIN_ARCHIVE_UNAVAILABLE": 503,
+    "ACTION_CHAIN_CORRUPT": 503,
     "BRANCH_CONFIGURATION_UNAVAILABLE": 409,
     "CONTEXT_BUSY": 409,
     "CONTEXT_CONFLICT": 409,
@@ -49,18 +58,28 @@ INPUT_ERRORS = {
 class ForwardError(Exception):
     """可以直接投影成同源错误的调用失败。"""
 
-    def __init__(self, code: str, effect: str = "PROVIDER_REPORTED_NO_EFFECT") -> None:
+    def __init__(
+        self, code: str, effect: str = "PROVIDER_REPORTED_NO_EFFECT", message: str | None = None
+    ) -> None:
         super().__init__(code)
-        self.code, self.effect = code, effect
+        self.code, self.effect, self.message = code, effect, message
 
     def response(self) -> web.Response:
         """返回调用失败及效果证据。"""
-        return error(self.code, INPUT_ERRORS.get(self.code, 503), self.effect)
+        return error(self.code, INPUT_ERRORS.get(self.code, 503), self.effect, self.message)
 
 
-def error(code: str, status: int, effect: str = "PROVIDER_REPORTED_NO_EFFECT") -> web.Response:
+def error(
+    code: str,
+    status: int,
+    effect: str = "PROVIDER_REPORTED_NO_EFFECT",
+    message: str | None = None,
+) -> web.Response:
     """统一 HTTP 错误消息。"""
-    return web.json_response({"error": code, "effect": effect}, status=status)
+    payload = {"error": code, "effect": effect}
+    if message is not None:
+        payload["message"] = message
+    return web.json_response(payload, status=status)
 
 
 async def invoke(
@@ -84,5 +103,6 @@ async def invoke(
         raise ForwardError(getattr(exc, "code", "PROVIDER_UNAVAILABLE"), "UNKNOWN") from exc
     if result.error is not None or result.delivery_status != "DELIVERED":
         code = result.error.code if result.error else result.delivery_status
-        raise ForwardError(code, result.effect_evidence)
+        message = result.error.message if result.error and code == "TOOL_NAME_CONFLICT" else None
+        raise ForwardError(code, result.effect_evidence, message)
     return result.value

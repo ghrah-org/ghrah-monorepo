@@ -9,17 +9,19 @@ export interface ToolRef {
 }
 
 export interface Member {
-  type: "operation" | "mcp" | "skill";
+  type: "operation" | "skill";
   data: Record<string, unknown>;
   executable: boolean;
   available: boolean;
   registered: boolean;
   conversation: boolean;
+  declarable: boolean;
+  managedExecutorRegistered: boolean;
 }
 
 export interface PackageVersion {
   version: string;
-  origin: "builtin" | "installed";
+  origin: "builtin" | "installed" | "component";
   operations: string[];
   skills: string[];
   problem: string | null;
@@ -53,6 +55,7 @@ export interface Access {
   source: "admin" | "template" | null;
   bindings: string[];
   grantable: boolean;
+  bindable: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -104,7 +107,7 @@ function profile(value: unknown): VersionProfile {
 
 function member(value: unknown): Member {
   const row = record(value);
-  if ((row.type !== "operation" && row.type !== "mcp" && row.type !== "skill")
+  if ((row.type !== "operation" && row.type !== "skill")
     || typeof row.executable !== "boolean" || typeof row.available !== "boolean"
     || typeof row.registered !== "boolean") {
     throw new TypeError("能力成员装配状态无效");
@@ -112,12 +115,14 @@ function member(value: unknown): Member {
   return {
     type: row.type, data: record(row.data), executable: row.executable,
     available: row.available, registered: row.registered, conversation: row.conversation === true,
+    declarable: row.declarable === true,
+    managedExecutorRegistered: row.managed_executor_registered === true,
   };
 }
 
 function version(value: unknown): PackageVersion {
   const row = record(value);
-  if ((row.origin !== "builtin" && row.origin !== "installed") || !Array.isArray(row.operations)
+  if ((row.origin !== "builtin" && row.origin !== "installed" && row.origin !== "component") || !Array.isArray(row.operations)
     || !Array.isArray(row.skills) || typeof row.is_latest !== "boolean"
     || typeof row.shadowed_builtin !== "boolean") throw new TypeError("能力版本无效");
   return {
@@ -154,13 +159,14 @@ function agent(value: unknown): Agent {
 
 function access(value: unknown): Access {
   const row = record(value);
-  if (typeof row.allowed !== "boolean" || typeof row.grantable !== "boolean" || !Array.isArray(row.bindings)
+  if (typeof row.allowed !== "boolean" || typeof row.grantable !== "boolean"
+    || typeof row.bindable !== "boolean" || !Array.isArray(row.bindings)
     || (row.source !== null && row.source !== "admin" && row.source !== "template")) {
     throw new TypeError("能力授权状态无效");
   }
   return {
     allowed: row.allowed, source: row.source, bindings: row.bindings.map(text),
-    grantable: row.grantable,
+    grantable: row.grantable, bindable: row.bindable,
   };
 }
 

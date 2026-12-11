@@ -9,7 +9,7 @@ from .agent_intents import protected_paths as agent_intent_paths
 
 PREFIX = "GHRAH_SUBJECT_"
 SUBJECT_MODULE = "ghrah_subject"
-CORE_MODULE = "ghrah_subject.agent_runtime.core_management"
+CORE_MODULE = "ghrah_core.project_runtime.core_management"
 AGENTCONF_MODULE = "ghrah_agentconf_client"
 PROJECT_WORKER_MODULE = "ghrah_subject.agent_runtime.project_worker"
 AGENTCONF_MODULES = {CORE_MODULE, AGENTCONF_MODULE, PROJECT_WORKER_MODULE}

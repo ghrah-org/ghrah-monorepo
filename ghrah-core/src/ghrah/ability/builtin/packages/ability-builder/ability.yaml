@@ -13,9 +13,6 @@ members:
   type: skill
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Ability 包开发指南
     description: 定义一个 Ability 包的标准结构、手写 ability.yaml 字段，以及 Operation 与 Skill 的声明方式。

@@ -1,0 +1,36 @@
+kind = "service"
+schema = 1
+id = "core-runtime"
+provider = "core"
+service_kind = "core"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_core.runtime"
+
+[schemes.ability]
+contract = "ghrah.abilities/v1"
+actions = [
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+    "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin",
+    "import_append", "import_finish", "import_abort",
+]
+
+[schemes.runtime]
+contract = "ghrah.core.runtime/v1"
+actions = [
+    "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn", "tool_configuration",
+    "read_human_input", "respond_human_input",
+]
+
+[schemes.registry]
+contract = "ghrah.core.executors/v1"
+actions = ["register_executor"]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["admit_executor", "withdraw_executor"]
+
+[dependencies.names]

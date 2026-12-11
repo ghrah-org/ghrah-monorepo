@@ -5,12 +5,14 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ghrah.ability.records import ToolRef
+from ghrah.agents.model_options import ModelOptions
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_schema import ANCESTORS
+from ghrah.persistence.action_chain_nodes import ActionNodes
 from ghrah.validation import identifier, text_value
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
-_FORMAT_VERSION = 1
+_FORMAT_VERSION = 2
+type ToolMode = Literal["inherit", "override", "text_only"]
 
 
 class BranchBinding(BaseModel):
@@ -19,6 +21,7 @@ class BranchBinding(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     name: StrictStr
     ref: ToolRef
+    binding_id: StrictStr | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("name")
     @classmethod
@@ -26,6 +29,15 @@ class BranchBinding(BaseModel):
         """核对可持久绑定的工具名。"""
         identifier(name, "工具绑定名")
         return name
+
+
+class BranchToolChoice(BaseModel):
+    """选择一个获授权的受管工具，可指定或复用 Agent 工具名。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    ref: ToolRef
+    name: StrictStr | None = None
+    binding_id: StrictStr | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class BranchConfiguration(BaseModel):
@@ -38,6 +50,10 @@ class BranchConfiguration(BaseModel):
     communication_timeout: float = Field(strict=True, ge=-1, allow_inf_nan=False)
     abilities: tuple[ToolRef, ...]
     bindings: tuple[BranchBinding, ...]
+    tool_mode: ToolMode = "override"
+    model_options: ModelOptions = Field(
+        default_factory=ModelOptions, exclude_if=lambda options: not options.model_fields_set
+    )
 
     @field_validator("model_endpoint")
     @classmethod
@@ -104,13 +120,15 @@ class BranchConfigurations:
 
     def at_node(self, branch_id: str, session_id: str, node_id: str) -> ConfigurationSnapshot:
         """沿指定节点的祖先取得最近的配置提交或历史根基线。"""
+        lineage, params = ActionNodes(self._db).lineage(
+            session_id, node_id, kinds=("configuration_changed",)
+        )
         row = self._db.execute(
-            ANCESTORS
-            + """SELECT n.node_id AS source, 'node' AS origin, c.configuration
+            lineage
+            + """SELECT a.node_id AS source, 'node' AS origin, c.configuration
                  FROM ancestors a JOIN node_configurations c USING (node_id)
-                 JOIN action_chain_nodes n USING (node_id)
-                 ORDER BY n.sequence DESC LIMIT 1""",
-            (node_id,),
+                 WHERE a.session_id = ? ORDER BY a.sequence DESC LIMIT 1""",
+            (*params, session_id),
         ).fetchone()
         if row is None:
             row = self._db.execute(
@@ -129,7 +147,19 @@ class BranchConfigurations:
             BranchConfiguration.model_validate_json(row["configuration"]),
         )
 
-    def current(self, branch_id: str, session_id: str, head_node_id: str) -> ConfigurationSnapshot:
+    def seed(self, session_id: str) -> BranchConfiguration:
+        """读取尚未生成链起点时已持久固定的会话配置。"""
+        row = self._db.execute(
+            "SELECT configuration FROM session_configuration_seeds WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "会话初始配置不可用")
+        return BranchConfiguration.model_validate_json(row[0])
+
+    def current(
+        self, branch_id: str, session_id: str, head_node_id: str, *, remember: bool = True
+    ) -> ConfigurationSnapshot:
         """读当前分支头的快照，缺失或格式过期时按历史重建。"""
         row = self._db.execute(
             """SELECT source_node_id, origin, configuration FROM branch_configuration_snapshots
@@ -145,7 +175,8 @@ class BranchConfigurations:
                 BranchConfiguration.model_validate_json(row["configuration"]),
             )
         snapshot = self.at_node(branch_id, session_id, head_node_id)
-        self._remember(snapshot)
+        if remember:
+            self._remember(snapshot)
         return snapshot
 
     def record(

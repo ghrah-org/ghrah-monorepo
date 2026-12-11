@@ -30,13 +30,14 @@ def version_view(row: PackageVersion, latest: str | None) -> dict:
     return {
         "version": row.version,
         "origin": row.origin,
+        "package_digest": row.digest,
         "ability_type": "kernel" if row.origin == "builtin" else "external",
         "lock_state": row.lock_state,
         "problem": row.problem,
-        "shadowed_builtin": row.shadowed_builtin,
+        "shadowed_builtin": False,
         "is_latest": row.version == latest,
         "operations": operations,
-        "grantable_operations": grantable_operations(row),
+        "grantable_operations": grantable_operations(row) if row.problem is None else [],
         "skills": skills,
         "member_count": len(operations) + len(skills) if row.definition else None,
         "project": None,
@@ -52,9 +53,7 @@ def package_groups(available: bool, rows: Iterable[PackageVersion]) -> dict:
     groups = []
     for full_name, versions in sorted(by_package.items()):
         versions.sort(key=lambda item: version_sort_key(item.version))
-        latest = next(
-            (row.version for row in reversed(versions) if row.origin == "installed"), None
-        )
+        latest = next((row.version for row in reversed(versions) if row.origin != "builtin"), None)
         views = [version_view(row, latest) for row in versions]
         preferred = next((row for row in reversed(views) if row["is_latest"]), views[-1])
         definition = next((row.definition for row in versions if row.definition), None)

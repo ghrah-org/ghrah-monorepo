@@ -104,6 +104,14 @@ class ProjectAgentAccess:
         if ActiveAgent(project, agent, instance) not in self._active.values():
             raise SubjectError("ACCESS_DENIED", "发件实例尚未接纳或已撤回")
 
+    def for_instance(self, agent_id: str, instance_id: str) -> ActiveAgent:
+        """从 Init 的接纳记录取得当前实例的可写项目归属。"""
+        for agent in self._active.values():
+            if (agent.agent_id, agent.instance_id) == (agent_id, instance_id):
+                self._agents.writable(agent.project_id, agent.agent_id)
+                return agent
+        raise SubjectError("ACCESS_DENIED", "工具请求的 Agent 实例尚未接纳或已撤回")
+
     def resolve(self, project_id: str, arguments: dict) -> dict[str, str]:
         """按原进程域核定当前活动归属。"""
         if not isinstance(arguments, dict) or arguments.keys() != {"caller_domain_id"}:

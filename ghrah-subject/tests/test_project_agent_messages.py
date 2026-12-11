@@ -9,11 +9,11 @@ from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
 from ghrah_kernel.provider import ProviderFault
-from ghrah_subject.agent_runtime.project_agents import ProjectAgents
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
@@ -66,7 +66,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         open_core(tmp_path / "core.db") as core,
         closing(AbilityLibrary(core, None, core_tools)) as abilities,
     ):
-        caller = LocalCoreCaller(ProjectAgents(core, abilities, None))
+        caller = LocalCoreCaller(ProjectAgents(core, abilities))
         protocol = ProjectProtocol(
             db,
             data_dir=tmp_path,

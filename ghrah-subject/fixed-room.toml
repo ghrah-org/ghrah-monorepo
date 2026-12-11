@@ -4,12 +4,12 @@ version = "0.3.0a0"
 
 [build]
 backend = "uv"
-member = "ghrah-subject"
+member = "ghrah-agent-room-example"
 depends_on = ["ghrah-kernel"]
 outputs = ["dist/*.whl", "web/dist/room.js", "web/dist/room-card.js"]
 
 [providers.room]
-module = "ghrah_subject.room"
+module = "ghrah_agent_room_example.room"
 provider = "room"
 kind = "room"
 requires_ready = ["agent-runtime", "observer"]

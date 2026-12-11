@@ -2,7 +2,7 @@ format: ghrah.ability-definition
 schema_version: '2'
 identity: {namespace: ghrah, name: human_input, version: 0.1.0}
 title: Human Input
-description: Ask people in the current Room for information and resume with their structured answers.
+description: Ask for information through an available human input channel and resume with structured answers.
 members:
 - namespace: ghrah
   name: human_input
@@ -10,7 +10,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes: {visible: true, bind: true}
   data:
     title: Ask
     description: Ask one to three related questions. Use text for a written answer or choice for a selection.

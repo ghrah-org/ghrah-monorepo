@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,10 @@ test("页面保存的 MCP 服务可安装和授权调用，轮换后需重新装
         serverInfo: { name: "fixture", version: "1" },
       }),
       "tools/list": () => ({
-        tools: [{ name: "proof", description: "返回本地测试结果", inputSchema: { type: "object" } }],
+        tools: [{
+          name: "proof", description: "返回本地测试结果", inputSchema: { type: "object" },
+          annotations: { readOnlyHint: true },
+        }],
       }),
       "tools/call": () => ({ content: [{ type: "text", text: "本地工具回复" }] }),
     };
@@ -47,6 +50,10 @@ test("页面保存的 MCP 服务可安装和授权调用，轮换后需重新装
     const address = upstream.address();
     if (!address || typeof address === "string") throw new Error("缺少测试服务地址");
     const manifest = await writeAgentconfManifest(directory, database);
+    const config = await readFile(manifest, "utf8");
+    await writeFile(manifest, config.replace(
+      "[settings.core-abilities]\n", '[settings.core-abilities]\nmcp_readonly = { loopback = ["proof"] }\n',
+    ));
     runtime = await start(manifest, join(directory, "control.sock"));
     const url = runtime.url;
     await page.goto(url);
@@ -124,7 +131,8 @@ mcp: {server: loopback}
       project_id, template_id, template_revision: 1, request_id: "mcp-agent", name: "MCP Agent", abilities: [],
     });
     const ref = { package: "mcp.loopback", version: "1.0.0", member: "proof" };
-    expect(await json("core/ability/ability-inspect", { agent_id, ref })).toMatchObject({ allowed: false });
+    expect(await json("core/ability/ability-inspect", { agent_id, ref }))
+      .toMatchObject({ allowed: false, declarable: true, managed_executor_registered: true });
     expect(await json("core/ability/ability-grant", { agent_id, ref })).toMatchObject({ allowed: true });
 
     await settings.getByRole("tab", { name: "MCP 提供商" }).click();
@@ -152,6 +160,7 @@ mcp: {server: loopback}
     const result = await execute(join(root, ".venv/bin/python"), ["-c", `
 import asyncio
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 from sys import argv
 
@@ -159,43 +168,58 @@ from agentconf import AgentsConfig
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
+from ghrah.ability.system_entries import EXECUTE_TOOL
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.chat.actor import Message
+from ghrah.communication.submission import Submission
 from ghrah.core import open_core
-from ghrah.errors import CoreError
-from ghrah_subject.agent_runtime.ability_api import AbilityApi
-from ghrah_subject.agent_runtime.ability_settings import ability_ports
+from ghrah_core.ability_management.ability_api import AbilityApi
+from ghrah_core.ability_management.ability_settings import mcp_tools
 
 async def check():
     directory, database, agent_id, previous_key = argv[1:]
     directory = Path(directory)
-    _, mcp = ability_ports({"agentconf_db_path": database}, None)
+    mcp = mcp_tools({"agentconf_db_path": database, "mcp_readonly": {"loopback": ["proof"]}})
     ref = ToolRef("mcp.loopback", "1.0.0", "proof")
     with (
         open_core(directory / "core/core.sqlite3") as core,
         closing(AbilityLibrary(core, directory / "installed", core_tools, mcp=mcp)) as library,
     ):
         run = core.agents.attach_run(agent_id, "mcp-e2e")
-        result = await core.abilities.execute_granted(run, ref, {})
-        assert result == {"content": "本地工具回复"}, result
+        for entry in (EXECUTE_TOOL, ToolRef("ghrah.core", "0.1.0", "conversation")):
+            core.abilities.grant(agent_id, entry)
+        session, _ = core.contexts.create(agent_id, "MCP 受管验证", "mcp-e2e")
+        target = core.messages.default_target(agent_id, session["session_id"])
+
+        async def turn(key, expected):
+            class Model:
+                managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+                async def step_for_turn(self, inputs, tools, step_id):
+                    assert [tool.ref for tool in tools] == [EXECUTE_TOOL]
+                    if isinstance(inputs[-1], Message):
+                        request = ToolCall(key, EXECUTE_TOOL.member, {"ref": asdict(ref), "arguments": {}})
+                        return MeteredReply(step_id, "browser", "test", None, None, None, (request,))
+                    assert inputs[-1] == ToolResult(key, expected), inputs[-1]
+                    return "完成"
+
+            core.messages.accept_external("viewer", target, Submission(key, "验证 MCP"))
+            result = await core.run_claim(core.claim_next(run, 1), Model(), TurnSignal())
+            assert result.reply.text == "完成"
+
+        await turn("first", {"content": "本地工具回复"})
         with AgentsConfig(database) as client:
             provider = client.get_mcp_provider("回环共享认证")
             client.update_mcp_provider(
                 provider.name, expected_id=provider.id, expected_revision=provider.revision, api_key=previous_key
             )
-        try:
-            await core.abilities.execute_granted(run, ref, {})
-        except CoreError as exc:
-            assert exc.code == "MCP_CONFIG_CHANGED", exc.code
-        else:
-            raise AssertionError("旧连接未拒绝已轮换的凭据")
+        await turn("stale", {"error": "MCP_CONFIG_CHANGED"})
         assert AbilityApi(core, library).catalog_reload().reported_effect == "EFFECT_OCCURRED"
-        assert await core.abilities.execute_granted(run, ref, {}) == result
+        await turn("refreshed", {"content": "本地工具回复"})
         core.abilities.revoke(agent_id, ref)
-        try:
-            await core.abilities.execute_granted(run, ref, {})
-        except CoreError as exc:
-            assert exc.code == "ABILITY_DENIED", exc.code
-        else:
-            raise AssertionError("已撤销的工具仍可调用")
+        await turn("revoked", {"error": "ABILITY_DENIED"})
 
 asyncio.run(check())
 `, directory, database, agent_id, firstKey]);

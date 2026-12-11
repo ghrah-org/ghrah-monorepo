@@ -2,34 +2,36 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool, JsonValue
+from ghrah.ability.records import BoundTool, JsonValue, ToolRef
+from ghrah.ability.system_entries import CONFIGURATION_ACTIONS, END_TASK
 from ghrah.agents.action_chain import StepKind
-from ghrah.agents.ask import ASK
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.managed_input import HumanInputPort, InputRequest, prepare_input
+from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
 from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
-    managed_tool_error,
-    managed_tools,
 )
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
-from ghrah.agents.termination import TurnCompletion
+from ghrah.agents.termination import TurnCompletion, completion_text
+from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
+from ghrah.agents.turn_actions import update_default_tools
 from ghrah.agents.turn_budget import TurnBudget
+from ghrah.agents.turn_contracts import TurnToolPolicy
+from ghrah.agents.turn_signal import HardPauseError as _HardPauseError
+from ghrah.agents.turn_signal import TurnSignal as TurnSignal
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
-from ghrah.agents.workspace_approval import APPROVAL_KINDS
 from ghrah.chat.actor import Message, ModelError
 from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
@@ -38,46 +40,10 @@ from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
 
-MAX_TOOL_CALLS = 8
 
-
-class _HardPauseError(Exception):
-    pass
-
-
-class _WaitingForInputError(Exception):
+class _TurnStoppedError(Exception):
     def __init__(self, turn: TurnRecord) -> None:
         self.turn = turn
-
-
-class TurnSignal:
-    """硬暂停只取消该领取的在途调用，Runner 继续负责保存检查点。"""
-
-    def __init__(self) -> None:
-        self._call: asyncio.Task[Any] | None = None
-        self._hard = False
-
-    def hard_pause(self) -> None:
-        """标记硬暂停并取消本次领取当前的在途工作。"""
-        if not self._hard:
-            self._hard = True
-            if self._call is not None:
-                self._call.cancel()
-
-    async def work[T](self, operation: Coroutine[Any, Any, T]) -> T:
-        """让执行任务和可被精确取消的外部调用拥有不同生命周期。"""
-        self._call = task = asyncio.create_task(operation)
-        if self._hard:
-            task.cancel()
-        try:
-            return await task
-        except asyncio.CancelledError as exc:
-            parent = asyncio.current_task()
-            if self._hard and parent is not None and not parent.cancelling():
-                raise _HardPauseError from exc
-            raise
-        finally:
-            self._call = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +117,22 @@ class TurnExecutor:
         self._messages.require_claim(current.claim)
         return current.address
 
+    def active_tool_policy(self, run: AgentRun, entry: ToolRef) -> TurnToolPolicy | None:
+        """只向持有该系统入口的有效受管调用提供领取范围。"""
+        address = self.active_managed_call(run)
+        current = self._current.get()
+        policy = current.claim.tool_policy if current is not None else None
+        if (
+            address
+            and policy
+            and any(
+                tool.ref == entry and tool.binding_id == address.binding_id
+                for tool in policy.managed
+            )
+        ):
+            return policy
+        return None
+
     async def run_next(self, run: AgentRun, model: ToolModel) -> TurnRecord | None:
         """领取并推进一个待处理轮次，调用之间重新校验领取与授权。"""
         claim = self._messages.claim(run)
@@ -179,8 +161,8 @@ class TurnExecutor:
                 execution.state.reply if claim.turn.message.kind == MessageKind.REQUEST else None,
                 expected_head=execution.head,
             )
-        except _WaitingForInputError as waiting:
-            return waiting.turn
+        except _TurnStoppedError as stopped:
+            return stopped.turn
         except _HardPauseError:
             return self._messages.controls.suspend(claim, execution.head, execution.state)
         except asyncio.CancelledError:
@@ -214,17 +196,33 @@ class TurnExecutor:
         inputs.extend(self._messages.context(claim))
         history = (start, len(inputs))
         inputs.append(claim.turn.message.prompt())
-        return ExecutionCheckpoint(inputs, uncompressed_history=history)
+        return ExecutionCheckpoint(
+            inputs, endpoint_revision=claim.endpoint_revision, uncompressed_history=history
+        )
 
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
         claim, state = execution.claim, execution.state
         prepare = getattr(model, "prepare", None)
-        if claim.checkpoint is not None and not self._abilities.tools(claim.run):
+        managed = getattr(model, "managed_tool_calls", False) is True
+        policy = claim.tool_policy
+        saved_tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
+        if claim.checkpoint is not None and not saved_tools:
             self._require_conversation(claim, model)
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
         if callable(prepare):
             state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
+        supports_tools = getattr(model, "supports_tool_calls", False) is True
+        if (
+            managed
+            and policy
+            and (
+                policy.supports_tool_calls not in (None, supports_tools)
+                or (saved_tools and not supports_tools)
+            )
+        ):
+            raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "模型端点的工具能力与领取时不一致")
+        tools = saved_tools
         previous_text = next(
             (
                 item.visible_text
@@ -233,7 +231,6 @@ class TurnExecutor:
             ),
             "",
         )
-        managed = getattr(model, "managed_tool_calls", False) is True
         if managed:
             previous_text = await self._resume_tool_batch(execution, signal, previous_text)
         seen = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
@@ -241,14 +238,6 @@ class TurnExecutor:
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             if budget >= 0 and state.iterations >= budget:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
-            if managed:
-                tools = (
-                    managed_tools(self._abilities, claim)
-                    if getattr(model, "supports_tool_calls", False) is True
-                    else ()
-                )
-            else:
-                tools = self._abilities.tools(claim.run) if claim.turn.delivery.exclusive else ()
             call_id = uuid4().hex
             if managed or (state.iterations == 0 and not tools):
                 await self._budget.prepare(
@@ -257,12 +246,16 @@ class TurnExecutor:
                 if self._messages.require_claim(claim).delivery.pause_mode:
                     return
             self._step(execution, "model_requested", call_id=call_id)
-            answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
+            try:
+                answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
+            except ModelError as exc:
+                self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
+                raise
             state.iterations += 1
             receipt = answer if isinstance(answer, MeteredReply) else None
-            if receipt:
-                self._usage.record(claim, receipt)
-            self._step(execution, "model_replied", call_id=receipt.call_id if receipt else call_id)
+            execution.head = self._usage.record_reply(
+                self._chains, claim, execution.head, answer, call_id
+            )
             if receipt:
                 if receipt.error is not None:
                     raise ModelError(receipt.error)
@@ -284,8 +277,8 @@ class TurnExecutor:
             ):
                 raise CoreError("INVALID_MODEL_OUTPUT", "模型返回了无效的轮次动作")
             identifier(answer.call_id, "工具调用标识")
-            if answer.call_id in seen or len(seen) >= MAX_TOOL_CALLS:
-                raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复或超出轮次预算")
+            if answer.call_id in seen:
+                raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复")
             tool = next((item for item in tools if item.name == answer.name), None)
             if tool is None:
                 raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
@@ -306,8 +299,8 @@ class TurnExecutor:
         seen: set[str],
     ) -> None:
         ids = {call.call_id for call in calls}
-        if len(ids) != len(calls) or ids & seen or len(seen) + len(ids) > MAX_TOOL_CALLS:
-            raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复或超出轮次预算")
+        if len(ids) != len(calls) or ids & seen:
+            raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复")
         for call in calls:
             identifier(call.call_id, "工具调用标识")
         self._ledger.plan(
@@ -350,29 +343,46 @@ class TurnExecutor:
             error = "TOOL_INTERRUPTED"
             value: JsonValue = {"error": error, "effect": "unknown"}
             return self._settle_managed_tool(execution, item, value, error)
-        tool = self._live_tool(claim, call.name)
-        error = managed_tool_error(item, tool)
-        answer = None
-        if error is None and tool is not None and (tool.ref == ASK or tool.ref in APPROVAL_KINDS):
-            answer, error = await self._prepare_tool_input(execution, signal, item, tool)
-        ready = {"error": error} if error is not None else answer
+        invocation = None
+        error = None
+        try:
+            invocation = resolve_invocation(self._abilities, claim, item)
+            if invocation.ref == END_TASK:
+                self._complete_from_tool(execution, item, invocation, previous_text)
+        except CoreError as exc:
+            invocation = None
+            error = exc.code
+        prepared = None
+        if invocation is not None and needs_input(invocation.ref, self._abilities):
+            prepared, error = await self._prepare_tool_input(execution, signal, item, invocation)
+        approval = prepared if isinstance(prepared, ApprovedPlan) else None
+        ready = {"error": error} if error is not None else prepared if approval is None else None
         with transaction(self._db):
-            self._ledger.start(claim, item)
-            execution.head = self._chains.step(
-                claim,
-                "tool_requested",
-                expected_head=execution.head,
-                call_id=call.call_id,
-                tool_name=call.name,
-            )
+            self._begin_managed_tool(execution, item)
+            if invocation is not None and invocation.ref in CONFIGURATION_ACTIONS:
+                try:
+                    ready = update_default_tools(self._abilities, claim, item, invocation)
+                except CoreError as exc:
+                    error, ready = exc.code, {"error": exc.code}
             if ready is not None:
                 self._record_tool_result(execution, item, ready, error)
                 return ready
-        assert tool is not None
-        address = ManagedCallAddress.claimed(claim, item.step, item.position, tool.binding_id)
+        assert invocation is not None
+        address = ManagedCallAddress.claimed(
+            claim, item.step, item.position, invocation.declaration.binding_id
+        )
         token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
         try:
-            result = await signal.work(self._invoke_managed_tool(claim, tool, call))
+            result = await signal.work(
+                invocation.execute(
+                    self._abilities,
+                    claim,
+                    address,
+                    approval,
+                    call.call_id,
+                    lambda: self._authorize(claim, invocation),
+                )
+            )
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
             value = result
@@ -386,27 +396,75 @@ class TurnExecutor:
             error = exc.code
             value = (
                 {"error": error, "effect": "unknown"}
-                if error == "TOOL_EFFECT_UNKNOWN"
+                if exc.effect_unknown or error == "TOOL_EFFECT_UNKNOWN"
                 else {"error": error}
             )
         finally:
             self._current.reset(token)
         return self._settle_managed_tool(execution, item, value, error)
 
-    def _live_tool(self, claim: DeliveryClaim, name: str) -> BoundTool | None:
-        return next(
-            (tool for tool in managed_tools(self._abilities, claim) if tool.name == name), None
-        )
+    def _authorize(self, claim: DeliveryClaim, invocation: ManagedInvocation) -> None:
+        self._messages.require_claim(claim)
+        invocation.authorize(self._abilities, claim)
+
+    def _begin_managed_tool(self, execution: _Execution, item: LogicalToolCall) -> None:
+        self._ledger.start(execution.claim, item)
+        self._step(execution, "tool_requested", call_id=item.call.call_id, tool_name=item.call.name)
+
+    def _complete_from_tool(
+        self,
+        execution: _Execution,
+        item: LogicalToolCall,
+        invocation: ManagedInvocation,
+        previous_text: str,
+    ) -> None:
+        claim = execution.claim
+        summary = invocation.arguments.get("summary")
+        assert summary is None or isinstance(summary, str)
+        text = completion_text(item.call.visible_text, summary, previous_text)
+        head = execution.head
+
+        def record() -> None:
+            self._authorize(claim, invocation)
+            self._begin_managed_tool(execution, item)
+            self._record_tool_result(execution, item, {"response": text}, None)
+
+        try:
+            turn = self._messages.complete(
+                claim,
+                text if claim.turn.message.kind == MessageKind.REQUEST else None,
+                expected_head=head,
+                before_settle=record,
+            )
+        except CoreError:
+            execution.head = head
+            raise
+        raise _TurnStoppedError(turn)
 
     async def _prepare_tool_input(
-        self, execution: _Execution, signal: TurnSignal, item: LogicalToolCall, tool: BoundTool
-    ) -> tuple[dict[str, JsonValue] | None, str | None]:
+        self,
+        execution: _Execution,
+        signal: TurnSignal,
+        item: LogicalToolCall,
+        invocation: ManagedInvocation,
+    ) -> tuple[dict[str, JsonValue] | ApprovedPlan | None, str | None]:
         claim = execution.claim
         waits = self._messages.human_inputs
         try:
             prepared = await signal.work(
-                prepare_input(claim, tool, item, execution.human_input, waits, self._abilities)
+                prepare_input(
+                    claim,
+                    invocation,
+                    item,
+                    execution.human_input,
+                    waits,
+                    self._abilities,
+                    lambda: self._authorize(claim, invocation),
+                )
             )
+            if self._messages.require_claim(claim).delivery.pause_mode:
+                raise _HardPauseError
+            self._authorize(claim, invocation)
         except CoreError as exc:
             if exc.code in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                 raise
@@ -415,10 +473,6 @@ class TurnExecutor:
             if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
                 return None, "INVALID_TOOL_ARGUMENTS"
             return None, exc.code
-        if self._messages.require_claim(claim).delivery.pause_mode:
-            raise _HardPauseError
-        if managed_tool_error(item, self._live_tool(claim, item.call.name)) is not None:
-            return None, "ABILITY_DENIED"
         if not isinstance(prepared, InputRequest):
             return prepared, None
         try:
@@ -426,7 +480,7 @@ class TurnExecutor:
                 claim,
                 item.step,
                 item.position,
-                tool.binding_id,
+                invocation.declaration.binding_id,
                 execution.head,
                 execution.state,
                 kind=prepared.kind,
@@ -436,13 +490,7 @@ class TurnExecutor:
             if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
                 return None, "INVALID_TOOL_ARGUMENTS"
             raise
-        raise _WaitingForInputError(turn)
-
-    async def _invoke_managed_tool(
-        self, claim: DeliveryClaim, tool: BoundTool, call: ToolCall
-    ) -> JsonValue | TurnCompletion:
-        self._messages.require_claim(claim)
-        return await self._abilities.execute(claim.run, tool, call.arguments, managed=True)
+        raise _TurnStoppedError(turn)
 
     def _settle_managed_tool(
         self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None
@@ -511,9 +559,17 @@ class TurnExecutor:
         )
 
     def _require_conversation(self, claim: DeliveryClaim, model: ToolModel) -> None:
-        if getattr(model, "supports_conversation", False) is not True or not (
+        policy = claim.tool_policy
+        allowed = (
             self._abilities.allows_conversation(claim.run)
-        ):
+            if policy is None
+            else any(
+                self._abilities.conversation_available(ref)
+                and self._abilities.explain(claim.run.agent_id, ref).allowed
+                for ref in policy.conversation
+            )
+        )
+        if getattr(model, "supports_conversation", False) is not True or not allowed:
             raise CoreError("CONVERSATION_UNAVAILABLE", "当前轮次未启用纯文本对话")
 
 

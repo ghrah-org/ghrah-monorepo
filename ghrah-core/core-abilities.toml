@@ -1,0 +1,71 @@
+kind = "service"
+schema = 1
+id = "core-abilities"
+provider = "core"
+service_kind = "core"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_core.project_runtime.core_management"
+
+[schemes.ability]
+contract = "ghrah.abilities/v1"
+actions = [
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind",
+    "ability_unbind", "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish",
+    "import_abort",
+]
+
+[schemes.project-room-messages]
+contract = "ghrah.project-room-messages/v1"
+actions = [
+    "room_message_append", "room_transcript_read", "room_branch_check", "room_history_archive",
+    "room_input_respond", "room_model_attachment",
+]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish_ui", "admit", "withdraw", "admit_executor", "withdraw_executor"]
+
+[schemes.project-agents]
+contract = "ghrah.project-core-agents/v1"
+actions = [
+    "project_agent_create", "project_agent_get", "project_agent_configure", "project_agent_model",
+    "project_room_session", "project_agent_usage", "project_agent_sessions",
+    "project_agent_session_history", "project_agent_chain_branches", "project_agent_chain_history",
+    "project_agent_chain_node", "project_agent_ability_list", "project_agent_ability_grant",
+    "project_agent_ability_revoke", "project_agent_ability_bind", "project_agent_ability_unbind",
+    "project_agent_context_create", "project_agent_context_compact", "project_agent_chain_fork",
+    "project_agent_context_status", "project_agent_branch_configuration",
+    "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
+    "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
+    "project_agent_branch_compaction_status", "project_agent_message_send",
+    "project_agent_message_get", "project_agent_managed_message_commit", "project_agent_retire",
+]
+
+[observer.web]
+module = "ability.js"
+node = "core.ability-management"
+scheme = "ability"
+
+[observer.web.routes]
+catalog-groups = { method = "POST", path = "/api/core/ability/catalog-groups", action = "catalog_groups" }
+catalog-member = { method = "POST", path = "/api/core/ability/catalog-member", action = "catalog_member" }
+catalog-profile = { method = "POST", path = "/api/core/ability/catalog-profile", action = "catalog_profile" }
+catalog-reload = { method = "POST", path = "/api/core/ability/catalog-reload", action = "catalog_reload" }
+agent-list = { method = "POST", path = "/api/core/ability/agent-list", action = "agent_list" }
+ability-inspect = { method = "POST", path = "/api/core/ability/ability-inspect", action = "ability_inspect" }
+ability-grant = { method = "POST", path = "/api/core/ability/ability-grant", action = "ability_grant" }
+ability-revoke = { method = "POST", path = "/api/core/ability/ability-revoke", action = "ability_revoke" }
+ability-bind = { method = "POST", path = "/api/core/ability/ability-bind", action = "ability_bind" }
+ability-unbind = { method = "POST", path = "/api/core/ability/ability-unbind", action = "ability_unbind" }
+ability-bindings = { method = "POST", path = "/api/core/ability/ability-bindings", action = "ability_bindings" }
+ability-bindings-replace = { method = "POST", path = "/api/core/ability/ability-bindings-replace", action = "ability_bindings_replace" }
+catalog-import-status = { method = "POST", path = "/api/core/ability/catalog-import-status", action = "catalog_import_status" }
+import-begin = { method = "POST", path = "/api/core/ability/catalog-import", action = "import_begin", upload = { append = "import_append", finish = "import_finish", abort = "import_abort", max_bytes = 268435456 } }
+
+[schemes.executors]
+contract = "ghrah.core.executors/v1"
+actions = ["register_executor"]

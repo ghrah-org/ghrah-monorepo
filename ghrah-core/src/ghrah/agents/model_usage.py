@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from contextlib import suppress
 from dataclasses import dataclass
 from time import time
+from typing import TYPE_CHECKING
 
+from ghrah.agents.branch_fork import FORK_HISTORY_BYTES
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_nodes import ActionNodes
+from ghrah.persistence.database import read_snapshot, transaction
+
+if TYPE_CHECKING:
+    from ghrah.agents.action_chain import ActionChains
 
 MAX_TOKEN_COUNT = 2**31 - 1
 WINDOW_SECONDS = {"24h": 86_400, "7d": 7 * 86_400, "all": 0}
@@ -70,12 +79,50 @@ class ModelUsage:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
+    def reply_text(self, node_id: str) -> str | None:
+        """读取节点已持久化的可见模型文字，冷热节点共用。"""
+        row = self._db.execute(
+            "SELECT text FROM action_model_replies WHERE node_id = ?", (node_id,)
+        ).fetchone()
+        return row[0] if row is not None else None
+
     def record(self, claim: DeliveryClaim, reply: MeteredReply) -> None:
         """记录对话模型回执和它实际占用的领取代次。"""
         delivery = claim.turn.delivery
         self._record(
             claim.turn, reply, "dialogue", delivery.execution_generation, delivery.branch_id
         )
+
+    def record_reply(
+        self,
+        chains: ActionChains,
+        claim: DeliveryClaim,
+        head: str,
+        answer: str | ToolCall | MeteredReply,
+        call_id: str,
+    ) -> str:
+        """将用量、可见回复与模型回执节点作为一次提交写入。"""
+        with transaction(self._db):
+            failure = None
+            if isinstance(answer, MeteredReply):
+                self.record(claim, answer)
+                failure = answer.error
+                visible = answer.text or "\n".join(
+                    dict.fromkeys(call.visible_text for call in answer.tool_calls)
+                )
+                call_id = answer.call_id
+            else:
+                visible = answer.visible_text if isinstance(answer, ToolCall) else answer
+            node_id = chains.step(
+                claim, "model_replied", expected_head=head, call_id=call_id, error_code=failure
+            )
+            if failure is None and isinstance(visible, str):
+                with suppress(UnicodeError):
+                    if len(visible.encode()) <= FORK_HISTORY_BYTES:
+                        self._db.execute(
+                            "INSERT INTO action_model_replies VALUES (?, ?)", (node_id, visible)
+                        )
+        return node_id
 
     def record_compaction(
         self, through: TurnRecord, reply: MeteredReply, *, branch_id: str | None = None
@@ -131,6 +178,31 @@ class ModelUsage:
             row["purpose"]: {key: row[key] for key in row.keys() if key != "purpose"}
             for row in rows
         }
+
+    def visible(
+        self, agent_id: str, session_id: str, head: str | None, turn_id: str | None = None
+    ) -> dict:
+        """按调用标识统计父链可见的对话回执及分支已采用的摘要回执。"""
+        with read_snapshot(self._db):
+            prefixes = ActionNodes(self._db).prefix_heads(session_id, head)
+            bounds = json.dumps({key: node.sequence for key, node in prefixes.items()})
+            totals = self._db.execute(
+                f"""WITH bounds AS (SELECT key AS branch_id, value AS sequence FROM json_each(?))
+                    SELECT {TOTALS} FROM model_usage
+                    WHERE agent_id = ? AND session_id = ? AND call_id IN (
+                        SELECT n.call_id FROM bounds b JOIN action_chain_nodes n USING (branch_id)
+                        WHERE n.sequence <= b.sequence AND (
+                            n.kind = 'model_replied' AND (? IS NULL OR n.turn_id = ?)
+                            OR n.kind = 'summary_adopted' AND ? IS NULL
+                        )
+                        UNION ALL
+                        SELECT r.call_id FROM bounds b
+                        JOIN action_archive_model_receipts r USING (branch_id)
+                        WHERE r.sequence <= b.sequence AND (? IS NULL OR r.turn_id = ?)
+                    )""",
+                (bounds, agent_id, session_id, turn_id, turn_id, turn_id, turn_id, turn_id),
+            ).fetchone()
+        return dict(totals)
 
     def summary(self, agent_id: str, window: str, room_id: str | None) -> dict:
         """汇总选定 Agent 与 Room 的回执，并返回最多二十个端点分组。"""

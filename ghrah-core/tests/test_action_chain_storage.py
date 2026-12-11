@@ -1,0 +1,78 @@
+import sqlite3
+from contextlib import closing
+
+import pytest
+from ghrah.agents.directory import AgentTemplate
+from ghrah.core import open_core
+
+
+def _create(core):
+    agent = core.agents.create("节点用户", "worker").agent_id
+    session, _ = core.contexts.create(agent, "会话", "session")
+    (branch,) = core.action_chains.branches(agent, session["session_id"])
+    return agent, branch
+
+
+def test_hot_high_water_survives_tail_removal_and_root_remains_addressable(tmp_path):
+    path = tmp_path / "core.db"
+    with open_core(path, templates=(AgentTemplate("worker"),)) as core:
+        agent, branch = _create(core)
+        root = core.action_chains.node(agent, branch.session_id, branch.head_node_id)
+        temporary = core.action_chains.nodes.append(
+            branch.session_id, branch.branch_id, root.node_id, "summary_adopted"
+        )
+        highest = core.action_chains.node(agent, branch.session_id, temporary)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("UPDATE action_chain_branches SET head_node_id = ?", (root.node_id,))
+        db.execute("DELETE FROM action_chain_nodes WHERE node_id = ?", (temporary,))
+    with open_core(path) as core:
+        node_id = core.action_chains.nodes.append(
+            branch.session_id, branch.branch_id, root.node_id, "summary_adopted"
+        )
+        node = core.action_chains.node(agent, branch.session_id, node_id)
+        assert node.sequence == highest.sequence + 1
+        assert node.node_id == f"node-v1-{node.sequence}"
+        assert core.action_chains.history(agent, branch.session_id, branch.branch_id) == (
+            node,
+            root,
+        )
+
+
+def test_origin_write_rolls_back_claim_and_head_together(tmp_path):
+    from ghrah.communication.submission import Submission
+
+    path = tmp_path / "core.db"
+    with open_core(path, templates=(AgentTemplate("worker"),)) as core:
+        agent, branch = _create(core)
+        target = core.messages.default_target(agent, branch.session_id)
+        pending = core.messages.accept_external("viewer", target, Submission("start", "开始")).turn
+        run = core.agents.attach_run(agent, "first")
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("""
+                CREATE TRIGGER reject_origin BEFORE INSERT ON action_chain_turn_origins
+                BEGIN SELECT RAISE(ABORT, 'origin write failed'); END
+            """)
+        with pytest.raises(sqlite3.IntegrityError, match="origin write failed"):
+            core.claim_next(run, 1)
+        assert core.messages.turn(agent, pending.turn_id).delivery.state == "pending"
+        assert core.action_chains.branches(agent, branch.session_id) == (branch,)
+        with closing(sqlite3.connect(path)) as db, db:
+            assert db.execute("SELECT count(*) FROM action_chain_turn_origins").fetchone() == (0,)
+            db.execute("DROP TRIGGER reject_origin")
+        claim = core.claim_next(run, 1)
+        assert claim.turn.turn_id == pending.turn_id
+        root = core.action_chains.node(agent, branch.session_id, branch.head_node_id)
+        start = core.action_chains.history(agent, branch.session_id, branch.branch_id)[0]
+        assert start.sequence == root.sequence + 1
+        settled = core.messages.complete(claim, "完成")
+        terminal = core.action_chains.history(agent, branch.session_id, branch.branch_id)[0]
+        assert terminal.node_id == "end-" + settled.delivery.delivery_id
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT * FROM action_chain_turn_origins").fetchone() == (
+                pending.turn_id,
+                branch.session_id,
+                branch.branch_id,
+                start.node_id,
+                root.node_id,
+            )

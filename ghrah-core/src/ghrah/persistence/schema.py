@@ -6,15 +6,25 @@ from ghrah.agents.directory import AgentSession
 from ghrah.agents.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
+from ghrah.persistence.action_chain_archive_receipts import ARCHIVE_MODEL_RECEIPTS_SCHEMA
+from ghrah.persistence.action_chain_archives import ActionArchives
+from ghrah.persistence.action_chain_cold_schema import (
+    ARCHIVE_DIRECTORY_SCHEMA,
+    ARCHIVE_INDEX_SCHEMA,
+    COLD_ACTION_CHAIN_SCHEMA,
+    COLD_BRANCH_COMPACTION_SCHEMA,
+    COLD_BRANCH_CONFIGURATION_SCHEMA,
+    upgrade_archive_indexes,
+    upgrade_cold_action_chain,
+)
 from ghrah.persistence.action_chain_schema import (
     ACTION_CHAIN_SCHEMA,
     ACTION_CHAIN_TRIGGERS,
-    CONTROLLED_ACTION_CHAIN_TRIGGERS,
-    SUMMARIZED_ACTION_CHAIN_SCHEMA,
     ensure_main_root,
     upgrade_action_chain,
     upgrade_controlled_action_chain,
 )
+from ghrah.persistence.action_chain_storage_schema import upgrade_action_chain_storage
 from ghrah.persistence.branch_compaction_schema import (
     BRANCH_COMPACTION_SCHEMA,
     BRANCH_OBSERVATION_SCHEMA,
@@ -22,8 +32,14 @@ from ghrah.persistence.branch_compaction_schema import (
 from ghrah.persistence.branch_configuration_schema import (
     BRANCH_CONFIGURATION_SCHEMA,
     SEED_NEW_SESSION,
+    TURN_TOOL_SNAPSHOTS,
     migrate_branch_configurations,
     replace_session_seed_trigger,
+)
+from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA, upgrade_branch_fork
+from ghrah.persistence.branch_management_schema import (
+    BRANCH_MANAGEMENT_SCHEMA,
+    upgrade_branch_management,
 )
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction
@@ -39,7 +55,9 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 29
+_MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
+_AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
 CREATE TABLE agent_execution_policies (
     agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
@@ -73,6 +91,7 @@ CREATE TABLE managed_tool_calls (
     visible_text TEXT NOT NULL,
     binding_id TEXT,
     tool_ref TEXT,
+    target_ref TEXT CHECK (target_ref IS NULL OR json_valid(target_ref)),
     model_generation INTEGER NOT NULL CHECK (model_generation > 0),
     model_instance_id TEXT NOT NULL,
     configuration_node_id TEXT NOT NULL,
@@ -123,14 +142,15 @@ CHECK (execution_generation >= 0)
 """
 
 SCHEMA = (
-    """
+    f"""
     CREATE TABLE agents (
         agent_id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
         template_id TEXT NOT NULL,
         model_endpoint TEXT,
         system_prompt TEXT NOT NULL,
-        config_revision INTEGER NOT NULL DEFAULT 0
+        config_revision INTEGER NOT NULL DEFAULT 0,
+        {_MODEL_OPTIONS}
     )
     """,
     """
@@ -194,7 +214,7 @@ SCHEMA = (
         MAX(CASE WHEN source = 'template' THEN allowed END)
     ) = 1
     """,
-    """
+    f"""
     CREATE TABLE tool_bindings (
         binding_id TEXT PRIMARY KEY,
         agent_id TEXT NOT NULL REFERENCES agents(agent_id),
@@ -202,6 +222,7 @@ SCHEMA = (
         package TEXT NOT NULL,
         version TEXT NOT NULL,
         member TEXT NOT NULL,
+        {_AGENT_DEFAULT_BINDING},
         UNIQUE (agent_id, name),
         FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
     )
@@ -209,14 +230,19 @@ SCHEMA = (
     PROJECT_AGENT_SOURCES,
     *MODEL_USAGE_SCHEMA,
     USAGE_GENERATION,
-    *SUMMARIZED_ACTION_CHAIN_SCHEMA,
-    *CONTROLLED_ACTION_CHAIN_TRIGGERS,
+    *COLD_ACTION_CHAIN_SCHEMA,
+    *ARCHIVE_DIRECTORY_SCHEMA,
+    ARCHIVE_INDEX_SCHEMA,
+    BRANCH_MANAGEMENT_SCHEMA[-1],
+    *BRANCH_FORK_SCHEMA,
+    *ARCHIVE_MODEL_RECEIPTS_SCHEMA,
     *TURN_CONTROL_SCHEMA,
     AGENT_EXECUTION_POLICIES,
     *CONTEXT_SCHEMA,
-    *BRANCH_COMPACTION_SCHEMA,
+    *COLD_BRANCH_COMPACTION_SCHEMA,
     *BRANCH_OBSERVATION_SCHEMA,
-    *BRANCH_CONFIGURATION_SCHEMA,
+    *COLD_BRANCH_CONFIGURATION_SCHEMA,
+    TURN_TOOL_SNAPSHOTS,
     SEED_NEW_SESSION,
     MANAGED_TOOL_SCHEMA,
     MANAGED_MESSAGE_SCHEMA,
@@ -239,7 +265,18 @@ def initialize_database(db: sqlite3.Connection) -> None:
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
-        if not all(_has_table(db, table) for table in ("human_input_requests", "retired_agents")):
+        required = (
+            "human_input_requests",
+            "retired_agents",
+            "action_chain_turn_origins",
+            "action_archive_blocks",
+            "action_archive_turn_ends",
+            "action_archive_indexes",
+            "action_archive_model_receipts",
+            "action_model_replies",
+            "action_fork_history",
+        )
+        if not all(_has_table(db, table) for table in required):
             raise ValueError("Core 数据库来自未合并的迁移分支")
         trigger = db.execute(
             "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?",
@@ -276,6 +313,10 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
     try:
         with transaction(db):
             db.execute(AGENT_RETIREMENT_SCHEMA)
+            if not any(
+                row[1] == "model_options" for row in db.execute("PRAGMA table_info(agents)")
+            ):
+                db.execute(f"ALTER TABLE agents ADD COLUMN {_MODEL_OPTIONS}")
             if version == 2:
                 db.execute("ALTER TABLE ability_packages ADD COLUMN definition_digest TEXT")
             if version <= 3:
@@ -329,6 +370,19 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                 for statement in TURN_CONTROL_SCHEMA:
                     db.execute(statement)
             _upgrade_branch_execution(db)
+            if not any(
+                row[1] == "target_ref"
+                for row in db.execute("PRAGMA table_info(managed_tool_calls)")
+            ):
+                db.execute(
+                    "ALTER TABLE managed_tool_calls ADD COLUMN target_ref TEXT "
+                    "CHECK (target_ref IS NULL OR json_valid(target_ref))"
+                )
+            db.execute(TURN_TOOL_SNAPSHOTS)
+            if not any(
+                row[1] == "agent_default" for row in db.execute("PRAGMA table_info(tool_bindings)")
+            ):
+                db.execute(f"ALTER TABLE tool_bindings ADD COLUMN {_AGENT_DEFAULT_BINDING}")
             if version < 20:
                 db.execute(ROOM_HISTORY_SCHEMA)
             # 工具分支的候选 v18 已保存人类输入，且曾可升级到没有答复入口的 v20。
@@ -337,6 +391,18 @@ def _upgrade_database(db: sqlite3.Connection, version: int) -> None:
                     db.execute(statement)
             else:
                 db.execute(RESTORE_PENDING_INPUT_WAIT)
+            if version < 24 or not _has_table(db, "action_chain_turn_origins"):
+                upgrade_action_chain_storage(db)
+            if version < 25 or not _has_table(db, "action_archive_blocks"):
+                upgrade_cold_action_chain(db)
+            if not _has_table(db, "action_archive_indexes"):
+                upgrade_archive_indexes(db)
+            upgrade_branch_management(db)
+            upgrade_branch_fork(db)
+            if not _has_table(db, "action_archive_model_receipts"):
+                for statement in ARCHIVE_MODEL_RECEIPTS_SCHEMA:
+                    db.execute(statement)
+                ActionArchives(db).backfill_model_receipts()
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise sqlite3.IntegrityError("分支投递迁移后存在无效引用")
             db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")

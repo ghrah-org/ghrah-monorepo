@@ -2,8 +2,11 @@
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from uuid import uuid4
 
+from ghrah.ability.binding_policy import indexed_bindings
+from ghrah.errors import CoreError
 from pydantic import ValidationError
 
 from .projects import require_project
@@ -11,6 +14,45 @@ from .storage import SubjectError, Write, transaction
 from .template_models import AbilityReference
 from .template_store import Templates
 from .validation import PAGE_SIZE, page, page_args, request_key, resource_id, revision, text
+
+
+def _selected_members(template: list, request: Sequence[dict] | None) -> list[dict]:
+    available = {choice.ref: choice for choice in map(AbilityReference.model_validate, template)}
+    try:
+        selected = (
+            tuple(available.values())
+            if request is None
+            else tuple(AbilityReference.model_validate(item) for item in request)
+        )
+        choices = {}
+        for item in selected:
+            source = available.get(item.ref)
+            if source is None or item.kind != source.kind:
+                raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
+            if item.ref in choices:
+                raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
+            if "default_binding" not in item.model_fields_set:
+                item = source
+            elif item.default_binding is not None and source.default_binding is None:
+                raise SubjectError("INVALID_ARGUMENT", "创建时只能调整模板已有的默认绑定")
+            choices[item.ref] = item
+        indexed_bindings(
+            tuple(
+                (item.default_binding, item.ref)
+                for item in choices.values()
+                if item.default_binding is not None
+            )
+        )
+        return [
+            item.model_dump()
+            for item in sorted(
+                choices.values(), key=lambda choice: (choice.package, choice.version, choice.member)
+            )
+        ]
+    except CoreError as exc:
+        raise SubjectError(exc.code, str(exc)) from exc
+    except ValidationError as exc:
+        raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效") from exc
 
 
 def _view(row: sqlite3.Row) -> dict:
@@ -108,7 +150,7 @@ class AgentStore:
         template_revision: int,
         name: str,
         description: str,
-        abilities: list,
+        abilities: Sequence[dict] | None,
     ) -> tuple[dict, str | None]:
         """保存一次不可变创建输入，重试继续原有核心请求。"""
         key = principal, request_key(request_id)
@@ -118,48 +160,32 @@ class AgentStore:
         if (
             type(template_revision) is not int
             or not 0 < template_revision <= 2**53 - 1
-            or not isinstance(abilities, list)
-            or len(abilities) > 300
+            or (abilities is not None and (not isinstance(abilities, list) or len(abilities) > 300))
         ):
             raise SubjectError("INVALID_ARGUMENT", "请指定模板修订及明确选择的能力成员")
-        try:
-            selected = sorted(
-                (AbilityReference.model_validate(item).model_dump() for item in abilities),
-                key=lambda item: (item["package"], item["version"], item["member"]),
-            )
-        except (ValidationError, ValueError) as exc:
-            raise SubjectError("INVALID_ARGUMENT", "能力成员引用无效") from exc
-        labels = {tuple(item.values()) for item in selected}
-        if len(labels) != len(selected):
-            raise SubjectError("INVALID_ARGUMENT", "能力成员不能重复")
-        identity = {
-            "project_id": project_id,
-            "template_id": template_id,
-            "template_revision": template_revision,
-            "name": name,
-            "description": description,
-            "abilities": selected,
-        }
-        serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True)
         with transaction(self._db):
             old = self._db.execute(
                 "SELECT * FROM agent_creations WHERE principal = ? AND request_id = ?", key
             ).fetchone()
+            if old is None or old["agent_id"] is None:
+                require_project(self._db, project_id, writable=True)
+            snapshot = self._templates.get(template_id=template_id, revision=template_revision)
+            selected = _selected_members(snapshot["abilities"], abilities)
+            identity = {
+                "project_id": project_id,
+                "template_id": template_id,
+                "template_revision": template_revision,
+                "name": name,
+                "description": description,
+                "abilities": selected,
+            }
+            serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True)
             if old:
                 if old["input"] != serialized:
                     raise SubjectError("IDEMPOTENCY_CONFLICT", "请求编号已用于不同创建参数")
-                if old["agent_id"] is None:
-                    require_project(self._db, project_id, writable=True)
                 return json.loads(old["payload"]), old["agent_id"]
-            require_project(self._db, project_id, writable=True)
-            snapshot = self._templates.get(template_id=template_id, revision=template_revision)
             if snapshot["archived_at"] is not None:
                 raise SubjectError("TEMPLATE_ARCHIVED", "请先启用模板再创建 Agent")
-            if not labels <= {
-                tuple(AbilityReference.model_validate(item).model_dump().values())
-                for item in snapshot["abilities"]
-            }:
-                raise SubjectError("INVALID_ARGUMENT", "所选能力不属于该模板修订")
             payload = {
                 "project_id": project_id,
                 "request_id": uuid4().hex,

@@ -99,7 +99,7 @@ export default defineComponent({
       }, signal);
       if (result.delivery?.roomId !== roomId) throw new TypeError("分支的 Room 归属不匹配");
       if (!signal.aborted) defaultBranchId.value = result.delivery.defaultBranchId;
-      return { items: result.items, next: null, revision: null };
+      return { items: result.items.filter((item) => !item.archived), next: null, revision: null };
     });
 
     watch([() => props.branchSelectionEnabled, () => member.value?.session_id], () => {
@@ -247,7 +247,7 @@ export default defineComponent({
       const targets = branches.data.value.items;
       return defaultBranchId.value
         ? targets.find((item) => item.branch_id === defaultBranchId.value)
-        : targets.find((item) => item.name === "main");
+        : targets.find((item) => item.is_main);
     });
     const explicitTarget = computed(() =>
       branches.data.value.items.find((item) => item.branch_id === branch.value));

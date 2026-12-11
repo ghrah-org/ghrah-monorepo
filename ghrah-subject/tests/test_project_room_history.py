@@ -8,7 +8,7 @@ from ghrah.agents.directory import AgentTemplate
 from ghrah.communication.records import RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
-from ghrah_subject.agent_runtime.room_messages import RoomMessages
+from ghrah_core.project_runtime.room_messages import RoomMessages
 
 
 def test_history_archives_complete_batches_and_reads_them_on_demand(tmp_path: Path) -> None:

@@ -13,9 +13,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Broadcast Message
     description: Broadcast a message to all agents in the cluster (excluding the sender) after a durable wait checkpoint and collect their replies. Use this for cluster-wide announcements or queries.
@@ -130,9 +127,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Query Agents
     description: Query registered agents in the cluster. Returns a list of agent names and descriptions. Optionally filter by a substring match on agent name.
@@ -221,9 +215,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Query Manifests
     description: Read-only query of available agent manifests. Without manifest_ref, lists all manifests; with manifest_ref, returns the full definition including its frozen ability list. Use before spawn_agent to pick the right manifest.
@@ -352,9 +343,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Send
     description: Send a message to rooms. Recipients are all agent members of the given rooms plus optional direct targets. The message is appended to each room's log and delivered via the supervisor.
@@ -443,9 +431,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Send Message
     description: Prepare a persistent request to another agent. Delivery starts after commit. By default replies arrive through the persistent mailbox; fire_and_forget=false waits after a durable checkpoint.
@@ -551,9 +536,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Spawn Agent
     description: Spawn a new peer agent in the cluster by instantiating an agent manifest.
@@ -618,9 +600,6 @@ members:
   type: operation
   version: null
   ability_type: kernel
-  axes:
-    visible: true
-    bind: true
   data:
     title: Terminate Agent
     description: Terminate an agent in the cluster. The agent will be removed and cannot receive further messages. Only use this when you are certain the agent is no longer needed.

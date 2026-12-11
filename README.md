@@ -18,7 +18,7 @@ uv build --all-packages
 
 ## 从源码安装 ghrah 上游主发行版
 
-`ghrah` 是上游主发行版。当前装配包括 Project、固定 Agent Room、Ability、Agentconf 和 Observer，组件选择由发行版清单定义。当前运行时组件只支持从 monorepo 源码安装。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH`。如果 `uv python find 3.15` 找不到解释器，先运行 `uv python install 3.15`。构建还需要 Node.js 26 和 pnpm 12。从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
+`ghrah` 是上游主发行版，提供 Project、Project Room、Ability、Agentconf 和 Observer。首次启动后，可在实例设置里添加模型端点，再通过 Agent 模板创建 Project Agent。工具链从同一个 Git 提交构建这些组件，再将生成的发布目录安装为具名实例。安装工具链并将 `ghrah` 加入 `PATH`。如果 `uv python find 3.15` 找不到解释器，先运行 `uv python install 3.15`。构建还需要 Node.js 26 和 pnpm 12。从仓库根目录运行以下命令。 [工具链安装说明](https://github.com/ghrah-org/ghrah-toolchain)
 
 ```sh
 ghrah build --repo . --ref commit:HEAD \
@@ -30,9 +30,13 @@ ghrah distro status ghrah --json
 
 状态进入 `running` 后，打开 `http://127.0.0.1:4112`。该地址也会出现在 `data.addresses.observer`。Observer 沿用旧网关的端口，启动前请确保本机的 `4112` 可用。
 
+主发行版默认使用启动用户的 `~/.agentconf/config.db`。实例设置、Project Agent 与 Core 的 MCP 解析共用这份配置库，已有模型端点可直接使用。
+
 再次构建 `ghrah` 时可继续使用 `./dist/ghrah`，工具链会复用有效的组件缓存，并在校验通过后替换交付。重复安装相同产物会复用当前安装代。构建生成新产物时，先停止原实例，再将新产物安装到原实例名，以保留实例数据。
 
 如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
+
+旧版主发行版的固定聊天记录仍保存在原实例数据根的 `agent-room/chat.sqlite3`。需要读取这份历史时，停机后切回原安装代，或将数据库副本放入独立 `agent-room` 实例数据根下的同一相对路径。
 
 ## Observer 与树外组件
 
@@ -52,7 +56,7 @@ pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
 
 ## 启动固定 Agent 聊天
 
-示例发行版在启动时装配单 Agent、Observer 和 Room。模型从当前用户的 Agentconf 读取。默认端点由 `ghrah-subject/agent.toml` 指定。如需使用其他端点，在 `ghrah-subject/agent.local.toml` 写入已有的端点名。
+独立的 `agent-room` 示例在启动时装配单 Agent、Observer、Room、输入框和 Agentconf 配置客户端。首次启动后，可在 Room 顶部展开「模型配置」，新建提供商和页面所示名称的模型端点。端点名称默认为 `deepseek-v4.1-flash`，请求模型和提供商由用户选择。保存后即可发消息。需要改用其他端点名称时，在用于构建的源码提交中更新 `ghrah-subject/agent.toml`。
 
 ```toml
 [model]
@@ -99,7 +103,7 @@ ghrah distro install subject-abilities --release ./dist/subject-abilities
 ghrah start subject-abilities
 ```
 
-完整发行版由 `subject` 发布 Project、Room 和输入框。在自定义清单中可用 `settings.subject.room_chat = true` 启用内建聊天，同时装配项目 Agent 并授予 Observer `room_chat_read` 和 `room_chat_send` 动作。升级现有清单时，沿用原有 `data_dir` 和 Project 数据根即可读回既有记录。
+`subject` 发布 Project、Project Room 和项目输入框。在自定义清单中可用 `settings.subject.room_chat = true` 启用项目聊天，同时装配项目 Agent 并授予 Observer `room_chat_read` 和 `room_chat_send` 动作。升级现有清单时，沿用原有 `data_dir` 和 Project 数据根即可读回既有记录。
 
 在 Project 左下角用头像或齿轮打开实例菜单。选择「能力管理」、「Agent 模板设置」或「模型与 MCP 管理」会打开实例设置，并定位到左栏的相应页面。同一区域显示 Observer 目录连接状态和实际地址，点地址可断开或重连。Core 面板提供来源筛选、搜索、分组和排序。展开包卡片及版本后，可查看工具、Skill、MCP 快照和文件校验，并为 Core 中已存在的 Agent 管理授权与工具名绑定。
 
@@ -111,7 +115,7 @@ ZIP 支持已有 v1/v2 索引的源码包、裸 Skill、使用声明式 `Input` 
 
 Core 数据位于 有效数据根下的 `core-management/core.sqlite3`，包括能力版本摘要、授权和绑定。Subject 通过 `/scheme/ability/default` 读取当前可装配的能力候选，供 Agent 创建使用。该示例从空库启动时，Agent 下拉列表会显示「暂无 Agent」。
 
-选中项目后打开「Agent 管理」，选择模板及修订，再勾选本次需要的能力。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。启动时固定 Workspace 工作目录，停止时释放绑定。
+选中项目后打开「Agent 管理」，选择模板及修订。创建页自动采用该修订的能力和默认工具，可按需减少成员或修改已有的工具别名。创建完成后可修改展示和下次启动的模型配置，或启动和停止实例。实际启动使用该 Agent 的 Agentconf 模型端点。Subject 在该实例首次调用 Workspace 工具时固定可用的工作目录，停止时释放绑定。工具目录不可用时，Agent 仍可启动并处理轮次。
 
 AgentManager 的详情集中展示当前状态、生命周期操作、能力授权和工具绑定。打开「Session 会话」并选择会话后，可查看轮次历史和 ActionChain 画布。画布按分支显示节点及父边，支持加载更早节点和打开详情。浏览选择独立于 Agent 当前执行的会话。
 
@@ -127,7 +131,7 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 从左下角的「模型与 MCP 管理」进入「模型」。在「提供商」保存基础地址和密钥，在「模型端点」选择提供商、接口格式及请求的模型。可以在「能力表」查看本地档案，也可以将档案绑定到端点并查看静态解析结果。模板和 Project Agent 从同一份目录取得 LLM 端点，本示例提供 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种接口格式的候选。已运行的 Agent 会在下次启动时重新读取配置。端点改名后，需更新引用该名称的模板和 Agent。
 
-默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
+`subject-abilities` 示例使用实例数据根下的 `agentconf.sqlite3`。未指定路径时，Agentconf 默认使用 `~/.agentconf/config.db`。已有 schema 6 配置可以继续使用。出现迁移提示时，通过独立 Agentconf 的 `migrate prepare` 与 `migrate apply` 命令处理。提供商详情显示脱敏的地址来源，编辑时将基础地址或密钥留空即可保留已有值，清空密钥使用单独的复选框。
 
 自定义发行版若使用另一份配置库，可在 `settings.subject.agentconf_db_path` 配置绝对路径，也可以使用旧版 `GHRAH_SUBJECT_AGENTCONF_DB_PATH`。Init 会为 Agentconf Client、项目 Agent 工作者和 Core 投影该路径。本例为 Subject 配置了 `agentconf_catalog`，只授予它读取 LLM 端点名的权限。可用 `settings.subject.agentconf_api_formats` 按发行版的运行时能力限定候选格式。未装配 Agentconf 客户端的发行版仍可采用 `settings.subject.agentconf_db_path` 读取现有库的候选端点，或手动输入端点名称。
 
@@ -139,10 +143,12 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 ### 独立 Core Ability 装配
 
-独立发行版可以使用 `ghrah-subject/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
+独立发行版可以使用 `ghrah-core/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
 
-- `settings.core-abilities.filesystem_scopes` 以稳定 Agent ID 为键。每项配置绝对路径 `root` 和可选的 `writable`。装配写操作时还需设置 `filesystem_approval` 并授权 Core 调用该 Scheme 的 `approve_filesystem` 动作。
+- 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
+
+`examples/core-minimal/distribution.toml` 可以在无 Subject、Room 和 Observer 的服务图中使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/core/runtime` 按会话和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
 
 Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。

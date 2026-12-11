@@ -11,13 +11,8 @@ source_inputs = [
     "ghrah-*/pyproject.toml",
     "ghrah-subject/src",
     "ghrah-subject/LICENSES",
-    "ghrah-subject/agent.toml",
     "examples/subject-project-v2/check-inputs.py",
-    "examples/subject-project-v2/services/agent-runtime.toml",
-    "examples/subject-project-v2/services/core-abilities.toml",
     "examples/subject-project-v2/services/project-agent-runtime.toml",
-    "examples/subject-project-v2/services/room-composer.toml",
-    "examples/subject-project-v2/services/room.toml",
     "examples/subject-project-v2/services/subject-agent-manager.toml",
     "examples/subject-project-v2/services/subject-agent-templates.toml",
     "examples/subject-project-v2/services/subject-instance-settings.toml",
@@ -51,35 +46,10 @@ kind = "assets"
 format = "ghrah-service"
 path = "examples/subject-project-v2/services/subject.toml"
 
-[artifacts.agent-runtime-config]
-kind = "assets"
-format = "config-file"
-path = "ghrah-subject/agent.toml"
-
-[artifacts.agent-runtime]
-kind = "assets"
-format = "ghrah-service"
-path = "examples/subject-project-v2/services/agent-runtime.toml"
-
-[artifacts.core-abilities]
-kind = "assets"
-format = "ghrah-service"
-path = "examples/subject-project-v2/services/core-abilities.toml"
-
 [artifacts.project-agent-runtime]
 kind = "assets"
 format = "ghrah-service"
 path = "examples/subject-project-v2/services/project-agent-runtime.toml"
-
-[artifacts.room]
-kind = "assets"
-format = "ghrah-service"
-path = "examples/subject-project-v2/services/room.toml"
-
-[artifacts.room-composer]
-kind = "assets"
-format = "ghrah-service"
-path = "examples/subject-project-v2/services/room-composer.toml"
 
 [artifacts.subject-agent-manager]
 kind = "assets"
@@ -105,3 +75,8 @@ path = "examples/subject-project-v2/services/subject-navigation.toml"
 kind = "assets"
 format = "ghrah-service"
 path = "examples/subject-project-v2/services/subject-settings.toml"
+
+[artifacts.workspace-abilities]
+kind = "assets"
+format = "ability-definitions"
+path = "ghrah-subject/src/ghrah_subject/ability_packages"

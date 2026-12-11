@@ -23,6 +23,7 @@ export default defineComponent({
         deleteEnabled: project.agent_delete,
         roomDefaultBranchWrite: project.room_default_branch_write,
         branchConfigurationEnabled: project.agent_branch_configuration,
+        branchUpdateEnabled: project.agent_branch_update,
         branchCompactionEnabled: project.agent_branch_compaction_read,
         branchCompactionEditable: project.agent_branch_compaction_write,
         turnControlEnabled: project.agent_turn_control,

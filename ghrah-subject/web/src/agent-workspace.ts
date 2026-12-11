@@ -221,8 +221,8 @@ export const AgentWorkspace = defineComponent({
         class: "project-agent-block project-agent-workspace", "aria-label": "路径授权", "aria-busy": loading.value,
       }, [
         h("h4", "路径授权"),
-        h("p", `当前工作目录 ${runtime.current ?? "未绑定"}`),
-        h("p", `下次启动工作目录 ${runtime.next_start ?? "未配置"}`),
+        h("p", `当前绑定目录 ${runtime.current ?? "未绑定"}`),
+        h("p", `首次工具调用可绑定的目录 ${runtime.next_start ?? "未配置"}`),
         runtime.problem && notice(runtime.problem.message),
         notice(readError.value || command.error.value || inputError.value),
         saved.value && h("p", { role: "status" }, saved.value),

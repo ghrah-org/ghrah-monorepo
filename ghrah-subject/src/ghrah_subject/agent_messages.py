@@ -1,5 +1,11 @@
 """在 Project 授权边界转交受管 Agent 的定向消息。"""
 
+from ghrah_core.project_runtime.contracts import (
+    CORE_GET,
+    CORE_MANAGED_SEND,
+    CORE_SEND,
+    MANAGED_SEND,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
@@ -14,11 +20,7 @@ from .validation import resource_id
 
 SEND = "message_send"
 GET = "message_get"
-MANAGED_SEND = "project_agent_managed_message_send"
 ACTIONS = (SEND, GET, MANAGED_SEND)
-CORE_SEND = "project_agent_message_send"
-CORE_GET = "project_agent_message_get"
-CORE_MANAGED_SEND = "project_agent_managed_message_commit"
 CORE_PRINCIPAL = Subject("ghrah", "core-abilities", "service").ref
 
 

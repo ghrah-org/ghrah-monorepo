@@ -1,0 +1,29 @@
+kind = "service"
+schema = 1
+id = "room"
+provider = "room"
+service_kind = "room"
+
+[entry]
+type = "python-module"
+artifact = "wheel"
+module = "ghrah_agent_room_example.room"
+
+[schemes.room]
+contract = "ghrah.room-chat/v1"
+actions = ["list"]
+
+[schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["publish_ui"]
+
+[dependencies.agent-runtime]
+
+[observer.web]
+module = "room.js"
+node = "room.default"
+slots = ["composer", "connections"]
+scheme = "room"
+
+[observer.web.routes]
+list = { method = "GET", path = "/api/room/chat", action = "list" }

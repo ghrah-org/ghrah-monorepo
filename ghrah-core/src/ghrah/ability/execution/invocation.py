@@ -17,8 +17,39 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from ghrah.ability.records import JsonValue
+    from ghrah.agents.directory import AgentRun
+    from ghrah.agents.managed_effects import ManagedCallAddress
+
+type HostedTool = Callable[[AgentRun, dict[str, JsonValue], HostInvocation], Awaitable[JsonValue]]
+
+
+class SourceTool(Protocol):
+    """同一来源适配器支持受管领取及可信 SDK 调用。"""
+
+    def __call__(
+        self,
+        run: AgentRun,
+        arguments: dict[str, JsonValue],
+        invocation: HostInvocation | None = None,
+    ) -> Awaitable[JsonValue]:
+        """执行已装配的精确成员。"""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class HostInvocation:
+    """由账本提供的真实调用编号、领取地址和发出执行前的核验。"""
+
+    call_id: str
+    address: ManagedCallAddress
+    authorize: Callable[[], None]
+
 
 __all__ = [
     "InvocationIdentity",

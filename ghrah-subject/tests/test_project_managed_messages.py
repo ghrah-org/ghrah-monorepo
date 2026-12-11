@@ -118,6 +118,7 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
                     "configuration": {
                         **configuration["configuration"],
                         "abilities": [_EFFECT],
+                        "tool_mode": "override",
                         "bindings": [{"name": "send", "ref": _EFFECT}],
                     },
                 },

@@ -1,0 +1,57 @@
+schema = 1
+id = "ghrah-core"
+version = "0.3.0a0"
+
+[build]
+backend = "uv"
+member = "ghrah-core"
+depends_on = ["ghrah-kernel"]
+outputs = ["dist/*.whl"]
+
+[providers.core-runtime]
+module = "ghrah_core.runtime"
+provider = "core"
+kind = "core"
+requires_ready = ["names"]
+
+[providers.core-runtime.schemes.ability]
+contract = "ghrah.abilities/v1"
+actions = [
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+    "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin",
+    "import_append", "import_finish", "import_abort",
+]
+
+[providers.core-runtime.schemes.runtime]
+contract = "ghrah.core.runtime/v1"
+actions = [
+    "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn", "tool_configuration",
+    "read_human_input", "respond_human_input",
+]
+
+[providers.core-runtime.schemes.registry]
+contract = "ghrah.core.executors/v1"
+actions = ["register_executor"]
+
+[providers.core-runtime.schemes.lifecycle]
+contract = "ghrah.service-lifecycle/v1"
+actions = ["admit_executor", "withdraw_executor"]
+
+[providers.core-runtime.bindings.runtime]
+path = "/scheme/core/runtime"
+scheme = "runtime"
+scope = "system"
+namespace = "system"
+
+[providers.core-runtime.bindings.registry]
+path = "/scheme/core/executors"
+scheme = "registry"
+scope = "system"
+namespace = "system"
+
+[providers.core-runtime.bindings.ability]
+path = "/scheme/ability/default"
+scheme = "ability"
+scope = "system"
+namespace = "system"

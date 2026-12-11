@@ -3,20 +3,22 @@
 import asyncio
 
 from aiohttp import ClientSession
+from ghrah.agents.model_options import ModelOptions
 from ghrah.chat.actor import ModelError
 from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value
+from ghrah_core.project_runtime import room_model_assets
+from ghrah_core.project_runtime.model_contract import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME
+from ghrah_core.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
-from . import room_model_assets
 from .models import EndpointModel, ProjectModels
-from .project_model import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME, generate_step
+from .project_model import generate_step
 from .settings import ConfigurationError
-from .workspace import call_provider
 
 SCHEMES = [
     {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": ["ready"]},
@@ -34,7 +36,8 @@ def _model_scope(identity: dict, arguments: dict) -> None:
     if (
         purpose not in ("dialogue", "compaction")
         or not required <= arguments.keys()
-        or not arguments.keys() <= required | {"messages", "attachment_token", "tools"}
+        or not arguments.keys()
+        <= required | {"messages", "attachment_token", "tools", "model_options"}
         or (
             ({"attachment_token", "tools"} & arguments.keys())
             and (purpose != "dialogue" or "messages" not in arguments)
@@ -103,7 +106,12 @@ async def run() -> None:
                 _model_scope(ready, arguments)
                 endpoint = arguments["model_endpoint"]
                 try:
-                    model, revision = models.resolve(endpoint, arguments["endpoint_revision"])
+                    options = ModelOptions.validate_wire(arguments.get("model_options", {}))
+                    model, revision = models.resolve(
+                        endpoint, arguments["endpoint_revision"], options
+                    )
+                except CoreError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except ConfigurationError as exc:
                     raise ProviderFault(
                         "MODEL_CONFIGURATION_UNAVAILABLE", str(exc), effect="NO_EFFECT"

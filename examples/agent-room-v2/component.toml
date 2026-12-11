@@ -1,0 +1,73 @@
+kind = "component"
+schema = 3
+id = "ghrah-agent-room-example"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    "ghrah-*/pyproject.toml",
+    "ghrah-agent-room-example/src",
+    "ghrah-agent-room-example/LICENSES",
+    "ghrah-subject/agent.toml",
+    "examples/agent-room-v2/services",
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "tsconfig.web.json",
+    "ghrah-observer-web",
+    "ghrah-subject/web",
+    "examples/subject-project-v2/build-web.mjs",
+]
+uv_constraints = "examples/subject-project-v2/uv-build-constraints.txt"
+
+[tasks.wheel]
+phase = "build"
+backend = "uv"
+cwd = "ghrah-agent-room-example"
+member = "ghrah-agent-room-example"
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.web]
+phase = "build"
+backend = "command"
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/subject-web", "ghrah-subject/web", "room.js", "composer.js"]
+tools = { pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.wheel]
+kind = "package"
+format = "wheel"
+task = "wheel"
+path = "*.whl"
+
+[artifacts.web]
+kind = "assets"
+format = "web-assets"
+task = "web"
+path = "assets"
+
+[artifacts.agent-runtime-config]
+kind = "assets"
+format = "config-file"
+path = "ghrah-subject/agent.toml"
+
+[artifacts.agent-runtime]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/agent-room-v2/services/agent-runtime.toml"
+
+[artifacts.room]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/agent-room-v2/services/room.toml"
+
+[artifacts.room-composer]
+kind = "assets"
+format = "ghrah-service"
+path = "examples/agent-room-v2/services/room-composer.toml"

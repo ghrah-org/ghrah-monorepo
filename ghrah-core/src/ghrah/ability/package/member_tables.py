@@ -75,6 +75,26 @@ def _member_relative_path(member: Member, source: str) -> str:
         raise ManifestValidationError(f"{source}: {exc}") from exc
 
 
+def _normalize_member(item: Any, source: str) -> Member:
+    """在包解析边界丢弃旧可见与绑定字段，并归一 MCP Operation。"""
+    if isinstance(item, Mapping):
+        item = dict(item)
+        axes = item.pop("axes", None)
+        if axes is not None and (
+            not isinstance(axes, Mapping) or set(axes) - {"visible", "bind", "available"}
+        ):
+            raise MemberError(f"{source}: 旧 axes 含无效字段")
+        if item.get("type") == "mcp" and isinstance(item.get("data"), Mapping):
+            data = dict(item["data"])
+            if "mcp" in data:
+                raise MemberError(f"{source}: 旧 MCP 成员重复声明执行来源")
+            data["mcp"] = {
+                key: data.pop(key) for key in ("server", "tool", "read_only") if key in data
+            }
+            item.update(type="operation", data=data)
+    return Member.from_wire(item, source=source)
+
+
 def _members_list_to_tables(items: list[Any], identity: Any, source: str) -> dict[str, Any]:
     """把 v2 的成员记录列表还原成 v1 的两段映射。
 
@@ -102,12 +122,12 @@ def _members_list_to_tables(items: list[Any], identity: Any, source: str) -> dic
     seen: set[str] = set()
     for index, item in enumerate(items):
         try:
-            member = Member.from_wire(item, source=f"{source}.members[{index}]")
+            member = _normalize_member(item, f"{source}.members[{index}]")
         except MemberError as exc:
             raise ManifestValidationError(str(exc)) from exc
-        if member.member in seen:
+        if member.key in seen:
             raise ManifestValidationError(f"{source}: 成员重复 {member.member!r}")
-        seen.add(member.member)
+        seen.add(member.key)
         if member.namespace != namespace or member.name != name:
             raise ManifestValidationError(
                 f"{source}: 成员 {member.member!r} 的包身份与头段 identity 不一致"
@@ -123,10 +143,6 @@ def _members_list_to_tables(items: list[Any], identity: Any, source: str) -> dic
                 f"{source}: ability_type=kernel 只用于内置件（namespace 必须是 ghrah）"
             )
         data = dict(member.data)
-        if not data:
-            raise ManifestValidationError(
-                f"{source}: 成员 {member.member!r} 缺少 data（ability.yaml 里必须是完整定义）"
-            )
         key = member.key
         if member.type == "skill":
             skills[key] = {
@@ -154,10 +170,8 @@ def _members_list_to_tables(items: list[Any], identity: Any, source: str) -> dic
             "tags": data.get("tags") or [],
             "permissions": data.get("permissions") or {},
         }
-        if member.type == "mcp":
-            operation["mcp"] = {"server": data["server"], "tool": data["tool"]}
-            if data.get("read_only"):
-                operation["mcp"]["read_only"] = True
+        if "mcp" in data:
+            operation["mcp"] = data["mcp"]
         else:
             operation["entry"] = _member_relative_path(member, source)
         operations[key] = operation

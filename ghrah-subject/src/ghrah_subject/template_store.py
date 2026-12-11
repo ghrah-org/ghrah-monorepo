@@ -8,7 +8,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from .storage import SubjectError, Write, once, transaction
-from .template_models import TemplateContent, TemplateCreate
+from .template_models import AbilityReference, TemplateContent, TemplateCreate
 from .validation import PAGE_SIZE, page, request_key, resource_id, revision, revision_number, text
 
 _SELECT = """
@@ -22,6 +22,10 @@ def _view(row: sqlite3.Row, *, summary: bool = False) -> dict:
     config = json.loads(row["config"])
     if summary:
         config = {key: config[key] for key in ("title", "tags", "deprecated")}
+    else:
+        config["abilities"] = [
+            AbilityReference.model_validate(item).model_dump() for item in config["abilities"]
+        ]
     return {
         "template_id": row["template_id"],
         "namespace": row["namespace"],

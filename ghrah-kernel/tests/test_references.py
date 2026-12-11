@@ -51,6 +51,41 @@ def basis(host, grant="main", scheme="ability"):
     }
 
 
+def test_closed_references_reuse_capacity_without_losing_authorization_ancestry():
+    async def scenario():
+        async with open_service_chain(peer_accepts=True) as host:
+            owner = host.observer
+            path = "/scheme/ability/main"
+            parent = await owner.open(path, actions=["echo"])
+            child = await owner.dup(parent, target_session=host.peer.session["session_id"])
+            await host.peer.wait_event()
+            result_source = await owner.open(path, actions=["echo"])
+            invocation = await owner.invoke(result_source, "echo", "保留结果")
+            assert (await owner.wait(invocation)).value == "保留结果"
+            await owner.close(parent)
+            await owner.close(result_source)
+
+            before = await host.control.stats()
+            for _ in range(2_100):
+                handle = await owner.open(path, actions=["echo"])
+                await owner.close(handle)
+            after = await host.control.stats()
+            assert after["handles"] == before["handles"]
+            assert after["reference_records"] < 2_048
+            assert (await owner.wait(invocation)).value == "保留结果"
+            assert await host.peer.call(child["handle_id"], "echo", "仍可使用") == "仍可使用"
+
+            await owner.revoke({"type": "handle", "handle": parent})
+            await denied(host.peer.invoke(child["handle_id"], "echo", {}), "REVOKED")
+            await owner.revoke({"type": "handle", "handle": result_source})
+            assert (await owner.wait(invocation)).delivery_status == "REVOKED"
+            await owner.close(invocation)
+            await host.peer.close(child["handle_id"])
+        assert_clean(host)
+
+    asyncio.run(scenario())
+
+
 def test_fixture_limits_and_same_session_attenuation_do_not_reopen_broader_rights():
     async def scenario():
         async with open_service_chain() as host:

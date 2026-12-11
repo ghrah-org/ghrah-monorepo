@@ -3,10 +3,22 @@
 import asyncio
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from inspect import Signature, isawaitable, signature
 from pathlib import Path
 
+from ghrah_core.project_runtime.contracts import PROJECT_MOUNT
+from ghrah_core.project_runtime.manager_contract import (
+    ABILITY_WRITES,
+    BRANCH_COMPACT,
+    BRANCH_CONFIGURE,
+    BRANCH_UPDATE,
+    CONTEXT_WRITES,
+    EXECUTION_CONFIGURE,
+    MANAGER_ACTIONS,
+    TURN_ACTIONS,
+    TURN_ADMISSION,
+)
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
@@ -14,16 +26,6 @@ from ghrah_kernel.provider import ProviderResult
 from . import agent_messages, appearance, room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
-from .agent_manager_contract import (
-    ABILITY_WRITES,
-    BRANCH_COMPACT,
-    BRANCH_CONFIGURE,
-    CONTEXT_WRITES,
-    EXECUTION_CONFIGURE,
-    MANAGER_ACTIONS,
-    TURN_ACTIONS,
-    TURN_ADMISSION,
-)
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
@@ -38,22 +40,12 @@ from .workspace_effects import DEFAULT_TIMEOUT, WorkspaceEffects
 from .workspace_runs import WorkspaceRuns
 from .workspaces import Workspaces
 
-MOUNT = "/scheme/project/default"
+MOUNT = PROJECT_MOUNT
 BROWSER = "/browser"
 PATH_ID = r"[0-9a-f]{32}"
 PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
 BINDING = PROJECT + r"/agents/(?P<agent_id>[A-Za-z0-9_-]{1,128})/workspace"
 WORKSPACE_CONFIG = ("workspace_agent_get", "workspace_agent_configure")
-SHELL = "workspace_shell_execute"
-WORKSPACE_RUNTIME = (
-    "workspace_run_start",
-    "workspace_run_stop",
-    "workspace_file_scope",
-    "workspace_file_write_plan",
-    "workspace_file_write_execute",
-    "workspace_permission_preview",
-    SHELL,
-)
 SCOPES = (
     (r"/", ("project_list", "project_create")),
     (
@@ -93,8 +85,7 @@ ACTIONS = tuple(
     not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS, *agent_messages.ACTIONS, room_attachments.READ)
 )
 SCOPES += (
-    (BINDING, (*WORKSPACE_CONFIG, *(action for action in WORKSPACE_RUNTIME if action != SHELL))),
-    (BINDING + "/shell", (SHELL,)),
+    (BINDING, WORKSPACE_CONFIG),
     (PROJECT + r"/agents", COLLECTION),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
@@ -127,6 +118,7 @@ ADMISSION_WRITES = frozenset(
         *ABILITY_WRITES,
         *CONTEXT_WRITES,
         BRANCH_CONFIGURE,
+        BRANCH_UPDATE,
         *TURN_ACTIONS,
     )
 )
@@ -163,6 +155,7 @@ class ProjectProtocol:
         project_data_root: Path | None = None,
         attachments_enabled: bool = False,
         human_input_enabled: bool = False,
+        lookup_endpoint: Callable[[str], Awaitable[dict | None]] | None = None,
         agent_management: tuple[KernelClient, str, dict] | None = None,
     ) -> None:
         self._admission = asyncio.Lock()
@@ -200,13 +193,6 @@ class ProjectProtocol:
             "workspace_detach": self.workspaces.detach,
             "workspace_agent_get": runs.get,
             "workspace_agent_configure": runs.configure,
-            "workspace_run_start": runs.start,
-            "workspace_run_stop": effects.stop,
-            "workspace_file_scope": effects.file_scope,
-            "workspace_file_write_plan": effects.file_write_plan,
-            "workspace_file_write_execute": effects.file_write_execute,
-            "workspace_permission_preview": effects.preview,
-            SHELL: effects.execute,
         }
         if agent_management:
             caller, target, control = agent_management
@@ -218,6 +204,7 @@ class ProjectProtocol:
                 AgentControl(control),
                 self._rooms,
                 human_input_enabled=human_input_enabled,
+                lookup_endpoint=lookup_endpoint,
             )
             candidates.update(agents.handlers())
             self.agent_deletions = agents.deletions(db, self.workspaces)
@@ -288,8 +275,6 @@ class ProjectProtocol:
         positional = (
             (context.principal,)
             if action in REQUEST_ACTIONS
-            else (context.caller_domain_id or context.session_id,)
-            if action in WORKSPACE_RUNTIME
             else (context,)
             if action in (*CHAT_ACTIONS, *agent_messages.ACTIONS)
             else ()
@@ -301,8 +286,6 @@ class ProjectProtocol:
             raise SubjectError("INVALID_ARGUMENT", "管理动作的参数不完整或多余") from exc
         if path == BROWSER and action == "workspace_agent_get":
             self._agents.get(project_id=parameters["project_id"], agent_id=parameters["agent_id"])
-        if action == "workspace_run_start":
-            self._agents.require_not_retired(parameters["agent_id"])
         if action in ADMISSION_WRITES:
             async with self._admission:
                 if action == "workspace_agent_configure":

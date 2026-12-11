@@ -81,19 +81,20 @@ async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | N
         assert process.returncode == 0, (stdout, stderr)
 
 
-async def _create_agent(call, workspace: Path):
+async def _create_agent(call, workspace: Path | None):
     project = await call("project/project-create", {"name": "项目", "request_id": "project"})
     project_id = project["project_id"]
-    await call(
-        "project/workspace-attach",
-        {
-            "project_id": project_id,
-            "path": str(workspace),
-            "name": "工作区",
-            "expected_revision": 0,
-            "request_id": "workspace",
-        },
-    )
+    if workspace is not None:
+        await call(
+            "project/workspace-attach",
+            {
+                "project_id": project_id,
+                "path": str(workspace),
+                "name": "工作区",
+                "expected_revision": 0,
+                "request_id": "workspace",
+            },
+        )
     template = await call(
         "agent-templates/create",
         {
@@ -383,12 +384,21 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
 
 async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ancestors(tmp_path):
     requests: dict[str, list[str]] = {}
+    model_parameters = {}
 
     async def infer(request):
         payload = await request.json()
         inputs = [row["content"] for row in payload["messages"]]
         requests[inputs[-1]] = inputs
-        return web.json_response({"choices": [{"message": {"content": f"回复 {inputs[-1]}"}}]})
+        model_parameters[inputs[-1]] = {
+            key: value for key, value in payload.items() if key != "messages"
+        }
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": f"回复 {inputs[-1]}"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 3},
+            }
+        )
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", infer)
@@ -419,6 +429,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             assert (await member(call, room_a.room_id))["default_branch_id"] == main["branch_id"]
             chain = {**session_scope, "branch_id": main["branch_id"]}
             original_config = await call("project/project-agent-branch-configuration", chain)
+            assert original_config["endpoint_profile"]["model"] == "test-model"
             first_prompt = "首轮提示\n" + "x" * 18000
             configured = await call(
                 "project/project-agent-branch-configure",
@@ -429,6 +440,16 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                     "configuration": {
                         **original_config["configuration"],
                         "system_prompt": first_prompt,
+                        "model_options": {
+                            "context_window_tokens": 64000,
+                            "compaction_threshold": 90,
+                            "tools": False,
+                            "vision": False,
+                            "reasoning": True,
+                            "reasoning_effort": "low",
+                            "temperature": 0.4,
+                            "top_p": 0.7,
+                        },
                     },
                 },
             )
@@ -458,7 +479,15 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             assert original["branch_id"] == main["branch_id"]
             await _wait_state(database, original["turn_id"], "completed")
             assert requests["共同基点"] == [first_prompt, "共同基点"]
+            assert model_parameters["共同基点"] == {
+                "model": "future",
+                "reasoning_effort": "low",
+                "temperature": 0.4,
+                "top_p": 0.7,
+                "max_completion_tokens": 2048,
+            }
             ancestry = await call("project/project-agent-chain-history", chain)
+            assert ancestry["usage"]["input_tokens"] == 10
             base = next(node for node in ancestry["items"] if node["kind"] == "turn_completed")
 
             (later_main,) = (await send("基点以后的主线"))["deliveries"]
@@ -487,6 +516,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                         **configuration["configuration"],
                         "system_prompt": "派生提示词",
                         "model_endpoint": "future-branch-endpoint",
+                        "model_options": {"context_window_tokens": 32000, "temperature": 0.8},
                     },
                 },
             )
@@ -508,6 +538,20 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 (delivery,) = (await send(text))["deliveries"]
                 assert delivery["branch_id"] == branch_id
                 await _wait_state(database, delivery["turn_id"], "completed")
+            assert model_parameters["派生第二轮"] == {
+                "model": "future-branch-endpoint",
+                "temperature": 0.8,
+                "max_completion_tokens": 2048,
+            }
+            budget = await call("project/project-agent-branch-compaction-status", fork_scope)
+            assert budget["budget"]["context_window_tokens"] == 32000
+            assert budget["budget"]["estimated_input_tokens"] > 0
+            fork_history = await call("project/project-agent-chain-history", fork_scope)
+            assert fork_history["usage"]["input_tokens"] == 30
+            turn_node = await call(
+                "project/project-agent-chain-node", {**fork_scope, "node_id": base["node_id"]}
+            )
+            assert turn_node["turn_usage"]["input_tokens"] == 10
 
             (main_delivery,) = (await send("显式发送给主线", branch_id=original["branch_id"]))[
                 "deliveries"

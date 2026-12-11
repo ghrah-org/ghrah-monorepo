@@ -51,12 +51,10 @@ async def read_choices(
                 for key in ("package", "version", "member", "description")
             )
             and type(entry.get("executable")) is bool
-            and entry.get("kind") in ("operation", "mcp", "skill")
-            and entry.get("requirement")
-            in (None, "filesystem_scope", "filesystem_write_approval", "conversation_model")
+            and entry.get("kind") in ("operation", "skill")
+            and entry.get("requirement") in (None, "conversation_model")
             and (entry.get("requirement") is None or entry["kind"] == "operation")
         ):
             raise ProviderFault("PROVIDER_UNAVAILABLE", "Core 能力成员格式无效", effect="NO_EFFECT")
-        if entry["executable"] or entry["kind"] == "skill" or entry.get("requirement") is not None:
-            choices.append(entry)
+        choices.append(entry)
     return ProviderResult({"items": choices, "next_cursor": data["next_cursor"]}, "NO_EFFECT")

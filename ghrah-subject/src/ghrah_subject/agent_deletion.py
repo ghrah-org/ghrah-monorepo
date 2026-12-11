@@ -4,6 +4,7 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
 
+from ghrah_core.project_runtime.contracts import CORE_RETIRE
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
@@ -13,7 +14,6 @@ from .validation import revision
 from .workspaces import Workspaces
 
 DELETE = "project_agent_delete"
-CORE_RETIRE = "project_agent_retire"
 _LOG = logging.getLogger(__name__)
 
 

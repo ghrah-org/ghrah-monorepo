@@ -1,16 +1,18 @@
 import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
 
-export type AbilityKind = "operation" | "mcp" | "skill";
+export type AbilityKind = "operation" | "skill";
 type AbilityKey = {
   package: string;
   version: string;
   member: string;
 };
-export type AbilityRef = AbilityKey & { kind: AbilityKind };
-export type AbilityRequirement = "filesystem_scope" | "filesystem_write_approval" | "conversation_model";
+export type AbilityRef = AbilityKey & { kind: AbilityKind; default_binding?: string | null };
+export type AbilityRequirement = "conversation_model";
 export type AbilityChoice = AbilityRef & {
   description: string;
   requirement: AbilityRequirement | null;
+  declarable: boolean;
+  bindable: boolean;
 };
 export type TemplateCursor = { template_id: string; revision: number };
 export type TemplateSummary = TemplateCursor & {
@@ -90,20 +92,26 @@ function summary(value: unknown): TemplateSummary {
 
 function ability(value: unknown): AbilityRef {
   const item = record(value);
-  const { kind } = item;
-  if (kind !== "operation" && kind !== "mcp" && kind !== "skill") throw new TypeError("能力成员类型无效");
-  return { package: string(item.package), version: string(item.version), member: string(item.member), kind };
+  const kind = item.kind === "mcp" ? "operation" : item.kind;
+  if (kind !== "operation" && kind !== "skill") throw new TypeError("能力成员类型无效");
+  return {
+    package: string(item.package), version: string(item.version), member: string(item.member), kind,
+    ...(item.default_binding == null ? {} : { default_binding: string(item.default_binding) }),
+  };
 }
 
 function abilityChoice(value: unknown): AbilityChoice {
   const item = record(value);
   const ref = ability(item);
   const requirement = item.requirement ?? null;
-  if (requirement !== null && (ref.kind !== "operation"
-    || (requirement !== "filesystem_scope" && requirement !== "filesystem_write_approval" && requirement !== "conversation_model"))) {
+  if (requirement !== null && (ref.kind !== "operation" || requirement !== "conversation_model")) {
     throw new TypeError("能力前置条件无效");
   }
-  return { ...ref, description: string(item.description), requirement };
+  const declarable = item.declarable === true;
+  return {
+    ...ref, description: string(item.description), requirement, declarable,
+    bindable: item.bindable === undefined ? declarable : item.bindable === true,
+  };
 }
 
 function template(value: unknown): Template {

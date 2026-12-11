@@ -1,0 +1,192 @@
+"""通过受管进程发布 Core Ability Scheme 和管理构件。"""
+
+import asyncio
+import sqlite3
+from pathlib import Path
+
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
+from ghrah.ability.records import ToolHandler, ToolRef
+from ghrah.agents.execution_policy import MAX_TURN_SLOTS
+from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.core import Core, open_core
+from ghrah.errors import CoreError
+from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
+from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.worker import connect_worker
+
+from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
+from ghrah_core.ability_management.service import AbilityManagement
+from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
+from ghrah_core.executor_registry import ExecutorRegistry
+
+from . import room_model_assets
+from .contracts import CORE_MANAGED_SEND, CORE_RETIRE
+from .manager_contract import BRANCH_UPDATE
+from .project_agents import ACTIONS as AGENT_ACTIONS
+from .project_agents import ProjectAgents
+from .project_execution import ProjectExecution
+from .project_message_tool import DirectedMessageTool
+from .room_messages import ACTIONS as ROOM_ACTIONS
+from .room_messages import CONTRACT as ROOM_CONTRACT
+from .room_messages import SCHEME as ROOM_SCHEME
+from .room_messages import RoomMessages
+from .workspace_publication import workspace_definitions
+
+_SUBJECT = Subject("ghrah", "subject", "service").ref
+_SUBJECT_ACTIONS = {"project_agent_create", CORE_MANAGED_SEND, CORE_RETIRE, BRANCH_UPDATE}
+SCHEMES = [
+    ABILITY_SCHEME,
+    {"name": "executors", "contract": "ghrah.core.executors/v1", "actions": [REGISTER_EXECUTOR]},
+    {
+        "name": ROOM_SCHEME,
+        "contract": ROOM_CONTRACT,
+        "actions": [*ROOM_ACTIONS, room_model_assets.ACTION],
+    },
+    {
+        "name": "project-agents",
+        "contract": "ghrah.project-core-agents/v1",
+        "actions": list(AGENT_ACTIONS),
+    },
+    {
+        "name": "lifecycle",
+        "contract": "ghrah.service-lifecycle/v1",
+        "actions": ["publish", "admit", "withdraw", "admit_executor", "withdraw_executor"],
+    },
+]
+
+
+async def run() -> None:
+    """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
+    async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
+        config = worker.configuration
+        publish_action = "publish_ui" if "observer_publication" in config else "publish"
+        service = config["service_id"]
+        identities = StaticIdentityConfig.from_dict(config["identities"])
+        database = Path(config["data_dir"]).resolve() / "core.sqlite3"
+        with open_core(database) as core:
+            publishers = dict(config.get("executors", {}))
+            if host := config.get("workspace_tool_host"):
+                if host in publishers:
+                    raise ValueError("Workspace 执行器发布者重复配置")
+                publishers.update(
+                    workspace_definitions(host, Path(config["workspace_ability_root"]))
+                )
+            registry = ExecutorRegistry(worker.caller, core.abilities.component_tools, publishers)
+            directed = DirectedMessageTool(core, worker.caller)
+
+            def builtin_handlers(
+                runtime: Core, library: AbilityLibrary
+            ) -> dict[ToolRef, ToolHandler]:
+                return {**core_tools(runtime, library), DIRECTED_SEND: directed.send}
+
+            abilities = AbilityManagement(core, config, builtin_handlers)
+            room_messages = RoomMessages(core)
+            assets = room_model_assets.RoomModelAssets(core, worker.caller)
+            execution = ProjectExecution(
+                core,
+                worker.caller,
+                tasks,
+                assets,
+                slots=config.get("turn_slots", 1),
+                max_slots=config.get("max_turn_slots", MAX_TURN_SLOTS),
+            )
+            agents = ProjectAgents(core, abilities.library, execution, abilities=abilities.api)
+
+            def open_resource(context: ProviderContext, path: str) -> dict:
+                scheme = provider.bound[context.scheme_id]
+                if path != "/" or scheme["name"] == "lifecycle":
+                    raise ProviderFault("NOT_FOUND", "Ability 资源不存在", effect="NO_EFFECT")
+                try:
+                    grant = identities.grant(context.principal, "system", service)
+                except ValueError as exc:
+                    raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
+                actions = sorted(set(scheme["actions"]) & set(grant["allowed_actions"]))
+                if context.principal != _SUBJECT:
+                    actions = [action for action in actions if action not in _SUBJECT_ACTIONS]
+                if not actions:
+                    raise ProviderFault(
+                        "ACCESS_DENIED", "缺少 Ability 动作许可", effect="NO_EFFECT"
+                    )
+                return {
+                    "result": "opened",
+                    "provider_object_id": scheme["name"],
+                    "actions": actions,
+                    "grant": {**grant, "allowed_actions": actions},
+                }
+
+            async def invoke(
+                context: ProviderContext, action: str, arguments: dict
+            ) -> ProviderResult:
+                if action == publish_action:
+                    if context.principal != config["administrator"]:
+                        raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
+                    return await abilities.publish(worker.caller, arguments)
+                try:
+                    if action == REGISTER_EXECUTOR:
+                        return ProviderResult(
+                            {"changed": await registry.register(context, arguments)}, "NO_EFFECT"
+                        )
+                    if action in ("admit_executor", "withdraw_executor"):
+                        if context.principal != config["administrator"]:
+                            raise CoreError("ACCESS_DENIED", "需要系统管理权限")
+                        return ProviderResult(
+                            {"changed": registry.lifecycle(action, arguments)}, "NO_EFFECT"
+                        )
+                    if action in ("admit", "withdraw"):
+                        if context.principal != config["administrator"]:
+                            raise ProviderFault(
+                                "ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT"
+                            )
+                        return await (agents.admit if action == "admit" else agents.withdraw)(
+                            arguments
+                        )
+                    if action == room_model_assets.ACTION:
+                        return await assets.read(context.caller_domain_id, arguments)
+                    if action in ROOM_ACTIONS:
+                        return room_messages.invoke(action, arguments)
+                    if action in AGENT_ACTIONS:
+                        return agents.invoke(action, arguments)
+                    return await abilities.invoke(context, action, arguments)
+                except CoreError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                except sqlite3.Error as exc:
+                    raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
+
+            provider = Provider(
+                worker.endpoint,
+                worker.enrollment,
+                [
+                    {
+                        **spec,
+                        "actions": [
+                            publish_action if action == "publish" else action
+                            for action in spec["actions"]
+                        ],
+                    }
+                    for spec in SCHEMES
+                ],
+                open_handler=open_resource,
+                invoke_handler=invoke,
+            )
+
+            async def maintain_human_inputs() -> None:
+                while True:
+                    await asyncio.sleep(1)
+                    core.messages.human_inputs.maintain()
+
+            expiry = tasks.create_task(maintain_human_inputs())
+            try:
+                async with archive_maintenance(database, config.get("action_chain_archive")):
+                    await provider.serve()
+            finally:
+                expiry.cancel()
+                await asyncio.gather(expiry, return_exceptions=True)
+                await execution.close()
+                abilities.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

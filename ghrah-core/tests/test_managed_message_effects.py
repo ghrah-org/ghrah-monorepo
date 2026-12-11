@@ -117,6 +117,7 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
             {
                 **snapshot["configuration"],
                 "abilities": [ref],
+                "tool_mode": "override",
                 "bindings": [{"name": "send", "ref": ref}],
             },
             "configure",
