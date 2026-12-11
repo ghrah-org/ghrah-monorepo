@@ -37,8 +37,8 @@ def turn_control_wire(turn: TurnRecord) -> dict:
         "turn_id": turn.turn_id,
         "delivery_id": delivery.delivery_id,
         "agent_id": delivery.agent_id,
-        "session_id": delivery.session_id,
         "branch_id": delivery.branch_id,
+        "room_id": turn.message.room.room_id if turn.message.room else None,
         "instance_id": delivery.instance_id,
         "generation": delivery.execution_generation,
         "state": delivery.control_state,
@@ -78,7 +78,6 @@ def receipt_result(receipt: MessageBatchReceipt, client_request_id: str) -> Prov
                 {
                     "delivery_id": turn.delivery.delivery_id,
                     "agent_id": turn.delivery.agent_id,
-                    "session_id": turn.delivery.session_id,
                     "branch_id": turn.delivery.branch_id,
                     "turn_id": turn.turn_id,
                     "state": turn.delivery.control_state,
@@ -164,7 +163,6 @@ class RoomMessages:
         project_id: str,
         room_id: str,
         agent_id: str,
-        session_id: str,
         client_request_id: str,
         allow_new: bool,
         branch_id: str,
@@ -179,28 +177,38 @@ class RoomMessages:
         payload = content_blocks(blocks) if blocks is not None else ()
         if blocks is not None and (not payload or text):
             raise CoreError("INVALID_ARGUMENT", "请提交文本或内容块")
-        self._session(project_id, room_id, agent_id, session_id)
+        self._agents.project_agent(project_id, agent_id)
         receipt = self._messages.accept_external_many(
             SENDER,
-            (RoomTarget(agent_id, session_id, branch_id, explicit),),
+            (RoomTarget(agent_id, branch_id, explicit),),
             Submission(client_request_id, block_text(payload) if payload else text, payload),
             room=RoomAddress(project_id, room_id),
             allow_new=allow_new,
         )
-        return receipt_result(receipt, client_request_id)
-
-    def _session(self, project_id: str, room_id: str, agent_id: str, session_id: str) -> None:
-        if self._agents.session(agent_id, session_id).room_scope != (project_id, room_id):
-            raise CoreError("SESSION_NOT_FOUND", "会话不属于指定 Room 成员")
+        result = receipt_result(receipt, client_request_id)
+        target = self._chains.read_branch(agent_id, receipt.turns[0].delivery.branch_id)
+        return ProviderResult(
+            {
+                **result.value,
+                "branch_head": {"branch_id": target.branch_id, "head_node_id": target.head_node_id},
+            },
+            result.reported_effect,
+        )
 
     def check_branch(
-        self, *, project_id: str, room_id: str, agent_id: str, session_id: str, branch_id: str
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        agent_id: str,
+        branch_id: str,
     ) -> ProviderResult:
-        """确认可设为 Room 成员默认入口的分支归属。"""
-        self._session(project_id, room_id, agent_id, session_id)
-        target = self._messages.branch_target(agent_id, session_id, branch_id)
-        self._chains.require_writable(session_id, target.branch_id)
-        return ProviderResult({"branch_id": target.branch_id}, "NO_EFFECT")
+        """确认目标分支可写，并向 Branch 调用者返回当前链头。"""
+        self._agents.project_agent(project_id, agent_id)
+        self._chains.require_scope(agent_id, branch_id, RoomAddress(project_id, room_id))
+        branch = self._chains.require_writable(agent_id, branch_id)
+        value = {"branch_id": branch.branch_id, "head_node_id": branch.head_node_id}
+        return ProviderResult(value, "NO_EFFECT")
 
     def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:
         """按持久顺序读最近一页或更早一页，限制返回体积。"""
@@ -257,7 +265,6 @@ class RoomMessages:
         project_id: str,
         room_id: str,
         agent_id: str,
-        session_id: str,
         request_id: str,
         answers: list | dict | None,
         kind: str = ASK_KIND,
@@ -267,10 +274,11 @@ class RoomMessages:
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
         if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
+        self._agents.project_agent(project_id, agent_id)
         value, changed = self._messages.human_inputs.respond(
             RoomAddress(project_id, room_id),
             agent_id,
-            session_id,
+            None,
             request_id,
             answers,
             kind=kind,

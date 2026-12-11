@@ -71,7 +71,7 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room, session), _) = await _create_agent(call, workspace)
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
 
             async def send(text, key, branch_id, *, expected="completed"):
                 receipt = await call(

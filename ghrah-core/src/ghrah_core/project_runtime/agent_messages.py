@@ -36,9 +36,7 @@ class AgentMessages:
         self._core.agents.project_agent(project_id, agent_id)
         self._core.agents.project_agent(project_id, target_agent_id)
         target = BranchTarget(target_agent_id, branch_id)
-        session_id = self._core.messages.branch_session_id(target)
-        if self._core.agents.session(target_agent_id, session_id).room_scope is not None:
-            raise CoreError("BRANCH_NOT_FOUND", "定向消息目标须为 Project 内的独立分支")
+        self._core.action_chains.require_scope(target_agent_id, branch_id, None)
         claim = self._core.messages.processing_claim(AgentRun(agent_id, instance_id))
         if claim is None:
             raise CoreError("STALE_DELIVERY", "发信需要当前实例已领取的轮次")

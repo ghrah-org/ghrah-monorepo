@@ -14,7 +14,7 @@ _AUTOMATIC = {ref.member: ref for ref in SYSTEM_ENTRIES}
 _RESERVED = {
     name: _CORE
     for name in (
-        "session_info",
+        "branch_info",
         "end_task",
         "conversation",
     )

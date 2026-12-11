@@ -1,7 +1,6 @@
-"""Agent 的持久身份、配置、会话与受信运行回执。"""
+"""Agent 的持久身份、配置与受信运行回执。"""
 
 import json
-import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.retirement import require_live_agent, retire
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_schema import ensure_main_root
+from ghrah.persistence.branch_configuration_schema import seed_agent_configuration
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier, text_value
 
@@ -58,21 +58,6 @@ def _agent_record(row: sqlite3.Row) -> AgentRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class AgentSession:
-    """归属单个 Agent 的持久会话。"""
-
-    agent_id: str
-    session_id: str
-    name: str
-
-    @property
-    def room_scope(self) -> tuple[str, str] | None:
-        """识别 Project Room 绑定使用的持久会话名称。"""
-        match = re.fullmatch(r"room/([0-9a-f]{32})/([0-9a-f]{32})", self.name)
-        return (match[1], match[2]) if match else None
-
-
-@dataclass(frozen=True, slots=True)
 class AgentRun:
     """由受信宿主提交的运行实例归属。"""
 
@@ -102,17 +87,6 @@ def require_agent(db: sqlite3.Connection, agent_id: str) -> None:
     """确认 Agent 存在，供各域共用同一个身份目录。"""
     if db.execute("SELECT 1 FROM agents WHERE agent_id = ?", (agent_id,)).fetchone() is None:
         raise CoreError("AGENT_NOT_FOUND", "Agent 不存在")
-
-
-def require_session(db: sqlite3.Connection, agent_id: str, session_id: str) -> None:
-    """确认会话在指定 Agent 下存在。"""
-    if (
-        db.execute(
-            "SELECT 1 FROM sessions WHERE agent_id = ? AND session_id = ?", (agent_id, session_id)
-        ).fetchone()
-        is None
-    ):
-        raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
 
 
 def require_run(db: sqlite3.Connection, run: AgentRun) -> None:
@@ -158,7 +132,7 @@ class AgentDirectory:
             self._templates[template.template_id] = template
 
     def create(self, name: str, template_id: str) -> AgentRecord:
-        """从受信模板创建稳定身份及默认会话。"""
+        """从受信模板创建稳定身份及根配置。"""
         text_value(name, "Agent 名称", max_length=128)
         identifier(template_id, "模板标识")
         template = self._templates.get(template_id)
@@ -166,7 +140,7 @@ class AgentDirectory:
             raise CoreError("TEMPLATE_NOT_FOUND", "Agent 模板不存在")
         with transaction(self._db) as db:
             agent_id = self._insert(db, name, template)
-            self.create_session(agent_id, "default")
+            seed_agent_configuration(db, agent_id)
         return self.get(agent_id)
 
     def _insert(self, db: sqlite3.Connection, name: str, template: AgentTemplate) -> str:
@@ -191,7 +165,7 @@ class AgentDirectory:
         bind_defaults: Callable[[str], None] | None = None,
         legacy_fingerprint: str | None = None,
     ) -> tuple[str, bool]:
-        """一次提交身份、会话、精确授权、默认绑定和创建回执。"""
+        """一次提交身份、默认分支、精确授权、默认绑定和创建回执。"""
         with transaction(self._db) as db:
             old = db.execute(
                 "SELECT agent_id, fingerprint FROM project_agent_sources WHERE request_id = ?",
@@ -224,7 +198,8 @@ class AgentDirectory:
             )
             if bind_defaults is not None:
                 bind_defaults(agent_id)
-            self.create_session(agent_id, "default")
+            seed_agent_configuration(db, agent_id)
+            ensure_main_root(db, agent_id)
         return agent_id, True
 
     def project_agent(self, project_id: str, agent_id: str) -> dict:
@@ -321,73 +296,6 @@ class AgentDirectory:
             require_agent(db, agent_id)
             require_live_agent(db, agent_id)
             return write_slot_policy(db, agent_id, configured_slots, expected_revision, limits)
-
-    def create_session(self, agent_id: str, name: str) -> AgentSession:
-        """为已有 Agent 创建独立的会话。"""
-        text_value(name, "会话名称", max_length=128)
-        require_agent(self._db, agent_id)
-        require_live_agent(self._db, agent_id)
-        session = AgentSession(agent_id, uuid4().hex, name)
-        cursor = self._db.execute(
-            """
-            INSERT INTO sessions (agent_id, session_id, name) VALUES (?, ?, ?)
-            ON CONFLICT(agent_id, name) DO NOTHING
-        """,
-            (session.agent_id, session.session_id, session.name),
-        )
-        if cursor.rowcount != 1:
-            raise CoreError("SESSION_NAME_CONFLICT", "Agent 下已有同名会话")
-        return session
-
-    def ensure_room_session(
-        self, project_id: str, agent_id: str, room_id: str
-    ) -> tuple[AgentSession, bool]:
-        """建立 Room 的会话和初始主分支，重试返回同一个会话。"""
-        identifier(room_id, "Room 标识")
-        name = f"room/{project_id}/{room_id}"
-        with transaction(self._db):
-            self.project_agent(project_id, agent_id)
-            existing = self._db.execute(
-                "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? AND name = ?",
-                (agent_id, name),
-            ).fetchone()
-            if existing is not None:
-                return AgentSession(*existing), False
-            session = self.create_session(agent_id, name)
-            ensure_main_root(self._db, session.session_id)
-            return session, True
-
-    def sessions(self, agent_id: str) -> tuple[AgentSession, ...]:
-        """列出指定 Agent 的会话。"""
-        require_agent(self._db, agent_id)
-        return tuple(
-            AgentSession(*row)
-            for row in self._db.execute(
-                "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? ORDER BY name",
-                (agent_id,),
-            )
-        )
-
-    def session(self, agent_id: str, session_id: str) -> AgentSession:
-        """读取指定 Agent 下的持久会话。"""
-        row = self._db.execute(
-            "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? AND session_id = ?",
-            (agent_id, session_id),
-        ).fetchone()
-        if row is None:
-            raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
-        return AgentSession(*row)
-
-    def session_page(self, agent_id: str, *, after: str, limit: int) -> tuple[AgentSession, ...]:
-        """按稳定会话标识读取 Agent 会话目录的一页。"""
-        return tuple(
-            AgentSession(*row)
-            for row in self._db.execute(
-                """SELECT agent_id, session_id, name FROM sessions
-                   WHERE agent_id = ? AND session_id > ? ORDER BY session_id LIMIT ?""",
-                (agent_id, after, limit),
-            )
-        )
 
     def attach_run(self, agent_id: str, instance_id: str) -> AgentRun:
         """记录宿主已确认就绪的实例，并接受同一回执的重试。"""

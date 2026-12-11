@@ -135,7 +135,7 @@ async def test_room_shell_approval_restarts_runs_once_and_rechecks_workspace(tmp
             await call(_AGENT + "start", agent)
             await call(_AGENT + "ability-grant", {**agent, "ref": _REF})
             await call(_AGENT + "ability-bind", {**agent, "ref": _REF, "name": "execute_command"})
-            address = {**agent, "session_id": session.session_id}
+            address = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", address))["items"]
             address["branch_id"] = branch["branch_id"]
             config = await call(_AGENT + "branch-configuration", address)

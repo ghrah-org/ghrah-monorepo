@@ -132,7 +132,7 @@ actions = ["execute"]
 subject = "operator"
 resource = "core-runtime"
 actions = [
-  "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn",
+  "open_branch", "grant_tool", "bind_tool", "run_turn", "read_turn",
   "tool_configuration", "register_executor", "read_human_input",
   "catalog_list", "catalog_member", "catalog_reload", "catalog_import_status",
   "import_begin", "import_append", "import_finish", "import_abort",
@@ -166,8 +166,8 @@ async def test_core_runs_without_ui_and_routes_to_restarted_process(tmp_path, mo
             if prompt.startswith("文本"):
                 message = {"content": f"收到：{prompt}"}
             else:
-                alias = "session_info" if prompt == "会话信息" else "echo"
-                arguments = {} if alias == "session_info" else {"text": prompt}
+                alias = "branch_info" if prompt == "会话信息" else "echo"
+                arguments = {} if alias == "branch_info" else {"text": prompt}
                 message = {
                     "tool_calls": [
                         {
@@ -297,18 +297,20 @@ async def _exercise(distribution, tmp_path, requests, replies):
         async def call(action, **args):
             return await operator.call(handle, action, args)
 
-        async def session(name):
-            return (await call("open_session", name=name, request_id=name))["session_id"]
+        async def branch(name):
+            return (await call("open_branch", name=name, request_id=name))["branch_id"]
 
-        async def turn(session_id, request_id, text):
-            args = dict(session_id=session_id, request_id=request_id, text=text)
+        async def turn(branch_id, request_id, text):
+            args = dict(branch_id=branch_id, request_id=request_id, text=text)
             result = await call("run_turn", **args)
             assert result["delivery"]["state"] == "completed", result
             assert result["message"]["room"] is None
+            assert result["delivery"]["branch_id"] == branch_id
+            assert "session_id" not in result["delivery"]
             assert await call("read_turn", turn_id=result["turn_id"]) == result
             return result
 
-        plain = await session("plain")
+        plain = await branch("plain")
         assert (await turn(plain, "plain-1", "文本一"))["reply"]["text"] == "收到：文本一"
         assert requests["文本一"] == []
         with pytest.raises(RemoteError) as missing:
@@ -318,13 +320,13 @@ async def _exercise(distribution, tmp_path, requests, replies):
         assert missing.value.code == "ABILITY_MEMBER_NOT_FOUND"
         for ref in (
             asdict(REF),
-            {"package": "ghrah.core", "version": "0.1.0", "member": "session_info"},
+            {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"},
         ):
             await call("grant_tool", ref=ref)
             await call("bind_tool", ref=ref, name=ref["member"])
-        tools = await session("tools")
+        tools = await branch("tools")
         await turn(tools, "session-info", "会话信息")
-        assert replies["会话信息"]["agent"]["session_id"] == tools
+        assert replies["会话信息"]["agent"]["name"]
         await turn(tools, "before-start", "启动前")
         assert replies["启动前"] == {"error": "TOOL_UNAVAILABLE"}
 
@@ -345,7 +347,7 @@ async def _exercise(distribution, tmp_path, requests, replies):
             await manager.stop("echo-executor")
         assert not next(
             row
-            for row in (await call("tool_configuration", session_id=tools))["tools"]
+            for row in (await call("tool_configuration", branch_id=tools))["tools"]
             if row["name"] == "echo"
         )["executor_registered"]
         await turn(tools, "offline", "掉线后")
@@ -439,15 +441,15 @@ actions = ["read_human_input", "respond_human_input"]
 
             await call("grant_tool", ref=asdict(ASK))
             await call("bind_tool", ref=asdict(ASK), name="ask")
-            session = (await call("open_session", name="ask", request_id="ask"))["session_id"]
-            other = (await call("open_session", name="other", request_id="other"))["session_id"]
+            branch = (await call("open_branch", name="ask", request_id="ask"))["branch_id"]
+            other = (await call("open_branch", name="other", request_id="other"))["branch_id"]
             turn = await call(
-                "run_turn", session_id=session, request_id="question", text="询问目的地"
+                "run_turn", branch_id=branch, request_id="question", text="询问目的地"
             )
             assert turn["message"]["room"] is None
             assert functions == [["ask"]]
             turn_id = turn["turn_id"]
-            target = {"session_id": session, "turn_id": turn_id}
+            target = {"branch_id": branch, "turn_id": turn_id}
             if not answer_channel:
                 assert turn["delivery"]["state"] == "completed"
                 assert received == [("original-ask", {"error": "HUMAN_INPUT_UNAVAILABLE"})]
@@ -463,7 +465,7 @@ actions = ["read_human_input", "respond_human_input"]
             assert request["call_id"] == "original-ask" and request["turn_id"] == turn_id
             assert request["prompt"] == {"questions": questions}
             assert not received
-            plain = await call("run_turn", session_id=other, request_id="plain", text="纯文本")
+            plain = await call("run_turn", branch_id=other, request_id="plain", text="纯文本")
             assert plain["reply"]["text"] == "文本照常完成"
             with pytest.raises(RemoteError) as denied:
                 await operator.open(path, actions=["respond_human_input"])
@@ -477,7 +479,7 @@ actions = ["read_human_input", "respond_human_input"]
             answer_handle = await responder.open(path, actions=["respond_human_input"])
             payload = {**target, "request_id": request["request_id"], "answers": answers}
             for change, expected in (
-                ({"session_id": other}, "NOT_FOUND"),
+                ({"branch_id": other}, "NOT_FOUND"),
                 ({"turn_id": plain["turn_id"]}, "NOT_FOUND"),
                 ({"answers": []}, "INVALID_ARGUMENT"),
             ):

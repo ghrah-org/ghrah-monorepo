@@ -28,7 +28,7 @@ def _name(arguments: dict[str, JsonValue], key: str = "name") -> str:
 
 
 def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHandler]:
-    """装配会话查询、发现、绑定与技能读取。"""
+    """装配分支查询、发现、绑定与技能读取。"""
     access = core.abilities
     discovery = Discovery(core, library)
 
@@ -43,10 +43,10 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
             raise CoreError("ABILITY_DENIED", "没有唯一获授权的能力成员")
         return matches[0]
 
-    async def session_info(run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
+    async def branch_info(run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
         agent = core.agents.get(run.agent_id)
         return {
-            "agent": {"name": agent.name, "session_id": core.active_session(run)},
+            "agent": {"name": agent.name, "branch_id": core.active_branch(run)},
             "environment": None,
             "environment_source": "当前 Core 未装配启动环境快照",
             "cluster": None,
@@ -131,7 +131,7 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         **{
             ToolRef("ghrah.core", "0.1.0", handler.__name__): handler
             for handler in (
-                session_info,
+                branch_info,
                 search_tools,
                 describe_tool,
                 load_skill,

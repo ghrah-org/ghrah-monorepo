@@ -45,7 +45,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     });
     const identity = { project_id, agent_id };
     const { room_id } = await project("room-create", { project_id, request_id: "room", name: "运行记录" });
-    const { session_id } = await project("room-member-add", { ...identity, room_id, expected_revision: 0 });
+    const { default_branch_id } = await project("room-member-add", { ...identity, room_id, expected_revision: 0 });
     const firstRun = await project("project-agent-start", identity);
     const readAgent = () => project("project-agent-get", identity);
     async function send(text: string) {
@@ -57,7 +57,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       return delivery.turn_id as string;
     }
     const firstTurn = await send("停止前执行");
-    const scope = { ...identity, session_id };
+    const scope = { ...identity, room_id, branch_id: default_branch_id };
     const { items: [main] } = await project("project-agent-chain-branches", scope);
 
     async function openHistory(view: Page) {
@@ -141,16 +141,20 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     const picker = chain.getByRole("combobox", { name: "分支", exact: true });
     await expect(picker.locator("option:checked")).toHaveText("历史结尾分支 · 运行记录");
     const forkId = await picker.inputValue();
-    await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(1);
+    await expect(chain.getByRole("list", { name: "分支泳道" })).toContainText("历史结尾分支");
+    await expect(chain.getByRole("list", { name: "分支轮次" }).getByRole("button", { name: /^已完成/ })).toHaveCount(1);
+    await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(2);
     await chain.getByRole("button", { name: "设为 Room 默认分支" }).click();
     await expect(chain.getByText("Room 默认分支 · 历史结尾分支")).toBeVisible();
     const delivered = await call("project-room/messages", {
       ...identity, room_id, text: "验证默认分支投递", client_request_id: "branch-default",
     });
     expect(delivered.deliveries[0].branch_id).toBe(forkId);
+    expect(delivered.branch_head).toEqual({ branch_id: forkId, head_node_id: expect.any(String) });
     await expect.poll(async () => (await call("project-room/transcript", { project_id, room_id }))
       .turns.find((turn: { turn_id: string }) => turn.turn_id === delivered.deliveries[0].turn_id)?.state).toBe("completed");
 
+    await chain.getByText("分支操作", { exact: true }).click();
     await chain.getByRole("button", { name: "重命名分支" }).click();
     await chain.getByLabel("新的分支名称").fill("已更名的分支");
     await chain.getByRole("button", { name: "保存分支名称" }).click();

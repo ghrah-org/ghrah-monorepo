@@ -30,11 +30,13 @@ def command(turn, request_id):
 
 def _targets(core):
     agent = core.agents.create("工作者", "worker").agent_id
-    first, _ = core.contexts.create(agent, "主会话", "create")
-    (main,) = core.action_chains.branches(agent, first["session_id"])
-    fork, _ = core.contexts.fork(
-        agent, main.session_id, main.branch_id, main.head_node_id, "派生分支", "fork"
+    first, _ = core.contexts.create_branch(agent, "主会话", "create")
+    main = next(
+        branch
+        for branch in core.action_chains.branches(agent)
+        if branch.branch_id == first["branch_id"]
     )
+    fork, _ = core.contexts.fork(agent, main.branch_id, main.head_node_id, "派生分支", "fork")
     return agent, BranchTarget(agent, main.branch_id), BranchTarget(agent, fork["branch_id"])
 
 
@@ -97,7 +99,7 @@ def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
         assert renewed.checkpoint == state.encode()
         with pytest.raises(CoreError, match="代次已改变"):
             core.messages.controls.request(agent, command(pause, "stale-abort"), "abort")
-        nodes = core.action_chains.history(agent, pause.delivery.session_id, a.branch_id)
+        nodes = core.action_chains.history(agent, a.branch_id)
         assert [(node.kind, node.execution_generation) for node in nodes[:2]] == [
             ("turn_resumed", 2),
             ("turn_started", 1),
@@ -133,7 +135,7 @@ def test_failed_resume_keeps_queue_head_until_abort(tmp_path):
             ExecutionCheckpoint([first.message.prompt()]),
         )
         core.messages.controls.request(agent, command(paused, "resume"), "resume")
-        scope = (agent, first.delivery.session_id, a.branch_id)
+        scope = (agent, a.branch_id)
         snapshot = core.contexts.configuration(*scope)
         core.contexts.configure(
             *scope,

@@ -92,7 +92,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const agent = { project_id, agent_id };
     const { room_id } = await project("room-create", { project_id, request_id: "room", name: "文件 Room" });
-    const { session_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
+    const { default_branch_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
     const paths = await project("workspace-agent-get", agent);
     await project("workspace-agent-configure", {
       ...agent, expected_revision: paths.revision, override: paths.override,
@@ -101,8 +101,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await project("project-agent-start", agent);
     await project("project-agent-ability-grant", { ...agent, ref: tool });
     await project("project-agent-ability-bind", { ...agent, ref: tool, name: tool.member });
-    const { items: [branch] } = await project("project-agent-chain-branches", { ...agent, session_id });
-    const scope = { ...agent, session_id, branch_id: branch.branch_id };
+    const scope = { ...agent, room_id, branch_id: default_branch_id };
     const baseline = await project("project-agent-branch-configuration", scope);
     await project("project-agent-branch-configure", {
       ...scope, request_id: "write", expected_head: baseline.head_node_id,

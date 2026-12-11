@@ -86,23 +86,18 @@ class Rooms:
             self._add_member_summaries(project_id, [room])
         return room
 
-    def agent_session_room(
-        self,
-        project_id: str,
-        agent_id: str,
-        session_id: str,
-        *,
-        active: bool = False,
-        include_delivery: bool = False,
-    ) -> dict | None:
-        """解析 Agent 会话的持久 Room 绑定，包括已移除成员保留的历史。"""
+    def agent_room_delivery(self, project_id: str, agent_id: str, room_id: str) -> dict | None:
+        """按 Room 成员关系读取投递状态和默认分支。"""
         row = self._db.execute(
             """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
                FROM room_members m JOIN rooms r USING (room_id)
-               WHERE r.project_id = ? AND m.agent_id = ? AND m.session_id = ?
-                 AND (NOT ? OR m.active)""",
-            (project_id, agent_id, session_id, active),
+               WHERE r.project_id = ? AND m.agent_id = ? AND m.room_id = ?""",
+            (project_id, agent_id, room_id),
         ).fetchone()
+        return self._member_room(row, True)
+
+    @staticmethod
+    def _member_room(row: sqlite3.Row | None, include_delivery: bool) -> dict | None:
         if row is None:
             return None
         room = {"room_id": row["room_id"], "name": row["name"], "archived": bool(row["archived"])}

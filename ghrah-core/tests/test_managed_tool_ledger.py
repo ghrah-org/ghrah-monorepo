@@ -10,11 +10,11 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
-from ghrah.communication.records import RoomAddress, TurnControlCommand
+from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 
-_READ = ToolRef("ghrah.core", "0.1.0", "session_info")
+_READ = ToolRef("ghrah.core", "0.1.0", "branch_info")
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 
 
@@ -31,7 +31,7 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
         if arguments["request"] == "first":
             entered.set()
             await asyncio.Event().wait()
-        assert core.active_session(run) == session_id
+        assert core.active_branch(run) == address.branch_id
         return {"number": arguments["request"]}
 
     class Model:
@@ -85,17 +85,16 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
             {_READ: read}, (), conversations=(_DIALOGUE,), readonly=(_READ,)
         )
         agent = core.agents.create("Agent", "worker").agent_id
-        session, _ = core.contexts.create(agent, "测试上下文", "context")
-        session_id = session["session_id"]
+        session, _ = core.contexts.create_branch(agent, "测试上下文", "context")
+        branch_id = session["branch_id"]
         core.abilities.grant(agent, _DIALOGUE)
         core.abilities.grant(agent, _READ)
         core.abilities.bind(agent, "read", _READ)
-        address = core.messages.default_target(agent, session_id)
-        snapshot = core.contexts.configuration(agent, session_id, address.branch_id)
+        address = BranchTarget(agent, branch_id)
+        snapshot = core.contexts.configuration(agent, address.branch_id)
         ref = asdict(_READ)
         core.contexts.configure(
             agent,
-            session_id,
             address.branch_id,
             snapshot["head_node_id"],
             {
@@ -110,7 +109,7 @@ async def test_managed_batch_is_exclusive_on_resume_and_does_not_reissue_started
         room = RoomAddress("project", "room")
         core.messages.accept_external_many(
             "viewer",
-            (core.messages.default_target(agent, session_id),),
+            (BranchTarget(agent, branch_id),),
             Submission("request", "查"),
             room=room,
         )

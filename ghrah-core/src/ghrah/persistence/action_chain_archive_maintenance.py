@@ -21,19 +21,17 @@ from .action_chain_archives import ARCHIVABLE_NODE, ActionArchives
 
 _logger = logging.getLogger(__name__)
 _CANDIDATES = f"""
-SELECT s.agent_id, n.session_id, n.branch_id, COUNT(*) AS hot_nodes,
+SELECT n.agent_id, n.branch_id, COUNT(*) AS hot_nodes,
     SUM(CASE WHEN {ARCHIVABLE_NODE} THEN 1 ELSE 0 END) AS movable,
     unixepoch(MAX(n.recorded_at)) AS last_activity,
     unixepoch(MIN(CASE WHEN {ARCHIVABLE_NODE} THEN n.recorded_at END)) AS oldest
-FROM action_chain_nodes n JOIN sessions s USING (session_id)
-JOIN action_chain_branches b USING (session_id, branch_id)
+FROM action_chain_nodes n
+JOIN action_chain_branches b USING (agent_id, branch_id)
 WHERE b.head_node_id IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.branch_id = n.branch_id
                      AND d.state IN ('pending', 'processing', 'paused', 'resume_queued'))
     AND NOT EXISTS (SELECT 1 FROM branch_compaction_requests p WHERE p.branch_id = n.branch_id
                      AND p.state IN ('queued', 'running'))
-    AND NOT EXISTS (SELECT 1 FROM context_requests c
-                     WHERE c.agent_id = s.agent_id AND c.state = 'running')
 GROUP BY n.branch_id
 HAVING movable > 0
 ORDER BY oldest, n.branch_id
@@ -147,7 +145,6 @@ class ArchiveMaintenance:
                 try:
                     receipt = archive.seal_branch(
                         agent_id,
-                        row["session_id"],
                         branch,
                         f"maint-{uuid4().hex}",
                         keep_recent=keep,

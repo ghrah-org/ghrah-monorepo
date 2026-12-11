@@ -8,7 +8,7 @@ from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import encode_tool_json
 from ghrah.agents.directory import AgentRun, require_run
 from ghrah.agents.managed_effects import DIRECTED_SEND, ManagedCallAddress
-from ghrah.communication.acceptance import MessageAcceptance, Sender, branch_session
+from ghrah.communication.acceptance import MessageAcceptance, Sender, require_branch
 from ghrah.communication.queries import read_turn
 from ghrah.communication.records import BranchTarget, DeliveryState, MessageKind
 from ghrah.communication.submission import Submission
@@ -61,12 +61,15 @@ def send_managed(
         require_run(db, run)
         turn = read_turn(db, run.agent_id, address.turn_id)
         delivery = turn.delivery
+        room = turn.message.room
         if (
             delivery.state != DeliveryState.PROCESSING
             or not delivery.exclusive
             or address.generation != delivery.execution_generation
-            or (address.instance_id, address.delivery_id, address.branch_id, address.session_id)
-            != (delivery.instance_id, delivery.delivery_id, delivery.branch_id, delivery.session_id)
+            or (address.instance_id, address.delivery_id, address.branch_id)
+            != (delivery.instance_id, delivery.delivery_id, delivery.branch_id)
+            or address.room_id != (room.room_id if room else None)
+            or (room is not None and room.project_id != project)
         ):
             raise CoreError("STALE_DELIVERY", "定向发信的领取已经失效")
         key = (address.turn_id, address.model_step, address.position)
@@ -101,11 +104,13 @@ def send_managed(
                 is None
             ):
                 raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
-        target_session = branch_session(db, target)
+        require_branch(db, target)
         if (
-            db.execute("SELECT name FROM sessions WHERE session_id = ?", (target_session,))
-            .fetchone()["name"]
-            .startswith("room/")
+            db.execute(
+                "SELECT room_id FROM action_chain_branches WHERE branch_id = ?",
+                (target.branch_id,),
+            ).fetchone()["room_id"]
+            is not None
         ):
             raise CoreError("BRANCH_NOT_FOUND", "定向消息目标须为 Project 内的独立分支")
         if previous := effect_receipt(db, *key):
@@ -113,7 +118,7 @@ def send_managed(
         if delivery.pause_mode or intent["state"] != "running":
             raise CoreError("STALE_TOOL_CALL", "该调用已暂停或结算")
         accepted = acceptance.accept(
-            Sender(run.agent_id, delivery.session_id, delivery.branch_id, turn.turn_id),
+            Sender(run.agent_id, delivery.branch_id, turn.turn_id),
             (target,),
             Submission(uuid4().hex, arguments["text"]),
             kind,

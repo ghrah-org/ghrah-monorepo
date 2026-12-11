@@ -84,7 +84,7 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
         saved.rename(workspace_db)
         with open_core(core) as runtime:
             for session in (history, other_history):
-                branch = runtime.messages.default_target(agent["agent_id"], session.session_id)
+                branch = session
                 with pytest.raises(CoreError) as rejected:
                     runtime.messages.accept_external(
                         "external", branch, Submission(f"new-{branch.branch_id}", "禁止新投递")
@@ -123,7 +123,12 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
             )["items"] == []
             assert await call(messages, request) == receipt
             entries = await call(
-                "project/project-agent-session-history", {**agent, "session_id": history.session_id}
+                "project/project-agent-branch-transcript",
+                {
+                    **agent,
+                    "room_id": room.room_id,
+                    "branch_id": receipt["deliveries"][0]["branch_id"],
+                },
             )
             assert entries["turns"][0]["reply"]["text"] == "已答复"
             await call("project/project-agent-start", agent, expected_error="AGENT_RETIRED")

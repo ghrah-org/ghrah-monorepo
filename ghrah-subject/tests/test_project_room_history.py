@@ -20,8 +20,7 @@ def test_history_archives_complete_batches_and_reads_them_on_demand(tmp_path: Pa
         targets = []
         for name in ("甲", "乙"):
             agent = core.agents.create(name, "worker")
-            (session,) = core.agents.sessions(agent.agent_id)
-            targets.append(core.messages.default_target(agent.agent_id, session.session_id))
+            targets.append(core.messages.default_target(agent.agent_id))
             runs.append(core.agents.attach_run(agent.agent_id, f"run-{agent.agent_id}"))
 
         def submit(number: int, address: RoomAddress = room) -> None:

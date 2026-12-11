@@ -19,20 +19,22 @@ def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historica
         closing(AbilityLibrary(core, None, core_tools)),
     ):
         agent = core.agents.create("Agent", "worker").agent_id
-        context, _ = core.contexts.create(agent, "工作上下文", "create")
-        session_id = context["session_id"]
-        (branch,) = core.action_chains.branches(agent, session_id)
-        scope = (agent, session_id, branch.branch_id)
-        ref = ToolRef("ghrah.core", "0.1.0", "session_info")
+        context, _ = core.contexts.create_branch(agent, "工作上下文", "create")
+        branch_id = context["branch_id"]
+        branch = next(
+            branch for branch in core.action_chains.branches(agent) if branch.branch_id == branch_id
+        )
+        scope = (agent, branch.branch_id)
+        ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
         core.abilities.grant(agent, ref)
         with pytest.raises(CoreError) as invalid_name:
             core.abilities.bind(agent, "session.info", ref)
         assert invalid_name.value.code == "INVALID_TOOL_NAME"
-        core.abilities.bind(agent, "session_info", ref)
+        core.abilities.bind(agent, "branch_info", ref)
 
         initial = core.contexts.configuration(*scope)
         assert initial["tools"][0]["declared"] and initial["tools"][0]["source"] == "agent_default"
-        binding = {"name": "session_info", "ref": asdict(ref)}
+        binding = {"name": "branch_info", "ref": asdict(ref)}
         with pytest.raises(CoreError, match="ABILITY_NOT_SELECTED") as invalid_config:
             core.contexts.configure(
                 *scope,
@@ -49,7 +51,7 @@ def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historica
             "abilities": [asdict(ref)],
             "bindings": [binding],
         }
-        wrong_ref = asdict(ToolRef("ghrah.core", "0.2.0", "session_info"))
+        wrong_ref = asdict(ToolRef("ghrah.core", "0.2.0", "branch_info"))
         with pytest.raises(CoreError, match="BINDING_MISMATCH"):
             core.contexts.configure(
                 *scope,
@@ -77,34 +79,6 @@ def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historica
         assert core.contexts.configuration(*scope)["tools"] == revoked["tools"]
 
 
-def test_reopen_replaces_old_session_seed_trigger_without_changing_data_version(tmp_path):
-    path = tmp_path / "core.db"
-    with open_core(path, templates=(AgentTemplate("worker"),)) as core:
-        agent = core.agents.create("Agent", "worker").agent_id
-    with closing(sqlite3.connect(path)) as db, db:
-        version = db.execute("PRAGMA user_version").fetchone()
-        db.execute("DROP TRIGGER seed_session_configuration")
-        db.execute("""
-            CREATE TRIGGER seed_session_configuration AFTER INSERT ON sessions
-            BEGIN
-                SELECT 1;
-            END
-        """)
-
-    with open_core(path) as core:
-        context, _ = core.contexts.create(agent, "新上下文", "session")
-        session = context["session_id"]
-        (branch,) = core.action_chains.branches(agent, session)
-        snapshot = core.contexts.configuration(agent, session, branch.branch_id)
-        configuration = snapshot["configuration"]
-        assert configuration["abilities"] == configuration["bindings"] == []
-    with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == version
-        schema = db.execute("PRAGMA schema_version").fetchone()
-    with open_core(path), closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA schema_version").fetchone() == schema
-
-
 async def test_branch_configuration_has_its_own_history_and_model_inputs(tmp_path):
     path = tmp_path / "core.db"
     prompts = []
@@ -123,12 +97,13 @@ async def test_branch_configuration_has_its_own_history_and_model_inputs(tmp_pat
     ):
         agent = core.agents.create("Agent", "worker").agent_id
         core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
-        context, _ = core.contexts.create(agent, "工作上下文", "create")
-        session = context["session_id"]
-        (main,) = core.action_chains.branches(agent, session)
-        scope = (agent, session, main.branch_id)
+        context, _ = core.contexts.create_branch(agent, "工作上下文", "create")
+        main = next(
+            b for b in core.action_chains.branches(agent) if b.branch_id == context["branch_id"]
+        )
+        scope = (agent, main.branch_id)
         initial = core.contexts.configuration(*scope)
-        assert initial["origin"] == "default"
+        assert initial["origin"] == "node"
         assert initial["configuration"]["abilities"][0]["member"] == "conversation"
         settings = {
             **initial["configuration"],
@@ -145,22 +120,23 @@ async def test_branch_configuration_has_its_own_history_and_model_inputs(tmp_pat
         assert stale.value.code == "BRANCH_HEAD_CONFLICT"
 
         fork, _ = core.contexts.fork(*scope, main.head_node_id, "历史分支", "fork")
-        fork_scope = (agent, session, fork["branch_id"])
+        fork_scope = (agent, fork["branch_id"])
         assert core.contexts.configuration(*fork_scope)["configuration"] == initial["configuration"]
         recent, _ = core.contexts.fork(*scope, saved["head_node_id"], "新修订分支", "recent")
-        assert (
-            core.contexts.configuration(agent, session, recent["branch_id"])["configuration"]
-            == settings
-        )
+        assert core.contexts.configuration(agent, recent["branch_id"])["configuration"] == settings
         core.agents.update_config(
             agent, expected_revision=0, model_endpoint="future", system_prompt="以后创建"
         )
-        future, _ = core.contexts.create(agent, "之后创建", "future")
-        (future_branch,) = core.action_chains.branches(agent, future["session_id"])
+        future, _ = core.contexts.create_branch(agent, "之后创建", "future")
+        future_branch = next(
+            branch
+            for branch in core.action_chains.branches(agent)
+            if branch.branch_id == future["branch_id"]
+        )
         assert (
-            core.contexts.configuration(agent, future["session_id"], future_branch.branch_id)[
-                "configuration"
-            ]["model_endpoint"]
+            core.contexts.configuration(agent, future_branch.branch_id)["configuration"][
+                "model_endpoint"
+            ]
             == "future"
         )
 
@@ -190,18 +166,16 @@ def test_old_generation_cannot_write_or_cancel_same_turn_in_same_instance(tmp_pa
     path = tmp_path / "core.db"
     with open_core(path, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("Agent", "worker").agent_id
-        (session,) = core.agents.sessions(agent)
-        target = core.messages.default_target(agent, session.session_id)
+        target = core.messages.default_target(agent)
         run = core.agents.attach_run(agent, "instance")
         core.messages.accept_external_many("viewer", (target,), Submission("input", "消息"))
         first = core.messages.claim(run)
         assert first.turn.delivery.execution_generation == 1
         assert core.messages.processing_claim(run) == first
-        current = core.contexts.configuration(agent, session.session_id, target.branch_id)
+        current = core.contexts.configuration(agent, target.branch_id)
         with pytest.raises(CoreError) as busy:
             core.contexts.configure(
                 agent,
-                session.session_id,
                 target.branch_id,
                 current["head_node_id"],
                 {**current["configuration"], "system_prompt": "并发修改"},
@@ -231,12 +205,7 @@ def test_old_generation_cannot_write_or_cancel_same_turn_in_same_instance(tmp_pa
             turn=replace(first.turn, delivery=replace(first.turn.delivery, execution_generation=2)),
         )
         assert core.messages.complete(second, "新回复").reply.text == "新回复"
-        assert (
-            core.action_chains.history(agent, session.session_id, target.branch_id)[
-                0
-            ].execution_generation
-            == 2
-        )
+        assert core.action_chains.history(agent, target.branch_id)[0].execution_generation == 2
 
 
 def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
@@ -264,12 +233,10 @@ def test_batch_tools_commit_bindings_and_selection_with_one_receipt(tmp_path):
         for ref in (left, right, list_files, offline, note):
             core.abilities.grant(agent, ref)
         original = core.abilities.bind(agent, "right_render", right)
-        session = core.contexts.create(agent, "主会话", "create")[0]["session_id"]
-        other = core.contexts.create(agent, "另一会话", "create-other")[0]["session_id"]
-        (main,) = core.action_chains.branches(agent, session)
-        (other_branch,) = core.action_chains.branches(agent, other)
-        scope = (agent, session, main.branch_id)
-        other_scope = (agent, other, other_branch.branch_id)
+        main_id = core.contexts.create_branch(agent, "主分支", "create")[0]["branch_id"]
+        other = core.contexts.create_branch(agent, "另一会话", "create-other")[0]["branch_id"]
+        scope = (agent, main_id)
+        other_scope = (agent, other)
         initial = core.contexts.configuration(*scope)
         untouched = core.contexts.configuration(*other_scope)["configuration"]
         candidates = {item["ref"]["package"]: item for item in initial["tool_candidates"]}

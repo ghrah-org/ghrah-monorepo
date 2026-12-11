@@ -157,7 +157,7 @@ async def test_workspace_roots_retirement_preserves_grants_but_rejects_old_appro
             for binding in bindings:
                 await call(_AGENT + "ability-grant", {**agent, "ref": binding["ref"]})
                 await call(_AGENT + "ability-bind", {**agent, **binding})
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             current = await call(_AGENT + "branch-configuration", scope)

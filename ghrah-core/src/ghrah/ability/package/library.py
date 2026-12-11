@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
 _MANAGED_BUILTINS = (
-    ToolRef("ghrah.core", "0.1.0", "session_info"),
+    ToolRef("ghrah.core", "0.1.0", "branch_info"),
     ASK,
     *SYSTEM_ENTRIES,
     DIRECTED_SEND,

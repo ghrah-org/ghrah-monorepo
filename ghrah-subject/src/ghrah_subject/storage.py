@@ -10,7 +10,7 @@ from pathlib import Path
 from ghrah.persistence.file_lock import file_lock
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 11
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -98,7 +98,7 @@ ROOM_MEMBERS_SCHEMA = """
 CREATE TABLE room_members (
     room_id TEXT NOT NULL REFERENCES rooms(room_id),
     agent_id TEXT NOT NULL REFERENCES project_agents(agent_id),
-    session_id TEXT NOT NULL UNIQUE,
+    default_branch_id TEXT NOT NULL,
     active INTEGER NOT NULL CHECK (active IN (0, 1)),
     PRIMARY KEY (room_id, agent_id)
 );
@@ -123,7 +123,6 @@ ALTER TABLE projects ADD COLUMN on_restart TEXT NOT NULL DEFAULT 'resume'
 """
 
 
-ROOM_BRANCH_UPGRADE = "ALTER TABLE room_members ADD COLUMN default_branch_id TEXT;"
 AGENT_DELETION_UPGRADE = """
 CREATE TABLE agent_deletions (
     agent_id TEXT PRIMARY KEY REFERENCES project_agents(agent_id),
@@ -167,7 +166,7 @@ class Write:
 
 @contextmanager
 def open_database(path: Path) -> Iterator[sqlite3.Connection]:
-    """独占打开并在事务内升级 Subject 数据库。"""
+    """独占打开当前 Subject 数据库，空目录直接初始化。"""
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as resources:
@@ -186,26 +185,12 @@ def open_database(path: Path) -> Iterator[sqlite3.Connection]:
                 db.executescript(
                     f"BEGIN IMMEDIATE; {SCHEMA} {TEMPLATE_SCHEMA} {AGENT_SCHEMA} "
                     f"{ROOM_MEMBERS_SCHEMA} {ROOM_ATTACHMENTS_SCHEMA} {PROJECT_RECOVERY_UPGRADE} "
-                    f"{ROOM_BRANCH_UPGRADE} {AGENT_DELETION_UPGRADE} {APPEARANCE_UPGRADE} "
+                    f"{AGENT_DELETION_UPGRADE} {APPEARANCE_UPGRADE} "
                     f"PRAGMA application_id = {APPLICATION_ID}; "
                     f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
                 )
-            elif owner == APPLICATION_ID and 1 <= version < SCHEMA_VERSION:
-                template_upgrade = TEMPLATE_SCHEMA if version == 1 else ""
-                agent_upgrade = AGENT_SCHEMA if version <= 2 else ""
-                member_upgrade = ROOM_MEMBERS_SCHEMA if version <= 3 else ""
-                attachment_upgrade = ROOM_ATTACHMENTS_SCHEMA if version <= 4 else ""
-                recovery_upgrade = PROJECT_RECOVERY_UPGRADE if version <= 5 else ""
-                branch_upgrade = ROOM_BRANCH_UPGRADE if version <= 6 else ""
-                deletion_upgrade = AGENT_DELETION_UPGRADE if version <= 7 else ""
-                db.executescript(
-                    f"BEGIN IMMEDIATE; {template_upgrade} {agent_upgrade} {member_upgrade} "
-                    f"{attachment_upgrade} {recovery_upgrade} {branch_upgrade} "
-                    f"{deletion_upgrade} {APPEARANCE_UPGRADE} "
-                    f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-                )
             elif (owner, version) != (APPLICATION_ID, SCHEMA_VERSION):
-                raise ValueError("Project 数据库版本不兼容")
+                raise ValueError("Project 数据库版本不兼容，请为当前版本使用新的数据目录")
             db.execute("PRAGMA journal_mode = WAL")
             db.execute("PRAGMA synchronous = FULL")
             yield db

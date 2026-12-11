@@ -1,4 +1,3 @@
-import sqlite3
 from contextlib import closing
 
 import pytest
@@ -9,7 +8,7 @@ from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.model_usage import MeteredReply, TokenUsage
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
-from ghrah.communication.records import BranchTarget, DeliveryTarget
+from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -49,10 +48,9 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         closing(AbilityLibrary(core, None, core_tools)),
     ):
         agent = core.agents.create("甲", "test").agent_id
-        (session,) = core.agents.sessions(agent)
         branches = core.action_chains
-        main = core.messages.default_target(agent, session.session_id)
-        scope = agent, session.session_id, main.branch_id
+        main = core.messages.default_target(agent)
+        scope = agent, main.branch_id
         core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
         registry = core.abilities.component_tools
         registry.register_definition(SOURCE, DEFINITION)
@@ -82,7 +80,7 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         model_reply = next(node for node in reversed(nodes) if node.kind == "model_replied")
         if sealed:
             assert core.archives.seal_branch(*scope, "seal-main", keep_recent=0) is not None
-            assert branches.nodes.archives.node(session.session_id, returned.node_id) == returned
+            assert branches.nodes.archives.node(agent, returned.node_id) == returned
             assert branches.history(*scope) == nodes
         assert branches.fork_reason(model_reply) is None
         assert branches.fork_reason(requested)
@@ -94,18 +92,8 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
             fork,
             False,
         )
-        assert (
-            core.usage.visible(agent, session.session_id, fork["head_node_id"], turn.turn_id)[
-                "input_tokens"
-            ]
-            == 11
-        )
-        assert (
-            core.usage.visible(agent, session.session_id, nodes[0].node_id, turn.turn_id)[
-                "input_tokens"
-            ]
-            == 34
-        )
+        assert core.usage.visible(agent, fork["head_node_id"], turn.turn_id)["input_tokens"] == 11
+        assert core.usage.visible(agent, nodes[0].node_id, turn.turn_id)["input_tokens"] == 34
 
     with (
         open_core(database, templates=(AgentTemplate("test"),)) as core,
@@ -121,20 +109,17 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         assert all(not isinstance(item, (ToolCall, ToolResult)) for item in received)
         assert "原轮次输入" in received[-2].text and "确认结果" in received[-2].text
         assert "执行说明" in received[-2].text and "原轮次结尾" not in received[-2].text
-        head = core.action_chains.history(agent, session.session_id, fork["branch_id"])[0].node_id
-        assert core.usage.visible(agent, session.session_id, head)["input_tokens"] == 24
+        head = core.action_chains.history(agent, fork["branch_id"])[0].node_id
+        assert core.usage.visible(agent, head)["input_tokens"] == 24
         assert core.usage.summary(agent, "all", None)["totals"]["input_tokens"] == 47
         if sealed:
-            derived = agent, session.session_id, fork["branch_id"]
+            derived = agent, fork["branch_id"]
             assert core.archives.seal_branch(*derived, "seal-derived", keep_recent=0) is not None
-            assert core.usage.visible(agent, session.session_id, head)["input_tokens"] == 24
+            assert core.usage.visible(agent, head)["input_tokens"] == 24
             child, _ = core.contexts.fork(
                 *derived, returned.node_id, "再次派生", "second-fork", checked=True
             )
-            assert (
-                core.usage.visible(agent, session.session_id, child["head_node_id"])["input_tokens"]
-                == 11
-            )
+            assert core.usage.visible(agent, child["head_node_id"])["input_tokens"] == 11
 
 
 async def test_branch_management_preserves_lineage_and_refuses_archived_delivery(tmp_path):
@@ -144,20 +129,17 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
         closing(AbilityLibrary(core, None, core_tools)),
     ):
         agent = core.agents.create("甲", "test").agent_id
-        (session,) = core.agents.sessions(agent)
-        session_id = session.session_id
         core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
-        main = core.messages.default_target(agent, session_id)
+        main = core.messages.default_target(agent)
         run = core.agents.attach_run(agent, "runner")
         for index in range(2):
             core.messages.accept_external("viewer", main, Submission(str(index), "运行"))
             await core.run_next(run, Model())
-        old_history = core.action_chains.history(agent, session_id, main.branch_id)
+        old_history = core.action_chains.history(agent, main.branch_id)
         earlier_end = [node for node in old_history if node.kind == "turn_completed"][1]
         with pytest.raises(CoreError) as invalid:
             core.contexts.fork(
                 agent,
-                session_id,
                 main.branch_id,
                 old_history[-1].node_id,
                 "无效",
@@ -168,7 +150,6 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
 
         fork, changed = core.contexts.fork(
             agent,
-            session_id,
             main.branch_id,
             earlier_end.node_id,
             "对照",
@@ -178,7 +159,6 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
         assert changed and fork["head_node_id"] == earlier_end.node_id
         assert core.contexts.fork(
             agent,
-            session_id,
             main.branch_id,
             earlier_end.node_id,
             "对照",
@@ -186,23 +166,21 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
             terminal_only=True,
         ) == (fork, False)
         fork_id = fork["branch_id"]
-        assert core.action_chains.history(agent, session_id, fork_id) == tuple(
+        assert core.action_chains.history(agent, fork_id) == tuple(
             node for node in old_history if node.sequence <= earlier_end.sequence
         )
 
-        (visible_turn,) = core.messages.session_turns(
-            DeliveryTarget(agent, session_id),
+        (visible_turn,) = core.messages.branch_turns(
+            BranchTarget(agent, fork_id),
             None,
             before=None,
             limit=20,
-            branch_id=fork_id,
         )
         assert visible_turn.turn_id == earlier_end.turn_id
 
         def edit(branch_id, name=None, previous=None, *, default=None, archive=False):
             return core.contexts.update_branch(
                 agent,
-                session_id,
                 branch_id,
                 name=name,
                 expected_name=previous,
@@ -213,8 +191,8 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
 
         renamed, changed = edit(main.branch_id, "正式分支", "main")
         assert changed and renamed["is_main"]
-        assert core.messages.default_target(agent, session_id) == main
-        assert core.action_chains.history(agent, session_id, main.branch_id) == old_history
+        assert core.messages.default_target(agent) == main
+        assert core.action_chains.history(agent, main.branch_id) == old_history
         with pytest.raises(CoreError) as stale:
             edit(main.branch_id, "重复窗口", "main")
         assert stale.value.code == "BRANCH_CHANGED"
@@ -244,36 +222,10 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
 
     with open_core(database) as core:
         assert (
-            core.action_chains.history(agent, session_id, main.branch_id)[0].node_id
-            == archive["head_node_id"]
+            core.action_chains.history(agent, main.branch_id)[0].node_id == archive["head_node_id"]
         )
-        directory = {branch.branch_id: branch for branch, _ in core.action_chains.directory(agent)}
+        directory = {
+            branch.branch_id: branch for branch, _, _ in core.action_chains.directory(agent)
+        }
         assert directory[main.branch_id].archived and directory[main.branch_id].name == "正式分支"
         assert directory[fork_id].head_node_id == earlier_end.node_id
-
-
-def test_v23_migration_keeps_existing_branch_and_enables_display_edits(tmp_path):
-    database = tmp_path / "core.sqlite3"
-    with open_core(database, templates=(AgentTemplate("test"),)) as core:
-        agent = core.agents.create("历史 Agent", "test").agent_id
-        session, _ = core.contexts.create(agent, "历史分支范围", "seed")
-        session_id = session["session_id"]
-        (prior,) = core.action_chains.branches(agent, session_id)
-    with closing(sqlite3.connect(database)) as db, db:
-        db.execute("DROP INDEX action_branch_display_name")
-        db.execute("ALTER TABLE action_chain_branches DROP COLUMN display_name")
-        db.execute("ALTER TABLE action_chain_branches DROP COLUMN archived")
-        db.execute("PRAGMA user_version = 23")
-    with open_core(database) as core:
-        assert core.action_chains.branches(agent, session_id) == (prior,)
-        renamed, changed = core.contexts.update_branch(
-            agent,
-            session_id,
-            prior.branch_id,
-            name="常用",
-            expected_name="main",
-            archive=False,
-            room_bound=False,
-            default_branch=None,
-        )
-        assert changed and renamed["is_main"] and renamed["head_node_id"] == prior.head_node_id

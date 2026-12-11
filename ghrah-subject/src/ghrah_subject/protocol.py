@@ -12,8 +12,11 @@ from ghrah_core.project_runtime.manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
+    BRANCH_CREATE,
+    BRANCH_DIRECTORY,
+    BRANCH_TRANSCRIPT,
     BRANCH_UPDATE,
-    CONTEXT_WRITES,
+    CHAIN_FORK,
     EXECUTION_CONFIGURE,
     MANAGER_ACTIONS,
     TURN_ACTIONS,
@@ -28,7 +31,7 @@ from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
+from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
 from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
@@ -89,7 +92,16 @@ SCOPES += (
     (PROJECT + r"/agents", COLLECTION),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
-        (*MEMBER, DELETE, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION),
+        (
+            *MEMBER,
+            DELETE,
+            USAGE,
+            *MANAGER_ACTIONS,
+            BRANCH_CREATE,
+            BRANCH_DIRECTORY,
+            BRANCH_TRANSCRIPT,
+            TURN_ADMISSION,
+        ),
     ),
 )
 REQUEST_ACTIONS = frozenset(
@@ -116,7 +128,8 @@ ADMISSION_WRITES = frozenset(
         DELETE,
         "workspace_agent_configure",
         *ABILITY_WRITES,
-        *CONTEXT_WRITES,
+        CHAIN_FORK,
+        BRANCH_CREATE,
         BRANCH_CONFIGURE,
         BRANCH_UPDATE,
         *TURN_ACTIONS,
@@ -209,7 +222,7 @@ class ProjectProtocol:
             candidates.update(agents.handlers())
             self.agent_deletions = agents.deletions(db, self.workspaces)
             candidates[DELETE] = self.agent_deletions.delete
-            members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
+            members = RoomMembers(db, self._rooms, self._agents, agents.room_default_branch)
             candidates.update(members.handlers())
             chat = RoomChat(
                 caller,
@@ -296,13 +309,14 @@ class ProjectProtocol:
                 return await self._dispatch(handler, positional, parameters)
         return await self._dispatch(handler, positional, parameters)
 
-    async def recover_agent_deletions(self) -> None:
-        """与正常写动作串行恢复尚未完成的 Agent 删除。"""
-        if self.agent_deletions is not None:
-            while True:
-                await asyncio.sleep(1)
-                async with self._admission:
-                    await self.agent_deletions.recover_next()
+    async def recover(self) -> None:
+        """与正常写动作串行恢复 Agent 删除。"""
+        if self.agent_deletions is None:
+            return
+        while True:
+            await asyncio.sleep(1)
+            async with self._admission:
+                await self.agent_deletions.recover_next()
 
     @staticmethod
     async def _dispatch(

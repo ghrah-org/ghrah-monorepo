@@ -35,7 +35,7 @@ class HistoryPrefix:
         """保留最近完整对话，遇到附件就结束可压缩前缀。"""
         start = self.start
         if (self.end - start) % 2:
-            # 旧 Session 摘要是独立的 user 消息。
+            # 分支摘要作为独立的 user 消息进入模型输入。
             start += 1
         limit = min(self.end - _KEEP_RECENT * 2, start + _BATCH_SIZE * 2)
         end = start

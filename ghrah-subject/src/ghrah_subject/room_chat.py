@@ -84,9 +84,7 @@ class RoomChat:
         """只允许当前有效的 Room 成员接收新消息，保留历史请求的回执。"""
         project = self._projects.get(project_id=project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, default_branch, active = self._members.chat_target(
-            project_id, room_id, agent_id
-        )
+        default_branch, active = self._members.chat_target(project_id, room_id, agent_id)
         selected = resource_id(branch_id) if branch_id is not None else default_branch
         if blocks is not None:
             if not isinstance(blocks, list) or not 1 <= len(blocks) <= 8 or text:
@@ -102,10 +100,6 @@ class RoomChat:
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         allow_new = active and not (project["archived"] or room["archived"])
-        if selected is None:
-            selected = await self._members.backfill_default_branch(
-                project_id, room_id, agent_id, session_id
-            )
         return await call_message_port(
             self._caller,
             context,
@@ -115,7 +109,6 @@ class RoomChat:
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
-                "session_id": session_id,
                 "branch_id": selected,
                 "explicit": branch_id is not None,
                 "client_request_id": client_request_id,
@@ -139,10 +132,10 @@ class RoomChat:
         """验证分支归属后更新成员的默认投递入口。"""
         branch_id = resource_id(branch_id)
         self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active:
             raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收 Room 消息")
-        await call_message_port(
+        branch = await call_message_port(
             self._caller,
             context,
             CORE,
@@ -151,10 +144,12 @@ class RoomChat:
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
-                "session_id": session_id,
                 "branch_id": branch_id,
             },
         )
+        target = branch.value
+        if target.get("branch_id") != branch_id or not isinstance(target.get("head_node_id"), str):
+            raise SubjectError("BRANCH_NOT_FOUND", "无法核对 Core 返回的默认分支链头")
         return self._members.set_default_branch(
             project_id, room_id, agent_id, branch_id, expected_revision
         )
@@ -232,7 +227,7 @@ class RoomChat:
             raise SubjectError("ACCESS_DENIED", "此发行版未开放人类输入答复")
         project = self._projects.get(project_id=project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active or project["archived"] or room["archived"]:
             raise SubjectError("ROOM_READ_ONLY", "原 Room 或成员已停用")
         return await call_message_port(
@@ -243,7 +238,6 @@ class RoomChat:
             {
                 "project_id": project_id,
                 "room_id": room_id,
-                "session_id": session_id,
                 "agent_id": agent_id,
                 "request_id": request_id,
                 "answers": answers,

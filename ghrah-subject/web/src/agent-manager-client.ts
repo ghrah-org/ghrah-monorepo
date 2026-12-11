@@ -1,30 +1,35 @@
-import type { AgentSession, ManagementApi, Page } from "./api.ts";
+import type { RoomBlock } from "./room/attachment-data.ts";
+import { isRoomBlock } from "./room/attachment-data.ts";
+import type { ManagementApi, Page } from "./api.ts";
+import { isTurnData, turnSequence, type TurnData, turnStateLabels } from "./room/turn-data.ts";
 
 export interface AgentScope {
   project_id: string;
   agent_id: string;
 }
 
-export interface SessionScope extends AgentScope {
-  session_id: string;
+export interface BranchRoomScope extends AgentScope {
+  room_id?: string;
 }
 
-export interface BranchScope extends SessionScope {
+export interface BranchScope extends BranchRoomScope {
   branch_id: string;
 }
 
-export interface ChainBranch {
+export interface BranchSummary {
   branch_id: string;
-  session_id: string;
   name: string;
   head_node_id: string;
   archived: boolean;
   is_main: boolean;
 }
 
+export type ChainBranch = BranchSummary;
+
 export interface DirectoryBranch extends ChainBranch {
-  sessionName: string;
   delivery: RoomBranchDelivery | null;
+  receivedAt?: string | null;
+  activityAt?: string | null;
 }
 
 export interface RoomBranchDelivery {
@@ -37,7 +42,7 @@ export interface RoomBranchDelivery {
 }
 
 export const nodeLabels: Readonly<Record<string, string>> = {
-  root: "会话起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
+  init: "Agent 起点", root: "分支历史起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
   tool_requested: "请求工具", tool_returned: "工具回执", turn_completed: "轮次完成",
   turn_failed: "轮次失败", turn_interrupted: "轮次中断", configuration_changed: "分支配置变更",
   summary_adopted: "分支上下文压缩",
@@ -64,11 +69,10 @@ export interface BranchConfigurationSnapshot {
 
 export interface ChainNode {
   node_id: string;
-  session_id: string;
-  branch_id: string;
+  branch_id: string | null;
   sequence: string;
   kind: string;
-  recorded_at: string;
+  recorded_at: string | null;
   parent_node_id: string | null;
   turn_id: string | null;
   instance_id: string | null;
@@ -78,6 +82,52 @@ export interface ChainNode {
   model_text?: string | null;
   fork_reason?: string | null;
   turn_usage?: BranchUsage | null;
+  failureLog?: FailureLog | null;
+}
+
+export type BranchOrder = "message" | "activity";
+export interface FailureLog {
+  text: string;
+  captured: boolean;
+  next: number | null;
+}
+export interface ChainTopology {
+  nodes: ChainNode[];
+  forks: string[];
+  lanes: {
+    branch_id: string;
+    head_node_id: string;
+    truncated: boolean;
+    path: { node_id: string; omitted: number }[];
+  }[];
+}
+
+export interface TurnStep {
+  node_id: string;
+  kind: string;
+  tool_name: string | null;
+  error_code: string | null;
+  recorded_at: string;
+  output: string | null;
+}
+
+export interface ChainTurn {
+  turn_id: string;
+  sequence: string;
+  text: string;
+  blocks: readonly RoomBlock[];
+  state: keyof typeof turnStateLabels | "clipped";
+  submitted_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  room_id: string | null;
+  senderId: string;
+  senderIsAgent: boolean;
+  reply: string | null;
+  usage: BranchUsage | null;
+  calls: { completed: number; running: number; pending: number };
+  steps: TurnStep[];
+  next: string | null;
 }
 
 export function chainNodeLabel(node: ChainNode): string {
@@ -148,14 +198,17 @@ function rows<T>(input: unknown, decode: (item: unknown) => T) {
   return input.map(decode);
 }
 
-export function branchRecord(value: unknown, scope?: SessionScope): ChainBranch {
-  const data = record(value);
-  if (scope && data.session_id !== scope.session_id) throw new TypeError("分支会话不匹配");
+function branchSummary(data: Record<string, unknown>): BranchSummary {
   return {
-    branch_id: text(data.branch_id), session_id: text(data.session_id),
-    name: text(data.name), head_node_id: text(data.head_node_id),
+    branch_id: text(data.branch_id), name: text(data.name), head_node_id: text(data.head_node_id),
     archived: data.archived === true, is_main: (data.is_main ?? (data.name === "main")) === true,
   };
+}
+
+export function branchRecord(value: unknown, scope?: BranchScope): ChainBranch {
+  const data = record(value);
+  if (scope && data.branch_id !== scope.branch_id) throw new TypeError("分支标识不匹配");
+  return branchSummary(data);
 }
 
 function roomDelivery(value: unknown): RoomBranchDelivery | null {
@@ -171,18 +224,52 @@ function roomDelivery(value: unknown): RoomBranchDelivery | null {
   };
 }
 
-function node(value: unknown, scope: SessionScope): ChainNode {
+function node(value: unknown): ChainNode {
   const data = record(value);
-  if (data.session_id !== scope.session_id) throw new TypeError("节点归属不匹配");
   return {
-    node_id: text(data.node_id), session_id: data.session_id, branch_id: text(data.branch_id),
-    sequence: text(data.sequence), kind: text(data.kind), recorded_at: text(data.recorded_at),
+    node_id: text(data.node_id), branch_id: nullable(data.branch_id),
+    sequence: text(data.sequence), kind: text(data.kind), recorded_at: nullable(data.recorded_at),
     parent_node_id: nullable(data.parent_node_id), turn_id: nullable(data.turn_id),
     instance_id: nullable(data.instance_id), call_id: nullable(data.call_id),
     tool_name: nullable(data.tool_name), error_code: nullable(data.error_code),
     ...(data.model_text !== undefined ? { model_text: nullable(data.model_text) } : {}),
     ...(data.fork_reason !== undefined ? { fork_reason: nullable(data.fork_reason) } : {}),
     ...(data.turn_usage !== undefined ? { turn_usage: branchUsage(data.turn_usage) } : {}),
+    ...(data.failure_log !== undefined ? { failureLog: failureLog(data.failure_log) } : {}),
+  };
+}
+
+function failureLog(value: unknown): FailureLog | null {
+  if (value === null) return null;
+  const data = record(value);
+  if (typeof data.captured !== "boolean") throw new TypeError("日志范围回执无效");
+  return { text: text(data.text), captured: data.captured,
+    next: data.next_offset === null ? null : count(data.next_offset) };
+}
+
+function turnInspection(value: unknown, scope: BranchScope, turnId: string): ChainTurn {
+  const data = record(value);
+  const state = text(data.state);
+  if (data.turn_id !== turnId || data.agent_id !== scope.agent_id || data.branch_id !== scope.branch_id
+      || data.room_id !== (scope.room_id ?? null) || !turnSequence(data.sequence)
+      || (state !== "clipped" && !Object.hasOwn(turnStateLabels, state))
+      || typeof data.sender_is_agent !== "boolean"
+      || !Array.isArray(data.blocks) || !data.blocks.every(isRoomBlock)) throw new TypeError("轮次回执无效");
+  const calls = record(data.calls);
+  return {
+    turn_id: turnId, sequence: data.sequence, state: state as ChainTurn["state"],
+    text: text(data.text), blocks: data.blocks,
+    room_id: nullable(data.room_id), senderId: text(data.sender_id), senderIsAgent: data.sender_is_agent,
+    submitted_at: nullable(data.submitted_at), started_at: nullable(data.started_at),
+    finished_at: nullable(data.finished_at),
+    reply: data.reply === null ? null : text(record(data.reply).text), usage: branchUsage(data.usage),
+    calls: { completed: count(calls.completed), running: count(calls.running), pending: count(calls.pending) },
+    steps: rows(data.steps, (value) => {
+      const step = record(value);
+      return { node_id: text(step.node_id), kind: text(step.kind), tool_name: nullable(step.tool_name),
+        error_code: nullable(step.error_code), recorded_at: text(step.recorded_at), output: nullable(step.output) };
+    }),
+    next: nullable(data.next_before),
   };
 }
 
@@ -267,43 +354,112 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
 
 export function agentManagerApi(api: ManagementApi) {
   return {
-    async branches(scope: SessionScope, signal: AbortSignal) {
-      const result = record(await api.call("project-agent-chain-branches", { ...scope }, signal));
-      return { items: rows(result.items, (item) => branchRecord(item, scope)), delivery: roomDelivery(result.room_delivery) };
+    async roomBranches(scope: AgentScope & { room_id: string }, signal: AbortSignal) {
+      const branches = new Map<string, BranchSummary>();
+      const cursors = new Set<string>();
+      let cursor: string | null = null;
+      let delivery: RoomBranchDelivery | null = null;
+      do {
+        const result = record(await api.call("project-agent-branch-directory", { ...scope, cursor }, signal));
+        delivery = roomDelivery(result.room_delivery);
+        if (delivery?.roomId !== scope.room_id) throw new TypeError("分支的 Room 归属不匹配");
+        const page = rows(result.items, (value) => {
+          const row = record(value);
+          if (row.room_id !== scope.room_id) throw new TypeError("分支的 Room 归属不匹配");
+          return branchSummary(row);
+        });
+        for (const branch of page) branches.set(branch.branch_id, branch);
+        cursor = nullable(result.next_cursor);
+        if (cursor !== null) {
+          if (cursors.has(cursor)) throw new TypeError("Room 分支分页游标重复");
+          cursors.add(cursor);
+        }
+      } while (cursor !== null);
+      return { items: [...branches.values()], delivery };
     },
-    async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<DirectoryBranch>> {
-      const result = record(await api.call("project-agent-chain-branches", { ...scope, cursor }, signal));
-      return { items: rows(result.items, (item) => {
-        const row = record(item);
-        return { ...branchRecord(row), sessionName: text(row.session_name), delivery: roomDelivery(row.room_delivery) };
-      }), next: nullable(result.next_cursor), revision: null };
+    async joinBranches(scope: AgentScope, roomId: string, cursor: string | null, signal: AbortSignal):
+      Promise<Page<BranchSummary & { attachable: boolean }>> {
+      const result = record(await api.call("project-agent-branch-directory", {
+        ...scope, join_room_id: roomId, cursor,
+      }, signal));
+      const items = rows(result.items, (value) => {
+        const entry = record(value);
+        if (entry.room_id !== roomId && entry.room_id !== null) throw new TypeError("Room 候选分支归属不匹配");
+        if ((entry.room_id === null && entry.attachable !== true) || entry.archived) return null;
+        return { ...branchSummary(entry), attachable: entry.room_id === null };
+      });
+      return { items: items.flatMap((item) => item ? [item] : []), next: nullable(result.next_cursor), revision: null };
     },
-    async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode> & { usage: BranchUsage | null }> {
+    async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal, order?: BranchOrder): Promise<Page<DirectoryBranch>> {
+      const result = record(await api.call("project-agent-branch-directory", { ...scope, cursor, ...(order ? { order } : {}) }, signal));
+      return { items: rows(result.items, directoryBranch), next: nullable(result.next_cursor), revision: null };
+    },
+    async branch(scope: AgentScope, branch_id: string, signal: AbortSignal): Promise<DirectoryBranch | undefined> {
+      const result = record(await api.call("project-agent-branch-directory", { ...scope, branch_id }, signal));
+      return rows(result.items, directoryBranch).find((item) => item.branch_id === branch_id);
+    },
+    async transcript(scope: BranchScope, before: string | null, signal: AbortSignal): Promise<Page<TurnData>> {
+      const result = record(await api.call("project-agent-branch-transcript", { ...scope, before }, signal));
+      if (!Array.isArray(result.turns) || !result.turns.every(isTurnData)
+          || result.turns.some((turn) => turn.agent_id !== scope.agent_id)
+          || (result.next_before !== null && !turnSequence(result.next_before))) {
+        throw new TypeError("分支对话回执无效");
+      }
+      return { items: [...result.turns].reverse(), next: result.next_before, revision: null };
+    },
+    async history(scope: BranchRoomScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode> & { usage: BranchUsage | null }> {
       const result = record(await api.call("project-agent-chain-history", { ...scope, branch_id, before }, signal));
       return {
-        items: rows(result.items, (item) => node(item, scope)), next: nullable(result.next_cursor),
+        items: rows(result.items, node), next: nullable(result.next_cursor),
         revision: null, usage: branchUsage(result.usage),
       };
     },
-    async node(scope: BranchScope, node_id: string, signal: AbortSignal) {
-      const result = node(await api.call("project-agent-chain-node", { ...scope, node_id }, signal), scope);
+    async node(scope: BranchScope, node_id: string, signal: AbortSignal, diagnostic_after?: number) {
+      const result = node(await api.call("project-agent-chain-node", { ...scope, node_id, ...(diagnostic_after === undefined ? {} : { diagnostic_after }) }, signal));
       if (result.node_id !== node_id) throw new TypeError("节点标识不匹配");
       return result;
     },
-    async compactionStatus(scope: SessionScope, request_id: string, signal: AbortSignal) {
-      const value = compaction(await api.call("project-agent-context-status", { ...scope, request_id }, signal), scope);
-      if (value.requestId !== request_id) throw new TypeError("压缩请求标识不匹配");
-      return value;
+    async topology(scope: AgentScope, entries: ReadonlyArray<DirectoryBranch>, signal: AbortSignal): Promise<ChainTopology> {
+      const branches = entries.map((entry) => ({
+        branch_id: entry.branch_id, room_id: entry.delivery?.roomId ?? null,
+      }));
+      const result = record(await api.call("project-agent-chain-topology", { ...scope, branches }, signal));
+      if (result.agent_id !== scope.agent_id) throw new TypeError("轨迹 Agent 不匹配");
+      const nodes = rows(result.nodes, node);
+      const ids = new Set(nodes.map((item) => item.node_id));
+      const lanes = rows(result.lanes, (value) => {
+        const lane = record(value);
+        if (typeof lane.truncated !== "boolean") throw new TypeError("轨迹范围无效");
+        const path = rows(lane.path, (value) => {
+          const entry = record(value);
+          const node_id = text(entry.node_id);
+          if (!ids.has(node_id)) throw new TypeError("轨迹节点缺失");
+          return { node_id, omitted: count(entry.omitted) };
+        });
+        const head_node_id = text(lane.head_node_id);
+        if (head_node_id !== path[0]?.node_id) throw new TypeError("轨迹链头无效");
+        return { branch_id: text(lane.branch_id), head_node_id, truncated: lane.truncated, path };
+      });
+      if (lanes.length !== branches.length || lanes.some((lane, i) => lane.branch_id !== branches[i]?.branch_id)) {
+        throw new TypeError("轨迹分支不匹配");
+      }
+      const forks = rows(result.fork_node_ids, text);
+      if (forks.some((id) => !ids.has(id))) throw new TypeError("轨迹分叉节点缺失");
+      return { nodes, lanes, forks };
+    },
+    async turn(scope: BranchScope, turn_id: string, signal: AbortSignal, before_step?: string) {
+      return turnInspection(await api.call("project-agent-chain-turn", { ...scope, turn_id, ...(before_step ? { before_step } : {}) }, signal), scope, turn_id);
     },
     async branchCompactionStatus(scope: BranchScope, signal: AbortSignal): Promise<BranchCompactionStatus> {
       const status = record(await api.call("project-agent-branch-compaction-status", { ...scope }, signal));
-      if (status.session_id !== scope.session_id || status.branch_id !== scope.branch_id) {
+      if (status.branch_id !== scope.branch_id) {
         throw new TypeError("压缩状态分支不匹配");
       }
       const summary = status.summary === null ? null : record(status.summary);
       const budget = status.budget == null ? null : record(status.budget);
       const usage = status.usage === undefined ? {} : record(status.usage);
       return {
+        modelEndpoint: nullable(status.model_endpoint ?? null),
         request: status.request === null ? null : compaction(status.request, scope),
         summary: summary && {
           nodeId: text(summary.node_id), throughSequence: text(summary.through_sequence),
@@ -315,6 +471,8 @@ export function agentManagerApi(api: ManagementApi) {
           windowTokens: tokenCount(budget.context_window_tokens),
           reservedOutputTokens: count(budget.reserved_output_tokens),
           modelEndpoint: nullable(budget.model_endpoint),
+          observedAt: nullable(budget.observed_at ?? null),
+          threshold: tokenCount(budget.compaction_threshold ?? null),
         },
         automatic: automaticCompaction(status.automatic ?? null),
         usage: { dialogue: branchUsage(usage.dialogue), compaction: branchUsage(usage.compaction) },
@@ -329,24 +487,29 @@ export function agentManagerApi(api: ManagementApi) {
   };
 }
 
-export function createdContext(value: unknown): AgentSession {
+function directoryBranch(value: unknown): DirectoryBranch {
   const data = record(value);
-  if (data.room !== null) throw new TypeError("新建上下文必须是独立会话");
-  return { session_id: text(data.session_id), name: text(data.name), room: null };
+  return { receivedAt: nullable(data.received_at ?? null), activityAt: nullable(data.activity_at ?? null), ...branchRecord(data), delivery: roomDelivery(data.room_delivery) };
 }
 
-export function forkedBranch(value: unknown, scope: SessionScope, nodeId: string): ChainBranch {
-  const result = branchRecord(value, scope);
-  if (result.head_node_id !== nodeId) throw new TypeError("分支起点不匹配");
+export function forkedBranch(value: unknown, nodeId: string): ChainBranch {
+  const data = record(value);
+  const result = branchRecord(data);
+  if (result.head_node_id !== nodeId && data.init_node_id !== nodeId) {
+    throw new TypeError("分支起点不匹配");
+  }
   return result;
 }
 
 export interface BranchCompactionStatus {
+  modelEndpoint: string | null;
   request: CompactionReceipt | null;
   summary: { nodeId: string; throughSequence: string; modelEndpoint: string | null } | null;
   budget: {
     encodedBytes: number;
     ipcLimitBytes: number;
+    observedAt: string | null;
+    threshold: number | null;
     inputTokens: number | null;
     windowTokens: number | null;
     reservedOutputTokens: number;
@@ -391,10 +554,9 @@ export type CompactionReceipt =
   | { requestId: string; state: "done"; outcome: "compacted" | "unchanged" }
   | { requestId: string; state: "failed"; error: string };
 
-export function compaction(value: unknown, scope: SessionScope): CompactionReceipt {
+export function compaction(value: unknown, scope: BranchScope): CompactionReceipt {
   const data = record(value);
-  if (data.session_id !== scope.session_id) throw new TypeError("压缩回执会话不匹配");
-  if ("branch_id" in scope && data.branch_id !== scope.branch_id) throw new TypeError("压缩回执分支不匹配");
+  if (data.branch_id !== scope.branch_id) throw new TypeError("压缩回执分支不匹配");
   const requestId = text(data.request_id);
   if (data.state === "running" || data.state === "queued") return { requestId, state: data.state };
   if (data.state === "done" && (data.outcome === "compacted" || data.outcome === "unchanged")) {

@@ -120,12 +120,13 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         ]
         with pytest.raises(SubjectError, match="没有此资源的动作许可"):
             protocol.open(path, [])
-        (sender_session,) = core.agents.sessions(sender)
-        target_session, _ = core.contexts.create(receiver, "收信任务", "new-context")
-        (main,) = core.action_chains.branches(receiver, target_session["session_id"])
-        branch, _ = core.contexts.fork(
-            receiver, main.session_id, main.branch_id, main.head_node_id, "委派", "fork"
+        target_session, _ = core.contexts.create_branch(receiver, "收信任务", "new-context")
+        main = next(
+            branch
+            for branch in core.action_chains.branches(receiver)
+            if branch.branch_id == target_session["branch_id"]
         )
+        branch, _ = core.contexts.fork(receiver, main.branch_id, main.head_node_id, "委派", "fork")
         payload = {
             "target_agent_id": receiver,
             "branch_id": branch["branch_id"],
@@ -138,7 +139,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
 
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(sender, sender_session.session_id),
+            core.messages.default_target(sender),
             Submission("work", "开始"),
         )
         source_claim = core.messages.claim(run)

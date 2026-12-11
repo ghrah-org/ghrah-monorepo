@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutActionChain, NODE_WIDTH } from "../../src/agent-action-chain-layout.ts";
+import { layoutActionChain, layoutBranchTopology, NODE_WIDTH } from "../../src/agent-action-chain-layout.ts";
 import type { ChainNode } from "../../src/agent-manager-client.ts";
 
 function node(node_id: string, parent_node_id: string | null, sequence: string): ChainNode {
   return {
-    node_id, parent_node_id, sequence, session_id: "session", branch_id: "main", kind: "tool_requested",
+    node_id, parent_node_id, sequence, branch_id: "main", kind: "tool_requested",
     recorded_at: "2026-12-06T00:00:00Z", turn_id: null, instance_id: null, call_id: null, tool_name: null,
     error_code: null,
   };
@@ -33,4 +33,24 @@ test("共享父节点的同层子节点分行显示，跨行边使用虚线", ()
   assert.equal(root!.y, left!.y);
   assert.ok(right!.y > left!.y);
   assert.deepEqual(graph.edges.map(({ dashed }) => dashed), [false, true]);
+});
+
+test("共享头只显示一次，已核实的省略边与未确认祖先分别绘制", () => {
+  const graph = layoutBranchTopology({
+    forks: [],
+    nodes: [node("root", null, "1"), node("unknown", "not-loaded", "2"),
+      node("shared-head", "missing-middle", "5")],
+    lanes: [
+      { branch_id: "a", head_node_id: "shared-head", truncated: false,
+        path: [{ node_id: "shared-head", omitted: 3 }, { node_id: "root", omitted: 0 }] },
+      { branch_id: "b", head_node_id: "shared-head", truncated: false,
+        path: [{ node_id: "shared-head", omitted: 3 }, { node_id: "root", omitted: 0 }] },
+      { branch_id: "c", head_node_id: "unknown", truncated: true,
+        path: [{ node_id: "unknown", omitted: 0 }] },
+    ],
+  });
+  assert.equal(graph.nodes.filter(({ node }) => node.node_id === "shared-head").length, 1);
+  assert.equal(graph.edges.filter((edge) => edge.omitted === 3).length, 1);
+  assert.equal(graph.edges.find((edge) => edge.toId === "unknown")?.dashed, true);
+  assert.equal(graph.edges.some((edge) => edge.toId === "root-unknown"), false);
 });

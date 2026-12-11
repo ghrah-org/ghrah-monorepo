@@ -11,8 +11,7 @@ from ghrah.errors import CoreError
 
 def _target(core: Core, name: str) -> BranchTarget:
     agent = core.agents.create(name, "worker")
-    (session,) = core.agents.sessions(agent.agent_id)
-    return core.messages.default_target(agent.agent_id, session.session_id)
+    return core.messages.default_target(agent.agent_id)
 
 
 def test_shared_input_keeps_independent_reply_and_context_after_restart(tmp_path):
@@ -117,6 +116,6 @@ def test_agent_batch_notifications_appear_in_sent_order_without_replies(tmp_path
             completed = core.messages.complete(core.messages.claim(active))
             assert completed.delivery.state == DeliveryState.COMPLETED
             assert completed.reply is None
-        sent = core.messages.sent(source.agent_id, claim.turn.delivery.session_id)
+        sent = core.messages.sent(source)
         assert [turn.delivery.agent_id for turn in sent] == [a.agent_id, b.agent_id]
         assert len({turn.message.message_id for turn in sent}) == 1

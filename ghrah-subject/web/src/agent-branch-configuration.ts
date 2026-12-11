@@ -1,7 +1,7 @@
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, useId, watch } from "vue";
 import { branchConfiguration } from "./agent-manager-client.ts";
-import type { BranchConfigurationSnapshot, BranchTool, BranchToolMode, SessionScope } from "./agent-manager-client.ts";
+import type { BranchConfigurationSnapshot, BranchRoomScope, BranchTool, BranchToolMode } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
 import { ModelOptionFields, readModelOptions } from "./agent-model-options.ts";
 import { fieldValue, notice, submit, useCommands } from "./controls.ts";
@@ -45,7 +45,7 @@ function toolStatus(tool: BranchTool | undefined, registered: boolean): string {
 export const BranchConfigurationEditor = defineComponent({
   props: {
     api: { type: Object as PropType<ManagementApi>, required: true },
-    scope: { type: Object as PropType<SessionScope>, required: true },
+    scope: { type: Object as PropType<BranchRoomScope>, required: true },
     branchId: { type: String, required: true },
     expectedHead: { type: String, required: true },
     modelNames: { type: Array as PropType<string[] | null>, default: null },

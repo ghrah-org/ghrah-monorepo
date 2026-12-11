@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from functools import partial
 
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease
-from ghrah.agents.context_operations import CompactionJob
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
 from ghrah.agents.turn_contracts import ModelToolSupport
@@ -16,7 +15,6 @@ from ghrah.chat.actor import ModelError
 from ghrah.communication.records import (
     DeliveryClaim,
     DeliveryRecord,
-    RoomAddress,
     TurnControlCommand,
     TurnRecord,
 )
@@ -55,9 +53,7 @@ class ProjectExecution:
         self._group = tasks
         self._assets = assets
         self.limits = SlotLimits(default=slots, maximum=max_slots)
-        self._models: dict[AgentRun, ProjectTextModel] = {}
         self._model_tool_support: dict[AgentRun, ModelToolSupport] = {}
-        self._compactions: dict[AgentRun, tuple[CompactionJob, asyncio.Task[None]]] = {}
         self._branch_jobs: dict[AgentRun, dict[BranchCompactionLease, asyncio.Task[None]]] = {}
         self._tasks: dict[AgentRun, asyncio.Task[None]] = {}
         self._active: dict[AgentRun, dict[tuple[str, int], _Slot]] = {}
@@ -68,7 +64,6 @@ class ProjectExecution:
         if run not in self._tasks:
             endpoint = self._core.agents.get(run.agent_id).model_endpoint
             model = ProjectTextModel(self._caller, path, domain, run, self._assets, endpoint)
-            self._models[run] = model
             self._active[run] = {}
             self._branch_jobs[run] = {}
             self._notifications[run] = asyncio.Event()
@@ -107,27 +102,8 @@ class ProjectExecution:
     def _local_deliveries(self, run: AgentRun) -> tuple[DeliveryRecord, ...]:
         return tuple(slot.claim.turn.delivery for slot in self._active.get(run, {}).values())
 
-    def start_compaction(
-        self, run: AgentRun, session_id: str, room: RoomAddress | None, request_id: str
-    ) -> tuple[dict, bool]:
-        """持久受理压缩，并在被接纳实例的任务组里执行模型调用。"""
-        job, value, changed = self._core.contexts.prepare(run, session_id, room, request_id)
-        if job is not None:
-            model = self._models.get(run)
-            if model is None:
-                self._core.contexts.fail(job, "MODEL_UNAVAILABLE")
-                value = self._core.contexts.status(run.agent_id, session_id, request_id)
-            else:
-                active = tuple(slot.task for slot in self._active[run].values()) + tuple(
-                    self._branch_jobs[run].values()
-                )
-                task = self._group.create_task(self._compact(job, model, active))
-                self._compactions[run] = (job, task)
-        return value, changed
-
     async def stop(self, run: AgentRun) -> None:
         """先关闭新领取，再逐个取消并收束本实例的全部运行工作。"""
-        self._models.pop(run, None)
         consumer = self._tasks.pop(run, None)
         if consumer is not None:
             consumer.cancel()
@@ -145,26 +121,12 @@ class ProjectExecution:
             await asyncio.gather(*branch_jobs.values(), return_exceptions=True)
             for job in branch_jobs:
                 self._core.branch_compactions.fail(job, "CONTEXT_INTERRUPTED")
-        compaction = self._compactions.pop(run, None)
-        if compaction is not None:
-            job, task = compaction
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-            self._core.contexts.fail(job, "CONTEXT_INTERRUPTED")
         if active:
             await asyncio.gather(*active, return_exceptions=True)
 
     async def close(self) -> None:
         """在 Core 数据根关闭前收束所有消费者。"""
         await asyncio.gather(*(self.stop(run) for run in tuple(self._tasks)))
-
-    async def _compact(
-        self, job: CompactionJob, model: ProjectTextModel, active: tuple[asyncio.Task[None], ...]
-    ) -> None:
-        if active:
-            await asyncio.wait(active)
-        await self._core.contexts.compact(job, model)
 
     async def _consume(self, run: AgentRun, model: ProjectTextModel, project_id: str) -> None:
         active = self._active[run]
@@ -240,7 +202,7 @@ class ProjectExecution:
         await self._require_admission(
             project_id,
             lease.run.agent_id,
-            lease.session_id,
+            lease.branch_id,
             lease.room_scope[1] if lease.room_scope else None,
         )
 
@@ -268,7 +230,7 @@ class ProjectExecution:
         return await self._read_admission(
             project_id,
             claim.run.agent_id,
-            turn.delivery.session_id,
+            turn.delivery.branch_id,
             room.room_id if room else None,
         )
 
@@ -301,20 +263,20 @@ class ProjectExecution:
         self,
         project_id: str,
         agent_id: str,
-        session_id: str,
+        branch_id: str,
         room_id: str | None,
     ) -> None:
-        result = await self._read_admission(project_id, agent_id, session_id, room_id)
+        result = await self._read_admission(project_id, agent_id, branch_id, room_id)
         if result.get("admitted") is not True:
             raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实分支执行权限")
 
     async def _read_admission(
-        self, project_id: str, agent_id: str, session_id: str, room_id: str | None
+        self, project_id: str, agent_id: str, branch_id: str, room_id: str | None
     ) -> dict:
         return await call_provider(
             self._caller,
             f"/scheme/project/default/projects/{project_id}/agents/{agent_id}",
             TURN_ADMISSION,
-            {"session_id": session_id, "room_id": room_id},
+            {"branch_id": branch_id, "room_id": room_id},
             timeout_ms=2000,
         )

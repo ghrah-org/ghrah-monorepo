@@ -223,7 +223,7 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
                 **{
                     key: turn[key]
                     for key in (
-                        "session_id",
+                        "room_id",
                         "turn_id",
                         "delivery_id",
                         "branch_id",
@@ -236,7 +236,7 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
 
         async with _edition(manifest, {}) as call:
             agent, ((room_a, _), (room_b, session_b)) = await _create_agent(call, workspace)
-            scope_b = {**agent, "session_id": session_b.session_id}
+            scope_b = {**agent, "room_id": room_b.room_id, "branch_id": session_b.branch_id}
             (main_b,) = (await call(_AGENT + "chain-branches", scope_b))["items"]
             branch_b = {**scope_b, "branch_id": main_b["branch_id"]}
             initial = await call(_AGENT + "branch-configuration", branch_b)

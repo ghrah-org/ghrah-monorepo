@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+import traceback
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
@@ -94,12 +95,12 @@ class TurnExecutor:
         self._budget = TurnBudget(messages, compactions, usage)
         self._current: ContextVar[_ActiveCall | None] = ContextVar("ability_call", default=None)
 
-    def active_session(self, run: AgentRun) -> str | None:
-        """返回当前调用任务的有效轮次会话。"""
+    def active_branch(self, run: AgentRun) -> str | None:
+        """返回当前调用任务的轮次分支。"""
         current = self._current.get()
         if current is None or current.claim.run != run:
             return None
-        return self._messages.require_claim(current.claim).delivery.session_id
+        return self._messages.require_claim(current.claim).delivery.branch_id
 
     def active_reply(self, run: AgentRun) -> tuple[str, str] | None:
         """读取当前工具调用的可见文本及本轮前一次可见回复。"""
@@ -183,7 +184,12 @@ class TurnExecutor:
                 return self._messages.controls.suspend(
                     claim, execution.head, execution.state, reason=exc.code
                 )
-            return self._messages.fail(claim, exc.code, expected_head=execution.head)
+            return self._messages.fail(
+                claim,
+                exc.code,
+                expected_head=execution.head,
+                diagnostic="".join(traceback.TracebackException.from_exception(exc).format()),
+            )
 
     def _state(self, claim: DeliveryClaim) -> ExecutionCheckpoint:
         if claim.checkpoint is not None:
@@ -258,7 +264,10 @@ class TurnExecutor:
             )
             if receipt:
                 if receipt.error is not None:
-                    raise ModelError(receipt.error)
+                    error = ModelError(receipt.error)
+                    if receipt.diagnostic:
+                        error.add_note(receipt.diagnostic)
+                    raise error
                 if receipt.tool_calls:
                     if not managed or not tools:
                         raise CoreError("ABILITY_DENIED", "模型未获得受管工具声明")

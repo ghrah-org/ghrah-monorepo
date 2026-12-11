@@ -9,7 +9,7 @@ class ActionNode:
 
     sequence: int
     node_id: str
-    session_id: str
+    agent_id: str
     branch_id: str
     parent_node_id: str | None
     turn_id: str | None

@@ -8,9 +8,9 @@ from ghrah.agents.branch_fork import visible_fork_history
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
+    BranchTarget,
     DeliveryRecord,
     DeliveryState,
-    DeliveryTarget,
     MessageKind,
     MessageRecord,
     RoomAddress,
@@ -21,7 +21,7 @@ from ghrah.persistence.action_chain_nodes import ActionNode, ActionNodes, turn_p
 from ghrah.persistence.database import read_snapshot
 
 _TURN_FIELDS = """
-d.*, t.turn_id, m.sender_id, m.sender_is_agent, m.sender_session_id,
+d.*, t.turn_id, m.sender_id, m.sender_is_agent,
        m.sender_branch_id, m.sender_turn_id,
        m.client_request_id, m.text, m.kind, m.project_id, m.room_id, m.blocks,
        m.room_explicit_target, p.mode AS pause_mode,
@@ -36,17 +36,6 @@ LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.ex
 """
 TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
 _CONTEXT_HISTORY_LIMIT = 16
-_HAS_ORIGIN = "EXISTS (SELECT 1 FROM action_chain_turn_origins o WHERE o.turn_id = t.turn_id)"
-_NO_ORIGIN = f"NOT {_HAS_ORIGIN}"
-_MAIN_BRANCH = "SELECT branch_id FROM action_chain_branches WHERE session_id = ? AND name = 'main'"
-
-# 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
-_VISIBLE_HISTORY = f"""d.session_id = ? AND (
-    t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed')
-    OR (d.branch_id = (SELECT branch_id FROM action_chain_branches
-                       WHERE session_id = d.session_id AND name = 'main')
-        AND {_NO_ORIGIN})
-)"""
 
 
 class RoomToolStatus(TypedDict):
@@ -66,7 +55,6 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["message_id"],
         row["sender_id"],
         bool(row["sender_is_agent"]),
-        row["sender_session_id"],
         row["client_request_id"],
         row["text"],
         MessageKind(row["kind"]),
@@ -79,7 +67,6 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["sequence"],
         row["delivery_id"],
         row["agent_id"],
-        row["session_id"],
         row["branch_id"],
         DeliveryState(row["state"]),
         row["instance_id"],
@@ -97,7 +84,6 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
             row["reply_id"],
             delivery.agent_id,
             True,
-            delivery.session_id,
             None,
             row["reply_text"],
             MessageKind.RESPONSE,
@@ -133,7 +119,7 @@ def _turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ..
     history = [
         (sequence, (item,))
         for sequence, item in visible_fork_history(
-            db, turn.delivery.session_id, turn.delivery.branch_id, head, scope
+            db, turn.delivery.agent_id, turn.delivery.branch_id, head, scope
         )
     ]
     history.extend(
@@ -159,17 +145,17 @@ def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
 
 
 def adopted_summary(
-    db: sqlite3.Connection, session_id: str, head: str | None, scope: tuple[str, str] | None
+    db: sqlite3.Connection, agent_id: str, head: str | None, scope: tuple[str, str] | None
 ) -> sqlite3.Row | None:
     """只返回在指定链头祖先中实际采用的最近一个分支摘要。"""
     with read_snapshot(db):
-        return _adopted_summary(db, ActionNodes(db), session_id, head, scope or (None, None))
+        return _adopted_summary(db, ActionNodes(db), agent_id, head, scope or (None, None))
 
 
 def _adopted_summary(
     db: sqlite3.Connection,
     nodes: ActionNodes,
-    session_id: str,
+    agent_id: str,
     head: str | None,
     scope: tuple[str | None, str | None],
     prefixes: dict[str, ActionNode] | None = None,
@@ -178,18 +164,17 @@ def _adopted_summary(
         return None
     summaries = db.execute(
         """SELECT * FROM branch_summary_versions
-           WHERE session_id = ? AND project_id IS ? AND room_id IS ?""",
-        (session_id, *scope),
+           WHERE agent_id = ? AND project_id IS ? AND room_id IS ?""",
+        (agent_id, *scope),
     ).fetchall()
     if not summaries:
         return None
     if prefixes is None:
-        prefixes = nodes.prefix_heads(session_id, head)
+        prefixes = nodes.prefix_heads(agent_id, head)
     latest, sequence = None, 0
     for summary in summaries:
-        # 兼容 Session 的摘要可能挂在已经封存的轮次终点。
-        node = nodes.node(session_id, summary["node_id"])
-        if node is None or node.kind not in ("summary_adopted", "turn_completed"):
+        node = nodes.node(agent_id, summary["node_id"])
+        if node is None or node.kind != "summary_adopted":
             continue
         prefix = prefixes.get(node.branch_id)
         if prefix is not None and sequence < node.sequence <= prefix.sequence:
@@ -199,7 +184,7 @@ def _adopted_summary(
 
 def summary_history(
     db: sqlite3.Connection,
-    session_id: str,
+    agent_id: str,
     head: str,
     scope: tuple[str, str] | None,
     covered: int,
@@ -208,11 +193,13 @@ def summary_history(
 ) -> list[sqlite3.Row]:
     """保留近期完整对话，仅返回本作用域已完成历史中最早的有界增量。"""
     where = (
-        f"WHERE {_VISIBLE_HISTORY} AND d.state = 'completed' AND r.message_id IS NOT NULL "
+        """WHERE d.agent_id = ?
+        AND t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed') """
+        "AND d.state = 'completed' AND r.message_id IS NOT NULL "
         "AND m.project_id IS ? AND m.room_id IS ? AND d.sequence > ?"
     )
-    lineage, ancestors = ActionNodes(db).lineage(session_id, head, kinds=("turn_completed",))
-    params = (*ancestors, session_id, *(scope or (None, None)), covered)
+    lineage, ancestors = ActionNodes(db).lineage(agent_id, head, kinds=("turn_completed",))
+    params = (*ancestors, agent_id, *(scope or (None, None)), covered)
     cutoff = db.execute(
         lineage
         + "SELECT d.sequence "
@@ -248,55 +235,17 @@ def _history(
         nodes = ActionNodes(db)
         upper = delivery.sequence - 1
         prefixes = None
-        legacy = None
         if branch["name"] == "main":
             bounds = {delivery.branch_id: upper}
         else:
-            prefixes = nodes.prefix_heads(delivery.session_id, head)
+            prefixes = nodes.prefix_heads(delivery.agent_id, head)
             bounds = nodes.prefix_delivery_bounds(prefixes, upper)
-            (legacy,) = db.execute(_MAIN_BRANCH, (delivery.session_id,)).fetchone()
-        checkpoint = _adopted_summary(db, nodes, delivery.session_id, head, scope, prefixes)
-        if checkpoint is None:
-            checkpoint = db.execute(
-                """SELECT through_sequence, summary FROM context_checkpoints
-                   WHERE session_id = ? AND project_id IS ? AND room_id IS ?
-                     AND through_sequence <= ?""",
-                (delivery.session_id, *scope, upper),
-            ).fetchone()
-            if (
-                checkpoint is not None
-                and legacy is not None
-                and not _checkpoint_visible(
-                    db, checkpoint["through_sequence"], scope, bounds, legacy
-                )
-            ):
-                checkpoint = None
-
+        checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, scope, prefixes)
         covered = checkpoint["through_sequence"] if checkpoint else 0
         fields = "m.blocks, d.sequence" if before_claim else _TURN_FIELDS
-        rows = _latest_context_rows(db, fields, scope, bounds, covered, legacy, upper)
+        rows = _latest_context_rows(db, fields, scope, bounds, covered)
         summary = checkpoint["summary"] if checkpoint and not before_claim else None
-    return summary, rows, head if legacy is not None else None
-
-
-def _checkpoint_visible(
-    db: sqlite3.Connection,
-    sequence: int,
-    scope: tuple[str | None, str | None],
-    bounds: dict[str, int],
-    legacy: str,
-) -> bool:
-    row = db.execute(
-        f"""SELECT d.branch_id, {_NO_ORIGIN} AS legacy
-            {_TURN_JOINS}
-            WHERE d.sequence = ? AND d.state = 'completed' AND r.message_id IS NOT NULL
-              AND m.project_id IS ? AND m.room_id IS ?""",
-        (sequence, *scope),
-    ).fetchone()
-    if row is None:
-        return False
-    branch_id = row["branch_id"]
-    return branch_id == legacy if row["legacy"] else sequence <= bounds.get(branch_id, 0)
+    return summary, rows, head if prefixes is not None else None
 
 
 def _latest_context_rows(
@@ -305,8 +254,6 @@ def _latest_context_rows(
     scope: tuple[str | None, str | None],
     bounds: dict[str, int],
     covered: int,
-    legacy: str | None,
-    upper: int,
 ) -> list[sqlite3.Row]:
     query = (
         "SELECT "
@@ -317,20 +264,12 @@ def _latest_context_rows(
                AND m.project_id IS ? AND m.room_id IS ?"""
     )
     limit = f" ORDER BY d.sequence DESC LIMIT {_CONTEXT_HISTORY_LIMIT}"
-    modern = f" AND {_HAS_ORIGIN}" if legacy is not None else ""
     rows = [
         row
         for branch_id, bound in bounds.items()
-        for row in db.execute(query + modern + limit, (branch_id, bound, covered, *scope))
+        for row in db.execute(query + limit, (branch_id, bound, covered, *scope))
     ]
     rows.sort(key=lambda row: row["sequence"], reverse=True)
-    rows = rows[:_CONTEXT_HISTORY_LIMIT]
-    if legacy is not None:
-        lower = rows[-1]["sequence"] if len(rows) == _CONTEXT_HISTORY_LIMIT else covered
-        rows.extend(
-            db.execute(query + f" AND {_NO_ORIGIN}" + limit, (legacy, upper, lower, *scope))
-        )
-        rows.sort(key=lambda row: row["sequence"], reverse=True)
     return rows[:_CONTEXT_HISTORY_LIMIT]
 
 
@@ -348,11 +287,10 @@ def recent_turns(
     before: int | None,
     limit: int,
     *,
-    target: DeliveryTarget | None = None,
+    target: BranchTarget | None = None,
     after: int = 0,
-    branch_id: str | None = None,
 ) -> tuple[TurnRecord, ...]:
-    """从持久投递倒序读取 Room、会话或分支可见的轮次。"""
+    """从持久投递倒序读取 Room 或分支可见的轮次。"""
     validate_page(0 if before is None else before, limit)
     project_id, room_id = (room.project_id, room.room_id) if room else (None, None)
     query = (
@@ -364,10 +302,11 @@ def recent_turns(
     )
     arguments = (project_id, room_id, before, before, after)
     if target is not None:
-        query += " AND d.agent_id = ? AND d.session_id = ?"
-        arguments += (target.agent_id, target.session_id)
+        query += " AND d.agent_id = ?"
+        arguments += (target.agent_id,)
     with read_snapshot(db):
-        if branch_id is not None and target is not None:
+        if target is not None:
+            branch_id = target.branch_id
             branch = db.execute(
                 "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
                 (branch_id,),
@@ -377,17 +316,16 @@ def recent_turns(
                 arguments += (branch_id,)
             else:
                 nodes = ActionNodes(db)
-                prefixes = nodes.prefix_heads(target.session_id, branch["head_node_id"])
+                prefixes = nodes.prefix_heads(target.agent_id, branch["head_node_id"])
                 bounds = nodes.prefix_delivery_bounds(prefixes, (before or 2**63) - 1)
-                query += f""" AND (
+                query += """ AND (
                     d.branch_id = ?
-                    OR (d.branch_id = ({_MAIN_BRANCH}) AND {_NO_ORIGIN})
                     OR (d.state = 'completed' AND EXISTS (
                         SELECT 1 FROM json_each(?) b
                         WHERE b.key = d.branch_id AND d.sequence <= b.value
                     ))
                 )"""
-                arguments += (branch_id, target.session_id, json.dumps(bounds))
+                arguments += (branch_id, json.dumps(bounds))
         rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
         return tuple(turn_record(row) for row in rows)
 

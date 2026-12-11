@@ -11,7 +11,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
-from ghrah.communication.records import TurnControlCommand
+from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -98,20 +98,19 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
             AgentTemplate("worker"),
             tuple,
         )
-        source_context, _ = core.contexts.create(sender, "发送分支", "source")
-        source_session = source_context["session_id"]
-        recipient_context, _ = core.contexts.create(receiver, "接收分支", "target")
-        target = core.messages.default_target(receiver, recipient_context["session_id"])
-        address = core.messages.default_target(sender, source_session)
+        source_context, _ = core.contexts.create_branch(sender, "发送分支", "source")
+        source_session = source_context["branch_id"]
+        recipient_context, _ = core.contexts.create_branch(receiver, "接收分支", "target")
+        target = BranchTarget(receiver, recipient_context["branch_id"])
+        address = BranchTarget(sender, source_session)
         arguments = {"target_agent_id": receiver, "branch_id": target.branch_id, "text": "内容"}
         for ref in (_DIALOGUE, DIRECTED_SEND):
             core.abilities.grant(sender, ref)
         binding = core.abilities.bind(sender, "send", DIRECTED_SEND)
-        snapshot = core.contexts.configuration(sender, source_session, address.branch_id)
+        snapshot = core.contexts.configuration(sender, address.branch_id)
         ref = asdict(DIRECTED_SEND)
         core.contexts.configure(
             sender,
-            source_session,
             address.branch_id,
             snapshot["head_node_id"],
             {
@@ -125,7 +124,7 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
         run = core.agents.attach_run(sender, "instance")
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(sender, source_session),
+            BranchTarget(sender, source_session),
             Submission("request", "发"),
         )
         claim = core.claim_next(run, 1)

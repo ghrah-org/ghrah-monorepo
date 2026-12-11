@@ -13,8 +13,8 @@ export interface TurnControlTarget {
   readonly turn_id: string;
   readonly delivery_id: string;
   readonly agent_id: string;
-  readonly session_id: string;
   readonly branch_id: string;
+  readonly room_id?: string | null;
   readonly instance_id: string | null;
   readonly generation: number;
   readonly state: keyof typeof turnStateLabels;
@@ -59,7 +59,8 @@ export function turnSequence(input: unknown): input is string {
 export function isTurnControlTarget(input: unknown): input is TurnControlTarget {
   return object(input)
     && typeof input.turn_id === "string" && typeof input.delivery_id === "string"
-    && typeof input.agent_id === "string" && typeof input.session_id === "string"
+    && typeof input.agent_id === "string"
+    && (input.room_id === undefined || optionalText(input.room_id))
     && typeof input.branch_id === "string" && optionalText(input.instance_id)
     && typeof input.generation === "number" && Number.isSafeInteger(input.generation)
     && input.generation >= 0 && (input.pause_mode === null || input.pause_mode === "soft" || input.pause_mode === "hard")

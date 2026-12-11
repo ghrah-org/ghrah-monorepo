@@ -45,14 +45,6 @@ class RoomAddress:
 
 
 @dataclass(frozen=True, slots=True)
-class DeliveryTarget:
-    """会话历史读取与旧回执对账使用的地址。"""
-
-    agent_id: str
-    session_id: str
-
-
-@dataclass(frozen=True, slots=True)
 class BranchTarget:
     """一条投递的稳定目标，Core 核对分支是否属于该 Agent。"""
 
@@ -62,10 +54,9 @@ class BranchTarget:
 
 @dataclass(frozen=True, slots=True)
 class RoomTarget:
-    """Room 成员的会话及本次解析的分支，区分默认路由与显式选择。"""
+    """Room 成员本次解析出的分支，区分默认路由与显式选择。"""
 
     agent_id: str
-    session_id: str
     branch_id: str
     explicit: bool = False
 
@@ -77,7 +68,6 @@ class MessageRecord:
     message_id: str
     sender_id: str
     sender_is_agent: bool
-    sender_session_id: str | None
     client_request_id: str | None
     text: str
     kind: MessageKind
@@ -100,7 +90,6 @@ class DeliveryRecord:
     sequence: int
     delivery_id: str
     agent_id: str
-    session_id: str
     branch_id: str
     state: DeliveryState
     instance_id: str | None

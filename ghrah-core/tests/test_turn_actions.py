@@ -19,11 +19,12 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
+from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 
 CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
-INFO = ToolRef("ghrah.core", "0.1.0", "session_info")
+INFO = ToolRef("ghrah.core", "0.1.0", "branch_info")
 
 
 class Model:
@@ -53,9 +54,9 @@ async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_p
         agent = core.agents.create("Agent", "worker").agent_id
         for ref in (CONVERSATION, INFO, BIND_MEMBER, EXECUTE_TOOL):
             core.abilities.grant(agent, ref)
-        session = core.contexts.create(agent, "继承分支", "create")[0]["session_id"]
-        target = core.messages.default_target(agent, session)
-        scope = agent, session, target.branch_id
+        session = core.contexts.create_branch(agent, "继承分支", "create")[0]["branch_id"]
+        target = BranchTarget(agent, session)
+        scope = agent, target.branch_id
         run = core.agents.attach_run(agent, "worker")
         bind = ToolCall("bind", BIND_MEMBER.member, {"ref": asdict(INFO), "name": "inspect"})
         unbind = ToolCall("unbind", UNBIND_MEMBER.member, {"ref": asdict(INFO), "name": "inspect"})
@@ -89,7 +90,7 @@ async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_p
 
         initial = core.contexts.configuration(*scope)
         fork, _ = core.contexts.fork(*scope, initial["head_node_id"], "显式分支", "fork")
-        fork_scope = agent, session, fork["branch_id"]
+        fork_scope = agent, fork["branch_id"]
         config = core.contexts.configuration(*fork_scope)
         core.contexts.configure(
             *fork_scope,
@@ -145,8 +146,8 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
         for ref in refs:
             core.abilities.grant(agent, ref)
         core.abilities.bind(agent, "finish", END_TASK)
-        session = core.contexts.create(agent, "终止分支", "create")[0]["session_id"]
-        target = core.messages.default_target(agent, session)
+        session = core.contexts.create_branch(agent, "终止分支", "create")[0]["branch_id"]
+        target = BranchTarget(agent, session)
         run = core.agents.attach_run(agent, "worker")
         pending = core.messages.accept_external(
             "viewer", target, Submission("request", "结束任务")
@@ -165,7 +166,7 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
         assert result.reply.text == ("已结算" if withdraw else "原始结算文本")
         assert model.steps == (2 if withdraw else 1)
         assert all(
-            binding["name"] != "session_info"
+            binding["name"] != "branch_info"
             for binding in core.abilities.binding_snapshot(agent)["bindings"]
         )
         assert core.claim_next(run, 1) is None

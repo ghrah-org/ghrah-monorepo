@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.directory import AgentRun, AgentSession
+from ghrah.agents.directory import AgentRun
 from ghrah.agents.model_options import ModelOptions
 
 
@@ -14,7 +14,6 @@ class BranchCompactionLease:
 
     run: AgentRun
     request_id: str
-    session_id: str
     branch_id: str
     expected_head: str
     model_endpoint: str | None
@@ -32,8 +31,8 @@ def claim_branch_compaction(
     db: sqlite3.Connection, chains: ActionChains, run: AgentRun, row: sqlite3.Row
 ) -> BranchCompactionLease | None:
     """在公共调度事务内固定当前头和模型引用，失效请求直接结算。"""
-    session_id, branch_id = row["session_id"], row["branch_id"]
-    configuration = chains.configuration(session_id, branch_id)
+    branch_id = row["branch_id"]
+    configuration = chains.configuration(run.agent_id, branch_id)
     if configuration.head_node_id != row["expected_head"]:
         db.execute(
             """UPDATE branch_compaction_requests
@@ -49,18 +48,21 @@ def claim_branch_compaction(
     return BranchCompactionLease(
         run,
         row["request_id"],
-        session_id,
         branch_id,
         row["expected_head"],
         configuration.configuration.model_endpoint,
-        compaction_scope(db, run.agent_id, session_id),
+        compaction_scope(db, run.agent_id, branch_id),
         configuration.configuration.model_options,
     )
 
 
 def compaction_scope(
-    db: sqlite3.Connection, agent_id: str, session_id: str
+    db: sqlite3.Connection, agent_id: str, branch_id: str
 ) -> tuple[str, str] | None:
-    """从持久 Session 取得压缩所允许的对话范围。"""
-    name = db.execute("SELECT name FROM sessions WHERE session_id = ?", (session_id,)).fetchone()[0]
-    return AgentSession(agent_id, session_id, name).room_scope
+    """从创建分支的 Room 归属核定可见对话。"""
+    row = db.execute(
+        "SELECT project_id, room_id FROM action_chain_branches "
+        "WHERE agent_id = ? AND branch_id = ?",
+        (agent_id, branch_id),
+    ).fetchone()
+    return tuple(row) if row is not None and row["room_id"] is not None else None

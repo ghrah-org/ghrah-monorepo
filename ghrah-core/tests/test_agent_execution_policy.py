@@ -1,6 +1,3 @@
-import sqlite3
-from contextlib import closing
-
 import pytest
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.execution_policy import SlotLimits
@@ -18,25 +15,20 @@ def _configure(core, agent_id, value, revision, limits=SlotLimits()):
 
 
 def _queue(core, agent_id, name):
-    session, _ = core.contexts.create(agent_id, name, f"session-{name}")
-    (branch,) = core.action_chains.branches(agent_id, session["session_id"])
+    session, _ = core.contexts.create_branch(agent_id, name, f"session-{name}")
+    branch = next(
+        branch
+        for branch in core.action_chains.branches(agent_id)
+        if branch.branch_id == session["branch_id"]
+    )
     target = BranchTarget(agent_id, branch.branch_id)
     return core.messages.accept_external_many("viewer", (target,), Submission(name, name)).turns[0]
 
 
-def test_execution_policy_migrates_persists_and_has_independent_revision(tmp_path):
+def test_execution_policy_persists_and_has_independent_revision(tmp_path):
     path = tmp_path / "core.db"
     with open_core(path, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("工作者", "worker")
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("DROP TABLE branch_context_observations")
-        db.execute("DROP INDEX model_usage_by_branch")
-        db.execute("ALTER TABLE model_usage DROP COLUMN branch_id")
-        db.execute("DROP TABLE branch_compaction_requests")
-        db.execute("DROP TABLE branch_summary_versions")
-        db.execute("DROP TABLE agent_execution_policies")
-        db.execute("PRAGMA user_version = 15")
-
     limits = SlotLimits(default=2, maximum=4)
     with open_core(path) as core:
         inherited = core.agents.execution_policy(agent.agent_id, limits)

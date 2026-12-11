@@ -22,12 +22,8 @@ def stage(store: Appearance, data: bytes = PNG) -> str:
 
 
 @pytest.mark.asyncio
-async def test_instance_appearance_migration_replacement_and_restart(tmp_path: Path) -> None:
+async def test_instance_appearance_replacement_and_restart(tmp_path: Path) -> None:
     database = tmp_path / "project.sqlite3"
-    with open_database(database) as db:
-        db.execute("DROP TABLE instance_appearance")
-        db.execute("PRAGMA user_version = 8")
-
     with open_database(database) as db:
         store = Appearance(db)
         initial = {
