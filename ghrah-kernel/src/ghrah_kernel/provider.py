@@ -10,9 +10,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .client import RemoteError
 from .context import ProviderContext
 from .endpoint import Endpoint
-from .mapping import MappingWindow, map_descriptor, receive_descriptor
+from .mapping import MappingWindow, map_descriptor, mapping_resource_error, receive_descriptor
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .wire import MessageTooLarge
@@ -220,17 +221,26 @@ class Provider:
             if self.map_handler is None:
                 raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现共享映射")
             arguments = decode_payload(request.opaque_payload)
-            fd = await receive_descriptor(meta["data_offer"])
-            with (
-                map_descriptor(fd, meta["capacity"], write=True) as region,
-                memoryview(region) as view,
-            ):
+            try:
+                fd = await receive_descriptor(meta["data_offer"])
+            except RemoteError as exc:
+                raise ProviderFault(exc.code, str(exc)) from exc
+            try:
+                region = map_descriptor(fd, meta["capacity"], write=True)
+            except OSError as exc:
+                code = (
+                    "MAPPING_RESOURCE_EXHAUSTED"
+                    if mapping_resource_error(exc)
+                    else "MAPPING_UNAVAILABLE"
+                )
+                raise ProviderFault(code, "Provider 无法建立宿主写入视图") from exc
+            with region, memoryview(region) as view:
                 window = self.map_handler(context, action, arguments, meta["offset"], view)
                 if inspect.isawaitable(window):
                     window = await window
             if not isinstance(window, MappingWindow):
                 raise TypeError("映射 handler 必须返回 MappingWindow")
-            return {"length": window.length, "eof": window.eof}, None
+            return {"length": window.length, "eof": window.eof, "version": window.version}, None
         result = self.invoke_handler(context, action, decode_payload(request.opaque_payload))
         if inspect.isawaitable(result):
             result = await result

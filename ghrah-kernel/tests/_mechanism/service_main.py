@@ -30,7 +30,7 @@ async def run_service(kind, provider_fd, caller_fd, credential, enrollment, fixt
         if kind == "mapping":
             from .mocks.mapping import mapping_provider
 
-            await mapping_provider(provider, enrollment).serve()
+            await mapping_provider(provider, enrollment, caller).serve()
             return
         resolver = None
         fixtures = PermissionFixtures()

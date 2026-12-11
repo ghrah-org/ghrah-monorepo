@@ -6,17 +6,20 @@
 
 import array
 import asyncio
+import errno
 import mmap
 import os
 import socket
 import struct
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 
-from .client import RemoteError
+from .client import RemoteError, RpcClient
 from .protocol import ErrorRecord
 
 MAX_MAPPING_BYTES = 4 * 1024 * 1024
+MAX_MAPPING_OFFSET = (1 << 64) - 1
 DELIVERY_SECONDS = 2
 _FD_SIZE = array.array("i").itemsize
 _CREDENTIALS = struct.Struct("=iII")
@@ -28,6 +31,7 @@ class MappingWindow:
 
     length: int
     eof: bool = True
+    version: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +40,7 @@ class ReadOnlyMapping:
 
     data: memoryview
     eof: bool
+    version: str | None = None
 
 
 def _peer(connection: socket.socket) -> tuple[int, int]:
@@ -51,6 +56,7 @@ async def offer_descriptor(
     fd: int,
     pid: int | None,
     authorize: Callable[[], None],
+    delivered: Callable[[], None] | None = None,
 ) -> bool:
     """一次性交付；最后一次核对与宿主发送之间没有 await。"""
     loop = asyncio.get_running_loop()
@@ -81,6 +87,8 @@ async def offer_descriptor(
                     connection.sendmsg(
                         [b"M"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))]
                     )
+                    if delivered is not None:
+                        delivered()
                     return True
     except OSError, TimeoutError:
         return False
@@ -93,6 +101,8 @@ async def receive_descriptor(offer: dict) -> int:
             async with asyncio.timeout(DELIVERY_SECONDS):
                 return await _receive(connection, offer)
     except (OSError, TimeoutError) as exc:
+        if isinstance(exc, OSError) and mapping_resource_error(exc):
+            raise RemoteError(ErrorRecord("MAPPING_RESOURCE_EXHAUSTED", str(exc))) from exc
         raise RemoteError(ErrorRecord("MAPPING_UNAVAILABLE", "映射交付已结束")) from exc
 
 
@@ -141,3 +151,76 @@ def map_descriptor(fd: int, length: int, *, write: bool = False) -> mmap.mmap:
         )
     finally:
         os.close(fd)
+
+
+def mapping_resource_error(exc: OSError) -> bool:
+    """判断宿主是否拒绝为映射分配资源。"""
+    return exc.errno in (errno.ENOMEM, errno.ENOSPC, errno.EMFILE, errno.ENFILE, errno.EFBIG)
+
+
+@asynccontextmanager
+async def receive_mapping(
+    rpc: RpcClient,
+    meta: dict,
+    payload: bytes,
+    admission: asyncio.Semaphore,
+) -> AsyncIterator[ReadOnlyMapping]:
+    """领取只读映射，在宿主视图解除后归还额度。"""
+    formal = "mapping_mode" in meta
+
+    async def control(**fields):
+        response = await rpc.exchange({"op": "map", **fields}, timeout=4)
+        if response.error is not None:
+            raise RemoteError(response.error)
+
+    request_id = None
+    reference = None
+    region = None
+
+    def prepare(request):
+        nonlocal request_id
+        request_id = request.req_id
+
+    try:
+        async with admission:
+            reply = await rpc.exchange(
+                meta,
+                payload,
+                prepare=prepare,
+                timeout=None if formal else 4,
+            )
+        if reply.error is not None:
+            raise RemoteError(reply.error)
+        reference = reply.meta.get("reference")
+        length = reply.meta["length"]
+        try:
+            fd = await receive_descriptor(reply.meta["data_offer"])
+        except RemoteError as exc:
+            if reference is not None and exc.code == "MAPPING_UNAVAILABLE":
+                raise RemoteError(
+                    ErrorRecord("MAPPING_DELIVERY_UNKNOWN", "未能确认宿主交付")
+                ) from exc
+            raise
+        try:
+            region = map_descriptor(fd, max(1, length))
+        except OSError as exc:
+            code = (
+                "MAPPING_RESOURCE_EXHAUSTED"
+                if mapping_resource_error(exc)
+                else "MAPPING_UNAVAILABLE"
+            )
+            raise RemoteError(ErrorRecord(code, str(exc))) from exc
+        if reference is not None:
+            await control(claim_mapping=reference)
+        with memoryview(region)[:length] as data:
+            yield ReadOnlyMapping(data, reply.meta["eof"], reply.meta.get("version"))
+    finally:
+        if region is not None:
+            region.close()
+        if formal and request_id is not None:
+            if reference is not None:
+                with suppress(RemoteError, OSError, TimeoutError):
+                    await control(release_mapping=reference)
+            if region is None:
+                with suppress(RemoteError, OSError, TimeoutError):
+                    await control(cancel_mapping=request_id)

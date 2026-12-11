@@ -266,6 +266,7 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
+                **self.mappings.capabilities(),
                 "system_events": self.new_id("system_events"),
                 "resolution_scope": resolution_scope,
                 "ns_root_handle": self._install(
@@ -550,7 +551,7 @@ class Kernel:
             "pending_subscriptions": len(self.events.pending),
             "queued_events": sum(len(x.queue) for x in self.events.records.values()),
             "channels": len(self.streams.records),
-            "pending_mappings": len(self.mappings.pending),
+            **self.mappings.stats(),
             "pipe_fds": sum(
                 (x.read_fd >= 0) + (x.write_fd >= 0) for x in self.streams.records.values()
             ),
