@@ -51,20 +51,18 @@ export const RoomMembersEditor = defineComponent({
     function change(
       action: "room-member-add" | "room-member-remove",
       agentId: string,
-      options: { choice: string; name: string } | null = null,
+      branchId = "",
     ) {
       const { project_id, room_id, revision } = props.room;
-      const [kind, selected] = options?.choice.split(":") ?? [];
       return command.run(action, {
         project_id, room_id, agent_id: agentId, expected_revision: revision,
-        ...(kind === "new" ? { branch_name: options?.name ?? "" } : {}),
-        ...(selected ? { branch_id: selected, attach_independent: kind === "attach" } : {}),
+        ...(branchId ? { branch_id: branchId } : {}),
       }, () => {
         if (action === "room-member-add") {
           candidate.value = "";
           joinChoice.value = "";
         }
-      }, kind === "new");
+      });
     }
 
     function selectAgent(event: Event) {
@@ -124,9 +122,7 @@ export const RoomMembersEditor = defineComponent({
             {
               onSubmit: (event: Event) =>
                 submit(event, (data) =>
-                  change("room-member-add", fieldValue(data, "agent"), {
-                    choice: joinChoice.value, name: fieldValue(data, "branchName"),
-                  }),
+                  change("room-member-add", fieldValue(data, "agent"), joinChoice.value),
                 ),
             },
             [
@@ -143,15 +139,11 @@ export const RoomMembersEditor = defineComponent({
                 value: joinChoice.value,
                 onChange: (event: Event) => { joinChoice.value = (event.target as HTMLSelectElement).value; },
               }, [
-                h("option", { value: "" }, "使用 Core 默认分支"),
-                h("option", { value: "new" }, "新建空白 Room 分支"),
+                h("option", { value: "" }, "使用 Agent 默认分支"),
                 ...(!join.loading.value ? join.data.value.items : []).map((branch) => h("option", {
-                  key: branch.branch_id, value: (branch.attachable ? "attach:" : "room:") + branch.branch_id,
-                }, branch.attachable ? branch.name + "（接入独立分支）" : branch.name)),
+                  key: branch.branch_id, value: branch.branch_id,
+                }, branch.name)),
               ])]),
-              candidate.value && joinChoice.value === "new" && h("label", [
-                "Room 分支名称", h("input", { name: "branchName", maxlength: 128, required: true }),
-              ]),
               candidate.value && join.data.value.next !== null && h("button", {
                 type: "button", disabled: join.loading.value, onClick: () => join.read(true),
               }, "加载更多候选分支"),

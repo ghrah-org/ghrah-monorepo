@@ -18,6 +18,7 @@ from ghrah_core.project_runtime.manager_contract import (
     CHAIN_FORK,
     CHAIN_READS,
     CHAIN_TOPOLOGY,
+    CHAIN_TURN,
     EXECUTION_CONFIGURE,
     TURN_ABORT,
     TURN_ACTIONS,
@@ -110,62 +111,37 @@ class AgentManager:
     ) -> dict:
         """读取已授权的分支目录并附上 Room 成员状态。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
-        arguments = {
-            "project_id": project_id,
-            "agent_id": agent_id,
-            "cursor": cursor,
-            "order": order,
-        }
+        arguments = {"agent_id": agent_id, "cursor": cursor, "order": order}
+        if branch_id is not None:
+            arguments["branch_id"] = resource_id(branch_id)
         if join_room_id is not None:
             self._store.writable(project_id, agent_id)
             self._rooms.get(project_id=project_id, room_id=resource_id(join_room_id))
             if room_id is not None or branch_id is not None:
                 raise SubjectError("INVALID_ARGUMENT", "入会只使用一个 Room 范围")
-            return await self._core(BRANCH_DIRECTORY, {**arguments, "join_room_id": join_room_id})
-        if branch_id is not None:
-            arguments["branch_id"] = resource_id(branch_id)
+            return await self._core(BRANCH_DIRECTORY, arguments)
         if room_id is not None:
-            room_id = resource_id(room_id)
-            delivery = self._rooms.agent_room_delivery(project_id, agent_id, room_id)
+            delivery = self._rooms.agent_room_delivery(project_id, agent_id, resource_id(room_id))
             if delivery is None:
                 raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
-            result = await self._core(BRANCH_DIRECTORY, {**arguments, "room_id": room_id})
+            result = await self._core(BRANCH_DIRECTORY, arguments)
             return {**result, "room_delivery": delivery}
         result = await self._core(BRANCH_DIRECTORY, arguments)
-        deliveries = {
-            key: self._rooms.agent_room_delivery(project_id, agent_id, key)
-            for key in {item["room_id"] for item in result["items"] if item["room_id"]}
-        }
         return {
             **result,
-            "items": [
-                {**item, "room_delivery": deliveries.get(item["room_id"])}
-                for item in result["items"]
-                if item["room_id"] is None or deliveries[item["room_id"]] is not None
-            ],
+            "room_deliveries": self._rooms.agent_room_deliveries(project_id, agent_id),
         }
 
     async def topology(self, *, project_id: str, agent_id: str, branches: list) -> dict:
-        """核对轨迹请求中的每条分支所属 Room。"""
+        """核对 Agent 项目归属，再按 Agent 与 Branch 读取拓扑。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
         if not isinstance(branches, list) or not 1 <= len(branches) <= 6:
             raise SubjectError("INVALID_ARGUMENT", "请选择一至六条分支")
-        checked = []
         for address in branches:
-            if not isinstance(address, dict) or set(address) != {"branch_id", "room_id"}:
+            if not isinstance(address, dict) or set(address) != {"branch_id"}:
                 raise SubjectError("INVALID_ARGUMENT", "分支轨迹地址无效")
-            scope, _ = self._branch_scope(project_id, agent_id, address["room_id"])
-            checked.append(
-                {"branch_id": resource_id(address["branch_id"]), "room_id": scope["room_id"]}
-            )
-        return await self._core(
-            CHAIN_TOPOLOGY,
-            {
-                "project_id": project_id,
-                "agent_id": agent_id,
-                "branches": checked,
-            },
-        )
+            resource_id(address["branch_id"])
+        return await self._core(CHAIN_TOPOLOGY, {"agent_id": agent_id, "branches": branches})
 
     async def branch_read(
         self,
@@ -178,8 +154,13 @@ class AgentManager:
         **arguments,
     ) -> dict:
         """核对 Project 和 Room 成员关系后读取指定分支。"""
-        scope, _ = self._branch_scope(project_id, agent_id, room_id)
-        result = await self._core(action, {**arguments, **scope})
+        self._branch_scope(project_id, agent_id, room_id)
+        scope = (
+            {"project_id": project_id, "room_id": room_id}
+            if (room_id is not None and action in (CHAIN_TURN, BRANCH_TRANSCRIPT))
+            else {}
+        )
+        result = await self._core(action, {**arguments, **scope, "agent_id": agent_id})
         if action == BRANCH_CONFIGURATION and self._lookup_endpoint is not None:
             if endpoint := result["configuration"]["model_endpoint"]:
                 result["endpoint_profile"] = await self._lookup_endpoint(endpoint)
@@ -193,12 +174,11 @@ class AgentManager:
         *,
         write: bool = False,
         require_active: bool = False,
-    ) -> tuple[dict, dict | None]:
+    ) -> None:
         if write:
             self._store.writable(project_id, agent_id)
         else:
             self._store.get(project_id=project_id, agent_id=agent_id)
-        delivery = None
         if room_id is not None:
             room_id = resource_id(room_id)
             delivery = self._rooms.agent_room_delivery(project_id, agent_id, room_id)
@@ -208,7 +188,6 @@ class AgentManager:
                 raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
             if require_active and not delivery["active"]:
                 raise SubjectError("ROOM_READ_ONLY", "该 Agent 已退出原 Room")
-        return {"project_id": project_id, "agent_id": agent_id, "room_id": room_id}, delivery
 
     async def create_branch(
         self,
@@ -217,13 +196,12 @@ class AgentManager:
         agent_id: str,
         name: str,
         request_id: str,
-        room_id: str | None = None,
     ) -> ProviderResult:
         """核对写权限后，由 Core 从逻辑起点创建分支。"""
-        scope, _ = self._branch_scope(
-            project_id, agent_id, room_id, write=True, require_active=True
+        self._store.writable(project_id, agent_id)
+        result = await self._core(
+            BRANCH_CREATE, {"agent_id": agent_id, "name": name, "request_id": request_id}
         )
-        result = await self._core(BRANCH_CREATE, {**scope, "name": name, "request_id": request_id})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     async def branch_write(
@@ -237,16 +215,28 @@ class AgentManager:
         **arguments,
     ) -> ProviderResult:
         """核对可写的 Agent 与 Room 后提交分支操作。"""
-        scope, room = self._branch_scope(
+        self._branch_scope(
             project_id,
             agent_id,
             room_id,
             write=action != TURN_ABORT,
-            require_active=action in (TURN_RESUME, BRANCH_COMPACT),
+            require_active=action == TURN_RESUME,
         )
-        if action == BRANCH_UPDATE:
-            arguments["default_branch_id"] = room["default_branch_id"] if room else None
-        result = await self._core(action, {**arguments, **scope})
+        if (
+            action == BRANCH_UPDATE
+            and arguments.get("archive") is True
+            and any(
+                room["default_branch_id"] == arguments.get("branch_id")
+                for room in self._rooms.agent_room_deliveries(project_id, agent_id)
+            )
+        ):
+            raise SubjectError("BRANCH_DEFAULT", "请先切换 Room 默认分支")
+        scope = (
+            {"project_id": project_id, "room_id": room_id}
+            if (room_id is not None and action in TURN_ACTIONS)
+            else {}
+        )
+        result = await self._core(action, {**arguments, **scope, "agent_id": agent_id})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     def turn_admission(

@@ -239,7 +239,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const agent = { project_id, agent_id };
     async function room(name: string, key: string) {
       const { room_id } = await project("room-create", { project_id, request_id: key, name });
-      const { default_branch_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
+      const { branch_id } = await project("project-agent-branch-create", {
+        ...agent, name, request_id: `branch-${key}`,
+      });
+      const { default_branch_id } = await project("room-member-add", {
+        ...agent, room_id, expected_revision: 0, branch_id,
+      });
       return { room_id, default_branch_id };
     }
     const configured = await room("配置房间", "target");

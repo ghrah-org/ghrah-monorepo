@@ -30,13 +30,12 @@ class AgentMessages:
         kind: str,
         allow_new: bool,
     ) -> ProviderResult:
-        """从当前活跃领取确定来源，只向同项目的独立分支发信。"""
+        """从当前活跃领取确定来源，只向同项目 Agent 的分支发信。"""
         if type(allow_new) is not bool or kind not in ("request", "notification"):
             raise CoreError("INVALID_ARGUMENT", "定向消息的类型或准入参数无效")
         self._core.agents.project_agent(project_id, agent_id)
         self._core.agents.project_agent(project_id, target_agent_id)
         target = BranchTarget(target_agent_id, branch_id)
-        self._core.action_chains.require_scope(target_agent_id, branch_id, None)
         claim = self._core.messages.processing_claim(AgentRun(agent_id, instance_id))
         if claim is None:
             raise CoreError("STALE_DELIVERY", "发信需要当前实例已领取的轮次")

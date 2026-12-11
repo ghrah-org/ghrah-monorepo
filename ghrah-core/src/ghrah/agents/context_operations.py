@@ -8,7 +8,6 @@ from typing import Annotated
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import MAX_MODEL_TOOLS
-from ghrah.agents.action_chain import ActionBranch
 from ghrah.agents.branch_configuration import BranchConfiguration, BranchToolChoice
 from ghrah.agents.branch_tools import (
     pin_branch_bindings,
@@ -20,7 +19,6 @@ from ghrah.agents.branch_tools import (
 from ghrah.agents.directory import AgentDirectory
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.retirement import require_live_agent
-from ghrah.communication.records import RoomAddress
 from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
@@ -72,19 +70,11 @@ class ContextOperations:
             (agent_id, request_id, action, signature, state, json.dumps(value)),
         )
 
-    def create_branch(
-        self, agent_id: str, name: str, request_id: str, *, room: RoomAddress | None = None
-    ) -> tuple[dict, bool]:
+    def create_branch(self, agent_id: str, name: str, request_id: str) -> tuple[dict, bool]:
         """从空根创建一个具名分支，使用创建时的 Agent 默认配置。"""
         text_value(name, "分支名称", max_length=128)
         name = name.strip()
-        if name.startswith("room/"):
-            raise CoreError("INVALID_ARGUMENT", "分支名称使用了 Room 的保留前缀")
-        signature = (
-            f"room/branch:{name}"
-            if room is None
-            else "room/scoped-branch:" + json.dumps([room.project_id, room.room_id, name])
-        )
+        signature = name
         with transaction(self._db):
             replay = self._replay(agent_id, request_id, "create", signature)
             if replay is not None:
@@ -92,7 +82,7 @@ class ContextOperations:
             require_live_agent(self._db, agent_id)
             configuration = self._branch_defaults(agent_id)
             branch, base_node_id = self._messages.action_chains.create_from_init(
-                agent_id, name, configuration, room=room
+                agent_id, name, configuration
             )
             value = {**asdict(branch), "base_node_id": base_node_id}
             self._remember(agent_id, request_id, "create", signature, "done", value)
@@ -115,37 +105,6 @@ class ContextOperations:
             tool_mode="inherit",
             model_options=ModelOptions.model_validate(agent.model_options),
         )
-
-    def ensure_default_branch(
-        self, agent_id: str, *, room: RoomAddress | None = None
-    ) -> tuple[ActionBranch, bool]:
-        """取得稳定默认分支，Room 新分支从 Agent 已有空根派生。"""
-        if room is not None:
-            self._agents.project_agent(room.project_id, agent_id)
-        chains = self._messages.action_chains
-        with transaction(self._db):
-            if room is None:
-                return chains.ensure_default(agent_id)
-            if branch := chains.room_default(agent_id, room):
-                return branch, False
-            require_live_agent(self._db, agent_id)
-            branch, _ = chains.create_from_init(
-                agent_id,
-                "main",
-                self._branch_defaults(agent_id),
-                room=room,
-                room_default=True,
-            )
-            return branch, True
-
-    def attach_room_branch(
-        self, agent_id: str, branch_id: str, room: RoomAddress
-    ) -> tuple[ActionBranch, bool]:
-        """由 Core 在同一事务核对 Agent、Project 和分支历史。"""
-        with transaction(self._db):
-            self._agents.project_agent(room.project_id, agent_id)
-            require_live_agent(self._db, agent_id)
-            return self._messages.action_chains.attach_room(agent_id, branch_id, room)
 
     def fork(
         self,
@@ -188,8 +147,6 @@ class ContextOperations:
         name: str | None,
         expected_name: str | None,
         archive: bool,
-        room_bound: bool,
-        default_branch: str | None,
     ) -> tuple[dict, bool]:
         """事务内核对写入权限并更新分支展示元数据。"""
         identifier(branch_id, "分支标识")
@@ -197,9 +154,7 @@ class ContextOperations:
             require_live_agent(self._db, agent_id)
             chains = self._messages.action_chains
             if archive and name is None and expected_name is None:
-                branch, changed = chains.archive(
-                    agent_id, branch_id, room_bound=room_bound, default_branch=default_branch
-                )
+                branch, changed = chains.archive(agent_id, branch_id)
             elif not archive and name is not None and expected_name is not None:
                 text_value(name, "分支名称", max_length=128)
                 text_value(expected_name, "原分支名称", max_length=128)

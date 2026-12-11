@@ -127,6 +127,7 @@ export const AgentBranches = defineComponent({
     const lifetime = new AbortController();
     const routeError = ref("");
     const savingDefault = ref(false);
+    const defaultRoomId = ref("");
     const renaming = ref(false);
     const archiving = ref(false);
     const refreshing = ref(0);
@@ -143,12 +144,11 @@ export const AgentBranches = defineComponent({
     const branch = computed(() => {
       const list = branchItems.value;
       return list.find((item) => item.branch_id === selectedBranch.value)
-        ?? list.find((item) => !item.archived && item.delivery?.active && roomDefault(item))
+        ?? list.find((item) => !item.archived && item.is_main)
         ?? list.find((item) => !item.archived) ?? list[0];
     });
     const scope = computed(() => branch.value && {
       ...agent, branch_id: branch.value.branch_id,
-      ...(branch.value.delivery && { room_id: branch.value.delivery.roomId }),
     });
 
     const graphBranches = computed(() => {
@@ -159,7 +159,7 @@ export const AgentBranches = defineComponent({
       return branch.value && !first.includes(branch.value) ? [...first.slice(0, 3), branch.value] : first;
     });
     const graphKey = computed(() => JSON.stringify(graphBranches.value.map(
-      (item) => [item.branch_id, item.head_node_id, item.delivery?.roomId])));
+      (item) => [item.branch_id, item.head_node_id])));
     const graphNames = computed(() => Object.fromEntries(
       graphBranches.value.map((item) => [item.branch_id, branchLabel(item)])));
 
@@ -199,8 +199,7 @@ export const AgentBranches = defineComponent({
     }
 
     function roomDefault(item: DirectoryBranch): boolean {
-      return item.delivery != null &&
-        (item.delivery.defaultBranchId === item.branch_id || (item.delivery.defaultBranchId === null && item.is_main));
+      return item.rooms.some((room) => room.defaultBranchId === item.branch_id);
     }
 
     function remember(next: DirectoryBranch, select = false) {
@@ -250,7 +249,7 @@ export const AgentBranches = defineComponent({
     });
 
     async function setRoomDefault(target: DirectoryBranch) {
-      const room = target.delivery;
+      const room = selectedRoom(target);
       if (!room?.active || target.archived || savingDefault.value) return;
       selectedBranch.value = target.branch_id;
       savingDefault.value = true;
@@ -268,8 +267,15 @@ export const AgentBranches = defineComponent({
       }
     }
 
+    function selectedRoom(item: DirectoryBranch) {
+      const options = item.rooms.filter((room) => room.active);
+      return options.find((room) => room.roomId === defaultRoomId.value)
+        ?? options.find((room) => room.defaultBranchId === item.branch_id)
+        ?? options[0];
+    }
+
     function branchLabel(item: DirectoryBranch) {
-      return [item.name, item.delivery?.name, item.archived ? "已归档" : null].filter(Boolean).join(" · ");
+      return [item.name, item.archived ? "已归档" : null].filter(Boolean).join(" · ");
     }
 
     function picker(target?: DirectoryBranch) {
@@ -286,9 +292,7 @@ export const AgentBranches = defineComponent({
     function transcript(target: DirectoryBranch, address: BranchScope) {
       return h(BranchTranscript, {
         ...agentProps(), key: target.branch_id, branchScope: address,
-        branchLabel: target.delivery
-          ? target.delivery.name + (target.delivery.archived ? "（已归档 Room）" : "")
-          : target.name + "（独立分支）",
+        branchLabel: target.name,
       });
     }
 
@@ -311,18 +315,24 @@ export const AgentBranches = defineComponent({
     }
 
     function branchActions(target: DirectoryBranch) {
-      const address = { ...agent, branch_id: target.branch_id,
-        ...(target.delivery && { room_id: target.delivery.roomId }) };
-      const canUpdate = props.branchUpdateEnabled && !target.archived && !target.delivery?.archived;
+      const address = { ...agent, branch_id: target.branch_id };
+      const canUpdate = props.branchUpdateEnabled && !target.archived;
       const currentDefault = roomDefault(target);
+      const activeRooms = target.rooms.filter((room) => room.active);
+      const room = selectedRoom(target);
       return [
         h("div", { class: "project-agent-session-controls" }, [
-          target.delivery && h("span", { role: "status" }, currentDefault ? "Room 默认分支 · " + target.name :
-            "Room 默认分支 · " + (branchItems.value.find((row) =>
-              row.delivery?.roomId === target.delivery?.roomId && roomDefault(row))?.name ?? "请加载对应分支")),
-          target.delivery?.active && props.roomDefaultBranchEditable && !target.archived &&
+          props.roomDefaultBranchEditable && !target.archived && activeRooms.length > 1 &&
+            h("label", ["设置默认分支的 Room", h("select", {
+              value: room?.roomId ?? "",
+              onChange: (event: Event) => { defaultRoomId.value = (event.target as HTMLSelectElement).value; },
+            }, activeRooms.map((entry) => h("option", { key: entry.roomId, value: entry.roomId }, entry.name)))]),
+          room && h("span", { role: "status" }, "Room 默认分支 · " +
+            (branchItems.value.find((row) => row.branch_id === room.defaultBranchId)?.name ?? "请加载对应分支")),
+          room && props.roomDefaultBranchEditable && !target.archived &&
             h("button", {
-              type: "button", disabled: savingDefault.value || currentDefault || branches.loading.value,
+              type: "button",
+              disabled: savingDefault.value || room.defaultBranchId === target.branch_id || branches.loading.value,
               onClick: () => setRoomDefault(target),
             }, "设为 Room 默认分支"),
           canUpdate && h("details", { class: "ac-branch-menu" }, [
@@ -357,14 +367,13 @@ export const AgentBranches = defineComponent({
       });
       const target = branch.value;
       const address = scope.value;
-      const canEdit = !!target && !target.archived && !target.delivery?.archived;
+      const canEdit = !!target && !target.archived;
       const configuration = props.branchConfigurationEnabled && target && address && h(BranchConfigurationEditor, {
         key: target.branch_id, api: props.api, scope: address, branchId: target.branch_id,
         expectedHead: target.head_node_id, modelNames: props.modelNames,
         editable: canEdit && props.branchConfigurationEditable,
         onObserved: (head) => { if (head !== target.head_node_id) remember({ ...target, head_node_id: head }); },
       });
-      const executing = branchItems.value.find((item) => item.branch_id === props.executingBranchId);
       const createButton = props.contextEditable && h("button", { type: "button", "aria-expanded": creating.value,
         onClick: () => { creating.value = !creating.value; } }, "新建分支");
       const active = props.turns?.filter((turn) => turn.branch_id === target?.branch_id) ?? [];
@@ -374,7 +383,7 @@ export const AgentBranches = defineComponent({
           h("h4", "ActionChain"),
           h("span", { class: "ac-muted", role: "status" }, !props.executionKnown ? "当前执行范围未知" :
             props.executingBranchId
-              ? (executing?.delivery ? "当前执行房间 · " + executing.delivery.name : "当前有轮次正在执行")
+              ? "当前有轮次正在执行"
               : "当前没有执行中的轮次。"),
           h("button", { type: "button", disabled: branches.loading.value, onClick: refreshBranches }, "刷新 ActionChain"),
         ]),
@@ -409,7 +418,7 @@ export const AgentBranches = defineComponent({
           }, (value) => {
             const created = branchRecord(value);
             requestedNode.value = null;
-            remember({ ...created, delivery: null }, true);
+            remember({ ...created, rooms: target?.rooms ?? [] }, true);
             creating.value = false;
           }, true)),
         }, [
@@ -456,10 +465,10 @@ export const AgentBranches = defineComponent({
             onClick: readTopology }, "重试读取多分支轨迹"),
           h(BranchHistory, {
             key: target.branch_id, api: props.api, host: props.host, scope: address, branch: target,
-            topology: graph.value, hideTrace: !onlyCurrent.value && visible.value?.size === 0, branchNames: graphNames.value, roomName: target.delivery?.name,
+            topology: graph.value, hideTrace: !onlyCurrent.value && visible.value?.size === 0, branchNames: graphNames.value,
             refreshVersion: refreshing.value, initialNodeId: requestedNode.value ?? undefined,
             onBrowseNode: switchToNode,
-            editable: props.forkEditable && !target.delivery?.archived,
+            editable: props.forkEditable,
             onForked: (created: ChainBranch) => {
               requestedNode.value = null;
               remember({ ...target, ...created }, true);

@@ -131,11 +131,16 @@ async def _create_agent(call, workspace: Path | None):
             },
         )
         room_id = room["room_id"]
+        branch = await call(
+            "project/project-agent-branch-create",
+            {**scope, "name": name, "request_id": f"branch-{key}"},
+        )
         member = await call(
             "project/room-member-add",
             {
                 **scope,
                 "room_id": room_id,
+                "branch_id": branch["branch_id"],
                 "expected_revision": 0,
             },
         )
@@ -430,12 +435,14 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
 
             assert (await member(call, room_a.room_id))["default_branch_id"] == main["branch_id"]
             directory = await call("project/project-agent-chain-branches", room)
-            (target,) = directory["items"]
+            target = next(
+                row for row in directory["items"] if row["branch_id"] == session.branch_id
+            )
             assert (target["branch_id"], target["head_node_id"]) == (
                 main["branch_id"],
                 main["head_node_id"],
             )
-            assert target["room_id"] == room_a.room_id and "session_id" not in target
+            assert "room_id" not in target and "session_id" not in target
             assert directory["room_delivery"]["default_branch_id"] == main["branch_id"]
             assert (await call("project/project-agent-chain-branches", other_room))[
                 "init_node_id"
@@ -581,7 +588,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 },
                 expected_error="IDEMPOTENCY_CONFLICT",
             )
-            await call(
+            cross_room = await call(
                 route,
                 {
                     **agent,
@@ -590,8 +597,9 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                     "client_request_id": "other-room",
                     "branch_id": branch_id,
                 },
-                expected_error="BRANCH_NOT_FOUND",
             )
+            assert cross_room["deliveries"][0]["branch_id"] == branch_id
+            assert cross_room["branch_head"]["branch_id"] == branch_id
             transcript = await call(
                 "/api/project-room/transcript",
                 {"project_id": room_a.project_id, "room_id": room_a.room_id},

@@ -141,6 +141,7 @@ class AgentDirectory:
         with transaction(self._db) as db:
             agent_id = self._insert(db, name, template)
             seed_agent_configuration(db, agent_id)
+            ensure_main_root(db, agent_id)
         return self.get(agent_id)
 
     def _insert(self, db: sqlite3.Connection, name: str, template: AgentTemplate) -> str:

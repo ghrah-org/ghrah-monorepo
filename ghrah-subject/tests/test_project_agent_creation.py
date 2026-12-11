@@ -174,33 +174,30 @@ def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
             ProjectAgentSource(project_id, "2" * 32, "second", 1, 1, 0), template, tuple
         )
         room = RoomAddress(project_id, room_id)
-        independent, seeded = core.contexts.ensure_default_branch(agent_id)
-        assert not seeded
-        member, _ = core.contexts.ensure_default_branch(agent_id, room=room)
-        foreign, _ = core.contexts.ensure_default_branch(other_agent, room=room)
+        independent = core.action_chains.default_branch(agent_id)
+        member, _ = core.contexts.create_branch(agent_id, "Room 收件", "named")
+        foreign = core.action_chains.default_branch(other_agent)
         extra = [
             core.contexts.create_branch(agent_id, f"独立分支 {index}", f"branch-{index}")[0]
             for index in range(20)
         ]
 
         api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
-        scope = {"project_id": project_id, "agent_id": agent_id}
+        scope = {"agent_id": agent_id}
         first = api.branch_directory(**scope)
         second = api.branch_directory(**scope, cursor=first.value["next_cursor"])
         assert first.reported_effect == second.reported_effect == "NO_EFFECT"
         assert len(first.value["items"]) == 20 and second.value["next_cursor"] is None
         branches = [*first.value["items"], *second.value["items"]]
         assert {item["branch_id"] for item in branches} == {
-            member.branch_id,
+            member["branch_id"],
             independent.branch_id,
             *(item["branch_id"] for item in extra),
         }
-        assert [item["branch_id"] for item in branches if item["room_id"] == room_id] == [
-            member.branch_id
-        ]
+        assert all("room_id" not in item for item in branches)
         assert all("session_id" not in item for item in branches)
 
-        target = BranchTarget(agent_id, member.branch_id)
+        target = BranchTarget(agent_id, member["branch_id"])
         for index in range(21):
             core.messages.accept_external_many(
                 "viewer", (target,), Submission(f"turn-{index}", f"第 {index} 轮"), room=room
@@ -208,7 +205,7 @@ def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
         core.messages.accept_external_many(
             "viewer",
             (target,),
-            Submission("wrong-room", "不在分支绑定的 Room"),
+            Submission("wrong-room", "不在当前 Room 的消息"),
             room=RoomAddress(project_id, other_room_id),
         )
         core.messages.accept_external_many(
@@ -216,7 +213,12 @@ def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
             (BranchTarget(agent_id, independent.branch_id),),
             Submission("independent", "独立分支输入"),
         )
-        address = {**scope, "branch_id": member.branch_id, "room_id": room_id}
+        address = {
+            **scope,
+            "project_id": project_id,
+            "branch_id": member["branch_id"],
+            "room_id": room_id,
+        }
         recent = api.branch_transcript(**address)
         earlier = api.branch_transcript(**address, before=recent.value["next_before"])
         assert recent.reported_effect == earlier.reported_effect == "NO_EFFECT"
@@ -230,11 +232,14 @@ def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
             ]
             == "独立分支输入"
         )
-        for branch_id, requested_room in (
-            (foreign.branch_id, room_id),
-            (member.branch_id, None),
-            (member.branch_id, other_room_id),
-            (independent.branch_id, room_id),
-        ):
-            with pytest.raises(CoreError, match="分支不属于"):
-                api.branch_transcript(**scope, branch_id=branch_id, room_id=requested_room)
+        assert (
+            len(api.branch_transcript(**scope, branch_id=member["branch_id"]).value["turns"]) == 20
+        )
+        other = api.branch_transcript(**{**address, "room_id": other_room_id}).value["turns"]
+        assert [item["text"] for item in other] == ["不在当前 Room 的消息"]
+        assert (
+            api.branch_transcript(**{**address, "branch_id": independent.branch_id}).value["turns"]
+            == []
+        )
+        with pytest.raises(CoreError, match="分支不存在"):
+            api.branch_transcript(**{**address, "branch_id": foreign.branch_id})

@@ -98,7 +98,7 @@ class MessageAcceptance:
         if not allow_new:
             code = "ROOM_READ_ONLY" if room is not None else "TARGET_READ_ONLY"
             raise InputError(code, "该接收者当前无法接收新消息")
-        addresses = tuple(self._resolve(target, room) for target in targets)
+        addresses = tuple(self._resolve(target) for target in targets)
         if len(set(addresses)) != len(addresses):
             raise InputError("INVALID_ARGUMENT", "接收目标解析到同一分支")
         for agent_id, branch_id in addresses:
@@ -108,19 +108,9 @@ class MessageAcceptance:
             require_live_agent(self._db, sender.sender_id)
         return self._insert(sender, addresses, submission, kind, room, explicit)
 
-    def _resolve(self, target: MessageTarget, room: RoomAddress | None) -> tuple[str, str]:
-        if isinstance(target, BranchTarget):
-            require_branch(self._db, target)
-            return target.agent_id, target.branch_id
-        if isinstance(target, RoomTarget):
-            assert room is not None
-            owner = self._db.execute(
-                """SELECT project_id, room_id FROM action_chain_branches
-                   WHERE agent_id = ? AND branch_id = ?""",
-                (target.agent_id, target.branch_id),
-            ).fetchone()
-            if owner is None or tuple(owner) != (room.project_id, room.room_id):
-                raise CoreError("BRANCH_NOT_FOUND", "分支不属于指定 Room 成员")
+    def _resolve(self, target: MessageTarget) -> tuple[str, str]:
+        if isinstance(target, BranchTarget | RoomTarget):
+            require_branch(self._db, BranchTarget(target.agent_id, target.branch_id))
             return target.agent_id, target.branch_id
         raise InputError("INVALID_ARGUMENT", "新投递需要明确的 Branch 地址")
 

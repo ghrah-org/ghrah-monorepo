@@ -9,7 +9,7 @@ from ghrah.core import open_core
 
 def _create(core):
     agent = core.agents.create("节点用户", "worker").agent_id
-    branch, _ = core.contexts.ensure_default_branch(agent)
+    branch = core.action_chains.default_branch(agent)
     return agent, branch
 
 

@@ -80,7 +80,14 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
                     },
                 )
                 address = {**scope, "room_id": room["room_id"]}
-                await call("project/room-member-add", {**address, "expected_revision": 0})
+                branch = await call(
+                    _AGENT + "branch-create",
+                    {**scope, "name": label, "request_id": f"branch-{label}"},
+                )
+                await call(
+                    "project/room-member-add",
+                    {**address, "branch_id": branch["branch_id"], "expected_revision": 0},
+                )
                 return address
 
             destinations = {

@@ -34,7 +34,7 @@ class ChainInspection:
         """读取轮次状态及其可见步骤，派生分支仅返回分叉之前的结果。"""
         turn = read_turn(self._db, agent_id, turn_id)
         delivery = turn.delivery
-        if turn.message.room != room:
+        if room is not None and turn.message.room != room:
             raise CoreError("TURN_NOT_FOUND", "轮次不属于当前渠道")
         anchor = self._nodes.prefix_heads(agent_id, head_id).get(delivery.branch_id)
         if anchor is None:

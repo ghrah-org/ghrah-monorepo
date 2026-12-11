@@ -114,12 +114,10 @@ def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...
 def _turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
     summary, rows, head = _history(db, turn, before_claim=False)
     prefix = (Message("user", "此前对话摘要：\n" + summary),) if summary is not None else ()
-    room = turn.message.room
-    scope = (room.project_id, room.room_id) if room else (None, None)
     history = [
         (sequence, (item,))
         for sequence, item in visible_fork_history(
-            db, turn.delivery.agent_id, turn.delivery.branch_id, head, scope
+            db, turn.delivery.agent_id, turn.delivery.branch_id, head
         )
     ]
     history.extend(
@@ -144,12 +142,10 @@ def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
     )
 
 
-def adopted_summary(
-    db: sqlite3.Connection, agent_id: str, head: str | None, scope: tuple[str, str] | None
-) -> sqlite3.Row | None:
+def adopted_summary(db: sqlite3.Connection, agent_id: str, head: str | None) -> sqlite3.Row | None:
     """只返回在指定链头祖先中实际采用的最近一个分支摘要。"""
     with read_snapshot(db):
-        return _adopted_summary(db, ActionNodes(db), agent_id, head, scope or (None, None))
+        return _adopted_summary(db, ActionNodes(db), agent_id, head)
 
 
 def _adopted_summary(
@@ -157,15 +153,14 @@ def _adopted_summary(
     nodes: ActionNodes,
     agent_id: str,
     head: str | None,
-    scope: tuple[str | None, str | None],
     prefixes: dict[str, ActionNode] | None = None,
 ) -> sqlite3.Row | None:
     if head is None:
         return None
     summaries = db.execute(
         """SELECT * FROM branch_summary_versions
-           WHERE agent_id = ? AND project_id IS ? AND room_id IS ?""",
-        (agent_id, *scope),
+           WHERE agent_id = ?""",
+        (agent_id,),
     ).fetchall()
     if not summaries:
         return None
@@ -186,7 +181,6 @@ def summary_history(
     db: sqlite3.Connection,
     agent_id: str,
     head: str,
-    scope: tuple[str, str] | None,
     covered: int,
     keep_recent: int,
     batch: int,
@@ -196,10 +190,10 @@ def summary_history(
         """WHERE d.agent_id = ?
         AND t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed') """
         "AND d.state = 'completed' AND r.message_id IS NOT NULL "
-        "AND m.project_id IS ? AND m.room_id IS ? AND d.sequence > ?"
+        "AND d.sequence > ?"
     )
     lineage, ancestors = ActionNodes(db).lineage(agent_id, head, kinds=("turn_completed",))
-    params = (*ancestors, agent_id, *(scope or (None, None)), covered)
+    params = (*ancestors, agent_id, covered)
     cutoff = db.execute(
         lineage
         + "SELECT d.sequence "
@@ -219,8 +213,7 @@ def summary_history(
 def _history(
     db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
 ) -> tuple[str | None, list[sqlite3.Row], str | None]:
-    delivery, room = turn.delivery, turn.message.room
-    scope = (room.project_id, room.room_id) if room else (None, None)
+    delivery = turn.delivery
     with read_snapshot(db):
         branch = db.execute(
             "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
@@ -240,10 +233,10 @@ def _history(
         else:
             prefixes = nodes.prefix_heads(delivery.agent_id, head)
             bounds = nodes.prefix_delivery_bounds(prefixes, upper)
-        checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, scope, prefixes)
+        checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, prefixes)
         covered = checkpoint["through_sequence"] if checkpoint else 0
         fields = "m.blocks, d.sequence" if before_claim else _TURN_FIELDS
-        rows = _latest_context_rows(db, fields, scope, bounds, covered)
+        rows = _latest_context_rows(db, fields, bounds, covered)
         summary = checkpoint["summary"] if checkpoint and not before_claim else None
     return summary, rows, head if prefixes is not None else None
 
@@ -251,7 +244,6 @@ def _history(
 def _latest_context_rows(
     db: sqlite3.Connection,
     fields: str,
-    scope: tuple[str | None, str | None],
     bounds: dict[str, int],
     covered: int,
 ) -> list[sqlite3.Row]:
@@ -260,14 +252,13 @@ def _latest_context_rows(
         + fields
         + _TURN_JOINS
         + """WHERE d.branch_id = ? AND d.sequence <= ? AND d.sequence > ?
-               AND d.state = 'completed' AND r.message_id IS NOT NULL
-               AND m.project_id IS ? AND m.room_id IS ?"""
+               AND d.state = 'completed' AND r.message_id IS NOT NULL"""
     )
     limit = f" ORDER BY d.sequence DESC LIMIT {_CONTEXT_HISTORY_LIMIT}"
     rows = [
         row
         for branch_id, bound in bounds.items()
-        for row in db.execute(query + limit, (branch_id, bound, covered, *scope))
+        for row in db.execute(query + limit, (branch_id, bound, covered))
     ]
     rows.sort(key=lambda row: row["sequence"], reverse=True)
     return rows[:_CONTEXT_HISTORY_LIMIT]
@@ -292,15 +283,11 @@ def recent_turns(
 ) -> tuple[TurnRecord, ...]:
     """从持久投递倒序读取 Room 或分支可见的轮次。"""
     validate_page(0 if before is None else before, limit)
-    project_id, room_id = (room.project_id, room.room_id) if room else (None, None)
-    query = (
-        TURN_VIEW
-        + """
-        WHERE m.project_id IS ? AND m.room_id IS ? AND (? IS NULL OR d.sequence < ?)
-          AND d.sequence > ?
-    """
-    )
-    arguments = (project_id, room_id, before, before, after)
+    query = TURN_VIEW + " WHERE (? IS NULL OR d.sequence < ?) AND d.sequence > ?"
+    arguments = (before, before, after)
+    if room is not None:
+        query += " AND m.project_id = ? AND m.room_id = ?"
+        arguments += (room.project_id, room.room_id)
     if target is not None:
         query += " AND d.agent_id = ?"
         arguments += (target.agent_id,)

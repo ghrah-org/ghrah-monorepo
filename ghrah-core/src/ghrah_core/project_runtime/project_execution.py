@@ -203,7 +203,7 @@ class ProjectExecution:
             project_id,
             lease.run.agent_id,
             lease.branch_id,
-            lease.room_scope[1] if lease.room_scope else None,
+            None,
         )
 
     async def _execute(

@@ -16,7 +16,7 @@ from ghrah.persistence.action_chain_archives import ActionArchives
 from test_action_chain_archive import hot_history as hot_history
 
 
-def test_derived_model_context_uses_visible_prefixes_and_room(tmp_path, monkeypatch):
+def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monkeypatch):
     database = tmp_path / "core.sqlite3"
     room = RoomAddress("project", "room-a")
     other_room = RoomAddress("project", "room-b")
@@ -46,27 +46,24 @@ def test_derived_model_context_uses_visible_prefixes_and_room(tmp_path, monkeypa
                 main_id,
                 f"main-{i}",
                 other_room if i % 4 == 3 else room,
-                attachment=i in (25, 42),
+                attachment=i in (29, 42),
             )
             main_turns.append(turn)
             if i not in (18, 27, 42):
                 continue
-            scope = turn.message.room
             node_id = core.action_chains.nodes.append(
                 agent, main_id, f"end-{turn.delivery.delivery_id}", "summary_adopted"
             )
             with closing(sqlite3.connect(database)) as db, db:
                 db.execute(
                     """INSERT INTO branch_summary_versions
-                       (node_id, agent_id, branch_id, project_id, room_id, first_turn_id,
+                       (node_id, agent_id, branch_id, first_turn_id,
                         last_turn_id, through_sequence, summary)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (
                         node_id,
                         agent,
                         main_id,
-                        scope.project_id,
-                        scope.room_id,
                         turn.turn_id,
                         turn.turn_id,
                         turn.delivery.sequence,
@@ -105,8 +102,8 @@ def test_derived_model_context_uses_visible_prefixes_and_room(tmp_path, monkeypa
         claim = core.claim_next(run, 1)
         assert claim.turn.turn_id == incoming.turn_id
         monkeypatch.setattr(ActionArchives, "path", unexpected_walk)
-        visible = [turn for turn in main_turns[19:31] if turn.message.room == room] + fork_turns
-        expected = ["此前对话摘要：\n摘要 18"]
+        visible = main_turns[28:31] + fork_turns
+        expected = ["此前对话摘要：\n摘要 27"]
         expected += [
             text for turn in visible[-16:] for text in (turn.message.text, turn.reply.text)
         ]

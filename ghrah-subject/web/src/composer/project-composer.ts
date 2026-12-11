@@ -96,7 +96,7 @@ export default defineComponent({
       const result = await agentApi.roomBranches({
         project_id: projectId, agent_id: target.agent_id, room_id: roomId,
       }, signal);
-      if (result.delivery?.roomId !== roomId) throw new TypeError("分支的 Room 归属不匹配");
+      if (result.delivery?.roomId !== roomId) throw new TypeError("Room 投递配置不匹配");
       if (!signal.aborted) defaultBranchId.value = result.delivery.defaultBranchId;
       return { items: result.items.filter((item) => !item.archived), next: null, revision: null };
     });
@@ -255,9 +255,7 @@ export default defineComponent({
 
     const defaultTarget = computed(() => {
       const targets = branches.data.value.items;
-      return defaultBranchId.value
-        ? targets.find((item) => item.branch_id === defaultBranchId.value)
-        : targets.find((item) => item.is_main);
+      return targets.find((item) => item.branch_id === defaultBranchId.value);
     });
     const explicitTarget = computed(() =>
       branches.data.value.items.find((item) => item.branch_id === branch.value));

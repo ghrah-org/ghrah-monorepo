@@ -30,10 +30,10 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
         agent_id = create_agent(core, project_id, "agent")
         graph = ProjectAgents(core, library)
         messages = RoomMessages(core)
-        room = RoomAddress(project_id, room_id)
-        primary, _ = core.contexts.ensure_default_branch(agent_id, room=room)
+        primary = core.action_chains.default_branch(agent_id)
         scope = {"project_id": project_id, "agent_id": agent_id, "room_id": room_id}
         main = {**scope, "branch_id": primary.branch_id}
+        branch_scope = {"agent_id": agent_id, "branch_id": primary.branch_id}
         request = {**main, "client_request_id": "first", "allow_new": True, "text": "开始"}
         receipt = messages.append(**request).value
         assert receipt["branch_head"] == {
@@ -74,17 +74,16 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
         assert clipped["calls"] == {"completed": 1, "running": 0, "pending": 0}
         assert all(step["tool_name"] != "write" for step in clipped["steps"])
         with pytest.raises(CoreError, match="节点不属于"):
-            graph.invoke("project_agent_chain_node", {**fork_scope, "node_id": failed.node_id})
+            graph.invoke(
+                "project_agent_chain_node",
+                {"agent_id": agent_id, "branch_id": fork["branch_id"], "node_id": failed.node_id},
+            )
         assert core.archives.seal_branch(agent_id, primary.branch_id, "cold")
 
-        addresses = [
-            {"branch_id": item, "room_id": room_id}
-            for item in (primary.branch_id, fork["branch_id"])
-        ]
+        addresses = [{"branch_id": item} for item in (primary.branch_id, fork["branch_id"])]
         topology = graph.invoke(
             "project_agent_chain_topology",
             {
-                "project_id": project_id,
                 "agent_id": agent_id,
                 "branches": addresses,
             },
@@ -95,7 +94,6 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
             graph.invoke(
                 "project_agent_chain_topology",
                 {
-                    "project_id": project_id,
                     "agent_id": agent_id,
                     "branches": addresses * 4,
                 },
@@ -103,7 +101,9 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
 
     with open_core(database) as core, closing(AbilityLibrary(core, None, core_tools)) as library:
         graph = ProjectAgents(core, library)
-        result = graph.invoke("project_agent_chain_node", {**main, "node_id": failed.node_id}).value
+        result = graph.invoke(
+            "project_agent_chain_node", {**branch_scope, "node_id": failed.node_id}
+        ).value
         assert result["turn_id"] == turn_id
         log = result["failure_log"]
         chunks = [log["text"]]
@@ -111,7 +111,7 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
             log = graph.invoke(
                 "project_agent_chain_node",
                 {
-                    **main,
+                    **branch_scope,
                     "node_id": failed.node_id,
                     "diagnostic_after": log["next_offset"],
                 },
@@ -128,7 +128,7 @@ def test_activity_order_and_pagination(tmp_path):
         project_id = "c" * 32
         agent_id = create_agent(core, project_id, "sort")
         room = RoomAddress(project_id, "d" * 32)
-        room_branch, _ = core.contexts.ensure_default_branch(agent_id, room=room)
+        room_branch = core.action_chains.default_branch(agent_id)
         messages = RoomMessages(core)
         messages.append(
             project_id=project_id,
@@ -142,7 +142,7 @@ def test_activity_order_and_pagination(tmp_path):
         for index in range(22):
             core.contexts.create_branch(agent_id, f"分支 {index}", f"create-{index}")
         graph = ProjectAgents(core, library)
-        scope = {"project_id": project_id, "agent_id": agent_id, "order": "message"}
+        scope = {"agent_id": agent_id, "order": "message"}
         first = graph.invoke("project_agent_branch_directory", scope).value
         assert first["items"][0]["branch_id"] == room_branch.branch_id
         assert first["items"][0]["received_at"]
@@ -154,67 +154,6 @@ def test_activity_order_and_pagination(tmp_path):
             },
         ).value
         items = first["items"] + after["items"]
-        assert len({item["branch_id"] for item in items}) == len(items) == 24
+        assert len({item["branch_id"] for item in items}) == len(items) == 23
         assert all(item["received_at"] is None for item in items[1:])
         assert all(item["activity_at"] for item in items)
-
-
-def test_room_accepts_existing_named_and_empty_independent_branches(tmp_path):
-    with (
-        open_core(tmp_path / "core.sqlite3") as core,
-        closing(AbilityLibrary(core, None, core_tools)) as library,
-    ):
-        project_id = "a" * 32
-        agent_id = create_agent(core, project_id, "join-target")
-        graph = ProjectAgents(core, library)
-        room = RoomAddress(project_id, "b" * 32)
-        scope = {"project_id": project_id, "agent_id": agent_id, "room_id": room.room_id}
-
-        standalone, _ = core.contexts.create_branch(agent_id, "独立准备", "standalone")
-        options = graph.invoke(
-            "project_agent_branch_directory",
-            {
-                "project_id": project_id,
-                "agent_id": agent_id,
-                "join_room_id": room.room_id,
-            },
-        ).value
-        option = next(
-            item for item in options["items"] if item["branch_id"] == standalone["branch_id"]
-        )
-        assert option["attachable"] and option["room_id"] is None
-
-        action = "project_agent_branch_default"
-        attached = graph.invoke(
-            action, {**scope, "branch_id": standalone["branch_id"], "attach_independent": True}
-        ).value
-        assert attached["changed"] and attached["head_node_id"] == standalone["head_node_id"]
-        original = graph.invoke(action, {**scope, "branch_id": attached["branch_id"]}).value
-        assert not original["changed"] and original["head_node_id"] == attached["head_node_id"]
-        other_room = {**scope, "room_id": "c" * 32}
-        with pytest.raises(CoreError) as failure:
-            graph.invoke(
-                action,
-                {**other_room, "branch_id": attached["branch_id"], "attach_independent": True},
-            )
-        assert failure.value.code == "BRANCH_SCOPE_CONFLICT"
-        new = graph.invoke(
-            action, {**other_room, "name": "新建 Room 分支", "request_id": "new"}
-        ).value
-        assert new["room_id"] == other_room["room_id"]
-        assert (
-            core.action_chains.history(agent_id, new["branch_id"])[0].kind
-            == "configuration_changed"
-        )
-        receipt = (
-            RoomMessages(core)
-            .append(
-                **scope,
-                branch_id=attached["branch_id"],
-                client_request_id="room-send",
-                allow_new=True,
-                text="接入后收件",
-            )
-            .value
-        )
-        assert receipt["branch_head"]["head_node_id"] == standalone["head_node_id"]

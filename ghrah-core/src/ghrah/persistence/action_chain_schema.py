@@ -13,13 +13,8 @@ ACTION_CHAIN_SCHEMA = (
         head_recorded_at TEXT,
         display_name TEXT,
         archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
-        project_id TEXT,
-        room_id TEXT,
-        room_default INTEGER NOT NULL DEFAULT 0 CHECK (room_default IN (0, 1)),
         UNIQUE (agent_id, name),
-        UNIQUE (agent_id, branch_id),
-        CHECK ((project_id IS NULL) = (room_id IS NULL)),
-        CHECK (room_default = 0 OR room_id IS NOT NULL)
+        UNIQUE (agent_id, branch_id)
     )
     """,
     """
@@ -48,10 +43,6 @@ ACTION_CHAIN_SCHEMA = (
                = (instance_id IS NULL))
     )
     """,
-    """CREATE INDEX branches_by_room
-       ON action_chain_branches (agent_id, project_id, room_id, branch_id)""",
-    """CREATE UNIQUE INDEX branch_room_initial ON action_chain_branches
-       (agent_id, project_id, room_id) WHERE room_default = 1""",
     "CREATE UNIQUE INDEX action_chain_root ON action_chain_nodes(agent_id) WHERE kind = 'root'",
     """
     CREATE UNIQUE INDEX action_chain_turn_start ON action_chain_nodes(turn_id)

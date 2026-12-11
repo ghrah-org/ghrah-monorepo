@@ -115,7 +115,7 @@ def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
         assert core.messages.sent(BranchTarget(source, claim.turn.delivery.branch_id)) == (turn,)
 
 
-def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
+def test_inherited_attachment_retains_original_room_in_shared_branch(tmp_path):
     room = RoomAddress("project", "room")
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("工作 Agent", "worker").agent_id
@@ -146,12 +146,13 @@ def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
         core.messages.accept_external_many(
             "viewer", (derived,), Submission("same-room", "继续文件话题"), room=room
         )
-        unrelated = core.claim_next(run, slots)
-        assert unrelated is not None and not unrelated.turn.delivery.exclusive
-        assert core.messages.context(unrelated) == ()
-        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
+        continued = core.claim_next(run, slots)
+        assert continued is not None and continued.turn.delivery.exclusive
+        assert core.messages.context(continued)[0].blocks == (reference,)
+        assert core.messages.context(continued)[0].room == (room.project_id, room.room_id)
+        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
         assert core.claim_next(run, slots) is None
-        core.messages.complete(unrelated, "已回复另一个 Room")
+        core.messages.complete(continued, "已回复另一个 Room")
 
         inherits = core.claim_next(run, slots)
         assert inherits is not None and inherits.turn.delivery.exclusive

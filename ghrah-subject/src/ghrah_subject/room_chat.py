@@ -140,12 +140,7 @@ class RoomChat:
             context,
             CORE,
             "room_branch_check",
-            {
-                "project_id": project_id,
-                "room_id": room_id,
-                "agent_id": agent_id,
-                "branch_id": branch_id,
-            },
+            {"agent_id": agent_id, "branch_id": branch_id},
         )
         target = branch.value
         if target.get("branch_id") != branch_id or not isinstance(target.get("head_node_id"), str):

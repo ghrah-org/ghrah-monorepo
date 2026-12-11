@@ -1,6 +1,5 @@
 """Core 的 Project Agent 执行链读取和能力管理投影。"""
 
-import re
 from dataclasses import asdict
 from functools import partial
 
@@ -41,23 +40,6 @@ from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_wire
 
 
-def require_project_branch(
-    core: Core, project_id: str, agent_id: str, branch_id: str, room_id: str | None
-) -> None:
-    """核定 Branch 及所属 Project 和 Room。"""
-    core.agents.project_agent(project_id, agent_id)
-    room = RoomAddress(project_id, room_id) if room_id is not None else None
-    core.action_chains.require_scope(agent_id, branch_id, room)
-
-
-def _project_room(project_id: str, room_id: str | None) -> RoomAddress | None:
-    if room_id is None:
-        return None
-    if not isinstance(room_id, str) or re.fullmatch(r"[0-9a-f]{32}", room_id) is None:
-        raise CoreError("INVALID_ARGUMENT", "Room 标识无效")
-    return RoomAddress(project_id, room_id)
-
-
 class AgentManager:
     """复用 Core 链读取与 Ability 权威，核定项目作用域。"""
 
@@ -96,8 +78,8 @@ class AgentManager:
         action: str,
         /,
         *,
-        project_id: str,
         agent_id: str,
+        project_id: str | None = None,
         room_id: str | None = None,
         branch_id: str,
         turn_id: str | None = None,
@@ -108,8 +90,8 @@ class AgentManager:
         mode: str | None = None,
     ) -> ProviderResult:
         """以原轮次的 Project、Room 和分支归属限定精确控制请求。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
-        scope = (project_id, room_id) if room_id is not None else None
+        self._core.action_chains.read_branch(agent_id, branch_id)
+        scope = _message_room(project_id, room_id)
         target = BranchTarget(agent_id, branch_id)
         if (
             action == "pause"
@@ -117,7 +99,11 @@ class AgentManager:
             and (delivery_id is instance_id is request_id is mode is None and generation == 0)
         ):
             current = self._core.messages.branch_control_turn(target)
-            value = turn_control_wire(current) if current else {"state": "idle"}
+            value = (
+                turn_control_wire(current)
+                if current and (scope is None or current.message.room == scope)
+                else {"state": "idle"}
+            )
             return ProviderResult({**value, "changed": False}, "NO_EFFECT")
         if not isinstance(turn_id, str) or not isinstance(delivery_id, str) or request_id is None:
             raise CoreError("INVALID_ARGUMENT", "轮次控制需要准确的轮次、投递和请求标识")
@@ -127,10 +113,7 @@ class AgentManager:
             raise CoreError("INVALID_ARGUMENT", "轮次暂停模式无效")
         turn = self._core.messages.turn(agent_id, turn_id)
         room = turn.message.room
-        if (
-            turn.delivery.branch_id != branch_id
-            or ((room.project_id, room.room_id) if room else None) != scope
-        ):
+        if turn.delivery.branch_id != branch_id or (scope is not None and room != scope):
             raise CoreError("TURN_NOT_FOUND", "轮次不属于指定的 Project、Room 和分支")
         operation: ControlAction = mode if mode in ("soft", "hard") else action
         command = TurnControlCommand(
@@ -146,21 +129,16 @@ class AgentManager:
     def branches(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         cursor: str | None = None,
         order: str = "id",
     ) -> ProviderResult:
-        """按 Agent 或 Room 分页列出分支。"""
-        self._core.agents.project_agent(project_id, agent_id)
-        room = RoomAddress(project_id, room_id) if room_id is not None else None
+        """按 Agent 分页列出分支及链头。"""
         rows = self._core.action_chains.directory(
-            agent_id, after=cursor, limit=PAGE_SIZE + 1, room=room, order=order
+            agent_id, after=cursor, limit=PAGE_SIZE + 1, order=order
         )
         items = [
-            {**_branch_data(asdict(row)), "room_id": owner, **activity}
-            for row, owner, activity in rows[:PAGE_SIZE]
+            {**_branch_data(asdict(branch)), **activity} for branch, activity in rows[:PAGE_SIZE]
         ]
         next_cursor = branch_cursor(order, items[-1]) if len(rows) > PAGE_SIZE else None
         return ProviderResult({"items": items, "next_cursor": next_cursor}, "NO_EFFECT")
@@ -168,15 +146,13 @@ class AgentManager:
     def history(
         self,
         *,
-        project_id: str,
         agent_id: str,
         branch_id: str,
-        room_id: str | None = None,
         before: str | None = None,
         limit: int = PAGE_SIZE,
     ) -> ProviderResult:
         """使用十进制游标倒序读取有界节点页。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise CoreError("INVALID_ARGUMENT", "ActionChain 分页条数无效")
         before_sequence = history_before(before)
@@ -195,28 +171,27 @@ class AgentManager:
             {"items": items, "next_cursor": next_cursor, "usage": usage}, "NO_EFFECT"
         )
 
-    def topology(self, *, project_id: str, agent_id: str, branches: list) -> ProviderResult:
-        """同时核对每条分支与渠道的归属，返回有限的真实祖先路径。"""
-        self._core.agents.project_agent(project_id, agent_id)
+    def topology(self, *, agent_id: str, branches: list) -> ProviderResult:
+        """按 Agent 和分支读取有限的真实祖先路径。"""
         if not isinstance(branches, list) or not 1 <= len(branches) <= MAX_BRANCHES:
             raise CoreError("INVALID_ARGUMENT", "请选择一至六条分支")
         chains = self._core.action_chains
         with chains.snapshot():
             selected = {}
             for address in branches:
-                if not isinstance(address, dict) or set(address) != {"branch_id", "room_id"}:
+                if not isinstance(address, dict) or set(address) != {"branch_id"}:
                     raise CoreError("INVALID_ARGUMENT", "分支轨迹地址无效")
-                branch_id, room_id = address["branch_id"], address["room_id"]
-                require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+                branch_id = address["branch_id"]
+                branch = chains.read_branch(agent_id, branch_id)
                 if branch_id in selected:
                     raise CoreError("INVALID_ARGUMENT", "分支轨迹地址重复")
-                selected[branch_id] = chains.read_branch(agent_id, branch_id)
+                selected[branch_id] = branch
             return ProviderResult(topology(chains, agent_id, list(selected.values())), "NO_EFFECT")
 
     def turn(
         self,
         *,
-        project_id: str,
+        project_id: str | None = None,
         agent_id: str,
         branch_id: str,
         turn_id: str,
@@ -224,7 +199,7 @@ class AgentManager:
         before_step: str | None = None,
     ) -> ProviderResult:
         """读取所选分支上的轮次、触发消息、工具进度与有界执行步骤。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         identifier(turn_id, "轮次标识")
         if before_step is not None:
             identifier(before_step, "步骤游标")
@@ -233,7 +208,7 @@ class AgentManager:
             head = chains.read_branch(agent_id, branch_id).head_node_id
             if head is None:
                 raise CoreError("TURN_NOT_FOUND", "分支尚无链头")
-            room = RoomAddress(project_id, room_id) if room_id is not None else None
+            room = _message_room(project_id, room_id)
             turn, progress = chains.inspection.turn(
                 agent_id, branch_id, head, turn_id, room, before_step
             )
@@ -262,15 +237,13 @@ class AgentManager:
     def node(
         self,
         *,
-        project_id: str,
         agent_id: str,
         node_id: str,
-        room_id: str | None = None,
         branch_id: str,
         diagnostic_after: int = 0,
     ) -> ProviderResult:
         """读取目标分支内节点的执行引用和错误回执。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         identifier(node_id, "节点标识")
         if node_id == init_id(agent_id):
             return ProviderResult({**init_data(agent_id), "fork_reason": None}, "NO_EFFECT")
@@ -289,83 +262,28 @@ class AgentManager:
             usage = self._core.usage.visible(agent_id, head, node.turn_id) if node.turn_id else None
         return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")
 
-    def create_branch(
-        self,
-        *,
-        project_id: str,
-        agent_id: str,
-        name: str,
-        request_id: str,
-        room_id: str | None = None,
-    ) -> ProviderResult:
-        """由 Core 从空根创建独立或 Room 范围下的分支。"""
-        self._core.agents.project_agent(project_id, agent_id)
-        room = _project_room(project_id, room_id)
-        value, changed = self._core.contexts.create_branch(agent_id, name, request_id, room=room)
-        return _write_result(
-            (
-                {**_branch_data(value), "room_id": room_id, "init_node_id": init_id(agent_id)},
-                changed,
-            )
-        )
+    def create_branch(self, *, agent_id: str, name: str, request_id: str) -> ProviderResult:
+        """由 Core 从 Agent 的共同逻辑根创建分支。"""
+        value, changed = self._core.contexts.create_branch(agent_id, name, request_id)
+        return _write_result(({**_branch_data(value), "init_node_id": init_id(agent_id)}, changed))
 
-    def default_branch(
-        self,
-        *,
-        project_id: str,
-        agent_id: str,
-        room_id: str | None = None,
-        branch_id: str | None = None,
-        name: str | None = None,
-        request_id: str | None = None,
-        attach_independent: bool = False,
-    ) -> ProviderResult:
-        """取得或创建由 Core 管理的初始默认分支。"""
-        self._core.agents.project_agent(project_id, agent_id)
-        room = _project_room(project_id, room_id)
+    def default_branch(self, *, agent_id: str, branch_id: str | None = None) -> ProviderResult:
+        """读取默认分支或核对指定分支的归属、写入状态与 Head。"""
         chains = self._core.action_chains
-        if type(attach_independent) is not bool or (branch_id is not None and name is not None):
-            raise CoreError("INVALID_ARGUMENT", "请选择一种 Room 分支来源")
-        if room is None and (branch_id is not None or name is not None):
-            raise CoreError("INVALID_ARGUMENT", "接入分支需要指定 Room")
-        if name is not None:
-            if attach_independent or request_id is None:
-                raise CoreError("INVALID_ARGUMENT", "新建 Room 分支需要请求编号")
-            value, changed = self._core.contexts.create_branch(
-                agent_id, name, request_id, room=room
-            )
-            return _write_result(({**_branch_data(value), "room_id": room_id}, changed))
-        if branch_id is not None:
-            assert room is not None
-            identifier(branch_id, "分支标识")
-            if attach_independent:
-                branch, changed = self._core.contexts.attach_room_branch(agent_id, branch_id, room)
-            else:
-                chains.require_scope(agent_id, branch_id, room)
-                branch, changed = chains.require_writable(agent_id, branch_id), False
-        else:
-            if attach_independent:
-                raise CoreError("INVALID_ARGUMENT", "接入时需要独立分支标识")
-            branch, changed = self._core.contexts.ensure_default_branch(agent_id, room=room)
-        if branch.archived:
-            raise CoreError("BRANCH_ARCHIVED", "初始默认分支已归档")
-        return _write_result(
-            (
-                {
-                    **_branch_data(asdict(branch)),
-                    "room_id": room_id,
-                    "init_node_id": init_id(agent_id),
-                },
-                changed,
-            )
+        if branch_id is None:
+            branch_id = chains.default_branch(agent_id).branch_id
+        identifier(branch_id, "分支标识")
+        branch = chains.require_writable(agent_id, branch_id)
+        if branch.head_node_id is None:
+            raise CoreError("BRANCH_NOT_FOUND", "Agent 分支尚无链头")
+        return ProviderResult(
+            {**_branch_data(asdict(branch)), "init_node_id": init_id(agent_id)}, "NO_EFFECT"
         )
 
     def fork(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         branch_id: str,
         node_id: str,
         name: str,
@@ -375,16 +293,14 @@ class AgentManager:
         """从选定分支的节点派生另一个分支。"""
         if type(terminal_only) is not bool:
             raise CoreError("INVALID_ARGUMENT", "派生模式无效")
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         if node_id == init_id(agent_id):
             if terminal_only:
                 raise CoreError("INVALID_ARGUMENT", "逻辑起点不是已结算轮次的结尾")
             return self.create_branch(
-                project_id=project_id,
                 agent_id=agent_id,
                 name=name,
                 request_id=request_id,
-                room_id=room_id,
             )
         value, changed = self._core.contexts.fork(
             agent_id,
@@ -400,50 +316,39 @@ class AgentManager:
     def update_branch(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         branch_id: str,
         name: str | None = None,
         expected_name: str | None = None,
         archive: bool = False,
-        default_branch_id: str | None = None,
     ) -> ProviderResult:
         """沿已核定作用域重命名或归档分支。"""
         if type(archive) is not bool:
             raise CoreError("INVALID_ARGUMENT", "分支更新模式无效")
-        if default_branch_id is not None:
-            identifier(default_branch_id, "Room 默认分支")
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         value, changed = self._core.contexts.update_branch(
             agent_id,
             branch_id,
             name=name,
             expected_name=expected_name,
             archive=archive,
-            room_bound=room_id is not None,
-            default_branch=default_branch_id,
         )
         return _write_result((_branch_data(value), changed))
 
     def configuration(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         branch_id: str,
     ) -> ProviderResult:
         """读取所选分支当前的配置快照。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         return ProviderResult(self._core.contexts.configuration(agent_id, branch_id), "NO_EFFECT")
 
     def configure(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         branch_id: str,
         expected_head: str,
         configuration: dict,
@@ -452,7 +357,7 @@ class AgentManager:
         tool_policy_editable: bool = True,
     ) -> ProviderResult:
         """在指定分支提交新的执行配置。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         return _write_result(
             self._core.contexts.configure(
                 agent_id,
@@ -468,15 +373,13 @@ class AgentManager:
     def compact_branch(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         branch_id: str,
         expected_head: str,
         request_id: str,
     ) -> ProviderResult:
         """在核对分支归属后受理指定链头的分支压缩。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         result = self._core.branch_compactions.submit(
             agent_id, branch_id, expected_head, request_id
         )
@@ -487,14 +390,12 @@ class AgentManager:
     def branch_compaction_status(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         branch_id: str,
         request_id: str | None = None,
     ) -> ProviderResult:
         """返回压缩请求及当前分支可见的摘要版本。"""
-        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        self._core.action_chains.read_branch(agent_id, branch_id)
         value = self._core.branch_compactions.status(agent_id, branch_id, request_id)
         return ProviderResult(value, "NO_EFFECT")
 
@@ -525,6 +426,14 @@ class AgentManager:
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},
             result.reported_effect,
         )
+
+
+def _message_room(project_id: str | None, room_id: str | None) -> RoomAddress | None:
+    if room_id is None:
+        return None
+    if project_id is None:
+        raise CoreError("INVALID_ARGUMENT", "Room 消息需要项目标识")
+    return RoomAddress(project_id, room_id)
 
 
 def _branch_data(value: dict) -> dict:

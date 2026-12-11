@@ -160,7 +160,7 @@ class MessageService:
         self, target: BranchTarget, room: RoomAddress | None, *, before: int | None, limit: int
     ) -> tuple[TurnRecord, ...]:
         """按分支与渠道读取轮次以及可见的派生历史。"""
-        self.action_chains.require_scope(target.agent_id, target.branch_id, room)
+        require_branch(self._db, target)
         return recent_turns(
             self._db,
             room,

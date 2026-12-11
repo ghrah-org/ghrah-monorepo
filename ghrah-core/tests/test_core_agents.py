@@ -26,7 +26,9 @@ def test_agent_identity_config_branches_and_runtime_receipts(tmp_path):
         assert a_private["branch_id"] in {
             branch.branch_id for branch in core.action_chains.branches(a.agent_id)
         }
-        assert core.action_chains.branches(b.agent_id) == ()
+        assert core.action_chains.branches(b.agent_id) == (
+            core.action_chains.default_branch(b.agent_id),
+        )
         with pytest.raises(CoreError, match="模板不存在"):
             core.agents.create("未配置", "unknown")
         with pytest.raises(CoreError, match="名称已存在"):

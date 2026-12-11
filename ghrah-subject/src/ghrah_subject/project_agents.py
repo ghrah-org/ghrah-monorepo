@@ -202,18 +202,21 @@ class ProjectAgents:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果格式无效")
         return result
 
-    async def room_default_branch(
-        self, project_id: str, room_id: str, agent_id: str, **selection
-    ) -> str:
-        """向 Core 请求核定成员的默认投递分支。"""
-        scope = {"project_id": project_id, "room_id": room_id, **selection, "agent_id": agent_id}
+    async def read_branch(self, agent_id: str, branch_id: str | None) -> str:
+        """向 Core 读取已有的可写分支，Room 仅保存其引用。"""
+        scope = {"agent_id": agent_id}
+        if branch_id is not None:
+            scope["branch_id"] = branch_id
         receipt = await self._core(BRANCH_DEFAULT, scope)
-        if receipt.get("room_id") != room_id or not isinstance(receipt.get("head_node_id"), str):
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执归属不符")
+        if not isinstance(receipt.get("head_node_id"), str):
+            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执缺少 Head")
         try:
-            return resource_id(receipt.get("branch_id"))
+            selected = resource_id(receipt.get("branch_id"))
         except SubjectError as exc:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执无效") from exc
+        if branch_id is not None and selected != branch_id:
+            raise ProviderFault("CORE_UNAVAILABLE", "Core 返回了不同的分支")
+        return selected
 
     async def create(
         self,

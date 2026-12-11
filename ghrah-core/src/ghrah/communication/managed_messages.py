@@ -105,14 +105,6 @@ def send_managed(
             ):
                 raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
         require_branch(db, target)
-        if (
-            db.execute(
-                "SELECT room_id FROM action_chain_branches WHERE branch_id = ?",
-                (target.branch_id,),
-            ).fetchone()["room_id"]
-            is not None
-        ):
-            raise CoreError("BRANCH_NOT_FOUND", "定向消息目标须为 Project 内的独立分支")
         if previous := effect_receipt(db, *key):
             return previous, False
         if delivery.pause_mode or intent["state"] != "running":

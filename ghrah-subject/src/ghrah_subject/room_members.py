@@ -20,12 +20,12 @@ class RoomMembers:
         db: sqlite3.Connection,
         rooms: Rooms,
         agents: AgentStore,
-        ensure_branch: Callable[..., Awaitable[str]],
+        read_branch: Callable[[str, str | None], Awaitable[str]],
     ) -> None:
         self._db = db
         self._rooms = rooms
         self._agents = agents
-        self._ensure_branch = ensure_branch
+        self._read_branch = read_branch
 
     def handlers(self) -> dict:
         """返回 Room 资源上的成员管理动作。"""
@@ -92,32 +92,17 @@ class RoomMembers:
         agent_id: str,
         expected_revision: int,
         branch_id: str | None = None,
-        branch_name: str | None = None,
-        request_id: str | None = None,
-        attach_independent: bool = False,
     ) -> Write:
         """校验项目归属并保存 Core 核定的默认投递分支。"""
         self._writable_room(project_id, room_id, expected_revision)
         self._agents.writable(project_id, agent_id)
         current = self._member(room_id, agent_id)
-        if type(attach_independent) is not bool:
-            raise SubjectError("INVALID_ARGUMENT", "分支接入模式无效")
-        selecting = branch_id is not None or branch_name is not None or attach_independent
-        selection = (
-            {
-                "branch_id": resource_id(branch_id) if branch_id is not None else None,
-                "name": branch_name,
-                "request_id": request_id,
-                "attach_independent": attach_independent,
-            }
-            if selecting
-            else {}
+        requested = (
+            resource_id(branch_id)
+            if branch_id is not None
+            else (current["default_branch_id"] if current is not None else None)
         )
-        selected = (
-            await self._ensure_branch(project_id, room_id, agent_id, **selection)
-            if selecting or current is None
-            else current["default_branch_id"]
-        )
+        selected = await self._read_branch(agent_id, requested)
         with transaction(self._db):
             room = self._writable_room(project_id, room_id, expected_revision)
             self._agents.writable(project_id, agent_id)
@@ -129,7 +114,6 @@ class RoomMembers:
                     (room_id, agent_id, selected),
                 )
             else:
-                selected = selected if selecting else current["default_branch_id"]
                 if not current["active"] or current["default_branch_id"] != selected:
                     self._db.execute(
                         """UPDATE room_members SET active = 1, default_branch_id = ?

@@ -167,12 +167,12 @@ class ModelUsage:
             ),
         )
 
-    def for_branch(self, branch_id: str, room_id: str | None) -> dict[str, dict]:
+    def for_branch(self, branch_id: str) -> dict[str, dict]:
         """按调用用途读出分支实际消耗，保留供应商未回传的计量缺项。"""
         rows = self._db.execute(
             f"""SELECT purpose, {TOTALS} FROM model_usage
-                WHERE branch_id = ? AND room_id IS ? GROUP BY purpose""",
-            (branch_id, room_id),
+                WHERE branch_id = ? GROUP BY purpose""",
+            (branch_id,),
         )
         return {
             row["purpose"]: {key: row[key] for key in row.keys() if key != "purpose"}

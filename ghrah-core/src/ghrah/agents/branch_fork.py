@@ -136,17 +136,15 @@ def visible_fork_history(
     agent_id: str,
     branch_id: str,
     head: str | None,
-    scope: tuple[str | None, str | None],
 ) -> tuple[tuple[int, Message], ...]:
-    """从当前分支携带的片段中取每轮可见的最新记录，按投递作用域筛选。"""
+    """从当前分支携带的片段中取每轮可见的最新记录。"""
     results = {}
     with read_snapshot(db):
         for node, history in _visible_fragments(db, agent_id, branch_id, head):
             row = db.execute(
                 "SELECT d.sequence FROM turns JOIN deliveries d USING (delivery_id) "
-                "JOIN messages m USING (message_id) "
-                "WHERE turn_id = ? AND m.project_id IS ? AND m.room_id IS ?",
-                (node.turn_id, *scope),
+                "WHERE turn_id = ?",
+                (node.turn_id,),
             ).fetchone()
             if row is None:
                 continue

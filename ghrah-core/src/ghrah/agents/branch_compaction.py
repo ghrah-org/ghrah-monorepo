@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease, compaction_scope
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.branch_context_observations import BranchContextObservations
 from ghrah.agents.directory import require_run
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
@@ -121,8 +121,7 @@ class BranchCompactions:
         ).fetchone()
         if request_id is not None and row is None:
             raise CoreError("NOT_FOUND", "分支的压缩请求不存在")
-        scope = compaction_scope(self._db, agent_id, branch_id)
-        summary = adopted_summary(self._db, agent_id, head, scope)
+        summary = adopted_summary(self._db, agent_id, head)
         return {
             "branch_id": branch_id,
             "model_endpoint": snapshot.configuration.model_endpoint,
@@ -136,7 +135,7 @@ class BranchCompactions:
             if summary
             else None,
             **self.observations.read(branch_id),
-            "usage": self._usage.for_branch(branch_id, scope[1] if scope else None),
+            "usage": self._usage.for_branch(branch_id),
         }
 
     def _head(self, agent: str, branch: str) -> str:
@@ -144,15 +143,12 @@ class BranchCompactions:
         return self._chains.configuration(agent, branch).head_node_id
 
     def _history(self, lease: BranchCompactionLease) -> _History | None:
-        summary = adopted_summary(
-            self._db, lease.run.agent_id, lease.expected_head, lease.room_scope
-        )
+        summary = adopted_summary(self._db, lease.run.agent_id, lease.expected_head)
         covered = summary["through_sequence"] if summary else 0
         rows = summary_history(
             self._db,
             lease.run.agent_id,
             lease.expected_head,
-            lease.room_scope,
             covered,
             _KEEP_RECENT,
             _BATCH_SIZE,
@@ -216,14 +212,14 @@ class BranchCompactions:
     ) -> CompactionPreview | None:
         """只生成能逐项匹配当前真实历史前缀的候选，保留系统提示和当前输入。"""
         turn = claim.turn
-        delivery, room = turn.delivery, turn.message.room
+        delivery = turn.delivery
         lease = BranchCompactionLease(
             claim.run,
             turn.turn_id,
             delivery.branch_id,
             head,
             claim.configuration.configuration.model_endpoint,
-            (room.project_id, room.room_id) if room else None,
+            claim.configuration.configuration.model_options,
         )
         history = self._history(lease)
         if history is None:
@@ -315,15 +311,14 @@ class BranchCompactions:
         )
         self._db.execute(
             """INSERT INTO branch_summary_versions (
-                   node_id, agent_id, branch_id, project_id, room_id, previous_node_id,
+                   node_id, agent_id, branch_id, previous_node_id,
                    first_turn_id, last_turn_id, through_sequence, summary,
                    model_endpoint, endpoint_revision
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 node_id,
                 lease.run.agent_id,
                 lease.branch_id,
-                *(lease.room_scope or (None, None)),
                 history.previous_node_id,
                 history.first_turn_id,
                 history.last.turn_id,

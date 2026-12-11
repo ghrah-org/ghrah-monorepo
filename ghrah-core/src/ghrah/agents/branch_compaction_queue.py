@@ -17,7 +17,6 @@ class BranchCompactionLease:
     branch_id: str
     expected_head: str
     model_endpoint: str | None
-    room_scope: tuple[str, str] | None
     model_options: ModelOptions = ModelOptions()
 
 
@@ -51,18 +50,5 @@ def claim_branch_compaction(
         branch_id,
         row["expected_head"],
         configuration.configuration.model_endpoint,
-        compaction_scope(db, run.agent_id, branch_id),
         configuration.configuration.model_options,
     )
-
-
-def compaction_scope(
-    db: sqlite3.Connection, agent_id: str, branch_id: str
-) -> tuple[str, str] | None:
-    """从创建分支的 Room 归属核定可见对话。"""
-    row = db.execute(
-        "SELECT project_id, room_id FROM action_chain_branches "
-        "WHERE agent_id = ? AND branch_id = ?",
-        (agent_id, branch_id),
-    ).fetchone()
-    return tuple(row) if row is not None and row["room_id"] is not None else None

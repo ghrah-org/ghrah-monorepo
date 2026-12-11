@@ -236,38 +236,20 @@ class ProjectAgents:
     def branch_directory(
         self,
         *,
-        project_id: str,
         agent_id: str,
-        room_id: str | None = None,
         cursor: str | None = None,
         branch_id: str | None = None,
         order: str = "id",
-        join_room_id: str | None = None,
     ) -> ProviderResult:
-        """按 Agent、Room 或确切的分支地址读取目录。"""
-        self._core.agents.project_agent(project_id, agent_id)
-        if join_room_id is not None and (room_id is not None or branch_id is not None):
-            raise CoreError("INVALID_ARGUMENT", "入会分支目录使用单一 Room 范围")
-        location = join_room_id if join_room_id is not None else room_id
-        room = RoomAddress(project_id, _id(location)) if location is not None else None
+        """按 Agent 或确切的分支地址读取目录。"""
         rows = self._core.action_chains.directory(
-            agent_id,
-            after=cursor,
-            limit=PAGE_SIZE + 1,
-            room=room,
-            branch_id=branch_id,
-            order=order,
-            include_independent=join_room_id is not None,
+            agent_id, after=cursor, limit=PAGE_SIZE + 1, branch_id=branch_id, order=order
         )
         items = []
-        for branch, owner_room_id, activity in rows[:PAGE_SIZE]:
+        for branch, activity in rows[:PAGE_SIZE]:
             item = asdict(branch)
             del item["agent_id"]
-            if join_room_id is not None:
-                item["attachable"] = (
-                    owner_room_id is None and self._core.action_chains.can_attach_room(branch)
-                )
-            items.append({**item, "room_id": owner_room_id, **activity})
+            items.append({**item, **activity})
         next_cursor = branch_cursor(order, items[-1]) if len(rows) > PAGE_SIZE else None
         return ProviderResult(
             {"items": items, "next_cursor": next_cursor, "init_node_id": init_id(agent_id)},
@@ -277,14 +259,15 @@ class ProjectAgents:
     def branch_transcript(
         self,
         *,
-        project_id: str,
+        project_id: str | None = None,
         agent_id: str,
         branch_id: str,
         room_id: str | None = None,
         before: str | None = None,
     ) -> ProviderResult:
         """分页读取一条分支可见的对话。"""
-        self._core.agents.project_agent(project_id, agent_id)
+        if room_id is not None and project_id is None:
+            raise CoreError("INVALID_ARGUMENT", "Room 对话需要项目标识")
         room = RoomAddress(project_id, room_id) if room_id is not None else None
         return turn_page(
             self._core.messages.branch_turns(

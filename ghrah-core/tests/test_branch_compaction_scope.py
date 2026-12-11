@@ -9,11 +9,11 @@ from ghrah.core import open_core
 
 class _Model:
     async def step(self, inputs, tools):
-        assert not tools and "需隔离的历史" in inputs[-1].text
+        assert not tools and "分支的早期历史" in inputs[-1].text
         return "摘要"
 
 
-async def test_branch_summary_isolated_from_other_room_on_same_core_branch(tmp_path):
+async def test_branch_summary_follows_the_branch_across_room_origins(tmp_path):
     database = tmp_path / "core.db"
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("工作 Agent", "worker").agent_id
@@ -24,7 +24,7 @@ async def test_branch_summary_isolated_from_other_room_on_same_core_branch(tmp_p
         run = core.agents.attach_run(agent, "running")
         for index in range(5):
             core.messages.accept_external_many(
-                "viewer", (main,), Submission(f"private-{index}", f"需隔离的历史{index}")
+                "viewer", (main,), Submission(f"private-{index}", f"分支的早期历史{index}")
             )
             core.messages.complete(core.messages.claim(run), "独立会话回复")
         core.messages.accept_external_many(
@@ -46,10 +46,10 @@ async def test_branch_summary_isolated_from_other_room_on_same_core_branch(tmp_p
         )
         assert core.claim_work(run, SlotLimits(), local_compactions=(lease,)) is None
         claim = core.claim_work(run, SlotLimits())
-        assert [message.text for message in core.messages.context(claim)] == [
-            "另一个 Room 的历史",
-            "Room 回复",
-        ]
+        context = [message.text for message in core.messages.context(claim)]
+        assert context[0] == "此前对话摘要：\n摘要"
+        assert context[-2:] == ["另一个 Room 的历史", "Room 回复"]
+        assert "分支的早期历史4" in context
 
 
 def test_running_automatic_compaction_reads_as_interrupted_after_claim_aborts(tmp_path):

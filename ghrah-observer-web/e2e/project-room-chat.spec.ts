@@ -112,10 +112,20 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const secondRoom = await call("subject/project/room-create", {
       project_id, request_id: "second", name: "另室复盘",
     });
+    const directoryPath = "subject/project/project-agent-branch-directory";
+    const initial = (await call(directoryPath, { project_id, agent_id })).items;
+    expect(initial).toMatchObject([{ name: "main", head_node_id: expect.any(String) }]);
+    const member = await call("subject/project/room-member-add", { ...scope, agent_id, expected_revision: 0 });
+    expect(member.default_branch_id).toBe(initial[0].branch_id);
+    expect((await call(directoryPath, { project_id, agent_id })).items).toEqual(initial);
+    const secondTarget = await call("subject/project/project-agent-branch-create", {
+      project_id, agent_id, name: "另室复盘", request_id: "prepare-second-branch",
+    });
     const secondMember = await call("subject/project/room-member-add", {
       project_id, room_id: secondRoom.room_id, agent_id, expected_revision: 0,
+      branch_id: secondTarget.branch_id,
     });
-    const member = await call("subject/project/room-member-add", { ...scope, agent_id, expected_revision: 0 });
+    expect(secondMember.default_branch_id).toBe(secondTarget.branch_id);
     const started = await call("subject/project/project-agent-start", { project_id, agent_id });
     expect(started.phase).toBe("ready");
 
@@ -124,7 +134,6 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect((await post("project-room/transcript/archive", external)).status()).toBe(404);
     expect((await post("subject/project/project-agent-usage", { ...external, agent_id })).status()).toBe(404);
     const sessionScope = { project_id, agent_id };
-    const directoryPath = "subject/project/project-agent-branch-directory";
     const transcriptPath = "subject/project/project-agent-branch-transcript";
     const readBranches = () => call(directoryPath, sessionScope);
     const firstBranch = { ...sessionScope, room_id, branch_id: member.default_branch_id };
@@ -136,20 +145,20 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const firstChain = { ...sessionScope, room_id };
     const secondChain = { ...sessionScope, room_id: secondRoom.room_id };
     const initialBranches = (await call(chainPath("branches"), firstChain)).items;
-    expect(initialBranches).toHaveLength(1);
-    expect(initialBranches[0]).toMatchObject({ name: "main", head_node_id: expect.any(String) });
+    expect(initialBranches).toEqual((await call(chainPath("branches"), secondChain)).items);
+    expect(initialBranches.map((branch: { branch_id: string }) => branch.branch_id).sort()).toEqual(
+      [firstBranch.branch_id, secondBranch.branch_id].sort(),
+    );
     expect((await post(chainPath("branches"), { ...firstChain, project_id: foreign.project_id })).status()).toBe(404);
     expect((await post(chainPath("branches"), { ...firstChain, session_id: member.default_branch_id })).status()).toBe(400);
-    expect((await readBranches()).items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ branch_id: firstBranch.branch_id, room_delivery:
-        expect.objectContaining({ room_id, name: "工作讨论", archived: false }) }),
-      expect.objectContaining({ branch_id: secondBranch.branch_id, room_delivery:
-        expect.objectContaining({ room_id: secondRoom.room_id, name: "另室复盘", archived: false }) }),
+    expect((await readBranches()).room_deliveries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ room_id, default_branch_id: firstBranch.branch_id }),
+      expect.objectContaining({ room_id: secondRoom.room_id, default_branch_id: secondBranch.branch_id }),
     ]));
     expect((await post(directoryPath, { ...sessionScope, project_id: foreign.project_id })).status()).toBe(404);
     expect((await post(transcriptPath, { ...firstBranch, project_id: foreign.project_id })).status()).toBe(404);
     expect((await post(transcriptPath, { ...firstBranch, branch_id: "f".repeat(32) })).status()).toBe(404);
-    expect((await post(transcriptPath, { ...firstBranch, room_id: secondRoom.room_id })).status()).toBe(404);
+    expect((await call(transcriptPath, { ...firstBranch, room_id: secondRoom.room_id })).turns).toEqual([]);
     expect((await post("subject/project/project-agent-sessions", sessionScope)).status()).toBe(404);
     expect((await post("subject/project/project-agent-session-history", {
       ...sessionScope, session_id: member.default_branch_id,
@@ -276,22 +285,22 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       };
       const sessions = detail.getByRole("region", { name: "ActionChain" });
       const picker = sessions.getByRole("combobox", { name: "分支", exact: true });
-      const roomBranch = (await call(chainPath("branches"), firstChain)).items[0].branch_id;
+      const roomBranch = firstBranch.branch_id;
       const nativeDirectory = await readBranches();
       expect(nativeDirectory.items).toContainEqual(expect.objectContaining({
-        branch_id: roomBranch, room_id, room_delivery: expect.objectContaining({ active: true }),
+        branch_id: roomBranch,
       }));
       expect(nativeDirectory.items.every((branch: object) => !("session_id" in branch))).toBe(true);
-      const otherRoomBranch = (await call(chainPath("branches"), secondChain)).items[0].branch_id;
+      const otherRoomBranch = secondBranch.branch_id;
       const showDialogue = () => sessions.getByText("查看对话历史", { exact: true }).click();
       const sessionHistory = sessions.getByRole("region", { name: "分支对话" });
-      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行房间 · 工作讨论更新");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前有轮次正在执行");
       await detail.getByRole("region", { name: "Agent 概览" }).getByRole("button", { name: "新建分支", exact: true }).click();
       await sessions.getByLabel("新分支名称").fill("独立复盘");
       await sessions.getByRole("button", { name: "创建空白分支" }).click();
       await showDialogue();
-      await expect(sessionHistory.getByRole("heading")).toHaveText("正在查看 独立复盘（独立分支）");
-      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行房间 · 工作讨论更新");
+      await expect(sessionHistory.getByRole("heading")).toHaveText("正在查看 独立复盘");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前有轮次正在执行");
       await picker.selectOption(roomBranch);
       await showDialogue();
       await expect(sessionHistory.getByText(text, { exact: true })).toBeVisible();
@@ -322,7 +331,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       }
       await historyReleased.promise;
       await expect(sessionHistory.getByText(text, { exact: true })).toHaveCount(0);
-      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行房间 · 工作讨论更新");
+      await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前有轮次正在执行");
       expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
       await sessions.getByRole("combobox", { name: "可控轮次" }).selectOption(executing.turn_id);
       const activeTurn = detail.getByRole("list", { name: "活动与挂起轮次" });
@@ -379,7 +388,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       }));
       await picker.selectOption(roomBranch);
       await management.setViewportSize({ width: 430, height: 800 });
-      await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main · 工作讨论更新");
+      await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main");
       const canvas = chain.getByRole("group", { name: "ActionChain 画布" });
       const viewport = chain.locator(".ac-canvas-viewport");
       const headNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
@@ -418,7 +427,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await headNode.press("Enter");
       await chain.getByLabel("分支名称").fill("轮次结尾分支");
       await chain.getByRole("button", { name: "从轮次结尾派生" }).click();
-      await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("轮次结尾分支 · 工作讨论更新");
+      await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("轮次结尾分支");
       await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(1);
       await headNode.focus();
       await headNode.press("Enter");
@@ -434,9 +443,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await branchPicker.selectOption(roomBranch);
       await expect(configuration.getByLabel("分支模型端点")).toHaveValue("room-model");
       await expect(configuration.getByLabel("分支系统提示词")).toHaveValue("项目交谈");
-      await branchPicker.selectOption({ label: "轮次结尾分支 · 工作讨论更新" });
+      await branchPicker.selectOption({ label: "轮次结尾分支" });
       await expect(configuration.getByLabel("分支模型端点")).toHaveValue("独立端点配置");
       await expect(configuration.getByLabel("分支系统提示词")).toHaveValue("只用于该派生分支");
+      await branchControls.getByLabel("设置默认分支的 Room").selectOption(room_id);
       await branchControls.getByRole("button", { name: "设为 Room 默认分支" }).click();
       await expect(branchControls.getByText("Room 默认分支 · 轮次结尾分支", { exact: true })).toBeVisible();
       await picker.selectOption(otherRoomBranch);
@@ -492,8 +502,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(room.getByText("暂无消息。", { exact: true })).toBeVisible();
     await expect(recipient).toHaveValue(agent_id);
     const branchTarget = room.getByRole("combobox", { name: "目标分支" });
-    await expect(branchTarget.locator("option:checked")).toHaveText("Room 默认（main）");
-    await expect(branchTarget.getByRole("option", { name: "轮次结尾分支", exact: true })).toHaveCount(0);
+    await expect(branchTarget.locator("option:checked")).toHaveText("Room 默认（另室复盘）");
+    await expect(branchTarget.getByRole("option", { name: "轮次结尾分支", exact: true })).toHaveCount(1);
     await room.getByLabel("消息", { exact: true }).fill("另一间 Room 的文本");
     await room.getByLabel("消息", { exact: true }).press("Enter");
     await expect(room.locator(".tc-last")).toHaveText("另一间 Room 的回复");
@@ -530,7 +540,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     }]);
     const branchDirectory = await readBranches();
     expect(branchDirectory.items).toContainEqual(expect.objectContaining({
-      name: "独立复盘", room_delivery: null,
+      name: "独立复盘",
     }));
     expect(branchDirectory.items.every((row: object) => !("session_id" in row))).toBe(true);
     const roomBranches = (await call(chainPath("branches"), firstChain)).items;
@@ -561,8 +571,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect(latestChain.items).toMatchObject([{ node_id: chainHead.node_id, kind: chainHead.kind }]);
     const previousNodes = await call(chainPath("history"), { ...slice, before: latestChain.next_cursor });
     expect(previousNodes.items[0].node_id).toBe(chainHead.parent_node_id);
-    expect((await post(chainPath("history"), { ...slice, ...secondChain })).status()).toBe(404);
-    expect((await post(chainPath("node"), { ...nodeScope, ...secondChain })).status()).toBe(404);
+    expect((await call(chainPath("history"), { ...slice, ...secondChain })).items).toEqual(latestChain.items);
+    expect((await call(chainPath("node"), { ...nodeScope, ...secondChain })).node_id).toBe(chainHead.node_id);
     expect((await post(chainPath("history"), { ...slice, limit: 21 })).status()).toBe(400);
     const usage = await call("subject/project/project-agent-usage", { project_id, agent_id, window: "all" });
     expect(usage.totals).toMatchObject({ calls: 2, measured_calls: 1, input_tokens: 20, output_tokens: 6 });
@@ -620,10 +630,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(card).toBeVisible();
     expect((await post("project-room/transcript/archive", scope)).status()).toBe(409);
     await call("subject/project/project-agent-stop", sessionScope);
-    expect((await readBranches()).items).toContainEqual(expect.objectContaining({
-      branch_id: firstBranch.branch_id,
-      room_delivery: expect.objectContaining({ room_id, name: "工作讨论更新", archived: true }),
-    }));
+    expect((await readBranches()).items).toContainEqual(expect.objectContaining({ branch_id: firstBranch.branch_id }));
     expect((await readBranch(firstBranch)).turns).toMatchObject([{
       turn_id: receipt.deliveries[0].turn_id, reply: { text: firstReply },
     }, explicitTurn]);
@@ -651,7 +658,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect.poll(async () => (await readBranch(secondBranch)).turns.filter(
       (turn: { state: string }) => turn.state === "completed",
     )).toHaveLength(5);
-    const [beforeCompaction] = (await call(chainPath("branches"), secondChain)).items;
+    const beforeCompaction = (await readBranches()).items.find((row: { branch_id: string }) => row.branch_id === secondBranch.branch_id);
     const branchScope = { ...secondChain, branch_id: beforeCompaction.branch_id };
     const statusPath = "subject/project/project-agent-branch-compaction-status";
     const compactPath = "subject/project/project-agent-branch-compact";
@@ -673,7 +680,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect(accepted.ok(), await accepted.text()).toBe(true);
       const { request_id } = await accepted.json();
       expect(accepted.request().postDataJSON()).toMatchObject({
-        ...sessionScope, room_id: secondRoom.room_id, branch_id: beforeCompaction.branch_id,
+        ...sessionScope, branch_id: beforeCompaction.branch_id,
         expected_head: beforeCompaction.head_node_id,
       });
       expect(accepted.request().postDataJSON()).not.toHaveProperty("session_id");

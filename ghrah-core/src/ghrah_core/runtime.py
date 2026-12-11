@@ -125,7 +125,6 @@ class Runtime:
                 return ProviderResult(result, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
             case "tool_configuration":
                 branch_id = fields(args, "branch_id")["branch_id"]
-                self.core.action_chains.require_scope(self._agent, branch_id, None)
                 result = self.core.contexts.configuration(self._agent, branch_id)
                 return ProviderResult(
                     {key: value for key, value in result.items() if key != "agent_id"},
@@ -136,7 +135,6 @@ class Runtime:
     async def _submit(self, principal: str, args: dict) -> ProviderResult:
         sender = hashlib.sha256(principal.encode()).hexdigest()
         target = BranchTarget(self._agent, args["branch_id"])
-        self.core.action_chains.require_scope(self._agent, target.branch_id, None)
         submission = Submission(args["request_id"], args["text"])
         async with self._turns:
             receipt = self.core.messages.accept_external(sender, target, submission)

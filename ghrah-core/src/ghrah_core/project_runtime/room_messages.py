@@ -177,7 +177,6 @@ class RoomMessages:
         payload = content_blocks(blocks) if blocks is not None else ()
         if blocks is not None and (not payload or text):
             raise CoreError("INVALID_ARGUMENT", "请提交文本或内容块")
-        self._agents.project_agent(project_id, agent_id)
         receipt = self._messages.accept_external_many(
             SENDER,
             (RoomTarget(agent_id, branch_id, explicit),),
@@ -198,14 +197,11 @@ class RoomMessages:
     def check_branch(
         self,
         *,
-        project_id: str,
-        room_id: str,
         agent_id: str,
         branch_id: str,
     ) -> ProviderResult:
         """确认目标分支可写，并向 Branch 调用者返回当前链头。"""
-        self._agents.project_agent(project_id, agent_id)
-        self._chains.require_scope(agent_id, branch_id, RoomAddress(project_id, room_id))
+        identifier(branch_id, "Room 投递分支标识")
         branch = self._chains.require_writable(agent_id, branch_id)
         value = {"branch_id": branch.branch_id, "head_node_id": branch.head_node_id}
         return ProviderResult(value, "NO_EFFECT")

@@ -27,7 +27,8 @@ def test_current_schema_has_one_agent_root_and_agent_branch_foreign_keys(tmp_pat
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         a = core.agents.create("甲", "worker").agent_id
         b = core.agents.create("乙", "worker").agent_id
-        default, _ = core.contexts.ensure_default_branch(a)
+        default = core.action_chains.default_branch(a)
+        other = core.action_chains.default_branch(b)
         side, _ = core.contexts.create_branch(a, "旁支", "create-side")
         assert side["base_node_id"] == default.head_node_id
         turn = core.messages.accept_external(
@@ -43,9 +44,12 @@ def test_current_schema_has_one_agent_root_and_agent_branch_foreign_keys(tmp_pat
             == []
         )
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert db.execute(
-            "SELECT agent_id, branch_id FROM action_chain_nodes WHERE kind = 'root'"
-        ).fetchall() == [(a, default.branch_id)]
+        assert set(
+            db.execute("SELECT agent_id, branch_id FROM action_chain_nodes WHERE kind = 'root'")
+        ) == {(a, default.branch_id), (b, other.branch_id)}
+        assert {
+            row[1] for row in db.execute("PRAGMA table_info(action_chain_branches)")
+        }.isdisjoint({"project_id", "room_id", "room_default"})
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             db.execute(
                 "UPDATE deliveries SET agent_id = ? WHERE delivery_id = ?",

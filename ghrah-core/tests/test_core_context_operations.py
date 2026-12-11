@@ -1,7 +1,7 @@
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentTemplate
 from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
@@ -28,9 +28,7 @@ def test_create_branch_reuses_init_and_pins_current_agent_defaults(tmp_path):
     database = tmp_path / "core.sqlite3"
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("协作者", "worker").agent_id
-        default, created = core.contexts.ensure_default_branch(agent)
-        assert created
-        assert core.contexts.ensure_default_branch(agent) == (default, False)
+        default = core.action_chains.default_branch(agent)
 
         first, created = core.contexts.create_branch(agent, "分支一", "first")
         assert created
@@ -57,132 +55,100 @@ def test_create_branch_reuses_init_and_pins_current_agent_defaults(tmp_path):
 
     with open_core(database) as core:
         assert core.contexts.create_branch(agent, "分支二", "second") == (second, False)
-        assert core.contexts.ensure_default_branch(agent) == (default, False)
+        assert core.action_chains.default_branch(agent) == default
 
 
-def test_room_core_actions_use_branch_address_and_current_head(tmp_path):
-    with open_core(tmp_path / "core.sqlite3") as core:
-        project_id, room_id, other_room_id = "a" * 32, "b" * 32, "c" * 32
-        agent_id, _ = core.agents.create_project_agent(
-            ProjectAgentSource(project_id, "1" * 32, "fingerprint", 1, 1, 0),
-            AgentTemplate("template"),
-            tuple,
-        )
+def test_room_deliveries_share_agent_head_and_keep_room_receipts_separate(tmp_path):
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("协作者", "worker").agent_id
+        other_agent = core.agents.create("另一 Agent", "worker").agent_id
         api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
-        room_api = RoomMessages(core)
-        scope = {"project_id": project_id, "agent_id": agent_id, "room_id": room_id}
-        with pytest.raises(CoreError) as invalid_room:
-            api.invoke("project_agent_branch_default", {**scope, "room_id": "unrecognized-room"})
-        assert invalid_room.value.code == "INVALID_ARGUMENT"
-        assert len(core.action_chains.branches(agent_id)) == 1
+        portal = RoomMessages(core)
+        scope = {"agent_id": agent}
         default = api.invoke("project_agent_branch_default", scope)
-        assert default.reported_effect == "EFFECT_OCCURRED"
-        assert "session_id" not in default.value
-        assert (
-            api.invoke("project_agent_branch_default", scope).value["branch_id"]
-            == (default.value["branch_id"])
-        )
-        assert api.invoke("project_agent_branch_default", scope).reported_effect == "NO_EFFECT"
-        other = api.invoke("project_agent_branch_default", {**scope, "room_id": other_room_id})
-        standalone = api.invoke(
-            "project_agent_branch_default", {"project_id": project_id, "agent_id": agent_id}
-        )
-        init = default.value["init_node_id"]
-        assert other.value["init_node_id"] == standalone.value["init_node_id"] == init
-        assert len({value.value["head_node_id"] for value in (default, other, standalone)}) == 3
-
-        create = {**scope, "name": "Room 新分支", "request_id": "create"}
+        assert default.reported_effect == "NO_EFFECT"
+        assert len(core.action_chains.branches(agent)) == 1
+        create = {**scope, "name": "新分支", "request_id": "create"}
         branch = api.invoke("project_agent_branch_create", create).value
-        assert branch["base_node_id"] == standalone.value["head_node_id"]
+        assert branch["base_node_id"] == default.value["head_node_id"]
         assert api.invoke("project_agent_branch_create", create).reported_effect == "NO_EFFECT"
-        assert branch["room_id"] == room_id and "session_id" not in branch
+
         target = {**scope, "branch_id": branch["branch_id"]}
-        original_head = branch["head_node_id"]
-        assert room_api.check_branch(**target).value["head_node_id"] == original_head
-        config = api.invoke("project_agent_branch_configuration", target).value
-        assert config["head_node_id"] == original_head
-        directory = api.invoke("project_agent_branch_directory", scope).value
-        assert directory["init_node_id"] == branch["init_node_id"] == init
-        listing = directory["items"]
-        assert {row["branch_id"] for row in listing} == {
-            default.value["branch_id"],
+        initial_head = branch["head_node_id"]
+        assert portal.check_branch(**target).value["head_node_id"] == initial_head
+        assert (
+            api.invoke("project_agent_branch_default", target).value["head_node_id"] == initial_head
+        )
+        listing = api.invoke("project_agent_branch_directory", scope).value
+        assert listing["init_node_id"] == default.value["init_node_id"]
+        assert {item["branch_id"] for item in listing["items"]} == {
             branch["branch_id"],
+            default.value["branch_id"],
         }
-        assert all("session_id" not in row for row in listing)
+        assert all(
+            "room_id" not in entry and "project_id" not in entry for entry in listing["items"]
+        )
 
         page = api.invoke("project_agent_chain_history", {**target, "limit": 2}).value
-        configuration, isolated_root = page["items"]
-        assert configuration["parent_node_id"] == isolated_root["node_id"]
-        assert isolated_root["parent_node_id"] == init
+        configuration, root = page["items"]
+        assert configuration["parent_node_id"] == root["node_id"]
+        assert root["parent_node_id"] == listing["init_node_id"]
         start = api.invoke("project_agent_chain_history", {**target, "before": page["next_cursor"]})
-        (logical_root,) = start.value["items"]
-        assert logical_root["node_id"] == init and logical_root["parent_node_id"] is None
-        assert logical_root["branch_id"] is None and start.value["next_cursor"] is None
-        empty = api.invoke("project_agent_chain_history", {**target, "before": "00"})
-        assert empty.value["items"] == []
-        other_root = api.invoke(
-            "project_agent_chain_node",
-            {
-                **scope,
-                "room_id": other_room_id,
-                "branch_id": other.value["branch_id"],
-                "node_id": init,
-            },
-        )
-        assert other_root.value["node_id"] == init
-        with pytest.raises(CoreError) as hidden_root:
-            api.invoke(
-                "project_agent_chain_node",
-                {**target, "node_id": other.value["head_node_id"]},
-            )
-        assert hidden_root.value.code == "NODE_NOT_FOUND"
-
+        assert start.value["items"][0]["node_id"] == listing["init_node_id"]
         fork = api.invoke(
             "project_agent_chain_fork",
-            {**target, "node_id": init, "request_id": "from-init", "name": "从共享起点创建"},
+            {
+                **target,
+                "node_id": listing["init_node_id"],
+                "request_id": "from-init",
+                "name": "派生",
+            },
         )
-        assert fork.value["init_node_id"] == init
-        assert fork.value["base_node_id"] == isolated_root["node_id"]
+        assert fork.value["base_node_id"] == root["node_id"]
 
-        request = {**target, "allow_new": True, "text": "第一轮", "client_request_id": "first-turn"}
-        first = room_api.append(**request).value["deliveries"][0]
-        second = room_api.append(
-            **{**request, "text": "第二轮", "client_request_id": "second-turn"}
-        ).value["deliveries"][0]
-        assert first["branch_id"] == second["branch_id"] == branch["branch_id"]
-        assert "session_id" not in first
-        assert room_api.append(**{**request, "branch_id": default.value["branch_id"]}).value[
-            "deliveries"
-        ] == [first]
-        with pytest.raises(CoreError) as invalid:
-            room_api.append(
-                **{**request, "room_id": other_room_id, "client_request_id": "out-of-room"}
-            )
-        assert invalid.value.code == "BRANCH_NOT_FOUND"
-
-        run = core.agents.attach_run(agent_id, "room-run")
+        room_a = {"project_id": "a" * 32, "room_id": "b" * 32}
+        room_b = {"project_id": "a" * 32, "room_id": "c" * 32}
+        request = {
+            **target,
+            **room_a,
+            "client_request_id": "first",
+            "text": "第一轮",
+            "allow_new": True,
+        }
+        first = portal.append(**request).value
+        assert first["branch_head"] == {
+            "branch_id": branch["branch_id"],
+            "head_node_id": initial_head,
+        }
+        run = core.agents.attach_run(agent, "runner")
+        core.messages.complete(core.messages.claim(run), "第一轮回复")
+        subsequent_head = portal.check_branch(**target).value["head_node_id"]
+        assert subsequent_head != initial_head
+        second = portal.append(
+            **{**request, **room_b, "client_request_id": "second", "text": "第二轮"}
+        ).value
+        assert second["branch_head"]["head_node_id"] == subsequent_head
         claim = core.messages.claim(run)
-        assert claim.turn.turn_id == first["turn_id"]
-        assert core.messages.context(claim) == ()
-        core.messages.complete(claim, "第一轮回复")
-        head = room_api.check_branch(**target).value["head_node_id"]
-
-        claim = core.messages.claim(run)
-        assert claim.turn.turn_id == second["turn_id"]
-        assert [entry.text for entry in core.messages.context(claim)] == ["第一轮", "第一轮回复"]
-        top = api.invoke("project_agent_chain_history", target).value["items"][0]
-        assert top["kind"] == "turn_started" and top["parent_node_id"] == head
-        assert "session_id" not in top
-        detail = api.invoke("project_agent_chain_node", {**target, "node_id": top["node_id"]}).value
-        assert detail["node_id"] == top["node_id"] and "session_id" not in detail
-        with pytest.raises(CoreError) as hidden:
-            api.invoke("project_agent_chain_history", {**target, "room_id": other_room_id})
-        assert hidden.value.code == "BRANCH_NOT_FOUND"
-
+        assert [message.text for message in core.messages.context(claim)] == [
+            "第一轮",
+            "第一轮回复",
+        ]
         core.messages.complete(claim, "第二轮回复")
-        transcript = api.invoke("project_agent_branch_transcript", target).value["turns"]
-        assert [item["text"] for item in transcript] == ["第一轮", "第二轮"]
-        assert all("session_id" not in item for item in transcript)
+
+        assert [row["text"] for row in api.branch_transcript(**target).value["turns"]] == [
+            "第一轮",
+            "第二轮",
+        ]
+        assert [row["text"] for row in portal.read(**room_a).value["turns"]] == ["第一轮"]
+        assert [row["text"] for row in portal.read(**room_b).value["turns"]] == ["第二轮"]
+        assert (
+            portal.append(**request).value["deliveries"][0]["turn_id"]
+            == first["deliveries"][0]["turn_id"]
+        )
+        with pytest.raises(CoreError, match="分支不存在"):
+            portal.append(
+                **{**request, "agent_id": other_agent, "client_request_id": "wrong-agent"}
+            )
 
 
 def test_create_context_and_fork_with_inherited_history(tmp_path):
@@ -215,5 +181,3 @@ def test_create_context_and_fork_with_inherited_history(tmp_path):
             core.contexts.fork(agent, fork["branch_id"], previous[0].node_id, "错分支", "wrong")
         with pytest.raises(CoreError, match="分支不存在"):
             core.contexts.fork(other, new, root.node_id, "错归属", "foreign")
-        with pytest.raises(CoreError, match="保留前缀"):
-            core.contexts.create_branch(agent, "room/reserved", "reserved")

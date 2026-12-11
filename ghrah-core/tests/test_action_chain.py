@@ -47,7 +47,9 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         accepted = core.messages.accept_external(
             "viewer", core.messages.default_target(agent_id), Submission("1", "运行")
         )
-        assert core.action_chains.branches(agent_id) == ()
+        assert core.action_chains.branches(agent_id) == (
+            core.action_chains.default_branch(agent_id),
+        )
 
         turn = await core.run_next(run, Model())
         assert turn.reply.text == "已完成"
@@ -77,7 +79,7 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         )
         assert [(node.call_id, node.tool_name) for node in nodes[4:6]] == [("echo-1", "echo")] * 2
         assert core.action_chains.node(agent_id, nodes[5].node_id) == nodes[5]
-        assert core.action_chains.branches(other) == ()
+        assert core.action_chains.branches(other) == (core.action_chains.default_branch(other),)
         with pytest.raises(CoreError, match="分支不存在"):
             core.action_chains.history(other, branch.branch_id)
 

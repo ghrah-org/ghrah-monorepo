@@ -222,7 +222,7 @@ class ProjectProtocol:
             candidates.update(agents.handlers())
             self.agent_deletions = agents.deletions(db, self.workspaces)
             candidates[DELETE] = self.agent_deletions.delete
-            members = RoomMembers(db, self._rooms, self._agents, agents.room_default_branch)
+            members = RoomMembers(db, self._rooms, self._agents, agents.read_branch)
             candidates.update(members.handlers())
             chat = RoomChat(
                 caller,

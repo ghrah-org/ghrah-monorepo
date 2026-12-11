@@ -96,6 +96,17 @@ class Rooms:
         ).fetchone()
         return self._member_room(row, True)
 
+    def agent_room_deliveries(self, project_id: str, agent_id: str) -> list[dict]:
+        """返回当前 Agent 在各 Room 的成员关系及默认投递引用。"""
+        rows = self._db.execute(
+            """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
+               FROM room_members m JOIN rooms r USING (room_id)
+               WHERE r.project_id = ? AND m.agent_id = ? AND m.active = 1
+               ORDER BY r.name, r.room_id""",
+            (project_id, agent_id),
+        )
+        return [self._member_room(row, True) for row in rows]
+
     @staticmethod
     def _member_room(row: sqlite3.Row | None, include_delivery: bool) -> dict | None:
         if row is None:

@@ -70,8 +70,6 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
             name=None,
             expected_name=None,
             archive=True,
-            room_bound=False,
-            default_branch=None,
         )
         assert changed
         nodes = branches.history(*scope)
@@ -178,15 +176,13 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
         )
         assert visible_turn.turn_id == earlier_end.turn_id
 
-        def edit(branch_id, name=None, previous=None, *, default=None, archive=False):
+        def edit(branch_id, name=None, previous=None, *, archive=False):
             return core.contexts.update_branch(
                 agent,
                 branch_id,
                 name=name,
                 expected_name=previous,
                 archive=archive,
-                room_bound=True,
-                default_branch=default,
             )
 
         renamed, changed = edit(main.branch_id, "正式分支", "main")
@@ -196,17 +192,14 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
         with pytest.raises(CoreError) as stale:
             edit(main.branch_id, "重复窗口", "main")
         assert stale.value.code == "BRANCH_CHANGED"
-        with pytest.raises(CoreError) as default:
-            edit(main.branch_id, archive=True)
-        assert default.value.code == "BRANCH_DEFAULT"
         core.messages.accept_external("viewer", main, Submission("queued", "尚待领取"))
         with pytest.raises(CoreError) as busy:
-            edit(main.branch_id, default=fork_id, archive=True)
+            edit(main.branch_id, archive=True)
         assert busy.value.code == "CONTEXT_BUSY"
         await core.run_next(run, Model())
-        archive, changed = edit(main.branch_id, default=fork_id, archive=True)
+        archive, changed = edit(main.branch_id, archive=True)
         assert changed and archive["archived"]
-        assert edit(main.branch_id, default=fork_id, archive=True) == (archive, False)
+        assert edit(main.branch_id, archive=True) == (archive, False)
         with pytest.raises(CoreError) as archived:
             core.messages.accept_external(
                 "viewer",
@@ -224,8 +217,6 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
         assert (
             core.action_chains.history(agent, main.branch_id)[0].node_id == archive["head_node_id"]
         )
-        directory = {
-            branch.branch_id: branch for branch, _, _ in core.action_chains.directory(agent)
-        }
+        directory = {branch.branch_id: branch for branch, _ in core.action_chains.directory(agent)}
         assert directory[main.branch_id].archived and directory[main.branch_id].name == "正式分支"
         assert directory[fork_id].head_node_id == earlier_end.node_id

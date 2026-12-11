@@ -30,8 +30,6 @@ BRANCH_COMPACTION_SCHEMA = (
         node_id TEXT PRIMARY KEY REFERENCES action_chain_nodes(node_id),
         agent_id TEXT NOT NULL,
         branch_id TEXT NOT NULL,
-        project_id TEXT,
-        room_id TEXT,
         previous_node_id TEXT REFERENCES branch_summary_versions(node_id),
         first_turn_id TEXT NOT NULL REFERENCES turns(turn_id),
         last_turn_id TEXT NOT NULL REFERENCES turns(turn_id),
@@ -39,8 +37,7 @@ BRANCH_COMPACTION_SCHEMA = (
         summary TEXT NOT NULL,
         model_endpoint TEXT,
         endpoint_revision TEXT,
-        FOREIGN KEY (agent_id, branch_id) REFERENCES action_chain_branches(agent_id, branch_id),
-        CHECK ((project_id IS NULL) = (room_id IS NULL))
+        FOREIGN KEY (agent_id, branch_id) REFERENCES action_chain_branches(agent_id, branch_id)
     )
     """,
     "CREATE INDEX branch_summary_agent ON branch_summary_versions(agent_id)",

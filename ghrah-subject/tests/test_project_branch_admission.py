@@ -79,9 +79,18 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
                 "project/room-create", {**project, "request_id": "tools", "name": "工具分支"}
             )
             tool_room = third["room_id"]
+            tool_branch = await call(
+                _AGENT + "branch-create",
+                {**agent, "name": "工具分支", "request_id": "tool-branch"},
+            )
             tool_session = await call(
                 "project/room-member-add",
-                {**agent, "room_id": tool_room, "expected_revision": 0},
+                {
+                    **agent,
+                    "room_id": tool_room,
+                    "branch_id": tool_branch["branch_id"],
+                    "expected_revision": 0,
+                },
             )
             workspace_config = await call("project/workspace-agent-get", agent)
             await call(

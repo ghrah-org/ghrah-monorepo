@@ -140,12 +140,12 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
     });
     expect(summaries.find((record) => record.room_id === second.room_id)?.member_summary)
       .toEqual({ count: 0, preview: [] });
-    const distinct = await call("project/room-member-add", {
+    const shared = await call("project/room-member-add", {
       ...member,
       room_id: second.room_id,
       expected_revision: 0,
     });
-    expect(distinct.default_branch_id).not.toBe(first.default_branch_id);
+    expect(shared.default_branch_id).toBe(first.default_branch_id);
 
     const removed = page.waitForResponse((response) =>
       response.url().endsWith("/room-member-remove"),
@@ -205,7 +205,7 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
 });
 
 
-test("Room 入会接入空白独立分支，保留 Core 链头", async ({ page, request }) => {
+test("Room 入会引用已有分支，多个 Room 共用 Core 链头", async ({ page, request }) => {
   const directory = await mkdtemp(join(tmpdir(), "ghrah-room-join-"));
   let runtime: Awaited<ReturnType<typeof start>> | undefined;
   try {
@@ -237,7 +237,7 @@ test("Room 入会接入空白独立分支，保留 Core 链头", async ({ page, 
       .filter({ has: page.getByRole("heading", { name: "接入测试" }) });
     await row.getByText("Room 成员", { exact: true }).click();
     await row.getByLabel("项目内 Agent").selectOption(agent_id);
-    await row.getByLabel("加入时使用分支").selectOption("attach:" + prepared.branch_id);
+    await row.getByLabel("加入时使用分支").selectOption(prepared.branch_id);
     await row.getByRole("button", { name: "加入 Room" }).click();
     await expect(row.getByRole("list", { name: "当前成员" })).toContainText("新成员");
     const sent = await call("project-room/messages", {
@@ -245,14 +245,31 @@ test("Room 入会接入空白独立分支，保留 Core 链头", async ({ page, 
     });
     expect(sent.branch_head).toEqual({ branch_id: prepared.branch_id, head_node_id: prepared.head_node_id });
 
-    const next = await project("room-create", { project_id, name: "新建测试", request_id: "next" });
+    const next = await project("room-create", { project_id, name: "另一个 Room", request_id: "next" });
     const named = await project("room-member-add", {
-      ...id, room_id: next.room_id, expected_revision: 0, branch_name: "新建室内分支", request_id: "named",
+      ...id, room_id: next.room_id, expected_revision: 0, branch_id: prepared.branch_id,
     });
-    const list = await project("project-agent-branch-directory", { ...id, room_id: next.room_id });
-    expect(list.items).toContainEqual(expect.objectContaining({
-      branch_id: named.default_branch_id, name: "新建室内分支",
+    expect(named.default_branch_id).toBe(prepared.branch_id);
+    const firstDirectory = await project("project-agent-branch-directory", { ...id, room_id });
+    const secondDirectory = await project("project-agent-branch-directory", { ...id, room_id: next.room_id });
+    expect(firstDirectory.items).toEqual(secondDirectory.items);
+    expect(secondDirectory.items).toHaveLength(2);
+    expect(secondDirectory.items).toContainEqual(expect.objectContaining({
+      branch_id: prepared.branch_id, head_node_id: prepared.head_node_id,
     }));
+    const other = await call("project-room/messages", {
+      ...id, room_id: next.room_id, branch_id: prepared.branch_id,
+      text: "从另一个 Room 发往同一分支", client_request_id: "another-message",
+    });
+    expect(other.branch_head).toEqual(sent.branch_head);
+    expect((await call("project-room/transcript", { project_id, room_id })).turns)
+      .toMatchObject([{ text: "发往接入分支" }]);
+    expect((await call("project-room/transcript", { project_id, room_id: next.room_id })).turns)
+      .toMatchObject([{ text: "从另一个 Room 发往同一分支" }]);
+    const archive = await request.post(url + "/api/subject/project/project-agent-branch-update", {
+      data: { ...id, branch_id: prepared.branch_id, archive: true },
+    });
+    expect(await archive.json()).toMatchObject({ error: "BRANCH_DEFAULT" });
   } finally {
     await runtime?.stop();
     await rm(directory, { recursive: true, force: true });

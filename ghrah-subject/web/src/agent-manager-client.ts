@@ -27,7 +27,7 @@ export interface BranchSummary {
 export type ChainBranch = BranchSummary;
 
 export interface DirectoryBranch extends ChainBranch {
-  delivery: RoomBranchDelivery | null;
+  rooms: RoomBranchDelivery[];
   receivedAt?: string | null;
   activityAt?: string | null;
 }
@@ -251,7 +251,7 @@ function turnInspection(value: unknown, scope: BranchScope, turnId: string): Cha
   const data = record(value);
   const state = text(data.state);
   if (data.turn_id !== turnId || data.agent_id !== scope.agent_id || data.branch_id !== scope.branch_id
-      || data.room_id !== (scope.room_id ?? null) || !turnSequence(data.sequence)
+      || (scope.room_id !== undefined && data.room_id !== scope.room_id) || !turnSequence(data.sequence)
       || (state !== "clipped" && !Object.hasOwn(turnStateLabels, state))
       || typeof data.sender_is_agent !== "boolean"
       || !Array.isArray(data.blocks) || !data.blocks.every(isRoomBlock)) throw new TypeError("轮次回执无效");
@@ -362,12 +362,8 @@ export function agentManagerApi(api: ManagementApi) {
       do {
         const result = record(await api.call("project-agent-branch-directory", { ...scope, cursor }, signal));
         delivery = roomDelivery(result.room_delivery);
-        if (delivery?.roomId !== scope.room_id) throw new TypeError("分支的 Room 归属不匹配");
-        const page = rows(result.items, (value) => {
-          const row = record(value);
-          if (row.room_id !== scope.room_id) throw new TypeError("分支的 Room 归属不匹配");
-          return branchSummary(row);
-        });
+        if (delivery?.roomId !== scope.room_id) throw new TypeError("Room 投递配置不匹配");
+        const page = rows(result.items, (value) => branchRecord(value));
         for (const branch of page) branches.set(branch.branch_id, branch);
         cursor = nullable(result.next_cursor);
         if (cursor !== null) {
@@ -378,25 +374,20 @@ export function agentManagerApi(api: ManagementApi) {
       return { items: [...branches.values()], delivery };
     },
     async joinBranches(scope: AgentScope, roomId: string, cursor: string | null, signal: AbortSignal):
-      Promise<Page<BranchSummary & { attachable: boolean }>> {
+      Promise<Page<BranchSummary>> {
       const result = record(await api.call("project-agent-branch-directory", {
         ...scope, join_room_id: roomId, cursor,
       }, signal));
-      const items = rows(result.items, (value) => {
-        const entry = record(value);
-        if (entry.room_id !== roomId && entry.room_id !== null) throw new TypeError("Room 候选分支归属不匹配");
-        if ((entry.room_id === null && entry.attachable !== true) || entry.archived) return null;
-        return { ...branchSummary(entry), attachable: entry.room_id === null };
-      });
-      return { items: items.flatMap((item) => item ? [item] : []), next: nullable(result.next_cursor), revision: null };
+      const items = rows(result.items, (value) => branchRecord(value)).filter((item) => !item.archived);
+      return { items, next: nullable(result.next_cursor), revision: null };
     },
     async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal, order?: BranchOrder): Promise<Page<DirectoryBranch>> {
       const result = record(await api.call("project-agent-branch-directory", { ...scope, cursor, ...(order ? { order } : {}) }, signal));
-      return { items: rows(result.items, directoryBranch), next: nullable(result.next_cursor), revision: null };
+      return { items: directoryBranches(result), next: nullable(result.next_cursor), revision: null };
     },
     async branch(scope: AgentScope, branch_id: string, signal: AbortSignal): Promise<DirectoryBranch | undefined> {
       const result = record(await api.call("project-agent-branch-directory", { ...scope, branch_id }, signal));
-      return rows(result.items, directoryBranch).find((item) => item.branch_id === branch_id);
+      return directoryBranches(result).find((item) => item.branch_id === branch_id);
     },
     async transcript(scope: BranchScope, before: string | null, signal: AbortSignal): Promise<Page<TurnData>> {
       const result = record(await api.call("project-agent-branch-transcript", { ...scope, before }, signal));
@@ -421,7 +412,7 @@ export function agentManagerApi(api: ManagementApi) {
     },
     async topology(scope: AgentScope, entries: ReadonlyArray<DirectoryBranch>, signal: AbortSignal): Promise<ChainTopology> {
       const branches = entries.map((entry) => ({
-        branch_id: entry.branch_id, room_id: entry.delivery?.roomId ?? null,
+        branch_id: entry.branch_id,
       }));
       const result = record(await api.call("project-agent-chain-topology", { ...scope, branches }, signal));
       if (result.agent_id !== scope.agent_id) throw new TypeError("轨迹 Agent 不匹配");
@@ -487,9 +478,16 @@ export function agentManagerApi(api: ManagementApi) {
   };
 }
 
-function directoryBranch(value: unknown): DirectoryBranch {
-  const data = record(value);
-  return { receivedAt: nullable(data.received_at ?? null), activityAt: nullable(data.activity_at ?? null), ...branchRecord(data), delivery: roomDelivery(data.room_delivery) };
+function directoryBranches(result: Record<string, unknown>): DirectoryBranch[] {
+  const rooms = rows(result.room_deliveries, roomDelivery).filter((room) => room !== null);
+  return rows(result.items, (value) => {
+    const data = record(value);
+    return {
+      receivedAt: nullable(data.received_at ?? null),
+      activityAt: nullable(data.activity_at ?? null),
+      ...branchRecord(data), rooms,
+    };
+  });
 }
 
 export function forkedBranch(value: unknown, nodeId: string): ChainBranch {
