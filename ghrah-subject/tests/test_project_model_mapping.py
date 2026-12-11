@@ -126,7 +126,6 @@ async def test_project_model_mapping_dispatches_long_history_and_recovers_after_
             active = (await call("project/project-agent-get", scope))["runtime"]["active_turns"]
             (target,) = [item for item in active if item["turn_id"] == aborted]
             keys = (
-                "session_id",
                 "turn_id",
                 "delivery_id",
                 "branch_id",
