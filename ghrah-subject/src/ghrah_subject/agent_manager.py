@@ -10,6 +10,7 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
+    BRANCH_DIRECTORY,
     BRANCH_UPDATE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
@@ -82,9 +83,28 @@ class AgentManager:
         project_id: str,
         agent_id: str,
         session_id: str | None = None,
+        room_id: str | None = None,
         cursor: str | None = None,
     ) -> dict:
-        """在 Agent 分支目录中补充每个分支可用的 Room 收件设置。"""
+        """按 Room 查询可用分支，并兼容原 Agent 管理页的目录。"""
+        if room_id is not None:
+            if session_id is not None:
+                raise SubjectError("INVALID_ARGUMENT", "请选择一种分支目录作用域")
+            self._store.get(project_id=project_id, agent_id=agent_id)
+            room_id = resource_id(room_id)
+            delivery = self._rooms.agent_room_delivery(project_id, agent_id, room_id)
+            if delivery is None:
+                raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
+            result = await self._core(
+                BRANCH_DIRECTORY,
+                {
+                    "project_id": project_id,
+                    "agent_id": agent_id,
+                    "room_id": room_id,
+                    "cursor": cursor,
+                },
+            )
+            return {**result, "room_delivery": delivery}
         if session_id is not None:
             return await self.session_read(
                 CHAIN_BRANCHES,

@@ -297,7 +297,7 @@ export const AgentSessions = defineComponent({
             ...agent, name: fieldValue(data, "name"), named_branch: true,
           }, (value) => {
             const created = branchRecord(value);
-            remember({ ...created, sessionName: created.name, delivery: null }, true);
+            remember({ ...created, delivery: null }, true);
             creating.value = false;
           }, true)),
         }, [
@@ -325,7 +325,7 @@ export const AgentSessions = defineComponent({
             h("summary", "查看对话历史"),
             h(SessionHistory, {
               ...agentProps(), key: target.branch_id, branchId: target.branch_id, session: {
-                session_id: target.session_id, name: target.delivery?.name ?? target.sessionName,
+                session_id: target.session_id, name: target.delivery?.name ?? target.name,
                 room: target.delivery && {
                   room_id: target.delivery.roomId, archived: target.delivery.archived,
                 },

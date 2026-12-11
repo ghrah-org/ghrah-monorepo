@@ -115,7 +115,6 @@ class RoomChat:
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
-                "session_id": session_id,
                 "branch_id": selected,
                 "explicit": branch_id is not None,
                 "client_request_id": client_request_id,
@@ -139,7 +138,7 @@ class RoomChat:
         """验证分支归属后更新成员的默认投递入口。"""
         branch_id = resource_id(branch_id)
         self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        _, _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active:
             raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收 Room 消息")
         await call_message_port(
@@ -151,7 +150,6 @@ class RoomChat:
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
-                "session_id": session_id,
                 "branch_id": branch_id,
             },
         )
@@ -232,7 +230,7 @@ class RoomChat:
             raise SubjectError("ACCESS_DENIED", "此发行版未开放人类输入答复")
         project = self._projects.get(project_id=project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        _, _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active or project["archived"] or room["archived"]:
             raise SubjectError("ROOM_READ_ONLY", "原 Room 或成员已停用")
         return await call_message_port(
@@ -243,7 +241,6 @@ class RoomChat:
             {
                 "project_id": project_id,
                 "room_id": room_id,
-                "session_id": session_id,
                 "agent_id": agent_id,
                 "request_id": request_id,
                 "answers": answers,

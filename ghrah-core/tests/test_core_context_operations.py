@@ -92,7 +92,13 @@ def test_room_core_actions_use_branch_address_and_current_head(tmp_path):
             == (default.value["branch_id"])
         )
         assert api.invoke("project_agent_branch_default", scope).reported_effect == "NO_EFFECT"
-        api.invoke("project_agent_branch_default", {**scope, "room_id": other_room_id})
+        other = api.invoke("project_agent_branch_default", {**scope, "room_id": other_room_id})
+        standalone = api.invoke(
+            "project_agent_branch_default", {"project_id": project_id, "agent_id": agent_id}
+        )
+        init = default.value["init_node_id"]
+        assert other.value["init_node_id"] == standalone.value["init_node_id"] == init
+        assert len({value.value["head_node_id"] for value in (default, other, standalone)}) == 3
 
         create = {**scope, "name": "Room 新分支", "request_id": "create"}
         branch = api.invoke("project_agent_branch_create", create).value
@@ -104,12 +110,48 @@ def test_room_core_actions_use_branch_address_and_current_head(tmp_path):
         assert room_api.check_branch(**target).value["head_node_id"] == original_head
         config = api.invoke("project_agent_branch_configuration", target).value
         assert config["head_node_id"] == original_head
-        listing = api.invoke("project_agent_branch_directory", scope).value["items"]
+        directory = api.invoke("project_agent_branch_directory", scope).value
+        assert directory["init_node_id"] == branch["init_node_id"] == init
+        listing = directory["items"]
         assert {row["branch_id"] for row in listing} == {
             default.value["branch_id"],
             branch["branch_id"],
         }
         assert all("session_id" not in row for row in listing)
+
+        page = api.invoke("project_agent_chain_history", {**target, "limit": 2}).value
+        configuration, isolated_root = page["items"]
+        assert configuration["parent_node_id"] == isolated_root["node_id"]
+        assert isolated_root["parent_node_id"] == init
+        start = api.invoke("project_agent_chain_history", {**target, "before": page["next_cursor"]})
+        (logical_root,) = start.value["items"]
+        assert logical_root["node_id"] == init and logical_root["parent_node_id"] is None
+        assert logical_root["branch_id"] is None and start.value["next_cursor"] is None
+        empty = api.invoke("project_agent_chain_history", {**target, "before": "00"})
+        assert empty.value["items"] == []
+        other_root = api.invoke(
+            "project_agent_chain_node",
+            {
+                **scope,
+                "room_id": other_room_id,
+                "branch_id": other.value["branch_id"],
+                "node_id": init,
+            },
+        )
+        assert other_root.value["node_id"] == init
+        with pytest.raises(CoreError) as hidden_root:
+            api.invoke(
+                "project_agent_chain_node",
+                {**target, "node_id": other.value["head_node_id"]},
+            )
+        assert hidden_root.value.code == "NODE_NOT_FOUND"
+
+        fork = api.invoke(
+            "project_agent_chain_fork",
+            {**target, "node_id": init, "request_id": "from-init", "name": "从共享起点创建"},
+        )
+        assert fork.value["init_node_id"] == init
+        assert fork.value["base_node_id"] == isolated_root["node_id"]
 
         request = {**target, "allow_new": True, "text": "第一轮", "client_request_id": "first-turn"}
         first = room_api.append(**request).value["deliveries"][0]

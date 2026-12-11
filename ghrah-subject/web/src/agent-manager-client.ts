@@ -13,17 +13,19 @@ export interface BranchScope extends SessionScope {
   branch_id: string;
 }
 
-export interface ChainBranch {
+export interface BranchSummary {
   branch_id: string;
-  session_id: string;
   name: string;
   head_node_id: string;
   archived: boolean;
   is_main: boolean;
 }
 
+export interface ChainBranch extends BranchSummary {
+  session_id: string;
+}
+
 export interface DirectoryBranch extends ChainBranch {
-  sessionName: string;
   delivery: RoomBranchDelivery | null;
 }
 
@@ -148,14 +150,17 @@ function rows<T>(input: unknown, decode: (item: unknown) => T) {
   return input.map(decode);
 }
 
+function branchSummary(data: Record<string, unknown>): BranchSummary {
+  return {
+    branch_id: text(data.branch_id), name: text(data.name), head_node_id: text(data.head_node_id),
+    archived: data.archived === true, is_main: (data.is_main ?? (data.name === "main")) === true,
+  };
+}
+
 export function branchRecord(value: unknown, scope?: SessionScope): ChainBranch {
   const data = record(value);
   if (scope && data.session_id !== scope.session_id) throw new TypeError("分支会话不匹配");
-  return {
-    branch_id: text(data.branch_id), session_id: text(data.session_id),
-    name: text(data.name), head_node_id: text(data.head_node_id),
-    archived: data.archived === true, is_main: (data.is_main ?? (data.name === "main")) === true,
-  };
+  return { ...branchSummary(data), session_id: text(data.session_id) };
 }
 
 function roomDelivery(value: unknown): RoomBranchDelivery | null {
@@ -267,6 +272,29 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
 
 export function agentManagerApi(api: ManagementApi) {
   return {
+    async roomBranches(scope: AgentScope & { room_id: string }, signal: AbortSignal) {
+      const branches = new Map<string, BranchSummary>();
+      const cursors = new Set<string>();
+      let cursor: string | null = null;
+      let delivery: RoomBranchDelivery | null = null;
+      do {
+        const result = record(await api.call("project-agent-chain-branches", { ...scope, cursor }, signal));
+        delivery = roomDelivery(result.room_delivery);
+        if (delivery?.roomId !== scope.room_id) throw new TypeError("分支的 Room 归属不匹配");
+        const page = rows(result.items, (value) => {
+          const row = record(value);
+          if (row.room_id !== scope.room_id) throw new TypeError("分支的 Room 归属不匹配");
+          return branchSummary(row);
+        });
+        for (const branch of page) branches.set(branch.branch_id, branch);
+        cursor = nullable(result.next_cursor);
+        if (cursor !== null) {
+          if (cursors.has(cursor)) throw new TypeError("Room 分支分页游标重复");
+          cursors.add(cursor);
+        }
+      } while (cursor !== null);
+      return { items: [...branches.values()], delivery };
+    },
     async branches(scope: SessionScope, signal: AbortSignal) {
       const result = record(await api.call("project-agent-chain-branches", { ...scope }, signal));
       return { items: rows(result.items, (item) => branchRecord(item, scope)), delivery: roomDelivery(result.room_delivery) };
@@ -275,7 +303,7 @@ export function agentManagerApi(api: ManagementApi) {
       const result = record(await api.call("project-agent-chain-branches", { ...scope, cursor }, signal));
       return { items: rows(result.items, (item) => {
         const row = record(item);
-        return { ...branchRecord(row), sessionName: text(row.session_name), delivery: roomDelivery(row.room_delivery) };
+        return { ...branchRecord(row), delivery: roomDelivery(row.room_delivery) };
       }), next: nullable(result.next_cursor), revision: null };
     },
     async history(scope: SessionScope, branch_id: string, before: string | null, signal: AbortSignal): Promise<Page<ChainNode> & { usage: BranchUsage | null }> {

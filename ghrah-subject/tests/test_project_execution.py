@@ -427,6 +427,17 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 return item
 
             assert (await member(call, room_a.room_id))["default_branch_id"] == main["branch_id"]
+            directory = await call("project/project-agent-chain-branches", room)
+            (target,) = directory["items"]
+            assert (target["branch_id"], target["head_node_id"]) == (
+                main["branch_id"],
+                main["head_node_id"],
+            )
+            assert target["room_id"] == room_a.room_id and "session_id" not in target
+            assert directory["room_delivery"]["default_branch_id"] == main["branch_id"]
+            assert (await call("project/project-agent-chain-branches", other_room))[
+                "init_node_id"
+            ] == directory["init_node_id"]
             chain = {**session_scope, "branch_id": main["branch_id"]}
             original_config = await call("project/project-agent-branch-configuration", chain)
             assert original_config["endpoint_profile"]["model"] == "test-model"
@@ -476,7 +487,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
 
             initial = await send("共同基点")
             (original,) = initial["deliveries"]
-            assert original["branch_id"] == main["branch_id"]
+            assert original["branch_id"] == main["branch_id"] and "session_id" not in original
             await _wait_state(database, original["turn_id"], "completed")
             assert requests["共同基点"] == [first_prompt, "共同基点"]
             assert model_parameters["共同基点"] == {

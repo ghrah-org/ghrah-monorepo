@@ -287,9 +287,9 @@ class RoomMessages:
         project_id: str,
         room_id: str,
         agent_id: str,
-        session_id: str,
         request_id: str,
         answers: list | dict | None,
+        session_id: str | None = None,
         kind: str = ASK_KIND,
     ) -> ProviderResult:
         """提交答复并按原分支队首预约继续。"""
@@ -297,6 +297,8 @@ class RoomMessages:
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
         if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
+        if session_id is None:
+            session_id = self._room_storage_scope(project_id, room_id, agent_id, None)
         value, changed = self._messages.human_inputs.respond(
             RoomAddress(project_id, room_id),
             agent_id,

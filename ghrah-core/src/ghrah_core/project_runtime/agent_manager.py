@@ -4,8 +4,7 @@ from dataclasses import asdict
 from functools import partial
 
 from ghrah.ability.records import ToolRef
-from ghrah.agents.action_chain import ActionNode
-from ghrah.agents.directory import AgentRun, AgentSession
+from ghrah.agents.directory import AgentRun
 from ghrah.chat.actor import MAX_REPLY_BYTES
 from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.turn_control import ControlAction
@@ -16,6 +15,7 @@ from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
 
+from .branch_graph import history_items, init_data, init_id, node_data
 from .manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
@@ -25,7 +25,6 @@ from .manager_contract import (
     BRANCH_CONFIGURE,
     BRANCH_CREATE,
     BRANCH_DEFAULT,
-    BRANCH_DIRECTORY,
     BRANCH_UPDATE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
@@ -100,7 +99,6 @@ class AgentManager:
             CHAIN_FORK: self.fork,
             BRANCH_CREATE: self.create_branch,
             BRANCH_DEFAULT: self.default_branch,
-            BRANCH_DIRECTORY: self.branch_directory,
             BRANCH_UPDATE: self.update_branch,
             BRANCH_CONFIGURATION: self.configuration,
             BRANCH_CONFIGURE: self.configure,
@@ -216,24 +214,22 @@ class AgentManager:
         )
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise CoreError("INVALID_ARGUMENT", "ActionChain 分页条数无效")
+        before_sequence = history_before(before)
         chains = self._core.action_chains
         with chains.snapshot():
             rows = chains.history(
-                agent_id, session_id, branch_id, before=history_before(before), limit=limit + 1
+                agent_id, session_id, branch_id, before=before_sequence, limit=limit + 1
             )
             usage = (
                 self._core.usage.visible(agent_id, session_id, rows[0].node_id if rows else None)
                 if before is None
                 else None
             )
-        items = [_branch_data(_node_data(row), legacy=legacy) for row in rows[:limit]]
+        items, next_cursor = history_items(
+            rows, limit=limit, before=before_sequence, agent_id=None if legacy else agent_id
+        )
         return ProviderResult(
-            {
-                "items": items,
-                "next_cursor": items[-1]["sequence"] if len(rows) > limit else None,
-                "usage": usage,
-            },
-            "NO_EFFECT",
+            {"items": items, "next_cursor": next_cursor, "usage": usage}, "NO_EFFECT"
         )
 
     def node(
@@ -257,10 +253,12 @@ class AgentManager:
                 self._core, project_id, agent_id, branch_id, room_id, session_id
             )
         identifier(node_id, "节点标识")
+        if not legacy and node_id == init_id(agent_id):
+            return ProviderResult({**init_data(agent_id), "fork_reason": None}, "NO_EFFECT")
         chains = self._core.action_chains
         with chains.snapshot():
             node = chains.node(agent_id, session_id, node_id)
-            detail = _branch_data(_node_data(node), legacy=legacy)
+            detail = node_data(node, None if legacy else agent_id)
             if node.kind == "model_replied":
                 text = self._core.usage.reply_text(node.node_id)
                 if text is not None and encoded_size(text) > MAX_REPLY_BYTES:
@@ -277,29 +275,6 @@ class AgentManager:
             )
         return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")
 
-    def branch_directory(
-        self,
-        *,
-        project_id: str,
-        agent_id: str,
-        room_id: str | None = None,
-        cursor: str | None = None,
-    ) -> ProviderResult:
-        """按 Agent 或指定 Room 分页读取不含 Session 的分支目录。"""
-        self._core.agents.project_agent(project_id, agent_id)
-        storage_scope = None
-        if room_id is not None:
-            storage_scope = self._core.agents.room_session(project_id, agent_id, room_id).session_id
-        rows = self._core.action_chains.directory(
-            agent_id, after=cursor, limit=PAGE_SIZE + 1, session_id=storage_scope
-        )
-        items = []
-        for branch, session_name in rows[:PAGE_SIZE]:
-            room = AgentSession(agent_id, branch.session_id, session_name).room_scope
-            items.append({**_branch_data(asdict(branch)), "room_id": room[1] if room else None})
-        next_cursor = items[-1]["branch_id"] if len(rows) > PAGE_SIZE else None
-        return ProviderResult({"items": items, "next_cursor": next_cursor}, "NO_EFFECT")
-
     def create_branch(
         self,
         *,
@@ -313,7 +288,12 @@ class AgentManager:
         self._core.agents.project_agent(project_id, agent_id)
         room = RoomAddress(project_id, room_id) if room_id is not None else None
         value, changed = self._core.contexts.create_branch(agent_id, name, request_id, room=room)
-        return _write_result(({**_branch_data(value), "room_id": room_id}, changed))
+        return _write_result(
+            (
+                {**_branch_data(value), "room_id": room_id, "init_node_id": init_id(agent_id)},
+                changed,
+            )
+        )
 
     def default_branch(
         self, *, project_id: str, agent_id: str, room_id: str | None = None
@@ -324,7 +304,16 @@ class AgentManager:
         branch, changed = self._core.contexts.ensure_default_branch(agent_id, room=room)
         if branch.archived:
             raise CoreError("BRANCH_ARCHIVED", "初始默认分支已归档")
-        return _write_result(({**_branch_data(asdict(branch)), "room_id": room_id}, changed))
+        return _write_result(
+            (
+                {
+                    **_branch_data(asdict(branch)),
+                    "room_id": room_id,
+                    "init_node_id": init_id(agent_id),
+                },
+                changed,
+            )
+        )
 
     def create_context(
         self,
@@ -365,6 +354,16 @@ class AgentManager:
         session_id = branch_storage_scope(
             self._core, project_id, agent_id, branch_id, room_id, session_id
         )
+        if not legacy and node_id == init_id(agent_id):
+            if terminal_only:
+                raise CoreError("INVALID_ARGUMENT", "逻辑起点不是已结算轮次的结尾")
+            return self.create_branch(
+                project_id=project_id,
+                agent_id=agent_id,
+                name=name,
+                request_id=request_id,
+                room_id=room_id,
+            )
         value, changed = self._core.contexts.fork(
             agent_id,
             session_id,
@@ -579,7 +578,3 @@ def _write_result(result: tuple[dict, bool]) -> ProviderResult:
     return ProviderResult(
         {**value, "changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
     )
-
-
-def _node_data(node: ActionNode) -> dict:
-    return {**asdict(node), "sequence": str(node.sequence)}

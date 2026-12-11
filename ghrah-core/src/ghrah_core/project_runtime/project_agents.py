@@ -6,7 +6,7 @@ from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentRun, AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentRun, AgentSession, AgentTemplate, ProjectAgentSource
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.communication.records import DeliveryTarget, RoomAddress
 from ghrah.core import Core
@@ -17,9 +17,15 @@ from ghrah_core.ability_management.ability_api import AbilityApi
 
 from .agent_manager import AgentManager, branch_storage_scope, session_room
 from .agent_messages import AgentMessages
+from .branch_graph import init_id
 from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE, CORE_SEND
 from .creation_policy import CreationPolicy, request_fingerprint
-from .manager_contract import BRANCH_LIFECYCLE_ACTIONS, EXECUTION_CONFIGURE, MANAGER_ACTIONS
+from .manager_contract import (
+    BRANCH_DIRECTORY,
+    BRANCH_LIFECYCLE_ACTIONS,
+    EXECUTION_CONFIGURE,
+    MANAGER_ACTIONS,
+)
 from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_page
 
@@ -95,6 +101,7 @@ class ProjectAgents:
                 CORE_MANAGED_SEND: messages.send_managed,
             }
         )
+        self._handlers[BRANCH_DIRECTORY] = self.branch_directory
         self._handlers[EXECUTION_CONFIGURE] = self.configure_execution
         self._handlers[CORE_RETIRE] = self.retire
 
@@ -286,6 +293,34 @@ class ProjectAgents:
                 limit=PAGE_SIZE + 1,
                 branch_id=branch_id,
             )
+        )
+
+    def branch_directory(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        room_id: str | None = None,
+        cursor: str | None = None,
+    ) -> ProviderResult:
+        """按 Agent 或指定 Room 分页读取不含 Session 的分支目录。"""
+        self._core.agents.project_agent(project_id, agent_id)
+        storage_scope = None
+        if room_id is not None:
+            storage_scope = self._core.agents.room_session(project_id, agent_id, room_id).session_id
+        rows = self._core.action_chains.directory(
+            agent_id, after=cursor, limit=PAGE_SIZE + 1, session_id=storage_scope
+        )
+        items = []
+        for branch, session_name in rows[:PAGE_SIZE]:
+            room = AgentSession(agent_id, branch.session_id, session_name).room_scope
+            item = asdict(branch)
+            del item["session_id"]
+            items.append({**item, "room_id": room[1] if room else None})
+        next_cursor = items[-1]["branch_id"] if len(rows) > PAGE_SIZE else None
+        return ProviderResult(
+            {"items": items, "next_cursor": next_cursor, "init_node_id": init_id(agent_id)},
+            "NO_EFFECT",
         )
 
     def branch_transcript(

@@ -253,8 +253,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const receipt = await response.json();
     expect(receipt).toMatchObject({
       created: true, client_request_id: payload.client_request_id,
-      deliveries: [{ agent_id, session_id: member.session_id, state: "pending" }],
+      deliveries: [{ agent_id, state: "pending" }],
     });
+    expect(receipt.deliveries[0]).not.toHaveProperty("session_id");
 
     const card = room.locator(`.turn-card[data-turn-id="${receipt.deliveries[0].turn_id}"]`);
     await expect(card).toHaveAttribute("data-status", "open");
@@ -514,7 +515,11 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect((await readSession(secondMember.session_id)).turns).toMatchObject([{
       session_id: secondMember.session_id, text: "另一间 Room 的文本", reply: { text: "另一间 Room 的回复" },
     }]);
-    expect((await readSessions()).items).toContainEqual(expect.objectContaining({ name: "独立复盘", room: null }));
+    const branchDirectory = await call(chainPath("branches"), sessionScope);
+    expect(branchDirectory.items).toContainEqual(expect.objectContaining({
+      name: "独立复盘", room_delivery: null,
+    }));
+    expect((await readSessions()).items).not.toContainEqual(expect.objectContaining({ name: "独立复盘" }));
     const [branch, forked] = (await call(chainPath("branches"), firstChain)).items;
     expect(forked.name).toBe("轮次结尾分支");
     const inherited = await call(chainPath("history"), { ...firstChain, branch_id: forked.branch_id });
@@ -572,7 +577,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect(explicitResponse.ok(), await explicitResponse.text()).toBe(true);
     const explicitReceipt = await explicitResponse.json();
     expect(explicitReceipt).toMatchObject({
-      created: true, deliveries: [{ branch_id: branch.branch_id, session_id: member.session_id }],
+      created: true, deliveries: [{ branch_id: branch.branch_id }],
     });
     await expect(editor).toHaveValue("");
     const explicitTurn = {
