@@ -295,6 +295,89 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
         await runner.cleanup()
 
 
+async def test_real_managed_tool_counts_do_not_limit_a_model_step_or_turn(tmp_path):
+    first = [f"first-{index}" for index in range(10)]
+    second = [f"second-{index}" for index in range(3)]
+    observations = {}
+
+    async def infer(request):
+        messages = (await request.json())["messages"]
+        start = max(index for index, item in enumerate(messages) if item["role"] == "user")
+        prompt = messages[start]["content"]
+        ids = [item["tool_call_id"] for item in messages[start + 1 :] if item["role"] == "tool"]
+        observations.setdefault(prompt, []).append(ids)
+        if not ids:
+            return _reply(calls=[_function(call_id) for call_id in first])
+        if prompt == "重复调用":
+            return _reply(calls=[_function(first[0])])
+        if ids == first:
+            return _reply(calls=[_function(call_id) for call_id in second])
+        assert ids == [*first, *second]
+        return _reply(text="全部工具已完成")
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        database = tmp_path / "core/core.sqlite3"
+        async with _edition(manifest, {}) as call:
+            agent, ((room, session), _) = await _create_agent(call, workspace)
+            await call(_AGENT + "ability-grant", {**agent, "ref": _READ_REF})
+            await call(_AGENT + "ability-bind", {**agent, "ref": _READ_REF, "name": "session_info"})
+            scope = {**agent, "session_id": session.session_id}
+            (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
+            scope["branch_id"] = branch["branch_id"]
+            await call(_AGENT + "start", agent)
+
+            async def send(key, prompt, state):
+                result = await call(
+                    _SEND,
+                    {**agent, "room_id": room.room_id, "client_request_id": key, "text": prompt},
+                )
+                turn_id = result["deliveries"][0]["turn_id"]
+                await _wait_state(database, turn_id, state)
+                transcript = await call(
+                    _READ, {"project_id": room.project_id, "room_id": room.room_id}
+                )
+                return next(turn for turn in transcript["turns"] if turn["turn_id"] == turn_id)
+
+            result = await send("multi-batch", "多批调用", "completed")
+            assert result["reply"]["text"] == "全部工具已完成"
+            assert result["tool_calls"] == [
+                {"call_id": key, "name": "session_info", "state": "completed", "error": None}
+                for key in [*first, *second]
+            ]
+            assert observations["多批调用"] == [[], first, [*first, *second]]
+
+            duplicate = await send("duplicate", "重复调用", "failed")
+            assert duplicate["error"] == "INVALID_TOOL_SEQUENCE"
+            assert [item["call_id"] for item in duplicate["tool_calls"]] == first
+            assert observations["重复调用"] == [[], first]
+
+            baseline = await call(_AGENT + "branch-configuration", scope)
+            assert baseline["configuration"]["max_iterations"] == -1
+            await call(
+                _AGENT + "branch-configure",
+                {
+                    **scope,
+                    "expected_head": baseline["head_node_id"],
+                    "request_id": "single-model-request",
+                    "configuration": {**baseline["configuration"], "max_iterations": 1},
+                },
+            )
+            limited = await send("limited", "限制模型请求", "failed")
+            assert limited["error"] == "TURN_BUDGET_EXHAUSTED"
+            assert [item["call_id"] for item in limited["tool_calls"]] == first
+            assert observations["限制模型请求"] == [[]]
+    finally:
+        await runner.cleanup()
+
+
 async def test_model_input_budget_measures_the_actual_utf8_ipc_envelope(monkeypatch):
     request = None
 

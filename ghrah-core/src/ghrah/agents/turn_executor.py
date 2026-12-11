@@ -40,8 +40,6 @@ from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
 
-MAX_TOOL_CALLS = 8
-
 
 class _TurnStoppedError(Exception):
     def __init__(self, turn: TurnRecord) -> None:
@@ -279,8 +277,8 @@ class TurnExecutor:
             ):
                 raise CoreError("INVALID_MODEL_OUTPUT", "模型返回了无效的轮次动作")
             identifier(answer.call_id, "工具调用标识")
-            if answer.call_id in seen or len(seen) >= MAX_TOOL_CALLS:
-                raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复或超出轮次预算")
+            if answer.call_id in seen:
+                raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复")
             tool = next((item for item in tools if item.name == answer.name), None)
             if tool is None:
                 raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
@@ -301,8 +299,8 @@ class TurnExecutor:
         seen: set[str],
     ) -> None:
         ids = {call.call_id for call in calls}
-        if len(ids) != len(calls) or ids & seen or len(seen) + len(ids) > MAX_TOOL_CALLS:
-            raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复或超出轮次预算")
+        if len(ids) != len(calls) or ids & seen:
+            raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复")
         for call in calls:
             identifier(call.call_id, "工具调用标识")
         self._ledger.plan(

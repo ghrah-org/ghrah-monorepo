@@ -17,8 +17,6 @@ from ghrah.chat.content import content_blocks
 from ghrah.errors import CoreError
 from ghrah.validation import encoded_size, identifier
 
-MAX_BATCH_CALLS = 8
-
 
 class ToolDefinition(TypedDict):
     """受管工作进程可见的工具声明。"""
@@ -113,7 +111,7 @@ def call_wire(call: ToolCall) -> dict:
 
 def read_calls(raw: object) -> tuple[ToolCall, ...]:
     """校验跨进程携带的模型工具请求。"""
-    if not isinstance(raw, list) or len(raw) > MAX_BATCH_CALLS:
+    if not isinstance(raw, list):
         raise ModelError("INVALID_MODEL_OUTPUT")
     calls = []
     try:
@@ -138,7 +136,7 @@ def read_calls(raw: object) -> tuple[ToolCall, ...]:
 def read_chat_calls(message: dict) -> tuple[ToolCall, ...]:
     """解析 Chat Completions 函数调用并拒绝非对象参数。"""
     raw, visible = message.get("tool_calls"), message.get("content")
-    if not isinstance(raw, list) or not 0 < len(raw) <= MAX_BATCH_CALLS:
+    if not isinstance(raw, list) or not raw:
         raise ModelError("INVALID_MODEL_OUTPUT")
     calls = []
     try:
