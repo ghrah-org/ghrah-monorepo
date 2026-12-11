@@ -19,7 +19,11 @@ from .provider import ServiceProvider
 async def run_service(kind, fixture):
     if fixture in ("ignore_term", "spin"):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    async with connect_worker(requires_ns_root=False, accept_channels=kind == "ability") as worker:
+    async with connect_worker(
+        requires_ns_root=False,
+        accept_channels=kind == "ability",
+        accept_shared_mapping=kind == "mapping",
+    ) as worker:
         await serve(kind, fixture, worker)
 
 

@@ -1,0 +1,1017 @@
+{
+  "legacy_hello": {
+    "frame": "0000007ba6646b696e646772657175657374667265715f696401646d657461a3626f706568656c6c6f6a63726564656e7469616c6c666978747572652d6f6e6c797072657175697265735f6e735f726f6f74f46e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 1,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture-only",
+        "requires_ns_root": false
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "legacy_reply": {
+    "frame": "000000a9a6646b696e6468726573706f6e7365667265715f696401646d657461a46a73657373696f6e5f69646e7265616465722d73657373696f6e69646f6d61696e5f69646d7265616465722d646f6d61696e6776657273696f6e67666978747572656a6d617070696e675f7632a16c77696e646f775f62797465731a004000006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 1,
+      "meta": {
+        "session_id": "reader-session",
+        "domain_id": "reader-domain",
+        "version": "fixture",
+        "mapping_v2": {
+          "window_bytes": 4194304
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "reader_offer": {
+    "frame": "000000b8a6646b696e646772657175657374667265715f696402646d657461a4626f706568656c6c6f6a63726564656e7469616c6c666978747572652d6f6e6c797072657175697265735f6e735f726f6f74f46e7368617265645f6d617070696e67a364726f6c65667265616465726876657273696f6e738101686261636b656e6473816b6c696e75782d6d656d66646e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 2,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture-only",
+        "requires_ns_root": false,
+        "shared_mapping": {
+          "role": "reader",
+          "versions": [
+            1
+          ],
+          "backends": [
+            "linux-memfd"
+          ]
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "reader_selection": {
+    "frame": "00000214a6646b696e6468726573706f6e7365667265715f696402646d657461a46a73657373696f6e5f69646e7265616465722d73657373696f6e69646f6d61696e5f69646d7265616465722d646f6d61696e6776657273696f6e67666978747572656e7368617265645f6d617070696e67b164726f6c65667265616465726776657273696f6e01676261636b656e646b6c696e75782d6d656d6664656d6f6465738268736e617073686f746677696e646f776c77696e646f775f62797465731a0040000072736e617073686f745f6d61785f62797465731a0400000075676c6f62616c5f696e666c696768745f62797465731a100000007673657373696f6e5f696e666c696768745f62797465731a080000007770726f64756365725f696e666c696768745f62797465731a080000007772656365697665725f696e666c696768745f62797465731a080000006e676c6f62616c5f6f626a65637473106f73657373696f6e5f6f626a65637473086e646f6d61696e5f6f626a65637473086b6d61785f7761697465727318406d6d61785f7472616e736665727318407465737461626c6973685f74696d656f75745f6d731913887461646d697373696f6e5f67656e65726174696f6e782030303030303030303030303030303030303030303030303030303030303030316e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 2,
+      "meta": {
+        "session_id": "reader-session",
+        "domain_id": "reader-domain",
+        "version": "fixture",
+        "shared_mapping": {
+          "role": "reader",
+          "version": 1,
+          "backend": "linux-memfd",
+          "modes": [
+            "snapshot",
+            "window"
+          ],
+          "window_bytes": 4194304,
+          "snapshot_max_bytes": 67108864,
+          "global_inflight_bytes": 268435456,
+          "session_inflight_bytes": 134217728,
+          "producer_inflight_bytes": 134217728,
+          "receiver_inflight_bytes": 134217728,
+          "global_objects": 16,
+          "session_objects": 8,
+          "domain_objects": 8,
+          "max_waiters": 64,
+          "max_transfers": 64,
+          "establish_timeout_ms": 5000,
+          "admission_generation": "00000000000000000000000000000001"
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "reader_no_selection": {
+    "frame": "0000008ba6646b696e6468726573706f6e7365667265715f696402646d657461a36a73657373696f6e5f69646e7265616465722d73657373696f6e69646f6d61696e5f69646d7265616465722d646f6d61696e6776657273696f6e67666978747572656e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 2,
+      "meta": {
+        "session_id": "reader-session",
+        "domain_id": "reader-domain",
+        "version": "fixture"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "producer_declaration": {
+    "frame": "000000e1a6646b696e6468726573706f6e7365667265715f696403646d657461a267736368656d657381a3646e616d65676669787475726568636f6e74726163746a666978747572652f763167616374696f6e738264726561646864657363726962656e7368617265645f6d617070696e67a464726f6c656870726f64756365726876657273696f6e738101686261636b656e6473816b6c696e75782d6d656d666467616374696f6e73a167666978747572658164726561646e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 3,
+      "meta": {
+        "schemes": [
+          {
+            "name": "fixture",
+            "contract": "fixture/v1",
+            "actions": [
+              "read",
+              "describe"
+            ]
+          }
+        ],
+        "shared_mapping": {
+          "role": "producer",
+          "versions": [
+            1
+          ],
+          "backends": [
+            "linux-memfd"
+          ],
+          "actions": {
+            "fixture": [
+              "read"
+            ]
+          }
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_create": {
+    "frame": "000000d4a6646b696e646772657175657374667265715f696404646d657461a9626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e666372656174656668616e646c6566736f7572636566616374696f6e64726561646863617061636974791910006c6d617070696e675f6d6f646568736e617073686f74666f66667365740068646561646c696e65fb409c2200000000006e6f70617175655f7061796c6f616441a0656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 4,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "create",
+        "handle": "source",
+        "action": "read",
+        "capacity": 4096,
+        "mapping_mode": "snapshot",
+        "offset": 0,
+        "deadline": 1800.5
+      },
+      "opaque_payload": "a0",
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_offer": {
+    "frame": "000000f8a6646b696e6468726573706f6e7365667265715f696404646d657461a5697265666572656e63656c736e617073686f742d7265666776657273696f6e6a7265736f757263652d31666c656e67746819100063656f66f56a646174615f6f66666572a367616464726573736c666978747572652d6f6e6c796a6b65726e656c5f706964182a65746f6b656e7840303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030306e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 4,
+      "meta": {
+        "reference": "snapshot-ref",
+        "version": "resource-1",
+        "length": 4096,
+        "eof": true,
+        "data_offer": {
+          "address": "fixture-only",
+          "kernel_pid": 42,
+          "token": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_query": {
+    "frame": "00000093a6646b696e646772657175657374667265715f696405646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e657175657279697265666572656e63656c736e617073686f742d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 5,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "query",
+        "reference": "snapshot-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_query_reply": {
+    "frame": "000000c4a6646b696e6468726573706f6e7365667265715f696405646d657461a76e72657365727665645f62797465731910006e686f73745f64656c697665726564f56d73646b5f636f6e6669726d6564f46c73646b5f72657475726e6564f46d686f73745f72656c6561736564f47072656c656173655f65766964656e6365f66a656e645f726561736f6e6f6177616974696e675f72657475726e6e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 5,
+      "meta": {
+        "reserved_bytes": 4096,
+        "host_delivered": true,
+        "sdk_confirmed": false,
+        "sdk_returned": false,
+        "host_released": false,
+        "release_evidence": null,
+        "end_reason": "awaiting_return"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_confirm": {
+    "frame": "00000095a6646b696e646772657175657374667265715f696406646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e67636f6e6669726d697265666572656e63656c736e617073686f742d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 6,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "confirm",
+        "reference": "snapshot-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_confirm_reply": {
+    "frame": "00000052a6646b696e6468726573706f6e7365667265715f696406646d657461a167636c61696d6564f56e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 6,
+      "meta": {
+        "claimed": true
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_release": {
+    "frame": "00000095a6646b696e646772657175657374667265715f696407646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6772656c65617365697265666572656e63656c736e617073686f742d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 7,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "release",
+        "reference": "snapshot-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_already_released": {
+    "frame": "00000053a6646b696e6468726573706f6e7365667265715f696407646d657461a16872656c6561736564f46e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 7,
+      "meta": {
+        "released": false
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_cancel": {
+    "frame": "00000089a6646b696e646772657175657374667265715f696408646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6663616e63656c6a726571756573745f6964046e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 8,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "cancel",
+        "request_id": 4
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_cancel_reply": {
+    "frame": "00000054a6646b696e6468726573706f6e7365667265715f696408646d657461a16963616e63656c6c6564f56e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 8,
+      "meta": {
+        "cancelled": true
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "unauthorized_mapping": {
+    "frame": "00000073a6646b696e6468726573706f6e7365667265715f696404646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656d4143434553535f44454e494544676d6573736167656e6d617070696e6720616374696f6e6770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 4,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "ACCESS_DENIED",
+        "message": "mapping action"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "extension_unavailable": {
+    "frame": "0000006ea6646b696e6468726573706f6e7365667265715f696404646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656d4e4f545f535550504f52544544676d65737361676569657874656e73696f6e6770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 4,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "NOT_SUPPORTED",
+        "message": "extension"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "ambiguous_control": {
+    "frame": "000000a0a6646b696e646772657175657374667265715f696409646d657461a5626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6663616e63656c6a726571756573745f696404697265666572656e63656c736e617073686f742d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 9,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "cancel",
+        "request_id": 4,
+        "reference": "snapshot-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "ambiguous_control_rejected": {
+    "frame": "0000006ea6646b696e6468726573706f6e7365667265715f696409646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f646570494e56414c49445f415247554d454e54676d657373616765666669656c64736770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 9,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "INVALID_ARGUMENT",
+        "message": "fields"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_create": {
+    "frame": "000000c7a6646b696e646772657175657374667265715f69640c646d657461a8626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e666372656174656668616e646c656e666978747572652d68616e646c6566616374696f6e64726561646863617061636974791910006c6d617070696e675f6d6f64656677696e646f77666f6666736574006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 12,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "create",
+        "handle": "fixture-handle",
+        "action": "read",
+        "capacity": 4096,
+        "mapping_mode": "window",
+        "offset": 0
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_offer": {
+    "frame": "00000112a6646b696e6468726573706f6e7365667265715f69640c646d657461a7697265666572656e63656a77696e646f772d7265666776657273696f6e6a7265736f757263652d31666c656e67746819100063656f66f46a646174615f6f66666572a367616464726573736c666978747572652d6f6e6c796a6b65726e656c5f706964182a65746f6b656e784030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030687472616e736665726a7472616e736665722d31666f6666736574006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 12,
+      "meta": {
+        "reference": "window-ref",
+        "version": "resource-1",
+        "length": 4096,
+        "eof": false,
+        "data_offer": {
+          "address": "fixture-only",
+          "kernel_pid": 42,
+          "token": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "transfer": "transfer-1",
+        "offset": 0
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_next": {
+    "frame": "0000008fa6646b696e646772657175657374667265715f69640d646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e646e657874687472616e736665726a7472616e736665722d316e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 13,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "next",
+        "transfer": "transfer-1"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_busy": {
+    "frame": "0000008da6646b696e6468726573706f6e7365667265715f69640d646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f6465734d415050494e475f57494e444f575f42555359676d657373616765782170726576696f75732077696e646f772072656d61696e7320756e736574746c65646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 13,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "MAPPING_WINDOW_BUSY",
+        "message": "previous window remains unsettled"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_return": {
+    "frame": "00000093a6646b696e646772657175657374667265715f69640e646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6772656c65617365697265666572656e63656a77696e646f772d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 14,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "release",
+        "reference": "window-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_return_recorded": {
+    "frame": "00000053a6646b696e6468726573706f6e7365667265715f69640e646d657461a16872656c6561736564f56e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 14,
+      "meta": {
+        "released": true
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_query": {
+    "frame": "00000091a6646b696e646772657175657374667265715f69640f646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e657175657279697265666572656e63656a77696e646f772d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 15,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "query",
+        "reference": "window-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_still_host_owned": {
+    "frame": "000000c4a6646b696e6468726573706f6e7365667265715f69640f646d657461a76e72657365727665645f62797465731910006e686f73745f64656c697665726564f56d73646b5f636f6e6669726d6564f46c73646b5f72657475726e6564f56d686f73745f72656c6561736564f47072656c656173655f65766964656e6365f66a656e645f726561736f6e6f6177616974696e675f72657475726e6e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 15,
+      "meta": {
+        "reserved_bytes": 4096,
+        "host_delivered": true,
+        "sdk_confirmed": false,
+        "sdk_returned": true,
+        "host_released": false,
+        "release_evidence": null,
+        "end_reason": "awaiting_return"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_settled": {
+    "frame": "000000cca6646b696e6468726573706f6e7365667265715f69640f646d657461a76e72657365727665645f6279746573006e686f73745f64656c697665726564f56d73646b5f636f6e6669726d6564f46c73646b5f72657475726e6564f56d686f73745f72656c6561736564f57072656c656173655f65766964656e636571686f73745f6c656173655f636c6f7365646a656e645f726561736f6e6872657475726e65646e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 15,
+      "meta": {
+        "reserved_bytes": 0,
+        "host_delivered": true,
+        "sdk_confirmed": false,
+        "sdk_returned": true,
+        "host_released": true,
+        "release_evidence": "host_lease_closed",
+        "end_reason": "returned"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_next_offer": {
+    "frame": "00000116a6646b696e6468726573706f6e7365667265715f69640d646d657461a7697265666572656e63656c77696e646f772d7265662d326776657273696f6e6a7265736f757263652d31666c656e67746819100063656f66f56a646174615f6f66666572a367616464726573736c666978747572652d6f6e6c796a6b65726e656c5f706964182a65746f6b656e784030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030687472616e736665726a7472616e736665722d31666f66667365741910006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 13,
+      "meta": {
+        "reference": "window-ref-2",
+        "version": "resource-1",
+        "length": 4096,
+        "eof": true,
+        "data_offer": {
+          "address": "fixture-only",
+          "kernel_pid": 42,
+          "token": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "transfer": "transfer-1",
+        "offset": 4096
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_close": {
+    "frame": "00000099a6646b696e646772657175657374667265715f696410646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6e636c6f73655f7472616e73666572687472616e736665726a7472616e736665722d316e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 16,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "close_transfer",
+        "transfer": "transfer-1"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_close_reply": {
+    "frame": "00000051a6646b696e6468726573706f6e7365667265715f696410646d657461a166636c6f736564f56e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 16,
+      "meta": {
+        "closed": true
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "window_ended": {
+    "frame": "00000079a6646b696e6468726573706f6e7365667265715f69640d646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656f5354414c455f5245464552454e4345676d657373616765727472616e736665722068617320656e6465646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 13,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "STALE_REFERENCE",
+        "message": "transfer has ended"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_over_limit": {
+    "frame": "000000c3a6646b696e646772657175657374667265715f696411646d657461a7626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e666372656174656668616e646c656e666978747572652d68616e646c6566616374696f6e64726561646863617061636974791a040000016c6d617070696e675f6d6f646568736e617073686f746e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 17,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "create",
+        "handle": "fixture-handle",
+        "action": "read",
+        "capacity": 67108865,
+        "mapping_mode": "snapshot"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "snapshot_quota_exceeded": {
+    "frame": "00000092a6646b696e6468726573706f6e7365667265715f696411646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f6465764d415050494e475f51554f54415f4558434545444544676d6573736167657823636170616369747920657863656564732074686520736e617073686f74206c696d69746770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 17,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "MAPPING_QUOTA_EXCEEDED",
+        "message": "capacity exceeds the snapshot limit"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "mapping_establishment_timeout": {
+    "frame": "00000083a6646b696e6468726573706f6e7365667265715f696412646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656954494d45445f4f5554676d657373616765782165737461626c6973686d656e7420646561646c696e6520686173207061737365646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 18,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "TIMED_OUT",
+        "message": "establishment deadline has passed"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "mapping_cancelled": {
+    "frame": "0000007da6646b696e6468726573706f6e7365667265715f696413646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656943414e43454c4c4544676d657373616765781b65737461626c6973686d656e74207761732063616e63656c6c65646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 19,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "CANCELLED",
+        "message": "establishment was cancelled"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "mapping_provider_disconnected": {
+    "frame": "0000008ba6646b696e6468726573706f6e7365667265715f696414646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64657450524f56494445525f554e415641494c41424c45676d657373616765781e70726f647563657220656e64706f696e7420646973636f6e6e65637465646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 20,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "PROVIDER_UNAVAILABLE",
+        "message": "producer endpoint disconnected"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "host_released_after_disconnect": {
+    "frame": "000000e0a6646b696e6468726573706f6e7365667265715f696415646d657461a76e72657365727665645f6279746573006e686f73745f64656c697665726564f56d73646b5f636f6e6669726d6564f46c73646b5f72657475726e6564f46d686f73745f72656c6561736564f57072656c656173655f65766964656e636571686f73745f6c656173655f636c6f7365646a656e645f726561736f6e781b686f73745f72656c656173655f776974686f75745f72657475726e6e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 21,
+      "meta": {
+        "reserved_bytes": 0,
+        "host_delivered": true,
+        "sdk_confirmed": false,
+        "sdk_returned": false,
+        "host_released": true,
+        "release_evidence": "host_lease_closed",
+        "end_reason": "host_release_without_return"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_status": {
+    "frame": "00000097a6646b696e646772657175657374667265715f696416646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6d706f6c6963795f7374617475736961646d696e5f6361706870726f632d6361706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 22,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "policy_status",
+        "admin_cap": "proc-cap"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_enabled": {
+    "frame": "00000111a6646b696e6468726573706f6e7365667265715f696416646d657461a965737461746567656e61626c65647461646d697373696f6e5f67656e65726174696f6e782030303030303030303030303030303030303030303030303030303030303030316e647261696e5f646561646c696e65f66e647261696e5f6c696d69745f6d731903e86f647261696e5f74696d65645f6f7574f4767265766f6b65645f65737461626c6973686d656e7473007670656e64696e675f65737461626c6973686d656e7473006e6c6976655f7472616e7366657273006e72657365727665645f6279746573006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 22,
+      "meta": {
+        "state": "enabled",
+        "admission_generation": "00000000000000000000000000000001",
+        "drain_deadline": null,
+        "drain_limit_ms": 1000,
+        "drain_timed_out": false,
+        "revoked_establishments": 0,
+        "pending_establishments": 0,
+        "live_transfers": 0,
+        "reserved_bytes": 0
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_disable": {
+    "frame": "000000baa6646b696e646772657175657374667265715f696417646d657461a6626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e70706f6c6963795f636f6e6669677572656961646d696e5f6361706870726f632d636170646d6f64656764697361626c6570647261696e5f74696d656f75745f6d7318fa6e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 23,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "policy_configure",
+        "admin_cap": "proc-cap",
+        "mode": "disable",
+        "drain_timeout_ms": 250
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_draining": {
+    "frame": "00000116a6646b696e6468726573706f6e7365667265715f696417646d657461a965737461746568647261696e696e677461646d697373696f6e5f67656e65726174696f6e782030303030303030303030303030303030303030303030303030303030303030316e647261696e5f646561646c696e651930356e647261696e5f6c696d69745f6d731903e86f647261696e5f74696d65645f6f7574f4767265766f6b65645f65737461626c6973686d656e7473007670656e64696e675f65737461626c6973686d656e7473026e6c6976655f7472616e7366657273016e72657365727665645f62797465731920006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 23,
+      "meta": {
+        "state": "draining",
+        "admission_generation": "00000000000000000000000000000001",
+        "drain_deadline": 12341,
+        "drain_limit_ms": 1000,
+        "drain_timed_out": false,
+        "revoked_establishments": 0,
+        "pending_establishments": 2,
+        "live_transfers": 1,
+        "reserved_bytes": 8192
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_admin_denied": {
+    "frame": "00000097a6646b696e6468726573706f6e7365667265715f696417646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656d4143434553535f44454e494544676d65737361676578316d617070696e6720706f6c6963792072657175697265732074686520626f6f74737472617070696e672073657373696f6e6770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 23,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "ACCESS_DENIED",
+        "message": "mapping policy requires the bootstrapping session"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "create_admission_closed": {
+    "frame": "0000008ea6646b696e6468726573706f6e7365667265715f69641818646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f646578184d415050494e475f41444d495353494f4e5f434c4f534544676d657373616765781b6d617070696e672061646d697373696f6e20697320636c6f7365646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 24,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "MAPPING_ADMISSION_CLOSED",
+        "message": "mapping admission is closed"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "drain_cancel": {
+    "frame": "0000008aa6646b696e646772657175657374667265715f69641819646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6663616e63656c6a726571756573745f6964136e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 25,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "cancel",
+        "request_id": 19
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "drain_cancelled": {
+    "frame": "00000055a6646b696e6468726573706f6e7365667265715f69641819646d657461a16963616e63656c6c6564f56e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 25,
+      "meta": {
+        "cancelled": true
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "drain_return": {
+    "frame": "00000094a6646b696e646772657175657374667265715f6964181a646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e6772656c65617365697265666572656e63656a77696e646f772d7265666e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 26,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "release",
+        "reference": "window-ref"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "drain_return_recorded": {
+    "frame": "00000054a6646b696e6468726573706f6e7365667265715f6964181a646d657461a16872656c6561736564f56e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 26,
+      "meta": {
+        "released": true
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "drain_establishment_expired": {
+    "frame": "0000008ea6646b696e6468726573706f6e7365667265715f6964181b646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f6465774d415050494e475f445241494e5f54494d45445f4f5554676d657373616765781d6d617070696e6720647261696e20646561646c696e65207061737365646770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 27,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "MAPPING_DRAIN_TIMED_OUT",
+        "message": "mapping drain deadline passed"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_drain_expired": {
+    "frame": "00000116a6646b696e6468726573706f6e7365667265715f696416646d657461a96573746174656864697361626c65647461646d697373696f6e5f67656e65726174696f6e782030303030303030303030303030303030303030303030303030303030303030316e647261696e5f646561646c696e651930356e647261696e5f6c696d69745f6d731903e86f647261696e5f74696d65645f6f7574f5767265766f6b65645f65737461626c6973686d656e7473027670656e64696e675f65737461626c6973686d656e7473006e6c6976655f7472616e7366657273006e72657365727665645f62797465731910006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 22,
+      "meta": {
+        "state": "disabled",
+        "admission_generation": "00000000000000000000000000000001",
+        "drain_deadline": 12341,
+        "drain_limit_ms": 1000,
+        "drain_timed_out": true,
+        "revoked_establishments": 2,
+        "pending_establishments": 0,
+        "live_transfers": 0,
+        "reserved_bytes": 4096
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_drained_cleanly": {
+    "frame": "00000114a6646b696e6468726573706f6e7365667265715f696416646d657461a96573746174656864697361626c65647461646d697373696f6e5f67656e65726174696f6e782030303030303030303030303030303030303030303030303030303030303030316e647261696e5f646561646c696e651930356e647261696e5f6c696d69745f6d731903e86f647261696e5f74696d65645f6f7574f4767265766f6b65645f65737461626c6973686d656e7473007670656e64696e675f65737461626c6973686d656e7473006e6c6976655f7472616e7366657273006e72657365727665645f6279746573006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 22,
+      "meta": {
+        "state": "disabled",
+        "admission_generation": "00000000000000000000000000000001",
+        "drain_deadline": 12341,
+        "drain_limit_ms": 1000,
+        "drain_timed_out": false,
+        "revoked_establishments": 0,
+        "pending_establishments": 0,
+        "live_transfers": 0,
+        "reserved_bytes": 0
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_enable": {
+    "frame": "000000a7a6646b696e646772657175657374667265715f6964181c646d657461a5626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e70706f6c6963795f636f6e6669677572656961646d696e5f6361706870726f632d636170646d6f646566656e61626c656e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 28,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "policy_configure",
+        "admin_cap": "proc-cap",
+        "mode": "enable"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_enable_conflict": {
+    "frame": "0000008ba6646b696e6468726573706f6e7365667265715f6964181c646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f6465774d415050494e475f504f4c4943595f434f4e464c494354676d657373616765781a6d617070696e6720647261696e207374696c6c206163746976656770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 28,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "MAPPING_POLICY_CONFLICT",
+        "message": "mapping drain still active"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "policy_new_generation": {
+    "frame": "00000114a6646b696e6468726573706f6e7365667265715f6964181c646d657461a965737461746567656e61626c65647461646d697373696f6e5f67656e65726174696f6e782030303030303030303030303030303030303030303030303030303030303030326e647261696e5f646561646c696e65f66e647261696e5f6c696d69745f6d731903e86f647261696e5f74696d65645f6f7574f4767265766f6b65645f65737461626c6973686d656e7473007670656e64696e675f65737461626c6973686d656e7473006e6c6976655f7472616e7366657273006e72657365727665645f62797465731910006e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 28,
+      "meta": {
+        "state": "enabled",
+        "admission_generation": "00000000000000000000000000000002",
+        "drain_deadline": null,
+        "drain_limit_ms": 1000,
+        "drain_timed_out": false,
+        "revoked_establishments": 0,
+        "pending_establishments": 0,
+        "live_transfers": 0,
+        "reserved_bytes": 4096
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "old_transfer_next": {
+    "frame": "000000baa6646b696e646772657175657374667265715f6964181d646d657461a4626f706e7368617265645f6d617070696e677070726f746f636f6c5f76657273696f6e01696f7065726174696f6e646e657874687472616e73666572783330303030303030303030303030303030303030303030303030303030303030313a6d617070696e672d7472616e736665723a316e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 29,
+      "meta": {
+        "op": "shared_mapping",
+        "protocol_version": 1,
+        "operation": "next",
+        "transfer": "00000000000000000000000000000001:mapping-transfer:1"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "old_transfer_stale": {
+    "frame": "00000091a6646b696e6468726573706f6e7365667265715f6964181d646d657461a06e6f70617175655f7061796c6f6164f6656572726f72a264636f64656f5354414c455f5245464552454e4345676d65737361676578286f6c642061646d697373696f6e2067656e65726174696f6e2063616e6e6f7420636f6e74696e75656770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 29,
+      "meta": {},
+      "opaque_payload": null,
+      "error": {
+        "code": "STALE_REFERENCE",
+        "message": "old admission generation cannot continue"
+      },
+      "profile": "mechanism-e1"
+    }
+  },
+  "bootstrap_policy_hello": {
+    "frame": "0000007ca6646b696e646772657175657374667265715f6964181e646d657461a3626f706568656c6c6f6a63726564656e7469616c6c666978747572652d6f6e6c797072657175697265735f6e735f726f6f74f46e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 30,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture-only",
+        "requires_ns_root": false
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "bootstrap_policy_hello_reply": {
+    "frame": "000000a4a6646b696e6468726573706f6e7365667265715f6964181e646d657461a46a73657373696f6e5f696471626f6f7473747261702d73657373696f6e6776657273696f6e67666978747572656b70726f635f68616e646c656870726f632d636170766d617070696e675f706f6c6963795f76657273696f6e016e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 30,
+      "meta": {
+        "session_id": "bootstrap-session",
+        "version": "fixture",
+        "proc_handle": "proc-cap",
+        "mapping_policy_version": 1
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  }
+}

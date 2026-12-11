@@ -265,6 +265,7 @@ async def run() -> None:
             open_handler=open_resource,
             invoke_handler=invoke,
             map_handler=results.publish,
+            mapping_actions={SCHEME: [ACTION]},
         )
         await provider.serve()
 

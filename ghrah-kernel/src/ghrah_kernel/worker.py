@@ -59,7 +59,10 @@ async def worker_endpoints(
 
 @asynccontextmanager
 async def connect_worker(
-    *, requires_ns_root: bool = True, accept_channels: bool = False
+    *,
+    requires_ns_root: bool = True,
+    accept_channels: bool = False,
+    accept_shared_mapping: bool = False,
 ) -> AsyncIterator[Worker]:
     """读取内核注入的参数，建立受管服务会话。"""
     parser = argparse.ArgumentParser(description="运行 ghrah 受管服务")
@@ -96,6 +99,9 @@ async def connect_worker(
         configuration = json.loads(arguments.config_json)
     async with worker_endpoints(provider, caller_address) as (endpoint, caller):
         await caller.hello(
-            credential, requires_ns_root=requires_ns_root, accept_channels=accept_channels
+            credential,
+            requires_ns_root=requires_ns_root,
+            accept_channels=accept_channels,
+            accept_shared_mapping=accept_shared_mapping,
         )
         yield Worker(endpoint, caller, enrollment, configuration)

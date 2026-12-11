@@ -197,6 +197,7 @@ class Kernel:
                             message.meta.get("accept_channels", False),
                             resolution_scope=binding.resolution_scope,
                             diagnostics=binding.diagnostics,
+                            mapping_offer=message.meta.get("shared_mapping", ...),
                         )
                     except KernelFault as exc:
                         await endpoint.send(
@@ -244,6 +245,7 @@ class Kernel:
         *,
         resolution_scope=None,
         diagnostics=False,
+        mapping_offer=...,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
         has_root = self.root_ns is not None and resolution_scope is not None
@@ -266,7 +268,7 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
-                **self.mappings.capabilities(session),
+                **self.mappings.negotiate(session, mapping_offer),
                 "system_events": self.new_id("system_events"),
                 "resolution_scope": resolution_scope,
                 "ns_root_handle": self._install(
@@ -408,7 +410,7 @@ class Kernel:
 
             await endpoint.send(b"", prepare=prepare)
         except ConnectionError, OSError:
-            if operation == "map" and session is not None:
+            if operation in ("map", "shared_mapping") and session is not None:
                 self.mappings.close((session.session_id, request.req_id))
         finally:
             if operation == "shutdown" and not reply.error:
@@ -420,6 +422,8 @@ class Kernel:
             return session.hello, None
         if op == "shutdown":
             return await self.shutdown.request(session, meta), None
+        if op in ("map", "shared_mapping"):
+            return await self.mappings.dispatch(session, request), None
         if self._closing:
             raise KernelFault("PROVIDER_UNAVAILABLE", "实验正在结束")
         if self.shutdown.active and op not in ("wait", "close", "cancel", "read", "write"):
@@ -447,8 +451,6 @@ class Kernel:
                 raise
         if op in ("read", "write"):
             return await self.streams.io(session, request)
-        if op == "map":
-            return await self.mappings.create(session, request), None
         if op == "dup":
             return self.references.dup(session, meta), None
         if op == "revoke":
@@ -582,6 +584,7 @@ class Kernel:
         await asyncio.gather(*(x.task for x in list(self.invocations.values())))
         while self._maintenance:
             await asyncio.gather(*list(self._maintenance))
+        self.mappings.settlement.aclose()
         self.unhandled_policy.extend(self.policy_requests.values())
         self.policy_requests.clear()
 

@@ -6,10 +6,9 @@
 
 import asyncio
 import os
-import sys
 
 from ..abi import ABI_ENTRIES
-from ..mapping import MAX_MAPPING_BYTES
+from ..mapping_contract import MAX_MAPPING_BYTES
 from ..payloads import decode_payload, encode_payload
 from .tables import KernelFault
 
@@ -24,7 +23,7 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
         )
         result["implemented_abi"] = list(ABI_ENTRIES)
         mappings = kernel.mappings.capabilities(session)
-        if sys.platform == "linux" or mappings:
+        if mappings:
             result["mapping_max_bytes"] = MAX_MAPPING_BYTES
             result.update(mappings)
     elif scheme == "kernel.time":

@@ -28,6 +28,8 @@ ghrah-servicectl --socket /path/to/init.sock status
 
 在 Linux x86_64 上，内核和受管 Python Caller 默认使用非阻塞 Unix 流端点。其他已支持的宿主平台使用线程式缺省，Linux 的其他架构可显式选择非阻塞模式。内核通过 `GHRAH_KERNEL_IPC` 独立选用 `threaded` 或 `nonblocking`，在下一次受控重启时生效。
 
+安装代可在启动环境设置 `GHRAH_MAPPING_ADMISSION=disabled` 关闭 Shared Mapping 接纳，并用 `GHRAH_MAPPING_DRAIN_MS` 配置排空上界。正常退出时 Init 先为数据面发起最多 500 ms 的排空，再关闭服务图。内核停机回执的 `shared_mapping` 字段报告排空结果和仍在账的占用。
+
 发行版清单可独立选择 Python Caller 的模式。`system.python_caller_ipc` 设置默认值，逐服务条目优先。以下 Linux 清单配置将 Python `module` 服务组切回线程式，并让 `observer` 使用非阻塞模式。
 
 ```toml

@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 
 from _mechanism.contracts import SERVICE_SCHEMES
+from _mechanism.mocks.mapping_wire import MappingWire
 from ghrah_kernel.client import RemoteError
-from ghrah_kernel.mapping import MappingWindow, receive_descriptor
+from ghrah_kernel.mapping import MappingWindow, map_descriptor, receive_descriptor
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderResult
 
@@ -21,6 +22,8 @@ BULK_SIZE = (1 << 30) + 13
 
 def mapping_provider(endpoint, enrollment, caller):
     publishing = 0
+    release_writer = asyncio.Event()
+    wire = MappingWire(caller)
     actions = SERVICE_SCHEMES["mapping"][0]["actions"]
 
     def open_resource(context, path):
@@ -40,6 +43,62 @@ def mapping_provider(endpoint, enrollment, caller):
         }
 
     async def probe(_context, _action, arguments):
+        if "wire" in arguments:
+            return ProviderResult(await wire.dispatch(arguments["wire"]), "NO_EFFECT")
+        if arguments.get("release_writer"):
+            release_writer.set()
+            return ProviderResult(None, "NO_EFFECT")
+        if arguments.get("mapping_capabilities"):
+            return ProviderResult(caller.session.get("shared_mapping"), "NO_EFFECT")
+        if path := arguments.get("mapping_controls"):
+            handle = await caller.open(path, actions=["map"])
+            parameters = {"protocol_version": 1}
+            try:
+                created = await caller._request(
+                    "shared_mapping",
+                    **parameters,
+                    operation="create",
+                    handle=handle,
+                    action="map",
+                    capacity=WINDOW_BYTES,
+                    mapping_mode="snapshot",
+                    payload=encode_payload({}),
+                )
+                reference = created.meta["reference"]
+                fd = await receive_descriptor(created.meta["data_offer"])
+                with map_descriptor(fd, WINDOW_BYTES) as region:
+                    assert region[0] == ord("O")
+                    status = await caller._request(
+                        "shared_mapping", **parameters, operation="query", reference=reference
+                    )
+                    assert status.meta["host_delivered"] and not status.meta["sdk_confirmed"]
+                    with_mixed_fields = {
+                        **parameters,
+                        "operation": "cancel",
+                        "request_id": created.req_id,
+                        "reference": reference,
+                    }
+                    try:
+                        await caller._request("shared_mapping", **with_mixed_fields)
+                    except RemoteError as exc:
+                        assert exc.code == "INVALID_ARGUMENT"
+                    else:
+                        raise AssertionError("混合控制参数应在分派前拒绝")
+                    confirmed = await caller._request(
+                        "shared_mapping", **parameters, operation="confirm", reference=reference
+                    )
+                    assert confirmed.meta["claimed"]
+                released = await caller._request(
+                    "shared_mapping", **parameters, operation="release", reference=reference
+                )
+                duplicate = await caller._request(
+                    "shared_mapping", **parameters, operation="release", reference=reference
+                )
+                return ProviderResult(
+                    [released.meta["released"], duplicate.meta["released"]], "NO_EFFECT"
+                )
+            finally:
+                await caller.close(handle)
         if path := arguments.get("hold_mapping"):
             handle = await caller.open(path)
             try:
@@ -54,7 +113,7 @@ def mapping_provider(endpoint, enrollment, caller):
                 await caller.close(handle)
         if path := arguments.get("read_mapping"):
             digest = hashlib.sha256()
-            handle = await caller.open(path)
+            handle = await caller.open(path, actions=arguments.get("handle_actions"))
             try:
                 if arguments.get("windows"):
                     async with caller.map_windows(
@@ -65,7 +124,10 @@ def mapping_provider(endpoint, enrollment, caller):
                             digest.update(view.data)
                 else:
                     async with caller.map_readonly(
-                        handle, "map", {}, capacity=arguments["capacity"]
+                        handle,
+                        arguments.get("mapping_action", "map"),
+                        arguments.get("mapping_arguments", {}),
+                        capacity=arguments["capacity"],
                     ) as view:
                         assert view.data.readonly
                         digest.update(view.data)
@@ -131,7 +193,12 @@ def mapping_provider(endpoint, enrollment, caller):
             if length:
                 target[:length] = mark * length
             if arguments.get("hold"):
-                await asyncio.Event().wait()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    if not arguments.get("retain_after_cancel"):
+                        raise
+                    await release_writer.wait()
             version = "changed" if arguments.get("drift") and offset else "fixture-1"
             return MappingWindow(length, offset + length >= size, version)
         finally:
@@ -144,4 +211,5 @@ def mapping_provider(endpoint, enrollment, caller):
         open_handler=open_resource,
         invoke_handler=probe,
         map_handler=publish,
+        mapping_actions={"mapping": ["map"]},
     )

@@ -102,6 +102,16 @@ Kernel 每次分配新的定长对象，并在交付 Caller 前封印内容。�
 
 内核把 Provider 的匿名暂存对象复制到独立文件后备，创建只读 Section，并关闭原文件句柄以摘除路径。临时目录所在文件系统须支持 Win32 的 POSIX 删除语义。发布会占用临时存储以及宿主提交额度。撤权后，已领取的视图可以继续读取原快照。若宿主已复制句柄但领取回执丢失，额度保留至 SDK 明确归还或受管接收进程退出。
 
+### Shared Mapping v1 协商试点
+
+`GHRAH_SHARED_MAPPING=1` 为受管 Linux 会话启用 v1 快照和连续窗口。Python Caller 以 `hello(..., accept_shared_mapping=True)` 或 `connect_worker(accept_shared_mapping=True)` 提出能力。Provider 以 `mapping_actions` 按 Scheme 声明可生产的动作。Kernel 在分配前核对两端能力、已登记的映射动作和当前句柄许可。Python SDK 继续使用 `map_readonly` 和 `map_windows`，可通过 `query_mapping` 查看本会话交付记录。
+
+默认单快照 64 MiB、单窗 4 MiB、安装代在途 256 MiB、会话及生产和接收域各 128 MiB，建立期限 5 秒。环境变量 `GHRAH_MAPPING_SNAPSHOT_BYTES`、`GHRAH_MAPPING_WINDOW_BYTES`、`GHRAH_MAPPING_BYTES`、`GHRAH_MAPPING_SESSION_BYTES`、`GHRAH_MAPPING_PRODUCER_BYTES`、`GHRAH_MAPPING_RECEIVER_BYTES` 和 `GHRAH_MAPPING_ESTABLISH_MS` 可覆盖相应值。握手报告生效额度和对象、排队及传输名额。
+
+`shared_mapping` 的 `create` 签发连续传输标识，`next` 由内核计算偏移并在上一窗完成归还和宿主释放后推进。SDK 归还和宿主释放分别记账。Linux 租约验证正常映射、复制描述符和继承别名的寿命。该证据用于遵守 SDK 所有权约定的受管进程。开启试点时，可用 `GHRAH_SHARED_MAPPING_LEGACY=1` 让未选中新扩展的旧会话继续调用 `map` 并纳入同一账本。未开启试点的安装沿用原路径。 [语言中立契约](../contracts/kernel/shared-mapping/v1/contract.json) · [共同 E1 向量](../contracts/kernel/shared-mapping/v1/e1-vectors.json)
+
+安装代可设 `GHRAH_MAPPING_ADMISSION=disabled`，使正式与兼容路径均以关闭接纳启动。`GHRAH_MAPPING_DRAIN_MS` 决定安装代排空上界，默认 1,000 ms，可设 0–5,000 ms。引导会话可用 `configure_mapping("disable", drain_timeout_ms=...)` 发起排空并用 `mapping_policy_status()` 核对回执。排空期间拒绝新传输，已接纳请求及连续窗口可在期限内推进，取消、确认、归还和受权查询继续结算。排空到期会撤回未交付的映射，已交付占用保留到宿主租约释放。排空结束后 `configure_mapping("enable")` 启用新接纳代，旧传输标识保持失效。
+
 ## 开发
 
 ```sh

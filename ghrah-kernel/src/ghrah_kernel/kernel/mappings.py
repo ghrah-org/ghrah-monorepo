@@ -15,11 +15,20 @@ from dataclasses import dataclass
 from ..context import ProviderContext
 from ..mapping import (
     DELIVERY_SECONDS,
-    MAX_MAPPING_BYTES,
-    MAX_MAPPING_OFFSET,
     mapping_resource_error,
 )
+from ..mapping_contract import (
+    MAPPING_VERSION,
+    MAX_MAPPING_BYTES,
+    MAX_MAPPING_OFFSET,
+    SHARED_MAPPING,
+    local_backend,
+    validate_offer,
+)
 from .mapping_budget import MappingBudget
+from .mapping_policy import Admission, MappingPolicy
+from .mapping_protocol import MappingProtocol
+from .mapping_settlement import Holding, MappingSettlement
 from .tables import Domain, Handle, KernelFault, Session
 
 
@@ -30,6 +39,7 @@ class Grant:
     source: Handle
     domain: Domain
     host_handle: int
+    admission: Admission
     mode: str | None = None
     deadline: float = math.inf
     transfer: str | None = None
@@ -39,13 +49,22 @@ class Grant:
     production: asyncio.Task | None = None
     expiry: asyncio.TimerHandle | None = None
     fault: KernelFault | None = None
+    protocol_version: int | None = None
 
 
 class Mappings:
     def __init__(self, kernel):
         self.kernel = kernel
         self.pending: dict[tuple[str, int], Grant] = {}
-        self.budget = MappingBudget()
+        trial_requested = os.getenv("GHRAH_SHARED_MAPPING") == "1"
+        self.shared_enabled = (
+            sys.platform == "linux" and trial_requested and os.path.isdir("/proc/self/fd")
+        )
+        self.budget = MappingBudget(self.shared_enabled)
+        self.protocol = MappingProtocol(self)
+        self.settlement = MappingSettlement(self.budget, self.protocol.settled)
+        legacy_default = "0" if trial_requested else "1"
+        self.legacy_enabled = os.getenv("GHRAH_SHARED_MAPPING_LEGACY", legacy_default) == "1"
         self.windows = sys.platform == "win32" and os.getenv("GHRAH_WINDOWS_MAPPING") == "1"
         self.host = None
         if self.windows:
@@ -56,11 +75,68 @@ class Mappings:
             from .. import linux_mapping
 
             self.host = linux_mapping
+        self.policy = MappingPolicy(
+            self, self.host is not None and (self.shared_enabled or self.legacy_enabled)
+        )
 
     def capabilities(self, session=None):
-        if self.host is None or (self.windows and (session is None or session.domain_id is None)):
-            return {}
-        return {"mapping_v2": {"window_bytes": self.budget.window}}
+        if self.policy.state == "enabled" and self.legacy_allowed(session):
+            return {"mapping_v2": {"window_bytes": self.budget.window}}
+        return {}
+
+    def legacy_allowed(self, session):
+        return (
+            self.legacy_enabled
+            and self.host is not None
+            and (not self.windows or (session is not None and session.domain_id is not None))
+            and (session is None or SHARED_MAPPING not in session.hello)
+        )
+
+    def negotiate(self, session, offered):
+        selection = self.reader_capabilities(session, offered)
+        if session.role == "bootstrap":
+            selection["mapping_policy_version"] = MAPPING_VERSION
+        return selection
+
+    def reader_capabilities(self, session, offered):
+        if offered is ...:
+            return self.capabilities(session)
+        try:
+            offer = validate_offer(offered, "reader")
+        except ValueError as exc:
+            raise KernelFault("INVALID_ARGUMENT", str(exc)) from exc
+        backend = local_backend()
+        if not (
+            self.shared_enabled
+            and self.policy.state == "enabled"
+            and backend == "linux-memfd"
+            and session.domain_id is not None
+            and MAPPING_VERSION in offer["versions"]
+            and backend in offer["backends"]
+        ):
+            return self.capabilities(session)
+        budget = self.budget
+        return {
+            SHARED_MAPPING: {
+                "role": "reader",
+                "version": MAPPING_VERSION,
+                "admission_generation": self.policy.start().identifier,
+                "backend": backend,
+                "modes": ["snapshot", "window"],
+                "window_bytes": budget.window,
+                "snapshot_max_bytes": budget.snapshot,
+                "global_inflight_bytes": budget.bytes,
+                "session_inflight_bytes": budget.session_bytes,
+                "producer_inflight_bytes": budget.producer_bytes,
+                "receiver_inflight_bytes": budget.receiver_bytes,
+                "global_objects": budget.objects,
+                "session_objects": budget.session_objects,
+                "domain_objects": budget.domain_objects,
+                "max_waiters": budget.waiters,
+                "max_transfers": budget.waiters,
+                "establish_timeout_ms": budget.establish_ms,
+            }
+        }
 
     def stats(self):
         reservations = tuple(self.budget.reservations.values())
@@ -68,21 +144,33 @@ class Mappings:
             "pending_mappings": len(self.pending),
             "mapping_waiters": len(self.budget.waiting),
             "mapping_reserved_bytes": sum(record.size for record in reservations),
+            "mapping_producing_bytes": sum(
+                record.size for record in reservations if record.producing
+            ),
+            "mapping_receiver_held_bytes": sum(
+                record.size for record in reservations if record.delivered
+            ),
+            "mapping_awaiting_host_release_bytes": sum(
+                record.size for record in reservations if record.closed
+            ),
             "mapping_delivered": sum(record.delivered for record in reservations),
             "mapping_delivery_unknown": sum(
                 record.delivered and not record.claimed for record in reservations
             ),
         }
 
-    def check_source(self, session, source):
-        if self.kernel.shutdown.active or self.kernel._closing:
+    def check_source(self, session, source, admission):
+        self.policy.check(admission)
+        if self.kernel._closing:
             raise KernelFault("SHUTTING_DOWN", "内核已关闭映射接纳")
         self.kernel.source_live(session, source)
 
     def check(self, grant):
         if grant.fault is not None:
             raise grant.fault
-        self.check_source(grant.session, grant.source)
+        self.check_source(grant.session, grant.source, grant.admission)
+        if asyncio.get_running_loop().time() >= grant.deadline:
+            raise KernelFault("TIMED_OUT", "映射建立超时")
 
     def close(self, key, fault=None):
         grant = self.pending.pop(key, None)
@@ -96,7 +184,10 @@ class Mappings:
         if grant.production is not None and not grant.production.done():
             grant.production.cancel()
         self.host.close_handle(grant.host_handle)
-        if not grant.freezing and (not grant.delivered or grant.mode is None):
+        if grant.reference in self.settlement.holdings:
+            reason = "awaiting_return" if grant.delivered else grant.fault.code
+            self.settlement.close(grant.reference, reason)
+        elif not grant.freezing and (not grant.delivered or grant.mode is None):
             self.budget.release(grant.reference)
 
     def expire(self, key, grant):
@@ -108,13 +199,19 @@ class Mappings:
             self.close(key, KernelFault("TIMED_OUT", "映射交付超时"))
 
     def invalidate(self):
+        self.protocol.prune()
         for key, grant in list(self.pending.items()):
             try:
                 self.check(grant)
             except KernelFault as exc:
                 self.close(key, exc)
         for reference, held in list(self.budget.reservations.items()):
-            if held.delivered and held.domain and self.kernel.processes.get(held.domain).reaped:
+            if (
+                not self.shared_enabled
+                and held.delivered
+                and held.domain
+                and self.kernel.processes.get(held.domain).reaped
+            ):
                 self.budget.release(reference)
         self.budget.wake()
 
@@ -123,13 +220,7 @@ class Mappings:
             request_id = meta["cancel_mapping"]
             if type(request_id) is not int or request_id < 1:
                 raise KernelFault("INVALID_ARGUMENT", "映射请求编号无效")
-            key = (session.session_id, request_id)
-            cancelled = self.budget.cancel(key)
-            grant = self.pending.get(key)
-            if grant is not None and not grant.delivered:
-                self.close(key, KernelFault("CANCELLED", "映射请求已取消"))
-                cancelled = True
-            return {"cancelled": cancelled}
+            return {"cancelled": self.cancel((session.session_id, request_id))}
         claiming = "claim_mapping" in meta
         reference = meta["claim_mapping" if claiming else "release_mapping"]
         if not isinstance(reference, str):
@@ -138,21 +229,53 @@ class Mappings:
         if record is None:
             if claiming:
                 raise KernelFault("MAPPING_DELIVERY_UNKNOWN", "未能确认映射领取")
-            return {"released": False}
+            return {"released": self.settlement.return_finished(session.session_id, reference)}
         if record.session != session.session_id or not record.delivered:
             raise KernelFault("ACCESS_DENIED", "映射未交付给本会话")
         if claiming:
             record.claimed = True
             return {"claimed": True}
+        if reference in self.settlement.holdings:
+            if record.returned:
+                return {"released": False}
+            record.returned = True
+            self.settlement.try_settle(reference)
+            return {"released": True}
         return {"released": self.budget.release(reference)}
 
-    async def create(self, session, request):
-        if not self.capabilities(session):
-            raise KernelFault("NOT_SUPPORTED", "当前会话未启用宿主共享映射")
+    def cancel(self, key):
+        cancelled = self.budget.cancel(key)
+        grant = self.pending.get(key)
+        if grant is not None and not grant.delivered:
+            self.close(key, KernelFault("CANCELLED", "映射请求已取消"))
+            return True
+        return cancelled
 
+    async def dispatch(self, session, request):
         meta = request.meta
+        if meta["op"] == SHARED_MAPPING:
+            return await self.protocol.dispatch(session, request)
+        if not self.legacy_allowed(session):
+            raise KernelFault("NOT_SUPPORTED", "当前会话未启用宿主共享映射")
         if any(key in meta for key in ("cancel_mapping", "claim_mapping", "release_mapping")):
             return self.disposition(session, meta)
+        return await self.create(session, request)
+
+    async def create(
+        self,
+        session,
+        request,
+        *,
+        protocol_version=None,
+        admission=None,
+        mapping_meta=None,
+        mapping_payload=None,
+    ):
+        if admission is None:
+            admission = self.policy.start()
+        self.policy.check(admission)
+        meta = request.meta if mapping_meta is None else mapping_meta
+        payload = request.opaque_payload if mapping_meta is None else mapping_payload
         source, obj, scheme = self.kernel._target(session, meta["handle"])
         action, capacity, offset = meta["action"], meta["capacity"], meta.get("offset", 0)
         mode, version = meta.get("mapping_mode"), meta.get("version")
@@ -163,6 +286,11 @@ class Mappings:
             raise KernelFault("ACCESS_DENIED", "句柄不允许该映射动作")
         if scheme.domain_id is None:
             raise KernelFault("NOT_SUPPORTED", "内建方案不支持映射")
+        if protocol_version is not None:
+            if not scheme.mapping_actions:
+                raise KernelFault("NOT_SUPPORTED", "目标方案未协商共享映射生产能力")
+            if action not in scheme.mapping_actions:
+                raise KernelFault("ACCESS_DENIED", "该 Scheme 动作未声明可映射")
         if (
             type(capacity) is not int
             or not 1 <= capacity <= (MAX_MAPPING_BYTES if mode is None else sys.maxsize)
@@ -173,7 +301,11 @@ class Mappings:
             or (mode == "window" and not self.valid_version(transfer))
         ):
             raise KernelFault("INVALID_ARGUMENT", "映射窗口大小或偏移无效")
-        if mode == "window":
+        if self.shared_enabled:
+            maximum = self.budget.window if mode == "window" else self.budget.snapshot
+            if capacity > maximum:
+                raise KernelFault("MAPPING_QUOTA_EXCEEDED", "申请容量超过单份映射上限")
+        elif mode == "window":
             capacity = min(capacity, self.budget.window)
         deadline = meta.get("deadline", math.inf)
         if "deadline" in meta and (
@@ -184,24 +316,49 @@ class Mappings:
             raise KernelFault("TIMED_OUT", "映射截止时间已到")
         domain = self.kernel.processes.get(scheme.domain_id)
         key = (session.session_id, request.req_id)
-        reference = self.kernel.new_id("mapping")
+        reference = f"{admission.identifier}:{self.kernel.new_id('mapping')}"
         deadline = min(deadline, source.expiry)
+        if self.budget.establish_ms is not None:
+            deadline = min(
+                deadline, asyncio.get_running_loop().time() + self.budget.establish_ms / 1000
+            )
         await self.budget.reserve(
             key,
             reference,
             session.domain_id,
             capacity,
+            generation=admission.identifier,
+            producer=domain.domain_id,
             wait=mode is not None,
             deadline=deadline,
-            authorize=lambda: self.check_source(session, source),
+            authorize=lambda: self.check_source(session, source, admission),
         )
         try:
             fd = self.host.allocate(capacity)
+            if self.shared_enabled:
+                try:
+                    lease = self.host.Lease(fd)
+                except BaseException:
+                    self.host.close_handle(fd)
+                    raise
+                formal_transfer = (
+                    transfer if protocol_version is not None and mode == "window" else None
+                )
+                self.settlement.holdings[reference] = Holding(lease, formal_transfer)
         except OSError as exc:
             self.budget.release(reference)
             raise self.host_fault("分配", exc) from exc
         grant = Grant(
-            reference, session, source, domain, fd, mode=mode, deadline=deadline, transfer=transfer
+            reference,
+            session,
+            source,
+            domain,
+            fd,
+            admission,
+            mode=mode,
+            deadline=deadline,
+            transfer=transfer,
+            protocol_version=protocol_version,
         )
         self.pending[key] = grant
         loop = asyncio.get_running_loop()
@@ -218,7 +375,7 @@ class Mappings:
                     action,
                     capacity,
                     offset,
-                    request.opaque_payload,
+                    payload,
                 )
             )
             try:
@@ -238,22 +395,41 @@ class Mappings:
             actual_version = result.get("version")
             if mode == "window" and not self.valid_version(actual_version):
                 raise KernelFault("PROTOCOL_ERROR", "Provider 未声明映射资源版本")
+            if (
+                protocol_version is not None
+                and mode == "snapshot"
+                and (not eof or not self.valid_version(actual_version))
+            ):
+                raise KernelFault("PROTOCOL_ERROR", "Provider 未返回带版本的完整快照")
             if version is not None and version != actual_version:
                 raise KernelFault("STALE_REFERENCE", "映射资源版本已改变")
+            holding = self.settlement.holdings.get(reference)
+            if holding is not None and not holding.lease.released():
+                raise KernelFault("MAPPING_UNAVAILABLE", "生产方未释放宿主写入租约")
             await self.freeze(grant, length)
+            self.budget.reservations[reference].producing = False
+            self.budget.wake()
             grant.offer.close()
             grant.offer = self.host.Offer()
             grant.expiry.cancel()
             grant.expiry = loop.call_at(
                 min(deadline, loop.time() + DELIVERY_SECONDS), self.expire, key, grant
             )
-            prepared = True
             receipt = {"data_offer": grant.offer.metadata(), "length": length, "eof": eof}
             if mode is not None:
                 receipt.update(reference=reference, version=actual_version)
+            if protocol_version is not None and mode == "window":
+                self.protocol.issued(transfer, length, eof, actual_version)
+                receipt.update(transfer=transfer, offset=offset)
+            prepared = True
             return receipt
+        except KernelFault as exc:
+            self.close(key, exc)
+            raise
         except OSError as exc:
-            raise self.host_fault("准备", exc) from exc
+            fault = self.host_fault("准备", exc)
+            self.close(key, fault)
+            raise fault from exc
         finally:
             if not prepared:
                 self.close(key)
@@ -305,12 +481,16 @@ class Mappings:
             grant.deadline if math.isfinite(grant.deadline) else None,
             grant.transfer,
         ).to_dict()
+        extension = {}
+        if grant.protocol_version is not None:
+            extension["protocol_version"] = grant.protocol_version
 
         def prepare(_):
             self.check(grant)
-            grant.offer.arm(
-                grant.host_handle, grant.domain.process, lambda: self.check(grant), write=True
-            )
+            try:
+                self.arm(grant, grant.domain.process, write=True)
+            except OSError as exc:
+                raise self.host_fault("生产交接", exc) from exc
 
         try:
             reply = await self.kernel._rpc(
@@ -325,10 +505,17 @@ class Mappings:
                     "offset": offset,
                     "data_offer": grant.offer.metadata(),
                     "context": context,
+                    **extension,
                 },
                 payload,
                 prepare=prepare,
-                reply_timeout=2 if grant.mode is None else self.budget.produce_seconds,
+                reply_timeout=(
+                    None
+                    if self.shared_enabled
+                    else 2
+                    if grant.mode is None
+                    else self.budget.produce_seconds
+                ),
             )
             response = self.kernel._require_ok(reply)
             if grant.offer.task is None or not await grant.offer.task:
@@ -347,27 +534,41 @@ class Mappings:
 
     def delivery(self, session, request, reply):
         if (
-            request.meta.get("op") != "map"
+            request.meta.get("op") not in ("map", SHARED_MAPPING)
             or reply.error is not None
             or "data_offer" not in reply.meta
         ):
             return reply
-        self.kernel._target(session, request.meta["handle"])
         key = (session.session_id, request.req_id)
         grant = self.pending.get(key)
         if grant is None:
+            reason = self.settlement.end_reason(reply.meta.get("reference"))
+            if reason == "MAPPING_DRAIN_TIMED_OUT":
+                raise KernelFault(reason, "映射排空期已结束")
             raise KernelFault("MAPPING_UNAVAILABLE", "映射领取已结束")
         self.check(grant)
         process = (
             self.kernel.processes.get(session.domain_id).process if session.domain_id else None
         )
-        grant.offer.arm(
-            grant.host_handle,
-            process,
-            lambda: self.check(grant),
-            lambda: self.mark_delivered(grant),
-        ).add_done_callback(lambda task: self.delivered(key, task))
+        try:
+            self.arm(grant, process).add_done_callback(lambda task: self.delivered(key, task))
+        except OSError as exc:
+            fault = self.host_fault("交接", exc)
+            self.close(key, fault)
+            raise fault from exc
         return reply
+
+    def arm(self, grant, process, *, write=False):
+        holding = self.settlement.holdings.get(grant.reference)
+        fd = grant.host_handle if holding is None else holding.lease.prepare(write=write)
+
+        def delivered():
+            if holding is not None:
+                holding.lease.stop_sending()
+            if not write:
+                self.mark_delivered(grant)
+
+        return grant.offer.arm(fd, process, lambda: self.check(grant), delivered, write=write)
 
     def mark_delivered(self, grant):
         grant.delivered = True
@@ -379,6 +580,7 @@ class Mappings:
         self.close(key)
 
     def aclose(self):
+        self.policy.disable(0)
         for key in list(self.pending):
             self.close(key)
         self.budget.wake()

@@ -199,6 +199,7 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
                 map_handler=map_input,
+                mapping_actions={"project-agents": [INPUT_ACTION]},
             )
 
             async def maintain_human_inputs() -> None:

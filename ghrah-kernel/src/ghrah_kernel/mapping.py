@@ -18,25 +18,18 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .client import RemoteError, RpcClient
+from .mapping_contract import MAX_MAPPING_BYTES as MAX_MAPPING_BYTES
+from .mapping_contract import MAX_MAPPING_OFFSET as MAX_MAPPING_OFFSET
+from .mapping_contract import SHARED_MAPPING
+from .mapping_contract import MappingWindow as MappingWindow
 from .protocol import ErrorRecord
 
 if TYPE_CHECKING:
     from .windows_mapping import MappingView
 
-MAX_MAPPING_BYTES = 4 * 1024 * 1024
-MAX_MAPPING_OFFSET = (1 << 64) - 1
 DELIVERY_SECONDS = 2
 _FD_SIZE = array.array("i").itemsize
 _CREDENTIALS = struct.Struct("=iII")
-
-
-@dataclass(frozen=True, slots=True)
-class MappingWindow:
-    """Provider 写入的有效前缀及序列是否结束。"""
-
-    length: int
-    eof: bool = True
-    version: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +39,8 @@ class ReadOnlyMapping:
     data: memoryview
     eof: bool
     version: str | None = None
+    reference: str | None = None
+    transfer: str | None = None
 
 
 def _peer(connection: socket.socket) -> tuple[int, int]:
@@ -180,14 +175,26 @@ def mapping_resource_error(exc: OSError) -> bool:
 async def receive_mapping(
     rpc: RpcClient,
     meta: dict,
-    payload: bytes,
+    payload: bytes | None,
     admission: asyncio.Semaphore,
 ) -> AsyncIterator[ReadOnlyMapping]:
     """领取只读映射，在宿主视图解除后归还额度。"""
-    formal = "mapping_mode" in meta
+    explicit = meta["op"] == SHARED_MAPPING
+    accounted = explicit or "mapping_mode" in meta
 
-    async def control(**fields):
-        response = await rpc.exchange({"op": "map", **fields}, timeout=4)
+    async def control(operation, value):
+        if explicit:
+            field = "request_id" if operation == "cancel" else "reference"
+            control_meta = {
+                "op": SHARED_MAPPING,
+                "operation": operation,
+                "protocol_version": meta["protocol_version"],
+                field: value,
+            }
+        else:
+            prefix = "claim" if operation == "confirm" else operation
+            control_meta = {"op": "map", f"{prefix}_mapping": value}
+        response = await rpc.exchange(control_meta, timeout=4)
         if response.error is not None:
             raise RemoteError(response.error)
 
@@ -206,7 +213,7 @@ async def receive_mapping(
                 meta,
                 payload,
                 prepare=prepare,
-                timeout=None if formal else 4,
+                timeout=None if accounted else 4,
             )
         if reply.error is not None:
             raise RemoteError(reply.error)
@@ -231,16 +238,27 @@ async def receive_mapping(
             )
             raise RemoteError(ErrorRecord(code, str(exc))) from exc
         if reference is not None:
-            await control(claim_mapping=reference)
+            await control("confirm", reference)
         with memoryview(region)[:length] as data:
-            yield ReadOnlyMapping(data, reply.meta["eof"], reply.meta.get("version"))
+            yield ReadOnlyMapping(
+                data,
+                reply.meta["eof"],
+                reply.meta.get("version"),
+                reference,
+                reply.meta.get("transfer"),
+            )
     finally:
         if region is not None:
-            region.close()
-        if formal and request_id is not None:
+            try:
+                region.close()
+            except BufferError as exc:
+                raise RemoteError(
+                    ErrorRecord("MAPPING_VIEW_IN_USE", "仍有派生视图持有本映射")
+                ) from exc
+        if accounted and request_id is not None:
             if reference is not None and received:
                 with suppress(RemoteError, OSError, TimeoutError):
-                    await control(release_mapping=reference)
+                    await control("release", reference)
             if region is None:
                 with suppress(RemoteError, OSError, TimeoutError):
-                    await control(cancel_mapping=request_id)
+                    await control("cancel", request_id)

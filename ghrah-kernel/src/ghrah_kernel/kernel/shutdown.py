@@ -59,9 +59,7 @@ class Shutdown:
         else:
             self.parameters = parameters
             # 接纳门禁与排队拦截在第一次让出事件循环之前生效。
-            for domain in self.kernel.processes.domains.values():
-                if domain.state in ("ready", "starting"):
-                    domain.state = "draining"
+            self.kernel.mappings.policy.disable(budget if mode == "drain" else 0)
             for invocation in self.kernel.invocations.values():
                 if mode == "now" or not invocation.dispatched:
                     self.kernel.calls.interrupt(invocation, "SHUTDOWN")
@@ -75,24 +73,24 @@ class Shutdown:
         # 等待已接纳的 spawn 提交；门禁阻止后续 spawn。
         async with kernel.processes._spawn_lock:
             pass
-        for domain in kernel.processes.domains.values():
-            if domain.state in ("ready", "starting"):
-                domain.state = "draining"
         calls = list(kernel.invocations.values())
         for invocation in calls:
             if mode == "now" or not invocation.dispatched:
                 kernel.calls.interrupt(invocation, "SHUTDOWN")
         deadline = started + (budget / 1000 if mode == "drain" else 0)
-        while (
-            any(not x.task.done() for x in calls) and deadline > asyncio.get_running_loop().time()
-        ):
+        mapping_policy = kernel.mappings.policy
+        while (remaining := deadline - asyncio.get_running_loop().time()) > 0:
+            mapping_policy.refresh()
+            draining_maps = mapping_policy.state == "draining"
+            if not draining_maps and all(x.task.done() for x in calls):
+                break
             kernel.changed.clear()
             try:
                 await asyncio.wait_for(
-                    kernel.changed.wait(), deadline - asyncio.get_running_loop().time()
+                    kernel.changed.wait(), min(remaining, 0.025) if draining_maps else remaining
                 )
             except TimeoutError:
-                break
+                continue
         drained = all(x.task.done() for x in calls)
         for invocation in calls:
             kernel.calls.interrupt(invocation, "SHUTDOWN")
@@ -104,6 +102,9 @@ class Shutdown:
         kernel.streams.aclose()
         kernel.mappings.aclose()
         kernel.changed.set()
+        for domain in kernel.processes.domains.values():
+            if domain.state in ("ready", "starting"):
+                domain.state = "draining"
         unfinished = []
         sequence = order + [x for x in kernel.processes.domains if x not in order]
         for reference in sequence:
@@ -142,6 +143,7 @@ class Shutdown:
                 task.cancel()
             await asyncio.gather(*remaining, return_exceptions=True)
         domains = [kernel.processes.get(x).snapshot() for x in sequence]
+        kernel.mappings.settlement.reconcile()
         stats = kernel.stats()
         resource_keys = (
             "handles",
@@ -172,6 +174,7 @@ class Shutdown:
             "domains_truncated": len(domains) > 32,
             "children_reaped": all(x["reaped"] for x in domains),
             "unfinished": unfinished,
+            "shared_mapping": mapping_policy.status(),
             "stats": stats,
             "elapsed_ms": round((asyncio.get_running_loop().time() - started) * 1000, 2),
         }
@@ -179,6 +182,7 @@ class Shutdown:
             logical
             and self.report["calls_settled"]
             and self.report["children_reaped"]
+            and (not kernel.mappings.shared_enabled or not stats["mapping_reserved_bytes"])
             and not unfinished
         )
         return self.report

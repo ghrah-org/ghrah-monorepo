@@ -39,6 +39,46 @@ async def freeze(fd: int, length: int) -> int:
 close_handle = os.close
 
 
+class Lease:
+    """跟踪交付的文件描述及其 dup、继承和映射引用。"""
+
+    def __init__(self, fd: int) -> None:
+        self.path = f"/proc/self/fd/{fd}"
+        self.observer = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC)
+        self.sending: int | None = None
+
+    def prepare(self, *, write: bool) -> int:
+        """创建独立的带锁文件描述供当前阶段交付。"""
+        fd = os.open(self.path, (os.O_RDWR if write else os.O_RDONLY) | os.O_CLOEXEC)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            os.close(fd)
+            raise
+        self.sending = fd
+        return fd
+
+    def stop_sending(self) -> None:
+        """宿主已交付或撤回后关闭内核的发送引用。"""
+        if self.sending is not None:
+            os.close(self.sending)
+            self.sending = None
+
+    def released(self) -> bool:
+        """从独立文件描述探测交付租约是否已解除。"""
+        try:
+            fcntl.flock(self.observer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        fcntl.flock(self.observer, fcntl.LOCK_UN)
+        return True
+
+    def close(self) -> None:
+        """关闭内核自己的观察引用。"""
+        self.stop_sending()
+        os.close(self.observer)
+
+
 class Offer:
     def __init__(self):
         self.address = f"ghrah-map-{secrets.token_hex(16)}"

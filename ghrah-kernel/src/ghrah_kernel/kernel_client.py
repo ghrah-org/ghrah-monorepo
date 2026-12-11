@@ -8,7 +8,7 @@ import asyncio
 import os
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -19,6 +19,7 @@ from .mapping import (
     ReadOnlyMapping,
     receive_mapping,
 )
+from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
 
@@ -61,7 +62,9 @@ class KernelClient:
         requires_ns_root: bool = True,
         accept_transfers: bool = False,
         accept_channels: bool = False,
+        accept_shared_mapping: bool = False,
     ) -> dict:
+        extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
         self.session = (
             await self._request(
                 "hello",
@@ -69,6 +72,7 @@ class KernelClient:
                 requires_ns_root=requires_ns_root,
                 accept_transfers=accept_transfers,
                 accept_channels=accept_channels,
+                **extension,
             )
         ).meta
         return self.session
@@ -137,6 +141,17 @@ class KernelClient:
             await self._request("channel", handle=handle, direction=direction, quota=quota)
         ).meta
 
+    async def query_mapping(self, reference: str) -> dict:
+        """查询本会话映射的交付、归还与宿主释放证据。"""
+        return (
+            await self._request(
+                SHARED_MAPPING,
+                operation="query",
+                protocol_version=MAPPING_VERSION,
+                reference=reference,
+            )
+        ).meta
+
     @asynccontextmanager
     async def map_readonly(
         self,
@@ -180,8 +195,20 @@ class KernelClient:
             "capacity": capacity,
             "offset": offset,
         }
-        formal = "mapping_v2" in self.session
-        if formal:
+        if selection := self.session.get(SHARED_MAPPING):
+            if selection.get("version") != MAPPING_VERSION or mode not in selection.get(
+                "modes", ()
+            ):
+                raise RemoteError(ErrorRecord("NOT_SUPPORTED", "会话未协商此共享映射类型"))
+            meta.update(
+                op=SHARED_MAPPING,
+                operation="create",
+                protocol_version=MAPPING_VERSION,
+                mapping_mode=mode,
+            )
+            if version is not None:
+                meta["version"] = version
+        elif "mapping_v2" in self.session:
             meta.update(mapping_mode=mode, version=version)
             if transfer is not None:
                 meta["mapping_transfer"] = transfer
@@ -203,7 +230,9 @@ class KernelClient:
     ) -> AsyncIterator[AsyncIterator[ReadOnlyMapping]]:
         """逐窗读取；归还当前视图后才领取下一窗，提前退出也解除映射。"""
 
-        negotiated = self.session.get("mapping_v2", {}).get("window_bytes", MAX_MAPPING_BYTES)
+        selected = self.session.get(SHARED_MAPPING)
+        capabilities = selected or self.session.get("mapping_v2", {})
+        negotiated = capabilities.get("window_bytes", MAX_MAPPING_BYTES)
         capacity = negotiated if capacity is None else min(capacity, negotiated)
         payload = encode_payload(arguments)
         transfer = uuid4().hex
@@ -211,23 +240,51 @@ class KernelClient:
         async def windows() -> AsyncIterator[ReadOnlyMapping]:
             position = offset
             version = None
-            while True:
-                async with self._mapping_view(
-                    handle,
-                    action,
-                    payload,
-                    capacity,
-                    position,
-                    mode="window",
-                    version=version,
-                    deadline=deadline,
-                    transfer=transfer,
-                ) as window:
-                    position += len(window.data)
-                    version = window.version
-                    yield window
-                    if window.eof:
-                        return
+            issued = None
+            try:
+                while True:
+                    if issued is None:
+                        view = self._mapping_view(
+                            handle,
+                            action,
+                            payload,
+                            capacity,
+                            position,
+                            mode="window",
+                            version=version,
+                            deadline=deadline,
+                            transfer=transfer,
+                        )
+                    else:
+                        meta = {
+                            "op": SHARED_MAPPING,
+                            "operation": "next",
+                            "protocol_version": MAPPING_VERSION,
+                            "transfer": issued,
+                        }
+                        if deadline is not None:
+                            meta["deadline"] = deadline
+                        view = receive_mapping(self.rpc, meta, None, self._mapping_requests)
+                    async with view as window:
+                        if selected and window.transfer is None:
+                            raise RemoteError(
+                                ErrorRecord("PROTOCOL_ERROR", "内核未返回连续传输标识")
+                            )
+                        issued = window.transfer
+                        position += len(window.data)
+                        version = window.version
+                        yield window
+                        if window.eof:
+                            return
+            finally:
+                if issued is not None:
+                    with suppress(RemoteError, OSError, TimeoutError):
+                        await self._request(
+                            SHARED_MAPPING,
+                            operation="close_transfer",
+                            protocol_version=MAPPING_VERSION,
+                            transfer=issued,
+                        )
 
         sequence = windows()
         try:
@@ -373,6 +430,31 @@ class KernelClient:
 
     async def stats(self) -> dict:
         return await self.call(self.session["sys_handle"], "stats", {})
+
+    async def mapping_policy_status(self) -> dict:
+        """读取安装代的 Shared Mapping 接纳与排空状态。"""
+        return (
+            await self._request(
+                SHARED_MAPPING,
+                operation="policy_status",
+                protocol_version=MAPPING_VERSION,
+                admin_cap=self.session.get("proc_handle"),
+            )
+        ).meta
+
+    async def configure_mapping(self, mode: str, *, drain_timeout_ms: int | None = None) -> dict:
+        """使用引导会话关闭新映射接纳或开启新接纳代。"""
+        options = {} if drain_timeout_ms is None else {"drain_timeout_ms": drain_timeout_ms}
+        return (
+            await self._request(
+                SHARED_MAPPING,
+                operation="policy_configure",
+                protocol_version=MAPPING_VERSION,
+                admin_cap=self.session.get("proc_handle"),
+                mode=mode,
+                **options,
+            )
+        ).meta
 
     async def shutdown(self, *, mode="drain", drain_timeout_ms=500, domain_order=None) -> dict:
         reply = await self.rpc.exchange(
