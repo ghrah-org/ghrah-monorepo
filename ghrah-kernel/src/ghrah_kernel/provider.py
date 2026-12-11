@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from .context import ProviderContext
 from .endpoint import Endpoint
+from .mapping import MappingWindow, map_descriptor, receive_descriptor
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .wire import MessageTooLarge
@@ -44,6 +45,9 @@ class ProviderFault(Exception):  # noqa: N818
 type InvokeHandler = Callable[
     [ProviderContext, str, Any], ProviderResult | Awaitable[ProviderResult]
 ]
+type MapHandler = Callable[
+    [ProviderContext, str, Any, int, memoryview], MappingWindow | Awaitable[MappingWindow]
+]
 
 
 class Provider:
@@ -58,6 +62,7 @@ class Provider:
         open_handler: OpenHandler,
         invoke_handler: InvokeHandler,
         close_handler: Callable[[str, str], Any] | None = None,
+        map_handler: MapHandler | None = None,
     ) -> None:
         if not schemes or len({x["name"] for x in schemes}) != len(schemes):
             raise ValueError("Provider 必须声明不重名的方案")
@@ -67,6 +72,7 @@ class Provider:
         self.open_handler = open_handler
         self.invoke_handler = invoke_handler
         self.close_handler = close_handler
+        self.map_handler = map_handler
         self.bound: dict[str, dict] = {}
         self._mapping: dict[str, str] | None = None
         self.pending: dict[str, asyncio.Task] = {}
@@ -101,7 +107,9 @@ class Provider:
 
     async def _answer(self, request: Envelope) -> None:
         invocation = (
-            request.meta.get("invocation_id") if request.meta.get("op") == "invoke" else None
+            request.meta.get("invocation_id")
+            if request.meta.get("op") in ("invoke", "map")
+            else None
         )
         if invocation is not None:
             self.pending[invocation] = asyncio.current_task()
@@ -190,7 +198,7 @@ class Provider:
                 if inspect.isawaitable(result):
                     await result
             return {"closed": True}, None
-        if op not in ("open", "invoke"):
+        if op not in ("open", "invoke", "map"):
             raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现该端口")
         context = ProviderContext(**meta["context"])
         if (
@@ -208,6 +216,21 @@ class Provider:
         action = meta["action"]
         if action not in spec["actions"]:
             raise ProviderFault("UNKNOWN_ACTION", "方案未声明该动作", effect="NO_EFFECT")
+        if op == "map":
+            if self.map_handler is None:
+                raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现共享映射")
+            arguments = decode_payload(request.opaque_payload)
+            fd = await receive_descriptor(meta["data_offer"])
+            with (
+                map_descriptor(fd, meta["capacity"], write=True) as region,
+                memoryview(region) as view,
+            ):
+                window = self.map_handler(context, action, arguments, meta["offset"], view)
+                if inspect.isawaitable(window):
+                    window = await window
+            if not isinstance(window, MappingWindow):
+                raise TypeError("映射 handler 必须返回 MappingWindow")
+            return {"length": window.length, "eof": window.eof}, None
         result = self.invoke_handler(context, action, decode_payload(request.opaque_payload))
         if inspect.isawaitable(result):
             result = await result

@@ -86,6 +86,14 @@ Linux 继续尝试调整并查询物理 pipe 容量，额度不超过已知物�
 完整接收所有数据；调用方须继续处理部分进度。额度满时不监听可写 FD，避免宿主缓冲仍有
 余量时出现空转。关闭读端会丢弃剩余数据，关闭写端仍允许读取已缓冲数据直至 EOF。
 
+## Linux 只读共享映射
+
+`kernel.sys/info` 宣告 `mapping_max_bytes` 时，Python SDK 可从已授权的 Scheme 资源调用 `KernelClient.map_readonly`。支持映射的 Provider 提供 `map_handler(context, action, arguments, offset, target)`，写入给定的视图后返回 `MappingWindow(length, eof)`。进程间的 E1 消息只承载参数、回执和描述符领取信息。
+
+Kernel 每次分配新的定长对象，并在交付 Caller 前封印内容。撤权会终止尚未交付的许可，已取得的视图可继续读取原来的快照。SDK 上下文负责解除视图，其派生的 `memoryview` 应在上下文结束前释放。
+
+`async with client.map_windows(...) as windows` 支持以 `async for window in windows` 读取连续窗口。SDK 在解除上一窗口后才请求下一窗口。每个窗口重新核对原资源授权，有效长度推进偏移，`eof` 结束序列。跨窗口的业务版本一致性由提供方保证。
+
 ## 开发
 
 ```sh

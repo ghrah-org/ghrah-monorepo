@@ -7,10 +7,13 @@
 import asyncio
 import os
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from .client import RemoteError, RpcClient
+from .mapping import ReadOnlyMapping, map_descriptor, receive_descriptor
 from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
 
@@ -127,6 +130,54 @@ class KernelClient:
         return (
             await self._request("channel", handle=handle, direction=direction, quota=quota)
         ).meta
+
+    @asynccontextmanager
+    async def map_readonly(
+        self,
+        handle: str,
+        action: str,
+        arguments: Any,
+        *,
+        capacity: int,
+        offset: int = 0,
+    ) -> AsyncIterator[ReadOnlyMapping]:
+        """领取受权的只读映射，退出上下文即解除本进程视图。"""
+        reply = await self._request(
+            "map",
+            handle=handle,
+            action=action,
+            capacity=capacity,
+            offset=offset,
+            payload=encode_payload(arguments),
+        )
+        meta = reply.meta
+        length = meta["length"]
+        fd = await receive_descriptor(meta["data_offer"])
+        with map_descriptor(fd, max(1, length)) as region, memoryview(region)[:length] as view:
+            yield ReadOnlyMapping(view, meta["eof"])
+
+    @asynccontextmanager
+    async def map_windows(
+        self, handle: str, action: str, arguments: Any, *, capacity: int, offset: int = 0
+    ) -> AsyncIterator[AsyncIterator[ReadOnlyMapping]]:
+        """逐窗读取；归还当前视图后才领取下一窗，提前退出也解除映射。"""
+
+        async def windows() -> AsyncIterator[ReadOnlyMapping]:
+            position = offset
+            while True:
+                async with self.map_readonly(
+                    handle, action, arguments, capacity=capacity, offset=position
+                ) as window:
+                    position += len(window.data)
+                    yield window
+                    if window.eof:
+                        return
+
+        sequence = windows()
+        try:
+            yield sequence
+        finally:
+            await sequence.aclose()
 
     async def read(self, handle, max_bytes=16384, *, timeout_ms=2000) -> ReadResult:
         reply = await self._request(

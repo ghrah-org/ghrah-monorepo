@@ -10,6 +10,7 @@ from ghrah_kernel.launch import LaunchCatalog, LaunchRecord
 from ghrah_kernel.supervisor import ServiceSpec
 
 SERVICE_SCHEMES = {
+    "mapping": [{"name": "mapping", "contract": "mapping.mock/e0", "actions": ["map", "probe"]}],
     "namespace": [{"name": "ns", "contract": "ns.mock/e0", "actions": ["bind"]}],
     "ability": [
         {

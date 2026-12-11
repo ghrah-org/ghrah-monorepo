@@ -27,6 +27,11 @@ async def run_service(kind, provider_fd, caller_fd, credential, enrollment, fixt
     stream_task = None
     try:
         await caller.hello(credential, requires_ns_root=False, accept_channels=kind == "ability")
+        if kind == "mapping":
+            from .mocks.mapping import mapping_provider
+
+            await mapping_provider(provider, enrollment).serve()
+            return
         resolver = None
         fixtures = PermissionFixtures()
         if kind == "namespace":

@@ -16,6 +16,7 @@ from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, en
 from ..wire import MessageTooLarge, message_wire
 from .calls import Calls
 from .events import Events
+from .mappings import Mappings
 from .processes import Processes
 from .references import References
 from .schemes import ProviderSchemes
@@ -46,10 +47,10 @@ class Kernel:
         self.calls = Calls(self)
         self.changed = asyncio.Event()
         self.events = Events(self)
+        self.mappings = Mappings(self)
         self.streams = Streams(self)
         self.shutdown = Shutdown(self)
         self._requests = {}
-        self._shutdown_exit_task = None
         self._maintenance: set[asyncio.Task] = set()
         self.root_ns: str | None = None
         self.stop = asyncio.Event()
@@ -397,6 +398,7 @@ class Kernel:
                     outgoing = self.calls.delivery(session, request, reply)
                     outgoing = self.events.delivery(session, outgoing)
                     outgoing = self.streams.delivery(session, outgoing)
+                    outgoing = self.mappings.delivery(session, request, outgoing)
                 except KernelFault as exc:
                     outgoing = Envelope(
                         "response", request.req_id, error=ErrorRecord(exc.code, str(exc))
@@ -405,20 +407,11 @@ class Kernel:
 
             await endpoint.send(b"", prepare=prepare)
         except ConnectionError, OSError:
-            pass
+            if operation == "map" and session is not None:
+                self.mappings.close((session.session_id, request.req_id))
         finally:
-            if request.meta.get("op") == "shutdown" and not reply.error:
-                # 报告提交给管理连接后才退出宿主，不能靠关闭连接模拟成功回执。
-                if self._shutdown_exit_task is None:
-                    self._shutdown_exit_task = asyncio.create_task(
-                        self._finish_shutdown_responses()
-                    )
-
-    async def _finish_shutdown_responses(self):
-        replies = [task for task, op in self._requests.items() if op == "shutdown"]
-        if replies:
-            await asyncio.wait(replies, timeout=0.1)
-        self.stop.set()
+            if operation == "shutdown" and not reply.error:
+                self.shutdown.commit_response()
 
     async def _dispatch(self, session, request):
         meta, op = request.meta, request.meta.get("op")
@@ -453,6 +446,8 @@ class Kernel:
                 raise
         if op in ("read", "write"):
             return await self.streams.io(session, request)
+        if op == "map":
+            return await self.mappings.create(session, request), None
         if op == "dup":
             return self.references.dup(session, meta), None
         if op == "revoke":
@@ -515,6 +510,7 @@ class Kernel:
     async def _close(self, session, reference):
         handle = session.handles.pop(reference, None)
         if handle is not None:
+            self.mappings.invalidate()
             self.events.close(handle)
             self.streams.close(handle)
             if handle.live_ref:
@@ -554,6 +550,7 @@ class Kernel:
             "pending_subscriptions": len(self.events.pending),
             "queued_events": sum(len(x.queue) for x in self.events.records.values()),
             "channels": len(self.streams.records),
+            "pending_mappings": len(self.mappings.pending),
             "pipe_fds": sum(
                 (x.read_fd >= 0) + (x.write_fd >= 0) for x in self.streams.records.values()
             ),
@@ -573,13 +570,14 @@ class Kernel:
             await asyncio.shield(self.shutdown.task)
         self._closing = True
         self.events.aclose()
+        self.mappings.aclose()
         self.streams.aclose()
         await self.processes.aclose()
         for endpoint, _ in self._connections:
             await endpoint.aclose()
         await asyncio.gather(*(task for _, task in self._connections))
-        if self._shutdown_exit_task:
-            await self._shutdown_exit_task
+        if self.shutdown.response_task:
+            await self.shutdown.response_task
         await asyncio.gather(*(x.task for x in list(self.invocations.values())))
         while self._maintenance:
             await asyncio.gather(*list(self._maintenance))
