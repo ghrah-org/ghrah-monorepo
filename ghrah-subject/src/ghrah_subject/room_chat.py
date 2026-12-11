@@ -157,6 +157,8 @@ class RoomChat:
         project_id: str,
         room_id: str,
         before: str | None = None,
+        summary: bool = False,
+        detail: dict | None = None,
     ) -> ProviderResult:
         """补充 Room 标题、写入状态和历史收件人名称。"""
         project = self._projects.get(project_id=project_id)
@@ -166,8 +168,16 @@ class RoomChat:
             context,
             CORE,
             "room_transcript_read",
-            {"project_id": project_id, "room_id": room_id, "before": before},
+            {
+                "project_id": project_id,
+                "room_id": room_id,
+                "before": before,
+                **({"summary": summary} if summary is not False else {}),
+                **({"detail": detail} if detail is not None else {}),
+            },
         )
+        if detail is not None:
+            return response
         data = response.value
         names = {
             agent_id: self._agents.get(project_id=project_id, agent_id=agent_id)["name"]

@@ -28,6 +28,7 @@ export interface TurnData extends TurnControlTarget {
   readonly client_request_id: string | null;
   readonly text: string;
   readonly blocks?: readonly RoomBlock[];
+  readonly detail_pending?: boolean;
   readonly tool_calls?: readonly RoomToolCall[];
   readonly human_input?: HumanInput;
   readonly submitted_at: string | null;
@@ -71,6 +72,7 @@ export function isTurnData(input: unknown): input is TurnData {
   if (!object(input) || !turnSequence(input.sequence)
       || typeof input.message_id !== "string"
       || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
+      || (input.detail_pending !== undefined && typeof input.detail_pending !== "boolean")
       || (input.tool_calls !== undefined && (!Array.isArray(input.tool_calls) || !input.tool_calls.every(isRoomToolCall)))
       || (input.human_input !== undefined && !isHumanInput(input.human_input))
       || typeof input.text !== "string" || !optionalText(input.client_request_id)

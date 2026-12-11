@@ -15,6 +15,7 @@ import { WorkspaceApproval } from "./workspace-approval.ts";
 import { projectRoomStyles } from "./project-room-styles.ts";
 import type { ViewportPosition } from "./room-viewport.ts";
 import { useRoomViewport } from "./room-viewport.ts";
+import { readTurnDetail } from "./room-turn-detail.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
 import type { ActionNode, RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
 import type { TurnData } from "./turn-data.ts";
@@ -102,6 +103,7 @@ const toolErrors: Readonly<Record<string, string>> = {
 function turnRow(
   row: Turn, scope: ProjectRoomAddress, now: number, host: ObserverHost,
   controls: ReturnType<typeof h> | null, humanInput: ReturnType<typeof h> | null,
+  detail: ReturnType<typeof h> | null,
 ) {
   const submitted = Date.parse(row.submitted_at ?? "");
   const started = Date.parse(row.started_at ?? "");
@@ -156,6 +158,7 @@ function turnRow(
           : h("p", { class: "project-room-opener-text" }, row.text),
       ]),
     ]),
+    detail,
     h(RoomCard, {
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
       detail: { turn, nodes },
@@ -194,6 +197,9 @@ export default defineComponent({
     const column = useConversationWidth(flow, resize);
     const issue = ref("");
     const olderIssue = ref("");
+    const loadingDetails = ref<ReadonlySet<string>>(new Set());
+    const detailErrors = ref<ReadonlySet<string>>(new Set());
+    const expandedDetails = new Set<string>();
     const loadingOlder = ref(false);
     const archivingHistory = ref(false);
     const archiveStatus = ref("");
@@ -216,9 +222,34 @@ export default defineComponent({
       const indexed = new Map(turns.value.map((turn) => [turn.turn_id, turn]));
       for (const row of rows) {
         const known = indexed.get(row.turn_id);
-        if (!known || row.generation >= known.generation) indexed.set(row.turn_id, row);
+        if (known && row.generation < known.generation) continue;
+        if (row.detail_pending && known && !known.detail_pending && expandedDetails.has(row.turn_id)
+            && row.generation === known.generation && row.state === known.state
+            && row.reply?.message_id === known.reply?.message_id) continue;
+        indexed.set(row.turn_id, row);
       }
       turns.value = [...indexed.values()].sort((a, b) => BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1);
+    }
+
+    async function loadDetail(row: Turn) {
+      if (loadingDetails.value.has(row.turn_id)) return;
+      loadingDetails.value = new Set([...loadingDetails.value, row.turn_id]);
+      detailErrors.value = new Set([...detailErrors.value].filter((item) => item !== row.turn_id));
+      try {
+        const detail = await readTurnDetail(host, address, row, lifetime.signal);
+        const current = turns.value.find((item) => item.turn_id === row.turn_id);
+        if (lifetime.signal.aborted || !current || current.generation !== detail.generation
+            || current.state !== detail.state) return;
+        const saved = position();
+        expandedDetails.add(row.turn_id);
+        merge([{ ...detail, agent_name: row.agent_name }]);
+        await nextTick();
+        restore(saved);
+      } catch {
+        if (!lifetime.signal.aborted) detailErrors.value = new Set([...detailErrors.value, row.turn_id]);
+      } finally {
+        loadingDetails.value = new Set([...loadingDetails.value].filter((item) => item !== row.turn_id));
+      }
     }
 
     async function refreshPage(resetHistory = false) {
@@ -447,7 +478,11 @@ export default defineComponent({
                         },
                       })
                     : null,
-                  inputCard(row, Boolean(verified.value && current?.human_input_enabled && !current.read_only))))),
+                  inputCard(row, Boolean(verified.value && current?.human_input_enabled && !current.read_only)),
+                  row.detail_pending ? h("button", {
+                    type: "button", disabled: loadingDetails.value.has(row.turn_id), onClick: () => loadDetail(row),
+                  }, detailErrors.value.has(row.turn_id) ? "重试读取完整轮次"
+                    : loadingDetails.value.has(row.turn_id) ? "正在读取完整轮次…" : "读取完整轮次") : null))),
             ]),
           ]),
           column.handle("left", historyId),

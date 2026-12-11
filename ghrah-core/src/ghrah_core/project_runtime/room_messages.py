@@ -1,5 +1,7 @@
 """Core 的受信 Room 文本受理与轮次读取端口。"""
 
+from base64 import b64encode
+from hashlib import sha256
 from inspect import signature
 
 from ghrah.agents.ask import ASK_KIND, ask_answers
@@ -27,6 +29,7 @@ ACTIONS = (APPEND, READ, CHECK, ARCHIVE, RESPOND)
 INPUT_KINDS = frozenset({ASK_KIND, WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND})
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
+DETAIL_BYTES = 24 * 1024
 SENDER = "project-room-viewer"
 
 
@@ -65,6 +68,37 @@ def turn_wire(turn: TurnRecord) -> dict:
         "finished_at": delivery.finished_at,
         "reply": {"message_id": reply.message_id, "text": reply.text} if reply else None,
     }
+
+
+def turn_summary(turn: TurnRecord) -> dict:
+    """保留稳定导航字段，正文和状态列表由详情端口读取。"""
+
+    def preview(value: str) -> str:
+        return value[:128] + ("…" if len(value) > 128 else "")
+
+    delivery, message, reply = turn.delivery, turn.message, turn.reply
+    return {
+        **turn_control_wire(turn),
+        "sequence": str(delivery.sequence),
+        "message_id": message.message_id,
+        "client_request_id": message.client_request_id,
+        "text": preview(message.text),
+        "submitted_at": delivery.submitted_at,
+        "started_at": delivery.started_at,
+        "finished_at": delivery.finished_at,
+        "reply": {"message_id": reply.message_id, "text": preview(reply.text)} if reply else None,
+        "detail_pending": True,
+    }
+
+
+def turn_detail_wire(turn, tools, inputs) -> dict:
+    """在同一个详情版本下包含原始消息和可观察状态。"""
+    item = turn_wire(turn)
+    if statuses := tools.get(turn.turn_id):
+        item["tool_calls"] = statuses
+    if turn.turn_id in inputs:
+        item["human_input"] = inputs[turn.turn_id]
+    return item
 
 
 def receipt_result(receipt: MessageBatchReceipt, client_request_id: str) -> ProviderResult:
@@ -108,24 +142,21 @@ def turn_page(
     *,
     tools: dict[str, list[RoomToolStatus]] | None = None,
     inputs: dict[str, dict] | None = None,
+    summary: bool = False,
 ) -> ProviderResult:
     """返回按时间正序的一页轮次，并限制返回体积。"""
     page = []
     remaining = PAGE_BYTES
     for row in rows:
-        item = turn_wire(row)
-        statuses = tools.get(row.turn_id) if tools else None
-        if statuses:
-            item["tool_calls"] = statuses
-        if inputs and row.turn_id in inputs:
-            item["human_input"] = inputs[row.turn_id]
+        item = turn_summary(row) if summary else turn_detail_wire(row, tools or {}, inputs or {})
         size = len(encode_payload(item))
+        if size > PAGE_BYTES:
+            item = turn_summary(row)
+            size = len(encode_payload(item))
         if len(page) == PAGE_SIZE or size > remaining:
             break
         page.append(item)
         remaining -= size
-    if rows and not page:
-        raise CoreError("RECORD_TOO_LARGE", "单条轮次超过读面预算")
     return ProviderResult(
         {
             "turns": page[::-1],
@@ -206,13 +237,73 @@ class RoomMessages:
         value = {"branch_id": branch.branch_id, "head_node_id": branch.head_node_id}
         return ProviderResult(value, "NO_EFFECT")
 
-    def read(self, *, project_id: str, room_id: str, before: str | None = None) -> ProviderResult:
-        """按持久顺序读最近一页或更早一页，限制返回体积。"""
+    def read(
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        before: str | None = None,
+        summary: bool = False,
+        detail: dict | None = None,
+    ) -> ProviderResult:
+        """读取轮次摘要页，或按偏移读取指定轮次的详情。"""
         room = RoomAddress(project_id, room_id)
+        if type(summary) is not bool:
+            raise CoreError("INVALID_ARGUMENT", "Room 摘要模式无效")
+        if detail is not None:
+            if summary or before is not None:
+                raise CoreError("INVALID_ARGUMENT", "Room 详情不可与分页模式同时使用")
+            return self._detail(room, detail)
         cursor = history_before(before)
         through = self._messages.room_archive_through(room)
         after = through if cursor is None or cursor > through + 1 else 0
         rows = self._messages.room_turns(room, before=cursor, after=after, limit=PAGE_SIZE + 1)
+        tools, inputs = ({}, {}) if summary else self._details(room, rows)
+        page = turn_page(rows, tools=tools, inputs=inputs, summary=summary).value
+        return ProviderResult(
+            {
+                **page,
+                "next_before": page["next_before"] or (str(after + 1) if after else None),
+                "archive_through": str(through),
+            },
+            "NO_EFFECT",
+        )
+
+    def _detail(self, room: RoomAddress, detail: dict) -> ProviderResult:
+        if (
+            not isinstance(detail, dict)
+            or not {"agent_id", "turn_id", "offset"} <= detail.keys()
+            or (detail.keys() - {"agent_id", "turn_id", "offset", "version"})
+        ):
+            raise CoreError("INVALID_ARGUMENT", "Room 详情参数无效")
+        offset, version = detail["offset"], detail.get("version")
+        if type(offset) is not int or offset < 0 or (offset and not isinstance(version, str)):
+            raise CoreError("INVALID_ARGUMENT", "Room 详情偏移无效")
+        agent_id, turn_id = detail["agent_id"], detail["turn_id"]
+        identifier(agent_id, "Agent 标识")
+        identifier(turn_id, "轮次标识")
+        turn = self._messages.turn(agent_id, turn_id)
+        if turn.message.room != room:
+            raise CoreError("NOT_FOUND", "Room 内没有该轮次")
+        tools, inputs = self._details(room, (turn,))
+        payload = encode_payload(turn_detail_wire(turn, tools, inputs))
+        actual = sha256(payload).hexdigest()
+        if version is not None and version != actual:
+            raise CoreError("STALE_REFERENCE", "轮次详情已更新，请重新读取")
+        if offset >= len(payload):
+            raise CoreError("INVALID_ARGUMENT", "Room 详情偏移超出范围")
+        end = min(offset + DETAIL_BYTES, len(payload))
+        return ProviderResult(
+            {
+                "version": actual,
+                "offset": offset,
+                "next_offset": end if end < len(payload) else None,
+                "data": b64encode(payload[offset:end]).decode("ascii"),
+            },
+            "NO_EFFECT",
+        )
+
+    def _details(self, room: RoomAddress, rows: tuple[TurnRecord, ...]) -> tuple[dict, dict]:
         turn_ids = tuple(row.turn_id for row in rows)
         tools = self._messages.room_tool_statuses(room, turn_ids)
         asks = self._messages.human_inputs.pending(room, turn_ids, kind=ASK_KIND)
@@ -240,15 +331,7 @@ class RoomMessages:
                     for turn_id, request in approvals.items()
                 }
             )
-        page = turn_page(rows, tools=tools, inputs=inputs).value
-        return ProviderResult(
-            {
-                **page,
-                "next_before": page["next_before"] or (str(after + 1) if after else None),
-                "archive_through": str(through),
-            },
-            "NO_EFFECT",
-        )
+        return tools, inputs
 
     def archive(self, *, project_id: str, room_id: str) -> ProviderResult:
         """手动归档已完成的旧轮次。"""
