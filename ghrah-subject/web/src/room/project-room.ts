@@ -126,7 +126,7 @@ function turnRow(
     action_results: [],
   }));
   const turn: TurnCardView = {
-    turn_id: row.turn_id, agent_name: row.agent_name, session_id: row.session_id,
+    turn_id: row.turn_id, agent_name: row.agent_name, branch_id: row.branch_id,
     status, turn_index: Number(row.sequence), opened_at: row.submitted_at ?? "",
     abort_reason: row.error && (attachmentErrors[row.error] ?? turnControlErrors[row.error] ?? row.error), stats: {
       node_count: nodes.length, steps: nodes.length,

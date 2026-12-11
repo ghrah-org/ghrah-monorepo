@@ -5,7 +5,7 @@ from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
 from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
-from ghrah.communication.records import RoomAddress
+from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -20,7 +20,7 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
     info = {
         "package": "ghrah.core",
         "version": "0.1.0",
-        "member": "session_info",
+        "member": "branch_info",
         "kind": "operation",
     }
     ask = {"package": "ghrah.human_input", "version": "0.1.0", "member": "ask", "kind": "operation"}
@@ -36,7 +36,7 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
                     "namespace": "demo",
                     "name": "agent",
                     "abilities": [
-                        {**info, "default_binding": "session_info"},
+                        {**info, "default_binding": "branch_info"},
                         {**ask, "default_binding": "ask"},
                     ],
                 },
@@ -47,7 +47,7 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         args = (project, template["template_id"], 1, "项目 Agent", "")
         complete, _ = store.prepare("creator", "all", *args, None)
         assert [item["default_binding"] for item in complete["abilities"]] == [
-            "session_info",
+            "branch_info",
             "ask",
         ]
         narrowed, _ = store.prepare("creator", "one", *args, [{**info, "default_binding": "info"}])
@@ -57,16 +57,16 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
         before = api.create(**narrowed)
         agent = before.value["agent_id"]
-        assert len(core.agents.sessions(agent)) == 1
+        assert len(core.action_chains.branches(agent)) == 1
         assert core.abilities.granted_members(agent) == (
-            ToolRef("ghrah.core", "0.1.0", "session_info"),
+            ToolRef("ghrah.core", "0.1.0", "branch_info"),
         )
         original = core.abilities.binding_snapshot(agent)
         assert [binding["name"] for binding in original["bindings"]] == ["info"]
         with pytest.raises(CoreError, match="创建编号"):
             api.create(**(narrowed | {"abilities": [{**info, "default_binding": "other"}]}))
 
-        core.abilities.revoke(agent, ToolRef("ghrah.core", "0.1.0", "session_info"))
+        core.abilities.revoke(agent, ToolRef("ghrah.core", "0.1.0", "branch_info"))
         assert not core.abilities.binding_snapshot(agent)["bindings"]
 
         db_core = core.abilities._db
@@ -76,7 +76,14 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         """)
         with pytest.raises(sqlite3.IntegrityError, match="fail default"):
             api.create(**complete)
-        for table in ("agents", "sessions", "ability_grants", "project_agent_sources"):
+        for table in (
+            "agents",
+            "action_chain_branches",
+            "action_chain_nodes",
+            "agent_configuration_seeds",
+            "ability_grants",
+            "project_agent_sources",
+        ):
             assert db_core.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == (
                 2 if table == "ability_grants" else 1
             )
@@ -92,7 +99,7 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         assert [
             item["name"]
             for item in core.abilities.binding_snapshot(receipt.value["agent_id"])["bindings"]
-        ] == ["ask", "session_info"]
+        ] == ["ask", "branch_info"]
 
 
 def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
@@ -156,7 +163,7 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         assert grants == (ToolRef("ghrah.core", "0.1.0", "end_task"),)
 
 
-def test_project_session_reads_page_history_and_check_agent_and_room(tmp_path):
+def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
     project_id, room_id, other_room_id = "a" * 32, "b" * 32, "c" * 32
     with open_core(tmp_path / "core.sqlite3") as core:
         template = AgentTemplate("template")
@@ -166,68 +173,68 @@ def test_project_session_reads_page_history_and_check_agent_and_room(tmp_path):
         other_agent, _ = core.agents.create_project_agent(
             ProjectAgentSource(project_id, "2" * 32, "second", 1, 1, 0), template, tuple
         )
-        (independent,) = core.agents.sessions(agent_id)
-        session, _ = core.agents.ensure_room_session(project_id, agent_id, room_id)
-        foreign, _ = core.agents.ensure_room_session(project_id, other_agent, room_id)
-        for index in range(20):
-            core.agents.create_session(agent_id, f"独立会话 {index}")
+        room = RoomAddress(project_id, room_id)
+        independent, seeded = core.contexts.ensure_default_branch(agent_id)
+        assert not seeded
+        member, _ = core.contexts.ensure_default_branch(agent_id, room=room)
+        foreign, _ = core.contexts.ensure_default_branch(other_agent, room=room)
+        extra = [
+            core.contexts.create_branch(agent_id, f"独立分支 {index}", f"branch-{index}")[0]
+            for index in range(20)
+        ]
 
         api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
         scope = {"project_id": project_id, "agent_id": agent_id}
-        first = api.sessions(**scope)
-        second = api.sessions(**scope, cursor=first.value["next_cursor"])
+        first = api.branch_directory(**scope)
+        second = api.branch_directory(**scope, cursor=first.value["next_cursor"])
         assert first.reported_effect == second.reported_effect == "NO_EFFECT"
         assert len(first.value["items"]) == 20 and second.value["next_cursor"] is None
-        sessions = [*first.value["items"], *second.value["items"]]
-        assert {item["session_id"] for item in sessions} == {
-            item.session_id for item in core.agents.sessions(agent_id)
+        branches = [*first.value["items"], *second.value["items"]]
+        assert {item["branch_id"] for item in branches} == {
+            member.branch_id,
+            independent.branch_id,
+            *(item["branch_id"] for item in extra),
         }
-        assert {item["session_id"] for item in sessions if item["room_id"] == room_id} == {
-            session.session_id
-        }
+        assert [item["branch_id"] for item in branches if item["room_id"] == room_id] == [
+            member.branch_id
+        ]
+        assert all("session_id" not in item for item in branches)
 
-        target = core.messages.default_target(agent_id, session.session_id)
+        target = BranchTarget(agent_id, member.branch_id)
         for index in range(21):
             core.messages.accept_external_many(
-                "viewer",
-                (target,),
-                Submission(f"turn-{index}", f"第 {index} 轮"),
-                room=RoomAddress(project_id, room_id),
+                "viewer", (target,), Submission(f"turn-{index}", f"第 {index} 轮"), room=room
             )
         core.messages.accept_external_many(
             "viewer",
             (target,),
-            Submission("wrong-room", "不在会话绑定的 Room"),
+            Submission("wrong-room", "不在分支绑定的 Room"),
             room=RoomAddress(project_id, other_room_id),
         )
         core.messages.accept_external_many(
             "viewer",
-            (core.messages.default_target(agent_id, independent.session_id),),
-            Submission("independent", "独立会话输入"),
+            (BranchTarget(agent_id, independent.branch_id),),
+            Submission("independent", "独立分支输入"),
         )
-        recent = api.session_history(**scope, session_id=session.session_id, room_id=room_id)
-        earlier = api.session_history(
-            **scope,
-            session_id=session.session_id,
-            room_id=room_id,
-            before=recent.value["next_before"],
-        )
+        address = {**scope, "branch_id": member.branch_id, "room_id": room_id}
+        recent = api.branch_transcript(**address)
+        earlier = api.branch_transcript(**address, before=recent.value["next_before"])
         assert recent.reported_effect == earlier.reported_effect == "NO_EFFECT"
-        assert [turn["text"] for turn in earlier.value["turns"] + recent.value["turns"]] == [
-            f"第 {index} 轮" for index in range(21)
-        ]
+        turns = earlier.value["turns"] + recent.value["turns"]
+        assert [turn["text"] for turn in turns] == [f"第 {index} 轮" for index in range(21)]
+        assert all("session_id" not in turn for turn in turns)
         assert earlier.value["next_before"] is None
         assert (
-            api.session_history(**scope, session_id=independent.session_id).value["turns"][0][
+            api.branch_transcript(**scope, branch_id=independent.branch_id).value["turns"][0][
                 "text"
             ]
-            == "独立会话输入"
+            == "独立分支输入"
         )
-        for session_id, room in (
-            (foreign.session_id, room_id),
-            (session.session_id, None),
-            (session.session_id, other_room_id),
-            (independent.session_id, room_id),
+        for branch_id, requested_room in (
+            (foreign.branch_id, room_id),
+            (member.branch_id, None),
+            (member.branch_id, other_room_id),
+            (independent.branch_id, room_id),
         ):
-            with pytest.raises(CoreError, match="会话不存在"):
-                api.session_history(**scope, session_id=session_id, room_id=room)
+            with pytest.raises(CoreError, match="分支不属于"):
+                api.branch_transcript(**scope, branch_id=branch_id, room_id=requested_room)

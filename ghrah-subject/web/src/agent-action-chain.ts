@@ -1,7 +1,7 @@
 import type { PropType } from "vue";
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
-import type { BranchUsage, ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
+import type { BranchRoomScope, BranchUsage, ChainBranch, ChainNode } from "./agent-manager-client.ts";
 import { agentManagerApi, chainNodeLabel, forkedBranch } from "./agent-manager-client.ts";
 import { renderUsage } from "./agent-branch-compaction.ts";
 import type { ManagementApi } from "./api.ts";
@@ -9,7 +9,7 @@ import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts"
 
 const scopeProps = {
   api: { type: Object as PropType<ManagementApi>, required: true },
-  scope: { type: Object as PropType<SessionScope>, required: true },
+  scope: { type: Object as PropType<BranchRoomScope>, required: true },
 } as const;
 
 const modelFailures: Readonly<Record<string, string>> = {
@@ -171,13 +171,13 @@ export const BranchHistory = defineComponent({
           const first = members.find((node) => node.kind === "turn_started");
           const chosen = end ?? members[0];
           if (!chosen) return null;
-          const at = new Date(chosen.recorded_at);
+          const at = chosen.recorded_at === null ? null : new Date(chosen.recorded_at);
           return h("li", { key: id }, h("button", {
             type: "button", "aria-pressed": selectedTurn.value === id, onClick: () => select(chosen.node_id),
           }, [
             chainNodeLabel(chosen),
             first && end ? "" : chosen.turn_id ? " · 历史片段" : "",
-            Number.isNaN(at.getTime()) ? "" : " · " + at.toLocaleString("zh-CN"),
+            at === null || Number.isNaN(at.getTime()) ? "" : " · " + at.toLocaleString("zh-CN"),
           ]));
         })),
       page.data.value.next !== null && h("button", {
@@ -198,7 +198,7 @@ export const BranchHistory = defineComponent({
           submit(event, (data) => create.run("project-agent-chain-fork", {
             ...props.scope, branch_id: props.branch.branch_id, node_id, terminal_only,
             name: fieldValue(data, "name"),
-          }, (value) => emit("forked", forkedBranch(value, props.scope, node_id)), true));
+          }, (value) => emit("forked", forkedBranch(value, node_id)), true));
         },
       }, [
         h("label", ["分支名称", h("input", { name: "name", maxlength: 128, required: true })]),

@@ -96,10 +96,8 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
             )
             await call(_AGENT + "ability-grant", {**agent, "ref": _WRITE})
 
-            async def configure(session_id, endpoint):
-                scope = {**agent, "session_id": session_id}
-                (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
-                scope["branch_id"] = branch["branch_id"]
+            async def configure(room_id, branch_id, endpoint):
+                scope = {**agent, "room_id": room_id, "branch_id": branch_id}
                 before = await call(_AGENT + "branch-configuration", scope)
                 await call(
                     _AGENT + "branch-configure",
@@ -112,8 +110,8 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
                     },
                 )
 
-            await configure(second_session.session_id, "verified-text")
-            await configure(tool_session["session_id"], "fixture-model")
+            await configure(second.room_id, second_session.branch_id, "verified-text")
+            await configure(tool_room, tool_session["default_branch_id"], "fixture-model")
             await call(
                 _AGENT + "execution-configure",
                 {**agent, "configured_slots": 2, "expected_revision": 0},

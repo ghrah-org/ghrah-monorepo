@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from aiohttp import ClientSession, web
-from ghrah.communication.records import DeliveryState, DeliveryTarget, RoomAddress
+from ghrah.communication.records import BranchTarget, DeliveryState, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from project_execution_fixture import ROOT, model_edition
@@ -142,7 +142,7 @@ async def _create_agent(call, workspace: Path | None):
         rooms.append(
             (
                 RoomAddress(project_id, room_id),
-                DeliveryTarget(agent["agent_id"], member["session_id"]),
+                BranchTarget(agent["agent_id"], member["default_branch_id"]),
             )
         )
     return scope, rooms
@@ -288,7 +288,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                 room, target = rooms[room_index]
                 receipt = core.messages.accept_external_many(
                     "viewer",
-                    (core.messages.default_target(target.agent_id, target.session_id),),
+                    (target,),
                     Submission(f"request-{count}", text),
                     room=room,
                 )
@@ -350,11 +350,13 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             assert outcomes["重启继续"].reply.text == "模型回复：重启继续"
             terminal_nodes = {}
             for _, target in rooms:
-                (branch,) = core.action_chains.branches(target.agent_id, target.session_id)
-                nodes = core.action_chains.history(
-                    target.agent_id, target.session_id, branch.branch_id
+                nodes = core.action_chains.history(target.agent_id, target.branch_id)
+                assert (
+                    nodes[0].node_id
+                    == core.action_chains.configuration(
+                        target.agent_id, target.branch_id
+                    ).head_node_id
                 )
-                assert nodes[0].node_id == branch.head_node_id
                 assert nodes[-1].kind == "root"
                 assert [node.parent_node_id for node in nodes[:-1]] == [
                     node.node_id for node in nodes[1:]
@@ -412,7 +414,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room_a, session), (room_b, _)) = await _create_agent(call, workspace)
-            session_scope = {**agent, "session_id": session.session_id}
+            session_scope = {**agent, "room_id": room_a.room_id, "branch_id": session.branch_id}
             (main,) = (await call("project/project-agent-chain-branches", session_scope))["items"]
             room = {**agent, "room_id": room_a.room_id}
             other_room = {**agent, "room_id": room_b.room_id}
@@ -598,13 +600,9 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 original["branch_id"],
                 branch_id,
             }
-        with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db, db:
-            db.execute(
-                "UPDATE room_members SET default_branch_id = NULL WHERE room_id = ?",
-                (room_b.room_id,),
-            )
         async with _edition(manifest, {}) as call:
-            assert "default_branch_id" not in await member(call, room_b.room_id)
+            recovered = await member(call, room_b.room_id)
+            assert recovered["default_branch_id"] == other_delivery["branch_id"]
             restored = await call(
                 "/api/project-room/messages",
                 {

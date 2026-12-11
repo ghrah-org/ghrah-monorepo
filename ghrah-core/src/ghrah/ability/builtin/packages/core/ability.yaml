@@ -5,7 +5,7 @@ identity:
   name: core
   version: 0.1.0
 title: Core
-description: Session-level abilities owned by the runtime itself — conversation, task completion, discovery, skill loading, history recall, and introspection.
+description: Agent and branch abilities owned by the runtime itself — conversation, task completion, discovery, skill loading, history recall, and introspection.
 members:
 - namespace: ghrah
   name: core
@@ -608,13 +608,13 @@ members:
     path: ghrah/core/operations/search_tools.py
 - namespace: ghrah
   name: core
-  member: ghrah.core.session_info
+  member: ghrah.core.branch_info
   type: operation
   version: null
   ability_type: kernel
   data:
-    title: Session Info
-    description: Read-only introspection of the runtime environment (deployment mode, allowed roots, HITL parameters), current session, and cluster members.
+    title: Branch Info
+    description: Read-only introspection of the runtime environment (deployment mode, allowed roots, HITL parameters), current branch, and cluster members.
     input_schema:
       additionalProperties: false
       properties: {}
@@ -665,41 +665,41 @@ members:
           - hitl_consecutive_timeout_limit
           - hitl_degraded_timeout
           type: object
-        SessionAgentOutput:
+        BranchAgentOutput:
           additionalProperties: false
-          description: 当前 Agent 与活动会话。
+          description: 当前 Agent 与活动分支。
           properties:
             name:
               description: Agent name
               type: string
-            session_id:
+            branch_id:
               anyOf:
               - type: string
               - type: 'null'
               default: null
-              description: Active session id
+              description: Active branch id
             active_branch_id:
               anyOf:
               - type: string
               - type: 'null'
               default: null
               description: Active branch id
-            session_error:
+            branch_error:
               anyOf:
               - type: string
               - type: 'null'
               default: null
-              description: Why the active session could not be read
-            session:
+              description: Why the active branch could not be read
+            branch:
               anyOf:
               - type: string
               - type: 'null'
               default: null
-              description: Why session fields are absent when context is not wired
+              description: Why branch fields are absent when context is not wired
           required:
           - name
           type: object
-        SessionClusterMemberOutput:
+        ClusterMemberOutput:
           additionalProperties: false
           description: 集群成员的公开记录。
           properties:
@@ -738,14 +738,14 @@ members:
           - tags
           - created_at
           type: object
-        SessionClusterOutput:
+        ClusterOutput:
           additionalProperties: false
           description: 集群段：列出成员，或在列举失败时只带 error。
           properties:
             members:
               anyOf:
               - items:
-                  $ref: '#/$defs/SessionClusterMemberOutput'
+                  $ref: '#/$defs/ClusterMemberOutput'
                 type: array
               - type: 'null'
               default: null
@@ -774,11 +774,11 @@ members:
           description: Where the environment snapshot came from
           type: string
         agent:
-          $ref: '#/$defs/SessionAgentOutput'
-          description: Current agent and session
+          $ref: '#/$defs/BranchAgentOutput'
+          description: Current agent and branch
         cluster:
           anyOf:
-          - $ref: '#/$defs/SessionClusterOutput'
+          - $ref: '#/$defs/ClusterOutput'
           - type: 'null'
           description: Cluster members, an error object, or null when the supervisor is not wired
       required:
@@ -800,7 +800,7 @@ members:
       on_revoke: drain
       retry: never
     expose: true
-    path: ghrah/core/operations/session_info.py
+    path: ghrah/core/operations/branch_info.py
 - namespace: ghrah
   name: core
   member: ghrah.core.unbind_member

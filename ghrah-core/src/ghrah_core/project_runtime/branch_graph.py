@@ -1,4 +1,4 @@
-"""在 Branch 读面连接 Agent 的逻辑空根与各存储范围的历史。"""
+"""在 Branch 读面连接 Agent 的逻辑空根与 Branch 历史。"""
 
 from dataclasses import asdict
 
@@ -28,24 +28,23 @@ def init_data(agent_id: str) -> dict:
     }
 
 
-def node_data(node: ActionNode, agent_id: str | None) -> dict:
-    """保留物理节点标识，在新读面将各存储根接到 Agent 的逻辑根。"""
+def node_data(node: ActionNode, agent_id: str) -> dict:
+    """保留物理节点标识，在新读面将物理根接到 Agent 的逻辑根。"""
     result = {**asdict(node), "sequence": str(node.sequence)}
-    if agent_id is not None:
-        del result["session_id"]
-        if node.kind == "root":
-            result["parent_node_id"] = init_id(agent_id)
+    del result["agent_id"]
+    if node.kind == "root":
+        result["parent_node_id"] = init_id(agent_id)
     return result
 
 
 def history_items(
-    rows: tuple[ActionNode, ...], *, limit: int, before: int | None, agent_id: str | None
+    rows: tuple[ActionNode, ...], *, limit: int, before: int | None, agent_id: str
 ) -> tuple[list[dict], str | None]:
     """使逻辑根只在分支历史末页出现，并参与相同的分页上限。"""
     items = [node_data(row, agent_id) for row in rows[:limit]]
     if len(rows) > limit:
         return items, items[-1]["sequence"]
-    if agent_id is not None and before != 0:
+    if before != 0:
         if len(items) == limit:
             return items, items[-1]["sequence"]
         items.append(init_data(agent_id))

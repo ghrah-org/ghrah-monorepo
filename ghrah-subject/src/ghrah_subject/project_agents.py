@@ -7,7 +7,14 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 
-from ghrah_core.project_runtime.manager_contract import MANAGER_ACTIONS, TURN_ADMISSION
+from ghrah_core.project_runtime.manager_contract import (
+    BRANCH_CREATE,
+    BRANCH_DEFAULT,
+    BRANCH_DIRECTORY,
+    BRANCH_TRANSCRIPT,
+    MANAGER_ACTIONS,
+    TURN_ADMISSION,
+)
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
@@ -31,11 +38,16 @@ MEMBER = (
     "project_agent_stop",
 )
 USAGE = "project_agent_usage"
-SESSION_LIST = "project_agent_sessions"
-SESSION_HISTORY = "project_agent_session_history"
-SESSION_READS = (SESSION_LIST, SESSION_HISTORY)
 BASE_BROWSER_ACTIONS = (*COLLECTION, *MEMBER, DELETE)
-ACTIONS = (*BASE_BROWSER_ACTIONS, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION)
+ACTIONS = (
+    *BASE_BROWSER_ACTIONS,
+    USAGE,
+    *MANAGER_ACTIONS,
+    BRANCH_CREATE,
+    BRANCH_DIRECTORY,
+    BRANCH_TRANSCRIPT,
+    TURN_ADMISSION,
+)
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
 
@@ -125,11 +137,9 @@ class ProjectAgents:
             self.start,
             self.stop,
             self.usage,
-            self.sessions,
-            self.session_history,
         )
         return {
-            **dict(zip((*COLLECTION, *MEMBER, USAGE, *SESSION_READS), methods, strict=True)),
+            **dict(zip((*COLLECTION, *MEMBER, USAGE), methods, strict=True)),
             **self._manager.handlers(),
         }
 
@@ -145,8 +155,6 @@ class ProjectAgents:
             finally:
                 await self._caller.close(handle)
         except RemoteError as exc:
-            if exc.code == "SESSION_NOT_FOUND":
-                raise SubjectError("NOT_FOUND", "Agent 的会话不存在") from exc
             if exc.code in ("BRANCH_NOT_FOUND", "NODE_NOT_FOUND"):
                 raise SubjectError("NOT_FOUND", str(exc)) from exc
             if exc.code in {
@@ -193,20 +201,16 @@ class ProjectAgents:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果格式无效")
         return result
 
-    async def room_session(
-        self, project_id: str, room_id: str, agent_id: str, session_id: str | None
-    ) -> tuple[str, str]:
-        """建立或核对 Core 会话，并取得已确认归属的主分支地址。"""
+    async def room_default_branch(self, project_id: str, room_id: str, agent_id: str) -> str:
+        """向 Core 请求核定成员的默认投递分支。"""
         scope = {"project_id": project_id, "room_id": room_id, "agent_id": agent_id}
-        if session_id is not None:
-            scope["session_id"] = session_id
-        receipt = await self._core("project_room_session", scope)
-        if any(receipt.get(key) != value for key, value in scope.items()):
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 会话回执归属不符")
+        receipt = await self._core(BRANCH_DEFAULT, scope)
+        if receipt.get("room_id") != room_id:
+            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执归属不符")
         try:
-            return resource_id(receipt.get("session_id")), resource_id(receipt.get("branch_id"))
+            return resource_id(receipt.get("branch_id"))
         except SubjectError as exc:
-            raise ProviderFault("CORE_UNAVAILABLE", "Core 会话回执无效") from exc
+            raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执无效") from exc
 
     async def create(
         self,
@@ -329,7 +333,7 @@ class ProjectAgents:
                 **runtime,
                 "busy": occupied > 0 if occupied is not None else None,
                 "turn_id": turn,
-                "executing_session_id": core.get("executing_session_id") if matching else None,
+                "executing_branch_id": core.get("executing_branch_id") if matching else None,
                 "occupied_slots": occupied,
                 "turn_slots": core.get("turn_slots") if matching else None,
                 "wait_reason": (
@@ -342,50 +346,6 @@ class ProjectAgents:
             },
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
-
-    async def sessions(self, *, project_id: str, agent_id: str, cursor: str | None = None) -> dict:
-        """列出已确认 Project 归属的会话，按持久绑定取得 Room 名称。"""
-        self._store.get(project_id=project_id, agent_id=agent_id)
-        result = await self._core(
-            SESSION_LIST,
-            {
-                "project_id": project_id,
-                "agent_id": agent_id,
-                "cursor": cursor,
-            },
-        )
-        items = []
-        for item in result["items"]:
-            session_id, room_id = item["session_id"], item["room_id"]
-            room = self._rooms.agent_session_room(project_id, agent_id, session_id)
-            if room_id == (room["room_id"] if room else None):
-                items.append(
-                    {
-                        "session_id": session_id,
-                        "name": room["name"] if room else item["name"],
-                        "room": room,
-                    }
-                )
-        return {"items": items, "next_cursor": result["next_cursor"]}
-
-    async def session_history(
-        self,
-        *,
-        project_id: str,
-        agent_id: str,
-        session_id: str,
-        before: str | None = None,
-        branch_id: str | None = None,
-    ) -> dict:
-        """按持久 Room 绑定转发展示会话或分支对话。"""
-        return await self._manager.session_read(
-            SESSION_HISTORY,
-            project_id=project_id,
-            agent_id=agent_id,
-            session_id=session_id,
-            before=before,
-            **({"branch_id": branch_id} if branch_id is not None else {}),
-        )
 
     async def usage(
         self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None

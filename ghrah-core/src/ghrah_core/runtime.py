@@ -12,7 +12,7 @@ from ghrah.ability.records import ToolRef
 from ghrah.agents.ask import ASK_KIND, ask_answers
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.turn_executor import TurnSignal
-from ghrah.communication.records import DeliveryState
+from ghrah.communication.records import BranchTarget, DeliveryState, TurnRecord
 from ghrah.communication.submission import Submission
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
@@ -36,7 +36,7 @@ SCHEMES = [
         "name": "runtime",
         "contract": "ghrah.core.runtime/v1",
         "actions": [
-            "open_session",
+            "open_branch",
             "grant_tool",
             "bind_tool",
             "run_turn",
@@ -68,12 +68,15 @@ class Runtime:
     async def invoke(self, principal: str, action: str, args: dict) -> ProviderResult:
         """把受权 Scheme 请求投影到现有 Core 应用服务。"""
         match action:
-            case "open_session":
+            case "open_branch":
                 args = fields(args, "name", "request_id")
-                session, changed = self.core.contexts.create(
+                branch, changed = self.core.contexts.create_branch(
                     self._agent, args["name"], args["request_id"]
                 )
-                return ProviderResult(session, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+                return ProviderResult(
+                    {key: value for key, value in branch.items() if key != "agent_id"},
+                    "EFFECT_OCCURRED" if changed else "NO_EFFECT",
+                )
             case "grant_tool":
                 ref = tool_ref(fields(args, "ref")["ref"])
                 changed = self.core.abilities.grant(self._agent, ref)
@@ -93,23 +96,25 @@ class Runtime:
                 return ProviderResult(asdict(binding), "NO_EFFECT" if exists else "EFFECT_OCCURRED")
             case "run_turn":
                 return await self._submit(
-                    principal, fields(args, "session_id", "request_id", "text")
+                    principal, fields(args, "branch_id", "request_id", "text")
                 )
             case "read_turn":
                 turn = self.core.messages.turn(self._agent, fields(args, "turn_id")["turn_id"])
                 return ProviderResult(asdict(turn), "NO_EFFECT")
             case "read_human_input":
-                args = fields(args, "session_id", "turn_id")
+                args = fields(args, "branch_id", "turn_id")
+                turn = self._input_turn(args["branch_id"], args["turn_id"])
                 request = self.core.messages.human_inputs.latest(
-                    self._agent, args["session_id"], args["turn_id"], kind=ASK_KIND
+                    self._agent, turn.delivery.branch_id, turn.turn_id, kind=ASK_KIND
                 )
                 return ProviderResult(request, "NO_EFFECT")
             case "respond_human_input":
-                args = fields(args, "session_id", "turn_id", "request_id", "answers")
+                args = fields(args, "branch_id", "turn_id", "request_id", "answers")
+                turn = self._input_turn(args["branch_id"], args["turn_id"])
                 result, changed = self.core.messages.human_inputs.respond(
                     None,
                     self._agent,
-                    args["session_id"],
+                    turn.delivery.branch_id,
                     args["request_id"],
                     args["answers"],
                     kind=ASK_KIND,
@@ -119,15 +124,19 @@ class Runtime:
                 self._wake.set()
                 return ProviderResult(result, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
             case "tool_configuration":
-                session = fields(args, "session_id")["session_id"]
-                target = self.core.messages.default_target(self._agent, session)
-                result = self.core.contexts.configuration(self._agent, session, target.branch_id)
-                return ProviderResult(result, "NO_EFFECT")
+                branch_id = fields(args, "branch_id")["branch_id"]
+                self.core.action_chains.require_scope(self._agent, branch_id, None)
+                result = self.core.contexts.configuration(self._agent, branch_id)
+                return ProviderResult(
+                    {key: value for key, value in result.items() if key != "agent_id"},
+                    "NO_EFFECT",
+                )
         raise CoreError("INVALID_ARGUMENT", "未知的 Core Runtime 操作")
 
     async def _submit(self, principal: str, args: dict) -> ProviderResult:
         sender = hashlib.sha256(principal.encode()).hexdigest()
-        target = self.core.messages.default_target(self._agent, args["session_id"])
+        target = BranchTarget(self._agent, args["branch_id"])
+        self.core.action_chains.require_scope(self._agent, target.branch_id, None)
         submission = Submission(args["request_id"], args["text"])
         async with self._turns:
             receipt = self.core.messages.accept_external(sender, target, submission)
@@ -138,6 +147,12 @@ class Runtime:
                 turn = self.core.messages.turn(self._agent, turn.turn_id)
                 changed = True
             return ProviderResult(asdict(turn), "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+
+    def _input_turn(self, branch_id: str, turn_id: str) -> TurnRecord:
+        turn = self.core.messages.turn(self._agent, turn_id)
+        if turn.delivery.branch_id != branch_id or turn.message.room is not None:
+            raise CoreError("NOT_FOUND", "该独立分支没有此人类输入请求")
+        return turn
 
     async def _input_available(self, kind: str) -> bool:
         return kind == ASK_KIND and self._can_answer

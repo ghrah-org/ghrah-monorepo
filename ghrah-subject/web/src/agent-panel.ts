@@ -4,8 +4,8 @@ import { defineComponent, h, nextTick, onMounted, onUnmounted, ref, shallowRef, 
 import { AgentCreation } from "./agent-creation.ts";
 import { AgentAbilities } from "./agent-abilities.ts";
 import { agentCard, agentFilters, agentPhaseLabel } from "./agent-directory.ts";
-import { AgentSessions } from "./agent-sessions.ts";
-import type { AgentSessionSections } from "./agent-sessions.ts";
+import { AgentBranches } from "./agent-branches.ts";
+import type { AgentBranchSections } from "./agent-branches.ts";
 import { AgentUsage } from "./agent-usage.ts";
 import { AgentWorkspace } from "./agent-workspace.ts";
 import { ModelOptionFields, readModelOptions } from "./agent-model-options.ts";
@@ -36,7 +36,7 @@ interface Detail extends ProjectAgent {
     instance_id?: string | null;
     error?: string | null;
     busy: boolean | null;
-    executing_session_id?: string | null;
+    executing_branch_id?: string | null;
     occupied_slots?: number | null;
     turn_slots?: number | null;
     wait_reason?: string | null;
@@ -94,6 +94,7 @@ const AgentDefaultConfiguration = defineComponent({
             source: "新建空白分支时采用这些默认值。",
           }),
           h("label", ["系统提示词", h("textarea", {
+            "aria-label": "系统提示词",
             name: "prompt", rows: 8, defaultValue: core.system_prompt, readonly: !props.editable,
           })]),
           props.editable && h("button", { type: "submit", disabled: busy }, "保存新分支默认配置"),
@@ -110,9 +111,10 @@ export const AgentPanel = defineComponent({
     archived: { type: Boolean, required: true },
     deleteEnabled: Boolean,
     usageEnabled: Boolean,
-    sessionsEnabled: Boolean,
+    branchReadEnabled: Boolean,
     actionChainEnabled: Boolean,
     contextWriteEnabled: Boolean,
+    branchForkEnabled: Boolean,
     roomDefaultBranchWrite: Boolean,
     branchUpdateEnabled: Boolean,
     branchConfigurationEnabled: Boolean,
@@ -274,7 +276,7 @@ export const AgentPanel = defineComponent({
       const busy = command.busy.value;
       const configRevision = state.phase === "ready" ? state.details?.config_revision : undefined;
       const turns = [...(state.active_turns ?? []), ...(state.suspended_turns ?? [])].filter(isTurnControlTarget);
-      function sections({ configuration, sessions, usesBranch }: Partial<AgentSessionSections> = {}) {
+      function sections({ configuration, sessions, usesBranch }: Partial<AgentBranchSections> = {}) {
         return [
           h("section", { class: "project-agent-block", "aria-label": "Agent 概览" }, [
             h("h4", current.name),
@@ -406,13 +408,14 @@ export const AgentPanel = defineComponent({
           ]),
         ];
       }
-      if (!props.sessionsEnabled) return sections();
-      return h(AgentSessions, {
+      if (!props.branchReadEnabled) return sections();
+      return h(AgentBranches, {
         key: item.agent_id, host: props.host, api: props.api, projectId: item.project_id, agentId: item.agent_id,
-        executingSessionId: state.executing_session_id,
-        executionKnown: !error.value && (state.busy === false || !!state.executing_session_id),
+        executingBranchId: state.executing_branch_id,
+        executionKnown: !error.value && (state.busy === false || !!state.executing_branch_id),
         actionChainEnabled: props.actionChainEnabled,
         contextEditable: editable && props.contextWriteEnabled,
+        forkEditable: editable && props.branchForkEnabled,
         roomDefaultBranchEditable: editable && props.roomDefaultBranchWrite,
         branchUpdateEnabled: editable && props.branchUpdateEnabled,
         branchConfigurationEnabled: props.branchConfigurationEnabled,

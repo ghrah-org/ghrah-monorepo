@@ -96,16 +96,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const agent = { project_id, agent_id };
     const addRoom = async (name: string, request_id: string) => {
       const { room_id } = await project("room-create", { project_id, request_id, name });
-      const { session_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
-      return { room_id, session_id };
+      const { default_branch_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
+      return { room_id, default_branch_id };
     };
     const first = await addRoom("问答 Room", "first");
     const other = await addRoom("独立 Room", "other");
     await project("project-agent-ability-grant", { ...agent, ref: ask });
     await project("project-agent-ability-bind", { ...agent, ref: ask, name: "ask" });
-    const session = { ...agent, session_id: first.session_id };
-    const { items: [branch] } = await project("project-agent-chain-branches", session);
-    const branchScope = { ...session, branch_id: branch.branch_id };
+    const branchScope = { ...agent, room_id: first.room_id, branch_id: first.default_branch_id };
     const baseline = await project("project-agent-branch-configuration", branchScope);
     await project("project-agent-branch-configure", {
       ...branchScope, request_id: "ask", expected_head: baseline.head_node_id,

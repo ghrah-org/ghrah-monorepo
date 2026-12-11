@@ -45,7 +45,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     });
     const identity = { project_id, agent_id };
     const { room_id } = await project("room-create", { project_id, request_id: "room", name: "运行记录" });
-    const { session_id } = await project("room-member-add", { ...identity, room_id, expected_revision: 0 });
+    const { default_branch_id } = await project("room-member-add", { ...identity, room_id, expected_revision: 0 });
     const firstRun = await project("project-agent-start", identity);
     const readAgent = () => project("project-agent-get", identity);
     async function send(text: string) {
@@ -57,7 +57,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       return delivery.turn_id as string;
     }
     const firstTurn = await send("停止前执行");
-    const scope = { ...identity, session_id };
+    const scope = { ...identity, room_id, branch_id: default_branch_id };
     const { items: [main] } = await project("project-agent-chain-branches", scope);
 
     async function openHistory(view: Page) {

@@ -17,7 +17,7 @@ const opened = "2026-11-26T02:00:00Z";
 const now = Date.parse(opened) + 6000;
 const turn = ref<TurnCardView>({
   turn_id: "turn-1",
-  session_id: "session-1",
+  branch_id: "session-1",
   agent_name: "agent-1",
   turn_index: 1,
   opened_at: opened,

@@ -24,7 +24,7 @@ DEFAULT_WAIT_SECONDS = 24 * 60 * 60
 MAX_INPUT_BYTES = 4096
 type ResponseNormalizer = Callable[[dict, object], JsonValue]
 _REQUESTS = """SELECT h.*, d.agent_id, d.delivery_id, d.state,
-                      m.project_id, m.room_id, d.session_id, c.call_id
+                      m.project_id, m.room_id, d.branch_id, c.call_id
                FROM human_input_requests h
                JOIN turns t ON t.turn_id = h.turn_id
                JOIN deliveries d USING (delivery_id)
@@ -32,7 +32,7 @@ _REQUESTS = """SELECT h.*, d.agent_id, d.delivery_id, d.state,
                JOIN managed_tool_calls c
                    ON c.turn_id = h.turn_id AND c.model_step = h.model_step
                                             AND c.position = h.position"""
-_SCOPE = "m.project_id IS ? AND m.room_id IS ? AND d.agent_id = ? AND d.session_id = ?"
+_SCOPE = "m.project_id IS ? AND m.room_id IS ? AND d.agent_id = ?"
 
 
 def _payload(value: JsonValue) -> str:
@@ -142,18 +142,18 @@ class HumanInputs:
             )
         }
 
-    def latest(self, agent_id: str, session_id: str, turn_id: str, *, kind: str) -> dict:
-        """读取指定独立会话轮次最近一次请求及其原工具调用标识。"""
+    def latest(self, agent_id: str, branch_id: str, turn_id: str, *, kind: str) -> dict:
+        """读取指定独立分支轮次最近一次请求及其原工具调用标识。"""
         identifier(turn_id, "轮次")
-        identifier(session_id, "会话")
+        identifier(branch_id, "分支")
         row = self._db.execute(
             _REQUESTS
-            + f""" WHERE h.turn_id = ? AND h.kind = ? AND {_SCOPE}
+            + f""" WHERE h.turn_id = ? AND h.kind = ? AND {_SCOPE} AND d.branch_id = ?
                    ORDER BY h.model_step DESC, h.position DESC LIMIT 1""",
-            (turn_id, kind, None, None, agent_id, session_id),
+            (turn_id, kind, None, None, agent_id, branch_id),
         ).fetchone()
         if row is None:
-            raise CoreError("NOT_FOUND", "该独立会话没有此人类输入请求")
+            raise CoreError("NOT_FOUND", "该独立分支没有此人类输入请求")
         return {
             **{
                 key: row[key]
@@ -166,7 +166,7 @@ class HumanInputs:
         self,
         room: RoomAddress | None,
         agent_id: str,
-        session_id: str,
+        branch_id: str | None,
         request_id: str,
         response: object,
         *,
@@ -174,9 +174,10 @@ class HumanInputs:
         normalize: ResponseNormalizer,
         turn_id: str | None = None,
     ) -> tuple[dict, bool]:
-        """按会话与渠道结算原请求，重复提交返回原结果。"""
+        """按请求地址与原消息渠道结算，重复提交返回原结果。"""
         identifier(request_id, "人类输入请求")
-        identifier(session_id, "会话")
+        if room is None or branch_id is not None:
+            identifier(branch_id, "分支")
         if room is None or turn_id is not None:
             identifier(turn_id, "轮次")
         scope = (room.project_id, room.room_id) if room is not None else (None, None)
@@ -184,11 +185,12 @@ class HumanInputs:
             row = self._db.execute(
                 _REQUESTS
                 + f""" WHERE h.request_id = ? AND h.kind = ? AND {_SCOPE}
+                           AND (? IS NULL OR d.branch_id = ?)
                            AND (? IS NULL OR h.turn_id = ?)""",
-                (request_id, kind, *scope, agent_id, session_id, turn_id, turn_id),
+                (request_id, kind, *scope, agent_id, branch_id, branch_id, turn_id, turn_id),
             ).fetchone()
             if row is None:
-                raise CoreError("NOT_FOUND", "该渠道或会话没有此人类输入请求")
+                raise CoreError("NOT_FOUND", "该渠道或分支没有此人类输入请求")
             current = row["status"]
             if current in ("expired", "orphaned"):
                 return {"request_id": request_id, "status": current}, False

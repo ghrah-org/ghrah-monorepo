@@ -125,7 +125,7 @@ class ModelUsage:
         return node_id
 
     def record_compaction(
-        self, through: TurnRecord, reply: MeteredReply, *, branch_id: str | None = None
+        self, through: TurnRecord, reply: MeteredReply, *, branch_id: str
     ) -> None:
         """记录压缩调用的用量，分支压缩归于实际发起压缩的分支。"""
         self._record(through, reply, "compaction", 0, branch_id)
@@ -136,22 +136,21 @@ class ModelUsage:
         reply: MeteredReply,
         purpose: str,
         execution_generation: int,
-        branch_id: str | None,
+        branch_id: str,
     ) -> None:
         usage = reply.usage
         self._db.execute(
             """
             INSERT INTO model_usage (
-                call_id, agent_id, session_id, turn_id, room_id, endpoint, model, purpose,
+                call_id, agent_id, turn_id, room_id, endpoint, model, purpose,
                 recorded_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                 execution_generation, branch_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(call_id) DO NOTHING
             """,
             (
                 reply.call_id,
                 turn.delivery.agent_id,
-                turn.delivery.session_id,
                 turn.turn_id,
                 turn.message.room.room_id if turn.message.room else None,
                 reply.endpoint,
@@ -179,17 +178,15 @@ class ModelUsage:
             for row in rows
         }
 
-    def visible(
-        self, agent_id: str, session_id: str, head: str | None, turn_id: str | None = None
-    ) -> dict:
+    def visible(self, agent_id: str, head: str | None, turn_id: str | None = None) -> dict:
         """按调用标识统计父链可见的对话回执及分支已采用的摘要回执。"""
         with read_snapshot(self._db):
-            prefixes = ActionNodes(self._db).prefix_heads(session_id, head)
+            prefixes = ActionNodes(self._db).prefix_heads(agent_id, head)
             bounds = json.dumps({key: node.sequence for key, node in prefixes.items()})
             totals = self._db.execute(
                 f"""WITH bounds AS (SELECT key AS branch_id, value AS sequence FROM json_each(?))
                     SELECT {TOTALS} FROM model_usage
-                    WHERE agent_id = ? AND session_id = ? AND call_id IN (
+                    WHERE agent_id = ? AND call_id IN (
                         SELECT n.call_id FROM bounds b JOIN action_chain_nodes n USING (branch_id)
                         WHERE n.sequence <= b.sequence AND (
                             n.kind = 'model_replied' AND (? IS NULL OR n.turn_id = ?)
@@ -200,7 +197,7 @@ class ModelUsage:
                         JOIN action_archive_model_receipts r USING (branch_id)
                         WHERE r.sequence <= b.sequence AND (? IS NULL OR r.turn_id = ?)
                     )""",
-                (bounds, agent_id, session_id, turn_id, turn_id, turn_id, turn_id, turn_id),
+                (bounds, agent_id, turn_id, turn_id, turn_id, turn_id, turn_id),
             ).fetchone()
         return dict(totals)
 

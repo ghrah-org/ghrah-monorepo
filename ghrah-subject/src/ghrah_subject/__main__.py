@@ -32,7 +32,7 @@ from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
+from .project_agents import BASE_BROWSER_ACTIONS
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
@@ -146,11 +146,8 @@ async def run() -> None:
         usage_enabled = bool(agent_routes) and AGENT_USAGE in observer_actions
         if usage_enabled:
             browser_actions.append(AGENT_USAGE)
-        sessions_enabled = bool(agent_routes) and set(SESSION_READS) <= set(observer_actions)
-        if sessions_enabled:
-            browser_actions.extend(SESSION_READS)
         manager_actions, manager_flags = manager_browser_grants(
-            bool(agent_routes), set(observer_actions), sessions_enabled
+            bool(agent_routes), set(observer_actions)
         )
         browser_actions.extend(manager_actions)
         workspace_read, workspace_write = WORKSPACE_CONFIG
@@ -479,7 +476,6 @@ async def run() -> None:
                         "agent_delete": DELETE in observer_actions,
                         "agent_workspace": workspace_access,
                         "agent_usage": usage_enabled,
-                        "agent_sessions": sessions_enabled,
                         **manager_flags,
                         "room_chat": room_chat_enabled,
                         "room_default_branch_write": room_chat_enabled and set_default,
@@ -503,7 +499,7 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )
-            recovery = asyncio.create_task(protocol.recover_agent_deletions())
+            recovery = asyncio.create_task(protocol.recover())
             try:
                 await provider.serve()
             finally:

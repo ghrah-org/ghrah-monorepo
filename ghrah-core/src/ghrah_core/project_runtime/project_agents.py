@@ -6,16 +6,16 @@ from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentRun, AgentSession, AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentRun, AgentTemplate, ProjectAgentSource
 from ghrah.agents.execution_policy import SlotLimits
-from ghrah.communication.records import DeliveryTarget, RoomAddress
+from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
 
-from .agent_manager import AgentManager, branch_storage_scope, session_room
+from .agent_manager import AgentManager
 from .agent_messages import AgentMessages
 from .branch_graph import init_id
 from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE, CORE_SEND
@@ -23,6 +23,7 @@ from .creation_policy import CreationPolicy, request_fingerprint
 from .manager_contract import (
     BRANCH_DIRECTORY,
     BRANCH_LIFECYCLE_ACTIONS,
+    BRANCH_TRANSCRIPT,
     EXECUTION_CONFIGURE,
     MANAGER_ACTIONS,
 )
@@ -34,11 +35,8 @@ _AGENT_ACTIONS = (
     "project_agent_get",
     "project_agent_configure",
     "project_agent_model",
-    "project_room_session",
     "project_agent_usage",
-    "project_agent_sessions",
-    "project_agent_session_history",
-    "project_agent_branch_transcript",
+    BRANCH_TRANSCRIPT,
 )
 ACTIONS = (
     *_AGENT_ACTIONS,
@@ -82,10 +80,7 @@ class ProjectAgents:
                     self.get,
                     self.configure,
                     self.model,
-                    self.room_session,
                     self.usage,
-                    self.sessions,
-                    self.session_history,
                     self.branch_transcript,
                 ),
                 strict=True,
@@ -187,15 +182,13 @@ class ProjectAgents:
         else:
             occupied, wait_reason = self._execution.scheduling_status(run)
         policy = self._core.agents.execution_policy(agent_id, self._slot_limits)
-        turn_id, session_id = (
-            (active[0].turn_id, active[0].delivery.session_id) if len(active) == 1 else (None, None)
-        )
+        current = active[0] if len(active) == 1 else None
         return ProviderResult(
             {
                 **asdict(agent),
                 **source,
-                "turn_id": turn_id,
-                "executing_session_id": session_id,
+                "turn_id": current.turn_id if current else None,
+                "executing_branch_id": current.delivery.branch_id if current else None,
                 "occupied_slots": occupied,
                 "turn_slots": policy.effective_slots,
                 "execution_policy": policy.wire(),
@@ -240,61 +233,6 @@ class ProjectAgents:
             "NO_EFFECT",
         )
 
-    def sessions(
-        self, *, project_id: str, agent_id: str, cursor: str | None = None
-    ) -> ProviderResult:
-        """为已核定 Project 的 Agent 分页读取会话目录。"""
-        self._core.agents.project_agent(_id(project_id), _id(agent_id))
-        rows = self._core.agents.session_page(
-            agent_id, after=_id(cursor) if cursor is not None else "", limit=PAGE_SIZE + 1
-        )
-        items = []
-        for session in rows[:PAGE_SIZE]:
-            scope = session.room_scope
-            if scope is None or scope[0] == project_id:
-                items.append(
-                    {
-                        "session_id": session.session_id,
-                        "name": session.name,
-                        "room_id": scope[1] if scope else None,
-                    }
-                )
-        return ProviderResult(
-            {
-                "items": items,
-                "next_cursor": rows[PAGE_SIZE - 1].session_id if len(rows) > PAGE_SIZE else None,
-            },
-            "NO_EFFECT",
-        )
-
-    def session_history(
-        self,
-        *,
-        project_id: str,
-        agent_id: str,
-        session_id: str,
-        room_id: str | None = None,
-        before: str | None = None,
-        branch_id: str | None = None,
-    ) -> ProviderResult:
-        """按已核定的 Agent、会话和分支读取持久轮次。"""
-        scope = session_room(
-            self._core,
-            _id(project_id),
-            _id(agent_id),
-            _id(session_id),
-            _id(room_id) if room_id is not None else None,
-        )
-        return turn_page(
-            self._core.messages.session_turns(
-                DeliveryTarget(agent_id, session_id),
-                RoomAddress(*scope) if scope else None,
-                before=history_before(before),
-                limit=PAGE_SIZE + 1,
-                branch_id=branch_id,
-            )
-        )
-
     def branch_directory(
         self,
         *,
@@ -302,21 +240,23 @@ class ProjectAgents:
         agent_id: str,
         room_id: str | None = None,
         cursor: str | None = None,
+        branch_id: str | None = None,
     ) -> ProviderResult:
-        """按 Agent 或指定 Room 分页读取不含 Session 的分支目录。"""
+        """按 Agent、Room 或确切的分支地址读取目录。"""
         self._core.agents.project_agent(project_id, agent_id)
-        storage_scope = None
-        if room_id is not None:
-            storage_scope = self._core.agents.room_session(project_id, agent_id, room_id).session_id
+        room = RoomAddress(project_id, _id(room_id)) if room_id is not None else None
         rows = self._core.action_chains.directory(
-            agent_id, after=cursor, limit=PAGE_SIZE + 1, session_id=storage_scope
+            agent_id,
+            after=cursor,
+            limit=PAGE_SIZE + 1,
+            room=room,
+            branch_id=branch_id,
         )
         items = []
-        for branch, session_name in rows[:PAGE_SIZE]:
-            room = AgentSession(agent_id, branch.session_id, session_name).room_scope
+        for branch, owner_room_id in rows[:PAGE_SIZE]:
             item = asdict(branch)
-            del item["session_id"]
-            items.append({**item, "room_id": room[1] if room else None})
+            del item["agent_id"]
+            items.append({**item, "room_id": owner_room_id})
         next_cursor = items[-1]["branch_id"] if len(rows) > PAGE_SIZE else None
         return ProviderResult(
             {"items": items, "next_cursor": next_cursor, "init_node_id": init_id(agent_id)},
@@ -333,19 +273,15 @@ class ProjectAgents:
         before: str | None = None,
     ) -> ProviderResult:
         """分页读取一条分支可见的对话。"""
-        session_id = branch_storage_scope(
-            self._core, project_id, agent_id, branch_id, room_id, None
-        )
+        self._core.agents.project_agent(project_id, agent_id)
         room = RoomAddress(project_id, room_id) if room_id is not None else None
         return turn_page(
-            self._core.messages.session_turns(
-                DeliveryTarget(agent_id, session_id),
+            self._core.messages.branch_turns(
+                BranchTarget(agent_id, branch_id),
                 room,
                 before=history_before(before),
                 limit=PAGE_SIZE + 1,
-                branch_id=branch_id,
-            ),
-            legacy=False,
+            )
         )
 
     def usage(
@@ -355,29 +291,6 @@ class ProjectAgents:
         self._core.agents.project_agent(_id(project_id), _id(agent_id))
         room = _id(room_id) if room_id is not None else None
         return ProviderResult(self._core.usage.summary(agent_id, window, room), "NO_EFFECT")
-
-    def room_session(
-        self, *, project_id: str, room_id: str, agent_id: str, session_id: str | None = None
-    ) -> ProviderResult:
-        """建立 Room 投递地址，或核对存量会话并取回同一主分支。"""
-        if session_id is None:
-            room = RoomAddress(_id(project_id), _id(room_id))
-            branch, changed = self._core.contexts.ensure_default_branch(_id(agent_id), room=room)
-            session_id, branch_id = branch.session_id, branch.branch_id
-        else:
-            session_room(self._core, project_id, agent_id, session_id, room_id)
-            target = self._core.messages.default_target(agent_id, session_id)
-            branch_id, changed = target.branch_id, False
-        return ProviderResult(
-            {
-                "project_id": project_id,
-                "room_id": room_id,
-                "agent_id": agent_id,
-                "session_id": session_id,
-                "branch_id": branch_id,
-            },
-            "EFFECT_OCCURRED" if changed else "NO_EFFECT",
-        )
 
     def retire(self, *, project_id: str, agent_id: str, finish: bool) -> ProviderResult:
         """由受信 Subject 请求创建删除屏障或在离线时收尾。"""

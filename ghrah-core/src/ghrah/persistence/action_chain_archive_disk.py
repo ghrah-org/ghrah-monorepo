@@ -139,8 +139,9 @@ def _backup(db: sqlite3.Connection, database: Path, destination: Path) -> Path:
         with closing(sqlite3.connect(snapshot)) as target:
             db.backup(target)
             target.execute("PRAGMA journal_mode=DELETE")
-            _check_sqlite(target)
-            _check_files(target, database, snapshot)
+            with target:
+                _check_files(target, database, snapshot)
+                _check_sqlite(target)
         _fsync(snapshot)
         sync_archive_directory(staging)
         if destination.exists():

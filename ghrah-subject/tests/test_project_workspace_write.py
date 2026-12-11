@@ -6,7 +6,6 @@ from dataclasses import asdict
 import pytest
 from aiohttp import web
 from ghrah.ability.system_entries import EXECUTE_TOOL
-from ghrah.persistence.action_chain_schema import upgrade_controlled_action_chain
 from ghrah.persistence.schema import SCHEMA_VERSION
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
@@ -18,11 +17,8 @@ _RESPOND = "/api/project-room/respond"
 _REF = {"package": "ghrah.fs", "version": "0.1.0", "member": "write_file"}
 
 
-@pytest.mark.parametrize(
-    "version", [18, 20, None], ids=["v18-direct", "v20-direct", "managed-dispatch"]
-)
-async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(tmp_path, version):
-    forwarded = version is None
+@pytest.mark.parametrize("forwarded", [False, True])
+async def test_room_workspace_write_approval_restarts_and_revalidates(tmp_path, forwarded):
     model_name = EXECUTE_TOOL.member if forwarded else _REF["member"]
     tool_wire = {"name": model_name, **({"target_ref": _REF} if forwarded else {})}
     workspace = tmp_path / "workspace"
@@ -145,16 +141,14 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
             ]
             assert [value for call_id, value in observed if call_id == prompt] == [result]
 
-        async def select_write_tool(call, session_id):
-            scope = {**agent, "session_id": session_id}
-            (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
-            scope["branch_id"] = branch["branch_id"]
+        async def select_write_tool(call, room, branch_id):
+            scope = {**agent, "room_id": room.room_id, "branch_id": branch_id}
             baseline = await call(_AGENT + "branch-configuration", scope)
             await call(
                 _AGENT + "branch-configure",
                 {
                     **scope,
-                    "request_id": f"select-{session_id}",
+                    "request_id": f"select-{branch_id}",
                     "expected_head": baseline["head_node_id"],
                     "configuration": {
                         **baseline["configuration"],
@@ -174,7 +168,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
                 await call(_AGENT + "ability-grant", {**agent, "ref": asdict(EXECUTE_TOOL)})
             else:
                 await call(_AGENT + "ability-bind", {**agent, "ref": _REF, "name": "write_file"})
-            await select_write_tool(call, session.session_id)
+            await select_write_tool(call, room, session.branch_id)
             denied, response = await wait_for_approval(call, "拒绝")
             assert not (workspace / "denied").exists()
             await _wait_state(database, await send(call, "独立轮次", other), "completed")
@@ -195,7 +189,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
             await finish(call, denied, "拒绝", {"error": "APPROVAL_DENIED"})
             assert not (workspace / "denied").exists()
 
-            await select_write_tool(call, other_session.session_id)
+            await select_write_tool(call, other, other_session.branch_id)
             waiting, waiting_response = await wait_for_approval(call, "重启后答复", other)
             original, response = await wait_for_approval(call, "批准")
             await call(_AGENT + "stop", agent)
@@ -205,31 +199,6 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
             assert not (workspace / "approved").exists()
 
         with closing(sqlite3.connect(database)) as db, db:
-            # v18 工具工作树尚无并发、分支压缩和 RoomLog 表。
-            if version == 18:
-                for table in (
-                    "room_history_archives",
-                    "agent_execution_policies",
-                    "branch_compaction_requests",
-                    "branch_summary_versions",
-                    "branch_context_observations",
-                ):
-                    db.execute(f"DROP TABLE {table}")
-                db.execute("DROP INDEX model_usage_by_branch")
-                db.execute("ALTER TABLE model_usage DROP COLUMN branch_id")
-                db.execute("DROP TRIGGER action_chain_check_turn")
-                db.execute("DROP TRIGGER action_chain_settle_turn")
-                upgrade_controlled_action_chain(db)
-            elif version == 20:
-                # v20 的旧继续入口可预约未答的轮次，批准记录仍处于待答状态。
-                db.execute(
-                    "UPDATE deliveries SET state = 'resume_queued', error = NULL "
-                    "WHERE delivery_id = ?",
-                    (waiting["delivery_id"],),
-                )
-            if version is not None:
-                db.execute("ALTER TABLE managed_tool_calls DROP COLUMN target_ref")
-                db.execute(f"PRAGMA user_version = {version}")
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
         async with _edition(manifest, {}) as call:
@@ -246,7 +215,7 @@ async def test_room_workspace_write_approval_upgrades_restarts_and_revalidates(t
                     **{
                         key: restored[key]
                         for key in (
-                            "session_id",
+                            "room_id",
                             "branch_id",
                             "delivery_id",
                             "turn_id",

@@ -72,24 +72,23 @@ class AgentMessages:
     async def send_managed(
         self, context: ProviderContext, /, *, project_id: str, address: dict, arguments: dict
     ) -> ProviderResult:
-        """持有 Subject 准入锁核对原会话和收件人，再由 Core 原子验权提交。"""
+        """持有 Subject 准入锁核对发件分支的 Room 准入和收件人，再由 Core 原子验权提交。"""
         if context.principal != CORE_PRINCIPAL:
             raise SubjectError("ACCESS_DENIED", "受管消息入口仅供 Core 使用")
         if not isinstance(address, dict) or not isinstance(arguments, dict):
             raise SubjectError("INVALID_ARGUMENT", "受管定向消息格式无效")
         sender = resource_id(address.get("agent_id"))
-        session = resource_id(address.get("session_id"))
+        resource_id(address.get("branch_id"))
+        room_id = address.get("room_id")
         target = resource_id(arguments.get("target_agent_id"))
         resource_id(arguments.get("branch_id"))
         self._agents.writable(project_id, sender)
         self._agents.writable(project_id, target)
         self._access.require_instance(project_id, sender, resource_id(address.get("instance_id")))
-        room = self._rooms.agent_session_room(project_id, sender, session)
-        if room is not None and (
-            room["archived"]
-            or not self._rooms.agent_session_room(project_id, sender, session, active=True)
-        ):
-            raise SubjectError("ROOM_READ_ONLY", "发件 Room 已归档或移除该 Agent")
+        if room_id is not None:
+            room = self._rooms.agent_room_delivery(project_id, sender, resource_id(room_id))
+            if room is None or room["archived"] or not room["active"]:
+                raise SubjectError("ROOM_READ_ONLY", "发件 Room 已归档或移除该 Agent")
         return await call_message_port(
             self._caller,
             context,

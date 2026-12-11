@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { start, writeAgentconfManifest } from "./observer-runtime.ts";
 
-test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 会话", async ({
+test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 分支", async ({
   page,
   request,
 }) => {
@@ -115,13 +115,12 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
       active: true,
       revision: 1,
     });
-    expect(first.session_id).toMatch(/^[a-f0-9]{32}$/);
+    expect(first).not.toHaveProperty("session_id");
     expect(first.default_branch_id).toMatch(/^[a-f0-9]{32}$/);
     expect(await add(1)).toEqual(first);
     expect((await read()).items).toEqual([
       {
         agent_id,
-        session_id: first.session_id,
         default_branch_id: first.default_branch_id,
         archived: false,
         name: "成员",
@@ -146,7 +145,6 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
       room_id: second.room_id,
       expected_revision: 0,
     });
-    expect(distinct.session_id).not.toBe(first.session_id);
     expect(distinct.default_branch_id).not.toBe(first.default_branch_id);
 
     const removed = page.waitForResponse((response) =>
@@ -165,7 +163,7 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
     await expect(roomRow.getByText("暂无成员", { exact: true })).toBeVisible();
     expect((await read()).items).toEqual([]);
     expect((await read(true)).items).toMatchObject([
-      { session_id: first.session_id, active: false },
+      { default_branch_id: first.default_branch_id, active: false },
     ]);
 
     await runtime.stop();
@@ -179,7 +177,7 @@ test("Room 只接收本项目的 Agent，重启与重新加入保留同一 Room 
     });
     expect(await archived.json()).toMatchObject({ error: "ROOM_ARCHIVED" });
     expect((await read()).items).toMatchObject([
-      { session_id: first.session_id, active: true },
+      { default_branch_id: first.default_branch_id, active: true },
     ]);
 
     await page.goto(runtime.url);

@@ -132,9 +132,9 @@ class Core:
         """以领取绑定的模型和精确取消信号执行一轮。"""
         return await self._executor.execute(claim, model, signal, human_input=human_input)
 
-    def active_session(self, run: AgentRun) -> str | None:
-        """读取当前工具调用所在的会话。"""
-        return self._executor.active_session(run)
+    def active_branch(self, run: AgentRun) -> str | None:
+        """读取当前工具调用所在的分支。"""
+        return self._executor.active_branch(run)
 
     def active_reply(self, run: AgentRun) -> tuple[str, str] | None:
         """读取轮次中当前和上一次模型可见回复。"""
@@ -173,8 +173,7 @@ def open_core(
         messages.action_chains.nodes.archives.recover()
         messages.human_inputs.maintain(recover=True)
         usage = ModelUsage(db)
-        contexts = ContextOperations(db, agents, messages, abilities, usage)
-        contexts.recover()
+        contexts = ContextOperations(db, agents, messages, abilities)
         recover_branch_compactions(db)
         compactions = BranchCompactions(db, messages.action_chains, usage)
         try:

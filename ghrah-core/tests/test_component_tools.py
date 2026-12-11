@@ -15,6 +15,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
+from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -245,12 +246,12 @@ async def test_component_host_uses_real_turn_authorization_and_ledger(tmp_path):
         assert not core.abilities.explain(agent, REF).allowed
         core.abilities.grant(agent, REF)
         binding = core.abilities.bind(agent, "echo", REF)
-        context, _ = core.contexts.create(agent, "组件工具", "create")
-        session = context["session_id"]
+        context, _ = core.contexts.create_branch(agent, "组件工具", "create")
+        session = context["branch_id"]
         run = core.agents.attach_run(agent, "instance")
 
         async def roundtrip(key, model):
-            target = core.messages.default_target(agent, session)
+            target = BranchTarget(agent, session)
             core.messages.accept_external("viewer", target, Submission(key, "Echo"))
             claim = core.claim_next(run, 1)
             assert claim is not None
@@ -277,11 +278,12 @@ async def test_component_host_uses_real_turn_authorization_and_ledger(tmp_path):
         assert offline.declaration == online.declaration
         ref, address, arguments = host.calls[0]
         assert (ref, arguments) == (REF, {"value": "sample"})
-        assert (address.agent_id, address.instance_id, address.session_id) == (
+        assert (address.agent_id, address.instance_id, address.branch_id) == (
             agent,
             run.instance_id,
-            session,
+            claim.turn.delivery.branch_id,
         )
+        assert address.room_id is None
         assert (address.turn_id, address.binding_id) == (claim.turn.turn_id, binding.binding_id)
 
         await roundtrip("bad-input", Loopback({"error": "INVALID_TOOL_ARGUMENTS"}, arguments={}))

@@ -22,7 +22,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
-from ghrah.communication.records import TurnControlCommand
+from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -72,9 +72,9 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
         with pytest.raises(CoreError, match="自动声明"):
             core.abilities.bind(agent, "dispatch_alias", EXECUTE_TOOL)
         core.abilities.bind(agent, "echo_alias", SECOND_REF)
-        session = core.contexts.create(agent, "发现工具", "create")[0]["session_id"]
-        target = core.messages.default_target(agent, session)
-        scope = agent, session, target.branch_id
+        session = core.contexts.create_branch(agent, "发现工具", "create")[0]["branch_id"]
+        target = BranchTarget(agent, session)
+        scope = agent, target.branch_id
         base = core.contexts.configuration(*scope)
         core.contexts.configure(
             *scope, base["head_node_id"], {**base["configuration"], "tool_mode": "override"}, "set"
@@ -156,8 +156,8 @@ async def test_managed_dispatch_checks_scope_and_both_live_grants(tmp_path, with
         agent = core.agents.create("Agent", "worker").agent_id
         for ref in (DIALOGUE, EXECUTE_TOOL, REF):
             core.abilities.grant(agent, ref)
-        session = core.contexts.create(agent, "工具范围", "create")[0]["session_id"]
-        target = core.messages.default_target(agent, session)
+        session = core.contexts.create_branch(agent, "工具范围", "create")[0]["branch_id"]
+        target = BranchTarget(agent, session)
         run = core.agents.attach_run(agent, "worker")
         core.messages.accept_external("viewer", target, Submission("request", "读取"))
         claim = core.claim_next(run, 1)
@@ -215,8 +215,8 @@ async def test_managed_dispatch_never_replays_an_interrupted_call(tmp_path):
         agent = core.agents.create("Agent", "worker").agent_id
         for ref in (EXECUTE_TOOL, DIALOGUE, REF):
             core.abilities.grant(agent, ref)
-        session = core.contexts.create(agent, "暂停测试", "create")[0]["session_id"]
-        target = core.messages.default_target(agent, session)
+        session = core.contexts.create_branch(agent, "暂停测试", "create")[0]["branch_id"]
+        target = BranchTarget(agent, session)
         run = core.agents.attach_run(agent, "worker")
         turn = core.messages.accept_external("viewer", target, Submission("request", "调用")).turn
         claim = core.claim_next(run, 1)

@@ -11,10 +11,9 @@ def test_usage_deduplicates_calls_and_survives_interruption_and_reopen(tmp_path,
     monkeypatch.setattr(model_usage, "time", lambda: now - 2 * 86_400)
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("计量测试", "worker")
-        (session,) = core.agents.sessions(agent.agent_id)
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(agent.agent_id, session.session_id),
+            core.messages.default_target(agent.agent_id),
             Submission("msg", "测试用量"),
         )
         claim = core.messages.claim(core.agents.attach_run(agent.agent_id, "model-run"))

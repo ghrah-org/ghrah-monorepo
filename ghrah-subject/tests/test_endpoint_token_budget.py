@@ -68,7 +68,7 @@ async def test_declared_endpoint_window_is_enforced_before_the_http_dialogue(tmp
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room, session), (other_room, _)) = await _create_agent(call, workspace)
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             baseline = await call(_AGENT + "branch-configuration", scope)

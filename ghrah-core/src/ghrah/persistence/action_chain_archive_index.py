@@ -92,7 +92,7 @@ class IndexReader:
     def __init__(self, region: Region, *, agent_id: str) -> None:
         if not 0 < region.length <= MAX_INDEX_BYTES:
             raise ArchiveError("归档索引文件长度无效")
-        directory, self._data_start = read_directory(region, _MAGIC)
+        directory, self._data_start, _ = read_directory(region, _MAGIC)
         if not agent_id or directory.text() != agent_id:
             raise ArchiveError("归档索引 Agent 不符")
         count, page_count = directory.unpack(_COUNTS)

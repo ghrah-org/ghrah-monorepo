@@ -22,7 +22,7 @@ export type ActivityPhase =
 export interface TurnCardView {
   readonly turn_id: string;
   readonly agent_name: string;
-  readonly session_id: string;
+  readonly branch_id: string;
   readonly status: TurnStatus;
   readonly turn_index: number;
   readonly opened_at: string;
@@ -110,7 +110,7 @@ export interface ActionNode {
 }
 
 export interface TurnDetailView {
-  readonly turn: Pick<TurnCardView, "turn_id" | "agent_name" | "session_id">;
+  readonly turn: Pick<TurnCardView, "turn_id" | "agent_name" | "branch_id">;
   readonly nodes: readonly ActionNode[];
   readonly steps_before?: number;
   readonly next_before_node_id?: string | null;

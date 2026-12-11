@@ -21,7 +21,7 @@ _DEDICATED = {
     ("ghrah.core", name)
     for name in (
         "conversation",
-        "session_info",
+        "branch_info",
         "bind_member",
         "unbind_member",
         "end_task",

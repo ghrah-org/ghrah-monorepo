@@ -69,7 +69,7 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
         assert run == run_a
         receipt = core.messages.send_from(
             claim_a,
-            (core.messages.default_target(b.agent_id, session_b.session_id),),
+            (core.messages.default_target(b.agent_id),),
             Submission("from-a", arguments["text"]),
         )
         return {"accepted": receipt.turns[0].message.message_id}
@@ -104,8 +104,6 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
     ):
         a = core.agents.create("甲", "worker")
         b = core.agents.create("乙", "worker")
-        (session_a,) = core.agents.sessions(a.agent_id)
-        (session_b,) = core.agents.sessions(b.agent_id)
         run_a = core.agents.attach_run(a.agent_id, "run-a")
         run_b = core.agents.attach_run(b.agent_id, "run-b")
         core.abilities.catalog.install(PACKAGE)
@@ -121,7 +119,7 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
 
         core.messages.accept_external(
             "room",
-            core.messages.default_target(a.agent_id, session_a.session_id),
+            core.messages.default_target(a.agent_id),
             Submission("first", "ping"),
         )
         claim_a = core.messages.claim(run_a)
@@ -130,7 +128,7 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
         turn_b = await core.run_next(run_b, RecipientModel())
         assert turn_b.reply.text == "PONG"
         assert turn_b.reply.reply_to == turn_b.message.message_id
-        assert core.messages.sent(a.agent_id, session_a.session_id) == (turn_b,)
+        assert core.messages.sent(core.messages.default_target(a.agent_id)) == (turn_b,)
 
 
 async def test_revocation_while_model_is_awaiting_prevents_effect(tmp_path):
@@ -153,14 +151,13 @@ async def test_revocation_while_model_is_awaiting_prevents_effect(tmp_path):
         tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),), tools={ECHO: echo}
     ) as core:
         agent = core.agents.create("甲", "worker")
-        (session,) = core.agents.sessions(agent.agent_id)
         run = core.agents.attach_run(agent.agent_id, "run")
         core.abilities.catalog.install(PACKAGE)
         core.abilities.grant(agent.agent_id, ECHO)
         stale_tool = core.abilities.bind(agent.agent_id, "echo", ECHO)
         core.messages.accept_external(
             "room",
-            core.messages.default_target(agent.agent_id, session.session_id),
+            core.messages.default_target(agent.agent_id),
             Submission("first", "调用工具"),
         )
         async with asyncio.TaskGroup() as tasks:
@@ -207,7 +204,6 @@ async def test_hard_pause_preserves_unconfirmed_tool_result_without_replaying_ef
         closing(AbilityLibrary(core, None, core_tools)),
     ):
         agent = core.agents.create("工具测试", "worker").agent_id
-        (session,) = core.agents.sessions(agent)
         core.abilities.catalog.install(PACKAGE)
         core.abilities.grant(agent, ECHO)
         core.abilities.grant(agent, ToolRef("ghrah.core", "0.1.0", "conversation"))
@@ -215,7 +211,7 @@ async def test_hard_pause_preserves_unconfirmed_tool_result_without_replaying_ef
         run = core.agents.attach_run(agent, "instance")
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(agent, session.session_id),
+            core.messages.default_target(agent),
             Submission("test", "工具"),
         )
         claim = core.messages.claim(run, slots=2)

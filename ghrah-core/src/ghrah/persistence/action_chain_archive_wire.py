@@ -1,4 +1,4 @@
-"""ActionChain v1 归档的受限二进制区间和校验。"""
+"""ActionChain 归档的受限二进制区间和校验。"""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -88,21 +88,23 @@ def text(value: str | None) -> bytes:
     return _LENGTH.pack(len(data)) + data
 
 
-def header(magic: bytes, directory: bytes) -> bytes:
+def header(magic: bytes, directory: bytes, *, version: int = VERSION) -> bytes:
     """编码版本、目录长度及 SHA-256。"""
     if len(directory) > MAX_DIRECTORY:
         raise ArchiveError("归档目录长度超限")
-    return HEADER.pack(magic, VERSION, len(directory), sha256(directory).digest()) + directory
+    return HEADER.pack(magic, version, len(directory), sha256(directory).digest()) + directory
 
 
-def read_directory(region: Region, magic: bytes) -> tuple[Decoder, int]:
-    """验证容器类型、版本和目录校验，返回数据区的起点。"""
+def read_directory(
+    region: Region, magic: bytes, *, versions: tuple[int, ...] = (VERSION,)
+) -> tuple[Decoder, int, int]:
+    """验证容器头并返回目录、数据区起点和格式版本。"""
     kind, version, length, digest = HEADER.unpack(region.read(0, HEADER.size))
-    if kind != magic or version != VERSION:
+    if kind != magic or version not in versions:
         raise ArchiveError("归档文件类型或版本不受支持")
     if length > MAX_DIRECTORY:
         raise ArchiveError("归档目录长度超限")
     directory = region.read(HEADER.size, length)
     if sha256(directory).digest() != digest:
         raise ArchiveError("归档目录校验失败")
-    return Decoder(directory), HEADER.size + length
+    return Decoder(directory), HEADER.size + length, version

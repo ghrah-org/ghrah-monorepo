@@ -201,13 +201,12 @@ class ArchiveCatalog:
             ),
         )
 
-    def node(self, agent: str, node_id: str, *, session: str | None = None) -> ActionNode | None:
+    def node(self, agent: str, node_id: str) -> ActionNode | None:
         own_snapshot = not self.db.in_transaction
         if own_snapshot:
             self.db.execute("BEGIN")
         try:
-            node = self._node(agent, node_id)
-            return node if node is None or session is None or node.session_id == session else None
+            return self._node(agent, node_id)
         finally:
             if own_snapshot:
                 self.db.rollback()
@@ -235,12 +234,12 @@ class ArchiveCatalog:
                 return archive.read_node(extent, position, node_id, published_end=self.end(agent))
         return None
 
-    def history(self, agent, session, head, *, before=None, limit=20):
+    def history(self, agent, head, *, before=None, limit=20):
         self.db.execute("BEGIN")
         try:
             visible = []
             while head is not None and len(visible) < limit:
-                node = self.node(agent, head, session=session)
+                node = self.node(agent, head)
                 if node is None:
                     raise ArchiveError("所选历史缺少节点")
                 if before is None or node.sequence < before:

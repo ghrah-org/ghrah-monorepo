@@ -35,10 +35,8 @@ def retire(db: sqlite3.Connection, project_id: str, agent_id: str, *, finish: bo
                 """SELECT 1 FROM deliveries WHERE agent_id = ?
                      AND state IN ('pending', 'processing', 'paused', 'resume_queued')
                    UNION ALL SELECT 1 FROM branch_compaction_requests WHERE agent_id = ?
-                     AND state IN ('queued', 'running')
-                   UNION ALL SELECT 1 FROM context_requests WHERE agent_id = ?
-                     AND state = 'running' LIMIT 1""",
-                (agent_id, agent_id, agent_id),
+                     AND state IN ('queued', 'running') LIMIT 1""",
+                (agent_id, agent_id),
             ).fetchone():
                 raise CoreError("AGENT_BUSY", "Agent 仍有待处理轮次或压缩请求")
             db.execute("INSERT INTO retired_agents (agent_id) VALUES (?)", (agent_id,))

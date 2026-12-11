@@ -125,7 +125,7 @@ export const AbortControl = defineComponent({
     const trigger = ref<HTMLButtonElement>();
     const valid = () =>
       Boolean(
-        props.turn.turn_id && props.turn.agent_name && props.turn.session_id,
+        props.turn.turn_id && props.turn.agent_name && props.turn.branch_id,
       );
     function dismiss() {
       confirming.value = false;

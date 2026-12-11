@@ -69,7 +69,7 @@ export const ActionChainCanvas = defineComponent({
             })),
             ...layout.nodes.map(({ node, x, y }) => {
               const label = `${chainNodeLabel(node)}${node.tool_name ? ` · ${node.tool_name}` : ""}`;
-              const time = new Date(node.recorded_at).toLocaleTimeString("zh-CN");
+              const time = node.recorded_at === null ? "" : new Date(node.recorded_at).toLocaleTimeString("zh-CN");
               return h("g", {
                 key: node.node_id, class: ["ac-node", `ac-kind-${category(node)}`],
                 transform: `translate(${x}, ${y - NODE_HEIGHT / 2})`, tabindex: 0, role: "button",

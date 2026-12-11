@@ -5,29 +5,24 @@ import { BranchHistory } from "./agent-action-chain.ts";
 import { BranchCompaction } from "./agent-branch-compaction.ts";
 import { BranchConfigurationEditor } from "./agent-branch-configuration.ts";
 import { agentManagerApi, branchRecord } from "./agent-manager-client.ts";
-import type { ChainBranch, DirectoryBranch } from "./agent-manager-client.ts";
-import type { AgentSession, ManagementApi } from "./api.ts";
+import type { BranchScope, ChainBranch, DirectoryBranch } from "./agent-manager-client.ts";
+import type { ManagementApi } from "./api.ts";
 import { errorText, fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 import { AttachmentView } from "./room/attachment-view.ts";
 import type { TurnData } from "./room/turn-data.ts";
 import { turnStateLabels } from "./room/turn-data.ts";
 
-const sessionProps = {
+const branchProps = {
   host: { type: Object as PropType<ObserverHost>, required: true },
   api: { type: Object as PropType<ManagementApi>, required: true },
   projectId: { type: String, required: true },
   agentId: { type: String, required: true },
 } as const;
 
-export interface AgentSessionSections {
+export interface AgentBranchSections {
   configuration: VNodeChild;
   sessions: VNodeChild;
   usesBranch: boolean;
-}
-
-function sessionLabel(session: AgentSession) {
-  if (!session.room) return `${session.name}（独立会话）`;
-  return session.room.archived ? `${session.name}（已归档 Room）` : session.name;
 }
 
 function turnRow(turn: TurnData, host: ObserverHost, projectId: string, roomId?: string) {
@@ -49,29 +44,28 @@ function turnRow(turn: TurnData, host: ObserverHost, projectId: string, roomId?:
   ]);
 }
 
-const SessionHistory = defineComponent({
+const BranchTranscript = defineComponent({
   props: {
-    ...sessionProps,
-    session: { type: Object as PropType<AgentSession>, required: true },
-    branchId: String,
+    ...branchProps,
+    branchScope: { type: Object as PropType<BranchScope>, required: true },
+    branchLabel: { type: String, required: true },
   },
   setup(props) {
-    const history = usePage((before, signal) => props.api.agentSessionHistory(
-      props.projectId, props.agentId, props.session.session_id, before, signal, props.branchId,
-    ));
+    const api = agentManagerApi(props.api);
+    const history = usePage((before, signal) => api.transcript(props.branchScope, before, signal));
     onMounted(() => { void history.read(); });
     return () => h("section", {
-      class: "project-agent-session-history", "aria-label": "会话历史", "aria-busy": history.loading.value,
+      class: "project-agent-session-history", "aria-label": "分支对话", "aria-busy": history.loading.value,
     }, [
       h("div", { class: "project-agent-session-controls" }, [
-        h("h5", `正在查看 ${sessionLabel(props.session)}`),
+        h("h5", `正在查看 ${props.branchLabel}`),
         h("button", { type: "button", disabled: history.loading.value, onClick: () => history.read() }, "刷新历史"),
       ]),
       notice(history.error.value),
-      history.loading.value && !history.data.value.items.length && h("p", { role: "status" }, "正在读取会话历史…"),
-      !history.loading.value && !history.error.value && !history.data.value.items.length && h("p", "此会话暂无轮次。"),
-      history.data.value.items.length > 0 && h("ol", { "aria-label": "会话轮次" }, history.data.value.items.map(
-        (turn) => turnRow(turn, props.host, props.projectId, props.session.room?.room_id),
+      history.loading.value && !history.data.value.items.length && h("p", { role: "status" }, "正在读取分支对话…"),
+      !history.loading.value && !history.error.value && !history.data.value.items.length && h("p", "此分支暂无轮次。"),
+      history.data.value.items.length > 0 && h("ol", { "aria-label": "对话轮次" }, history.data.value.items.map(
+        (turn) => turnRow(turn, props.host, props.projectId, props.branchScope.room_id),
       )),
       history.data.value.next !== null && h("button", {
         type: "button", disabled: history.loading.value, onClick: () => history.read(true),
@@ -80,13 +74,14 @@ const SessionHistory = defineComponent({
   },
 });
 
-export const AgentSessions = defineComponent({
+export const AgentBranches = defineComponent({
   props: {
-    ...sessionProps,
-    executingSessionId: { type: String as PropType<string | null>, default: null },
+    ...branchProps,
+    executingBranchId: { type: String as PropType<string | null>, default: null },
     executionKnown: { type: Boolean, required: true },
     actionChainEnabled: Boolean,
     contextEditable: Boolean,
+    forkEditable: Boolean,
     roomDefaultBranchEditable: Boolean,
     branchUpdateEnabled: Boolean,
     branchConfigurationEnabled: Boolean,
@@ -96,13 +91,11 @@ export const AgentSessions = defineComponent({
     modelNames: { type: Array as PropType<string[] | null>, default: null },
     refreshVersion: { type: Number, required: true },
   },
-  slots: Object as SlotsType<{ default: AgentSessionSections }>,
+  slots: Object as SlotsType<{ default: AgentBranchSections }>,
   setup(props, { slots }) {
     const agent = { project_id: props.projectId, agent_id: props.agentId };
     const api = agentManagerApi(props.api);
-    const sessions = usePage((cursor, signal) => props.api.agentSessions(props.projectId, props.agentId, cursor, signal));
     const branches = usePage((cursor, signal) => api.branchDirectory(agent, cursor, signal));
-    const selectedSession = ref("");
     const selectedBranch = ref("");
     const retained = shallowRef<DirectoryBranch>();
     const lifetime = new AbortController();
@@ -128,7 +121,8 @@ export const AgentSessions = defineComponent({
         ?? list.find((item) => !item.archived) ?? list[0];
     });
     const scope = computed(() => branch.value && {
-      ...agent, session_id: branch.value.session_id, branch_id: branch.value.branch_id,
+      ...agent, branch_id: branch.value.branch_id,
+      ...(branch.value.delivery && { room_id: branch.value.delivery.roomId }),
     });
 
     function roomDefault(item: DirectoryBranch): boolean {
@@ -156,10 +150,9 @@ export const AgentSessions = defineComponent({
       if (controller.signal.aborted || !previous || branch.value?.branch_id !== previous.branch_id) return;
       if (!branches.data.value.items.some((row) => row.branch_id === previous.branch_id)) {
         try {
-          const result = await api.branches({ ...agent, session_id: previous.session_id }, controller.signal);
-          const current = result.items.find((item) => item.branch_id === previous.branch_id);
+          const current = await api.branch(agent, previous.branch_id, controller.signal);
           if (controller.signal.aborted || branch.value?.branch_id !== previous.branch_id) return;
-          if (current) remember({ ...previous, ...current, delivery: result.delivery });
+          if (current) remember(current);
           else retained.value = undefined;
         } catch (error) {
           if (!controller.signal.aborted) routeError.value = errorText(error, "无法刷新当前分支。");
@@ -169,10 +162,10 @@ export const AgentSessions = defineComponent({
     }
 
     const commands = useCommands(props.api, refreshBranches);
-    onMounted(() => { void (props.actionChainEnabled ? branches.read() : sessions.read()); });
+    onMounted(() => { void branches.read(); });
     onUnmounted(() => { lifetime.abort(); refreshController?.abort(); });
     watch(() => props.refreshVersion, () => {
-      void (props.actionChainEnabled ? refreshBranches() : sessions.read());
+      void refreshBranches();
     });
     watch(() => branch.value?.branch_id, () => {
       renaming.value = false;
@@ -203,20 +196,34 @@ export const AgentSessions = defineComponent({
       return [item.name, item.delivery?.name, item.archived ? "已归档" : null].filter(Boolean).join(" · ");
     }
 
-    function legacyHistory() {
-      const choices = sessions.data.value.items;
-      const session = choices.find((item) => item.session_id === selectedSession.value);
-      return h("section", { class: "project-agent-block", "aria-label": "Session 浏览" }, [
-        h("h4", "会话历史"),
-        choices.length > 0 && h("label", ["查看会话", h("select", {
-          value: selectedSession.value,
-          onChange: (event: Event) => { selectedSession.value = (event.target as HTMLSelectElement).value; },
-        }, [h("option", { value: "" }, "请选择会话"),
-          ...choices.map((entry) => h("option", { key: entry.session_id, value: entry.session_id }, sessionLabel(entry)))])]),
-        notice(sessions.error.value),
-        sessions.error.value && h("button", { type: "button", onClick: () => sessions.read() }, "重新读取会话目录"),
-        sessions.data.value.next !== null && h("button", { type: "button", onClick: () => sessions.read(true) }, "加载更多会话"),
-        session && h(SessionHistory, { ...agentProps(), key: session.session_id, session }),
+    function picker(target?: DirectoryBranch) {
+      return branchItems.value.length > 0 && h("label", ["分支", h("select", {
+        value: target?.branch_id ?? "",
+        onChange: (event: Event) => { selectedBranch.value = (event.target as HTMLSelectElement).value; },
+      }, branchItems.value.map((item) =>
+        h("option", { value: item.branch_id, key: item.branch_id }, branchLabel(item))))]);
+    }
+
+    function transcript(target: DirectoryBranch, address: BranchScope) {
+      return h(BranchTranscript, {
+        ...agentProps(), key: target.branch_id, branchScope: address,
+        branchLabel: target.delivery
+          ? target.delivery.name + (target.delivery.archived ? "（已归档 Room）" : "")
+          : target.name + "（独立分支）",
+      });
+    }
+
+    function readOnlyBranches() {
+      const target = branch.value;
+      const address = scope.value;
+      return h("section", { class: "project-agent-block", "aria-label": "分支浏览" }, [
+        h("h4", "分支对话"),
+        picker(target),
+        notice(branches.error.value),
+        branches.error.value && h("button", { type: "button", onClick: () => branches.read() }, "重新读取分支目录"),
+        branches.data.value.next !== null && h("button", { type: "button", disabled: branches.loading.value,
+          onClick: () => branches.read(true) }, "加载更多分支"),
+        target && address && transcript(target, address),
       ]);
     }
 
@@ -225,14 +232,15 @@ export const AgentSessions = defineComponent({
     }
 
     function branchActions(target: DirectoryBranch) {
-      const address = { ...agent, session_id: target.session_id, branch_id: target.branch_id };
+      const address = { ...agent, branch_id: target.branch_id,
+        ...(target.delivery && { room_id: target.delivery.roomId }) };
       const canUpdate = props.branchUpdateEnabled && !target.archived && !target.delivery?.archived;
       const currentDefault = roomDefault(target);
       return [
         h("div", { class: "project-agent-session-controls" }, [
           target.delivery && h("span", { role: "status" }, currentDefault ? "Room 默认分支 · " + target.name :
             "Room 默认分支 · " + (branchItems.value.find((row) =>
-              row.session_id === target.session_id && roomDefault(row))?.name ?? "请加载对应分支")),
+              row.delivery?.roomId === target.delivery?.roomId && roomDefault(row))?.name ?? "请加载对应分支")),
           target.delivery?.active && props.roomDefaultBranchEditable && !target.archived &&
             h("button", {
               type: "button", disabled: savingDefault.value || currentDefault || branches.loading.value,
@@ -263,7 +271,7 @@ export const AgentSessions = defineComponent({
 
     return () => {
       if (!props.actionChainEnabled) return slots.default?.({
-        configuration: null, sessions: legacyHistory(), usesBranch: false,
+        configuration: null, sessions: readOnlyBranches(), usesBranch: false,
       });
       const target = branch.value;
       const address = scope.value;
@@ -274,18 +282,14 @@ export const AgentSessions = defineComponent({
         editable: canEdit && props.branchConfigurationEditable,
         onObserved: (head) => { if (head !== target.head_node_id) remember({ ...target, head_node_id: head }); },
       });
-      const executing = branchItems.value.find((item) => item.session_id === props.executingSessionId);
+      const executing = branchItems.value.find((item) => item.branch_id === props.executingBranchId);
       const body = h("section", { class: "project-agent-block agent-chain project-agent-stack", "aria-label": "ActionChain" }, [
         h("h4", "ActionChain"),
         h("p", { role: "status" }, !props.executionKnown ? "当前执行范围未知。" :
-          props.executingSessionId ? (executing?.delivery ? "当前执行房间 · " + executing.delivery.name : "有轮次正在执行。") :
+          props.executingBranchId ? (executing?.delivery ? "当前执行房间 · " + executing.delivery.name : "有轮次正在执行。") :
             "当前没有执行中的轮次。"),
         h("div", { class: "project-agent-session-controls" }, [
-          branchItems.value.length > 0 && h("label", ["分支", h("select", {
-            value: target?.branch_id ?? "",
-            onChange: (event: Event) => { selectedBranch.value = (event.target as HTMLSelectElement).value; },
-          }, branchItems.value.map((item) =>
-            h("option", { value: item.branch_id, key: item.branch_id }, branchLabel(item))))]),
+          picker(target),
           h("button", { type: "button", disabled: branches.loading.value, onClick: refreshBranches }, "刷新 ActionChain"),
           branches.data.value.next !== null && h("button", { type: "button", disabled: branches.loading.value,
             onClick: () => branches.read(true) }, "加载更多分支"),
@@ -293,8 +297,8 @@ export const AgentSessions = defineComponent({
             onClick: () => { creating.value = !creating.value; } }, "新建分支"),
         ]),
         creating.value && props.contextEditable && h("form", { class: "project-agent-session-controls",
-          onSubmit: (event: Event) => submit(event, (data) => commands.run("project-agent-context-create", {
-            ...agent, name: fieldValue(data, "name"), named_branch: true,
+          onSubmit: (event: Event) => submit(event, (data) => commands.run("project-agent-branch-create", {
+            ...agent, name: fieldValue(data, "name"),
           }, (value) => {
             const created = branchRecord(value);
             remember({ ...created, delivery: null }, true);
@@ -314,23 +318,16 @@ export const AgentSessions = defineComponent({
             onSettled: refreshBranches,
           }),
           h(BranchHistory, {
-            key: target.branch_id, api: props.api, scope: { ...agent, session_id: target.session_id }, branch: target,
-            editable: props.contextEditable && !target.delivery?.archived,
+            key: target.branch_id, api: props.api, scope: address, branch: target,
+            editable: props.forkEditable && !target.delivery?.archived,
             onForked: (created: ChainBranch) => {
               remember({ ...target, ...created }, true);
               void refreshBranches();
             },
           }),
-          h("details", { key: target.session_id }, [
+          h("details", { key: target.branch_id }, [
             h("summary", "查看对话历史"),
-            h(SessionHistory, {
-              ...agentProps(), key: target.branch_id, branchId: target.branch_id, session: {
-                session_id: target.session_id, name: target.delivery?.name ?? target.name,
-                room: target.delivery && {
-                  room_id: target.delivery.roomId, archived: target.delivery.archived,
-                },
-              },
-            }),
+            transcript(target, address),
           ]),
         ],
       ]);

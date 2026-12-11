@@ -118,24 +118,24 @@ class BranchConfigurations:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
-    def at_node(self, branch_id: str, session_id: str, node_id: str) -> ConfigurationSnapshot:
+    def at_node(self, branch_id: str, agent_id: str, node_id: str) -> ConfigurationSnapshot:
         """沿指定节点的祖先取得最近的配置提交或历史根基线。"""
         lineage, params = ActionNodes(self._db).lineage(
-            session_id, node_id, kinds=("configuration_changed",)
+            agent_id, node_id, kinds=("configuration_changed",)
         )
         row = self._db.execute(
             lineage
             + """SELECT a.node_id AS source, 'node' AS origin, c.configuration
                  FROM ancestors a JOIN node_configurations c USING (node_id)
-                 WHERE a.session_id = ? ORDER BY a.sequence DESC LIMIT 1""",
-            (*params, session_id),
+                 WHERE a.agent_id = ? ORDER BY a.sequence DESC LIMIT 1""",
+            (*params, agent_id),
         ).fetchone()
         if row is None:
             row = self._db.execute(
-                """SELECT n.node_id AS source, s.origin, s.configuration
-                   FROM session_configuration_seeds s JOIN action_chain_nodes n USING (session_id)
-                   WHERE s.session_id = ? AND n.kind = 'root'""",
-                (session_id,),
+                """SELECT n.node_id AS source, 'default' AS origin, s.configuration
+                   FROM agent_configuration_seeds s JOIN action_chain_nodes n USING (agent_id)
+                   WHERE s.agent_id = ? AND n.kind = 'root'""",
+                (agent_id,),
             ).fetchone()
         if row is None:
             raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "分支的历史配置不可用")
@@ -147,18 +147,18 @@ class BranchConfigurations:
             BranchConfiguration.model_validate_json(row["configuration"]),
         )
 
-    def seed(self, session_id: str) -> BranchConfiguration:
-        """读取尚未生成链起点时已持久固定的会话配置。"""
+    def seed(self, agent_id: str) -> BranchConfiguration:
+        """读取尚未生成链起点时已持久固定的 Agent 根配置。"""
         row = self._db.execute(
-            "SELECT configuration FROM session_configuration_seeds WHERE session_id = ?",
-            (session_id,),
+            "SELECT configuration FROM agent_configuration_seeds WHERE agent_id = ?",
+            (agent_id,),
         ).fetchone()
         if row is None:
-            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "会话初始配置不可用")
+            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "Agent 根配置不可用")
         return BranchConfiguration.model_validate_json(row[0])
 
     def current(
-        self, branch_id: str, session_id: str, head_node_id: str, *, remember: bool = True
+        self, branch_id: str, agent_id: str, head_node_id: str, *, remember: bool = True
     ) -> ConfigurationSnapshot:
         """读当前分支头的快照，缺失或格式过期时按历史重建。"""
         row = self._db.execute(
@@ -174,7 +174,7 @@ class BranchConfigurations:
                 row["origin"],
                 BranchConfiguration.model_validate_json(row["configuration"]),
             )
-        snapshot = self.at_node(branch_id, session_id, head_node_id)
+        snapshot = self.at_node(branch_id, agent_id, head_node_id)
         if remember:
             self._remember(snapshot)
         return snapshot
