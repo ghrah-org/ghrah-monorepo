@@ -19,10 +19,11 @@ export const projectRoomStyles = `
     justify-content: space-between;
     gap: var(--spacing-3);
     min-inline-size: 0;
-    min-block-size: 3rem;
-    padding: var(--ghrah-ui-space-text-3, var(--ghrah-ui-space-control-block, 0.375rem)) var(--spacing-3);
+    min-block-size: 4rem;
+    padding: 0.75rem 1.25rem;
     box-sizing: border-box;
     border-block-end: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
+    background: var(--color-surface);
   }
 
   .project-room-header-main { min-inline-size: 0; }
@@ -34,11 +35,37 @@ export const projectRoomStyles = `
     white-space: nowrap;
   }
   .project-room-header h2 {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-2);
     font-size: var(--ghrah-ui-font-size-section-title, 1rem);
     line-height: var(--ghrah-ui-line-height-title, 1.25);
-    font-weight: 600;
+    font-weight: 700;
+  }
+  .project-room-header h2::before {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 1.75rem;
+    block-size: 1.75rem;
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--ghrah-ui-color-highlight, #5b6ee1) 16%, var(--color-surface));
+    color: var(--ghrah-ui-color-highlight, #5b6ee1);
+    content: "#";
+    font-size: 0.8125rem;
+    font-weight: 800;
   }
   .project-room-header p { color: var(--color-text-muted); font-size: var(--font-ui-note); }
+  .project-room-header p.project-room-meta {
+    display: inline-flex;
+    align-items: center;
+    inline-size: fit-content;
+    margin-block-start: var(--ghrah-ui-space-text-2, 0.25em);
+    padding: 0.0625rem 0.5rem;
+    border-radius: 999px;
+    background: var(--color-surface-2);
+    font-size: var(--ghrah-ui-font-size-caption, 0.75rem);
+  }
 
   .room-human-input, .room-human-input fieldset {
     display: grid;
@@ -81,6 +108,18 @@ export const projectRoomStyles = `
     background: var(--color-surface-2);
   }
 
+  .project-room-header > button {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: var(--font-ui-note);
+  }
+
+  .project-room-header > button:hover:not(:disabled) {
+    background: var(--color-surface-2);
+    color: var(--color-text);
+  }
+
   :is(.project-room-header, .project-room-pager) button:focus-visible {
     outline: 2px solid var(--color-selected-line);
     outline-offset: 2px;
@@ -120,6 +159,34 @@ export const projectRoomStyles = `
   .project-room-empty, .project-room-pager p { margin: 0; }
   .project-room-pager [role="alert"] { color: var(--color-danger); }
 
+  .project-room-empty {
+    justify-content: center;
+    gap: var(--spacing-3);
+    margin-block: 0;
+    padding-block: 0;
+    text-align: center;
+  }
+
+  .project-room-column:has(> .project-room-empty:only-child) {
+    display: grid;
+    min-block-size: 100%;
+    place-content: center;
+    justify-items: center;
+  }
+
+  .project-room-empty::before {
+    display: grid;
+    place-items: center;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    border: var(--ghrah-ui-border-width, 1px) solid color-mix(in srgb, var(--ghrah-ui-color-highlight, #5b6ee1) 32%, var(--color-border));
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ghrah-ui-color-highlight, #5b6ee1) 12%, var(--color-surface-2));
+    color: var(--ghrah-ui-color-highlight, #5b6ee1);
+    content: "✳";
+    font-size: 1.125rem;
+  }
+
   .room-message-row.project-room-opener {
     grid-template-columns: minmax(0, 1fr) var(--room-avatar-size);
   }
@@ -145,9 +212,10 @@ export const projectRoomStyles = `
   .project-room-opener-meta strong { color: var(--color-text); }
   .project-room-opener-text {
     margin: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-md);
-    padding: var(--spacing-2);
-    background: var(--color-surface-2);
+    border-radius: 1rem 1rem 0.25rem 1rem;
+    padding: 0.625rem 0.875rem;
+    background: var(--ghrah-ui-color-highlight, #5b6ee1);
+    color: var(--ghrah-ui-color-on-highlight, #fff);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -206,7 +274,7 @@ export const projectRoomStyles = `
     background: var(--color-warn);
   }
 
-  .project-room-composer { padding-block: 0.375rem var(--spacing-3); }
+  .project-room-composer { padding-block: 0.25rem var(--spacing-4); }
 
   .project-room-width-handle {
     position: absolute;

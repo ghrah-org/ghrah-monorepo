@@ -2,13 +2,14 @@ export const messageInputStyles = `
 @scope (.room-message-input) {
   :scope {
     display: grid;
-    gap: var(--ghrah-ui-space-text-4, 0.5em);
+    gap: var(--ghrah-ui-space-text-3, 0.375em);
     box-sizing: border-box;
     min-inline-size: 0;
     border: var(--ghrah-ui-border-width, 1px) solid var(--color-border-strong);
-    border-radius: var(--radius-chat-card);
-    padding: var(--ghrah-ui-space-text-6, 0.75em) var(--spacing-3);
+    border-radius: var(--radius-chat-card, 1rem);
+    padding: 0.75rem 0.875rem 0.5rem;
     background: var(--color-surface);
+    box-shadow: 0 0.5rem 1.5rem rgb(9 12 11 / 6%);
     color: var(--color-text);
   }
 
@@ -30,7 +31,7 @@ export const messageInputStyles = `
   textarea {
     box-sizing: border-box;
     inline-size: 100%;
-    min-block-size: 2.5rem;
+    min-block-size: 2.75rem;
     max-block-size: min(12rem, 25dvh);
     margin: 0;
     border: 0;
@@ -42,6 +43,7 @@ export const messageInputStyles = `
     color: inherit;
     resize: none;
     font: inherit;
+    font-size: var(--ghrah-ui-font-size-body, 0.875rem);
     line-height: var(--ghrah-ui-line-height-body, 1.5);
   }
 
@@ -118,12 +120,14 @@ export const messageInputStyles = `
   button[type="submit"] {
     margin-inline-start: auto;
     border-color: transparent;
-    background: var(--color-action);
-    color: var(--color-on-action);
+    background: var(--ghrah-ui-color-highlight, #5b6ee1);
+    color: var(--ghrah-ui-color-on-highlight, #fff);
     font-weight: 600;
+    box-shadow: 0 0.375rem 1rem color-mix(in srgb, var(--ghrah-ui-color-highlight, #5b6ee1) 35%, transparent);
   }
 
-  button[type="submit"]:hover:enabled { background: color-mix(in srgb, var(--color-action) 85%, var(--color-surface)); }
+  button[type="submit"]:hover:enabled { background: color-mix(in srgb, var(--ghrah-ui-color-highlight, #5b6ee1) 86%, #000); }
+  button[type="submit"]:disabled { box-shadow: none; opacity: 0.45; }
   p { margin: 0; color: var(--color-text-muted); font-size: var(--font-ui-note); overflow-wrap: anywhere; }
   p[role="alert"] { color: var(--color-danger); }
 
