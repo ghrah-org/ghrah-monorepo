@@ -59,12 +59,19 @@ async def _edition(manifest: Path, environment: dict[str, str], *, cwd: Path | N
         async with ClientSession() as session:
 
             async def call(
-                action: str, args: dict | None = None, *, expected_error: str | None = None
+                action: str,
+                args: dict | None = None,
+                *,
+                expected_error: str | None = None,
+                form=None,
             ):
                 url = (
                     f"{base}{action}" if action.startswith("/") else f"{base}/api/subject/{action}"
                 )
-                request = session.get(url) if args is None else session.post(url, json=args)
+                if form is not None:
+                    request = session.post(url, data=form)
+                else:
+                    request = session.get(url) if args is None else session.post(url, json=args)
                 async with request as response:
                     result = await response.json()
                     if expected_error is None:

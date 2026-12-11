@@ -12,6 +12,7 @@ from ghrah.communication.records import DeliveryClaim
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.channel_endpoint import DataEndpoint
+from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import DownloadSource, ProviderFault, ProviderResult
 
@@ -20,6 +21,8 @@ from .provider_calls import call_provider
 TOKEN_BYTES = 32
 ACTION = "room_model_attachment"
 MOUNT = "/scheme/message/project-room"
+_SUBJECT_READ = "room_attachment_read"
+_METADATA_KEYS = ("attachment_id", "size", "filename", "mime")
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,20 +90,27 @@ class RoomModelAssets:
             or not isinstance(arguments["attachment_id"], str)
         ):
             raise CoreError("INVALID_ARGUMENT", "附件读取参数无效")
-        attachment = arguments["attachment_id"]
-        token = arguments["token"]
+        result = await self._read(
+            domain, arguments["token"], arguments["attachment_id"], offset=arguments["offset"]
+        )
+        return ProviderResult(result, "NO_EFFECT")
+
+    async def _read(self, domain: str | None, token: str, attachment: str, **options) -> dict:
         lease = self._authorized(domain, token, attachment)
-        project, room = lease.addresses[attachment]
-        path = f"/scheme/project/default/projects/{project}/rooms/{room}"
         result = await call_provider(
             self._caller,
-            path,
-            "room_attachment_read",
-            {"attachment_id": attachment, "offset": arguments["offset"]},
+            self._room_path(lease, attachment),
+            _SUBJECT_READ,
+            {"attachment_id": attachment, **options},
             timeout_ms=2000,
         )
         self._authorized(domain, token, attachment)
-        return ProviderResult(result, "NO_EFFECT")
+        return result
+
+    @staticmethod
+    def _room_path(lease: Lease, attachment: str) -> str:
+        project, room = lease.addresses[attachment]
+        return f"/scheme/project/default/projects/{project}/rooms/{room}"
 
     async def download(self, domain: str | None, arguments: dict) -> DownloadSource:
         """将同一附件租约接到顺序的数据流，并在轮次结束时取消发送。"""
@@ -110,37 +120,95 @@ class RoomModelAssets:
             raise CoreError("INVALID_ARGUMENT", "附件下载参数无效")
         token, attachment = arguments["token"], arguments["attachment_id"]
         lease = self._authorized(domain, token, attachment)
-        first = (await self.read(domain, {**arguments, "offset": 0})).value
-        metadata = {key: first[key] for key in ("attachment_id", "size", "filename", "mime")}
+        first = None
+        try:
+            info = await self._read(domain, token, attachment, metadata_only=True)
+        except CoreError as exc:
+            if exc.code != "INVALID_ARGUMENT":
+                raise
+            # 旧 Subject 的 READ 只支持分块，保留其首块用于兼容回退。
+            info = first = await self._read(domain, token, attachment, offset=0)
+        metadata = {key: info[key] for key in _METADATA_KEYS}
+        if (
+            metadata["attachment_id"] != attachment
+            or type(metadata["size"]) is not int
+            or metadata["size"] <= 0
+        ):
+            raise CoreError("PROVIDER_UNAVAILABLE", "附件元数据无效")
 
         async def send(endpoint: DataEndpoint) -> None:
             task = asyncio.current_task()
             lease.transfers.add(task)
             try:
-                block = first
-                offset = 0
-                while True:
-                    self._authorized(domain, token, attachment)
-                    if block["offset"] != offset or any(
-                        block[key] != value for key, value in metadata.items()
-                    ):
-                        raise CoreError("PROVIDER_UNAVAILABLE", "附件分块与元数据不一致")
-                    data = base64.b64decode(block["data"], validate=True)
-                    offset += len(data)
-                    next_offset = block["next_offset"]
-                    if (
-                        not data
-                        or offset > metadata["size"]
-                        or next_offset != (offset if offset < metadata["size"] else None)
-                    ):
-                        raise CoreError("PROVIDER_UNAVAILABLE", "附件分块不完整")
-                    await endpoint.write(data)
-                    if next_offset is None:
-                        return
-                    block = (await self.read(domain, {**arguments, "offset": offset})).value
+                try:
+                    await self._send_channel(endpoint, domain, token, attachment, metadata)
+                except RemoteError as exc:
+                    if exc.code != "NOT_SUPPORTED":
+                        raise
+                    await self._send_blocks(endpoint, domain, token, attachment, metadata, first)
             except CoreError as exc:
                 raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
             finally:
                 lease.transfers.discard(task)
 
         return DownloadSource(metadata, send)
+
+    async def _send_channel(
+        self,
+        endpoint: DataEndpoint,
+        domain: str | None,
+        token: str,
+        attachment: str,
+        metadata: dict,
+    ) -> None:
+        lease = self._authorized(domain, token, attachment)
+        async with self._caller.download(
+            self._room_path(lease, attachment), _SUBJECT_READ, {"attachment_id": attachment}
+        ) as (source_meta, upstream):
+            if source_meta != metadata:
+                raise CoreError("PROVIDER_UNAVAILABLE", "附件通道元数据不一致")
+            remaining = metadata["size"]
+            while True:
+                data = await upstream.read(min(65536, remaining + 1))
+                self._authorized(domain, token, attachment)
+                if not data:
+                    if remaining:
+                        raise CoreError("PROVIDER_UNAVAILABLE", "附件通道提前关闭")
+                    return
+                if len(data) > remaining:
+                    raise CoreError("PROVIDER_UNAVAILABLE", "附件通道超出声明长度")
+                await endpoint.write(data)
+                remaining -= len(data)
+
+    async def _send_blocks(
+        self,
+        endpoint: DataEndpoint,
+        domain: str | None,
+        token: str,
+        attachment: str,
+        metadata: dict,
+        first: dict | None,
+    ) -> None:
+        offset = 0
+        block = first
+        while True:
+            if block is None:
+                block = await self._read(domain, token, attachment, offset=offset)
+            self._authorized(domain, token, attachment)
+            if block["offset"] != offset or any(
+                block[key] != value for key, value in metadata.items()
+            ):
+                raise ProviderFault("PROVIDER_UNAVAILABLE", "附件分块与元数据不一致")
+            data = base64.b64decode(block["data"], validate=True)
+            offset += len(data)
+            next_offset = block["next_offset"]
+            if (
+                not data
+                or offset > metadata["size"]
+                or next_offset != (offset if offset < metadata["size"] else None)
+            ):
+                raise ProviderFault("PROVIDER_UNAVAILABLE", "附件分块不完整")
+            await endpoint.write(data)
+            if next_offset is None:
+                return
+            block = None

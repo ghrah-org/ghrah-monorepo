@@ -4,12 +4,10 @@ import asyncio
 import base64
 import binascii
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 
 from ghrah.chat.actor import Message, ModelError
 from ghrah_core.project_runtime.room_model_assets import ACTION, MOUNT
 from ghrah_kernel.client import RemoteError
-from ghrah_kernel.direct_download import TRANSPORT
 from ghrah_kernel.kernel_client import KernelClient
 
 MAX_MODEL_ASSET_BYTES = 12 << 20
@@ -20,22 +18,13 @@ ReadBlock = Callable[[str, str, int], Awaitable[dict]]
 
 async def download_asset(caller: KernelClient, token: str, attachment_id: str) -> dict | None:
     """从 Core 获取完整附件。旧内核或旧 Provider 使用既有分块读取。"""
-    handle = await caller.open(MOUNT, actions=[ACTION])
     try:
-        try:
-            receipt = await caller.channel(
-                handle,
-                direction="download",
-                transport=TRANSPORT,
-                action=ACTION,
-                parameters={"token": token, "attachment_id": attachment_id},
-            )
-        except RemoteError as exc:
-            if exc.code == "NOT_SUPPORTED":
-                return None
-            raise
-        async with await caller.receive_channel(receipt) as endpoint:
-            meta = receipt["data_metadata"]
+        async with caller.download(
+            MOUNT, ACTION, {"token": token, "attachment_id": attachment_id}
+        ) as (
+            meta,
+            endpoint,
+        ):
             size = meta.get("size")
             if meta.get("attachment_id") != attachment_id or type(size) is not int or size <= 0:
                 raise ModelError("MODEL_ATTACHMENT_UNAVAILABLE")
@@ -53,9 +42,10 @@ async def download_asset(caller: KernelClient, token: str, attachment_id: str) -
             if len(data) != size:
                 raise ModelError("MODEL_ATTACHMENT_UNAVAILABLE")
             return {**meta, "offset": 0, "data": bytes(data), "next_offset": None}
-    finally:
-        with suppress(RemoteError, OSError, TimeoutError):
-            await caller.close(handle)
+    except RemoteError as exc:
+        if exc.code == "NOT_SUPPORTED":
+            return None
+        raise
 
 
 async def model_content(

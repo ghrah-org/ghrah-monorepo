@@ -15,7 +15,7 @@ from ghrah_core.project_runtime.manager_contract import (
 from ghrah_core.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
-from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.provider import DownloadSource, Provider, ProviderFault, ProviderResult
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from ghrah_kernel.worker import connect_worker
 
@@ -88,7 +88,7 @@ OBSERVER = Subject("ghrah", "observer", "service").ref
 
 async def run() -> None:
     """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
-    async with connect_worker() as worker:
+    async with connect_worker(accept_channels=True) as worker:
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         observer = (config.get("observer_publication") or {}).get("target", "observer")
@@ -487,6 +487,16 @@ async def run() -> None:
                     }
                 return ProviderResult(result, "NO_EFFECT")
 
+            def download(context: ProviderContext, action: str, arguments: dict) -> DownloadSource:
+                if action != room_attachments.READ:
+                    raise ProviderFault("NOT_SUPPORTED", "此资源没有独立下载")
+                try:
+                    return protocol.download_attachment(context.provider_object_id, arguments)
+                except SubjectError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                except sqlite3.Error as exc:
+                    raise ProviderFault("STORAGE_UNAVAILABLE", "项目附件读取失败") from exc
+
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
@@ -502,6 +512,8 @@ async def run() -> None:
                 ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
+                download_handler=download,
+                channel_caller=worker.caller,
             )
             recovery = asyncio.create_task(protocol.recover_agent_deletions())
             try:

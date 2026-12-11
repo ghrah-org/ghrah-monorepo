@@ -21,7 +21,7 @@ from ghrah_core.project_runtime.manager_contract import (
 )
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import DownloadSource, ProviderResult
 
 from . import agent_messages, appearance, room_attachments
 from .agent_access import ProjectAgentAccess
@@ -259,6 +259,15 @@ class ProjectProtocol:
         elif "project_id" in scope:
             self._projects.get(project_id=scope["project_id"])
         return allowed
+
+    def download_attachment(self, path: str, arguments: dict) -> DownloadSource:
+        """用已打开的 Room 资源授权读取指定附件。"""
+        scope, actions = _resource(path)
+        if room_attachments.READ not in actions or scope.keys() != {"project_id", "room_id"}:
+            raise SubjectError("ACCESS_DENIED", "附件下载需要 Room 资源")
+        if arguments.keys() != {"attachment_id"}:
+            raise SubjectError("INVALID_ARGUMENT", "附件下载只接受附件标识")
+        return self.attachments.download(**scope, attachment_id=arguments["attachment_id"])
 
     async def invoke(
         self, path: str, context: ProviderContext, action: str, arguments: dict

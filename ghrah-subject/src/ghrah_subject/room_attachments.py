@@ -11,6 +11,9 @@ from time import monotonic
 from typing import BinaryIO
 from uuid import uuid4
 
+from ghrah_kernel.channel_endpoint import DataEndpoint
+from ghrah_kernel.provider import DownloadSource
+
 from .projects import require_project
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -194,15 +197,24 @@ class RoomAttachments:
             raise SubjectError("NOT_FOUND", "Room 附件不存在")
         return dict(row)
 
-    def read(self, *, project_id: str, room_id: str, attachment_id: str, offset: int = 0) -> dict:
-        """按 Room 范围读取一个有界附件块，归档后仍可读。"""
+    def read(
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        attachment_id: str,
+        offset: int = 0,
+        metadata_only: bool = False,
+    ) -> dict:
+        """按 Room 范围读取元数据或一个有界附件块，归档后仍可读。"""
         metadata = self.describe(project_id, room_id, attachment_id)
         if type(offset) is not int or not 0 <= offset < metadata["size"]:
             raise SubjectError("INVALID_ARGUMENT", "附件读取偏移无效")
-        block = self._db.execute(
-            "SELECT substr(content, ?, ?) FROM room_attachments WHERE attachment_id = ?",
-            (offset + 1, CHUNK_BYTES, attachment_id),
-        ).fetchone()[0]
+        if type(metadata_only) is not bool or (metadata_only and offset != 0):
+            raise SubjectError("INVALID_ARGUMENT", "附件元数据读取不支持偏移")
+        if metadata_only:
+            return metadata
+        block = self._chunk(project_id, room_id, attachment_id, offset)
         end = offset + len(block)
         return {
             **metadata,
@@ -210,3 +222,26 @@ class RoomAttachments:
             "next_offset": end if end < metadata["size"] else None,
             "data": base64.b64encode(block).decode("ascii"),
         }
+
+    def _chunk(self, project_id: str, room_id: str, attachment_id: str, offset: int) -> bytes:
+        row = self._db.execute(
+            """SELECT substr(content, ?, ?) FROM room_attachments
+            WHERE project_id = ? AND room_id = ? AND attachment_id = ?""",
+            (offset + 1, CHUNK_BYTES, project_id, room_id, attachment_id),
+        ).fetchone()
+        if row is None:
+            raise SubjectError("NOT_FOUND", "Room 附件不存在")
+        return row[0]
+
+    def download(self, *, project_id: str, room_id: str, attachment_id: str) -> DownloadSource:
+        """提供已核定 Room 的原始附件数据，每次有界读取后交给数据端点。"""
+        metadata = self.describe(project_id, room_id, attachment_id)
+
+        async def send(endpoint: DataEndpoint) -> None:
+            for offset in range(0, metadata["size"], CHUNK_BYTES):
+                block = self._chunk(project_id, room_id, attachment_id, offset)
+                if len(block) != min(CHUNK_BYTES, metadata["size"] - offset):
+                    raise SubjectError("STORAGE_UNAVAILABLE", "Room 附件长度发生变化")
+                await endpoint.write(block)
+
+        return DownloadSource(metadata, send)
