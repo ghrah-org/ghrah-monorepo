@@ -151,6 +151,7 @@ class BranchCompactions:
         rows = summary_history(
             self._db,
             lease.session_id,
+            lease.branch_id,
             lease.expected_head,
             lease.room_scope,
             covered,

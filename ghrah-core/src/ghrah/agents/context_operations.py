@@ -9,6 +9,7 @@ from typing import Annotated
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import MAX_MODEL_TOOLS
+from ghrah.agents.action_chain import ActionBranch
 from ghrah.agents.branch_configuration import BranchConfiguration, BranchToolChoice
 from ghrah.agents.branch_tools import (
     pin_branch_bindings,
@@ -18,6 +19,7 @@ from ghrah.agents.branch_tools import (
     validate_tool_selection,
 )
 from ghrah.agents.directory import AgentDirectory, AgentRun, require_run, require_session
+from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_executor import ToolModel
@@ -110,25 +112,85 @@ class ContextOperations:
     def create(
         self, agent_id: str, name: str, request_id: str, *, named_branch: bool = False
     ) -> tuple[dict, bool]:
-        """创建一个独立上下文及其主分支，保留当前执行关系。"""
+        """兼容旧的上下文创建入口，将具名分支交给 Core 分支创建。"""
+        if named_branch:
+            return self.create_branch(agent_id, name, request_id)
         text_value(name, "上下文名称", max_length=128)
         name = name.strip()
         if name.startswith("room/"):
             raise CoreError("INVALID_ARGUMENT", "上下文名称使用了 Room 的保留前缀")
-        signature = f"room/branch:{name}" if named_branch else name
+        signature = name
         with transaction(self._db):
             replay = self._replay(agent_id, request_id, "create", signature)
             if replay is not None:
                 return replay, False
             session = self._agents.create_session(agent_id, name)
-            chains = self._messages.action_chains
-            branch_id, _ = chains.ensure_main(session.session_id)
+            self._messages.action_chains.ensure_main(session.session_id)
             value = {"session_id": session.session_id, "name": session.name, "room": None}
-            if named_branch:
-                branch, _ = chains.rename(session.session_id, branch_id, "main", name)
-                value = asdict(branch)
             self._remember(agent_id, request_id, "create", signature, "done", value)
             return value, True
+
+    def create_branch(
+        self, agent_id: str, name: str, request_id: str, *, room: RoomAddress | None = None
+    ) -> tuple[dict, bool]:
+        """从空根创建一个具名分支，使用创建时的 Agent 默认配置。"""
+        text_value(name, "分支名称", max_length=128)
+        name = name.strip()
+        if name.startswith("room/"):
+            raise CoreError("INVALID_ARGUMENT", "分支名称使用了 Room 的保留前缀")
+        signature = (
+            f"room/branch:{name}"
+            if room is None
+            else "room/scoped-branch:" + json.dumps([room.project_id, room.room_id, name])
+        )
+        with transaction(self._db):
+            replay = self._replay(agent_id, request_id, "create", signature)
+            if replay is not None:
+                return replay, False
+            require_live_agent(self._db, agent_id)
+            if room is None:
+                session = self._agents.default_session(agent_id)
+            else:
+                session = self._agents.room_session(room.project_id, agent_id, room.room_id)
+            agent = self._agents.get(agent_id)
+            policy = self._db.execute(
+                "SELECT max_iterations, communication_timeout FROM project_agent_sources "
+                "WHERE agent_id = ?",
+                (agent_id,),
+            ).fetchone()
+            configuration = BranchConfiguration(
+                model_endpoint=agent.model_endpoint,
+                system_prompt=agent.system_prompt,
+                max_iterations=policy["max_iterations"] if policy else -1,
+                communication_timeout=policy["communication_timeout"] if policy else 300.0,
+                abilities=self._abilities.granted_members(agent_id),
+                bindings=(),
+                tool_mode="inherit",
+                model_options=ModelOptions.model_validate(agent.model_options),
+            )
+            branch, base_node_id = self._messages.action_chains.create_from_init(
+                session.session_id, name, configuration
+            )
+            value = {**asdict(branch), "base_node_id": base_node_id}
+            self._remember(agent_id, request_id, "create", signature, "done", value)
+            return value, True
+
+    def ensure_default_branch(
+        self, agent_id: str, *, room: RoomAddress | None = None
+    ) -> tuple[ActionBranch, bool]:
+        """为 Agent 或 Room 成员取得 Core 管理的稳定默认分支。"""
+        if room is None:
+            session = self._agents.default_session(agent_id)
+            created_scope = False
+        else:
+            session, created_scope = self._agents.ensure_room_session(
+                room.project_id, agent_id, room.room_id
+            )
+        with transaction(self._db):
+            branch, initialized = self._messages.action_chains.ensure_default(
+                agent_id, session.session_id
+            )
+            return branch, created_scope or initialized
 
     def fork(
         self,

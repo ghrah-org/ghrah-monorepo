@@ -15,11 +15,11 @@ from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
 
-from .agent_manager import AgentManager, session_room
+from .agent_manager import AgentManager, branch_storage_scope, session_room
 from .agent_messages import AgentMessages
 from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE, CORE_SEND
 from .creation_policy import CreationPolicy, request_fingerprint
-from .manager_contract import EXECUTION_CONFIGURE, MANAGER_ACTIONS
+from .manager_contract import BRANCH_LIFECYCLE_ACTIONS, EXECUTION_CONFIGURE, MANAGER_ACTIONS
 from .project_execution import ProjectExecution
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_page
 
@@ -32,8 +32,17 @@ _AGENT_ACTIONS = (
     "project_agent_usage",
     "project_agent_sessions",
     "project_agent_session_history",
+    "project_agent_branch_transcript",
 )
-ACTIONS = (*_AGENT_ACTIONS, *MANAGER_ACTIONS, CORE_SEND, CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE)
+ACTIONS = (
+    *_AGENT_ACTIONS,
+    *MANAGER_ACTIONS,
+    *BRANCH_LIFECYCLE_ACTIONS,
+    CORE_SEND,
+    CORE_GET,
+    CORE_MANAGED_SEND,
+    CORE_RETIRE,
+)
 
 
 def _id(value: str) -> str:
@@ -71,6 +80,7 @@ class ProjectAgents:
                     self.usage,
                     self.sessions,
                     self.session_history,
+                    self.branch_transcript,
                 ),
                 strict=True,
             )
@@ -278,6 +288,31 @@ class ProjectAgents:
             )
         )
 
+    def branch_transcript(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        branch_id: str,
+        room_id: str | None = None,
+        before: str | None = None,
+    ) -> ProviderResult:
+        """分页读取一条分支可见的对话。"""
+        session_id = branch_storage_scope(
+            self._core, project_id, agent_id, branch_id, room_id, None
+        )
+        room = RoomAddress(project_id, room_id) if room_id is not None else None
+        return turn_page(
+            self._core.messages.session_turns(
+                DeliveryTarget(agent_id, session_id),
+                room,
+                before=history_before(before),
+                limit=PAGE_SIZE + 1,
+                branch_id=branch_id,
+            ),
+            legacy=False,
+        )
+
     def usage(
         self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None
     ) -> ProviderResult:
@@ -291,23 +326,22 @@ class ProjectAgents:
     ) -> ProviderResult:
         """建立 Room 投递地址，或核对存量会话并取回同一主分支。"""
         if session_id is None:
-            session, created = self._core.agents.ensure_room_session(
-                _id(project_id), _id(agent_id), _id(room_id)
-            )
-            session_id = session.session_id
+            room = RoomAddress(_id(project_id), _id(room_id))
+            branch, changed = self._core.contexts.ensure_default_branch(_id(agent_id), room=room)
+            session_id, branch_id = branch.session_id, branch.branch_id
         else:
             session_room(self._core, project_id, agent_id, session_id, room_id)
-            created = False
-        target = self._core.messages.default_target(agent_id, session_id)
+            target = self._core.messages.default_target(agent_id, session_id)
+            branch_id, changed = target.branch_id, False
         return ProviderResult(
             {
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
                 "session_id": session_id,
-                "branch_id": target.branch_id,
+                "branch_id": branch_id,
             },
-            "EFFECT_OCCURRED" if created else "NO_EFFECT",
+            "EFFECT_OCCURRED" if changed else "NO_EFFECT",
         )
 
     def retire(self, *, project_id: str, agent_id: str, finish: bool) -> ProviderResult:

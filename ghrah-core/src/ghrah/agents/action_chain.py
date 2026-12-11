@@ -65,17 +65,23 @@ class ActionChains:
         return tuple(_branch_record(row) for row in rows)
 
     def directory(
-        self, agent_id: str, *, after: str | None = None, limit: int = 21
+        self,
+        agent_id: str,
+        *,
+        after: str | None = None,
+        limit: int = 21,
+        session_id: str | None = None,
     ) -> tuple[tuple[ActionBranch, str], ...]:
-        """跨会话读取 Agent 的分支目录及对应历史范围。"""
+        """按 Branch 地址分页，必要时限定 Room 的兼容存储范围。"""
         if after is not None:
             identifier(after, "分支目录游标")
         rows = self._db.execute(
             f"""SELECT {_BRANCH_FIELDS}, s.name AS session_name
                 FROM action_chain_branches b JOIN sessions s USING (session_id)
                 WHERE s.agent_id = ? AND b.branch_id > ? AND b.head_node_id IS NOT NULL
+                  AND (? IS NULL OR b.session_id = ?)
                 ORDER BY b.branch_id LIMIT ?""",
-            (agent_id, after or "", limit),
+            (agent_id, after or "", session_id, session_id, limit),
         )
         return tuple((_branch_record(row), row["session_name"]) for row in rows)
 
@@ -111,6 +117,23 @@ class ActionChains:
             raise CoreError("BRANCH_NOT_FOUND", "会话的 ActionChain 分支不存在")
         return _branch_record(row)
 
+    def create_from_init(
+        self, session_id: str, name: str, configuration: BranchConfiguration
+    ) -> tuple[ActionBranch, str]:
+        """从存储范围的空根创建分支，并固定分支自己的初始配置。"""
+        self.ensure_main(session_id)
+        (base_node_id,) = self._db.execute(
+            "SELECT node_id FROM action_chain_nodes WHERE session_id = ? AND kind = 'root'",
+            (session_id,),
+        ).fetchone()
+        branch_id = self._insert_branch(session_id, base_node_id, name)
+        self._db.execute(
+            "INSERT INTO action_chain_branch_bases VALUES (?, ?)", (branch_id, base_node_id)
+        )
+        head = self.nodes.append(session_id, branch_id, base_node_id, "configuration_changed")
+        self.configurations.record(branch_id, head, configuration)
+        return self._branch(session_id, branch_id), base_node_id
+
     def fork(
         self,
         agent_id: str,
@@ -139,18 +162,27 @@ class ActionChains:
             history, reason = fork_history(self._db, match, source_branch_id)
             if reason is not None:
                 raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
+        branch_id = self._insert_branch(session_id, node_id, name)
+        self._db.execute(
+            """INSERT INTO action_chain_branch_bases (branch_id, base_node_id)
+               SELECT ?, ? FROM action_chain_branch_bases WHERE branch_id = ?""",
+            (branch_id, node_id, source_branch_id),
+        )
+        inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
+        self.configurations.current(branch_id, session_id, node_id)
+        return self._branch(session_id, branch_id)
+
+    def _insert_branch(self, session_id: str, base_node_id: str, name: str) -> str:
         branch_id = uuid4().hex
         inserted = self._db.execute(
             """INSERT INTO action_chain_branches
                (branch_id, session_id, name, head_node_id, display_name)
                VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
-            (branch_id, session_id, branch_id, node_id, name),
+            (branch_id, session_id, branch_id, base_node_id, name),
         ).rowcount
         if not inserted:
-            raise CoreError("BRANCH_NAME_CONFLICT", "会话下已有同名分支")
-        inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
-        self.configurations.current(branch_id, session_id, node_id)
-        return self._branch(session_id, branch_id)
+            raise CoreError("BRANCH_NAME_CONFLICT", "该范围内已有同名分支")
+        return branch_id
 
     def rename(
         self, session_id: str, branch_id: str, expected_name: str, name: str
@@ -199,10 +231,11 @@ class ActionChains:
         )
         return self._branch(session_id, branch_id), True
 
-    def require_writable(self, session_id: str, branch_id: str) -> None:
-        """核对分支属于指定会话并且仍可写入。"""
-        self._branch(session_id, branch_id)
+    def require_writable(self, session_id: str, branch_id: str) -> ActionBranch:
+        """核对分支归属及写入状态后返回当前分支。"""
+        branch = self._branch(session_id, branch_id)
         require_writable_branch(self._db, branch_id)
+        return branch
 
     def node(self, agent_id: str, session_id: str, node_id: str) -> ActionNode:
         """读取指定 Agent 会话内的单个节点。"""
@@ -307,6 +340,20 @@ class ActionChains:
         if head is None:
             raise CoreError("BRANCH_HEAD_CONFLICT", "轮次所属分支缺少链头")
         return head
+
+    def ensure_default(self, agent_id: str, session_id: str) -> tuple[ActionBranch, bool]:
+        """在当前事务读取稳定默认分支，必要时提交其初始链头。"""
+        require_session(self._db, agent_id, session_id)
+        row = self._db.execute(
+            f"SELECT {_BRANCH_FIELDS} FROM action_chain_branches b "
+            "WHERE b.session_id = ? AND b.name = 'main' AND b.head_node_id IS NOT NULL",
+            (session_id,),
+        ).fetchone()
+        if row is not None:
+            return _branch_record(row), False
+        require_live_agent(self._db, agent_id)
+        branch_id, _ = self.ensure_main(session_id)
+        return self._branch(session_id, branch_id), True
 
     def ensure_main(self, session_id: str) -> tuple[str, str]:
         """在调用者的事务内取得或建立会话的主分支和根。"""

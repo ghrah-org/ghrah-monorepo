@@ -38,6 +38,7 @@ from ghrah.persistence.branch_configuration_schema import (
 )
 from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA, upgrade_branch_fork
 from ghrah.persistence.branch_management_schema import (
+    BRANCH_BASE_SCHEMA,
     BRANCH_MANAGEMENT_SCHEMA,
     upgrade_branch_management,
 )
@@ -55,7 +56,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -234,6 +235,7 @@ SCHEMA = (
     *ARCHIVE_DIRECTORY_SCHEMA,
     ARCHIVE_INDEX_SCHEMA,
     BRANCH_MANAGEMENT_SCHEMA[-1],
+    BRANCH_BASE_SCHEMA,
     *BRANCH_FORK_SCHEMA,
     *ARCHIVE_MODEL_RECEIPTS_SCHEMA,
     *TURN_CONTROL_SCHEMA,
@@ -275,6 +277,7 @@ def initialize_database(db: sqlite3.Connection) -> None:
             "action_archive_model_receipts",
             "action_model_replies",
             "action_fork_history",
+            "action_chain_branch_bases",
         )
         if not all(_has_table(db, table) for table in required):
             raise ValueError("Core 数据库来自未合并的迁移分支")

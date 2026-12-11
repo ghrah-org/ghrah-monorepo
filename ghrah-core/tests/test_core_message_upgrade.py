@@ -10,6 +10,7 @@ from ghrah.chat.actor import Message
 from ghrah.communication.records import (
     BranchTarget,
     DeliveryState,
+    DeliveryTarget,
     MessageKind,
     RoomAddress,
     RoomTarget,
@@ -111,6 +112,7 @@ def _remove_action_chains(db: sqlite3.Connection) -> None:
         DROP TABLE context_requests;
         DROP TRIGGER IF EXISTS action_chain_settle_turn;
         DROP TABLE action_chain_nodes;
+        DROP TABLE action_chain_branch_bases;
         DROP TABLE action_chain_branches;
     """)
 
@@ -210,6 +212,39 @@ def test_upgrade_shared_message_schema_preserves_legacy_receipts_and_order(tmp_p
         assert db.execute(
             "SELECT reply_message_id FROM deliveries WHERE sequence = 8"
         ).fetchone() == ("response",)
+
+
+def test_branch_from_init_does_not_inherit_pre_chain_history(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    agent, session_id = _legacy_database(database, 4)
+    with open_core(database) as core:
+        run = core.agents.attach_run(agent, "migration-run")
+        original = core.messages.claim(run)
+        assert [item.text for item in core.messages.context(original)] == ["旧请求", "旧回复"]
+        core.messages.complete(original, "旧主线完成")
+
+        blank, _ = core.contexts.create_branch(agent, "空白分支", "blank")
+        child, _ = core.contexts.fork(
+            agent, session_id, blank["branch_id"], blank["base_node_id"], "从空根派生", "child"
+        )
+        for key, branch in (("blank-turn", blank), ("child-turn", child)):
+            target = BranchTarget(agent, branch["branch_id"])
+            receipt = core.messages.accept_external("viewer", target, Submission(key, "新请求"))
+            claim = core.messages.claim(run)
+            assert claim.turn.turn_id == receipt.turn.turn_id
+            assert core.messages.context(claim) == ()
+            core.messages.complete(claim, "新回复")
+
+    with open_core(database) as core:
+        for branch in (blank, child):
+            turns = core.messages.session_turns(
+                DeliveryTarget(agent, session_id),
+                None,
+                before=None,
+                limit=20,
+                branch_id=branch["branch_id"],
+            )
+            assert [turn.message.text for turn in turns] == ["新请求"]
 
 
 def test_failed_upgrade_preserves_version_old_rows_and_schema(tmp_path):

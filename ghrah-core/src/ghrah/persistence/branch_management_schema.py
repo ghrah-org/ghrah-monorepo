@@ -13,6 +13,13 @@ BRANCH_MANAGEMENT_SCHEMA = (
     "(session_id, COALESCE(display_name, name))",
 )
 
+BRANCH_BASE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS action_chain_branch_bases (
+    branch_id TEXT PRIMARY KEY REFERENCES action_chain_branches(branch_id),
+    base_node_id TEXT NOT NULL
+)
+"""
+
 
 def upgrade_branch_management(db: sqlite3.Connection) -> None:
     """补齐分支管理字段及索引。"""
@@ -23,6 +30,7 @@ def upgrade_branch_management(db: sqlite3.Connection) -> None:
         if field not in fields:
             db.execute(statement)
     db.execute(BRANCH_MANAGEMENT_SCHEMA[-1])
+    db.execute(BRANCH_BASE_SCHEMA)
 
 
 def require_writable_branch(db: sqlite3.Connection, branch_id: str) -> None:

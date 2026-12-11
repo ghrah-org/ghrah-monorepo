@@ -40,13 +40,15 @@ _HAS_ORIGIN = "EXISTS (SELECT 1 FROM action_chain_turn_origins o WHERE o.turn_id
 _NO_ORIGIN = f"NOT {_HAS_ORIGIN}"
 _MAIN_BRANCH = "SELECT branch_id FROM action_chain_branches WHERE session_id = ? AND name = 'main'"
 
-# 旧库中早于 ActionChain 的轮次属于旧会话的主分支根。
-_VISIBLE_HISTORY = f"""d.session_id = ? AND (
-    t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed')
-    OR (d.branch_id = (SELECT branch_id FROM action_chain_branches
-                       WHERE session_id = d.session_id AND name = 'main')
-        AND {_NO_ORIGIN})
-)"""
+
+# 旧库中早于 ActionChain 的轮次仅补入沿用旧历史的分支。
+def _legacy_branch(db: sqlite3.Connection, session_id: str, branch_id: str) -> str | None:
+    row = db.execute(
+        _MAIN_BRANCH + " AND NOT EXISTS ("
+        "SELECT 1 FROM action_chain_branch_bases WHERE branch_id = ?)",
+        (session_id, branch_id),
+    ).fetchone()
+    return row[0] if row is not None else None
 
 
 class RoomToolStatus(TypedDict):
@@ -200,6 +202,7 @@ def _adopted_summary(
 def summary_history(
     db: sqlite3.Connection,
     session_id: str,
+    branch_id: str,
     head: str,
     scope: tuple[str, str] | None,
     covered: int,
@@ -208,11 +211,15 @@ def summary_history(
 ) -> list[sqlite3.Row]:
     """保留近期完整对话，仅返回本作用域已完成历史中最早的有界增量。"""
     where = (
-        f"WHERE {_VISIBLE_HISTORY} AND d.state = 'completed' AND r.message_id IS NOT NULL "
+        "WHERE d.session_id = ? AND ("
+        "t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed') "
+        f"OR (d.branch_id = ? AND {_NO_ORIGIN})) "
+        "AND d.state = 'completed' AND r.message_id IS NOT NULL "
         "AND m.project_id IS ? AND m.room_id IS ? AND d.sequence > ?"
     )
     lineage, ancestors = ActionNodes(db).lineage(session_id, head, kinds=("turn_completed",))
-    params = (*ancestors, session_id, *(scope or (None, None)), covered)
+    legacy = _legacy_branch(db, session_id, branch_id)
+    params = (*ancestors, session_id, legacy, *(scope or (None, None)), covered)
     cutoff = db.execute(
         lineage
         + "SELECT d.sequence "
@@ -254,9 +261,9 @@ def _history(
         else:
             prefixes = nodes.prefix_heads(delivery.session_id, head)
             bounds = nodes.prefix_delivery_bounds(prefixes, upper)
-            (legacy,) = db.execute(_MAIN_BRANCH, (delivery.session_id,)).fetchone()
+            legacy = _legacy_branch(db, delivery.session_id, delivery.branch_id)
         checkpoint = _adopted_summary(db, nodes, delivery.session_id, head, scope, prefixes)
-        if checkpoint is None:
+        if checkpoint is None and (prefixes is None or legacy is not None):
             checkpoint = db.execute(
                 """SELECT through_sequence, summary FROM context_checkpoints
                    WHERE session_id = ? AND project_id IS ? AND room_id IS ?
@@ -276,7 +283,7 @@ def _history(
         fields = "m.blocks, d.sequence" if before_claim else _TURN_FIELDS
         rows = _latest_context_rows(db, fields, scope, bounds, covered, legacy, upper)
         summary = checkpoint["summary"] if checkpoint and not before_claim else None
-    return summary, rows, head if legacy is not None else None
+    return summary, rows, head if prefixes is not None else None
 
 
 def _checkpoint_visible(
@@ -381,13 +388,14 @@ def recent_turns(
                 bounds = nodes.prefix_delivery_bounds(prefixes, (before or 2**63) - 1)
                 query += f""" AND (
                     d.branch_id = ?
-                    OR (d.branch_id = ({_MAIN_BRANCH}) AND {_NO_ORIGIN})
+                    OR (d.branch_id = ? AND {_NO_ORIGIN})
                     OR (d.state = 'completed' AND EXISTS (
                         SELECT 1 FROM json_each(?) b
                         WHERE b.key = d.branch_id AND d.sequence <= b.value
                     ))
                 )"""
-                arguments += (branch_id, target.session_id, json.dumps(bounds))
+                legacy = _legacy_branch(db, target.session_id, branch_id)
+                arguments += (branch_id, legacy, json.dumps(bounds))
         rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
         return tuple(turn_record(row) for row in rows)
 

@@ -20,6 +20,9 @@ from ghrah.persistence.action_chain_schema import ensure_main_root
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier, text_value
 
+_ROOM_SESSION = re.compile(r"room/([0-9a-f]{32})/([0-9a-f]{32})")
+
+
 AGENT_VIEW = """
 SELECT a.*, r.instance_id
 FROM agents a LEFT JOIN agent_runs r ON a.agent_id = r.agent_id AND r.active = 1
@@ -68,7 +71,7 @@ class AgentSession:
     @property
     def room_scope(self) -> tuple[str, str] | None:
         """识别 Project Room 绑定使用的持久会话名称。"""
-        match = re.fullmatch(r"room/([0-9a-f]{32})/([0-9a-f]{32})", self.name)
+        match = _ROOM_SESSION.fullmatch(self.name)
         return (match[1], match[2]) if match else None
 
 
@@ -90,6 +93,13 @@ class ProjectAgentSource:
     template_revision: int
     max_iterations: int
     communication_timeout: float
+
+
+def _room_session_name(project_id: str, room_id: str) -> str:
+    name = f"room/{project_id}/{room_id}"
+    if _ROOM_SESSION.fullmatch(name) is None:
+        raise CoreError("INVALID_ARGUMENT", "Project 或 Room 标识无效")
+    return name
 
 
 def _validate_config(model_endpoint: str | None, system_prompt: str) -> None:
@@ -339,12 +349,29 @@ class AgentDirectory:
             raise CoreError("SESSION_NAME_CONFLICT", "Agent 下已有同名会话")
         return session
 
+    def default_session(self, agent_id: str) -> AgentSession:
+        """定位 Agent 当前用于保存空根的兼容存储范围。"""
+        return self._named_session(agent_id, "default")
+
+    def room_session(self, project_id: str, agent_id: str, room_id: str) -> AgentSession:
+        """读取 Core 已为该 Room 成员登记的存储范围。"""
+        self.project_agent(project_id, agent_id)
+        return self._named_session(agent_id, _room_session_name(project_id, room_id))
+
+    def _named_session(self, agent_id: str, name: str) -> AgentSession:
+        row = self._db.execute(
+            "SELECT agent_id, session_id, name FROM sessions WHERE agent_id = ? AND name = ?",
+            (agent_id, name),
+        ).fetchone()
+        if row is None:
+            raise CoreError("SESSION_NOT_FOUND", "Agent 的会话不存在")
+        return AgentSession(*row)
+
     def ensure_room_session(
         self, project_id: str, agent_id: str, room_id: str
     ) -> tuple[AgentSession, bool]:
         """建立 Room 的会话和初始主分支，重试返回同一个会话。"""
-        identifier(room_id, "Room 标识")
-        name = f"room/{project_id}/{room_id}"
+        name = _room_session_name(project_id, room_id)
         with transaction(self._db):
             self.project_agent(project_id, agent_id)
             existing = self._db.execute(
