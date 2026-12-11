@@ -63,7 +63,7 @@ actions = ["read"]
     expect((await request.get(`${runtime.url}/api/subject/instance-storage`)).status()).toBe(404);
     expect(catalog.nodes).toEqual([{
       id: "project.management", owner: expect.any(String), slot: "main",
-      module: "/components/subject/project.js",
+      module: expect.stringMatching(/^\/components\/subject\/project-[0-9a-f]{64}\.js$/),
     }]);
     await navigation.getByRole("button", { name: "新建项目" }).click();
     await expect(create.getByRole("textbox", { name: "新项目名称" })).toBeFocused();

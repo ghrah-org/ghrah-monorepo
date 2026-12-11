@@ -48,11 +48,12 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
       catalog.nodes.filter((node: { id: string }) => node.id !== "subject.agent-manager");
     expect(catalog.nodes).toHaveLength(8);
     expect(project).toMatchObject({
-      id: "project.management", slot: "main", module: "/components/subject/project.js",
+      id: "project.management", slot: "main",
+      module: expect.stringMatching(/^\/components\/subject\/project-[0-9a-f]{64}\.js$/),
     });
     expect(manager).toMatchObject({
       slot: "agent-manager", parent: { id: project.id, owner: project.owner },
-      module: "/components/subject-agent-manager/agent-manager.js",
+      module: expect.stringMatching(/^\/components\/subject-agent-manager\/agent-manager-[0-9a-f]{64}\.js$/),
     });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },

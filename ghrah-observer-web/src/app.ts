@@ -5,7 +5,7 @@ import { decodeDirectory, nodeKey } from "./directory.ts";
 import { createHost } from "./host.ts";
 import type { ObserverConnectionState, ObserverHost } from "./host-contract.ts";
 
-type ActiveNode = DirectoryNode & { readonly key: string };
+type ActiveNode = DirectoryNode & { readonly key: string; readonly moduleKey: string };
 type ModuleState =
   | { readonly status: "loading" | "error" }
   | { readonly status: "loaded"; readonly component: Component };
@@ -33,7 +33,7 @@ function renderRoots(nodes: readonly RenderedNode[], host: ObserverHost): (VNode
       child.slot,
       (props: unknown) => renderNode(child, props),
     ]));
-    const props = { key: node.key, host, ...(scope === undefined ? {} : { scope }) };
+    const props = { key: node.moduleKey, host, ...(scope === undefined ? {} : { scope }) };
     return h(node.state.component, props, slots);
   }
 
@@ -73,13 +73,13 @@ createApp({
     function renderActive() {
       rendered.value = active.map((node) => ({
         ...node,
-        state: modules.get(node.key) ?? { status: "loading" },
+        state: modules.get(node.moduleKey) ?? { status: "loading" },
       }));
     }
 
     async function load(node: ActiveNode) {
       const loading: ModuleState = { status: "loading" };
-      modules.set(node.key, loading);
+      modules.set(node.moduleKey, loading);
       let state: ModuleState;
       try {
         const module: { default?: unknown } = await import(node.module);
@@ -89,8 +89,8 @@ createApp({
       } catch {
         state = { status: "error" };
       }
-      if (modules.get(node.key) === loading) {
-        modules.set(node.key, state);
+      if (modules.get(node.moduleKey) === loading) {
+        modules.set(node.moduleKey, state);
         renderActive();
       }
     }
@@ -102,13 +102,16 @@ createApp({
         return;
       }
       report("connected");
-      active = directory.nodes.map((node) => ({ ...node, key: nodeKey(node) }));
-      const activeKeys = new Set(active.map((node) => node.key));
+      active = directory.nodes.map((node) => {
+        const key = nodeKey(node);
+        return { ...node, key, moduleKey: JSON.stringify([key, node.module]) };
+      });
+      const activeKeys = new Set(active.map((node) => node.moduleKey));
       for (const key of modules.keys()) {
         if (!activeKeys.has(key)) modules.delete(key);
       }
       for (const node of active) {
-        if (!modules.has(node.key)) void load(node);
+        if (!modules.has(node.moduleKey)) void load(node);
       }
       renderActive();
     }

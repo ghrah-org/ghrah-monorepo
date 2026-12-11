@@ -4,12 +4,15 @@
 
 import asyncio
 from dataclasses import replace
+from hashlib import sha256
 
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.provider import ProviderFault
 from ghrah_observer_backend.registry import Registry
+from ghrah_observer_backend.server import application
 
 
 class Caller:
@@ -78,6 +81,40 @@ async def test_registration_and_withdraw_check_instance_ownership(setup):
     assert registry.snapshot()["nodes"][0]["owner"] == "domain:2"
     assert await registry.withdraw("domain:2")
     assert registry.snapshot()["nodes"] == []
+
+
+async def test_module_urls_change_with_content_at_the_same_node(setup, tmp_path):
+    _, registry, context, payload = setup
+    asset = tmp_path / "counter.js"
+    shell = b"<html></html>"
+    (tmp_path / "index.html").write_bytes(shell)
+    (tmp_path / "app.js").write_bytes(b"export {};")
+    previous = None
+    async with TestClient(TestServer(application(registry, tmp_path))) as client:
+        for path in ("/", "/shell/app.js"):
+            response = await client.get(path)
+            assert response.status == 200
+            assert response.headers["Cache-Control"] == "no-cache"
+            await response.read()
+        for content in (b"export default 1;", b"export default 2;"):
+            asset.write_bytes(content)
+            registry.admit("first", context.caller_domain_id)
+            assert await registry.publish(context, payload)
+            directory = await client.get("/observer/directory")
+            node = (await directory.json())["nodes"][0]
+            url = f"/components/first/counter-{sha256(content).hexdigest()}.js"
+            assert node["module"] == url
+            assert node["owner"] == context.caller_domain_id
+            assert node["id"] == payload["node"]
+            response = await client.get(url)
+            assert response.headers["Cache-Control"] == "no-cache"
+            assert response.status == 200
+            assert await response.read() == content
+            if previous is not None:
+                async with client.get(previous) as stale:
+                    assert stale.status == 404
+            previous = url
+            assert await registry.withdraw(context.caller_domain_id)
 
 
 async def test_withdraw_fences_registration_waiting_for_open(setup, monkeypatch):
