@@ -9,10 +9,12 @@ import time
 import pytest
 from _mechanism.bootstrap import open_service_chain
 from test_events_streams import stream_command
-from test_references import denied, probe
+from test_references import basis, denied, probe, until
 from test_service_chain import assert_clean
 
-from ghrah_kernel.direct_download import TRANSPORT, receive_direct_download
+from ghrah_kernel.direct_download import TRANSPORT
+from ghrah_kernel.payloads import encode_payload
+from ghrah_kernel.protocol import Envelope, decode_envelope, encode_envelope
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="描述符交接依赖 Linux")
@@ -25,15 +27,17 @@ def test_cross_process_download_exceeds_e1_frame_and_revokes_delivered_endpoints
             source = await client.open("/scheme/ability/main")
             channel = await client.channel(source, direction="download", transport=TRANSPORT)
             reader = channel["handle_id"]
-            offer = channel["data_offer"]
+            assert "data_offer" not in channel
             assert channel["transport"] == TRANSPORT
             assert "data_offer" not in channel["delivery_receipt"]
             assert "effective_quota" not in channel
             await denied(client.read(reader), "NOT_SUPPORTED")
-            loop = asyncio.get_running_loop()
-            with await receive_direct_download(offer) as endpoint:
-                with pytest.raises(OSError):
-                    await receive_direct_download(offer)
+            await denied(host.peer.receive_channel(channel), "INVALID_HANDLE")
+            await denied(
+                client.receive_channel({**channel, "channel_request_id": 0}), "INVALID_ARGUMENT"
+            )
+            async with await client.receive_channel(channel) as endpoint:
+                await denied(client.receive_channel(channel), "CONFLICT")
                 size = 4 * MAX_MESSAGE_BYTES
                 transfer = asyncio.create_task(
                     stream_command(host, channel, "direct-write", size=size)
@@ -41,7 +45,7 @@ def test_cross_process_download_exceeds_e1_frame_and_revokes_delivered_endpoints
                 data = bytearray()
                 async with asyncio.timeout(2):
                     while len(data) < size:
-                        block = await loop.sock_recv(endpoint, min(65536, size - len(data)))
+                        block = await endpoint.read(min(65536, size - len(data)))
                         assert block
                         data.extend(block)
                 assert await transfer == {"size": size}
@@ -51,18 +55,17 @@ def test_cross_process_download_exceeds_e1_frame_and_revokes_delivered_endpoints
                 blocked = asyncio.create_task(
                     stream_command(host, channel, "direct-write", size=size)
                 )
-                received = len(await asyncio.wait_for(loop.sock_recv(endpoint, 4096), 2))
+                received = len(await asyncio.wait_for(endpoint.read(4096), 2))
                 assert received and not blocked.done()
                 await client.revoke({"type": "handle", "handle": source})
                 async with asyncio.timeout(2):
-                    while block := await loop.sock_recv(endpoint, 65536):
+                    while block := await endpoint.read(65536):
                         received += len(block)
                 assert received < size
                 assert await blocked == {"stopped": True}
                 assert await stream_command(host, channel, "direct-write", size=1) == {
                     "stopped": True
                 }
-            await client.close(channel["handle_id"])
             await stream_command(host, channel, "close")
             stats = await client.stats()
             assert stats["channels"] == stats["pipe_fds"] == stats["io_waiters"] == 0
@@ -78,11 +81,8 @@ def test_direct_download_cannot_be_collected_after_revocation():
             source = await client.open("/scheme/ability/main")
             channel = await client.channel(source, direction="download", transport=TRANSPORT)
             await client.revoke({"type": "handle", "handle": source})
-            with pytest.raises(OSError):
-                await receive_direct_download(channel["data_offer"])
-            assert await stream_command(host, channel, "direct-write", size=1) == {"stopped": True}
-            await client.close(channel["handle_id"])
-            await stream_command(host, channel, "close")
+            await denied(client.receive_channel(channel), "INVALID_HANDLE")
+            assert (await client.stats())["channels"] == 0
         assert_clean(host)
 
     asyncio.run(scenario())
@@ -119,16 +119,14 @@ def test_direct_download_expiry_closes_an_installed_reader():
             source = await client.open("/scheme/ability/main")
             short = (await client.dup(source, expiry=time.monotonic() + 0.8))["handle_id"]
             channel = await client.channel(short, direction="download", transport=TRANSPORT)
-            with await receive_direct_download(channel["data_offer"]) as endpoint:
+            async with await client.receive_channel(channel) as endpoint:
                 assert await stream_command(host, channel, "direct-write", size=1) == {"size": 1}
-                loop = asyncio.get_running_loop()
                 async with asyncio.timeout(2):
-                    assert await loop.sock_recv(endpoint, 1) == b"x"
-                    assert await loop.sock_recv(endpoint, 1) == b""
+                    assert await endpoint.read(1) == b"x"
+                    assert await endpoint.read(1) == b""
                 assert await stream_command(host, channel, "direct-write", size=1) == {
                     "stopped": True
                 }
-            await client.close(channel["handle_id"])
             await stream_command(host, channel, "close")
         assert_clean(host)
 
@@ -141,16 +139,97 @@ def test_provider_exit_closes_direct_download():
             client = host.observer
             source = await client.open("/scheme/ability/main")
             channel = await client.channel(source, direction="download", transport=TRANSPORT)
-            with await receive_direct_download(channel["data_offer"]) as endpoint:
+            async with await client.receive_channel(channel) as endpoint:
                 assert await stream_command(host, channel, "direct-write", size=1) == {"size": 1}
-                loop = asyncio.get_running_loop()
                 async with asyncio.timeout(2):
-                    assert await loop.sock_recv(endpoint, 1) == b"x"
+                    assert await endpoint.read(1) == b"x"
                     status = await host.control.kill(host.services["tools"]["domain_id"])
                     assert status["reaped"]
-                    assert await loop.sock_recv(endpoint, 1) == b""
-            await client.close(channel["handle_id"])
+                    assert await endpoint.read(1) == b""
             assert (await client.stats())["channels"] == 0
+        assert_clean(host)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("lost", ["provider", "caller"])
+def test_partial_handoff_reclaims_both_ends_when_other_session_disconnects(lost):
+    async def scenario():
+        async with open_service_chain() as host:
+            client = host.observer
+            source = await client.open("/scheme/ability/main")
+            channel = await client.channel(source, direction="download", transport=TRANSPORT)
+            writer = channel["delivery_receipt"]["handle_id"]
+            if lost == "provider":
+                async with await client.receive_channel(channel) as endpoint:
+                    assert await stream_command(host, channel, "disconnect") == {
+                        "disconnected": True,
+                    }
+                    assert await asyncio.wait_for(endpoint.read(1), 2) == b""
+                    await denied(client.close(channel["handle_id"]), "INVALID_HANDLE")
+            else:
+                assert await stream_command(host, channel, "direct-claim") == {"claimed": True}
+                await client.aclose()
+
+            async def reclaimed():
+                return (await host.control.stats())["channels"] == 0
+
+            await until(reclaimed)
+            if lost == "caller":
+                assert await stream_command(host, channel, "direct-write", size=1) == {
+                    "stopped": True
+                }
+                assert "data_offer" not in channel["delivery_receipt"]
+                await stream_command(host, channel, "close")
+            assert writer != channel["handle_id"]
+        assert_clean(host)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("ipc", ["nonblocking", "threaded"])
+def test_revocation_while_channel_reply_waits_behind_real_e1_frames(ipc):
+    async def scenario():
+        async with open_service_chain(raw_peer_ipc=ipc) as host:
+            endpoint = host.peer.rpc.endpoint
+            sequence = 0
+
+            async def send(op, payload=None, **meta):
+                nonlocal sequence
+                sequence += 1
+                await endpoint.send(
+                    encode_envelope(Envelope("request", sequence, {"op": op, **meta}, payload))
+                )
+                return sequence
+
+            async def receive():
+                return decode_envelope(await asyncio.wait_for(endpoint.receive(), 2))
+
+            await send("hello", credential=host.peer_token)
+            greeting = (await receive()).meta
+            await send("open", base=greeting["ns_root_handle"], path="/scheme/ability/main")
+            source = (await receive()).meta["handle_id"]
+            await send("invoke", encode_payload("x" * 48000), handle=source, action="echo")
+            invocation = (await receive()).meta["invocation_id"]
+            await send("wait", invocation=invocation, timeout_ms=1000)
+            assert len((await receive()).opaque_payload) >= 48000
+
+            for _ in range(11):
+                await send("wait", invocation=invocation, timeout_ms=1000)
+            request_id = await send(
+                "channel", handle=source, direction="download", transport=TRANSPORT
+            )
+
+            async def installed():
+                return (await host.control.stats())["channels"] == 1
+
+            await until(installed)
+            await host.control.revoke(basis(host))
+            responses = {reply.req_id: reply for reply in [await receive() for _ in range(12)]}
+            queued = responses[request_id]
+            assert queued.error.code == "CHANNEL_REVOKED"
+            assert not queued.meta
+            assert (await host.control.stats())["channels"] == 0
         assert_clean(host)
 
     asyncio.run(scenario())

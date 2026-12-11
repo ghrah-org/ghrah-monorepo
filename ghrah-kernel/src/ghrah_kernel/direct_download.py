@@ -13,9 +13,10 @@ import struct
 import sys
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 TRANSPORT = "unix-fd"
+CHANNEL_DELIVERY_TIMEOUT_SECONDS = 4
 _ADDRESS_PREFIX = "ghrah-download-"
 _TOKEN_BYTES = 32
 _HANDOFF_SECONDS = 3
@@ -29,6 +30,7 @@ class _Offer:
     direction: str
     authorize: Callable[[], bool]
     pid: int | None
+    armed: bool = False
 
 
 class DirectDownload:
@@ -38,6 +40,7 @@ class DirectDownload:
         self._loop = asyncio.get_running_loop()
         self._offers: dict[bytes, _Offer] = {}
         self._pending: set[asyncio.Task[None]] = set()
+        self.delivered: set[str] = set()
         self._address = _ADDRESS_PREFIX + secrets.token_hex(16)
         self._listener: socket.socket | None = None
         self._reader, self._writer = socket.socketpair()
@@ -55,13 +58,26 @@ class DirectDownload:
             raise
 
     def offer(
-        self, direction: str, authorize: Callable[[], bool], *, pid: int | None
-    ) -> dict[str, str | int]:
-        """向已核定的会话授予一次性收取凭证。"""
-        token = secrets.token_bytes(_TOKEN_BYTES)
+        self, direction: str, authorize: Callable[[], bool], *, pid: int | None, nonce: bytes
+    ) -> dict[str, str | int] | None:
+        """在接收会话的控制请求上登记一次性握手，随后才允许交付。"""
+        if direction in self.delivered or any(
+            x.direction == direction for x in self._offers.values()
+        ):
+            return None
+        if nonce in self._offers:
+            return None
         endpoint = self._reader if direction == "read" else self._writer
-        self._offers[token] = _Offer(endpoint, direction, authorize, pid)
-        return {"address": self._address, "token": token.hex(), "kernel_pid": os.getpid()}
+        self._offers[nonce] = _Offer(endpoint, direction, authorize, pid)
+        return {"address": self._address, "token": nonce.hex(), "kernel_pid": os.getpid()}
+
+    def arm(self, token: str) -> bool:
+        """仅在领取回执获得实际发送位置后允许描述符交接。"""
+        nonce = bytes.fromhex(token)
+        if (offer := self._offers.get(nonce)) is None:
+            return False
+        self._offers[nonce] = replace(offer, armed=True)
+        return True
 
     def _accept(self, listener: socket.socket) -> None:
         try:
@@ -97,7 +113,7 @@ class DirectDownload:
                     token.extend(block)
             key = bytes(token)
             offer = self._offers.get(key)
-            if offer is None or (offer.pid is not None and offer.pid != pid):
+            if offer is None or not offer.armed or (offer.pid is not None and offer.pid != pid):
                 return
             if not offer.authorize():
                 return
@@ -113,7 +129,8 @@ class DirectDownload:
                 ],
             )
             del self._offers[key]
-            if not self._offers:
+            self.delivered.add(offer.direction)
+            if len(self.delivered) == 2:
                 self._close_listener()
         except OSError, TimeoutError:
             return
@@ -129,7 +146,7 @@ class DirectDownload:
         for key, offer in list(self._offers.items()):
             if offer.direction == direction:
                 del self._offers[key]
-        if not self._offers:
+        if len(self.delivered | {direction}) == 2:
             self._close_listener()
         endpoint = self._reader if direction == "read" else self._writer
         with suppress(OSError):

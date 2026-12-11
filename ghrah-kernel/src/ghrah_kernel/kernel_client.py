@@ -6,11 +6,15 @@
 
 import asyncio
 import os
+import secrets
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
+from .channel_endpoint import DataEndpoint
 from .client import RemoteError, RpcClient
+from .direct_download import TRANSPORT, receive_direct_download
 from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
 
@@ -130,6 +134,8 @@ class KernelClient:
         direction: str = "upload",
         quota: int | None = None,
         transport: str | None = None,
+        action: str | None = None,
+        parameters: dict | None = None,
     ) -> dict:
         """申请通道。指定独立传输时，先确认内核支持该传输方式。"""
         options = {"quota": quota if quota is not None else 4096}
@@ -140,7 +146,31 @@ class KernelClient:
             if transport not in info.get("channel_transports", []):
                 raise RemoteError(ErrorRecord("NOT_SUPPORTED", "内核未公布此通道传输方式"))
             options = {"transport": transport}
+            if action is not None:
+                options["action"] = action
+            if parameters is not None:
+                options["parameters"] = parameters
         return (await self._request("channel", handle=handle, direction=direction, **options)).meta
+
+    async def receive_channel(self, receipt: dict) -> DataEndpoint:
+        """在接收会话上领取原请求授予的端点，并一并接管其引用。"""
+        if receipt.get("transport") != TRANSPORT:
+            raise ValueError("回执不是可直传的通道")
+        reference = receipt["handle_id"]
+        claim = await self._request(
+            "channel",
+            handle=reference,
+            claim=receipt["channel_id"],
+            channel_request_id=receipt["channel_request_id"],
+            nonce=secrets.token_hex(32),
+        )
+        try:
+            endpoint = await receive_direct_download(claim.meta["data_offer"])
+        except BaseException:
+            with suppress(RemoteError, OSError, TimeoutError):
+                await self.close(reference)
+            raise
+        return DataEndpoint(self, reference, endpoint)
 
     async def read(self, handle, max_bytes=16384, *, timeout_ms=2000) -> ReadResult:
         reply = await self._request(

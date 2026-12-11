@@ -8,12 +8,25 @@ import asyncio
 import math
 import os
 import sys
+from collections.abc import Coroutine
 from dataclasses import dataclass, field, replace
+from typing import Any
 
-from ..direct_download import TRANSPORT, DirectDownload
+from ..context import ProviderContext
+from ..direct_download import CHANNEL_DELIVERY_TIMEOUT_SECONDS, TRANSPORT, DirectDownload
 from ..protocol import ErrorRecord
 from .pipe import create_pipe
 from .tables import KernelFault, ObjectRecord
+
+
+async def complete_setup[T](pending: Coroutine[Any, Any, T]) -> T:
+    """让已派发的建立请求完成复核及清理，即使发起会话已失活。"""
+    task = asyncio.create_task(pending)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
 
 
 @dataclass
@@ -33,8 +46,10 @@ class Stream:
     writing: bool = False
     watchers: dict = field(default_factory=dict)
     expiry: asyncio.TimerHandle | None = None
+    handoff: asyncio.TimerHandle | None = None
     memory: bytearray | None = None
     direct: DirectDownload | None = None
+    request_id: int | None = None
 
 
 class Streams:
@@ -42,18 +57,33 @@ class Streams:
         self.kernel = kernel
         self.records: dict[str, Stream] = {}
 
-    async def create(self, session, meta):
+    async def create(self, session, meta, request_id=None):
+        if "claim" in meta:
+            return self.claim(session, meta)
         source, base, scheme = self.kernel._target(session, meta["handle"])
-        if source.kind != "resource" or "stream" not in source.actions or scheme.domain_id is None:
-            raise KernelFault("ACCESS_DENIED", "此引用不能建立流")
         direction, quota = meta.get("direction"), meta.get("quota", 4096)
         transport = meta.get("transport")
+        action = meta.get("action", "stream") if transport is not None else "stream"
+        if not isinstance(action, str) or action not in source.actions or scheme.domain_id is None:
+            raise KernelFault("ACCESS_DENIED", "此引用不能建立流")
         if transport is not None:
             if transport != TRANSPORT or sys.platform != "linux" or direction != "download":
                 raise KernelFault("NOT_SUPPORTED", "独立数据通道目前仅支持 Linux 下载")
             if "quota" in meta:
                 raise KernelFault("INVALID_ARGUMENT", "独立下载通道由操作系统管理缓冲")
-            setup = {"transport": transport}
+            setup = {
+                "transport": transport,
+                "action": action,
+                "parameters": meta.get("parameters", {}),
+                "context": ProviderContext(
+                    session.principal,
+                    session.session_id,
+                    session.domain_id,
+                    session.resolution_scope,
+                    scheme.scheme_id,
+                    base.provider_object_id,
+                ).to_dict(),
+            }
         elif (
             direction not in ("upload", "download")
             or type(quota) is not int
@@ -142,6 +172,7 @@ class Streams:
                 capacity,
                 memory=memory,
                 direct=direct,
+                request_id=request_id,
             )
             self.records[obj.object_id] = stream
             fds = []
@@ -158,13 +189,18 @@ class Streams:
             event = {"type": "channel_installed", **receipt}
             local_fields = {"effective_quota": capacity}
             if direct is not None:
+                stream.handoff = asyncio.get_running_loop().call_later(
+                    CHANNEL_DELIVERY_TIMEOUT_SECONDS, self._handoff_expired, stream
+                )
                 event.update(
                     transport=transport,
-                    data_offer=self._direct_offer(direct, peer, remote, stream, "write"),
+                    channel_request_id=request_id,
+                    provider_object_id=opened,
                 )
                 local_fields = {
                     "transport": transport,
-                    "data_offer": self._direct_offer(direct, session, local, stream, "read"),
+                    "channel_request_id": request_id,
+                    "data_metadata": result.get("data_metadata", {}),
                 }
                 receipt["transport"] = transport
             else:
@@ -186,7 +222,11 @@ class Streams:
                 await self.kernel.close_provider(domain, scheme.scheme_id, opened)
             raise
 
-    def _direct_offer(self, direct, session, node, stream, direction):
+    def claim(self, session, meta):
+        node, stream, direction = self._claim_target(session, meta)
+        nonce = bytes.fromhex(meta["nonce"])
+        if len(nonce) != 32:
+            raise KernelFault("INVALID_ARGUMENT", "通道交接随机值必须为 32 字节")
         domain = self.kernel.processes.get(session.domain_id) if session.domain_id else None
 
         def authorized() -> bool:
@@ -196,7 +236,35 @@ class Streams:
                 return False
             return True
 
-        return direct.offer(direction, authorized, pid=domain.process.pid if domain else None)
+        offer = stream.direct.offer(
+            direction, authorized, pid=domain.process.pid if domain else None, nonce=nonce
+        )
+        if offer is None:
+            raise KernelFault("CONFLICT", "此数据端点已请求交付")
+        return {
+            "handle": node.handle_id,
+            "claim": stream.object_id,
+            "channel_request_id": stream.request_id,
+            "transport": TRANSPORT,
+            "data_offer": offer,
+        }
+
+    def _claim_target(self, session, meta):
+        node = session.handles.get(meta["handle"])
+        if node is None or node.kind != "channel":
+            raise KernelFault("INVALID_HANDLE", "数据端点不属于此会话")
+        stream = self.records.get(node.object_id)
+        if (
+            stream is None
+            or stream.direct is None
+            or meta["claim"] != stream.object_id
+            or type(meta["channel_request_id"]) is not int
+            or meta["channel_request_id"] != stream.request_id
+        ):
+            raise KernelFault("INVALID_ARGUMENT", "数据端点与原通道请求不匹配")
+        (direction,) = node.actions
+        self.check(session, node, stream, direction)
+        return node, stream, direction
 
     def wake(self, stream):
         loop = asyncio.get_running_loop()
@@ -217,8 +285,10 @@ class Streams:
             if stream.memory is not None:
                 stream.memory.clear()
 
-    def stop(self, stream, status):
+    def stop(self, stream, status, *, forget=False):
         if stream.terminal is not None:
+            if forget:
+                self._forget_direct(stream)
             return
         stream.terminal = status
         self.wake(stream)
@@ -229,8 +299,30 @@ class Streams:
             self.close_fd(stream, "write_fd")
         if stream.expiry:
             stream.expiry.cancel()
+        if stream.handoff:
+            stream.handoff.cancel()
         for reference in (stream.reader, stream.writer):
             self.kernel.drop_reference(self.kernel.references.nodes[reference])
+        if stream.direct is not None and (forget or len(stream.direct.delivered) < 2):
+            self._forget_direct(stream)
+
+    def _forget_direct(self, stream):
+        for reference in (stream.reader, stream.writer):
+            node = self.kernel.references.nodes[reference]
+            self.kernel.sessions[node.owner_id].handles.pop(reference, None)
+        self.records.pop(stream.object_id, None)
+
+    def _handoff_expired(self, stream):
+        if len(stream.direct.delivered) < 2:
+            self.stop(stream, "CHANNEL_CLOSED")
+
+    def session_closed(self, session):
+        for stream in list(self.records.values()):
+            if stream.direct is None:
+                continue
+            endpoints = (self.kernel.references.nodes[x] for x in (stream.reader, stream.writer))
+            if any(node.owner_id == session.session_id for node in endpoints):
+                self.stop(stream, "CHANNEL_CLOSED", forget=True)
 
     def invalidate(self, node):
         stream = self.records.get(node.object_id)
@@ -244,7 +336,11 @@ class Streams:
         stream.closed.add(node.handle_id)
         self.wake(stream)
         if stream.direct is not None:
-            stream.direct.close_end("read" if node.handle_id == stream.reader else "write")
+            direction = "read" if node.handle_id == stream.reader else "write"
+            if direction not in stream.direct.delivered:
+                self.stop(stream, "CHANNEL_CLOSED")
+                return
+            stream.direct.close_end(direction)
         elif node.handle_id == stream.reader:
             self.close_fd(stream, "read_fd")
         else:
@@ -254,6 +350,8 @@ class Streams:
                 stream.direct.stop()
             if stream.expiry:
                 stream.expiry.cancel()
+            if stream.handoff:
+                stream.handoff.cancel()
             self.records.pop(node.object_id, None)
 
     def domain_closed(self, domain):
@@ -379,8 +477,14 @@ class Streams:
             setattr(stream, attribute, False)
 
     def delivery(self, session, reply):
+        if reply.error:
+            return reply
+        event = reply.meta.get("event", {})
+        endpoint = event if event.get("type") == "channel_installed" else reply.meta
+        if endpoint.get("transport") == TRANSPORT:
+            return self._deliver_direct(session, reply, endpoint)
         reference = reply.meta.get("stream_handle")
-        if reply.error or reference is None:
+        if reference is None:
             return reply
         node = self.kernel.references.nodes.get(reference)
         stream = self.records.get(node.object_id) if node is not None else None
@@ -394,6 +498,41 @@ class Streams:
             )
         return reply
 
+    def _deliver_direct(self, session, reply, endpoint):
+        claim = "data_offer" in endpoint
+        try:
+            if claim:
+                _, stream, _ = self._claim_target(session, endpoint)
+                if not stream.direct.arm(endpoint["data_offer"]["token"]):
+                    raise KernelFault("CHANNEL_CLOSED", "数据端点交付已结束")
+            else:
+                self._claim_target(
+                    session,
+                    {
+                        "handle": endpoint["handle_id"],
+                        "claim": endpoint["channel_id"],
+                        "channel_request_id": endpoint["channel_request_id"],
+                    },
+                )
+        except KernelFault as exc:
+            if endpoint is not reply.meta:
+                return replace(
+                    reply,
+                    meta={
+                        **reply.meta,
+                        "event": {
+                            "type": "channel_closed",
+                            "channel_id": endpoint["channel_id"],
+                            "status": "CHANNEL_REVOKED"
+                            if exc.code == "INVALID_HANDLE"
+                            else exc.code,
+                        },
+                    },
+                )
+            code = "CHANNEL_REVOKED" if not claim and exc.code == "INVALID_HANDLE" else exc.code
+            return replace(reply, meta={}, error=ErrorRecord(code, str(exc)))
+        return reply
+
     def aclose(self):
-        for stream in self.records.values():
+        for stream in list(self.records.values()):
             self.stop(stream, "CHANNEL_CLOSED")

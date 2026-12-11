@@ -20,7 +20,7 @@ from .processes import Processes
 from .references import References
 from .schemes import ProviderSchemes
 from .shutdown import Shutdown
-from .streams import Streams
+from .streams import Streams, complete_setup
 from .tables import Invocation, KernelFault, ObjectRecord, Scheme, Session
 
 
@@ -220,6 +220,7 @@ class Kernel:
                 self.stop.set()
             if session is not None:
                 session.active = False
+                self.streams.session_closed(session)
             for task in requests:
                 task.cancel()
             await asyncio.gather(*requests, return_exceptions=True)
@@ -436,21 +437,11 @@ class Kernel:
             async with self.provider_schemes.lock:
                 return await self.provider_schemes.register(session, meta), None
         if op == "open":
-            opening = asyncio.create_task(self.provider_schemes.open(session, meta))
-            try:
-                return await asyncio.shield(opening), None
-            except asyncio.CancelledError:
-                # 会话已标记失活；迟到 OpenOk 仍需完成安装前复核及关闭。
-                await asyncio.gather(opening, return_exceptions=True)
-                raise
-        if op in ("subscribe", "channel"):
-            operation = self.events.subscribe if op == "subscribe" else self.streams.create
-            establishing = asyncio.create_task(operation(session, meta))
-            try:
-                return await asyncio.shield(establishing), None
-            except asyncio.CancelledError:
-                await asyncio.gather(establishing, return_exceptions=True)
-                raise
+            return await complete_setup(self.provider_schemes.open(session, meta)), None
+        if op == "subscribe":
+            return await complete_setup(self.events.subscribe(session, meta)), None
+        if op == "channel":
+            return await complete_setup(self.streams.create(session, meta, request.req_id)), None
         if op in ("read", "write"):
             return await self.streams.io(session, request)
         if op == "dup":

@@ -77,7 +77,9 @@ class ExperimentHost:
 
 
 @asynccontextmanager
-async def open_service_chain(*, observer_accepts=False, peer_accepts=False, assemble=True):
+async def open_service_chain(
+    *, observer_accepts=False, peer_accepts=False, assemble=True, raw_peer_ipc=None
+):
     control, kernel_control = Pipe(duplex=True)
     observer, kernel_observer = Pipe(duplex=True)
     peer, kernel_peer = Pipe(duplex=True)
@@ -131,7 +133,7 @@ async def open_service_chain(*, observer_accepts=False, peer_accepts=False, asse
                 "--config",
                 str(config_path),
                 pass_fds=(kernel_control.fileno(), kernel_observer.fileno(), kernel_peer.fileno()),
-                env=ENTRY_ENV,
+                env={**ENTRY_ENV, "GHRAH_KERNEL_IPC": raw_peer_ipc} if raw_peer_ipc else ENTRY_ENV,
             )
             kernel_control.close()
             kernel_observer.close()
@@ -146,7 +148,8 @@ async def open_service_chain(*, observer_accepts=False, peer_accepts=False, asse
             host.observer_token, host.peer_token = observer_token, peer_token
             if assemble:
                 await host.assemble(observer_token, observer_accepts)
-                await host.peer.hello(peer_token, accept_transfers=peer_accepts)
+                if not raw_peer_ipc:
+                    await host.peer.hello(peer_token, accept_transfers=peer_accepts)
             yield host
         finally:
             kernel_control.close()

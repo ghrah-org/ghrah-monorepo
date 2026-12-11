@@ -56,6 +56,7 @@ class AsyncEndpoint:
         self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-recv")
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lab-send")
         self._send_slots = asyncio.Semaphore(_SEND_SLOTS)
+        self._send_turn = asyncio.Lock()
         self._receiving: asyncio.Future | None = None
         self._closing = False
         self._close_task: asyncio.Task | None = None
@@ -67,19 +68,25 @@ class AsyncEndpoint:
 
     async def send(self, data: bytes, *, prepare: Callable[[], bytes] | None = None) -> None:
         await self._send_slots.acquire()
-        if self._closing:
-            self._send_slots.release()
-            raise ConnectionError("端点已关闭")
         try:
+            await self._send_turn.acquire()
+        except BaseException:
+            self._send_slots.release()
+            raise
+        try:
+            if self._closing:
+                raise ConnectionError("端点已关闭")
             # 最终门禁在排队之后运行，与交给发送工作者之间没有 await。
             if prepare is not None:
                 data = prepare()
             future = asyncio.get_running_loop().run_in_executor(self._writer, self.wire.send, data)
         except BaseException:
+            self._send_turn.release()
             self._send_slots.release()
             raise
 
         def finished(result: asyncio.Future) -> None:
+            self._send_turn.release()
             self._send_slots.release()
             _observe(result)
 
