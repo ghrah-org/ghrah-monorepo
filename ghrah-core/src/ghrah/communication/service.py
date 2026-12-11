@@ -353,6 +353,7 @@ class MessageService:
         *,
         expected_head: str | None = None,
         before_settle: Callable[[], None] | None = None,
+        allow_large_reply: bool = False,
     ) -> TurnRecord:
         """原子提交请求回复和完成状态，通知只提交完成状态。"""
         with transaction(self._db) as db:
@@ -360,7 +361,7 @@ class MessageService:
             require_head(db, turn.delivery.branch_id, expected_head)
             reply_id = None
             if turn.message.kind == MessageKind.REQUEST:
-                _validate_reply(reply)
+                _validate_reply(reply, allow_large=allow_large_reply)
                 reply_id = uuid4().hex
                 db.execute(
                     """
@@ -432,12 +433,12 @@ class MessageService:
             return interrupt(self._db, self.turn(agent_id, turn_id))
 
 
-def _validate_reply(reply: str | None) -> None:
+def _validate_reply(reply: str | None, *, allow_large: bool) -> None:
     if not isinstance(reply, str) or not reply.strip():
         raise CoreError("EMPTY_REPLY", "请求须有回复文本")
     try:
         size = encoded_size(reply)
     except UnicodeError as exc:
         raise CoreError("INVALID_REPLY", "回复编码无效") from exc
-    if size > MAX_REPLY_BYTES:
+    if not allow_large and size > MAX_REPLY_BYTES:
         raise CoreError("REPLY_TOO_LARGE", "回复超过允许大小")

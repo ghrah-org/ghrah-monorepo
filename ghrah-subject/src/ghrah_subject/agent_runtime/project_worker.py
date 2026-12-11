@@ -25,6 +25,7 @@ from ghrah_kernel.payloads import decode_payload, encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .model_results import ModelResults
 from .models import EndpointModel, ProjectModels
 from .project_model import generate_step
 from .settings import ConfigurationError
@@ -135,6 +136,8 @@ async def run() -> None:
         identities = StaticIdentityConfig.from_dict(config["identities"])
         core_agent_path = config.get("core_agent_catalog", CORE_AGENT_PATH)
         mapping_windows = False
+        result_windows = "mapping_v2" in worker.caller.session
+        results = ModelResults()
 
         def open_resource(context: ProviderContext, path: str) -> dict:
             if ready is None or path != "/" or provider.bound[context.scheme_id]["name"] != SCHEME:
@@ -159,6 +162,18 @@ async def run() -> None:
             if action == ACTION and ready is not None and models is not None:
                 if context.provider_object_id != ready["instance_id"]:
                     raise ProviderFault("ACCESS_DENIED", "模型句柄不属于本实例", effect="NO_EFFECT")
+
+                if "release_model_result" in arguments:
+                    call_id = arguments["release_model_result"]
+                    if arguments.keys() != {"release_model_result"} or not isinstance(call_id, str):
+                        raise ProviderFault(
+                            "INVALID_ARGUMENT", "归还模型结果参数无效", effect="NO_EFFECT"
+                        )
+                    results.release(context, call_id)
+                    return ProviderResult({}, "NO_EFFECT")
+                mapped = arguments.pop("result_windows", False)
+                if type(mapped) is not bool or (mapped and not result_windows):
+                    raise ProviderFault("NOT_SUPPORTED", "模型结果映射不可用", effect="NO_EFFECT")
 
                 async def read_asset(token: str, attachment_id: str, offset: int) -> dict:
                     try:
@@ -194,6 +209,7 @@ async def run() -> None:
                             "revision": revision,
                             "token_limits": limits.wire() if limits else None,
                             "input_mapping_windows": mapping_windows,
+                            "result_mapping_windows": result_windows,
                             "supports_tool_calls": (
                                 isinstance(model, EndpointModel) and model.supports_tool_calls
                             ),
@@ -206,7 +222,13 @@ async def run() -> None:
                         "输入与输出预留超过模型窗口",
                         effect="NO_EFFECT",
                     )
-                return await generate_step(model, endpoint, arguments, read_asset)
+                result = await generate_step(model, endpoint, arguments, read_asset, mapped=mapped)
+                if mapped:
+                    offer = results.offer(
+                        context, arguments["call_id"], encode_payload(result.value)
+                    )
+                    return ProviderResult(offer, result.reported_effect)
+                return result
             if context.principal != config["administrator"] or action != "ready":
                 raise ProviderFault("ACCESS_DENIED", "需要 Init 生命周期权限", effect="NO_EFFECT")
             if arguments.keys() != {"project_id", "agent_id", "instance_id"} or ready is not None:
@@ -242,6 +264,7 @@ async def run() -> None:
             SCHEMES,
             open_handler=open_resource,
             invoke_handler=invoke,
+            map_handler=results.publish,
         )
         await provider.serve()
 

@@ -181,3 +181,92 @@ async def test_project_model_mapping_dispatches_long_history_and_recovers_after_
             assert core.messages.turn(scope["agent_id"], recovered).reply.text == responses[7]
     finally:
         await runner.cleanup()
+
+
+async def test_large_mixed_reply_and_room_detail_survive_control_frame_budget(tmp_path):
+    import base64
+    import json
+
+    visible, final = "继续核对" * 6500, "核对完成" * 7500
+    tool_ids = ["one", "two", "three"]
+    calls = [
+        {
+            "id": call_id,
+            "type": "function",
+            "function": {"name": "branch_info", "arguments": "{}"},
+        }
+        for call_id in tool_ids
+    ]
+    seen = []
+
+    async def infer(request):
+        messages = (await request.json())["messages"]
+        tools = [entry for entry in messages if entry["role"] == "tool"]
+        if not tools:
+            seen.append("first")
+            message = {"content": visible, "tool_calls": calls}
+        else:
+            seen.append("followup")
+            assert [entry["tool_call_id"] for entry in tools] == tool_ids
+            assistant = next(entry for entry in messages if entry.get("tool_calls"))
+            assert assistant["content"] == visible
+            message = {"content": final}
+        return web.json_response({"choices": [{"message": message}]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        async with _edition(manifest, {}) as call:
+            scope, ((room, _), _) = await _create_agent(call, None)
+            ref = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
+            await call("project/project-agent-ability-grant", {**scope, "ref": ref})
+            await call(
+                "project/project-agent-ability-bind", {**scope, "ref": ref, "name": "branch_info"}
+            )
+            await call("project/project-agent-start", scope)
+            address = {"project_id": room.project_id, "room_id": room.room_id}
+            submitted = await call(
+                "/api/project-room/messages",
+                {
+                    **address,
+                    "agent_id": scope["agent_id"],
+                    "client_request_id": "large",
+                    "text": "混合",
+                },
+            )
+            turn = submitted["deliveries"][0]["turn_id"]
+            await _wait_state(tmp_path / "core/core.sqlite3", turn, "completed")
+            route = "/api/project-room/transcript"
+            summary = (await call(route, address))["turns"][0]
+            assert summary["turn_id"] == turn and summary["detail_pending"]
+            payload = bytearray()
+            version, offset = None, 0
+            pages = 0
+            while offset is not None:
+                page = await call(
+                    route,
+                    {
+                        **address,
+                        "detail": {
+                            "turn_id": turn,
+                            "agent_id": scope["agent_id"],
+                            "version": version,
+                            "offset": offset,
+                        },
+                    },
+                )
+                assert page["version"] == (version or page["version"])
+                version, offset = page["version"], page["next_offset"]
+                payload.extend(base64.b64decode(page["data"]))
+                pages += 1
+            detail = json.loads(payload)
+            assert detail["reply"]["text"] == final
+            assert [item["call_id"] for item in detail["tool_calls"]] == tool_ids
+            assert pages > 1
+            assert seen == ["first", "followup"]
+    finally:
+        await runner.cleanup()

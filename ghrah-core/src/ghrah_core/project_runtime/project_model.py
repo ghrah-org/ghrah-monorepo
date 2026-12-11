@@ -24,6 +24,7 @@ from ghrah_kernel.payloads import encode_payload
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_contract import ACTION, MAX_INPUT_BYTES, TIMEOUT_MS
 from .model_inputs import ProjectModelInputs
+from .model_results import read_model_result
 from .provider_calls import provider_reference
 from .room_model_assets import TOKEN_BYTES, RoomModelAssets
 
@@ -50,6 +51,7 @@ class ProjectTextModel:
         self._assets = assets
         self._model_inputs = model_inputs
         self._mapping_windows = False
+        self.supports_large_reply = False
         self._endpoint = endpoint
         self._claim = claim
         self._options = options
@@ -134,6 +136,9 @@ class ProjectTextModel:
         self._revision = revision
         self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
         self._mapping_windows = result.get("input_mapping_windows") is True
+        self.supports_large_reply = (
+            result.get("result_mapping_windows") is True and "mapping_v2" in self._caller.session
+        )
         self.supports_tool_calls = tool_support
         return revision
 
@@ -241,6 +246,20 @@ class ProjectTextModel:
             raise ModelError("MODEL_UNAVAILABLE") from exc
 
     async def _infer(self, handle: str, request: dict) -> object:
+        mapped = self.supports_large_reply and ("messages" in request or "input_mapping" in request)
+        if not mapped:
+            return await self._invoke_step(handle, request)
+        call_id = request["call_id"]
+        try:
+            async with asyncio.timeout(TIMEOUT_MS / 1000 + 1):
+                receipt = await self._invoke_step(handle, {**request, "result_windows": True})
+                return await read_model_result(self._caller, handle, call_id, receipt)
+        except asyncio.CancelledError, ModelError, RemoteError, OSError:
+            with suppress(RemoteError, OSError, TimeoutError):
+                await self._caller.call(handle, ACTION, {"release_model_result": call_id})
+            raise
+
+    async def _invoke_step(self, handle: str, request: dict) -> object:
         started = asyncio.create_task(
             self._caller.invoke(handle, ACTION, request, timeout_ms=TIMEOUT_MS)
         )

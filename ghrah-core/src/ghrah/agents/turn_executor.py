@@ -161,6 +161,7 @@ class TurnExecutor:
                 claim,
                 execution.state.reply if claim.turn.message.kind == MessageKind.REQUEST else None,
                 expected_head=execution.head,
+                allow_large_reply=getattr(model, "supports_large_reply", False) is True,
             )
         except _TurnStoppedError as stopped:
             return stopped.turn
