@@ -135,7 +135,7 @@ class RoomChat:
         _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active:
             raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收 Room 消息")
-        await call_message_port(
+        branch = await call_message_port(
             self._caller,
             context,
             CORE,
@@ -147,6 +147,9 @@ class RoomChat:
                 "branch_id": branch_id,
             },
         )
+        target = branch.value
+        if target.get("branch_id") != branch_id or not isinstance(target.get("head_node_id"), str):
+            raise SubjectError("BRANCH_NOT_FOUND", "无法核对 Core 返回的默认分支链头")
         return self._members.set_default_branch(
             project_id, room_id, agent_id, branch_id, expected_revision
         )

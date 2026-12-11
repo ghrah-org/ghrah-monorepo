@@ -624,7 +624,20 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 "/api/project-room/messages",
                 {**room, "text": "共同基点", "client_request_id": "共同基点".encode().hex()},
             )
-            assert after_restart == replay
+            assert {key: value for key, value in after_restart.items() if key != "branch_head"} == {
+                key: value for key, value in replay.items() if key != "branch_head"
+            }
+            authoritative = await call(
+                "project/project-agent-branch-configuration",
+                {
+                    **room,
+                    "branch_id": original["branch_id"],
+                },
+            )
+            assert after_restart["branch_head"] == {
+                "branch_id": original["branch_id"],
+                "head_node_id": authoritative["head_node_id"],
+            }
             continued = await call(
                 "/api/project-room/messages",
                 {**room, "text": "重启后的派生分支", "client_request_id": "after-restart"},

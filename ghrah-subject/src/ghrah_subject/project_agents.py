@@ -178,6 +178,7 @@ class ProjectAgents:
                 "BRANCH_NAME_CONFLICT",
                 "BRANCH_HEAD_CONFLICT",
                 "BRANCH_CHANGED",
+                "BRANCH_SCOPE_CONFLICT",
                 "BRANCH_ARCHIVED",
                 "BRANCH_DEFAULT",
                 "BRANCH_FORK_UNAVAILABLE",
@@ -201,11 +202,13 @@ class ProjectAgents:
             raise ProviderFault("CORE_UNAVAILABLE", "Core 请求结果格式无效")
         return result
 
-    async def room_default_branch(self, project_id: str, room_id: str, agent_id: str) -> str:
+    async def room_default_branch(
+        self, project_id: str, room_id: str, agent_id: str, **selection
+    ) -> str:
         """向 Core 请求核定成员的默认投递分支。"""
-        scope = {"project_id": project_id, "room_id": room_id, "agent_id": agent_id}
+        scope = {"project_id": project_id, "room_id": room_id, **selection, "agent_id": agent_id}
         receipt = await self._core(BRANCH_DEFAULT, scope)
-        if receipt.get("room_id") != room_id:
+        if receipt.get("room_id") != room_id or not isinstance(receipt.get("head_node_id"), str):
             raise ProviderFault("CORE_UNAVAILABLE", "Core 分支回执归属不符")
         try:
             return resource_id(receipt.get("branch_id"))

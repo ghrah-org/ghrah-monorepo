@@ -17,6 +17,7 @@ from ghrah_core.project_runtime.manager_contract import (
     CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_READS,
+    CHAIN_TOPOLOGY,
     EXECUTION_CONFIGURE,
     TURN_ABORT,
     TURN_ACTIONS,
@@ -53,9 +54,10 @@ class AgentManager:
             **{
                 action: partial(self.branch_read, action)
                 for action in (*CHAIN_READS, BRANCH_CONFIGURATION, BRANCH_TRANSCRIPT)
-                if action != CHAIN_BRANCHES
+                if action not in (CHAIN_BRANCHES, CHAIN_TOPOLOGY)
             },
             CHAIN_BRANCHES: self.branches,
+            CHAIN_TOPOLOGY: self.topology,
             BRANCH_DIRECTORY: self.directory,
             BRANCH_CREATE: self.create_branch,
             BRANCH_UPDATE: partial(self.branch_write, BRANCH_UPDATE),
@@ -83,6 +85,7 @@ class AgentManager:
         room_id: str | None = None,
         cursor: str | None = None,
         branch_id: str | None = None,
+        order: str = "id",
     ) -> dict:
         """读取可见的分支目录。"""
         return await self.directory(
@@ -91,6 +94,7 @@ class AgentManager:
             room_id=room_id,
             cursor=cursor,
             branch_id=branch_id,
+            order=order,
         )
 
     async def directory(
@@ -101,10 +105,23 @@ class AgentManager:
         room_id: str | None = None,
         cursor: str | None = None,
         branch_id: str | None = None,
+        order: str = "id",
+        join_room_id: str | None = None,
     ) -> dict:
         """读取已授权的分支目录并附上 Room 成员状态。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
-        arguments = {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
+        arguments = {
+            "project_id": project_id,
+            "agent_id": agent_id,
+            "cursor": cursor,
+            "order": order,
+        }
+        if join_room_id is not None:
+            self._store.writable(project_id, agent_id)
+            self._rooms.get(project_id=project_id, room_id=resource_id(join_room_id))
+            if room_id is not None or branch_id is not None:
+                raise SubjectError("INVALID_ARGUMENT", "入会只使用一个 Room 范围")
+            return await self._core(BRANCH_DIRECTORY, {**arguments, "join_room_id": join_room_id})
         if branch_id is not None:
             arguments["branch_id"] = resource_id(branch_id)
         if room_id is not None:
@@ -127,6 +144,28 @@ class AgentManager:
                 if item["room_id"] is None or deliveries[item["room_id"]] is not None
             ],
         }
+
+    async def topology(self, *, project_id: str, agent_id: str, branches: list) -> dict:
+        """核对轨迹请求中的每条分支所属 Room。"""
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        if not isinstance(branches, list) or not 1 <= len(branches) <= 6:
+            raise SubjectError("INVALID_ARGUMENT", "请选择一至六条分支")
+        checked = []
+        for address in branches:
+            if not isinstance(address, dict) or set(address) != {"branch_id", "room_id"}:
+                raise SubjectError("INVALID_ARGUMENT", "分支轨迹地址无效")
+            scope, _ = self._branch_scope(project_id, agent_id, address["room_id"])
+            checked.append(
+                {"branch_id": resource_id(address["branch_id"]), "room_id": scope["room_id"]}
+            )
+        return await self._core(
+            CHAIN_TOPOLOGY,
+            {
+                "project_id": project_id,
+                "agent_id": agent_id,
+                "branches": checked,
+            },
+        )
 
     async def branch_read(
         self,

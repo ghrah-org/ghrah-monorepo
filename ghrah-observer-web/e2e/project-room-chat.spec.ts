@@ -286,7 +286,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       const showDialogue = () => sessions.getByText("查看对话历史", { exact: true }).click();
       const sessionHistory = sessions.getByRole("region", { name: "分支对话" });
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行房间 · 工作讨论更新");
-      await sessions.getByRole("button", { name: "新建分支", exact: true }).click();
+      await detail.getByRole("region", { name: "Agent 概览" }).getByRole("button", { name: "新建分支", exact: true }).click();
       await sessions.getByLabel("新分支名称").fill("独立复盘");
       await sessions.getByRole("button", { name: "创建空白分支" }).click();
       await showDialogue();
@@ -324,6 +324,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(sessionHistory.getByText(text, { exact: true })).toHaveCount(0);
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前执行房间 · 工作讨论更新");
       expect((await call("subject/project/project-agent-get", sessionScope)).runtime).toMatchObject(executing);
+      await sessions.getByRole("combobox", { name: "可控轮次" }).selectOption(executing.turn_id);
       const activeTurn = detail.getByRole("list", { name: "活动与挂起轮次" });
       const turnControls = card.getByRole("group", { name: "轮次控制" });
       const pause = turnControls.getByRole("button", { name: "暂停", exact: true });
@@ -357,6 +358,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(sessions.getByRole("status").filter({ hasText: /^当前/ })).toHaveText("当前没有执行中的轮次。");
       await expect(picker).toHaveValue(otherRoomBranch);
       const chain = sessions;
+      await chain.getByText(/^轨迹分支/).click();
+      await chain.getByRole("button", { name: "只显示正在浏览的分支" }).click();
       await expect(chain.getByRole("group", { name: "ActionChain 画布" })
         .getByRole("button", { name: "Agent 起点", exact: true })).toBeAttached();
       const secondConfiguration = detail.getByRole("region", { name: "分支配置" });
@@ -679,7 +682,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect(status.request).toMatchObject({ request_id, state: "done", outcome: "compacted" });
       expect(status.summary).toMatchObject({ node_id: expect.any(String), through_sequence: expect.any(String) });
       await expect(compact.getByText(/摘要已覆盖至投递序号/)).toBeVisible();
-      await expect(compact.getByText(/最近一次预算预检.*模型窗口占用未知/)).toBeVisible();
+      await expect(compact.getByText(/估算占用.*模型窗口占用未知/)).toBeVisible();
       await expect(compact.getByText(/压缩用量.*0\/1 次调用有计量/)).toBeVisible();
       expect(status.usage).toMatchObject({ dialogue: { calls: 5 }, compaction: { calls: 1 } });
       expect(await call(statusPath, { ...branchScope, branch_id: earlier.branch_id })).toMatchObject({ summary: null });
@@ -724,6 +727,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect.poll(() => prompts.at(-1)).toMatchObject({
         messages: expect.arrayContaining([{ role: "user", content: stopText }]),
       });
+      await controls.getByRole("combobox", { name: "可控轮次" }).selectOption(heldTurn.deliveries[0].turn_id);
       const stopResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-turn-pause"));
       await stopping.getByRole("button", { name: "停止", exact: true }).click();
       const stopped = await stopResponse;

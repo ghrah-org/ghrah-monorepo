@@ -10,7 +10,7 @@ import { AgentUsage } from "./agent-usage.ts";
 import { AgentWorkspace } from "./agent-workspace.ts";
 import { ModelOptionFields, readModelOptions } from "./agent-model-options.ts";
 import type { AgentFilters, AgentRuntimeSummary, AgentWorkspaceStatus, ManagementApi, ProjectAgent } from "./api.ts";
-import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
+import { fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
 import { TurnControls, turnControlErrors } from "./room/turn-controls.ts";
 import { isTurnControlTarget, turnStateLabels } from "./room/turn-data.ts";
 import { templatesApi } from "./template-client.ts";
@@ -108,6 +108,7 @@ export const AgentPanel = defineComponent({
     host: { type: Object as PropType<ObserverHost>, required: true },
     api: { type: Object as PropType<ManagementApi>, required: true },
     projectId: { type: String, required: true },
+    projectName: String,
     archived: { type: Boolean, required: true },
     deleteEnabled: Boolean,
     usageEnabled: Boolean,
@@ -276,12 +277,16 @@ export const AgentPanel = defineComponent({
       const busy = command.busy.value;
       const configRevision = state.phase === "ready" ? state.details?.config_revision : undefined;
       const turns = [...(state.active_turns ?? []), ...(state.suspended_turns ?? [])].filter(isTurnControlTarget);
-      function sections({ configuration, sessions, usesBranch }: Partial<AgentBranchSections> = {}) {
+      function sections({ configuration, chain, create, usesBranch }: Partial<AgentBranchSections> = {}) {
         return [
           h("section", { class: "project-agent-block", "aria-label": "Agent 概览" }, [
             h("h4", current.name),
             h("code", { class: "project-agent-identity" }, current.agent_id),
-            h("p", "模板修订 v" + item.template_revision),
+            h("p", { class: "ac-muted" }, [
+              props.projectName && "项目 " + props.projectName + " · ",
+              item.template_id && "模板 " + item.template_id + " · ",
+              "模板修订 v" + item.template_revision,
+            ]),
             !editable && current.description && h("p", current.description),
             h("div", { class: "project-agent-status" }, [
               h("span", { role: "status", class: "project-status-chip" }, agentPhaseLabel(state.phase)),
@@ -308,6 +313,7 @@ export const AgentPanel = defineComponent({
               (state.desired_state === "running" || state.phase === "ready" || state.instance_id) && h("button", {
                 type: "button", disabled: busy || !!error.value, onClick: () => changeLifecycle("stop", item),
               }, "停止 Agent"),
+              create,
               h("button", { type: "button", onClick: refreshDetail }, "刷新详情"),
               !props.archived && !current.deletion_state && h("button", {
                 type: "button", disabled: busy,
@@ -326,7 +332,7 @@ export const AgentPanel = defineComponent({
                 },
               }, current.deletion_state === "deleting" ? "继续删除 Agent" : "永久删除 Agent"),
             ]),
-            props.actionChainEnabled && sessions,
+            props.actionChainEnabled && chain,
             editable && h("form", {
               key: item.revision, onSubmit: (event: Event) => submit(event, (data) =>
                 command.run("project-agent-update", {
@@ -334,8 +340,8 @@ export const AgentPanel = defineComponent({
                   description: fieldValue(data, "description"),
                 })),
             }, [
-              field("展示名称", "displayName", item.name),
-              field("说明", "description", item.description, true),
+              h("label", ["展示名称", h("input", { name: "displayName", required: true, defaultValue: item.name })]),
+              h("label", ["说明", h("input", { name: "description", defaultValue: item.description })]),
               h("button", { type: "submit", disabled: busy }, "保存展示"),
             ]),
             h("div", { class: "project-agent-subsection" }, [
@@ -374,7 +380,7 @@ export const AgentPanel = defineComponent({
                 h("button", { type: "submit", disabled: busy || !!error.value }, "保存并发配置"),
               ]),
             ]),
-            turns.length > 0 && h("ul", { "aria-label": "活动与挂起轮次" }, turns.map((turn) => h("li", {
+            !props.actionChainEnabled && turns.length > 0 && h("ul", { "aria-label": "活动与挂起轮次" }, turns.map((turn) => h("li", {
               key: turn.turn_id,
             }, [
               h("p", [
@@ -392,7 +398,7 @@ export const AgentPanel = defineComponent({
             key: item.agent_id, api: props.api, scope,
             editable: editable && props.abilityAccess === "write",
           }),
-          !props.actionChainEnabled && sessions,
+          !props.actionChainEnabled && chain,
           props.usageEnabled && h(AgentUsage, {
             key: item.agent_id, api: props.api, projectId: item.project_id, agentId: item.agent_id,
           }),
@@ -424,6 +430,8 @@ export const AgentPanel = defineComponent({
         branchCompactionEditable: editable && props.branchCompactionEditable,
         modelNames: names.value,
         refreshVersion: detailVersion.value,
+        turns, controlEnabled: props.turnControlEnabled && !error.value,
+        abortOnly: !editable, refreshAgent: () => readDetail(true),
 
       }, { default: sections });
     }

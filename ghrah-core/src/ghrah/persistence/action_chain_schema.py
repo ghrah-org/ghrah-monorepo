@@ -10,6 +10,7 @@ ACTION_CHAIN_SCHEMA = (
         agent_id TEXT NOT NULL REFERENCES agents(agent_id),
         name TEXT NOT NULL,
         head_node_id TEXT,
+        head_recorded_at TEXT,
         display_name TEXT,
         archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
         project_id TEXT,
@@ -69,7 +70,9 @@ ACTION_CHAIN_SCHEMA = (
     """
     CREATE TRIGGER action_chain_advance_head AFTER INSERT ON action_chain_nodes
     BEGIN
-        UPDATE action_chain_branches SET head_node_id = NEW.node_id WHERE branch_id = NEW.branch_id;
+        UPDATE action_chain_branches
+        SET head_node_id = NEW.node_id, head_recorded_at = NEW.recorded_at
+        WHERE branch_id = NEW.branch_id;
     END
     """,
 )

@@ -138,6 +138,15 @@ class ContextOperations:
             )
             return branch, True
 
+    def attach_room_branch(
+        self, agent_id: str, branch_id: str, room: RoomAddress
+    ) -> tuple[ActionBranch, bool]:
+        """由 Core 在同一事务核对 Agent、Project 和分支历史。"""
+        with transaction(self._db):
+            self._agents.project_agent(room.project_id, agent_id)
+            require_live_agent(self._db, agent_id)
+            return self._messages.action_chains.attach_room(agent_id, branch_id, room)
+
     def fork(
         self,
         agent_id: str,

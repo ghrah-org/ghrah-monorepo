@@ -30,6 +30,7 @@ actions = [
     "project_agent_delete",
     "project_agent_usage",
     "project_agent_chain_branches", "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_chain_topology", "project_agent_chain_turn",
     "project_agent_ability_list", "project_agent_ability_grant", "project_agent_ability_revoke",
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_chain_fork",

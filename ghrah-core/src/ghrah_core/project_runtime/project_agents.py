@@ -17,7 +17,7 @@ from ghrah_core.ability_management.ability_api import AbilityApi
 
 from .agent_manager import AgentManager
 from .agent_messages import AgentMessages
-from .branch_graph import init_id
+from .branch_graph import branch_cursor, init_id
 from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE, CORE_SEND
 from .creation_policy import CreationPolicy, request_fingerprint
 from .manager_contract import (
@@ -241,23 +241,34 @@ class ProjectAgents:
         room_id: str | None = None,
         cursor: str | None = None,
         branch_id: str | None = None,
+        order: str = "id",
+        join_room_id: str | None = None,
     ) -> ProviderResult:
         """按 Agent、Room 或确切的分支地址读取目录。"""
         self._core.agents.project_agent(project_id, agent_id)
-        room = RoomAddress(project_id, _id(room_id)) if room_id is not None else None
+        if join_room_id is not None and (room_id is not None or branch_id is not None):
+            raise CoreError("INVALID_ARGUMENT", "入会分支目录使用单一 Room 范围")
+        location = join_room_id if join_room_id is not None else room_id
+        room = RoomAddress(project_id, _id(location)) if location is not None else None
         rows = self._core.action_chains.directory(
             agent_id,
             after=cursor,
             limit=PAGE_SIZE + 1,
             room=room,
             branch_id=branch_id,
+            order=order,
+            include_independent=join_room_id is not None,
         )
         items = []
-        for branch, owner_room_id in rows[:PAGE_SIZE]:
+        for branch, owner_room_id, activity in rows[:PAGE_SIZE]:
             item = asdict(branch)
             del item["agent_id"]
-            items.append({**item, "room_id": owner_room_id})
-        next_cursor = items[-1]["branch_id"] if len(rows) > PAGE_SIZE else None
+            if join_room_id is not None:
+                item["attachable"] = (
+                    owner_room_id is None and self._core.action_chains.can_attach_room(branch)
+                )
+            items.append({**item, "room_id": owner_room_id, **activity})
+        next_cursor = branch_cursor(order, items[-1]) if len(rows) > PAGE_SIZE else None
         return ProviderResult(
             {"items": items, "next_cursor": next_cursor, "init_node_id": init_id(agent_id)},
             "NO_EFFECT",

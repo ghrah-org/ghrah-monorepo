@@ -85,6 +85,7 @@ async def generate_step(
             del reply["tool_calls"]
             reply["error"] = "REPLY_TOO_LARGE"
     if reply["error"] is not None:
+        reply["diagnostic"] = diagnostic or "stage=model_port"
         LOGGER.warning(
             "模型响应无法用于执行 call_id=%s error=%s %s",
             arguments.get("call_id"),

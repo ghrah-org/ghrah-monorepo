@@ -20,7 +20,7 @@ class RoomMembers:
         db: sqlite3.Connection,
         rooms: Rooms,
         agents: AgentStore,
-        ensure_branch: Callable[[str, str, str], Awaitable[str]],
+        ensure_branch: Callable[..., Awaitable[str]],
     ) -> None:
         self._db = db
         self._rooms = rooms
@@ -85,16 +85,38 @@ class RoomMembers:
         return room
 
     async def add(
-        self, *, project_id: str, room_id: str, agent_id: str, expected_revision: int
+        self,
+        *,
+        project_id: str,
+        room_id: str,
+        agent_id: str,
+        expected_revision: int,
+        branch_id: str | None = None,
+        branch_name: str | None = None,
+        request_id: str | None = None,
+        attach_independent: bool = False,
     ) -> Write:
         """校验项目归属并保存 Core 核定的默认投递分支。"""
         self._writable_room(project_id, room_id, expected_revision)
         self._agents.writable(project_id, agent_id)
         current = self._member(room_id, agent_id)
-        branch_id = (
-            current["default_branch_id"]
-            if current
-            else await self._ensure_branch(project_id, room_id, agent_id)
+        if type(attach_independent) is not bool:
+            raise SubjectError("INVALID_ARGUMENT", "分支接入模式无效")
+        selecting = branch_id is not None or branch_name is not None or attach_independent
+        selection = (
+            {
+                "branch_id": resource_id(branch_id) if branch_id is not None else None,
+                "name": branch_name,
+                "request_id": request_id,
+                "attach_independent": attach_independent,
+            }
+            if selecting
+            else {}
+        )
+        selected = (
+            await self._ensure_branch(project_id, room_id, agent_id, **selection)
+            if selecting or current is None
+            else current["default_branch_id"]
         )
         with transaction(self._db):
             room = self._writable_room(project_id, room_id, expected_revision)
@@ -104,17 +126,20 @@ class RoomMembers:
                 self._db.execute(
                     """INSERT INTO room_members (room_id, agent_id, default_branch_id, active)
                        VALUES (?, ?, ?, 1)""",
-                    (room_id, agent_id, branch_id),
+                    (room_id, agent_id, selected),
                 )
             else:
-                branch_id = current["default_branch_id"]
-                if not current["active"]:
+                selected = selected if selecting else current["default_branch_id"]
+                if not current["active"] or current["default_branch_id"] != selected:
                     self._db.execute(
-                        "UPDATE room_members SET active = 1 WHERE room_id = ? AND agent_id = ?",
-                        (room_id, agent_id),
+                        """UPDATE room_members SET active = 1, default_branch_id = ?
+                           WHERE room_id = ? AND agent_id = ?""",
+                        (selected, room_id, agent_id),
                     )
-            changed = current is None or not current["active"]
-            return self._result(room, agent_id, branch_id, True, changed=changed)
+            changed = (
+                current is None or not current["active"] or current["default_branch_id"] != selected
+            )
+            return self._result(room, agent_id, selected, True, changed=changed)
 
     def remove(
         self, *, project_id: str, room_id: str, agent_id: str, expected_revision: int

@@ -183,6 +183,7 @@ class ProjectTextModel:
         elif not calls and not isinstance(text, str):
             error, text = "INVALID_MODEL_OUTPUT", None
         endpoint, model_name = result.get("endpoint"), result.get("model")
+        diagnostic = result.get("diagnostic")
         return MeteredReply(
             call_id,
             endpoint if isinstance(endpoint, str) and len(endpoint) <= 128 else None,
@@ -195,6 +196,7 @@ class ProjectTextModel:
             else None,
             TokenUsage.from_wire(result.get("usage")),
             calls,
+            diagnostic if isinstance(diagnostic, str) and len(diagnostic) <= 1024 else None,
         )
 
     async def _exchange(self, request: dict, messages: tuple[Message, ...]) -> object:

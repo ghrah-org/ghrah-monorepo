@@ -221,6 +221,18 @@ export default defineComponent({
               && typeof delivery.turn_id === "string")) {
           throw new TypeError("无法确认 Room 投递回执");
         }
+        const target = receipt.branch_head;
+        if (!record(target) || typeof target.branch_id !== "string"
+            || typeof target.head_node_id !== "string" || !target.head_node_id
+            || !receipt.deliveries.some((delivery: unknown) => record(delivery)
+              && delivery.branch_id === target.branch_id)) {
+          throw new TypeError("无法核对 Core 返回的投递链头");
+        }
+        if (recipient.value === agent_id) {
+          const directory = branches.data.value;
+          branches.data.value = { ...directory, items: directory.items.map((item) =>
+            item.branch_id === target.branch_id ? { ...item, head_node_id: target.head_node_id as string } : item) };
+        }
         confirm(id);
       } catch (error) {
         if (lifetime.signal.aborted || attempt.value?.id !== id) return;

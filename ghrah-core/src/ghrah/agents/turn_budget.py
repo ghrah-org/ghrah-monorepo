@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from ghrah.agents.branch_context_observations import COMPACTION_WATERMARK
 from ghrah.agents.managed_compaction import HistoryPrefix, compress_managed_history
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.chat.actor import Message, ModelError
@@ -17,8 +18,6 @@ if TYPE_CHECKING:
     from ghrah.agents.turn_executor import ToolModel, TurnSignal, _Execution
     from ghrah.agents.turn_state import ModelInput
     from ghrah.communication.service import MessageService
-
-_COMPACTION_WATERMARK = 85
 
 
 class TurnBudget:
@@ -54,7 +53,7 @@ class TurnBudget:
         observations.record_budget(claim, budget)
         factory = getattr(model, "for_compaction", None)
         threshold = claim.configuration.configuration.model_options.compaction_threshold
-        if callable(factory) and budget.near_limit(threshold or _COMPACTION_WATERMARK):
+        if callable(factory) and budget.near_limit(threshold or COMPACTION_WATERMARK):
             texts = tuple(item for item in state.inputs if isinstance(item, Message))
             structured = bool(tools) or len(texts) != len(state.inputs)
             if structured and managed and state.uncompressed_history is not None:

@@ -28,7 +28,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -195,6 +195,15 @@ SCHEMA = (
     *BRANCH_OBSERVATION_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     TURN_TOOL_SNAPSHOTS,
+    """
+    CREATE TABLE turn_failure_logs (
+        turn_id TEXT NOT NULL REFERENCES turns(turn_id),
+        generation INTEGER NOT NULL CHECK (generation > 0),
+        instance_id TEXT NOT NULL REFERENCES agent_runs(instance_id),
+        details TEXT NOT NULL,
+        PRIMARY KEY (turn_id, generation)
+    )
+    """,
     MANAGED_TOOL_SCHEMA,
     MANAGED_MESSAGE_SCHEMA,
     *HUMAN_INPUT_SCHEMA,

@@ -1,5 +1,6 @@
 """在 Branch 读面连接 Agent 的逻辑空根与 Branch 历史。"""
 
+import json
 from dataclasses import asdict
 
 from ghrah.agents.action_chain import ActionNode
@@ -49,3 +50,11 @@ def history_items(
             return items, items[-1]["sequence"]
         items.append(init_data(agent_id))
     return items, None
+
+
+def branch_cursor(order: str, branch: dict) -> str:
+    """固定末行的排序值及分支标识，供后续页延续。"""
+    if order == "id":
+        return branch["branch_id"]
+    field = "received_at" if order == "message" else "activity_at"
+    return json.dumps((order, branch[field], branch["branch_id"]), separators=(",", ":"))

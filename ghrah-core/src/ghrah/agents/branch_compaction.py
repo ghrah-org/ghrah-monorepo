@@ -109,7 +109,9 @@ class BranchCompactions:
 
     def status(self, agent_id: str, branch_id: str, request_id: str | None = None) -> dict:
         """读取指定或最新请求，并投影当前分支已经采用的摘要。"""
-        head = self._head(agent_id, branch_id)
+        identifier(branch_id, "分支标识")
+        snapshot = self._chains.configuration(agent_id, branch_id)
+        head = snapshot.head_node_id
         if request_id is not None:
             identifier(request_id, "请求标识")
         row = self._db.execute(
@@ -123,6 +125,7 @@ class BranchCompactions:
         summary = adopted_summary(self._db, agent_id, head, scope)
         return {
             "branch_id": branch_id,
+            "model_endpoint": snapshot.configuration.model_endpoint,
             "request": _receipt(row) if row else None,
             "summary": {
                 "node_id": summary["node_id"],

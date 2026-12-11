@@ -15,7 +15,8 @@ from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
 
-from .branch_graph import history_items, init_data, init_id, node_data
+from .branch_graph import branch_cursor, history_items, init_data, init_id, node_data
+from .chain_topology import MAX_BRANCHES, topology
 from .manager_contract import (
     ABILITY_LIST,
     ABILITY_WRITES,
@@ -30,6 +31,8 @@ from .manager_contract import (
     CHAIN_FORK,
     CHAIN_HISTORY,
     CHAIN_NODE,
+    CHAIN_TOPOLOGY,
+    CHAIN_TURN,
     TURN_ABORT,
     TURN_PAUSE,
     TURN_RESUME,
@@ -69,6 +72,8 @@ class AgentManager:
             CHAIN_BRANCHES: self.branches,
             CHAIN_HISTORY: self.history,
             CHAIN_NODE: self.node,
+            CHAIN_TOPOLOGY: self.topology,
+            CHAIN_TURN: self.turn,
             CHAIN_FORK: self.fork,
             BRANCH_CREATE: self.create_branch,
             BRANCH_DEFAULT: self.default_branch,
@@ -145,15 +150,19 @@ class AgentManager:
         agent_id: str,
         room_id: str | None = None,
         cursor: str | None = None,
+        order: str = "id",
     ) -> ProviderResult:
         """按 Agent 或 Room 分页列出分支。"""
         self._core.agents.project_agent(project_id, agent_id)
         room = RoomAddress(project_id, room_id) if room_id is not None else None
         rows = self._core.action_chains.directory(
-            agent_id, after=cursor, limit=PAGE_SIZE + 1, room=room
+            agent_id, after=cursor, limit=PAGE_SIZE + 1, room=room, order=order
         )
-        items = [{**_branch_data(asdict(row)), "room_id": owner} for row, owner in rows[:PAGE_SIZE]]
-        next_cursor = items[-1]["branch_id"] if len(rows) > PAGE_SIZE else None
+        items = [
+            {**_branch_data(asdict(row)), "room_id": owner, **activity}
+            for row, owner, activity in rows[:PAGE_SIZE]
+        ]
+        next_cursor = branch_cursor(order, items[-1]) if len(rows) > PAGE_SIZE else None
         return ProviderResult({"items": items, "next_cursor": next_cursor}, "NO_EFFECT")
 
     def history(
@@ -186,6 +195,70 @@ class AgentManager:
             {"items": items, "next_cursor": next_cursor, "usage": usage}, "NO_EFFECT"
         )
 
+    def topology(self, *, project_id: str, agent_id: str, branches: list) -> ProviderResult:
+        """同时核对每条分支与渠道的归属，返回有限的真实祖先路径。"""
+        self._core.agents.project_agent(project_id, agent_id)
+        if not isinstance(branches, list) or not 1 <= len(branches) <= MAX_BRANCHES:
+            raise CoreError("INVALID_ARGUMENT", "请选择一至六条分支")
+        chains = self._core.action_chains
+        with chains.snapshot():
+            selected = {}
+            for address in branches:
+                if not isinstance(address, dict) or set(address) != {"branch_id", "room_id"}:
+                    raise CoreError("INVALID_ARGUMENT", "分支轨迹地址无效")
+                branch_id, room_id = address["branch_id"], address["room_id"]
+                require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+                if branch_id in selected:
+                    raise CoreError("INVALID_ARGUMENT", "分支轨迹地址重复")
+                selected[branch_id] = chains.read_branch(agent_id, branch_id)
+            return ProviderResult(topology(chains, agent_id, list(selected.values())), "NO_EFFECT")
+
+    def turn(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        branch_id: str,
+        turn_id: str,
+        room_id: str | None = None,
+        before_step: str | None = None,
+    ) -> ProviderResult:
+        """读取所选分支上的轮次、触发消息、工具进度与有界执行步骤。"""
+        require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
+        identifier(turn_id, "轮次标识")
+        if before_step is not None:
+            identifier(before_step, "步骤游标")
+        chains = self._core.action_chains
+        with chains.snapshot():
+            head = chains.read_branch(agent_id, branch_id).head_node_id
+            if head is None:
+                raise CoreError("TURN_NOT_FOUND", "分支尚无链头")
+            room = RoomAddress(project_id, room_id) if room_id is not None else None
+            turn, progress = chains.inspection.turn(
+                agent_id, branch_id, head, turn_id, room, before_step
+            )
+            wire = turn_wire(turn)
+            if progress["clipped"]:
+                wire.update(
+                    reply=None,
+                    finished_at=None,
+                    error=None,
+                    instance_id=None,
+                    delivery_id=None,
+                    generation=0,
+                    pause_mode=None,
+                )
+            value = {
+                **wire,
+                **progress,
+                "branch_id": branch_id,
+                "head_node_id": head,
+                "sender_is_agent": turn.message.sender_is_agent,
+                "sender_id": turn.message.sender_id,
+                "usage": self._core.usage.visible(agent_id, head, turn_id),
+            }
+        return ProviderResult(value, "NO_EFFECT")
+
     def node(
         self,
         *,
@@ -194,6 +267,7 @@ class AgentManager:
         node_id: str,
         room_id: str | None = None,
         branch_id: str,
+        diagnostic_after: int = 0,
     ) -> ProviderResult:
         """读取目标分支内节点的执行引用和错误回执。"""
         require_project_branch(self._core, project_id, agent_id, branch_id, room_id)
@@ -210,6 +284,7 @@ class AgentManager:
                     text = text[:2_048] + "\n…（较长回复已截取）"
                 detail["model_text"] = text
             head = chains.visible_head(agent_id, branch_id, node_id)
+            detail["failure_log"] = chains.inspection.failure(node, diagnostic_after)
             reason = chains.fork_reason(node, branch_id)
             usage = self._core.usage.visible(agent_id, head, node.turn_id) if node.turn_id else None
         return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")
@@ -235,12 +310,43 @@ class AgentManager:
         )
 
     def default_branch(
-        self, *, project_id: str, agent_id: str, room_id: str | None = None
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        room_id: str | None = None,
+        branch_id: str | None = None,
+        name: str | None = None,
+        request_id: str | None = None,
+        attach_independent: bool = False,
     ) -> ProviderResult:
         """取得或创建由 Core 管理的初始默认分支。"""
         self._core.agents.project_agent(project_id, agent_id)
         room = _project_room(project_id, room_id)
-        branch, changed = self._core.contexts.ensure_default_branch(agent_id, room=room)
+        chains = self._core.action_chains
+        if type(attach_independent) is not bool or (branch_id is not None and name is not None):
+            raise CoreError("INVALID_ARGUMENT", "请选择一种 Room 分支来源")
+        if room is None and (branch_id is not None or name is not None):
+            raise CoreError("INVALID_ARGUMENT", "接入分支需要指定 Room")
+        if name is not None:
+            if attach_independent or request_id is None:
+                raise CoreError("INVALID_ARGUMENT", "新建 Room 分支需要请求编号")
+            value, changed = self._core.contexts.create_branch(
+                agent_id, name, request_id, room=room
+            )
+            return _write_result(({**_branch_data(value), "room_id": room_id}, changed))
+        if branch_id is not None:
+            assert room is not None
+            identifier(branch_id, "分支标识")
+            if attach_independent:
+                branch, changed = self._core.contexts.attach_room_branch(agent_id, branch_id, room)
+            else:
+                chains.require_scope(agent_id, branch_id, room)
+                branch, changed = chains.require_writable(agent_id, branch_id), False
+        else:
+            if attach_independent:
+                raise CoreError("INVALID_ARGUMENT", "接入时需要独立分支标识")
+            branch, changed = self._core.contexts.ensure_default_branch(agent_id, room=room)
         if branch.archived:
             raise CoreError("BRANCH_ARCHIVED", "初始默认分支已归档")
         return _write_result(

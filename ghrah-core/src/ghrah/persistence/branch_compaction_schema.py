@@ -56,6 +56,8 @@ BRANCH_OBSERVATION_SCHEMA = (
         context_window_tokens INTEGER,
         reserved_output_tokens INTEGER,
         budget_model_endpoint TEXT,
+        budget_observed_at TEXT,
+        budget_compaction_threshold INTEGER,
         automatic_delivery_id TEXT REFERENCES deliveries(delivery_id),
         automatic_generation INTEGER,
         automatic_state TEXT

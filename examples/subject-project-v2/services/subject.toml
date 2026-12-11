@@ -23,7 +23,8 @@ actions = [
     "project_agent_archive", "project_agent_configure", "project_agent_start",
     "project_agent_stop", "project_agent_delete", "project_agent_usage",
     "project_agent_chain_branches",
-    "project_agent_chain_history", "project_agent_chain_node", "project_agent_ability_list",
+    "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list",
     "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
     "project_agent_ability_unbind",
     "project_agent_chain_fork", "project_agent_branch_configuration",
@@ -135,6 +136,8 @@ project-agent-branch-transcript = { method = "POST", path = "/api/subject/projec
 project-agent-chain-branches = { method = "POST", path = "/api/subject/project/project-agent-chain-branches", action = "project_agent_chain_branches", timeout_ms = 12000 }
 project-agent-chain-history = { method = "POST", path = "/api/subject/project/project-agent-chain-history", action = "project_agent_chain_history", timeout_ms = 12000 }
 project-agent-chain-node = { method = "POST", path = "/api/subject/project/project-agent-chain-node", action = "project_agent_chain_node", timeout_ms = 12000 }
+project-agent-chain-topology = { method = "POST", path = "/api/subject/project/project-agent-chain-topology", action = "project_agent_chain_topology", timeout_ms = 12000 }
+project-agent-chain-turn = { method = "POST", path = "/api/subject/project/project-agent-chain-turn", action = "project_agent_chain_turn", timeout_ms = 12000 }
 project-agent-chain-fork = { method = "POST", path = "/api/subject/project/project-agent-chain-fork", action = "project_agent_chain_fork", timeout_ms = 12000 }
 project-agent-branch-update = { method = "POST", path = "/api/subject/project/project-agent-branch-update", action = "project_agent_branch_update", timeout_ms = 12000 }
 project-agent-branch-configuration = { method = "POST", path = "/api/subject/project/project-agent-branch-configuration", action = "project_agent_branch_configuration", timeout_ms = 12000 }

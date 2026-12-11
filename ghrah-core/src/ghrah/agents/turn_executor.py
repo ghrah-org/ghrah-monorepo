@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+import traceback
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
@@ -183,7 +184,12 @@ class TurnExecutor:
                 return self._messages.controls.suspend(
                     claim, execution.head, execution.state, reason=exc.code
                 )
-            return self._messages.fail(claim, exc.code, expected_head=execution.head)
+            return self._messages.fail(
+                claim,
+                exc.code,
+                expected_head=execution.head,
+                diagnostic="".join(traceback.TracebackException.from_exception(exc).format()),
+            )
 
     def _state(self, claim: DeliveryClaim) -> ExecutionCheckpoint:
         if claim.checkpoint is not None:
@@ -258,7 +264,10 @@ class TurnExecutor:
             )
             if receipt:
                 if receipt.error is not None:
-                    raise ModelError(receipt.error)
+                    error = ModelError(receipt.error)
+                    if receipt.diagnostic:
+                        error.add_note(receipt.diagnostic)
+                    raise error
                 if receipt.tool_calls:
                     if not managed or not tools:
                         raise CoreError("ABILITY_DENIED", "模型未获得受管工具声明")

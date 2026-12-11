@@ -43,6 +43,7 @@ export interface ProjectAgent {
   project_id: string;
   agent_id: string;
   template_revision: number;
+  template_id?: string;
   name: string;
   description: string;
   archived: boolean;
@@ -186,7 +187,7 @@ function agent(value: unknown): ProjectAgent {
   const row = record(value);
   return {
     project_id: string(row.project_id), agent_id: string(row.agent_id),
-    template_revision: revision(row.template_revision), name: string(row.name),
+    template_revision: revision(row.template_revision), ...(typeof row.template_id === "string" ? { template_id: row.template_id } : {}), name: string(row.name),
     description: string(row.description), revision: revision(row.revision),
     archived: boolean(row.archived),
     ...(row.runtime === undefined ? {} : { runtime: { phase: string(record(row.runtime).phase) } }),

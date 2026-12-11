@@ -1,5 +1,7 @@
+import type { RoomBlock } from "./room/attachment-data.ts";
+import { isRoomBlock } from "./room/attachment-data.ts";
 import type { ManagementApi, Page } from "./api.ts";
-import { isTurnData, turnSequence, type TurnData } from "./room/turn-data.ts";
+import { isTurnData, turnSequence, type TurnData, turnStateLabels } from "./room/turn-data.ts";
 
 export interface AgentScope {
   project_id: string;
@@ -26,6 +28,8 @@ export type ChainBranch = BranchSummary;
 
 export interface DirectoryBranch extends ChainBranch {
   delivery: RoomBranchDelivery | null;
+  receivedAt?: string | null;
+  activityAt?: string | null;
 }
 
 export interface RoomBranchDelivery {
@@ -78,6 +82,52 @@ export interface ChainNode {
   model_text?: string | null;
   fork_reason?: string | null;
   turn_usage?: BranchUsage | null;
+  failureLog?: FailureLog | null;
+}
+
+export type BranchOrder = "message" | "activity";
+export interface FailureLog {
+  text: string;
+  captured: boolean;
+  next: number | null;
+}
+export interface ChainTopology {
+  nodes: ChainNode[];
+  forks: string[];
+  lanes: {
+    branch_id: string;
+    head_node_id: string;
+    truncated: boolean;
+    path: { node_id: string; omitted: number }[];
+  }[];
+}
+
+export interface TurnStep {
+  node_id: string;
+  kind: string;
+  tool_name: string | null;
+  error_code: string | null;
+  recorded_at: string;
+  output: string | null;
+}
+
+export interface ChainTurn {
+  turn_id: string;
+  sequence: string;
+  text: string;
+  blocks: readonly RoomBlock[];
+  state: keyof typeof turnStateLabels | "clipped";
+  submitted_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  room_id: string | null;
+  senderId: string;
+  senderIsAgent: boolean;
+  reply: string | null;
+  usage: BranchUsage | null;
+  calls: { completed: number; running: number; pending: number };
+  steps: TurnStep[];
+  next: string | null;
 }
 
 export function chainNodeLabel(node: ChainNode): string {
@@ -185,6 +235,41 @@ function node(value: unknown): ChainNode {
     ...(data.model_text !== undefined ? { model_text: nullable(data.model_text) } : {}),
     ...(data.fork_reason !== undefined ? { fork_reason: nullable(data.fork_reason) } : {}),
     ...(data.turn_usage !== undefined ? { turn_usage: branchUsage(data.turn_usage) } : {}),
+    ...(data.failure_log !== undefined ? { failureLog: failureLog(data.failure_log) } : {}),
+  };
+}
+
+function failureLog(value: unknown): FailureLog | null {
+  if (value === null) return null;
+  const data = record(value);
+  if (typeof data.captured !== "boolean") throw new TypeError("日志范围回执无效");
+  return { text: text(data.text), captured: data.captured,
+    next: data.next_offset === null ? null : count(data.next_offset) };
+}
+
+function turnInspection(value: unknown, scope: BranchScope, turnId: string): ChainTurn {
+  const data = record(value);
+  const state = text(data.state);
+  if (data.turn_id !== turnId || data.agent_id !== scope.agent_id || data.branch_id !== scope.branch_id
+      || data.room_id !== (scope.room_id ?? null) || !turnSequence(data.sequence)
+      || (state !== "clipped" && !Object.hasOwn(turnStateLabels, state))
+      || typeof data.sender_is_agent !== "boolean"
+      || !Array.isArray(data.blocks) || !data.blocks.every(isRoomBlock)) throw new TypeError("轮次回执无效");
+  const calls = record(data.calls);
+  return {
+    turn_id: turnId, sequence: data.sequence, state: state as ChainTurn["state"],
+    text: text(data.text), blocks: data.blocks,
+    room_id: nullable(data.room_id), senderId: text(data.sender_id), senderIsAgent: data.sender_is_agent,
+    submitted_at: nullable(data.submitted_at), started_at: nullable(data.started_at),
+    finished_at: nullable(data.finished_at),
+    reply: data.reply === null ? null : text(record(data.reply).text), usage: branchUsage(data.usage),
+    calls: { completed: count(calls.completed), running: count(calls.running), pending: count(calls.pending) },
+    steps: rows(data.steps, (value) => {
+      const step = record(value);
+      return { node_id: text(step.node_id), kind: text(step.kind), tool_name: nullable(step.tool_name),
+        error_code: nullable(step.error_code), recorded_at: text(step.recorded_at), output: nullable(step.output) };
+    }),
+    next: nullable(data.next_before),
   };
 }
 
@@ -292,8 +377,21 @@ export function agentManagerApi(api: ManagementApi) {
       } while (cursor !== null);
       return { items: [...branches.values()], delivery };
     },
-    async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal): Promise<Page<DirectoryBranch>> {
-      const result = record(await api.call("project-agent-branch-directory", { ...scope, cursor }, signal));
+    async joinBranches(scope: AgentScope, roomId: string, cursor: string | null, signal: AbortSignal):
+      Promise<Page<BranchSummary & { attachable: boolean }>> {
+      const result = record(await api.call("project-agent-branch-directory", {
+        ...scope, join_room_id: roomId, cursor,
+      }, signal));
+      const items = rows(result.items, (value) => {
+        const entry = record(value);
+        if (entry.room_id !== roomId && entry.room_id !== null) throw new TypeError("Room 候选分支归属不匹配");
+        if ((entry.room_id === null && entry.attachable !== true) || entry.archived) return null;
+        return { ...branchSummary(entry), attachable: entry.room_id === null };
+      });
+      return { items: items.flatMap((item) => item ? [item] : []), next: nullable(result.next_cursor), revision: null };
+    },
+    async branchDirectory(scope: AgentScope, cursor: string | null, signal: AbortSignal, order?: BranchOrder): Promise<Page<DirectoryBranch>> {
+      const result = record(await api.call("project-agent-branch-directory", { ...scope, cursor, ...(order ? { order } : {}) }, signal));
       return { items: rows(result.items, directoryBranch), next: nullable(result.next_cursor), revision: null };
     },
     async branch(scope: AgentScope, branch_id: string, signal: AbortSignal): Promise<DirectoryBranch | undefined> {
@@ -316,10 +414,41 @@ export function agentManagerApi(api: ManagementApi) {
         revision: null, usage: branchUsage(result.usage),
       };
     },
-    async node(scope: BranchScope, node_id: string, signal: AbortSignal) {
-      const result = node(await api.call("project-agent-chain-node", { ...scope, node_id }, signal));
+    async node(scope: BranchScope, node_id: string, signal: AbortSignal, diagnostic_after?: number) {
+      const result = node(await api.call("project-agent-chain-node", { ...scope, node_id, ...(diagnostic_after === undefined ? {} : { diagnostic_after }) }, signal));
       if (result.node_id !== node_id) throw new TypeError("节点标识不匹配");
       return result;
+    },
+    async topology(scope: AgentScope, entries: ReadonlyArray<DirectoryBranch>, signal: AbortSignal): Promise<ChainTopology> {
+      const branches = entries.map((entry) => ({
+        branch_id: entry.branch_id, room_id: entry.delivery?.roomId ?? null,
+      }));
+      const result = record(await api.call("project-agent-chain-topology", { ...scope, branches }, signal));
+      if (result.agent_id !== scope.agent_id) throw new TypeError("轨迹 Agent 不匹配");
+      const nodes = rows(result.nodes, node);
+      const ids = new Set(nodes.map((item) => item.node_id));
+      const lanes = rows(result.lanes, (value) => {
+        const lane = record(value);
+        if (typeof lane.truncated !== "boolean") throw new TypeError("轨迹范围无效");
+        const path = rows(lane.path, (value) => {
+          const entry = record(value);
+          const node_id = text(entry.node_id);
+          if (!ids.has(node_id)) throw new TypeError("轨迹节点缺失");
+          return { node_id, omitted: count(entry.omitted) };
+        });
+        const head_node_id = text(lane.head_node_id);
+        if (head_node_id !== path[0]?.node_id) throw new TypeError("轨迹链头无效");
+        return { branch_id: text(lane.branch_id), head_node_id, truncated: lane.truncated, path };
+      });
+      if (lanes.length !== branches.length || lanes.some((lane, i) => lane.branch_id !== branches[i]?.branch_id)) {
+        throw new TypeError("轨迹分支不匹配");
+      }
+      const forks = rows(result.fork_node_ids, text);
+      if (forks.some((id) => !ids.has(id))) throw new TypeError("轨迹分叉节点缺失");
+      return { nodes, lanes, forks };
+    },
+    async turn(scope: BranchScope, turn_id: string, signal: AbortSignal, before_step?: string) {
+      return turnInspection(await api.call("project-agent-chain-turn", { ...scope, turn_id, ...(before_step ? { before_step } : {}) }, signal), scope, turn_id);
     },
     async branchCompactionStatus(scope: BranchScope, signal: AbortSignal): Promise<BranchCompactionStatus> {
       const status = record(await api.call("project-agent-branch-compaction-status", { ...scope }, signal));
@@ -330,6 +459,7 @@ export function agentManagerApi(api: ManagementApi) {
       const budget = status.budget == null ? null : record(status.budget);
       const usage = status.usage === undefined ? {} : record(status.usage);
       return {
+        modelEndpoint: nullable(status.model_endpoint ?? null),
         request: status.request === null ? null : compaction(status.request, scope),
         summary: summary && {
           nodeId: text(summary.node_id), throughSequence: text(summary.through_sequence),
@@ -341,6 +471,8 @@ export function agentManagerApi(api: ManagementApi) {
           windowTokens: tokenCount(budget.context_window_tokens),
           reservedOutputTokens: count(budget.reserved_output_tokens),
           modelEndpoint: nullable(budget.model_endpoint),
+          observedAt: nullable(budget.observed_at ?? null),
+          threshold: tokenCount(budget.compaction_threshold ?? null),
         },
         automatic: automaticCompaction(status.automatic ?? null),
         usage: { dialogue: branchUsage(usage.dialogue), compaction: branchUsage(usage.compaction) },
@@ -357,7 +489,7 @@ export function agentManagerApi(api: ManagementApi) {
 
 function directoryBranch(value: unknown): DirectoryBranch {
   const data = record(value);
-  return { ...branchRecord(data), delivery: roomDelivery(data.room_delivery) };
+  return { receivedAt: nullable(data.received_at ?? null), activityAt: nullable(data.activity_at ?? null), ...branchRecord(data), delivery: roomDelivery(data.room_delivery) };
 }
 
 export function forkedBranch(value: unknown, nodeId: string): ChainBranch {
@@ -370,11 +502,14 @@ export function forkedBranch(value: unknown, nodeId: string): ChainBranch {
 }
 
 export interface BranchCompactionStatus {
+  modelEndpoint: string | null;
   request: CompactionReceipt | null;
   summary: { nodeId: string; throughSequence: string; modelEndpoint: string | null } | null;
   budget: {
     encodedBytes: number;
     ipcLimitBytes: number;
+    observedAt: string | null;
+    threshold: number | null;
     inputTokens: number | null;
     windowTokens: number | null;
     reservedOutputTokens: number;

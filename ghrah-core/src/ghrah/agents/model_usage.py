@@ -71,6 +71,7 @@ class MeteredReply:
     error: str | None
     usage: TokenUsage | None
     tool_calls: tuple[ToolCall, ...] = ()
+    diagnostic: str | None = None
 
 
 class ModelUsage:

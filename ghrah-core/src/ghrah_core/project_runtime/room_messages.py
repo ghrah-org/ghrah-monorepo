@@ -185,7 +185,15 @@ class RoomMessages:
             room=RoomAddress(project_id, room_id),
             allow_new=allow_new,
         )
-        return receipt_result(receipt, client_request_id)
+        result = receipt_result(receipt, client_request_id)
+        target = self._chains.read_branch(agent_id, receipt.turns[0].delivery.branch_id)
+        return ProviderResult(
+            {
+                **result.value,
+                "branch_head": {"branch_id": target.branch_id, "head_node_id": target.head_node_id},
+            },
+            result.reported_effect,
+        )
 
     def check_branch(
         self,

@@ -224,6 +224,8 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
         assert (
             core.action_chains.history(agent, main.branch_id)[0].node_id == archive["head_node_id"]
         )
-        directory = {branch.branch_id: branch for branch, _ in core.action_chains.directory(agent)}
+        directory = {
+            branch.branch_id: branch for branch, _, _ in core.action_chains.directory(agent)
+        }
         assert directory[main.branch_id].archived and directory[main.branch_id].name == "正式分支"
         assert directory[fork_id].head_node_id == earlier_end.node_id

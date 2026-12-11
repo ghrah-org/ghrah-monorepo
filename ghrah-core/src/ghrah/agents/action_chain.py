@@ -1,8 +1,10 @@
 """读取 Agent 的分支，并记录当前受管轮次的执行节点。"""
 
+import json
 import sqlite3
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from itertools import islice
 from uuid import uuid4
 
 from ghrah.agents.branch_configuration import (
@@ -11,6 +13,7 @@ from ghrah.agents.branch_configuration import (
     ConfigurationSnapshot,
 )
 from ghrah.agents.branch_fork import TERMINAL_NODES, fork_history, inherit_fork_history
+from ghrah.agents.chain_inspection import ChainInspection
 from ghrah.agents.directory import require_agent, require_run
 from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
@@ -49,6 +52,7 @@ class ActionChains:
         self._db = db
         self.configurations = BranchConfigurations(db)
         self.nodes = ActionNodes(db)
+        self.inspection = ChainInspection(db, self.nodes)
 
     def snapshot(self) -> AbstractContextManager[None]:
         """固定节点详情、分支血缘和统计共同使用的读取视图。"""
@@ -72,30 +76,62 @@ class ActionChains:
         limit: int = 21,
         room: RoomAddress | None = None,
         branch_id: str | None = None,
-    ) -> tuple[tuple[ActionBranch, str | None], ...]:
+        order: str = "id",
+        include_independent: bool = False,
+    ) -> tuple[tuple[ActionBranch, str | None, dict], ...]:
         """按持久分支归属分页，可以限定到指定 Room。"""
-        if after is not None:
-            identifier(after, "分支目录游标")
+        fields = {"id": "branch_id", "message": "received_at", "activity": "head_recorded_at"}
+        if not isinstance(order, str) or order not in fields:
+            raise CoreError("INVALID_ARGUMENT", "分支排序无效")
         if branch_id is not None:
             identifier(branch_id, "分支标识")
             if after is not None:
                 raise CoreError("INVALID_ARGUMENT", "精确分支查询不使用分页游标")
-        clauses = ["b.agent_id = ?", "b.branch_id > ?", "b.head_node_id IS NOT NULL"]
-        arguments = [agent_id, after or ""]
+        clauses = ["b.agent_id = ?", "b.head_node_id IS NOT NULL"]
+        arguments = [agent_id]
         if room is not None:
-            clauses.extend(("b.project_id = ?", "b.room_id = ?"))
+            channel = "(b.project_id = ? AND b.room_id = ?)"
+            if include_independent:
+                channel = f"({channel} OR b.room_id IS NULL)"
+                clauses.append("b.archived = 0")
+            clauses.append(channel)
             arguments.extend((room.project_id, room.room_id))
         if branch_id is not None:
             clauses.append("b.branch_id = ?")
             arguments.append(branch_id)
+        paging, position = "", ()
+        if after is not None:
+            if order == "id":
+                identifier(after, "分支目录游标")
+                paging, position = "WHERE branch_id > ?", (after,)
+            else:
+                order_time, order_id = _activity_cursor(after, order)
+                field = fields[order]
+                paging = f"WHERE COALESCE({field}, '') < ? OR ({field} IS ? AND branch_id > ?)"
+                position = (order_time or "", order_time, order_id)
+        sort = "branch_id" if order == "id" else f"{fields[order]} DESC, branch_id"
         rows = self._db.execute(
-            f"""SELECT {_BRANCH_FIELDS}, b.room_id
+            f"""WITH directory AS (
+                SELECT {_BRANCH_FIELDS}, b.room_id, b.head_recorded_at,
+                    (SELECT MAX(d.submitted_at) FROM deliveries d
+                     WHERE d.branch_id = b.branch_id) AS received_at
                 FROM action_chain_branches b
                 WHERE {" AND ".join(clauses)}
-                ORDER BY b.branch_id LIMIT ?""",
-            (*arguments, limit),
+            ) SELECT * FROM directory {paging} ORDER BY {sort} LIMIT ?""",
+            (*arguments, *position, limit),
         )
-        return tuple((_branch_record(row), row["room_id"]) for row in rows)
+        return tuple(
+            (
+                _branch_record(row),
+                row["room_id"],
+                {"received_at": row["received_at"], "activity_at": row["head_recorded_at"]},
+            )
+            for row in rows
+        )
+
+    def read_branch(self, agent_id: str, branch_id: str) -> ActionBranch:
+        """读取指定 Agent 的持久分支和当前头。"""
+        return self._branch(agent_id, branch_id)
 
     def require_scope(self, agent_id: str, branch_id: str, room: RoomAddress | None) -> None:
         """核对分支属于指定 Agent 和渠道。"""
@@ -109,6 +145,43 @@ class ActionChains:
         ).fetchone()
         if row is None:
             raise CoreError("BRANCH_NOT_FOUND", "分支不属于指定 Room 或独立范围")
+
+    def can_attach_room(self, branch: ActionBranch) -> bool:
+        """确认独立分支没有运行历史、排队工作或待处理压缩。"""
+        if branch.is_main or branch.archived or self._room(branch.branch_id) is not None:
+            return False
+        busy = self._db.execute(
+            """SELECT 1 FROM deliveries WHERE branch_id = ?
+               UNION ALL SELECT 1 FROM branch_compaction_requests
+               WHERE branch_id = ? AND state IN ('queued', 'running') LIMIT 1""",
+            (branch.branch_id, branch.branch_id),
+        ).fetchone()
+        if busy:
+            return False
+        for node in islice(self.nodes.ancestors(branch.agent_id, branch.head_node_id), 192):
+            if node.turn_id is not None or node.kind == "summary_adopted":
+                return False
+            if node.kind == "root":
+                return True
+        return False
+
+    def attach_room(
+        self, agent_id: str, branch_id: str, room: RoomAddress
+    ) -> tuple[ActionBranch, bool]:
+        """把经核实的空白独立分支纳入指定 Room，保留原分支头和配置。"""
+        if not self._db.in_transaction:
+            raise RuntimeError("Room 分支归属须在事务中修改")
+        branch = self.require_writable(agent_id, branch_id)
+        if self._room(branch_id) == room:
+            return branch, False
+        if not self.can_attach_room(branch):
+            raise CoreError("BRANCH_SCOPE_CONFLICT", "仅可接入无运行历史和待办的独立分支")
+        self._check_name(agent_id, branch.name, room)
+        self._db.execute(
+            "UPDATE action_chain_branches SET project_id = ?, room_id = ? WHERE branch_id = ?",
+            (room.project_id, room.room_id, branch_id),
+        )
+        return branch, True
 
     def history(
         self,
@@ -156,8 +229,10 @@ class ActionChains:
             "SELECT node_id FROM action_chain_nodes WHERE agent_id = ? AND kind = 'root'",
             (agent_id,),
         ).fetchone()
+        root = self.nodes.node(agent_id, base_node_id)
+        assert root is not None
         branch_id = self._insert_branch(
-            agent_id, base_node_id, name, room=room, room_default=room_default
+            agent_id, base_node_id, name, root.recorded_at, room=room, room_default=room_default
         )
         head = self.nodes.append(agent_id, branch_id, base_node_id, "configuration_changed")
         self.configurations.record(branch_id, head, configuration)
@@ -190,7 +265,9 @@ class ActionChains:
             history, reason = fork_history(self._db, match, source_branch_id)
             if reason is not None:
                 raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
-        branch_id = self._insert_branch(agent_id, node_id, name, room=self._room(source_branch_id))
+        branch_id = self._insert_branch(
+            agent_id, node_id, name, match.recorded_at, room=self._room(source_branch_id)
+        )
         inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
         self.configurations.current(branch_id, agent_id, node_id)
         return self._branch(agent_id, branch_id)
@@ -220,6 +297,7 @@ class ActionChains:
         agent_id: str,
         base_node_id: str,
         name: str,
+        head_recorded_at: str,
         *,
         room: RoomAddress | None = None,
         room_default: bool = False,
@@ -229,10 +307,20 @@ class ActionChains:
         project_id, room_id = (room.project_id, room.room_id) if room else (None, None)
         self._db.execute(
             """INSERT INTO action_chain_branches
-               (branch_id, agent_id, name, head_node_id, display_name, project_id, room_id,
-                room_default)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (branch_id, agent_id, branch_id, base_node_id, name, project_id, room_id, room_default),
+               (branch_id, agent_id, name, head_node_id, head_recorded_at, display_name,
+                project_id, room_id, room_default)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                branch_id,
+                agent_id,
+                branch_id,
+                base_node_id,
+                head_recorded_at,
+                name,
+                project_id,
+                room_id,
+                room_default,
+            ),
         )
         return branch_id
 
@@ -455,3 +543,16 @@ def _branch_record(row: sqlite3.Row) -> ActionBranch:
         bool(row["archived"]),
         bool(row["is_main"]),
     )
+
+
+def _activity_cursor(value: str, order: str) -> tuple[str | None, str]:
+    try:
+        if not isinstance(value, str) or len(value) > 160:
+            raise ValueError
+        cursor_order, at, branch_id = json.loads(value)
+        if cursor_order != order or (at is not None and (not isinstance(at, str) or len(at) > 32)):
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise CoreError("INVALID_ARGUMENT", "分支活动游标无效") from exc
+    identifier(branch_id, "分支标识")
+    return at, branch_id

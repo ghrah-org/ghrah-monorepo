@@ -390,13 +390,28 @@ class MessageService:
             return self.turn(claim.run.agent_id, turn.turn_id)
 
     def fail(
-        self, claim: DeliveryClaim, error: str, *, expected_head: str | None = None
+        self,
+        claim: DeliveryClaim,
+        error: str,
+        *,
+        expected_head: str | None = None,
+        diagnostic: str | None = None,
     ) -> TurnRecord:
         """以明确的错误结算当前领取，不生成回复。"""
         identifier(error, "轮次错误码")
         with transaction(self._db) as db:
             turn = self.require_claim(claim)
             require_head(db, turn.delivery.branch_id, expected_head)
+            if diagnostic:
+                db.execute(
+                    "INSERT INTO turn_failure_logs VALUES (?, ?, ?, ?)",
+                    (
+                        turn.turn_id,
+                        turn.delivery.execution_generation,
+                        claim.run.instance_id,
+                        diagnostic,
+                    ),
+                )
             db.execute(
                 """
                 UPDATE deliveries SET state = 'failed', error = ?,

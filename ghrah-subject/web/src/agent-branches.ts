@@ -1,15 +1,18 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType, SlotsType, VNodeChild } from "vue";
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { timeLabel } from "./agent-chain-turn.ts";
+import { TurnControls } from "./room/turn-controls.ts";
+import { actionChainCanvasStyles } from "./agent-action-chain-styles.ts";
 import { BranchHistory } from "./agent-action-chain.ts";
 import { BranchCompaction } from "./agent-branch-compaction.ts";
 import { BranchConfigurationEditor } from "./agent-branch-configuration.ts";
 import { agentManagerApi, branchRecord } from "./agent-manager-client.ts";
-import type { BranchScope, ChainBranch, DirectoryBranch } from "./agent-manager-client.ts";
+import type { BranchOrder, BranchScope, ChainBranch, ChainTopology, DirectoryBranch } from "./agent-manager-client.ts";
 import type { ManagementApi } from "./api.ts";
 import { errorText, fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 import { AttachmentView } from "./room/attachment-view.ts";
-import type { TurnData } from "./room/turn-data.ts";
+import type { TurnControlTarget, TurnData } from "./room/turn-data.ts";
 import { turnStateLabels } from "./room/turn-data.ts";
 
 const branchProps = {
@@ -21,7 +24,8 @@ const branchProps = {
 
 export interface AgentBranchSections {
   configuration: VNodeChild;
-  sessions: VNodeChild;
+  chain: VNodeChild;
+  create: VNodeChild;
   usesBranch: boolean;
 }
 
@@ -90,12 +94,34 @@ export const AgentBranches = defineComponent({
     branchCompactionEditable: Boolean,
     modelNames: { type: Array as PropType<string[] | null>, default: null },
     refreshVersion: { type: Number, required: true },
+    turns: Array as PropType<TurnControlTarget[]>,
+    controlEnabled: Boolean,
+    abortOnly: Boolean,
+    refreshAgent: Function as PropType<() => Promise<void>>,
   },
   slots: Object as SlotsType<{ default: AgentBranchSections }>,
   setup(props, { slots }) {
     const agent = { project_id: props.projectId, agent_id: props.agentId };
     const api = agentManagerApi(props.api);
-    const branches = usePage((cursor, signal) => api.branchDirectory(agent, cursor, signal));
+    const order = ref<BranchOrder>("activity");
+    const branches = usePage((cursor, signal) => api.branchDirectory(agent, cursor, signal,
+      props.actionChainEnabled ? order.value : undefined));
+    const visible = shallowRef<Set<string> | null>(null);
+    const graph = shallowRef<ChainTopology | null>(null);
+    const graphError = ref("");
+    const graphBusy = ref(false);
+    let graphRequest: AbortController | undefined;
+    const requestedNode = ref<string | null>(null);
+    const onlyCurrent = ref(false);
+    const controlId = ref("");
+    const activeKey = computed(() => (props.turns ?? []).map(
+      (turn) => [turn.turn_id, turn.state, turn.generation].join("/")).join(","));
+    const controlTurn = computed(() => {
+      const turns = props.turns ?? [];
+      const explicit = turns.find((turn) => turn.turn_id === controlId.value);
+      if (explicit) return explicit;
+      return turns.length === 1 && turns[0]?.branch_id === branch.value?.branch_id ? turns[0] : undefined;
+    });
     const selectedBranch = ref("");
     const retained = shallowRef<DirectoryBranch>();
     const lifetime = new AbortController();
@@ -124,6 +150,53 @@ export const AgentBranches = defineComponent({
       ...agent, branch_id: branch.value.branch_id,
       ...(branch.value.delivery && { room_id: branch.value.delivery.roomId }),
     });
+
+    const graphBranches = computed(() => {
+      const list = branchItems.value;
+      if (onlyCurrent.value) return branch.value ? [branch.value] : [];
+      if (visible.value !== null) return list.filter((item) => visible.value?.has(item.branch_id));
+      const first = list.slice(0, 4);
+      return branch.value && !first.includes(branch.value) ? [...first.slice(0, 3), branch.value] : first;
+    });
+    const graphKey = computed(() => JSON.stringify(graphBranches.value.map(
+      (item) => [item.branch_id, item.head_node_id, item.delivery?.roomId])));
+    const graphNames = computed(() => Object.fromEntries(
+      graphBranches.value.map((item) => [item.branch_id, branchLabel(item)])));
+
+    async function readTopology() {
+      graphRequest?.abort();
+      const request = new AbortController();
+      graphRequest = request;
+      const selected = graphBranches.value;
+      graphError.value = "";
+      if (!props.actionChainEnabled || !selected.length) {
+        graph.value = null;
+        graphBusy.value = false;
+        return;
+      }
+      graphBusy.value = true;
+      try {
+        const result = await api.topology(agent, selected, request.signal);
+        if (!request.signal.aborted) graph.value = result;
+      } catch (error) {
+        if (!request.signal.aborted) graphError.value = errorText(error, "无法读取多分支轨迹。");
+      } finally {
+        if (!request.signal.aborted) graphBusy.value = false;
+      }
+    }
+
+    function showBranch(item: DirectoryBranch, checked: boolean) {
+      const next = new Set(graphBranches.value.map((row) => row.branch_id));
+      onlyCurrent.value = false;
+      if (checked && next.size < 6) next.add(item.branch_id);
+      if (!checked) next.delete(item.branch_id);
+      visible.value = next;
+    }
+
+    function switchToNode(branchId: string, nodeId: string) {
+      requestedNode.value = nodeId;
+      selectedBranch.value = branchId;
+    }
 
     function roomDefault(item: DirectoryBranch): boolean {
       return item.delivery != null &&
@@ -163,14 +236,17 @@ export const AgentBranches = defineComponent({
 
     const commands = useCommands(props.api, refreshBranches);
     onMounted(() => { void branches.read(); });
-    onUnmounted(() => { lifetime.abort(); refreshController?.abort(); });
-    watch(() => props.refreshVersion, () => {
+    watch(graphKey, () => { void readTopology(); }, { immediate: true });
+    watch(order, () => { void refreshBranches(); });
+    onUnmounted(() => { lifetime.abort(); refreshController?.abort(); graphRequest?.abort(); });
+    watch(() => [props.refreshVersion, activeKey.value], () => {
       void refreshBranches();
     });
     watch(() => branch.value?.branch_id, () => {
       renaming.value = false;
       archiving.value = false;
       routeError.value = "";
+      controlId.value = "";
     });
 
     async function setRoomDefault(target: DirectoryBranch) {
@@ -199,7 +275,10 @@ export const AgentBranches = defineComponent({
     function picker(target?: DirectoryBranch) {
       return branchItems.value.length > 0 && h("label", ["分支", h("select", {
         value: target?.branch_id ?? "",
-        onChange: (event: Event) => { selectedBranch.value = (event.target as HTMLSelectElement).value; },
+        onChange: (event: Event) => {
+          requestedNode.value = null;
+          selectedBranch.value = (event.target as HTMLSelectElement).value;
+        },
       }, branchItems.value.map((item) =>
         h("option", { value: item.branch_id, key: item.branch_id }, branchLabel(item))))]);
     }
@@ -246,10 +325,13 @@ export const AgentBranches = defineComponent({
               type: "button", disabled: savingDefault.value || currentDefault || branches.loading.value,
               onClick: () => setRoomDefault(target),
             }, "设为 Room 默认分支"),
-          canUpdate && h("button", { type: "button", disabled: commands.busy.value,
-            onClick: () => { renaming.value = !renaming.value; archiving.value = false; } }, "重命名分支"),
-          canUpdate && h("button", { type: "button", disabled: commands.busy.value || currentDefault,
-            onClick: () => { archiving.value = !archiving.value; renaming.value = false; } }, "归档分支"),
+          canUpdate && h("details", { class: "ac-branch-menu" }, [
+            h("summary", "分支操作"),
+            h("button", { type: "button", disabled: commands.busy.value,
+              onClick: () => { renaming.value = !renaming.value; archiving.value = false; } }, "重命名分支"),
+            h("button", { type: "button", disabled: commands.busy.value || currentDefault,
+              onClick: () => { archiving.value = !archiving.value; renaming.value = false; } }, "归档分支"),
+          ]),
         ]),
         renaming.value && canUpdate && h("form", { class: "project-agent-session-controls",
           onSubmit: (event: Event) => submit(event, (data) => commands.run("project-agent-branch-update", {
@@ -271,7 +353,7 @@ export const AgentBranches = defineComponent({
 
     return () => {
       if (!props.actionChainEnabled) return slots.default?.({
-        configuration: null, sessions: readOnlyBranches(), usesBranch: false,
+        configuration: null, chain: readOnlyBranches(), create: null, usesBranch: false,
       });
       const target = branch.value;
       const address = scope.value;
@@ -283,24 +365,50 @@ export const AgentBranches = defineComponent({
         onObserved: (head) => { if (head !== target.head_node_id) remember({ ...target, head_node_id: head }); },
       });
       const executing = branchItems.value.find((item) => item.branch_id === props.executingBranchId);
+      const createButton = props.contextEditable && h("button", { type: "button", "aria-expanded": creating.value,
+        onClick: () => { creating.value = !creating.value; } }, "新建分支");
+      const active = props.turns?.filter((turn) => turn.branch_id === target?.branch_id) ?? [];
       const body = h("section", { class: "project-agent-block agent-chain project-agent-stack", "aria-label": "ActionChain" }, [
-        h("h4", "ActionChain"),
-        h("p", { role: "status" }, !props.executionKnown ? "当前执行范围未知。" :
-          props.executingBranchId ? (executing?.delivery ? "当前执行房间 · " + executing.delivery.name : "有轮次正在执行。") :
-            "当前没有执行中的轮次。"),
-        h("div", { class: "project-agent-session-controls" }, [
-          picker(target),
+        h("style", actionChainCanvasStyles),
+        h("header", { class: "ac-toolbar" }, [
+          h("h4", "ActionChain"),
+          h("span", { class: "ac-muted", role: "status" }, !props.executionKnown ? "当前执行范围未知" :
+            props.executingBranchId
+              ? (executing?.delivery ? "当前执行房间 · " + executing.delivery.name : "当前有轮次正在执行")
+              : "当前没有执行中的轮次。"),
           h("button", { type: "button", disabled: branches.loading.value, onClick: refreshBranches }, "刷新 ActionChain"),
-          branches.data.value.next !== null && h("button", { type: "button", disabled: branches.loading.value,
-            onClick: () => branches.read(true) }, "加载更多分支"),
-          props.contextEditable && h("button", { type: "button",
-            onClick: () => { creating.value = !creating.value; } }, "新建分支"),
+        ]),
+        h("div", { class: "ac-toolbar ac-branch-toolbar", "aria-label": "分支工具栏" }, [
+          picker(target),
+          target && h("span", { class: "project-status-chip" }, target.archived ? "已归档" :
+            active.length ? turnStateLabels[active[0]!.state] : "可浏览"),
+          target && h("span", { class: "ac-muted" }, "最近活动 " + timeLabel(target.activityAt)),
+          props.controlEnabled && props.turns && props.turns.length > 0 && h("label", ["可控轮次",
+            h("select", { value: controlTurn.value?.turn_id ?? "", onChange: (event: Event) => {
+              controlId.value = (event.target as HTMLSelectElement).value;
+            } }, [
+              h("option", { value: "" }, "请选择轮次"),
+              ...props.turns.map((turn) => h("option", { key: turn.turn_id, value: turn.turn_id },
+                (branchItems.value.find((entry) => entry.branch_id === turn.branch_id)?.name ?? turn.branch_id)
+                + " · " + turnStateLabels[turn.state])),
+            ]),
+          ]),
+          props.controlEnabled && controlTurn.value && h("ul", { class: "ac-control-turn",
+            "aria-label": "活动与挂起轮次" }, [h("li", { key: controlTurn.value.turn_id }, [
+              h("span", turnStateLabels[controlTurn.value.state] + " · " +
+                (branchItems.value.find((entry) => entry.branch_id === controlTurn.value?.branch_id)?.name ?? "其他分支")),
+              h(TurnControls, { api: props.api, projectId: props.projectId, target: controlTurn.value,
+                surface: "management", abortOnly: props.abortOnly,
+                refresh: async () => { await props.refreshAgent?.(); await refreshBranches(); },
+              }),
+            ])]),
         ]),
         creating.value && props.contextEditable && h("form", { class: "project-agent-session-controls",
           onSubmit: (event: Event) => submit(event, (data) => commands.run("project-agent-branch-create", {
             ...agent, name: fieldValue(data, "name"),
           }, (value) => {
             const created = branchRecord(value);
+            requestedNode.value = null;
             remember({ ...created, delivery: null }, true);
             creating.value = false;
           }, true)),
@@ -317,10 +425,43 @@ export const AgentBranches = defineComponent({
             refreshVersion: refreshing.value, editable: canEdit && props.branchCompactionEditable,
             onSettled: refreshBranches,
           }),
+          h("details", { class: "ac-visible" }, [
+            h("summary", `轨迹分支 · ${graphBranches.value.length} 条`),
+            h("label", ["排序依据", h("select", { value: order.value, onChange: (event: Event) => {
+              order.value = (event.target as HTMLSelectElement).value as BranchOrder;
+            } }, [
+              h("option", { value: "activity" }, "最后新增节点"),
+              h("option", { value: "message" }, "最后收到消息"),
+            ])]),
+            h("button", { type: "button", "aria-pressed": onlyCurrent.value, onClick: () => {
+              onlyCurrent.value = !onlyCurrent.value;
+            } }, "只显示正在浏览的分支"),
+            h("fieldset", [
+              h("legend", "可见分支（最多 6 条）"),
+              ...branchItems.value.map((item) => {
+                const checked = graphBranches.value.some((row) => row.branch_id === item.branch_id);
+                return h("label", { key: item.branch_id }, [
+                  h("input", { type: "checkbox", checked, disabled: !checked && graphBranches.value.length >= 6,
+                    onChange: (event: Event) => showBranch(item, (event.target as HTMLInputElement).checked) }),
+                  branchLabel(item), h("span", { class: "ac-muted" }, timeLabel(
+                    order.value === "activity" ? item.activityAt : item.receivedAt)),
+                ]);
+              }),
+            ]),
+            branches.data.value.next !== null && h("button", { type: "button", disabled: branches.loading.value,
+              onClick: () => branches.read(true) }, "加载更多分支"),
+          ]),
+          notice(graphError.value),
+          graphError.value && h("button", { type: "button", disabled: graphBusy.value,
+            onClick: readTopology }, "重试读取多分支轨迹"),
           h(BranchHistory, {
-            key: target.branch_id, api: props.api, scope: address, branch: target,
+            key: target.branch_id, api: props.api, host: props.host, scope: address, branch: target,
+            topology: graph.value, hideTrace: !onlyCurrent.value && visible.value?.size === 0, branchNames: graphNames.value, roomName: target.delivery?.name,
+            refreshVersion: refreshing.value, initialNodeId: requestedNode.value ?? undefined,
+            onBrowseNode: switchToNode,
             editable: props.forkEditable && !target.delivery?.archived,
             onForked: (created: ChainBranch) => {
+              requestedNode.value = null;
               remember({ ...target, ...created }, true);
               void refreshBranches();
             },
@@ -331,7 +472,7 @@ export const AgentBranches = defineComponent({
           ]),
         ],
       ]);
-      return slots.default?.({ configuration, sessions: body, usesBranch: !!configuration });
+      return slots.default?.({ configuration, chain: body, create: createButton, usesBranch: !!configuration });
     };
   },
 });

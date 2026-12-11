@@ -16,7 +16,7 @@ export default defineComponent({
     return () => {
       const project = props.scope.project;
       return project?.agent_management ? h(AgentPanel, {
-        key: project.project_id, host: props.host, api, projectId: project.project_id, archived: project.archived,
+        key: project.project_id, host: props.host, api, projectId: project.project_id, projectName: project.name, archived: project.archived,
         workspaceAccess: project.agent_workspace, usageEnabled: project.agent_usage,
         branchReadEnabled: project.agent_branch_read, actionChainEnabled: project.agent_action_chain,
         contextWriteEnabled: project.agent_context_write, branchForkEnabled: project.agent_branch_fork,

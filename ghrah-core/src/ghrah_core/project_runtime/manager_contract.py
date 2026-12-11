@@ -3,7 +3,9 @@
 CHAIN_BRANCHES = "project_agent_chain_branches"
 CHAIN_HISTORY = "project_agent_chain_history"
 CHAIN_NODE = "project_agent_chain_node"
-CHAIN_READS = (CHAIN_BRANCHES, CHAIN_HISTORY, CHAIN_NODE)
+CHAIN_TOPOLOGY = "project_agent_chain_topology"
+CHAIN_TURN = "project_agent_chain_turn"
+CHAIN_READS = (CHAIN_BRANCHES, CHAIN_HISTORY, CHAIN_NODE, CHAIN_TOPOLOGY, CHAIN_TURN)
 
 CHAIN_FORK = "project_agent_chain_fork"
 BRANCH_CREATE = "project_agent_branch_create"
