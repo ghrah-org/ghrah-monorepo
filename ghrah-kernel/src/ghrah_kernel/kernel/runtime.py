@@ -247,7 +247,7 @@ class Kernel:
         CallerBinding(principal, resolution_scope, diagnostics)
         has_root = self.root_ns is not None and resolution_scope is not None
         needed = 2 + has_root + (role == "bootstrap")
-        if len(self.references.nodes) + needed > self.references.max_nodes:
+        if not self.references.has_capacity(needed):
             raise KernelFault("QUOTA_EXCEEDED", "无法为会话保留初始引用")
         session = Session(
             self.new_id("session"),

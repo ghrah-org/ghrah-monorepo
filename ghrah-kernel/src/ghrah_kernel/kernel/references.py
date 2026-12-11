@@ -6,6 +6,8 @@
 
 import asyncio
 import math
+from collections import Counter
+from contextlib import contextmanager
 
 from .tables import Handle, KernelFault
 
@@ -14,13 +16,50 @@ class References:
     def __init__(self, kernel):
         self.kernel = kernel
         self.nodes: dict[str, Handle] = {}
+        self.opening: Counter[str] = Counter()
         self.bases: dict[tuple[str, str], int] = {}
         self.domains: set[str] = set()
         self.revision = 0
         self.max_nodes, self.max_tombstones, self.max_handles = 2048, 256, 64
 
+    def has_capacity(self, count: int) -> bool:
+        """配额不足时回收已关闭且没有任何依赖的派生记录。"""
+        if len(self.nodes) + count <= self.max_nodes:
+            return True
+        kernel = self.kernel
+        retained = set(self.opening)
+        retained.update(
+            source for call in kernel.invocations.values() if (source := call.source) is not None
+        )
+        for stream in kernel.streams.records.values():
+            retained.update((stream.reader, stream.writer))
+        for session in kernel.sessions.values():
+            retained.update(session.handles)
+        retained.update(node.handle_id for node in self.nodes.values() if node.live_ref)
+
+        for reference in list(retained):
+            parent = self.nodes[reference].parent
+            while parent is not None and parent not in retained:
+                retained.add(parent)
+                parent = self.nodes[parent].parent
+        for reference in self.nodes.keys() - retained:
+            del self.nodes[reference]
+        return len(self.nodes) + count <= self.max_nodes
+
+    @contextmanager
+    def hold_open_source(self, handle: Handle):
+        """保留已开始的异步打开操作所依赖的父记录。"""
+        reference = handle.handle_id
+        self.opening[reference] += 1
+        try:
+            yield
+        finally:
+            self.opening[reference] -= 1
+            if self.opening[reference] == 0:
+                del self.opening[reference]
+
     def capacity(self, session):
-        if len(self.nodes) >= self.max_nodes or len(session.handles) >= self.max_handles:
+        if len(session.handles) >= self.max_handles or not self.has_capacity(1):
             raise KernelFault("QUOTA_EXCEEDED", "派生记录或会话句柄额度已满")
 
     def check(self, handle):
