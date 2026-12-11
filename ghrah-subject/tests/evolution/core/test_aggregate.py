@@ -1,25 +1,20 @@
 # SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
 #
 # SPDX-License-Identifier: Apache-2.0
-"""T4 聚合：成员候选文件 → 完整候选版本。"""
+"""T4 聚合：内存合成结果 → 临时候选包 → 安装。"""
 
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 
-import yaml
-
 from ghrah.subject.evolution.core import (
-    TaskLayout,
     TaskRecord,
     TaskStore,
-    adopt_task,
-    aggregate_task,
+    build_release_stage,
+    install_package,
     rollback_task,
 )
-from ghrah.subject.evolution.core.release.versioning import create_ability_version
 
 SKILL = """---
 name: demo-skill
@@ -56,102 +51,92 @@ def _base(tmp_path: Path) -> Path:
     return root
 
 
-def test_aggregate_creates_candidate_and_delta(tmp_path: Path) -> None:
-    base = _base(tmp_path)
-    out_root = tmp_path / "tasks"
-    layout = TaskLayout(out_root / "task-1").ensure()
-    layout.task_json.write_text(
-        json.dumps(
-            {
-                "task_id": "task-1",
-                "ability": {
-                    "full_name": "demo.pkg",
-                    "version": "1.2.3",
-                    "digest": "sha256:base",
-                    "package_root": str(base),
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    patch = layout.members / "demo-skill" / "patch" / "files"
-    patch.mkdir(parents=True)
-    (patch / "SKILL.md").write_text(SKILL, encoding="utf-8", newline="\n")
-    with TaskStore(layout.task_db) as store:
-        store.create_task(
-            TaskRecord(
-                task_id="task-1",
-                ability_full_name="demo.pkg",
-                base_version="1.2.3",
-                base_digest="sha256:base",
-                pool_sha256="sha256:pool",
-                report_sha256="sha256:report",
-                status="running",
-                created_at="2026-11-26T00:00:00+00:00",
-            )
-        )
-    result = aggregate_task("task-1", root=out_root)
-    assert result["status"] == "evaluating"
-    assert result["version"] == "1.2.4"
-    candidate = out_root / "task-1" / "candidate"
-    assert (candidate / "skills" / "demo-skill" / "SKILL.md").read_text(encoding="utf-8") == SKILL
-    manifest = (candidate / "ability.yaml").read_text(encoding="utf-8")
-    assert "version: 1.2.4" in manifest
-    delta = yaml.safe_load((out_root / "task-1" / "delta.yaml").read_text(encoding="utf-8"))
-    assert delta["candidate_version"] == "1.2.4"
-    with TaskStore(layout.task_db) as store:
-        assert store.get_task("task-1").status == "evaluating"
-        assert store.get_task("task-1").result_version == "1.2.4"
+def _context(base: Path) -> dict[str, object]:
+    return {
+        "task_id": "task-1",
+        "ability": {
+            "full_name": "demo.pkg",
+            "version": "1.2.3",
+            "digest": "sha256:base",
+            "package_root": str(base),
+        },
+        "members": [{"key": "demo-skill", "type": "skill", "member_sha256": "sha256:demo"}],
+    }
 
 
-def test_adopt_and_rollback_candidate(tmp_path: Path) -> None:
+def test_build_release_stage_creates_temporary_package(tmp_path: Path) -> None:
     base = _base(tmp_path)
-    candidate = tmp_path / "candidate"
-    create_ability_version(
-        base,
-        candidate,
-        file_updates={"skills/demo-skill/SKILL.md": SKILL},
-    )
-    out_root = tmp_path / "tasks"
-    layout = TaskLayout(out_root / "task-1").ensure()
-    layout.task_json.write_text(
-        json.dumps(
+    synthesis = {
+        "members": [
             {
-                "task_id": "task-1",
-                "ability": {"full_name": "demo.pkg", "version": "1.2.3"},
+                "member_key": "demo-skill",
+                "status": "succeeded",
+                "changed_files": {"SKILL.md": SKILL},
+                "removed_files": [],
+                "patch_changes": 1,
             }
-        )
-        + "\n",
-        encoding="utf-8",
+        ]
+    }
+    payload, package = build_release_stage("task-1", context=_context(base), synthesis=synthesis)
+    assert payload["status"] == "ready"
+    assert payload["ability"]["new_version"] == "1.2.4"
+    assert package is not None
+    try:
+        assert (package / "skills" / "demo-skill" / "SKILL.md").read_text(encoding="utf-8") == SKILL
+        assert "version: 1.2.4" in (package / "ability.yaml").read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(package.parent)
+
+
+def test_no_changes_returns_no_patch(tmp_path: Path) -> None:
+    base = _base(tmp_path)
+    payload, package = build_release_stage(
+        "task-1",
+        context=_context(base),
+        synthesis={"members": [{"member_key": "demo-skill", "changed_files": {}}]},
     )
-    (layout.root / "evaluation.yaml").write_text(
-        yaml.safe_dump({"decision": "adopt"}, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-        newline="\n",
+    assert payload["status"] == "no_patch"
+    assert package is None
+
+
+def test_install_package_and_rollback(tmp_path: Path) -> None:
+    base = _base(tmp_path)
+    payload, package = build_release_stage(
+        "task-1",
+        context=_context(base),
+        synthesis={
+            "members": [
+                {
+                    "member_key": "demo-skill",
+                    "status": "succeeded",
+                    "changed_files": {"SKILL.md": SKILL},
+                    "removed_files": [],
+                    "patch_changes": 1,
+                }
+            ]
+        },
     )
-    with TaskStore(layout.task_db) as store:
+    assert package is not None
+    install_root = tmp_path / "install"
+    try:
+        installed = install_package(package, install_root=install_root)
+        assert installed["version"] == "1.2.4"
+        assert installed["full_name"] == "demo.pkg"
+    finally:
+        shutil.rmtree(package.parent)
+
+    out_root = tmp_path / "tasks"
+    with TaskStore(out_root / "evolution.db") as store:
         store.create_task(
             TaskRecord(
                 task_id="task-1",
-                ability_full_name="demo.pkg",
-                base_version="1.2.3",
-                base_digest="sha256:base",
-                pool_sha256="sha256:pool",
-                report_sha256="sha256:report",
-                status="evaluating",
-                created_at="2026-11-26T00:00:00+00:00",
-            )
+                status="done",
+                result_version="1.2.4",
+                created_at="2026-11-26T00:00:00Z",
+            ),
+            _context(base),
         )
-    shutil.copytree(candidate, layout.candidate)
-    install_root = tmp_path / "install"
-    adopted = adopt_task("task-1", root=out_root, install_root=install_root)
-    assert adopted["version"] == "1.2.4"
-    assert (install_root / "demo" / "pkg" / "1.2.4").is_dir()
-    with TaskStore(layout.task_db) as store:
-        assert store.get_task("task-1").status == "done"
     rolled = rollback_task("task-1", root=out_root, install_root=install_root)
     assert rolled["removed"] == ["1.2.4"]
     assert not (install_root / "demo" / "pkg" / "1.2.4").exists()
+    assert payload["status"] == "ready"
