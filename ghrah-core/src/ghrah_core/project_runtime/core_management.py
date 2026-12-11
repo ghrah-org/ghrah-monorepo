@@ -14,7 +14,7 @@ from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
-from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
+from ghrah_kernel.provider import DownloadSource, Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
@@ -60,7 +60,7 @@ SCHEMES = [
 
 async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
-    async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
+    async with connect_worker(accept_channels=True) as worker, asyncio.TaskGroup() as tasks:
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         service = config["service_id"]
@@ -155,6 +155,16 @@ async def run() -> None:
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
 
+            async def download(
+                context: ProviderContext, action: str, arguments: dict
+            ) -> DownloadSource:
+                if action != room_model_assets.ACTION:
+                    raise ProviderFault("NOT_SUPPORTED", "该资源没有独立下载")
+                try:
+                    return await assets.download(context.caller_domain_id, arguments)
+                except CoreError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
@@ -170,6 +180,8 @@ async def run() -> None:
                 ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
+                download_handler=download,
+                channel_caller=worker.caller,
             )
 
             async def maintain_human_inputs() -> None:

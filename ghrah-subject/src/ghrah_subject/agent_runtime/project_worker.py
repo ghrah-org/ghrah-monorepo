@@ -10,12 +10,14 @@ from ghrah.validation import identifier, text_value
 from ghrah_core.project_runtime import room_model_assets
 from ghrah_core.project_runtime.model_contract import ACTION, CONTRACT, MAX_INPUT_BYTES, SCHEME
 from ghrah_core.project_runtime.provider_calls import call_provider
+from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .model_assets import download_asset
 from .models import EndpointModel, ProjectModels
 from .project_model import generate_step
 from .settings import ConfigurationError
@@ -93,6 +95,10 @@ async def run() -> None:
 
                 async def read_asset(token: str, attachment_id: str, offset: int) -> dict:
                     try:
+                        if offset == 0 and isinstance(model, EndpointModel):
+                            direct = await download_asset(worker.caller, token, attachment_id)
+                            if direct is not None:
+                                return direct
                         return await call_provider(
                             worker.caller,
                             room_model_assets.MOUNT,
@@ -100,7 +106,7 @@ async def run() -> None:
                             {"token": token, "attachment_id": attachment_id, "offset": offset},
                             timeout_ms=2500,
                         )
-                    except (CoreError, OSError) as exc:
+                    except (CoreError, RemoteError, OSError, TimeoutError) as exc:
                         raise ModelError("MODEL_ATTACHMENT_UNAVAILABLE") from exc
 
                 _model_scope(ready, arguments)
