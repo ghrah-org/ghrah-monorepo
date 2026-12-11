@@ -23,9 +23,10 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
             else {"kernel_pid": os.getpid(), "version": kernel.version}
         )
         result["implemented_abi"] = list(ABI_ENTRIES)
-        if sys.platform == "linux":
+        mappings = kernel.mappings.capabilities(session)
+        if sys.platform == "linux" or mappings:
             result["mapping_max_bytes"] = MAX_MAPPING_BYTES
-            result.update(kernel.mappings.capabilities())
+            result.update(mappings)
     elif scheme == "kernel.time":
         if action == "now":
             result = {"monotonic": asyncio.get_running_loop().time()}

@@ -146,6 +146,14 @@ class WindowsProcess:
     def __exit__(self, *_exception):
         self.close()
 
+    def duplicate_mapping(self, handle: int, access: int) -> int:
+        """向已受监督的精确进程对象复制不可继承的映射句柄。"""
+        if self._job is None or self.returncode is not None:
+            raise ProcessLookupError("映射接收进程已退出")
+        return _winapi.DuplicateHandle(
+            _winapi.GetCurrentProcess(), handle, self._process, access, False, 0
+        )
+
     def close(self) -> None:
         """关闭 Job，回收域内仍存活的进程并释放观察句柄。"""
         if self._job is None:

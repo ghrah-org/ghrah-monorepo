@@ -8,8 +8,6 @@ import asyncio
 import errno
 import math
 import os
-import secrets
-import socket
 import sys
 from contextlib import suppress
 from dataclasses import dataclass
@@ -20,44 +18,9 @@ from ..mapping import (
     MAX_MAPPING_BYTES,
     MAX_MAPPING_OFFSET,
     mapping_resource_error,
-    offer_descriptor,
 )
 from .mapping_budget import MappingBudget
 from .tables import Domain, Handle, KernelFault, Session
-
-# Linux fcntl UAPI，Python 构建的系统头不一定导出这些常量。
-_F_ADD_SEALS = 1033
-_FIXED_SIZE = 0x0006  # F_SEAL_SHRINK | F_SEAL_GROW
-_FREEZE = 0x0009  # F_SEAL_WRITE | F_SEAL_SEAL
-
-
-class Offer:
-    def __init__(self):
-        self.address = f"ghrah-map-{secrets.token_hex(16)}"
-        self.token = secrets.token_bytes(32)
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.task: asyncio.Task | None = None
-        try:
-            self.socket.setblocking(False)
-            self.socket.bind("\0" + self.address)
-            self.socket.listen(4)
-        except BaseException:
-            self.socket.close()
-            raise
-
-    def metadata(self):
-        return {"address": self.address, "token": self.token.hex(), "kernel_pid": os.getpid()}
-
-    def arm(self, fd, pid, authorize, delivered=None):
-        self.task = asyncio.create_task(
-            offer_descriptor(self.socket, self.token, fd, pid, authorize, delivered)
-        )
-        return self.task
-
-    def close(self):
-        self.socket.close()
-        if self.task is not None and not self.task.done():
-            self.task.cancel()
 
 
 @dataclass(slots=True)
@@ -66,12 +29,13 @@ class Grant:
     session: Session
     source: Handle
     domain: Domain
-    fd: int
+    host_handle: int
     mode: str | None = None
     deadline: float = math.inf
     transfer: str | None = None
     delivered: bool = False
-    offer: Offer | None = None
+    offer: object | None = None
+    freezing: bool = False
     production: asyncio.Task | None = None
     expiry: asyncio.TimerHandle | None = None
     fault: KernelFault | None = None
@@ -82,9 +46,19 @@ class Mappings:
         self.kernel = kernel
         self.pending: dict[tuple[str, int], Grant] = {}
         self.budget = MappingBudget()
+        self.windows = sys.platform == "win32" and os.getenv("GHRAH_WINDOWS_MAPPING") == "1"
+        self.host = None
+        if self.windows:
+            from .. import windows_mapping
 
-    def capabilities(self):
-        if sys.platform != "linux":
+            self.host = windows_mapping
+        elif sys.platform == "linux":
+            from .. import linux_mapping
+
+            self.host = linux_mapping
+
+    def capabilities(self, session=None):
+        if self.host is None or (self.windows and (session is None or session.domain_id is None)):
             return {}
         return {"mapping_v2": {"window_bytes": self.budget.window}}
 
@@ -121,8 +95,8 @@ class Mappings:
             grant.offer.close()
         if grant.production is not None and not grant.production.done():
             grant.production.cancel()
-        os.close(grant.fd)
-        if not grant.delivered or grant.mode is None:
+        self.host.close_handle(grant.host_handle)
+        if not grant.freezing and (not grant.delivered or grant.mode is None):
             self.budget.release(grant.reference)
 
     def expire(self, key, grant):
@@ -173,9 +147,8 @@ class Mappings:
         return {"released": self.budget.release(reference)}
 
     async def create(self, session, request):
-        if sys.platform != "linux":
-            raise KernelFault("NOT_SUPPORTED", "共享映射目前支持 Linux")
-        from fcntl import fcntl
+        if not self.capabilities(session):
+            raise KernelFault("NOT_SUPPORTED", "当前会话未启用宿主共享映射")
 
         meta = request.meta
         if any(key in meta for key in ("cancel_mapping", "claim_mapping", "release_mapping")):
@@ -184,6 +157,8 @@ class Mappings:
         action, capacity, offset = meta["action"], meta["capacity"], meta.get("offset", 0)
         mode, version = meta.get("mapping_mode"), meta.get("version")
         transfer = meta.get("mapping_transfer")
+        if self.windows and mode is None:
+            raise KernelFault("NOT_SUPPORTED", "Windows 共享映射要求正式扩展")
         if not isinstance(action, str) or action not in source.actions:
             raise KernelFault("ACCESS_DENIED", "句柄不允许该映射动作")
         if scheme.domain_id is None:
@@ -221,7 +196,7 @@ class Mappings:
             authorize=lambda: self.check_source(session, source),
         )
         try:
-            fd = os.memfd_create("ghrah-map", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            fd = self.host.allocate(capacity)
         except OSError as exc:
             self.budget.release(reference)
             raise self.host_fault("分配", exc) from exc
@@ -233,9 +208,7 @@ class Mappings:
         obj.pins += 1
         prepared = False
         try:
-            os.ftruncate(fd, capacity)
-            fcntl(fd, _F_ADD_SEALS, _FIXED_SIZE)
-            grant.offer = Offer()
+            grant.offer = self.host.Offer()
             grant.expiry = loop.call_at(deadline, self.expire, key, grant)
             grant.production = asyncio.create_task(
                 self.produce(
@@ -267,14 +240,9 @@ class Mappings:
                 raise KernelFault("PROTOCOL_ERROR", "Provider 未声明映射资源版本")
             if version is not None and version != actual_version:
                 raise KernelFault("STALE_REFERENCE", "映射资源版本已改变")
-            try:
-                fcntl(fd, _F_ADD_SEALS, _FREEZE)
-            except OSError as exc:
-                if exc.errno == errno.EBUSY:
-                    raise KernelFault("MAPPING_UNAVAILABLE", "Provider 未释放可写视图") from exc
-                raise
+            await self.freeze(grant, length)
             grant.offer.close()
-            grant.offer = Offer()
+            grant.offer = self.host.Offer()
             grant.expiry.cancel()
             grant.expiry = loop.call_at(
                 min(deadline, loop.time() + DELIVERY_SECONDS), self.expire, key, grant
@@ -291,6 +259,28 @@ class Mappings:
                 self.close(key)
             obj.pins -= 1
             await self.kernel._release(obj)
+
+    async def freeze(self, grant: Grant, length: int) -> None:
+        grant.freezing = True
+        try:
+            published = await self.host.freeze(grant.host_handle, length)
+        except OSError as exc:
+            if exc.errno == errno.EBUSY:
+                raise KernelFault("MAPPING_UNAVAILABLE", "Provider 未释放可写视图") from exc
+            raise
+        finally:
+            grant.freezing = False
+            if grant.fault is not None:
+                self.budget.release(grant.reference)
+        try:
+            self.check(grant)
+        except KernelFault:
+            if self.windows:
+                self.host.close_handle(published)
+            raise
+        if self.windows:
+            self.host.close_handle(grant.host_handle)
+            grant.host_handle = published
 
     @staticmethod
     def valid_version(version):
@@ -318,7 +308,9 @@ class Mappings:
 
         def prepare(_):
             self.check(grant)
-            grant.offer.arm(grant.fd, grant.domain.process.pid, lambda: self.check(grant))
+            grant.offer.arm(
+                grant.host_handle, grant.domain.process, lambda: self.check(grant), write=True
+            )
 
         try:
             reply = await self.kernel._rpc(
@@ -366,11 +358,14 @@ class Mappings:
         if grant is None:
             raise KernelFault("MAPPING_UNAVAILABLE", "映射领取已结束")
         self.check(grant)
-        pid = (
-            self.kernel.processes.get(session.domain_id).process.pid if session.domain_id else None
+        process = (
+            self.kernel.processes.get(session.domain_id).process if session.domain_id else None
         )
         grant.offer.arm(
-            grant.fd, pid, lambda: self.check(grant), lambda: self.mark_delivered(grant)
+            grant.host_handle,
+            process,
+            lambda: self.check(grant),
+            lambda: self.mark_delivered(grant),
         ).add_done_callback(lambda task: self.delivered(key, task))
         return reply
 

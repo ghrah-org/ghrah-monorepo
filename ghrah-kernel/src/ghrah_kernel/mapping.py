@@ -11,12 +11,17 @@ import mmap
 import os
 import socket
 import struct
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .client import RemoteError, RpcClient
 from .protocol import ErrorRecord
+
+if TYPE_CHECKING:
+    from .windows_mapping import MappingView
 
 MAX_MAPPING_BYTES = 4 * 1024 * 1024
 MAX_MAPPING_OFFSET = (1 << 64) - 1
@@ -95,8 +100,12 @@ async def offer_descriptor(
 
 
 async def receive_descriptor(offer: dict) -> int:
-    """核对交付进程，并以 close-on-exec 收取单个描述符。"""
+    """核对交付进程，并收取一个不可继承的宿主描述符。"""
     try:
+        if sys.platform == "win32" and offer.get("transport") == "windows":
+            from .windows_mapping import receive_handle
+
+            return await receive_handle(offer)
         with _closing_socket() as connection:
             async with asyncio.timeout(DELIVERY_SECONDS):
                 return await _receive(connection, offer)
@@ -143,8 +152,15 @@ def _closing_socket() -> socket.socket:
     return connection
 
 
-def map_descriptor(fd: int, length: int, *, write: bool = False) -> mmap.mmap:
+def map_descriptor(fd: int, length: int, *, write: bool = False) -> mmap.mmap | MappingView:
     """建立共享视图，随后释放收到的宿主描述符。"""
+    if sys.platform == "win32":
+        from .windows_mapping import MappingView, close_handle
+
+        try:
+            return MappingView(fd, length, write=write)
+        finally:
+            close_handle(fd)
     try:
         return mmap.mmap(
             fd, length, access=mmap.ACCESS_WRITE if write else mmap.ACCESS_READ, trackfd=False
@@ -155,7 +171,9 @@ def map_descriptor(fd: int, length: int, *, write: bool = False) -> mmap.mmap:
 
 def mapping_resource_error(exc: OSError) -> bool:
     """判断宿主是否拒绝为映射分配资源。"""
-    return exc.errno in (errno.ENOMEM, errno.ENOSPC, errno.EMFILE, errno.ENFILE, errno.EFBIG)
+    return exc.errno in (errno.ENOMEM, errno.ENOSPC, errno.EMFILE, errno.ENFILE, errno.EFBIG) or (
+        getattr(exc, "winerror", None) in (4, 8, 14, 39, 112, 1450, 1455)
+    )
 
 
 @asynccontextmanager
@@ -176,6 +194,7 @@ async def receive_mapping(
     request_id = None
     reference = None
     region = None
+    received = False
 
     def prepare(request):
         nonlocal request_id
@@ -195,6 +214,7 @@ async def receive_mapping(
         length = reply.meta["length"]
         try:
             fd = await receive_descriptor(reply.meta["data_offer"])
+            received = True
         except RemoteError as exc:
             if reference is not None and exc.code == "MAPPING_UNAVAILABLE":
                 raise RemoteError(
@@ -218,7 +238,7 @@ async def receive_mapping(
         if region is not None:
             region.close()
         if formal and request_id is not None:
-            if reference is not None:
+            if reference is not None and received:
                 with suppress(RemoteError, OSError, TimeoutError):
                     await control(release_mapping=reference)
             if region is None:

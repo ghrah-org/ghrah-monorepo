@@ -3,12 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import hashlib
 import os
 import time
 from pathlib import Path
 
 from _mechanism.contracts import SERVICE_SCHEMES
-from ghrah_kernel.mapping import MappingWindow
+from ghrah_kernel.client import RemoteError
+from ghrah_kernel.mapping import MappingWindow, receive_descriptor
+from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderResult
 
 WINDOW_BYTES = 256 * 1024
@@ -39,8 +42,59 @@ def mapping_provider(endpoint, enrollment, caller):
     async def probe(_context, _action, arguments):
         if path := arguments.get("hold_mapping"):
             handle = await caller.open(path)
-            async with caller.map_readonly(handle, "map", {}, capacity=WINDOW_BYTES):
-                await asyncio.Event().wait()
+            try:
+                async with caller.map_readonly(
+                    handle,
+                    "map",
+                    {"hold": arguments.get("hold_publish", False)},
+                    capacity=WINDOW_BYTES,
+                ):
+                    await asyncio.Event().wait()
+            finally:
+                await caller.close(handle)
+        if path := arguments.get("read_mapping"):
+            digest = hashlib.sha256()
+            handle = await caller.open(path)
+            try:
+                if arguments.get("windows"):
+                    async with caller.map_windows(
+                        handle, "map", {}, capacity=arguments.get("capacity", WINDOW_BYTES)
+                    ) as windows:
+                        async for view in windows:
+                            assert view.data.readonly
+                            digest.update(view.data)
+                else:
+                    async with caller.map_readonly(
+                        handle, "map", {}, capacity=arguments["capacity"]
+                    ) as view:
+                        assert view.data.readonly
+                        digest.update(view.data)
+                return ProviderResult(
+                    {"pid": os.getpid(), "digest": digest.hexdigest()}, "NO_EFFECT"
+                )
+            except RemoteError as exc:
+                return ProviderResult({"error": exc.code}, "NO_EFFECT")
+            finally:
+                await caller.close(handle)
+        if path := arguments.get("revoke_mapping"):
+            handle = await caller.open(path)
+            try:
+                receipt = await caller._request(
+                    "map",
+                    handle=handle,
+                    action="map",
+                    capacity=WINDOW_BYTES,
+                    mapping_mode="snapshot",
+                    payload=encode_payload({}),
+                )
+                await caller.revoke({"type": "handle", "handle": handle})
+                try:
+                    await receive_descriptor(receipt.meta["data_offer"])
+                except RemoteError as exc:
+                    return ProviderResult(exc.code, "NO_EFFECT")
+                raise AssertionError("撤权后领取了快照")
+            finally:
+                await caller.close(handle)
         if "address_space_headroom" in arguments:
             import resource
 

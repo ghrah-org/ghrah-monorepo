@@ -266,7 +266,7 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
-                **self.mappings.capabilities(),
+                **self.mappings.capabilities(session),
                 "system_events": self.new_id("system_events"),
                 "resolution_scope": resolution_scope,
                 "ns_root_handle": self._install(
