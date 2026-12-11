@@ -137,7 +137,7 @@ class ProjectTextModel:
         self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
         self._mapping_windows = result.get("input_mapping_windows") is True
         self.supports_large_reply = (
-            result.get("result_mapping_windows") is True and "mapping_v2" in self._caller.session
+            result.get("result_mapping_windows") is True and self._caller.supports_mapping_windows
         )
         self.supports_tool_calls = tool_support
         return revision

@@ -217,6 +217,16 @@ class KernelClient:
 
         return receive_mapping(self.rpc, meta, payload, self._mapping_requests)
 
+    @property
+    def supports_mapping_windows(self) -> bool:
+        """核对当前会话是否可顺序读取共享映射。"""
+        selected = self.session.get(SHARED_MAPPING)
+        if selected is not None:
+            return selected.get("version") == MAPPING_VERSION and "window" in selected.get(
+                "modes", ()
+            )
+        return "mapping_v2" in self.session
+
     @asynccontextmanager
     async def map_windows(
         self,

@@ -1,6 +1,7 @@
 """通过受管进程发布 Core Ability Scheme 和管理构件。"""
 
 import asyncio
+import os
 import sqlite3
 from pathlib import Path
 
@@ -70,7 +71,10 @@ SCHEMES = [
 
 async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
-    async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
+    async with (
+        connect_worker(accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1") as worker,
+        asyncio.TaskGroup() as tasks,
+    ):
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         service = config["service_id"]
