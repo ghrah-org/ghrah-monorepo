@@ -9,7 +9,7 @@ export async function readTurnDetail(
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const chunks: string[] = [];
   let offset = 0;
-  let version: string | undefined;
+  let version: string | null = null;
   while (true) {
     const result = await host.request("/api/project-room/transcript", "POST", {
       body: {
@@ -19,7 +19,7 @@ export async function readTurnDetail(
       signal,
     });
     if (!object(result) || typeof result.data !== "string" || result.offset !== offset
-        || typeof result.version !== "string" || (version !== undefined && result.version !== version)) {
+        || typeof result.version !== "string" || (version !== null && result.version !== version)) {
       throw new TypeError("无效的 Room 轮次详情");
     }
     version = result.version;

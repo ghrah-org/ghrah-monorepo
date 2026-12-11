@@ -221,7 +221,7 @@ async def test_large_mixed_reply_and_room_detail_survive_control_frame_budget(tm
         await web.TCPSite(runner, "127.0.0.1", 0).start()
         manifest = model_edition(tmp_path, runner.addresses[0][1])
         async with _edition(manifest, {}) as call:
-            scope, ((room, _), _) = await _create_agent(call, None)
+            scope, ((room, _), (other_room, _)) = await _create_agent(call, None)
             ref = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
             await call("project/project-agent-ability-grant", {**scope, "ref": ref})
             await call(
@@ -243,6 +243,21 @@ async def test_large_mixed_reply_and_room_detail_survive_control_frame_budget(tm
             route = "/api/project-room/transcript"
             summary = (await call(route, address))["turns"][0]
             assert summary["turn_id"] == turn and summary["detail_pending"]
+            address_detail = {"turn_id": turn, "agent_id": scope["agent_id"], "offset": 1}
+            await call(
+                route,
+                {**address, "detail": {**address_detail, "version": "old"}},
+                expected_error="STALE_REFERENCE",
+            )
+            await call(
+                route,
+                {
+                    **address,
+                    "room_id": other_room.room_id,
+                    "detail": {**address_detail, "offset": 0},
+                },
+                expected_error="NOT_FOUND",
+            )
             payload = bytearray()
             version, offset = None, 0
             pages = 0
