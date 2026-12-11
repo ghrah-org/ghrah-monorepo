@@ -220,6 +220,7 @@ class BranchCompactions:
             head,
             claim.configuration.configuration.model_endpoint,
             claim.configuration.configuration.model_options,
+            claim.configuration.configuration.communication_timeout,
         )
         history = self._history(lease)
         if history is None:

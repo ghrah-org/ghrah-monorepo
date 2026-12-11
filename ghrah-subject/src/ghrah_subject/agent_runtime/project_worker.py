@@ -226,7 +226,15 @@ async def run() -> None:
                         "输入与输出预留超过模型窗口",
                         effect="NO_EFFECT",
                     )
-                result = await generate_step(model, endpoint, arguments, read_asset, mapped=mapped)
+                try:
+                    async with asyncio.timeout_at(context.deadline):
+                        result = await generate_step(
+                            model, endpoint, arguments, read_asset, mapped=mapped
+                        )
+                except TimeoutError as exc:
+                    raise ProviderFault(
+                        "MODEL_TIMEOUT", "模型步骤超时", effect="NO_EFFECT"
+                    ) from exc
                 if mapped:
                     offer = results.offer(
                         context, arguments["call_id"], encode_payload(result.value)

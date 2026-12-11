@@ -13,6 +13,7 @@ class ModelOptions(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
     context_window_tokens: int | None = Field(default=None, ge=256, le=2**31 - 1)
+    max_output_tokens: int | None = Field(default=None, ge=1, le=2**31 - 1)
     compaction_threshold: int | None = Field(default=None, ge=1, le=100)
     tools: bool | None = None
     vision: bool | None = None

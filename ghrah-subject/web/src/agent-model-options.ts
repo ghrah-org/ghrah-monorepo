@@ -7,6 +7,7 @@ export type EndpointProfile = Record<string, unknown>;
 
 const capacities = [
   ["context_window_tokens", "上下文窗口覆盖（Token）", 256, 2147483647, 1],
+  ["max_output_tokens", "输出上限覆盖（Token）", 1, 2147483647, 1],
   ["compaction_threshold", "自动压缩阈值（%）", 1, 100, 1],
 ] as const;
 const sampling = [

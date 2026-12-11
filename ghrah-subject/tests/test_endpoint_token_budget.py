@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
@@ -6,6 +8,30 @@ from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 
 _AGENT = "project/project-agent-"
+
+
+def test_output_budget_honors_declared_capacity_and_explicit_override():
+    def endpoint(window, cap, *, stale=False):
+        return SimpleNamespace(
+            capabilities=SimpleNamespace(max_context_length=window, max_output_length=cap),
+            capability_sources={"max_context_length": "catalog", "max_output_length": "catalog"},
+            metadata=SimpleNamespace(stale=stale),
+            connection=SimpleNamespace(api_format="openai.chat_completions"),
+        )
+
+    limits = EndpointTokenLimits.resolve
+    assert limits(endpoint(32_768, 8_192)) == EndpointTokenLimits(32_768, 8_192)
+    assert limits(endpoint(16_384, 8_192)) == EndpointTokenLimits(16_384, 4_096)
+    standard = endpoint(16_384, 8_192)
+    assert limits(standard, output_override=6_000) == EndpointTokenLimits(16_384, 6_000)
+    assert limits(standard, output_override=9_000) == EndpointTokenLimits(16_384, 8_192)
+    assert limits(endpoint(4096, 8192), output_override=8192) == EndpointTokenLimits(4096, 4095)
+    assert limits(endpoint(32_768, None)) == EndpointTokenLimits(32_768, 2_048)
+    assert limits(endpoint(None, 8_192)) == EndpointTokenLimits(None, 8_192)
+    assert limits(endpoint(32_768, 8_192, stale=True)) is None
+    assert EndpointTokenLimits.from_wire(EndpointTokenLimits(None, 8192).wire()) == (
+        EndpointTokenLimits(None, 8192)
+    )
 
 
 def test_budget_estimates_model_visible_input_and_skips_unknown_attachment_tokens():

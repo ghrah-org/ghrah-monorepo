@@ -14,7 +14,10 @@ from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
-from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+from ghrah_core.project_runtime.endpoint_token_budget import (
+    FALLBACK_OUTPUT_TOKENS,
+    EndpointTokenLimits,
+)
 
 from .endpoint_options import CHAT, MESSAGES, RESPONSES, model_parameters
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
@@ -47,10 +50,14 @@ class EndpointModel:
         self.model = endpoint.model.model_name
         overrides = model_options or ModelOptions()
         self.token_limits = (
-            EndpointTokenLimits.resolve(endpoint, overrides.context_window_tokens)
+            EndpointTokenLimits.resolve(
+                endpoint, overrides.context_window_tokens, overrides.max_output_tokens
+            )
             if managed
             else None
         )
+        if overrides.max_output_tokens is not None and self.token_limits is None:
+            raise ConfigurationError("输出 Token 上限与模型端点预算不兼容")
         caps = endpoint.capabilities
         self.supports_vision = (
             caps.supports_vision if overrides.vision is None else overrides.vision
@@ -87,9 +94,14 @@ class EndpointModel:
             for key in ("default_headers", "default_query")
         ):
             raise ConfigurationError("Agentconf 端点连接选项无效")
-        seconds = options.get("timeout") if options.get("timeout") is not None else 60
-        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+        seconds = options.get("timeout")
+        if seconds is not None and (
+            type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+        ):
             raise ConfigurationError("Agentconf 端点超时配置无效")
+        # 受管调用使用 Kernel 签发的步骤截止时间，端点可显式设置更短的 HTTP 超时。
+        if seconds is None and not managed:
+            seconds = 60
         self.timeout = ClientTimeout(total=seconds)
         self.headers = {"anthropic-version": "2023-06-01"} if self.format == MESSAGES else {}
         if connection.api_key:
@@ -114,7 +126,7 @@ class EndpointModel:
             if system:
                 body["instructions"] = system
             return body
-        body = {"model": self.model, "messages": dialogue, "max_tokens": 2048}
+        body = {"model": self.model, "messages": dialogue, "max_tokens": FALLBACK_OUTPUT_TOKENS}
         if system:
             body["system"] = system
         return body

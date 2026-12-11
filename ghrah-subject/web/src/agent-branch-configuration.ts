@@ -137,6 +137,7 @@ export const BranchConfigurationEditor = defineComponent({
               ...props.scope, branch_id: props.branchId, expected_head: snapshot.head_node_id,
               configuration: {
                 ...snapshot.configuration, model_endpoint: fieldValue(data, "endpoint") || null,
+                communication_timeout: Number(fieldValue(data, "communication_timeout")),
                 model_options: readModelOptions(data),
                 tool_mode: editable ? mode.value : snapshot.configuration.tool_mode,
                 bindings: editable && mode.value !== "override" ? [] : snapshot.configuration.bindings,
@@ -151,6 +152,10 @@ export const BranchConfigurationEditor = defineComponent({
             defaultValue: snapshot.configuration.model_endpoint ?? "",
           })]),
           h("datalist", { id: listId }, (props.modelNames ?? []).map((name) => h("option", { value: name }))),
+          h("label", ["模型步骤超时（秒，-1 为不限时）", h("input", {
+            name: "communication_timeout", type: "number", min: -1, step: "any", required: true,
+            readonly: !props.editable, defaultValue: snapshot.configuration.communication_timeout,
+          })]),
           h(ModelOptionFields, {
             options: snapshot.configuration.model_options, profile: snapshot.endpointProfile,
             editable: props.editable, source: snapshot.source,

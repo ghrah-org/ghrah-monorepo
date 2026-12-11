@@ -186,6 +186,8 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     }
 
     await configuration.getByLabel("上下文窗口覆盖（Token）").fill("64000");
+    await configuration.getByLabel("输出上限覆盖（Token）").fill("8192");
+    await configuration.getByLabel("模型步骤超时（秒，-1 为不限时）").fill("75");
     const advanced = configuration.getByText("高级采样设置", { exact: true });
     await expect(configuration.getByLabel("温度", { exact: true })).toBeHidden();
     await advanced.click();
@@ -193,7 +195,10 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     await configuration.getByRole("button", { name: "保存分支配置" }).click();
     await expect.poll(async () => (
       await project("project-agent-branch-configuration", branch)
-    ).configuration.model_options).toMatchObject({ context_window_tokens: 64000, temperature: 0.4 });
+    ).configuration).toMatchObject({
+      communication_timeout: 75,
+      model_options: { context_window_tokens: 64000, max_output_tokens: 8192, temperature: 0.4 },
+    });
 
     await canvas.getByRole("button", { name: "请求模型", exact: true }).first().click();
     await expect(nodeDetail.getByText("该节点仍在请求、等待或续跑阶段")).toBeVisible();

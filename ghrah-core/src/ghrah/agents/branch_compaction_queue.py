@@ -18,6 +18,7 @@ class BranchCompactionLease:
     expected_head: str
     model_endpoint: str | None
     model_options: ModelOptions = ModelOptions()
+    communication_timeout: float = 300.0
 
 
 def recover_branch_compactions(db: sqlite3.Connection) -> None:
@@ -51,4 +52,5 @@ def claim_branch_compaction(
         row["expected_head"],
         configuration.configuration.model_endpoint,
         configuration.configuration.model_options,
+        configuration.configuration.communication_timeout,
     )

@@ -22,7 +22,12 @@ from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.payloads import encode_payload
 
 from .endpoint_token_budget import EndpointTokenLimits
-from .model_contract import ACTION, MAX_INPUT_BYTES, TIMEOUT_MS
+from .model_contract import (
+    ACTION,
+    DEFAULT_STEP_TIMEOUT_SECONDS,
+    MAX_INPUT_BYTES,
+    RESULT_LEASE_SECONDS,
+)
 from .model_inputs import ProjectModelInputs
 from .model_results import read_model_result
 from .provider_calls import provider_reference
@@ -46,6 +51,8 @@ class ProjectTextModel:
         claim: DeliveryClaim | None = None,
         options: ModelOptions | None = None,
         model_inputs: ProjectModelInputs | None = None,
+        *,
+        step_timeout: float = DEFAULT_STEP_TIMEOUT_SECONDS,
     ) -> None:
         self._caller, self._path, self._domain, self._run = caller, path, domain, run
         self._assets = assets
@@ -55,37 +62,56 @@ class ProjectTextModel:
         self._endpoint = endpoint
         self._claim = claim
         self._options = options
+        self._step_timeout = step_timeout
         self._revision: str | None = None
         self._token_limits: EndpointTokenLimits | None = None
         self.supports_tool_calls = False
 
     def for_claim(self, claim: DeliveryClaim) -> ProjectTextModel:
         """为每次领取独立持有模型引用、修订和附件权限。"""
+        configuration = claim.configuration.configuration
         return ProjectTextModel(
             self._caller,
             self._path,
             self._domain,
             self._run,
             self._assets,
-            claim.configuration.configuration.model_endpoint,
+            configuration.model_endpoint,
             claim,
-            claim.configuration.configuration.model_options,
+            configuration.model_options,
             self._model_inputs,
+            step_timeout=configuration.communication_timeout,
         )
 
     def for_compaction(
-        self, endpoint: str | None, options: ModelOptions | None = None
+        self,
+        endpoint: str | None,
+        options: ModelOptions | None = None,
+        *,
+        step_timeout: float | None = None,
     ) -> ProjectTextModel:
         """以同一端点修订运行独立摘要请求。"""
-        selected = options or self._options
-        window = selected.context_window_tokens if selected else None
-        return self._with_options(endpoint, ModelOptions(context_window_tokens=window))
+        selected = options or self._options or ModelOptions()
+        return self._with_options(
+            endpoint,
+            ModelOptions(
+                context_window_tokens=selected.context_window_tokens,
+                max_output_tokens=selected.max_output_tokens,
+            ),
+            step_timeout=self._step_timeout if step_timeout is None else step_timeout,
+        )
 
     def for_tool_probe(self, endpoint: str | None, override: bool | None) -> ProjectTextModel:
         """使用与候选轮次一致的工具能力覆盖探测端点。"""
         return self._with_options(endpoint, ModelOptions(tools=override))
 
-    def _with_options(self, endpoint: str | None, options: ModelOptions) -> ProjectTextModel:
+    def _with_options(
+        self,
+        endpoint: str | None,
+        options: ModelOptions,
+        *,
+        step_timeout: float = DEFAULT_STEP_TIMEOUT_SECONDS,
+    ) -> ProjectTextModel:
         return ProjectTextModel(
             self._caller,
             self._path,
@@ -95,6 +121,7 @@ class ProjectTextModel:
             endpoint,
             options=options,
             model_inputs=self._model_inputs,
+            step_timeout=step_timeout,
         )
 
     def _address(self, call_id: str) -> dict:
@@ -246,22 +273,25 @@ class ProjectTextModel:
             raise ModelError("MODEL_UNAVAILABLE") from exc
 
     async def _infer(self, handle: str, request: dict) -> object:
-        mapped = self.supports_large_reply and ("messages" in request or "input_mapping" in request)
+        executing = "messages" in request or "input_mapping" in request
+        seconds = self._step_timeout if executing else DEFAULT_STEP_TIMEOUT_SECONDS
+        deadline = asyncio.get_running_loop().time() + seconds if seconds >= 0 else None
+        mapped = self.supports_large_reply and executing
         if not mapped:
-            return await self._invoke_step(handle, request)
+            return await self._invoke_step(handle, request, deadline)
         call_id = request["call_id"]
         try:
-            async with asyncio.timeout(TIMEOUT_MS / 1000 + 1):
-                receipt = await self._invoke_step(handle, {**request, "result_windows": True})
+            receipt = await self._invoke_step(handle, {**request, "result_windows": True}, deadline)
+            async with asyncio.timeout(RESULT_LEASE_SECONDS):
                 return await read_model_result(self._caller, handle, call_id, receipt)
         except asyncio.CancelledError, ModelError, RemoteError, OSError:
             with suppress(RemoteError, OSError, TimeoutError):
                 await self._caller.call(handle, ACTION, {"release_model_result": call_id})
             raise
 
-    async def _invoke_step(self, handle: str, request: dict) -> object:
+    async def _invoke_step(self, handle: str, request: dict, deadline: float | None) -> object:
         started = asyncio.create_task(
-            self._caller.invoke(handle, ACTION, request, timeout_ms=TIMEOUT_MS)
+            self._caller.invoke(handle, ACTION, request, deadline=deadline)
         )
         try:
             invocation = await asyncio.shield(started)
@@ -272,7 +302,8 @@ class ProjectTextModel:
                 await self._caller.close(invocation)
             raise
         try:
-            async with asyncio.timeout(TIMEOUT_MS / 1000 + 1):
+            # 留出 Kernel 回收调用并交付超时终态的时间。
+            async with asyncio.timeout_at(deadline + 1 if deadline is not None else None):
                 while True:
                     try:
                         reply = await self._caller.wait(invocation, timeout_ms=2000)

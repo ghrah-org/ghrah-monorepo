@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import uuid4
 
-from ghrah_core.project_runtime.model_contract import TIMEOUT_MS
+from ghrah_core.project_runtime.model_contract import RESULT_LEASE_SECONDS
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import ProviderFault
@@ -39,7 +39,7 @@ class ModelResults:
         if key in self._pending:
             raise ProviderFault("INVALID_ARGUMENT", "模型结果调用重复", effect="NO_EFFECT")
         loop = asyncio.get_running_loop()
-        expiry = loop.call_later(TIMEOUT_MS / 1000, self._forget, key)
+        expiry = loop.call_later(RESULT_LEASE_SECONDS, self._forget, key)
         token, version = uuid4().hex, sha256(payload).hexdigest()
         self._pending[key] = _Result(payload, token, version, expiry)
         return {"result_mapping": {"token": token, "length": len(payload), "version": version}}

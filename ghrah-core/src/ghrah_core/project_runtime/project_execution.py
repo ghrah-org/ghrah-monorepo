@@ -171,7 +171,11 @@ class ProjectExecution:
                         task = self._group.create_task(
                             self._core.branch_compactions.compact(
                                 claim,
-                                model.for_compaction(claim.model_endpoint, claim.model_options),
+                                model.for_compaction(
+                                    claim.model_endpoint,
+                                    claim.model_options,
+                                    step_timeout=claim.communication_timeout,
+                                ),
                                 partial(self._check_branch_compaction, claim, project_id),
                             )
                         )

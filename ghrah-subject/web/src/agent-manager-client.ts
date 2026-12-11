@@ -60,6 +60,7 @@ export interface BranchConfigurationSnapshot {
   tool_selection_editable: boolean;
   configuration: Record<string, unknown> & {
     model_endpoint: string | null; system_prompt: string; tool_mode: BranchToolMode;
+    communication_timeout: number;
     bindings: { name: string; ref: AbilityRef; binding_id?: string }[];
     model_options: Record<string, unknown>;
   };
@@ -316,6 +317,10 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
   const snapshot = record(value);
   if (snapshot.branch_id !== branchId) throw new TypeError("分支配置回执归属不符");
   const configuration = record(snapshot.configuration);
+  const communicationTimeout = configuration.communication_timeout;
+  if (typeof communicationTimeout !== "number" || !Number.isFinite(communicationTimeout) || communicationTimeout < -1) {
+    throw new TypeError("分支模型步骤超时无效");
+  }
   const toolMode = configuration.tool_mode ?? "override";
   if (toolMode !== "inherit" && toolMode !== "override" && toolMode !== "text_only") {
     throw new TypeError("分支工具策略无效");
@@ -345,6 +350,7 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
         };
       }),
       tool_mode: toolMode,
+      communication_timeout: communicationTimeout,
       model_endpoint: nullable(configuration.model_endpoint),
       model_options: record(configuration.model_options ?? {}),
       system_prompt: text(configuration.system_prompt),
