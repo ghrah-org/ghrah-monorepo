@@ -72,10 +72,10 @@ Supervisor 使用 `ServiceBinding(path, scheme, scope, namespace)` 完成真实�
 
 有更短期限的父句柄时，`open` 回执返回收窄后的实际期限；`instance` 不能绕过它。NaN、负无穷和布尔值均不是合法的许可期限。未来 Agent 选择有限 TTL 时，需要同时提供显式的到期处理，不能只缩短期限而假定消费者会续期。
 
-## Unix 管道流与额度
+## 数据通道
 
-流数据仍经过真实 OS pipe，FD 不交给客户端。Linux 使用 pipe2；macOS 等缺少该接口的
-Unix 使用不可继承的 pipe，并显式开启非阻塞模式。当前修复不代表 Windows 流后端已支持。
+默认 `channel` 通过 E1 中转流字节。Unix 路径使用内核持有的非阻塞 pipe，Windows
+路径使用内核侧有界缓冲。通过 E1 `read` 和 `write` 操作时按中转流的额度计算。
 
 通道的 effective_quota 是内核允许的“已写入但尚未读取”的字节上限，范围不超过提供者
 协商值。Kernel 按实际成功读写的字节维护额度；写满后等待读取释放额度，部分读取仅释放
@@ -85,6 +85,12 @@ Linux 继续尝试调整并查询物理 pipe 容量，额度不超过已知物�
 内核仍严格执行协商额度。该值不保证 OS 分配同样大小的物理缓冲，也不保证单次 write
 完整接收所有数据；调用方须继续处理部分进度。额度满时不监听可写 FD，避免宿主缓冲仍有
 余量时出现空转。关闭读端会丢弃剩余数据，关闭写端仍允许读取已缓冲数据直至 EOF。
+
+Linux Python SDK 可显式选择 `channel(direction="download", transport="unix-fd")`。
+Provider 接受该传输后，两端各自在 E1 会话领取端点，正文通过收到的 Unix socket 传输。
+`KernelClient.download` 与 `DataEndpoint` 负责把本地描述符和 E1 引用一起关闭。
+撤权会结束端点，撤权前已缓冲的数据仍可能读到。独立通道的应用路径可运行
+`ghrah-subject/tests/test_project_attachment_channels.py` 验证。
 
 ## 开发
 
