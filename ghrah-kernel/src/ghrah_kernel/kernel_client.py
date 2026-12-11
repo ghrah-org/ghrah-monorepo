@@ -123,10 +123,24 @@ class KernelClient:
     async def cancel_timer(self, handle) -> dict:
         return await self.call(self.session["time_handle"], "cancel_timer", {"handle": handle})
 
-    async def channel(self, handle, *, direction="upload", quota=4096) -> dict:
-        return (
-            await self._request("channel", handle=handle, direction=direction, quota=quota)
-        ).meta
+    async def channel(
+        self,
+        handle: str,
+        *,
+        direction: str = "upload",
+        quota: int | None = None,
+        transport: str | None = None,
+    ) -> dict:
+        """申请通道。指定独立传输时，先确认内核支持该传输方式。"""
+        options = {"quota": quota if quota is not None else 4096}
+        if transport is not None:
+            if quota is not None:
+                raise RemoteError(ErrorRecord("INVALID_ARGUMENT", "独立下载通道不接受中转容量"))
+            info = await self.call(self.session["sys_handle"], "info", {})
+            if transport not in info.get("channel_transports", []):
+                raise RemoteError(ErrorRecord("NOT_SUPPORTED", "内核未公布此通道传输方式"))
+            options = {"transport": transport}
+        return (await self._request("channel", handle=handle, direction=direction, **options)).meta
 
     async def read(self, handle, max_bytes=16384, *, timeout_ms=2000) -> ReadResult:
         reply = await self._request(

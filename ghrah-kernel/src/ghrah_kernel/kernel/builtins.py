@@ -6,8 +6,10 @@
 
 import asyncio
 import os
+import sys
 
 from ..abi import ABI_ENTRIES
+from ..direct_download import TRANSPORT
 from ..payloads import decode_payload, encode_payload
 from .tables import KernelFault
 
@@ -18,7 +20,11 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
         result = (
             kernel.stats()
             if action == "stats"
-            else {"kernel_pid": os.getpid(), "version": kernel.version}
+            else {
+                "kernel_pid": os.getpid(),
+                "version": kernel.version,
+                "channel_transports": [TRANSPORT] if sys.platform == "linux" else [],
+            }
         )
         result["implemented_abi"] = list(ABI_ENTRIES)
     elif scheme == "kernel.time":

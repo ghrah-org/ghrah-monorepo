@@ -2,17 +2,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ability 的独立 Caller 会话消费通道安装事件，实际走 read/write ABI。"""
+"""Ability 的独立 Caller 会话消费通道安装事件并读写数据。"""
 
 import asyncio
+import socket
 
 from ghrah_kernel.client import RemoteError
+from ghrah_kernel.direct_download import receive_direct_download
 
 
 class StreamPeer:
     def __init__(self, caller):
         self.caller = caller
         self.channels: dict[str, dict] = {}
+        self.direct: dict[str, socket.socket] = {}
         self.changed = asyncio.Event()
 
     async def receive(self):
@@ -50,7 +53,22 @@ class StreamPeer:
                 timeout_ms=arguments.get("timeout_ms", 1000),
             )
             return {"accepted_bytes": count}
+        if arguments["op"] == "direct-write":
+            try:
+                if channel not in self.direct:
+                    self.direct[channel] = await receive_direct_download(
+                        self.channels[channel]["data_offer"]
+                    )
+                await asyncio.get_running_loop().sock_sendall(
+                    self.direct[channel], b"x" * arguments["size"]
+                )
+            except OSError:
+                return {"stopped": True}
+            return {"size": arguments["size"]}
         if arguments["op"] == "close":
+            endpoint = self.direct.pop(channel, None)
+            if endpoint is not None:
+                endpoint.close()
             await self.caller.close(handle)
             self.channels.pop(channel)
             return {"closed": True}

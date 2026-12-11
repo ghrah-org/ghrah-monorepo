@@ -9,6 +9,7 @@ import inspect
 from collections.abc import Callable, Mapping
 
 from ghrah_kernel.client import RemoteError
+from ghrah_kernel.direct_download import TRANSPORT
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.payloads import decode_payload, encode_payload
 from ghrah_kernel.protocol import (
@@ -252,7 +253,16 @@ class ServiceProvider:
                 "peer_target_session_id": "not-a-session"
                 if path == "bad-peer"
                 else self.caller.session["session_id"],
-                "effective_quota": meta["requested_quota"],
+                **(
+                    {"effective_quota": meta["requested_quota"]}
+                    if "requested_quota" in meta
+                    else {}
+                ),
+                **(
+                    {"transport": TRANSPORT}
+                    if meta.get("transport") == TRANSPORT and path != "legacy-channel"
+                    else {}
+                ),
             }, None
         if op == "invoke":
             object_id = meta["provider_object_id"]

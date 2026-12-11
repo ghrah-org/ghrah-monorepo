@@ -2,13 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""内核私有的有界字节流，读写与额度由内核统一核算。"""
+"""维护字节流的授权与生命周期，以及 E1 中转流的额度。"""
 
 import asyncio
 import math
 import os
+import sys
 from dataclasses import dataclass, field, replace
 
+from ..direct_download import TRANSPORT, DirectDownload
 from ..protocol import ErrorRecord
 from .pipe import create_pipe
 from .tables import KernelFault, ObjectRecord
@@ -23,7 +25,7 @@ class Stream:
     read_fd: int
     write_fd: int
     capacity: int
-    # FD 不交给客户端，全部读写经本内核核算；只计实际成功写入但尚未读取的字节。
+    # 仅 E1 中转流核算已写入且尚未读取的字节。
     buffered: int = 0
     closed: set[str] = field(default_factory=set)
     terminal: str | None = None
@@ -32,6 +34,7 @@ class Stream:
     watchers: dict = field(default_factory=dict)
     expiry: asyncio.TimerHandle | None = None
     memory: bytearray | None = None
+    direct: DirectDownload | None = None
 
 
 class Streams:
@@ -44,7 +47,14 @@ class Streams:
         if source.kind != "resource" or "stream" not in source.actions or scheme.domain_id is None:
             raise KernelFault("ACCESS_DENIED", "此引用不能建立流")
         direction, quota = meta.get("direction"), meta.get("quota", 4096)
-        if (
+        transport = meta.get("transport")
+        if transport is not None:
+            if transport != TRANSPORT or sys.platform != "linux" or direction != "download":
+                raise KernelFault("NOT_SUPPORTED", "独立数据通道目前仅支持 Linux 下载")
+            if "quota" in meta:
+                raise KernelFault("INVALID_ARGUMENT", "独立下载通道由操作系统管理缓冲")
+            setup = {"transport": transport}
+        elif (
             direction not in ("upload", "download")
             or type(quota) is not int
             or not 4096 <= quota <= 65536
@@ -52,11 +62,14 @@ class Streams:
             raise KernelFault(
                 "INVALID_ARGUMENT", "通道需要单向 upload/download 与 4096..65536 容量"
             )
+        else:
+            setup = {"requested_quota": quota}
         if len(self.records) >= 32:
             raise KernelFault("QUOTA_EXCEEDED", "通道表已满")
         domain = self.kernel.processes.get(scheme.domain_id)
         opened = None
         fds = []
+        direct = None
         try:
             reply = await self.kernel._rpc(
                 domain,
@@ -65,12 +78,14 @@ class Streams:
                     "scheme_id": scheme.scheme_id,
                     "provider_object_id": base.provider_object_id,
                     "direction": direction,
-                    "requested_quota": quota,
+                    **setup,
                 },
                 prepare=lambda _: self.kernel.source_live(session, source),
             )
             result = self.kernel._require_ok(reply)
             opened = result["provider_object_id"]
+            if transport is not None and result.get("transport") != transport:
+                raise KernelFault("NOT_SUPPORTED", "提供者未同意独立数据通道")
             peer = self.kernel.sessions.get(result["peer_target_session_id"])
             self.kernel.source_live(session, source)
             if peer is None or not peer.active or not peer.accept_channels:
@@ -85,16 +100,21 @@ class Streams:
             self.kernel.references.capacity(session)
             if peer is session and len(session.handles) + 2 > self.kernel.references.max_handles:
                 raise KernelFault("QUOTA_EXCEEDED", "双端引用额度不足")
-            accepted = result["effective_quota"]
-            if type(accepted) is not int or not 4096 <= accepted <= quota:
-                raise KernelFault("PROTOCOL_ERROR", "提供者返回无效容量")
-            memory = bytearray() if os.name == "nt" else None
-            if memory is None:
-                read_fd, write_fd, capacity = create_pipe(accepted)
-                fds = [read_fd, write_fd]
+            memory = None
+            if transport is not None:
+                direct = DirectDownload()
+                read_fd, write_fd, capacity = -1, -1, 0
             else:
-                # 分离两个方向的等待者编号；内存后端不监听 OS 描述符。
-                read_fd, write_fd, capacity = -1, -2, accepted
+                accepted = result["effective_quota"]
+                if type(accepted) is not int or not 4096 <= accepted <= quota:
+                    raise KernelFault("PROTOCOL_ERROR", "提供者返回无效容量")
+                if os.name == "nt":
+                    # 分离两个方向的等待者编号；内存后端不监听 OS 描述符。
+                    memory = bytearray()
+                    read_fd, write_fd, capacity = -1, -2, accepted
+                else:
+                    read_fd, write_fd, capacity = create_pipe(accepted)
+                    fds = [read_fd, write_fd]
             obj = ObjectRecord(
                 self.kernel.new_id("object"), scheme.scheme_id, opened, kind="channel"
             )
@@ -121,6 +141,7 @@ class Streams:
                 write_fd,
                 capacity,
                 memory=memory,
+                direct=direct,
             )
             self.records[obj.object_id] = stream
             fds = []
@@ -132,23 +153,50 @@ class Streams:
                 "channel_id": obj.object_id,
                 "handle_id": remote.handle_id,
                 "direction": direction,
-                "effective_quota": capacity,
                 "operation": "read" if direction == "upload" else "write",
             }
-            peer.events.put_nowait({"type": "channel_installed", **receipt})
+            event = {"type": "channel_installed", **receipt}
+            local_fields = {"effective_quota": capacity}
+            if direct is not None:
+                event.update(
+                    transport=transport,
+                    data_offer=self._direct_offer(direct, peer, remote, stream, "write"),
+                )
+                local_fields = {
+                    "transport": transport,
+                    "data_offer": self._direct_offer(direct, session, local, stream, "read"),
+                }
+                receipt["transport"] = transport
+            else:
+                event["effective_quota"] = receipt["effective_quota"] = capacity
+            peer.events.put_nowait(event)
             self.kernel.changed.set()
             return {
                 "channel_id": obj.object_id,
                 "handle_id": local.handle_id,
-                "effective_quota": capacity,
+                **local_fields,
                 "delivery_receipt": receipt,
             }
         except BaseException:
+            if direct is not None:
+                direct.stop()
             for fd in fds:
                 os.close(fd)
             if opened is not None:
                 await self.kernel.close_provider(domain, scheme.scheme_id, opened)
             raise
+
+    def _direct_offer(self, direct, session, node, stream, direction):
+        domain = self.kernel.processes.get(session.domain_id) if session.domain_id else None
+
+        def authorized() -> bool:
+            try:
+                self.check(session, node, stream, direction)
+            except KernelFault:
+                return False
+            return True
+
+        return direct.offer(direction, authorized, pid=domain.process.pid if domain else None)
 
     def wake(self, stream):
         loop = asyncio.get_running_loop()
@@ -174,8 +222,11 @@ class Streams:
             return
         stream.terminal = status
         self.wake(stream)
-        self.close_fd(stream, "read_fd")
-        self.close_fd(stream, "write_fd")
+        if stream.direct is not None:
+            stream.direct.stop()
+        else:
+            self.close_fd(stream, "read_fd")
+            self.close_fd(stream, "write_fd")
         if stream.expiry:
             stream.expiry.cancel()
         for reference in (stream.reader, stream.writer):
@@ -192,11 +243,15 @@ class Streams:
             return
         stream.closed.add(node.handle_id)
         self.wake(stream)
-        if node.handle_id == stream.reader:
+        if stream.direct is not None:
+            stream.direct.close_end("read" if node.handle_id == stream.reader else "write")
+        elif node.handle_id == stream.reader:
             self.close_fd(stream, "read_fd")
         else:
             self.close_fd(stream, "write_fd")
         if len(stream.closed) == 2:
+            if stream.direct is not None:
+                stream.direct.stop()
             if stream.expiry:
                 stream.expiry.cancel()
             self.records.pop(node.object_id, None)
@@ -270,6 +325,8 @@ class Streams:
             raise KernelFault("INVALID_HANDLE", "读写只接受本会话流端点")
         stream = self.records[node.object_id]
         self.check(session, node, stream, operation)
+        if stream.direct is not None:
+            raise KernelFault("NOT_SUPPORTED", "独立下载通道经数据端点读写")
         deadline = meta.get("deadline")
         if deadline is None:
             deadline = asyncio.get_running_loop().time() + 2
