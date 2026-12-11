@@ -68,7 +68,7 @@ def _model_scope(identity: dict, arguments: dict) -> None:
 
 
 async def _model_input(
-    caller: KernelClient, path: str, identity: dict, arguments: dict, mapping_capacity: int
+    caller: KernelClient, path: str, identity: dict, arguments: dict, mapping_windows: bool
 ) -> dict:
     if "input_mapping" not in arguments:
         _model_scope(identity, arguments)
@@ -80,25 +80,36 @@ async def _model_input(
     _model_scope(identity, address)
     offer = arguments["input_mapping"]
     if (
-        address.keys() & _BODY
+        not mapping_windows
+        or address.keys() & _BODY
         or not isinstance(offer, dict)
         or offer.keys() != {"token", "length"}
         or not isinstance(offer["token"], str)
         or type(offer["length"]) is not int
-        or not 1 <= offer["length"] <= mapping_capacity
+        or offer["length"] <= 0
     ):
         raise ProviderFault("INVALID_ARGUMENT", "模型输入映射回执无效", effect="NO_EFFECT")
     try:
         async with provider_reference(caller, path, INPUT_ACTION) as receipt:
-            async with caller.map_readonly(
+            async with caller.map_windows(
                 receipt["handle_id"],
                 INPUT_ACTION,
                 {"token": offer["token"], "call_id": address["call_id"]},
                 capacity=offer["length"],
-            ) as mapping:
-                if not mapping.eof or len(mapping.data) != offer["length"]:
-                    raise ValueError("只读映射未交付完整模型输入")
-                received = decode_payload(bytes(mapping.data))
+            ) as windows:
+                payload = bytearray()
+                async for window in windows:
+                    end = len(payload) + len(window.data)
+                    if (
+                        window.version != offer["token"]
+                        or end > offer["length"]
+                        or window.eof != (end == offer["length"])
+                    ):
+                        raise ValueError("模型输入窗口版本或长度无效")
+                    payload.extend(window.data)
+            if len(payload) != offer["length"]:
+                raise ValueError("未收到完整模型输入")
+            received = decode_payload(payload)
     except (RemoteError, OSError, TimeoutError) as exc:
         raise ProviderFault(
             "MODEL_INPUT_UNAVAILABLE", "模型输入映射不可用", effect="NO_EFFECT"
@@ -123,10 +134,7 @@ async def run() -> None:
         models = None
         identities = StaticIdentityConfig.from_dict(config["identities"])
         core_agent_path = config.get("core_agent_catalog", CORE_AGENT_PATH)
-        info = await worker.caller.call(worker.caller.session["sys_handle"], "info", {})
-        capacity = info.get("mapping_max_bytes")
-        host_mapping_capacity = capacity if type(capacity) is int and capacity > 0 else 0
-        mapping_capacity = 0
+        mapping_windows = False
 
         def open_resource(context: ProviderContext, path: str) -> dict:
             if ready is None or path != "/" or provider.bound[context.scheme_id]["name"] != SCHEME:
@@ -147,7 +155,7 @@ async def run() -> None:
             }
 
         async def invoke(context: ProviderContext, action: str, arguments: dict) -> ProviderResult:
-            nonlocal ready, models, mapping_capacity
+            nonlocal ready, models, mapping_windows
             if action == ACTION and ready is not None and models is not None:
                 if context.provider_object_id != ready["instance_id"]:
                     raise ProviderFault("ACCESS_DENIED", "模型句柄不属于本实例", effect="NO_EFFECT")
@@ -165,7 +173,7 @@ async def run() -> None:
                         raise ModelError("MODEL_ATTACHMENT_UNAVAILABLE") from exc
 
                 arguments = await _model_input(
-                    worker.caller, core_agent_path, ready, arguments, mapping_capacity
+                    worker.caller, core_agent_path, ready, arguments, mapping_windows
                 )
                 endpoint = arguments["model_endpoint"]
                 try:
@@ -185,20 +193,14 @@ async def run() -> None:
                         {
                             "revision": revision,
                             "token_limits": limits.wire() if limits else None,
-                            "input_mapping_max_bytes": mapping_capacity,
+                            "input_mapping_windows": mapping_windows,
                             "supports_tool_calls": (
                                 isinstance(model, EndpointModel) and model.supports_tool_calls
                             ),
                         },
                         "NO_EFFECT",
                     )
-                if (
-                    limits
-                    and limits.measure(
-                        arguments, mapping_capacity or MAX_INPUT_BYTES
-                    ).fits_model_context
-                    is False
-                ):
+                if limits and limits.measure(arguments, None).fits_model_context is False:
                     raise ProviderFault(
                         "MODEL_CONTEXT_BUDGET_EXCEEDED",
                         "输入与输出预留超过模型窗口",
@@ -218,10 +220,10 @@ async def run() -> None:
                     timeout_ms=2000,
                 )
                 models = ProjectModels(config, session)
-                if host_mapping_capacity:
+                if "mapping_v2" in worker.caller.session:
                     try:
                         async with provider_reference(worker.caller, core_agent_path, INPUT_ACTION):
-                            mapping_capacity = host_mapping_capacity
+                            mapping_windows = True
                     except RemoteError as exc:
                         if exc.code not in {"ACCESS_DENIED", "NOT_FOUND", "NOT_SUPPORTED"}:
                             raise

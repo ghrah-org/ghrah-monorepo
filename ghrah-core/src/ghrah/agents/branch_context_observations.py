@@ -88,7 +88,7 @@ class BranchContextObservations:
         if row is None:
             return {"budget": None, "automatic": None}
         budget = None
-        if row["ipc_limit_bytes"] is not None:
+        if row["encoded_bytes"] is not None:
             budget = {field: row[field] for field in _BUDGET_FIELDS}
             budget["model_endpoint"] = row["budget_model_endpoint"]
             budget["observed_at"] = row["budget_observed_at"]

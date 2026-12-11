@@ -81,7 +81,7 @@ class ModelInputBudget:
     """区分实际 IPC 编码字节和模型端点的 Token 预算。"""
 
     encoded_bytes: int
-    ipc_limit_bytes: int
+    ipc_limit_bytes: int | None
     estimated_input_tokens: int | None = None
     context_window_tokens: int | None = None
     reserved_output_tokens: int = 0
@@ -89,11 +89,14 @@ class ModelInputBudget:
     @property
     def fits_ipc(self) -> bool:
         """判断当前编码请求是否能通过受管模型端口。"""
-        return self.encoded_bytes <= self.ipc_limit_bytes
+        return self.ipc_limit_bytes is None or self.encoded_bytes <= self.ipc_limit_bytes
 
     def near_limit(self, percent: int) -> bool:
         """按 IPC 与端点 Token 窗口同时判断是否接近预算。"""
-        if self.encoded_bytes * 100 >= self.ipc_limit_bytes * percent:
+        if (
+            self.ipc_limit_bytes is not None
+            and self.encoded_bytes * 100 >= self.ipc_limit_bytes * percent
+        ):
             return True
         if self.estimated_input_tokens is None or self.context_window_tokens is None:
             return False

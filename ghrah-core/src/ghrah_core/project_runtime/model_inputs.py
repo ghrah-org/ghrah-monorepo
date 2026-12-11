@@ -12,12 +12,14 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.mapping import MappingWindow
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _Input:
     domain: str
     call_id: str
     claim: DeliveryClaim | None
     payload: bytes
+    transfer: str | None = None
+    offset: int = 0
 
 
 class ProjectModelInputs:
@@ -62,8 +64,16 @@ class ProjectModelInputs:
             raise CoreError("ACCESS_DENIED", "没有本次模型输入的读取许可")
         if lease.claim is not None:
             self._core.messages.require_claim(lease.claim)
-        if offset != 0 or len(target) != len(lease.payload):
-            raise CoreError("INVALID_ARGUMENT", "应领取完整模型输入")
-        target[:] = lease.payload
-        del self._pending[token]
-        return MappingWindow(len(target))
+        transfer = context.mapping_transfer
+        if transfer is None or (lease.transfer is not None and transfer != lease.transfer):
+            raise CoreError("ACCESS_DENIED", "模型输入已绑定另一条窗口序列")
+        if offset != lease.offset or offset >= len(lease.payload):
+            raise CoreError("INVALID_ARGUMENT", "模型输入窗口偏移无效")
+        end = min(len(lease.payload), offset + len(target))
+        with memoryview(lease.payload) as payload:
+            target[: end - offset] = payload[offset:end]
+        lease.transfer, lease.offset = transfer, end
+        eof = end == len(lease.payload)
+        if eof:
+            del self._pending[token]
+        return MappingWindow(end - offset, eof, token)

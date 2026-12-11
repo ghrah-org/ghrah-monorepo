@@ -19,7 +19,7 @@ def encode_payload(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def decode_payload(value: bytes | None) -> Any:
+def decode_payload(value: bytes | bytearray | None) -> Any:
     if value is None:
         raise PayloadUnavailable("业务载荷不可用，未尝试解码")
     return json.loads(value)

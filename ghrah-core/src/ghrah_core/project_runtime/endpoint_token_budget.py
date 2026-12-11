@@ -69,7 +69,7 @@ class EndpointTokenLimits:
         """将预留输出上限传给实际模型接口。"""
         body[_OUTPUT_FIELDS[api_format]] = self.output
 
-    def measure(self, request: dict, ipc_limit: int) -> ModelInputBudget:
+    def measure(self, request: dict, ipc_limit: int | None) -> ModelInputBudget:
         """以模型可见文本的 UTF-8 JSON 体积作保守估算。"""
         encoded_bytes = len(encode_payload(request))
         # 附件在模型进程解析，引用体积无法代表视觉或文件 Token。

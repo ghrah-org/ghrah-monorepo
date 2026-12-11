@@ -5,7 +5,6 @@ import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
-from ghrah_kernel.mapping import MAX_MAPPING_BYTES
 from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 
@@ -152,9 +151,7 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                 "reason": None if success else "MODEL_REQUEST_FAILED",
             }
             budget = status["budget"]
-            expected_limit = (
-                MAX_MAPPING_BYTES if token_window and sys.platform == "linux" else 56 * 1024
-            )
+            expected_limit = None if token_window and sys.platform == "linux" else 56 * 1024
             assert budget["ipc_limit_bytes"] == expected_limit
             assert budget["encoded_bytes"] > 0
             assert status["usage"]["dialogue"]["input_tokens"] == 34 * (

@@ -49,7 +49,7 @@ class ProjectTextModel:
         self._caller, self._path, self._domain, self._run = caller, path, domain, run
         self._assets = assets
         self._model_inputs = model_inputs
-        self._mapping_capacity = 0
+        self._mapping_windows = False
         self._endpoint = endpoint
         self._claim = claim
         self._options = options
@@ -133,8 +133,7 @@ class ProjectTextModel:
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
         self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
-        capacity = result.get("input_mapping_max_bytes")
-        self._mapping_capacity = capacity if type(capacity) is int and capacity > 0 else 0
+        self._mapping_windows = result.get("input_mapping_windows") is True
         self.supports_tool_calls = tool_support
         return revision
 
@@ -168,8 +167,8 @@ class ProjectTextModel:
         if token:
             request["attachment_token"] = token
         limit = (
-            self._mapping_capacity
-            if self._model_inputs is not None and self._mapping_capacity and "messages" in request
+            None
+            if self._model_inputs is not None and self._mapping_windows and "messages" in request
             else MAX_INPUT_BYTES
         )
         if self._token_limits is not None:
@@ -227,7 +226,7 @@ class ProjectTextModel:
                         raise ModelError("MODEL_UNAVAILABLE")
                     if (
                         self._model_inputs is not None
-                        and self._mapping_capacity
+                        and self._mapping_windows
                         and "messages" in request
                     ):
                         with self._model_inputs.lease(

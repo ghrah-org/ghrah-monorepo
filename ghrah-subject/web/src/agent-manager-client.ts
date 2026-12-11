@@ -457,7 +457,7 @@ export function agentManagerApi(api: ManagementApi) {
           modelEndpoint: nullable(summary.model_endpoint ?? null),
         },
         budget: budget && {
-          encodedBytes: count(budget.encoded_bytes), ipcLimitBytes: count(budget.ipc_limit_bytes),
+          encodedBytes: count(budget.encoded_bytes), ipcLimitBytes: tokenCount(budget.ipc_limit_bytes),
           inputTokens: tokenCount(budget.estimated_input_tokens),
           windowTokens: tokenCount(budget.context_window_tokens),
           reservedOutputTokens: count(budget.reserved_output_tokens),
@@ -505,7 +505,7 @@ export interface BranchCompactionStatus {
   summary: { nodeId: string; throughSequence: string; modelEndpoint: string | null } | null;
   budget: {
     encodedBytes: number;
-    ipcLimitBytes: number;
+    ipcLimitBytes: number | null;
     observedAt: string | null;
     threshold: number | null;
     inputTokens: number | null;
