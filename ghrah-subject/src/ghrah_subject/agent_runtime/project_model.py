@@ -24,8 +24,6 @@ async def generate_step(
     read_asset: ReadBlock,
 ) -> ProviderResult:
     """在已验证的领取范围内执行单次模型调用。"""
-    if len(encode_payload(arguments)) > MAX_INPUT_BYTES:
-        raise ProviderFault("INVALID_ARGUMENT", "模型步骤输入超出范围", effect="NO_EFFECT")
     try:
         inputs = read_inputs(arguments["messages"])
         tools = read_tools(arguments.get("tools", []))

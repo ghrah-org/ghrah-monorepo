@@ -23,6 +23,8 @@ from ghrah_kernel.payloads import encode_payload
 
 from .endpoint_token_budget import EndpointTokenLimits
 from .model_contract import ACTION, MAX_INPUT_BYTES, TIMEOUT_MS
+from .model_inputs import ProjectModelInputs
+from .provider_calls import provider_reference
 from .room_model_assets import TOKEN_BYTES, RoomModelAssets
 
 
@@ -42,9 +44,12 @@ class ProjectTextModel:
         endpoint: str | None,
         claim: DeliveryClaim | None = None,
         options: ModelOptions | None = None,
+        model_inputs: ProjectModelInputs | None = None,
     ) -> None:
         self._caller, self._path, self._domain, self._run = caller, path, domain, run
         self._assets = assets
+        self._model_inputs = model_inputs
+        self._mapping_capacity = 0
         self._endpoint = endpoint
         self._claim = claim
         self._options = options
@@ -63,6 +68,7 @@ class ProjectTextModel:
             claim.configuration.configuration.model_endpoint,
             claim,
             claim.configuration.configuration.model_options,
+            self._model_inputs,
         )
 
     def for_compaction(
@@ -86,6 +92,7 @@ class ProjectTextModel:
             self._assets,
             endpoint,
             options=options,
+            model_inputs=self._model_inputs,
         )
 
     def _address(self, call_id: str) -> dict:
@@ -126,6 +133,8 @@ class ProjectTextModel:
             raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
         self._revision = revision
         self._token_limits = EndpointTokenLimits.from_wire(result.get("token_limits"))
+        capacity = result.get("input_mapping_max_bytes")
+        self._mapping_capacity = capacity if type(capacity) is int and capacity > 0 else 0
         self.supports_tool_calls = tool_support
         return revision
 
@@ -158,9 +167,14 @@ class ProjectTextModel:
     def _with_budget(self, request: dict, token: str | None) -> ModelInputBudget:
         if token:
             request["attachment_token"] = token
+        limit = (
+            self._mapping_capacity
+            if self._model_inputs is not None and self._mapping_capacity and "messages" in request
+            else MAX_INPUT_BYTES
+        )
         if self._token_limits is not None:
-            return self._token_limits.measure(request, MAX_INPUT_BYTES)
-        return ModelInputBudget(len(encode_payload(request)), MAX_INPUT_BYTES)
+            return self._token_limits.measure(request, limit)
+        return ModelInputBudget(len(encode_payload(request)), limit)
 
     async def step_for_turn(
         self, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
@@ -205,23 +219,21 @@ class ProjectTextModel:
                     raise ModelError("MODEL_INPUT_TOO_LARGE")
                 if budget.fits_model_context is False:
                     raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
-                opened = asyncio.create_task(
-                    self._caller.open_receipt(self._path, actions=[ACTION])
-                )
-                try:
-                    receipt = await asyncio.shield(opened)
-                except asyncio.CancelledError:
-                    with suppress(RemoteError, OSError, TimeoutError):
-                        await self._caller.close((await opened)["handle_id"])
-                    raise
-                handle = receipt["handle_id"]
-                try:
+                async with provider_reference(self._caller, self._path, ACTION) as receipt:
+                    handle = receipt["handle_id"]
                     if receipt["domain_id"] != self._domain:
                         raise ModelError("MODEL_UNAVAILABLE")
+                    if (
+                        self._model_inputs is not None
+                        and self._mapping_capacity
+                        and "messages" in request
+                    ):
+                        with self._model_inputs.lease(
+                            self._domain, request["call_id"], self._claim, encode_payload(request)
+                        ) as mapping:
+                            address = self._address(request["call_id"])
+                            return await self._infer(handle, {**address, "input_mapping": mapping})
                     return await self._infer(handle, request)
-                finally:
-                    with suppress(RemoteError, OSError):
-                        await self._caller.close(handle)
         except TimeoutError as exc:
             raise ModelError("MODEL_TIMEOUT") from exc
         except (RemoteError, OSError) as exc:

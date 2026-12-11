@@ -84,7 +84,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        manifest = model_edition(tmp_path, runner.addresses[0][1], mapping_grant=endpoint_budget)
         if endpoint_budget:
             with AgentsConfig(tmp_path / "agentconf.db") as config:
                 profile = config.catalog_create(

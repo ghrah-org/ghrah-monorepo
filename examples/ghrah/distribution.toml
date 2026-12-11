@@ -216,7 +216,7 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 [[access]]
 subject = "project-agent-runtime"
 resource = "core-abilities"
-actions = ["project_agent_model", "room_model_attachment"]
+actions = ["project_agent_model", "room_model_attachment", "project_model_input"]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 
 [[access]]

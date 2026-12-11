@@ -42,7 +42,7 @@ actions = [
     "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
     "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
     "project_agent_branch_compaction_status", "project_agent_message_send",
-    "project_agent_message_get", "project_agent_managed_message_commit", "project_agent_retire",
+    "project_agent_message_get", "project_agent_managed_message_commit", "project_agent_retire", "project_model_input",
 ]
 
 [observer.web]

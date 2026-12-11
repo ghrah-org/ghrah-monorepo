@@ -26,6 +26,7 @@ from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
 from .manager_contract import TURN_ADMISSION
+from .model_inputs import ProjectModelInputs
 from .project_model import ProjectTextModel
 from .provider_calls import call_provider
 from .room_messages import INPUT_KINDS
@@ -48,12 +49,14 @@ class ProjectExecution:
         caller: KernelClient,
         tasks: asyncio.TaskGroup,
         assets: RoomModelAssets,
+        model_inputs: ProjectModelInputs,
         slots: int = 1,
         max_slots: int = MAX_TURN_SLOTS,
     ) -> None:
         self._core, self._caller = core, caller
         self._group = tasks
         self._assets = assets
+        self._model_inputs = model_inputs
         self.limits = SlotLimits(default=slots, maximum=max_slots)
         self._models: dict[AgentRun, ProjectTextModel] = {}
         self._model_tool_support: dict[AgentRun, ModelToolSupport] = {}
@@ -67,7 +70,15 @@ class ProjectExecution:
         """在运行实例获得接纳后开始领取。"""
         if run not in self._tasks:
             endpoint = self._core.agents.get(run.agent_id).model_endpoint
-            model = ProjectTextModel(self._caller, path, domain, run, self._assets, endpoint)
+            model = ProjectTextModel(
+                self._caller,
+                path,
+                domain,
+                run,
+                self._assets,
+                endpoint,
+                model_inputs=self._model_inputs,
+            )
             self._models[run] = model
             self._active[run] = {}
             self._branch_jobs[run] = {}

@@ -14,6 +14,7 @@ from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
+from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
@@ -25,6 +26,8 @@ from ghrah_core.executor_registry import ExecutorRegistry
 from . import room_model_assets
 from .contracts import CORE_MANAGED_SEND, CORE_RETIRE
 from .manager_contract import BRANCH_UPDATE
+from .model_contract import INPUT_ACTION
+from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
 from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
@@ -48,7 +51,7 @@ SCHEMES = [
     {
         "name": "project-agents",
         "contract": "ghrah.project-core-agents/v1",
-        "actions": list(AGENT_ACTIONS),
+        "actions": [*AGENT_ACTIONS, INPUT_ACTION],
     },
     {
         "name": "lifecycle",
@@ -85,11 +88,13 @@ async def run() -> None:
             abilities = AbilityManagement(core, config, builtin_handlers)
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
+            model_inputs = ProjectModelInputs(core)
             execution = ProjectExecution(
                 core,
                 worker.caller,
                 tasks,
                 assets,
+                model_inputs,
                 slots=config.get("turn_slots", 1),
                 max_slots=config.get("max_turn_slots", MAX_TURN_SLOTS),
             )
@@ -155,6 +160,22 @@ async def run() -> None:
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
 
+            def map_input(
+                context: ProviderContext,
+                action: str,
+                arguments: object,
+                offset: int,
+                target: memoryview,
+            ) -> MappingWindow:
+                if action != INPUT_ACTION or context.provider_object_id != "project-agents":
+                    raise ProviderFault(
+                        "NOT_SUPPORTED", "该 Core 资源不提供映射", effect="NO_EFFECT"
+                    )
+                try:
+                    return model_inputs.publish(context, arguments, offset, target)
+                except CoreError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+
             provider = Provider(
                 worker.endpoint,
                 worker.enrollment,
@@ -170,6 +191,7 @@ async def run() -> None:
                 ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
+                map_handler=map_input,
             )
 
             async def maintain_human_inputs() -> None:
