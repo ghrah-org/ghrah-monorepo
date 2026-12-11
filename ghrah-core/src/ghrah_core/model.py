@@ -46,7 +46,10 @@ class ChatModel:
         except (httpx.HTTPError, ValueError) as exc:
             raise ModelError("MODEL_UNAVAILABLE") from exc
         try:
-            message = result["choices"][0]["message"]
+            choice = result["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise ModelError("MODEL_INCOMPLETE")
+            message = choice["message"]
             calls = read_chat_calls(message) if message.get("tool_calls") else ()
             text = message.get("content")
             if not calls and (not isinstance(text, str) or not text.strip()):

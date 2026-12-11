@@ -248,7 +248,11 @@ class TurnExecutor:
                 if self._messages.require_claim(claim).delivery.pause_mode:
                     return
             self._step(execution, "model_requested", call_id=call_id)
-            answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
+            try:
+                answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
+            except ModelError as exc:
+                self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
+                raise
             state.iterations += 1
             receipt = answer if isinstance(answer, MeteredReply) else None
             execution.head = self._usage.record_reply(

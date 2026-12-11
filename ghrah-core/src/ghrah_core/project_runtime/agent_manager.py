@@ -6,11 +6,12 @@ from functools import partial
 from ghrah.ability.records import ToolRef
 from ghrah.agents.action_chain import ActionNode
 from ghrah.agents.directory import AgentRun
+from ghrah.chat.actor import MAX_REPLY_BYTES
 from ghrah.communication.records import RoomAddress, TurnControlCommand
 from ghrah.communication.turn_control import ControlAction
 from ghrah.core import Core
 from ghrah.errors import CoreError
-from ghrah.validation import identifier
+from ghrah.validation import encoded_size, identifier
 from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
@@ -215,8 +216,14 @@ class AgentManager:
         chains = self._core.action_chains
         with chains.snapshot():
             node = chains.node(agent_id, session_id, node_id)
+            detail = _node_data(node)
+            if node.kind == "model_replied":
+                text = self._core.usage.reply_text(node.node_id)
+                if text is not None and encoded_size(text) > MAX_REPLY_BYTES:
+                    text = text[:2_048] + "\n…（较长回复已截取）"
+                detail["model_text"] = text
             if branch_id is None:
-                return ProviderResult(_node_data(node), "NO_EFFECT")
+                return ProviderResult(detail, "NO_EFFECT")
             identifier(branch_id, "分支标识")
             head = chains.visible_head(session_id, branch_id, node_id)
             reason = chains.fork_reason(node, branch_id)
@@ -225,9 +232,7 @@ class AgentManager:
                 if node.turn_id
                 else None
             )
-        return ProviderResult(
-            {**_node_data(node), "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT"
-        )
+        return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")
 
     def create_context(
         self,

@@ -75,8 +75,16 @@ export interface ChainNode {
   call_id: string | null;
   tool_name: string | null;
   error_code: string | null;
+  model_text?: string | null;
   fork_reason?: string | null;
   turn_usage?: BranchUsage | null;
+}
+
+export function chainNodeLabel(node: ChainNode): string {
+  if (node.kind === "model_replied" && node.error_code) {
+    return node.error_code === "MODEL_INCOMPLETE" ? "模型响应未完成" : "模型步骤失败";
+  }
+  return nodeLabels[node.kind] ?? node.kind;
 }
 
 type AbilityRef = {
@@ -172,6 +180,7 @@ function node(value: unknown, scope: SessionScope): ChainNode {
     parent_node_id: nullable(data.parent_node_id), turn_id: nullable(data.turn_id),
     instance_id: nullable(data.instance_id), call_id: nullable(data.call_id),
     tool_name: nullable(data.tool_name), error_code: nullable(data.error_code),
+    ...(data.model_text !== undefined ? { model_text: nullable(data.model_text) } : {}),
     ...(data.fork_reason !== undefined ? { fork_reason: nullable(data.fork_reason) } : {}),
     ...(data.turn_usage !== undefined ? { turn_usage: branchUsage(data.turn_usage) } : {}),
   };

@@ -15,6 +15,7 @@ class EndpointReply:
     usage: TokenUsage | None
     error: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
+    diagnostic: str | None = None
 
     def require_text(self) -> str:
         """为固定聊天调用端保留文本和失败码契约。"""

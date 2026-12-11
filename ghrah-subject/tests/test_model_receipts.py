@@ -1,6 +1,13 @@
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 from ghrah.agents.model_usage import TokenUsage
+from ghrah_subject.agent_runtime.endpoint_options import CHAT
 from ghrah_subject.agent_runtime.model_receipts import read_usage
+from ghrah_subject.agent_runtime.models import EndpointModel
+from ghrah_subject.agent_runtime.project_model import generate_step
 
 
 @pytest.mark.parametrize(
@@ -41,3 +48,60 @@ from ghrah_subject.agent_runtime.model_receipts import read_usage
 )
 def test_token_usage_is_normalized(api_format, usage, expected):
     assert read_usage(api_format, usage) == expected
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "arguments", "error", "diagnostic"),
+    [
+        ("length", '{"path":"."}', "MODEL_INCOMPLETE", "finish=length"),
+        ("tool_calls", '{"path":', "INVALID_MODEL_OUTPUT", "cause=JSONDecodeError"),
+    ],
+)
+async def test_failed_model_step_records_correlatable_diagnostics_without_output(
+    finish_reason, arguments, error, diagnostic, caplog
+):
+    @asynccontextmanager
+    async def post(*_args, **_kwargs):
+        result = {
+            "choices": [
+                {
+                    "finish_reason": finish_reason,
+                    "message": {
+                        "content": "模型原文留在传输边界",
+                        "tool_calls": [
+                            {
+                                "type": "function",
+                                "id": "call_example",
+                                "function": {"name": "list_directory", "arguments": arguments},
+                            }
+                        ],
+                    },
+                }
+            ],
+            "usage": {"prompt_tokens": 8, "completion_tokens": 5},
+        }
+        yield SimpleNamespace(status=200, json=AsyncMock(return_value=result))
+
+    model = object.__new__(EndpointModel)
+    model.session = SimpleNamespace(post=post)
+    model.model = "test"
+    model.format = CHAT
+    model.parameters = {}
+    model.supports_tool_calls = True
+    model.token_limits = model.url = model.headers = model.query = model.timeout = None
+    reply = await generate_step(
+        model,
+        "test",
+        {
+            "call_id": "step-example",
+            "purpose": "dialogue",
+            "messages": [{"role": "user", "text": "列目录"}],
+            "tools": [{"name": "list_directory", "description": "", "parameters": {}}],
+        },
+        AsyncMock(),
+    )
+    assert reply.value["error"] == error and reply.value["text"] is None
+    assert reply.value["usage"]["output_tokens"] == 5
+    assert "tool_calls" not in reply.value
+    assert "call_id=step-example" in caplog.text and diagnostic in caplog.text
+    assert "模型原文留在传输边界" not in caplog.text and arguments not in caplog.text

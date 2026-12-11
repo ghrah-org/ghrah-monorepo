@@ -75,6 +75,8 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     const firstNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
     await firstNode.click();
     const nodeDetail = agent.getByRole("region", { name: "节点详情" });
+    await expect(nodeDetail.getByText(firstTurn, { exact: true })).toBeHidden();
+    await nodeDetail.getByText("诊断详情", { exact: true }).click();
     await expect(nodeDetail.getByText(firstTurn, { exact: true })).toBeVisible();
     await agent.getByRole("button", { name: "停止 Agent", exact: true }).click();
     await expect(agent.getByText("期望状态 · 保持停止", { exact: true })).toBeVisible();
@@ -92,6 +94,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       const history = offline.getByRole("region", { name: "ActionChain" });
       await expect(offline.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main · 运行记录");
       await history.getByRole("button", { name: "轮次完成", exact: true }).click();
+      await history.getByText("诊断详情", { exact: true }).click();
       await expect(history.getByRole("region", { name: "节点详情" })
         .getByText(firstTurn, { exact: true })).toBeVisible();
       await history.getByRole("button", { name: "加载更早节点" }).click();
@@ -111,6 +114,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     const completed = canvas.getByRole("button", { name: "轮次完成", exact: true });
     await expect(completed).toHaveCount(2);
     await completed.last().click();
+    await nodeDetail.getByText("诊断详情", { exact: true }).click();
     await expect(nodeDetail.getByText(secondTurn, { exact: true })).toBeVisible();
 
     const configuration = agent.getByRole("region", { name: "分支配置" });
@@ -191,6 +195,9 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     await expect(nodeDetail.getByText("该节点仍在请求、等待或续跑阶段")).toBeVisible();
     await expect(chain.getByRole("button", { name: "从此节点派生" })).toHaveCount(0);
     await canvas.getByRole("button", { name: "模型回执", exact: true }).first().click();
+    await expect(nodeDetail.getByText(/^收到：/)).toBeVisible();
+    await expect(nodeDetail.getByText(/轮次可见用量/)).toBeHidden();
+    await nodeDetail.getByText("诊断详情", { exact: true }).click();
     await expect(nodeDetail.getByText(/轮次可见用量/)).toBeVisible();
     await chain.getByLabel("分支名称", { exact: true }).fill("模型回执分支");
     await chain.getByRole("button", { name: "从此节点派生" }).click();

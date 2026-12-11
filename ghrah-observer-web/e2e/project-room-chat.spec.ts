@@ -385,6 +385,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await headNode.press("Enter");
       await expect(headNode).toHaveAttribute("aria-pressed", "true");
       const nodeDetail = chain.getByRole("region", { name: "节点详情" });
+      await nodeDetail.getByText("诊断详情", { exact: true }).click();
       await expect(nodeDetail.getByText(receipt.deliveries[0].turn_id, { exact: true })).toBeVisible();
       await expect(nodeDetail.getByText(started.instance_id, { exact: true })).toBeVisible();
       const offset = () => headNode.evaluate((element) => element.getBoundingClientRect().x

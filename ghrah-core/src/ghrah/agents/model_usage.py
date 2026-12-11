@@ -79,6 +79,13 @@ class ModelUsage:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
+    def reply_text(self, node_id: str) -> str | None:
+        """读取节点已持久化的可见模型文字，冷热节点共用。"""
+        row = self._db.execute(
+            "SELECT text FROM action_model_replies WHERE node_id = ?", (node_id,)
+        ).fetchone()
+        return row[0] if row is not None else None
+
     def record(self, claim: DeliveryClaim, reply: MeteredReply) -> None:
         """记录对话模型回执和它实际占用的领取代次。"""
         delivery = claim.turn.delivery

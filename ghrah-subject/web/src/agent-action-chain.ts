@@ -2,7 +2,7 @@ import type { PropType } from "vue";
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
 import type { BranchUsage, ChainBranch, ChainNode, SessionScope } from "./agent-manager-client.ts";
-import { agentManagerApi, forkedBranch, nodeLabels } from "./agent-manager-client.ts";
+import { agentManagerApi, chainNodeLabel, forkedBranch } from "./agent-manager-client.ts";
 import { renderUsage } from "./agent-branch-compaction.ts";
 import type { ManagementApi } from "./api.ts";
 import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
@@ -11,6 +11,31 @@ const scopeProps = {
   api: { type: Object as PropType<ManagementApi>, required: true },
   scope: { type: Object as PropType<SessionScope>, required: true },
 } as const;
+
+const modelFailures: Readonly<Record<string, string>> = {
+  MODEL_INCOMPLETE: "模型响应在完成前结束。这次响应中的工具调用未执行。",
+  INVALID_MODEL_OUTPUT: "收到了模型响应，但文字或工具调用未通过解析。这次响应中的工具调用未执行。",
+  MODEL_TIMEOUT: "等待模型响应超时。",
+  MODEL_UNAVAILABLE: "无法取得可用的模型响应。",
+  REPLY_TOO_LARGE: "模型响应超过可接收的大小。",
+};
+
+function nodeOutcome(node: ChainNode): string {
+  if (node.error_code && Object.hasOwn(modelFailures, node.error_code)) {
+    return modelFailures[node.error_code]!;
+  }
+  switch (node.kind) {
+    case "model_replied":
+      if (node.error_code) return "这一模型步骤失败，轮次未采用这次响应。";
+      return node.model_text === "" ? "模型已返回，可见文字为空。" : "";
+    case "tool_requested":
+      return `已请求调用 ${node.tool_name ?? "工具"}。`;
+    case "tool_returned":
+      return `${node.tool_name ?? "工具"}${node.error_code ? "返回了错误。" : "已返回结果。"}`;
+    default:
+      return "";
+  }
+}
 
 const ChainNodeDetail = defineComponent({
   props: {
@@ -45,21 +70,27 @@ const ChainNodeDetail = defineComponent({
     onUnmounted(() => request?.abort());
     return () => {
       const node = result.value;
+      const outcome = node && nodeOutcome(node);
       const fields: [string, string | null][] = node ? [
         ["节点", node.node_id], ["父节点", node.parent_node_id], ["轮次", node.turn_id],
         ["运行实例", node.instance_id], ["调用编号", node.call_id], ["工具", node.tool_name],
         ["错误码", node.error_code], ["记录时间", node.recorded_at],
       ] : [];
       return h("section", { "aria-label": "节点详情", class: "agent-chain-detail" }, [
-        h("h5", node ? nodeLabels[node.kind] ?? node.kind : "节点详情"),
+        h("h5", node ? chainNodeLabel(node) : "节点详情"),
         notice(error.value),
         error.value && h("button", { type: "button", onClick: read }, "重试读取节点"),
         !node && !error.value && h("p", "正在读取节点详情…"),
-        node && h("dl", fields.flatMap(([label, value]) => value === null ? [] : [
-          h("dt", { key: `${label}-label` }, label), h("dd", { key: `${label}-value` }, value),
-        ])),
+        outcome && h("p", outcome),
+        node?.model_text && h("p", { class: "project-agent-session-text" }, node.model_text),
         node?.fork_reason && h("p", node.fork_reason),
-        renderUsage("轮次可见", node?.turn_usage),
+        node && h("details", [
+          h("summary", "诊断详情"),
+          h("dl", fields.flatMap(([label, value]) => value === null ? [] : [
+            h("dt", { key: `${label}-label` }, label), h("dd", { key: `${label}-value` }, value),
+          ])),
+          renderUsage("轮次可见", node.turn_usage),
+        ]),
       ]);
     };
   },
@@ -144,7 +175,7 @@ export const BranchHistory = defineComponent({
           return h("li", { key: id }, h("button", {
             type: "button", "aria-pressed": selectedTurn.value === id, onClick: () => select(chosen.node_id),
           }, [
-            nodeLabels[chosen.kind] ?? chosen.kind,
+            chainNodeLabel(chosen),
             first && end ? "" : chosen.turn_id ? " · 历史片段" : "",
             Number.isNaN(at.getTime()) ? "" : " · " + at.toLocaleString("zh-CN"),
           ]));

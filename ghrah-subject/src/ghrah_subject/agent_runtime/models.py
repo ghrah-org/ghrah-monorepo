@@ -229,18 +229,49 @@ class EndpointModel:
                 raise
             raise ModelError("MODEL_UNAVAILABLE") from exc
         usage = read_usage(self.format, result.get("usage")) if isinstance(result, dict) else None
+        stage = "response"
+        shape = ""
         try:
-            if self.format == CHAT and (message := result["choices"][0]["message"]).get(
-                "tool_calls"
-            ):
-                if "tools" not in body:
-                    raise ModelError("MODEL_TOOLS_UNSUPPORTED")
-                return EndpointReply(None, usage, tool_calls=read_chat_calls(message))
+            if self.format == CHAT:
+                choice = result["choices"][0]
+                finish = choice.get("finish_reason")
+                if finish == "length":
+                    shape = "finish=length"
+                    raise ModelError("MODEL_INCOMPLETE")
+                message = choice["message"]
+                calls = message.get("tool_calls")
+                content_type = type(message.get("content")).__name__
+                call_count = len(calls) if isinstance(calls, list) else type(calls).__name__
+                finish_label = (
+                    finish if finish in ("stop", "tool_calls", "content_filter") else "other"
+                )
+                shape = f"finish={finish_label} content_type={content_type} tool_calls={call_count}"
+                if calls:
+                    stage = "tool_calls"
+                    if "tools" not in body:
+                        raise ModelError("MODEL_TOOLS_UNSUPPORTED")
+                    return EndpointReply(None, usage, tool_calls=read_chat_calls(message))
+                stage = "text"
+                text = self._response(result)
+                if not isinstance(text, str):
+                    raise ModelError("INVALID_MODEL_OUTPUT")
+                return EndpointReply(text, usage)
+            if self.format == MESSAGES and result.get("stop_reason") == "max_tokens":
+                shape = "finish=max_tokens"
+                raise ModelError("MODEL_INCOMPLETE")
             return EndpointReply(self._response(result), usage)
         except ModelError as exc:
-            return EndpointReply(None, usage, exc.code)
-        except KeyError, IndexError, ValueError, TypeError, AttributeError:
-            return EndpointReply(None, usage, "MODEL_UNAVAILABLE")
+            cause = f" cause={type(exc.__cause__).__name__}" if exc.__cause__ else ""
+            return EndpointReply(
+                None, usage, exc.code, diagnostic=f"stage={stage} {shape}{cause}".strip()
+            )
+        except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
+            return EndpointReply(
+                None,
+                usage,
+                "MODEL_UNAVAILABLE",
+                diagnostic=f"stage={stage} shape={type(exc).__name__}",
+            )
 
 
 class OfflineModel:
