@@ -1,15 +1,14 @@
 """为 ActionChain 读取经过父链核验的轮次进度与异常诊断。"""
 
 import sqlite3
-from itertools import islice
 
 from ghrah.communication.queries import read_turn
 from ghrah.communication.records import RoomAddress, TurnRecord
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_nodes import ActionNodes
 from ghrah.persistence.action_chain_record import ActionNode
+from ghrah.persistence.agent_events import AgentEvent, branch_cutoff
 
-TERMINAL = frozenset(("turn_completed", "turn_failed", "turn_interrupted"))
 _FAILED = frozenset(("turn_failed", "turn_interrupted"))
 _STEP_LIMIT = 14
 _LOG_PAGE = 6000
@@ -39,49 +38,47 @@ class ChainInspection:
         anchor = self._nodes.prefix_heads(agent_id, head_id).get(delivery.branch_id)
         if anchor is None:
             raise CoreError("TURN_NOT_FOUND", "轮次不属于该分支的历史")
-        terminal = self._nodes.node(agent_id, f"end-{delivery.delivery_id}")
-        at = terminal if terminal and terminal.sequence <= anchor.sequence else anchor
-        inherited = delivery.branch_id != branch_id
-        clipped = inherited and at.kind not in TERMINAL
-        own_anchor = at.turn_id == turn_id
-        if inherited and not own_anchor:
-            raise CoreError("TURN_NOT_FOUND", "轮次不属于该分支的历史")
+        clipped = False
+        cutoff = branch_cutoff(self._db, branch_id, delivery.branch_id)
+        if delivery.branch_id != branch_id:
+            end = self._db.execute(
+                "SELECT base_node_id FROM turn_ends WHERE turn_id=? AND position<=?",
+                (turn_id, cutoff),
+            ).fetchone()
+            terminal = self._nodes.node(agent_id, end[0]) if end and end[0] else None
+            if not terminal or terminal.turn_id != turn_id or terminal.sequence > anchor.sequence:
+                if anchor.turn_id != turn_id:
+                    raise CoreError("TURN_NOT_FOUND", "轮次不属于该分支的历史")
+                clipped = True
+                cutoff = self._db.execute(
+                    "SELECT position FROM agent_events WHERE event_id=?", (anchor.event_id,)
+                ).fetchone()[0]
+        upper = cutoff
         if before is not None:
-            cursor = self._nodes.node(agent_id, before)
-            if cursor is None or cursor.turn_id != turn_id or cursor.sequence > at.sequence:
+            cursor = self._db.execute(
+                "SELECT position FROM agent_events WHERE turn_id=? AND event_id=? AND position<=?",
+                (turn_id, before, cutoff),
+            ).fetchone()
+            if cursor is None:
                 raise CoreError("INVALID_ARGUMENT", "轮次步骤游标无效")
-        else:
-            cursor = None
-        head = cursor.parent_node_id if cursor else at.node_id
-        steps = (
-            list(islice(self._steps(agent_id, head, turn_id), _STEP_LIMIT + 1))
-            if own_anchor
-            else []
+            upper = cursor[0] - 1
+        steps = tuple(
+            AgentEvent(**row)
+            for row in self._db.execute(
+                """SELECT * FROM agent_events WHERE turn_id=? AND position<=?
+               ORDER BY position DESC LIMIT ?""",
+                (turn_id, upper, _STEP_LIMIT + 1),
+            )
         )
-        calls = self._call_counts(turn_id, clipped, agent_id, at.node_id, own_anchor)
         return turn, {
             "clipped": clipped,
             "state": "clipped" if clipped else delivery.control_state,
-            "next_before": steps[_STEP_LIMIT - 1].node_id if len(steps) > _STEP_LIMIT else None,
-            "steps": [self._step(node) for node in reversed(steps[:_STEP_LIMIT])],
-            "calls": calls,
+            "next_before": steps[_STEP_LIMIT - 1].event_id if len(steps) > _STEP_LIMIT else None,
+            "steps": [self._step(event) for event in reversed(steps[:_STEP_LIMIT])],
+            "calls": self._call_counts(turn_id, clipped, cutoff),
         }
 
-    def _steps(self, agent_id: str, head: str | None, turn_id: str):
-        # 同一分支的轮次串行。仍要跨过本轮内产生的配置和摘要节点。
-        for node in self._nodes.ancestors(agent_id, head):
-            if node.turn_id not in (turn_id, None):
-                break
-            if node.turn_id == turn_id:
-                yield node
-            if node.kind in ("turn_started", "root"):
-                break
-
-    def _call_counts(
-        self, turn_id: str, clipped: bool, agent_id: str, head: str, own_anchor: bool
-    ) -> dict:
-        if not own_anchor:
-            return {"completed": 0, "running": 0, "pending": 0}
+    def _call_counts(self, turn_id: str, clipped: bool, cutoff: int) -> dict:
         if not clipped:
             row = self._db.execute(
                 """SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE state = 'returned'),
@@ -91,15 +88,15 @@ class ChainInspection:
             ).fetchone()
             if row[0]:
                 return {"completed": row[1], "running": row[2], "pending": row[0] - row[1] - row[2]}
-        requests, returns = set(), set()
-        for node in self._steps(agent_id, head, turn_id):
-            if node.kind == "tool_requested":
-                requests.add(node.call_id)
-            if node.kind == "tool_returned":
-                returns.add(node.call_id)
-        return {"completed": len(returns), "running": len(requests - returns), "pending": 0}
+        requested, returned = self._db.execute(
+            """SELECT count(*) FILTER (WHERE kind='tool_requested'),
+                      count(*) FILTER (WHERE kind='tool_returned')
+               FROM agent_events WHERE turn_id=? AND position<=?""",
+            (turn_id, cutoff),
+        ).fetchone()
+        return {"completed": returned, "running": requested - returned, "pending": 0}
 
-    def _step(self, node: ActionNode) -> dict:
+    def _step(self, node: AgentEvent) -> dict:
         output = None
         if node.kind == "model_replied":
             row = self._db.execute(
@@ -114,6 +111,7 @@ class ChainInspection:
             ).fetchone()
             output = row[0] if row else None
         return {
+            "event_id": node.event_id,
             "node_id": node.node_id,
             "kind": node.kind,
             "recorded_at": node.recorded_at,
@@ -122,9 +120,10 @@ class ChainInspection:
             "output": output[:360] + ("…" if len(output) > 360 else "") if output else None,
         }
 
-    def failure(self, node: ActionNode, offset: int) -> dict | None:
-        """按终态节点的轮次、领取代次和实例分页读取该次异常。"""
-        if node.kind not in _FAILED:
+    def failure(self, anchor: ActionNode, branch_id: str, offset: int) -> dict | None:
+        """按结算事件的轮次、领取代次和实例分页读取该次异常。"""
+        node = self._nodes.settlement(anchor, branch_id)
+        if node is None or node.kind not in _FAILED:
             return None
         row = self._db.execute(
             """SELECT details FROM turn_failure_logs

@@ -40,6 +40,13 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
             assert claim.turn.turn_id == turn.turn_id
             return core.messages.complete(claim, f"回复 {key}")
 
+        def reply_node(turn):
+            return next(
+                node.node_id
+                for node in core.action_chains.history(agent, turn.delivery.branch_id, limit=100)
+                if node.turn_id == turn.turn_id and node.kind == "reply_adopted"
+            )
+
         main_turns = []
         for i in range(44):
             turn = finish(
@@ -52,7 +59,7 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
             if i not in (8, 10, 42):
                 continue
             node_id = core.action_chains.nodes.append(
-                agent, main_id, f"end-{turn.delivery.delivery_id}", "summary_adopted"
+                agent, main_id, reply_node(turn), "summary_adopted"
             )
             with closing(sqlite3.connect(database)) as db, db:
                 db.execute(
@@ -73,7 +80,7 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
         fork, _ = core.contexts.fork(
             agent,
             main_id,
-            f"end-{main_turns[30].delivery.delivery_id}",
+            reply_node(main_turns[30]),
             "派生",
             "fork",
         )
@@ -82,7 +89,7 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
         nested, _ = core.contexts.fork(
             agent,
             fork_id,
-            f"end-{fork_turns[-1].delivery.delivery_id}",
+            reply_node(fork_turns[-1]),
             "再派生",
             "nested",
         )
@@ -135,7 +142,7 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
         first_end = next(
             node
             for node in hot_path
-            if node.turn_id == cold.turn_id and node.kind == "turn_completed"
+            if node.turn_id == cold.turn_id and core.action_chains.nodes.settlement(node, data.main)
         )
         inside, _ = core.contexts.fork(*main, cold.node_id, "工具中派生", "cold-inner")
         outside, _ = core.contexts.fork(*main, first_end.node_id, "完成后派生", "cold-end")
@@ -169,7 +176,7 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
         assert core.archives.seal_branch(*main, "continued") is not None
     with open_core(data.database) as core:
         newest = core.action_chains.history(*main, limit=100)
-        assert newest[0].node_id == f"end-{end.delivery.delivery_id}"
+        assert newest[0].kind == "reply_adopted" and newest[0].call_id == end.reply.message_id
         assert newest[2:] == hot_path
         with pytest.raises(CoreError, match="节点不存在"):
             core.action_chains.node(data.other, cold.node_id)

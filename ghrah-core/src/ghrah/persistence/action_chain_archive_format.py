@@ -8,6 +8,7 @@ from hashlib import sha256
 from struct import Struct
 
 from .action_chain_archive_wire import (
+    BLOCK_VERSION,
     MAX_SEQUENCE,
     ArchiveError,
     Decoder,
@@ -25,7 +26,6 @@ MAX_FRAME_BYTES = 2 * 1024 * 1024
 MAX_DECODED_FRAME = 2 * 1024 * 1024
 MAX_RECORD_BYTES = 256 * 1024
 _MAGIC = b"GHACBLK\0"
-_BLOCK_VERSION = 2
 _BLOCK = Struct("<QQHH")
 _FRAME = Struct("<QQHIII32s")
 _RECORD = Struct("<IQQ")
@@ -72,7 +72,17 @@ class _Frame:
 def _valid_node(node: ActionNode, scope: ArchiveScope) -> bool:
     return (
         (node.agent_id, node.branch_id) == (scope.agent_id, scope.branch_id)
-        and bool(node.node_id and node.kind and node.recorded_at)
+        and bool(node.node_id and node.event_id and node.recorded_at)
+        and node.kind
+        in (
+            "root",
+            "message_adopted",
+            "model_replied",
+            "tool_returned",
+            "reply_adopted",
+            "configuration_changed",
+            "summary_adopted",
+        )
         and (node.parent_node_id is None) == (node.kind == "root")
         and (node.parent_node_id is None or bool(node.parent_node_id))
         and node.node_id != node.parent_node_id
@@ -106,6 +116,7 @@ def _encode_node(node: ActionNode) -> bytes:
             node.call_id,
             node.tool_name,
             node.error_code,
+            node.event_id,
         )
     )
     if len(fields) > MAX_RECORD_BYTES:
@@ -165,7 +176,7 @@ def encode_block(
         + text(parent)
         + b"".join(frames)
     )
-    prefix = header(_MAGIC, directory, version=_BLOCK_VERSION)
+    prefix = header(_MAGIC, directory, version=BLOCK_VERSION)
     if len(prefix) + offset > MAX_BLOCK_BYTES:
         raise ArchiveError("归档块超过字节上限")
     return prefix + b"".join(payloads)
@@ -178,6 +189,7 @@ def _decode_node(fields: Decoder, scope: ArchiveScope) -> ActionNode:
     node = Decoder(fields.take(length))
     node_id, kind, recorded_at = node.text(), node.text(), node.text()
     parent, turn, instance, call, tool, error = (node.text(nullable=True) for _ in range(6))
+    event_id = node.text()
     node.finish()
     return ActionNode(
         sequence,
@@ -193,6 +205,7 @@ def _decode_node(fields: Decoder, scope: ArchiveScope) -> ActionNode:
         tool,
         error,
         generation,
+        event_id,
     )
 
 
@@ -202,7 +215,7 @@ class BlockReader:
     def __init__(self, region: Region, *, scope: ArchiveScope) -> None:
         if not 0 < region.length <= MAX_BLOCK_BYTES:
             raise ArchiveError("归档块长度无效")
-        directory, self._data_start, _ = read_directory(region, _MAGIC, versions=(_BLOCK_VERSION,))
+        directory, self._data_start, _ = read_directory(region, _MAGIC, versions=(BLOCK_VERSION,))
         agent_id = directory.text()
         branch_id = directory.text()
         if not all((agent_id, branch_id)) or (agent_id, branch_id) != (

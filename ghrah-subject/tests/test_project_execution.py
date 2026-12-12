@@ -363,7 +363,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             assert outcomes["等待停止"].delivery.state == DeliveryState.INTERRUPTED
             assert outcomes["重启继续"].delivery.instance_id == replacement["instance_id"]
             assert outcomes["重启继续"].reply.text == "模型回复：重启继续"
-            terminal_nodes = {}
+            terminal_events = {}
             for _, target in rooms:
                 nodes = core.action_chains.history(target.agent_id, target.branch_id)
                 assert (
@@ -377,10 +377,10 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                     node.node_id for node in nodes[1:]
                 ]
                 assert any(node.call_id for node in nodes if node.kind == "model_replied")
-                terminal_nodes.update(
+                terminal_events.update(
                     {
                         node.turn_id: node
-                        for node in nodes
+                        for node in core.action_chains.events.history(target.agent_id)
                         if node.kind
                         in (
                             "turn_completed",
@@ -390,7 +390,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                     }
                 )
             for outcome in outcomes.values():
-                node = terminal_nodes[outcome.turn_id]
+                node = terminal_events[outcome.turn_id]
                 assert node.kind == f"turn_{outcome.delivery.state}"
                 assert node.instance_id == outcome.delivery.instance_id
                 assert node.error_code == outcome.delivery.error
@@ -518,7 +518,9 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             }
             ancestry = await call("project/project-agent-chain-history", chain)
             assert ancestry["usage"]["input_tokens"] == 10
-            base = next(node for node in ancestry["items"] if node["kind"] == "turn_completed")
+            base = next(
+                node for node in ancestry["items"] if node.get("settlement") == "turn_completed"
+            )
 
             (later_main,) = (await send("基点以后的主线"))["deliveries"]
             other_receipt = await send("另一个 Room", other_room)

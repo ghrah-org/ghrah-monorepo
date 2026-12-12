@@ -12,14 +12,12 @@ from ghrah.errors import CoreError
 from .action_chain_archive_wire import ArchiveError
 from .action_chain_archives import ActionArchives
 from .action_chain_record import ActionNode as ActionNode
-from .database import read_snapshot
+from .agent_events import AgentEvent, AgentEvents, branch_cutoff
+from .agent_events import StepKind as StepKind
+from .database import read_snapshot, write_scope
 
 if TYPE_CHECKING:
     from ghrah.communication.records import DeliveryClaim
-
-type StepKind = Literal[
-    "model_requested", "model_replied", "tool_requested", "tool_returned", "turn_resumed"
-]
 
 ANCESTORS = """WITH RECURSIVE
 ancestors(node_id, parent_node_id, agent_id, sequence, kind, turn_id) AS (
@@ -63,6 +61,7 @@ class ActionNodes:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
         self.archives = ActionArchives(db)
+        self.events = AgentEvents(db)
 
     def node(self, agent_id: str, node_id: str) -> ActionNode | None:
         """按Agent 和节点 ID 点查。"""
@@ -115,7 +114,19 @@ class ActionNodes:
                 ).fetchone()
         return prefixes
 
-    def prefix_delivery_bounds(self, prefixes: dict[str, ActionNode], upper: int) -> dict[str, int]:
+    def settlement(self, node: ActionNode, branch_id: str) -> AgentEvent | None:
+        """仅返回选定分支可见且恰好在该节点结算的事件。"""
+        if node.turn_id is None:
+            return None
+        row = self._db.execute(
+            "SELECT * FROM turn_ends WHERE turn_id=? AND base_node_id=? AND position<=?",
+            (node.turn_id, node.node_id, branch_cutoff(self._db, branch_id, node.branch_id)),
+        ).fetchone()
+        return AgentEvent(**row) if row else None
+
+    def prefix_delivery_bounds(
+        self, prefixes: dict[str, ActionNode], upper: int, target: str
+    ) -> dict[str, int]:
         """把可见前缀换算成各分支完整轮次的投递序号上界。"""
         bounds = {}
         with read_snapshot(self._db):
@@ -129,7 +140,8 @@ class ActionNodes:
                     (node.turn_id,),
                 ).fetchone()
                 # 分支按投递顺序执行，轮次中途的派生点只继承更早的完整轮次。
-                bounds[branch_id] = min(upper, sequence - (node.kind != "turn_completed"))
+                end = self.settlement(node, target)
+                bounds[branch_id] = min(upper, sequence - (not end or end.kind != "turn_completed"))
         return bounds
 
     def _prefix_last_turn(self, head: ActionNode) -> ActionNode | None:
@@ -230,21 +242,43 @@ class ActionNodes:
         agent_id: str,
         branch_id: str,
         parent: str | None,
-        kind: Literal["root", "configuration_changed", "summary_adopted", "turn_started"],
+        kind: Literal[
+            "root",
+            "configuration_changed",
+            "summary_adopted",
+            "message_adopted",
+            "reply_adopted",
+            "model_replied",
+            "tool_returned",
+        ],
         *,
         turn_id: str | None = None,
         instance_id: str | None = None,
         generation: int = 0,
         call_id: str | None = None,
+        tool_name: str | None = None,
+        error_code: str | None = None,
     ) -> str:
-        """在当前 SQL 写入中追加根、配置、摘要或轮次起点。"""
-        (row,) = self._db.execute(
-            f"""INSERT INTO action_chain_nodes (
-                   node_id, agent_id, branch_id, parent_node_id, kind, turn_id, instance_id,
-                   execution_generation, call_id
-               ) VALUES ({_NEXT_NODE_ID}, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING node_id""",
-            (agent_id, branch_id, parent, kind, turn_id, instance_id, generation, call_id),
-        ).fetchall()
+        """只追加可继承的变化。父边检查、事件记录与推进分支头由同一语句完成。"""
+        with write_scope(self._db):
+            (row,) = self._db.execute(
+                f"""INSERT INTO action_chain_nodes (
+                       node_id, agent_id, branch_id, parent_node_id, kind, turn_id, instance_id,
+                       execution_generation, call_id, tool_name, error_code
+                   ) VALUES ({_NEXT_NODE_ID}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING node_id""",
+                (
+                    agent_id,
+                    branch_id,
+                    parent,
+                    kind,
+                    turn_id,
+                    instance_id,
+                    generation,
+                    call_id,
+                    tool_name,
+                    error_code,
+                ),
+            ).fetchall()
         return row[0]
 
     def step(
@@ -256,37 +290,52 @@ class ActionNodes:
         tool_name: str | None,
         error_code: str | None,
         expected_head: str | None,
-    ) -> str | None:
-        """核验当前领取与预期 Head，再追加一条执行事件。"""
-        delivery = claim.turn.delivery
-        rows = self._db.execute(
-            f"""INSERT INTO action_chain_nodes (
-                   node_id, agent_id, branch_id, parent_node_id, turn_id, instance_id,
-                   kind, call_id, tool_name, error_code, execution_generation
-               )
-               SELECT {_NEXT_NODE_ID}, n.agent_id, n.branch_id, b.head_node_id, t.turn_id,
-                      d.instance_id, ?, ?, ?, ?, d.execution_generation
-               FROM turns t JOIN deliveries d USING (delivery_id)
-               JOIN agent_runs r ON r.agent_id = d.agent_id AND r.instance_id = d.instance_id
-               JOIN action_chain_turn_origins n USING (turn_id)
-               JOIN action_chain_branches b ON b.branch_id = n.branch_id
-               WHERE t.turn_id = ? AND d.agent_id = ? AND d.instance_id = ?
-                   AND d.state = 'processing' AND r.active AND d.execution_generation = ?
-                   AND d.delivery_id = ? AND d.branch_id = ?
-                   AND (? IS NULL OR b.head_node_id = ?) RETURNING node_id""",
-            (
-                kind,
-                call_id,
-                tool_name,
-                error_code,
-                claim.turn.turn_id,
-                claim.run.agent_id,
-                claim.run.instance_id,
-                delivery.execution_generation,
-                delivery.delivery_id,
-                delivery.branch_id,
-                expected_head,
-                expected_head,
-            ),
-        ).fetchall()
-        return rows[0][0] if rows else None
+    ) -> str:
+        """核验当前领取和预期头。请求、失败回执及续跑返回原头。"""
+        from ghrah.communication.turn_control import require_claim, require_head
+
+        with write_scope(self._db) as db:
+            turn = require_claim(db, claim)
+            delivery = turn.delivery
+            if expected_head is None:
+                raise CoreError("BRANCH_HEAD_CONFLICT", "执行步骤缺少预期分支头")
+            require_head(db, delivery.branch_id, expected_head)
+            if kind != "turn_resumed" and not call_id:
+                raise CoreError("INVALID_ARGUMENT", "执行步骤缺少调用标识")
+            cause = self.events.step_cause(
+                claim, kind, call_id, tool_name, error_code, expected_head
+            )
+            if kind == "tool_returned" or (kind == "model_replied" and error_code is None):
+                return self.append(
+                    delivery.agent_id,
+                    delivery.branch_id,
+                    expected_head,
+                    kind,
+                    turn_id=turn.turn_id,
+                    instance_id=delivery.instance_id,
+                    generation=delivery.execution_generation,
+                    call_id=call_id,
+                    tool_name=tool_name,
+                    error_code=error_code,
+                )
+            db.execute(
+                """INSERT INTO agent_events (
+                       agent_id, branch_id, base_node_id, turn_id, delivery_id, instance_id,
+                       kind, call_id, tool_name, error_code, execution_generation, cause_id
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    delivery.agent_id,
+                    delivery.branch_id,
+                    expected_head,
+                    turn.turn_id,
+                    delivery.delivery_id,
+                    delivery.instance_id,
+                    kind,
+                    call_id,
+                    tool_name,
+                    error_code,
+                    delivery.execution_generation,
+                    cause,
+                ),
+            )
+            return expected_head

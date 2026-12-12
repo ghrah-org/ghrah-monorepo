@@ -62,10 +62,10 @@ export const ChainTurnDetail = defineComponent({
         const previous = current.value;
         if (older && previous) {
           current.value = { ...result, steps: [...result.steps, ...previous.steps] };
-        } else if (previous && result.steps.some((step) => previous.steps.some((item) => step.node_id === item.node_id))) {
-          const ids = new Set(result.steps.map((step) => step.node_id));
+        } else if (previous && result.steps.some((step) => previous.steps.some((item) => step.event_id === item.event_id))) {
+          const ids = new Set(result.steps.map((step) => step.event_id));
           current.value = { ...result, next: previous.next,
-            steps: [...previous.steps.filter((step) => !ids.has(step.node_id)), ...result.steps] };
+            steps: [...previous.steps.filter((step) => !ids.has(step.event_id)), ...result.steps] };
         } else {
           current.value = result;
         }
@@ -96,13 +96,18 @@ export const ChainTurnDetail = defineComponent({
         turn.next && h("button", { type: "button", disabled: loading.value,
           onClick: () => read(true) }, "加载更早步骤"),
         turn.steps.length === 0 && h("p", "暂无已记录的步骤。"),
-        h("ol", turn.steps.map((step) => h("li", { key: step.node_id }, [
-          h("button", { type: "button", class: "ac-step-link", onClick: () => emit("selectNode", step.node_id) },
-            [nodeLabels[step.kind] ?? step.kind, step.tool_name && " · " + step.tool_name]),
-          h("time", { datetime: step.recorded_at }, timeLabel(step.recorded_at)),
-          step.error_code && h("span", { class: "ac-step-error" }, step.error_code),
-          step.output && h("p", { class: "project-agent-session-text" }, step.output),
-        ]))),
+        h("ol", turn.steps.map((step) => {
+          const label = [nodeLabels[step.kind] ?? step.kind, step.tool_name && " · " + step.tool_name];
+          const nodeId = step.node_id;
+          return h("li", { key: step.event_id }, [
+            nodeId ? h("button", {
+              type: "button", class: "ac-step-link", onClick: () => emit("selectNode", nodeId),
+            }, label) : h("span", label),
+            h("time", { datetime: step.recorded_at }, timeLabel(step.recorded_at)),
+            step.error_code && h("span", { class: "ac-step-error" }, step.error_code),
+            step.output && h("p", { class: "project-agent-session-text" }, step.output),
+          ]);
+        })),
       ]);
     }
 

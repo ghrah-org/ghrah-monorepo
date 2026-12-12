@@ -164,6 +164,7 @@ class BranchCompactions:
             self._db,
             lease.run.agent_id,
             lease.expected_head,
+            lease.branch_id,
             covered,
             _KEEP_RECENT,
             _BATCH_SIZE,

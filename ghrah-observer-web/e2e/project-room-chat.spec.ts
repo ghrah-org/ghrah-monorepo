@@ -391,7 +391,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main");
       const canvas = chain.getByRole("group", { name: "ActionChain 画布" });
       const viewport = chain.locator(".ac-canvas-viewport");
-      const headNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
+      const headNode = canvas.getByRole("button", { name: "模型回执", exact: true });
       await expect(canvas.getByRole("button")).toHaveCount(2);
       await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(1);
       await management.emulateMedia({ colorScheme: "light" });
@@ -411,13 +411,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
         - element.closest(".ac-canvas-viewport")!.getBoundingClientRect().x);
       const originalOffset = await offset();
       await chain.getByRole("button", { name: "加载更早节点" }).click();
-      await expect(canvas.getByRole("button", { name: "请求模型", exact: true })).toBeAttached();
+      await expect(chain.getByRole("button", { name: "加载更早节点" })).toHaveCount(0);
+      await expect(canvas.getByRole("button", { name: "已采用消息", exact: true })).toBeAttached();
       await expect.poll(async () => Math.abs(await offset() - originalOffset)).toBeLessThanOrEqual(1);
       await expect(headNode).toHaveAttribute("aria-pressed", "true");
-      await chain.getByRole("button", { name: "加载更早节点" }).click();
-      if (await chain.getByRole("button", { name: "加载更早节点" }).count()) {
-        await chain.getByRole("button", { name: "加载更早节点" }).click();
-      }
       await expect(canvas.getByRole("button", { name: "分支历史起点", exact: true })).toBeAttached();
       await expect(canvas.getByRole("button", { name: "Agent 起点", exact: true })).toBeAttached();
       await expect(canvas.locator(".ac-edge--dashed")).toHaveCount(0);
@@ -428,10 +425,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await chain.getByLabel("分支名称").fill("轮次结尾分支");
       await chain.getByRole("button", { name: "从轮次结尾派生" }).click();
       await expect(detail.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("轮次结尾分支");
-      await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(1);
+      await expect(canvas.getByRole("button", { name: "模型回执", exact: true })).toHaveCount(1);
       await headNode.focus();
       await headNode.press("Enter");
-      await expect(nodeDetail.getByRole("heading")).toHaveText("轮次完成");
+      await expect(nodeDetail.getByRole("heading")).toHaveText("模型回执");
       const configuration = detail.getByRole("region", { name: "分支配置" });
       const branchControls = chain;
       const branchPicker = branchControls.getByRole("combobox", { name: "分支", exact: true });
@@ -452,7 +449,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await picker.selectOption(otherRoomBranch);
       await expect(nodeDetail).toHaveCount(0);
       await expect(configuration.getByLabel("分支系统提示词")).toHaveValue(secondRoomPrompt);
-      await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(0);
+      await expect(canvas.getByRole("button", { name: "模型回执", exact: true })).toHaveCount(0);
       await management.setViewportSize({ width: 1280, height: 800 });
       const usage = detail.getByRole("region", { name: "Token 用量" });
       await usage.getByRole("button", { name: "刷新用量" }).click();
@@ -550,7 +547,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const inherited = await call(chainPath("history"), { ...firstChain, branch_id: forked.branch_id });
     expect(inherited.items.slice(0, 2)).toMatchObject([
       { node_id: forked.head_node_id, branch_id: forked.branch_id, kind: "configuration_changed" },
-      { node_id: inherited.items[0].parent_node_id, branch_id: branch.branch_id, kind: "turn_completed" },
+      { node_id: inherited.items[0].parent_node_id, branch_id: branch.branch_id, kind: "model_replied", settlement: "turn_completed" },
     ]);
     expect(await call("subject/project/project-agent-branch-configuration", {
       ...firstChain, branch_id: forked.branch_id,
@@ -564,7 +561,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const nodeScope = { ...firstChain, branch_id: branch.branch_id, node_id: branch.head_node_id };
     const chainHead = await call(chainPath("node"), nodeScope);
     expect(chainHead).toMatchObject({
-      branch_id: branch.branch_id, kind: "turn_completed", turn_id: receipt.deliveries[0].turn_id,
+      branch_id: branch.branch_id, kind: "model_replied", settlement: "turn_completed", turn_id: receipt.deliveries[0].turn_id,
     });
     const slice = { ...firstChain, branch_id: branch.branch_id, limit: 1 };
     const latestChain = await call(chainPath("history"), slice);

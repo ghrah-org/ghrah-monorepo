@@ -48,14 +48,30 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
         run = core.agents.attach_run(agent_id, "runner")
         claim = core.messages.claim(run)
         ledger = ManagedToolLedger(core.action_chains.nodes._db)
-        ledger.plan(claim, 1, (ToolCall("one", "read", {}), ToolCall("two", "write", {})), (), None)
+        head = core.action_chains.head(claim.turn)
+        core.action_chains.step(claim, "model_requested", expected_head=head, call_id="model")
+        head = core.usage.record_reply(core.action_chains, claim, head, "调用工具", "model")
+        ledger.plan(
+            claim,
+            1,
+            (ToolCall("one", "read", {}), ToolCall("two", "write", {})),
+            (),
+            None,
+            decision_node_id=head,
+        )
         first, second = ledger.batch(claim, 1)
-        core.action_chains.step(claim, "tool_requested", call_id="one", tool_name="read")
         ledger.start(claim, first)
+        core.action_chains.step(
+            claim, "tool_requested", expected_head=head, call_id="one", tool_name="read"
+        )
         ledger.finish(claim, first, "第一步输出", None)
-        anchor = core.action_chains.step(claim, "tool_returned", call_id="one", tool_name="read")
+        anchor = core.action_chains.step(
+            claim, "tool_returned", expected_head=head, call_id="one", tool_name="read"
+        )
         ledger.start(claim, second)
-        core.action_chains.step(claim, "tool_requested", call_id="two", tool_name="write")
+        core.action_chains.step(
+            claim, "tool_requested", expected_head=anchor, call_id="two", tool_name="write"
+        )
         turn_id = claim.turn.turn_id
         active = graph.invoke("project_agent_chain_turn", {**main, "turn_id": turn_id}).value
         assert active["text"] == "开始" and active["state"] == "processing"
@@ -64,7 +80,9 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
         fork, _ = core.contexts.fork(agent_id, primary.branch_id, anchor, "派生", "fork")
         fork_scope = {**scope, "branch_id": fork["branch_id"]}
         ledger.finish(claim, second, "分叉之后", None)
-        core.action_chains.step(claim, "tool_returned", call_id="two", tool_name="write")
+        core.action_chains.step(
+            claim, "tool_returned", expected_head=anchor, call_id="two", tool_name="write"
+        )
         core.messages.fail(claim, "MODEL_FAILED", diagnostic=failure)
         failed = core.action_chains.history(agent_id, primary.branch_id, limit=1)[0]
         replay = messages.append(**request).value

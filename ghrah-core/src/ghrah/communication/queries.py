@@ -208,31 +208,26 @@ def summary_history(
     db: sqlite3.Connection,
     agent_id: str,
     head: str,
+    branch_id: str,
     covered: int,
     keep_recent: int,
     batch: int,
 ) -> list[sqlite3.Row]:
     """保留近期完整对话，仅返回本作用域已完成历史中最早的有界增量。"""
-    where = (
-        """WHERE d.agent_id = ?
-        AND t.turn_id IN (SELECT turn_id FROM ancestors WHERE kind = 'turn_completed') """
-        "AND d.state = 'completed' AND r.message_id IS NOT NULL "
-        "AND d.sequence > ?"
-    )
-    lineage, ancestors = ActionNodes(db).lineage(agent_id, head, kinds=("turn_completed",))
-    params = (*ancestors, agent_id, covered)
+    nodes = ActionNodes(db)
+    bounds = nodes.prefix_delivery_bounds(nodes.prefix_heads(agent_id, head), 2**63 - 1, branch_id)
+    where = """WHERE d.agent_id = ? AND d.state='completed' AND r.message_id IS NOT NULL
+               AND d.sequence>? AND EXISTS (SELECT 1 FROM json_each(?) b
+                   WHERE b.key=d.branch_id AND d.sequence<=b.value) """
+    params = (agent_id, covered, json.dumps(bounds))
     cutoff = db.execute(
-        lineage
-        + "SELECT d.sequence "
-        + _TURN_JOINS
-        + where
-        + " ORDER BY d.sequence DESC LIMIT 1 OFFSET ?",
+        "SELECT d.sequence " + _TURN_JOINS + where + " ORDER BY d.sequence DESC LIMIT 1 OFFSET ?",
         (*params, keep_recent - 1),
     ).fetchone()
     if cutoff is None:
         return []
     return db.execute(
-        lineage + TURN_VIEW + where + " AND d.sequence < ? ORDER BY d.sequence LIMIT ?",
+        TURN_VIEW + where + " AND d.sequence < ? ORDER BY d.sequence LIMIT ?",
         (*params, cutoff[0], batch),
     ).fetchall()
 
@@ -258,7 +253,7 @@ def _history_scope(
         bounds = {delivery.branch_id: upper}
     else:
         prefixes = nodes.prefix_heads(delivery.agent_id, head)
-        bounds = nodes.prefix_delivery_bounds(prefixes, upper)
+        bounds = nodes.prefix_delivery_bounds(prefixes, upper, delivery.branch_id)
     checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, prefixes)
     return checkpoint, bounds, head if prefixes is not None else None
 
@@ -303,7 +298,7 @@ def recent_turns(
             else:
                 nodes = ActionNodes(db)
                 prefixes = nodes.prefix_heads(target.agent_id, branch["head_node_id"])
-                bounds = nodes.prefix_delivery_bounds(prefixes, (before or 2**63) - 1)
+                bounds = nodes.prefix_delivery_bounds(prefixes, (before or 2**63) - 1, branch_id)
                 query += """ AND (
                     d.branch_id = ?
                     OR (d.state = 'completed' AND EXISTS (

@@ -127,7 +127,10 @@ async def hot_history(tmp_path):
         first = _send(core, agent, main.branch_id, "工具")
         assert (await core.run_next(run, EchoModel())).reply.text == "工具完成"
         first_end = core.action_chains.history(agent, main.branch_id)[0]
-        assert first_end.node_id == f"end-{first.delivery.delivery_id}"
+        assert first_end.kind == "model_replied" and first_end.turn_id == first.turn_id
+        assert (
+            core.action_chains.nodes.settlement(first_end, main.branch_id).kind == "turn_completed"
+        )
         fork, _ = core.contexts.fork(agent, main.branch_id, first_end.node_id, "派生", "fork")
         for index in range(6):
             for owner, branch, actor in ((agent, main, run), (other, external, peer)):
@@ -242,7 +245,9 @@ def test_block_and_index_preserve_fields_and_read_only_one_frame_or_page(hot_his
     block = encode_block(scope, nodes, frame_nodes=2)
     from ghrah.persistence.action_chain_archive_wire import HEADER
 
-    assert HEADER.unpack_from(block)[1] == 2
+    assert HEADER.unpack_from(block)[1] == 3
+    with pytest.raises(ArchiveError, match="版本不受支持"):
+        BlockReader(_region(block[:8] + b"\x02\x00" + block[10:]), scope=scope)
     assert scope.agent_id.encode() in block and scope.branch_id.encode() in block
     source = MeasuredFile(block)
     reader = BlockReader(Region(source, 0, len(block)), scope=scope)

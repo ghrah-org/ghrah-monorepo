@@ -239,10 +239,21 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
                 if item["kind"].startswith("tool_")
             ]
             assert tools == [
-                ("tool_requested", "call_a", 1),
                 ("tool_returned", "call_a", 1),
-                ("tool_requested", "call_b", 1),
                 ("tool_returned", "call_b", 1),
+            ]
+            progress = await call(_AGENT + "chain-turn", {**scope, "turn_id": turn_id})
+            assert [
+                (s["kind"], s["tool_name"], bool(s["node_id"]))
+                for s in progress["steps"]
+                if s["kind"].startswith("tool_")
+            ] == [
+                ("tool_requested", "branch_info", False),
+                ("tool_received", "branch_info", False),
+                ("tool_returned", "branch_info", True),
+                ("tool_requested", "branch_info", False),
+                ("tool_received", "branch_info", False),
+                ("tool_returned", "branch_info", True),
             ]
 
             invalid = await send(call, room, "invalid", "拒绝参数")

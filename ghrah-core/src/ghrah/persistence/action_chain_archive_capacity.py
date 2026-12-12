@@ -14,7 +14,8 @@ WHERE name = 'action_chain_nodes' OR name IN (
 )
 """
 _NODE_ESTIMATE = """
-SELECT COALESCE(SUM(96 + length(CAST(node_id AS BLOB)) + length(CAST(agent_id AS BLOB))
+SELECT COALESCE(SUM(96 + length(CAST(event_id AS BLOB)) + length(CAST(node_id AS BLOB))
+    + length(CAST(agent_id AS BLOB))
     + length(CAST(branch_id AS BLOB)) + length(CAST(kind AS BLOB))
     + length(CAST(recorded_at AS BLOB)) + COALESCE(length(CAST(parent_node_id AS BLOB)), 0)
     + COALESCE(length(CAST(turn_id AS BLOB)), 0) + COALESCE(length(CAST(instance_id AS BLOB)), 0)

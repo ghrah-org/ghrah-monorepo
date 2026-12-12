@@ -9,11 +9,11 @@ const legend = [
   { key: "turn", label: "轮次" }, { key: "problem", label: "失败或中断" },
 ] as const;
 
-function category({ kind, error_code }: ChainNode) {
+function category({ kind, error_code, settlement }: ChainNode) {
+  if (settlement === "turn_failed" || settlement === "turn_interrupted") return "problem";
   if (error_code && (kind === "model_replied" || kind === "tool_returned")) return "problem";
   if (kind.startsWith("model_")) return "model";
   if (kind.startsWith("tool_")) return "tool";
-  if (kind === "turn_failed" || kind === "turn_interrupted") return "problem";
   return "turn";
 }
 

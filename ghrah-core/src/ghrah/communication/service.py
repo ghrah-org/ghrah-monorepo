@@ -396,6 +396,8 @@ class MessageService:
                 raise CoreError("INVALID_ARGUMENT", "通知无需回复")
             if before_settle is not None:
                 before_settle()
+            if reply_id is not None:
+                self.action_chains.adopt_reply(turn, reply_id)
             db.execute(
                 "UPDATE deliveries SET state = 'completed', reply_message_id = ?, "
                 "finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
@@ -436,10 +438,12 @@ class MessageService:
             )
             return self.turn(claim.run.agent_id, turn.turn_id)
 
-    def abort_claim(self, claim: DeliveryClaim) -> TurnRecord:
+    def abort_claim(self, claim: DeliveryClaim, *, expected_head: str | None = None) -> TurnRecord:
         """只结算调用者仍持有的领取，防止旧取消回调影响新代次。"""
         with transaction(self._db):
-            return interrupt(self._db, self.require_claim(claim))
+            turn = self.require_claim(claim)
+            require_head(self._db, turn.delivery.branch_id, expected_head)
+            return interrupt(self._db, turn)
 
     def abort(self, agent_id: str, turn_id: str) -> TurnRecord:
         """按轮次放弃排队或领取的投递，保留已结算的事实。"""

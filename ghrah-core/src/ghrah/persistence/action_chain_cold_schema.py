@@ -36,12 +36,6 @@ ARCHIVE_DIRECTORY_SCHEMA = (
     """,
     "CREATE INDEX IF NOT EXISTS action_archive_batch "
     "ON action_archive_blocks(agent_id, request_id, byte_offset)",
-    """
-    CREATE TABLE IF NOT EXISTS action_archive_turn_ends (
-        turn_id TEXT PRIMARY KEY REFERENCES turns(turn_id),
-        node_id TEXT NOT NULL UNIQUE
-    )
-    """,
 )
 
 

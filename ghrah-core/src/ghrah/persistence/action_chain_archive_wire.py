@@ -6,6 +6,7 @@ from struct import Struct
 from typing import BinaryIO
 
 VERSION = 1
+BLOCK_VERSION = 3
 MAX_SEQUENCE = 2**63 - 1
 MAX_DIRECTORY = 1024 * 1024
 MAX_TEXT = 64 * 1024

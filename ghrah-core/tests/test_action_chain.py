@@ -59,17 +59,39 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         newest = core.action_chains.history(agent_id, branch.branch_id, limit=3)
         older = core.action_chains.history(agent_id, branch.branch_id, before=newest[-1].sequence)
         nodes = tuple(reversed(newest + older))
-        assert [node.kind for node in nodes] == [
+        events = core.action_chains.events.history(agent_id)
+        assert [event.kind for event in events] == [
+            "branch_created",
             "root",
+            "delivery_accepted",
             "turn_started",
+            "message_adopted",
             "model_requested",
             "model_replied",
             "tool_requested",
+            "tool_received",
             "tool_returned",
             "model_requested",
             "model_replied",
             "turn_completed",
         ]
+        assert [node.kind for node in nodes] == [
+            "root",
+            "message_adopted",
+            "model_replied",
+            "tool_returned",
+            "model_replied",
+        ]
+        assert [(e.event_id, e.node_id) for e in events if e.node_id] == [
+            (n.event_id, n.node_id) for n in nodes
+        ]
+        assert events[3].batch_id == events[4].batch_id
+        assert events[7].base_node_id == nodes[2].node_id
+        assert events[7].cause_id == events[6].event_id
+        assert events[8].cause_id == events[7].event_id
+        assert events[9].cause_id == events[8].event_id
+        assert events[9].batch_id == events[8].batch_id
+        assert events[-1].base_node_id == nodes[-1].node_id
         assert nodes[0].parent_node_id is None and nodes[0].turn_id is None
         assert nodes[-1].node_id == branch.head_node_id
         assert [node.parent_node_id for node in nodes[1:]] == [node.node_id for node in nodes[:-1]]
@@ -77,8 +99,8 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
             node.turn_id == turn.turn_id and node.instance_id == run.instance_id
             for node in nodes[1:]
         )
-        assert [(node.call_id, node.tool_name) for node in nodes[4:6]] == [("echo-1", "echo")] * 2
-        assert core.action_chains.node(agent_id, nodes[5].node_id) == nodes[5]
+        assert [(node.call_id, node.tool_name) for node in events[7:10]] == [("echo-1", "echo")] * 3
+        assert core.action_chains.node(agent_id, nodes[3].node_id) == nodes[3]
         assert core.action_chains.branches(other) == (core.action_chains.default_branch(other),)
         with pytest.raises(CoreError, match="分支不存在"):
             core.action_chains.history(other, branch.branch_id)
@@ -95,9 +117,15 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         start = next(
             node
             for node in following
-            if node.turn_id == second.turn_id and node.kind == "turn_started"
+            if node.turn_id == second.turn_id and node.kind == "message_adopted"
         )
         assert start.parent_node_id == branch.head_node_id
+        assert (
+            core.action_chains.events.history(
+                agent_id, after=events[1].position, through=events[-1].position
+            )
+            == events[2:]
+        )
 
 
 async def test_retired_instance_cannot_append_late_tool_return(tmp_path):
@@ -139,8 +167,11 @@ async def test_retired_instance_cannot_append_late_tool_return(tmp_path):
         result = core.messages.turn(agent.agent_id, accepted.turn.turn_id)
         assert result.delivery.state == DeliveryState.INTERRUPTED
         nodes = core.action_chains.history(agent.agent_id, branch.branch_id)
-        assert [node.kind for node in nodes[:2]] == ["turn_interrupted", "tool_requested"]
-        assert nodes[0].error_code == "TURN_INTERRUPTED"
+        events = core.action_chains.events.history(agent.agent_id)
+        assert [e.kind for e in events[-2:]] == ["tool_requested", "turn_interrupted"]
+        assert events[-1].error_code == "TURN_INTERRUPTED"
+        assert events[-1].base_node_id == events[-2].base_node_id == nodes[0].node_id
+        assert nodes[0].kind == "model_replied"
         assert all(node.kind != "tool_returned" for node in nodes)
         assert core.messages.abort(agent.agent_id, result.turn_id) == result
         assert core.action_chains.history(agent.agent_id, branch.branch_id) == nodes

@@ -121,6 +121,8 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(turn.getByText("核对当前分支", { exact: true })).toBeVisible();
     await expect(turn.getByText(/工具调用 · 已完成 1 · 进行中 0/)).toBeVisible();
     await expect(turn.getByText(/已耗时/)).toBeVisible();
+    await expect(turn.getByText("请求模型", { exact: true }).first()).toBeVisible();
+    await expect(turn.getByRole("button", { name: "请求模型" })).toHaveCount(0);
     await expect(turn.getByRole("button", { name: "工具回执 · branch_info" })).toBeVisible();
     await expect(chain.getByRole("meter", { name: "估算上下文占用百分比" })).toBeVisible();
     await turn.scrollIntoViewIfNeeded();
@@ -134,7 +136,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(turn.getByRole("button", { name: "工具回执 · branch_info" })).toBeVisible();
 
     const { items } = await project("project-agent-chain-history", main);
-    const shared = items.find((item: { kind: string }) => item.kind === "turn_completed").node_id;
+    const shared = items.find((item: { settlement: string }) => item.settlement === "turn_completed").node_id;
     const fork = (name: string, id: string) => project("project-agent-chain-fork", {
       ...main, name, request_id: id, node_id: shared, terminal_only: true,
     });
@@ -167,8 +169,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const failed = await send("触发不完整模型回执", "failed");
     await expect.poll(() => state(failed)).toBe("failed");
     await chain.getByRole("button", { name: "刷新 ActionChain" }).click();
-    await chain.getByRole("group", { name: "ActionChain 画布" })
-      .getByRole("button", { name: "轮次失败", exact: true }).click();
+    const failure = (await project("project-agent-chain-history", main)).items[0];
+    expect(failure).toMatchObject({ kind: "message_adopted", settlement: "turn_failed" });
+    await chain.locator('[data-node-id="' + failure.node_id + '"]').click();
     const detail = chain.getByRole("region", { name: "节点详情" });
     const logs = detail.getByRole("region", { name: "异常日志" });
     await expect(logs.getByText(/Traceback/)).toBeVisible();

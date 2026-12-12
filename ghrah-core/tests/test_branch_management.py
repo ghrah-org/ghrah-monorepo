@@ -73,7 +73,7 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         )
         assert changed
         nodes = branches.history(*scope)
-        requested = next(node for node in nodes if node.kind == "tool_requested")
+        requested = next(e for e in branches.events.history(agent) if e.kind == "tool_requested")
         returned = next(node for node in nodes if node.kind == "tool_returned")
         model_reply = next(node for node in reversed(nodes) if node.kind == "model_replied")
         if sealed:
@@ -81,9 +81,9 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
             assert branches.nodes.archives.node(agent, returned.node_id) == returned
             assert branches.history(*scope) == nodes
         assert branches.fork_reason(model_reply) is None
-        assert branches.fork_reason(requested)
-        with pytest.raises(CoreError, match="等待"):
-            core.contexts.fork(*scope, requested.node_id, "待执行", "bad", checked=True)
+        assert requested.node_id is None
+        with pytest.raises(CoreError, match="节点不属于"):
+            core.contexts.fork(*scope, requested.event_id, "待执行", "bad", checked=True)
         fork, created = core.contexts.fork(*scope, returned.node_id, "分支", "fork", checked=True)
         assert created
         assert core.contexts.fork(*scope, returned.node_id, "分支", "fork", checked=True) == (
@@ -134,7 +134,11 @@ async def test_branch_management_preserves_lineage_and_refuses_archived_delivery
             core.messages.accept_external("viewer", main, Submission(str(index), "运行"))
             await core.run_next(run, Model())
         old_history = core.action_chains.history(agent, main.branch_id)
-        earlier_end = [node for node in old_history if node.kind == "turn_completed"][1]
+        earlier_end = [
+            node
+            for node in old_history
+            if core.action_chains.nodes.settlement(node, main.branch_id)
+        ][1]
         with pytest.raises(CoreError) as invalid:
             core.contexts.fork(
                 agent,

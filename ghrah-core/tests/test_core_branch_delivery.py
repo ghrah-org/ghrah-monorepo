@@ -67,8 +67,8 @@ def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
         assert core.messages.branch_mailbox(derived) == (settled_fork,)
         history = core.action_chains.history(agent, derived.branch_id)
         assert [node.kind for node in history] == [
-            "turn_completed",
-            "turn_started",
+            "reply_adopted",
+            "message_adopted",
             "configuration_changed",
             "root",
         ]

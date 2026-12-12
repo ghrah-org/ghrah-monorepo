@@ -334,10 +334,6 @@ class ActionArchives:
             )
         nodes = [node for _, rows in groups for node in rows]
         publish_model_receipts(self._db, nodes)
-        self._db.executemany(
-            "INSERT INTO action_archive_turn_ends VALUES (?, ?)",
-            ((node.turn_id, node.node_id) for node in nodes if node.kind == "turn_completed"),
-        )
         deleted = self._db.executemany(
             "DELETE FROM action_chain_nodes WHERE agent_id=? AND branch_id=? AND node_id=?",
             ((node.agent_id, node.branch_id, node.node_id) for node in nodes),

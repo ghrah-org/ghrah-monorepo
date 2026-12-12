@@ -72,7 +72,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
 
     const agent = await openHistory(page);
     const canvas = agent.getByRole("group", { name: "ActionChain 画布" });
-    const firstNode = canvas.getByRole("button", { name: "轮次完成", exact: true });
+    const firstNode = canvas.getByRole("button", { name: "模型回执", exact: true });
     await firstNode.click();
     const nodeDetail = agent.getByRole("region", { name: "节点详情" });
     await expect(nodeDetail.getByText(firstTurn, { exact: true })).toBeHidden();
@@ -93,12 +93,13 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       await expect(offline.getByRole("button", { name: "启动 Agent", exact: true })).toBeVisible();
       const history = offline.getByRole("region", { name: "ActionChain" });
       await expect(offline.getByRole("combobox", { name: "分支", exact: true }).locator("option:checked")).toHaveText("main");
-      await history.getByRole("button", { name: "轮次完成", exact: true }).click();
+      await history.getByRole("button", { name: "模型回执", exact: true }).click();
       await history.getByText("诊断详情", { exact: true }).click();
       await expect(history.getByRole("region", { name: "节点详情" })
         .getByText(firstTurn, { exact: true })).toBeVisible();
       await history.getByRole("button", { name: "加载更早节点" }).click();
-      await expect(history.getByRole("button", { name: "请求模型", exact: true })).toBeAttached();
+      await expect(history.getByRole("button", { name: "Agent 起点", exact: true })).toBeAttached();
+      await expect(history.getByRole("button", { name: "请求模型", exact: true })).toHaveCount(0);
       expect((await readAgent()).runtime).toMatchObject({
         phase: "disabled", desired_state: "stopped", instance_id: null,
       });
@@ -111,7 +112,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     const secondTurn = await send("重新启动后执行");
     const chain = agent.getByRole("region", { name: "ActionChain" });
     await chain.getByRole("button", { name: "刷新 ActionChain" }).click();
-    const completed = canvas.getByRole("button", { name: "轮次完成", exact: true });
+    const completed = canvas.getByRole("button", { name: "模型回执", exact: true });
     await expect(completed).toHaveCount(2);
     await completed.last().click();
     await nodeDetail.getByText("诊断详情", { exact: true }).click();
@@ -135,7 +136,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     await expect(head).toHaveText(concurrent.head_node_id);
     await expect(prompt).toHaveValue("另一窗口更新的提示词");
 
-    await canvas.getByRole("button", { name: "轮次完成", exact: true }).first().click();
+    await canvas.getByRole("button", { name: "模型回执", exact: true }).first().click();
     await chain.getByLabel("分支名称", { exact: true }).fill("历史结尾分支");
     await chain.getByRole("button", { name: "从轮次结尾派生" }).click();
     const picker = chain.getByRole("combobox", { name: "分支", exact: true });
@@ -143,7 +144,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     const forkId = await picker.inputValue();
     await expect(chain.getByRole("list", { name: "分支泳道" })).toContainText("历史结尾分支");
     await expect(chain.getByRole("list", { name: "分支轮次" }).getByRole("button", { name: /^已完成/ })).toHaveCount(1);
-    await expect(canvas.getByRole("button", { name: "轮次完成", exact: true })).toHaveCount(2);
+    await expect(canvas.getByRole("button", { name: "模型回执", exact: true })).toHaveCount(2);
     await chain.getByRole("button", { name: "设为 Room 默认分支" }).click();
     await expect(chain.getByText("Room 默认分支 · 历史结尾分支")).toBeVisible();
     const delivered = await call("project-room/messages", {
@@ -200,16 +201,14 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       model_options: { context_window_tokens: 1_050_000, max_output_tokens: 128_000, temperature: 0.4 },
     });
 
-    await canvas.getByRole("button", { name: "请求模型", exact: true }).first().click();
-    await expect(nodeDetail.getByText("该节点仍在请求、等待或续跑阶段")).toBeVisible();
-    await expect(chain.getByRole("button", { name: "从此节点派生" })).toHaveCount(0);
+    await expect(canvas.getByRole("button", { name: "请求模型", exact: true })).toHaveCount(0);
     await canvas.getByRole("button", { name: "模型回执", exact: true }).first().click();
     await expect(nodeDetail.getByText(/^收到：/)).toBeVisible();
     await expect(nodeDetail.getByText(/轮次可见用量/)).toBeHidden();
     await nodeDetail.getByText("诊断详情", { exact: true }).click();
     await expect(nodeDetail.getByText(/轮次可见用量/)).toBeVisible();
     await chain.getByLabel("分支名称", { exact: true }).fill("模型回执分支");
-    await chain.getByRole("button", { name: "从此节点派生" }).click();
+    await chain.getByRole("button", { name: "从轮次结尾派生" }).click();
     await expect(picker.locator("option:checked")).toHaveText("模型回执分支");
     await expect(chain.getByText(/分支可见用量/)).toBeVisible();
   } finally {

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class ActionNode:
-    """单个持久执行节点，正文与回复沿轮次引用读取。"""
+    """不可变的状态变化，事件标识关联采用依据及原始内容。"""
 
     sequence: int
     node_id: str
@@ -20,3 +20,4 @@ class ActionNode:
     tool_name: str | None
     error_code: str | None
     execution_generation: int
+    event_id: str

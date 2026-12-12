@@ -161,9 +161,12 @@ class AgentManager:
                 if before is None
                 else None
             )
-        items, next_cursor = history_items(
-            rows, limit=limit, before=before_sequence, agent_id=agent_id
-        )
+            items, next_cursor = history_items(
+                rows, limit=limit, before=before_sequence, agent_id=agent_id
+            )
+            for item, node in zip(items, rows[:limit]):
+                end = chains.nodes.settlement(node, branch_id)
+                item["settlement"] = end.kind if end else None
         return ProviderResult(
             {"items": items, "next_cursor": next_cursor, "usage": usage}, "NO_EFFECT"
         )
@@ -254,7 +257,9 @@ class AgentManager:
                     text = text[:2_048] + "\n…（较长回复已截取）"
                 detail["model_text"] = text
             head = chains.visible_head(agent_id, branch_id, node_id)
-            detail["failure_log"] = chains.inspection.failure(node, diagnostic_after)
+            end = chains.nodes.settlement(node, branch_id)
+            detail["settlement"] = end.kind if end else None
+            detail["failure_log"] = chains.inspection.failure(node, branch_id, diagnostic_after)
             reason = chains.fork_reason(node, branch_id)
             usage = self._core.usage.visible(agent_id, head, node.turn_id) if node.turn_id else None
         return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")

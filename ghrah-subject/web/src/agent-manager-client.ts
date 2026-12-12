@@ -43,8 +43,9 @@ export interface RoomBranchDelivery {
 
 export const nodeLabels: Readonly<Record<string, string>> = {
   init: "Agent 起点", root: "分支历史起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
-  tool_requested: "请求工具", tool_returned: "工具回执", turn_completed: "轮次完成",
+  tool_requested: "请求工具", tool_received: "收到工具结果", tool_returned: "工具回执", turn_completed: "轮次完成",
   turn_failed: "轮次失败", turn_interrupted: "轮次中断", configuration_changed: "分支配置变更",
+  message_adopted: "已采用消息", reply_adopted: "已采用回复", turn_paused: "轮次暂停", turn_resume_queued: "等待继续",
   summary_adopted: "分支上下文压缩",
 };
 
@@ -80,6 +81,7 @@ export interface ChainNode {
   call_id: string | null;
   tool_name: string | null;
   error_code: string | null;
+  settlement?: string | null;
   model_text?: string | null;
   fork_reason?: string | null;
   turn_usage?: BranchUsage | null;
@@ -104,7 +106,8 @@ export interface ChainTopology {
 }
 
 export interface TurnStep {
-  node_id: string;
+  event_id: string;
+  node_id: string | null;
   kind: string;
   tool_name: string | null;
   error_code: string | null;
@@ -233,6 +236,7 @@ function node(value: unknown): ChainNode {
     parent_node_id: nullable(data.parent_node_id), turn_id: nullable(data.turn_id),
     instance_id: nullable(data.instance_id), call_id: nullable(data.call_id),
     tool_name: nullable(data.tool_name), error_code: nullable(data.error_code),
+    settlement: nullable(data.settlement ?? null),
     ...(data.model_text !== undefined ? { model_text: nullable(data.model_text) } : {}),
     ...(data.fork_reason !== undefined ? { fork_reason: nullable(data.fork_reason) } : {}),
     ...(data.turn_usage !== undefined ? { turn_usage: branchUsage(data.turn_usage) } : {}),
@@ -267,7 +271,7 @@ function turnInspection(value: unknown, scope: BranchScope, turnId: string): Cha
     calls: { completed: count(calls.completed), running: count(calls.running), pending: count(calls.pending) },
     steps: rows(data.steps, (value) => {
       const step = record(value);
-      return { node_id: text(step.node_id), kind: text(step.kind), tool_name: nullable(step.tool_name),
+      return { event_id: text(step.event_id), node_id: nullable(step.node_id), kind: text(step.kind), tool_name: nullable(step.tool_name),
         error_code: nullable(step.error_code), recorded_at: text(step.recorded_at), output: nullable(step.output) };
     }),
     next: nullable(data.next_before),

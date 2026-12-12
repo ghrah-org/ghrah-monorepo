@@ -20,6 +20,7 @@ from ghrah.agents.managed_tools import (
     LogicalToolCall,
     ManagedToolLedger,
 )
+from ghrah.agents.model_decision import adopt_decision
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.agents.tool_approval import ApprovedPlan
@@ -39,7 +40,6 @@ from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
 from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
-from ghrah.validation import identifier
 
 
 class _TurnStoppedError(Exception):
@@ -169,7 +169,7 @@ class TurnExecutor:
             return self._messages.controls.suspend(claim, execution.head, execution.state)
         except asyncio.CancelledError:
             try:
-                self._messages.abort_claim(claim)
+                self._messages.abort_claim(claim, expected_head=execution.head)
             except CoreError as exc:
                 if exc.code not in ("STALE_AGENT_RUN", "STALE_DELIVERY"):
                     raise
@@ -258,11 +258,21 @@ class TurnExecutor:
             except ModelError as exc:
                 self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
                 raise
-            state.iterations += 1
             receipt = answer if isinstance(answer, MeteredReply) else None
-            execution.head = self._usage.record_reply(
-                self._chains, claim, execution.head, answer, call_id
+            execution.head = adopt_decision(
+                self._usage,
+                self._chains,
+                self._ledger,
+                claim,
+                execution.head,
+                state,
+                answer,
+                call_id,
+                tools,
+                seen,
+                managed=managed,
             )
+            state.iterations += 1
             if receipt:
                 if receipt.error is not None:
                     error = ModelError(receipt.error)
@@ -270,9 +280,6 @@ class TurnExecutor:
                         error.add_note(receipt.diagnostic)
                     raise error
                 if receipt.tool_calls:
-                    if not managed or not tools:
-                        raise CoreError("ABILITY_DENIED", "模型未获得受管工具声明")
-                    self._plan_tool_batch(execution, receipt.tool_calls, tools, seen)
                     previous_text = await self._resume_tool_batch(execution, signal, previous_text)
                     continue
                 answer = receipt.text
@@ -286,9 +293,6 @@ class TurnExecutor:
                 or not isinstance(answer.visible_text, str)
             ):
                 raise CoreError("INVALID_MODEL_OUTPUT", "模型返回了无效的轮次动作")
-            identifier(answer.call_id, "工具调用标识")
-            if answer.call_id in seen:
-                raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复")
             tool = next((item for item in tools if item.name == answer.name), None)
             if tool is None:
                 raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
@@ -298,29 +302,7 @@ class TurnExecutor:
                 return
             if answer.visible_text.strip():
                 previous_text = answer.visible_text
-            seen.add(answer.call_id)
             state.inputs.extend((answer, ToolResult(answer.call_id, result)))
-
-    def _plan_tool_batch(
-        self,
-        execution: _Execution,
-        calls: tuple[ToolCall, ...],
-        tools: tuple[BoundTool, ...],
-        seen: set[str],
-    ) -> None:
-        ids = {call.call_id for call in calls}
-        if len(ids) != len(calls) or ids & seen:
-            raise CoreError("INVALID_TOOL_SEQUENCE", "工具调用标识重复")
-        for call in calls:
-            identifier(call.call_id, "工具调用标识")
-        self._ledger.plan(
-            execution.claim,
-            execution.state.iterations,
-            calls,
-            tools,
-            execution.state.endpoint_revision,
-        )
-        seen.update(ids)
 
     async def _resume_tool_batch(
         self, execution: _Execution, signal: TurnSignal, previous_text: str
@@ -539,17 +521,18 @@ class TurnExecutor:
         previous_text: str,
     ) -> JsonValue | TurnCompletion:
         claim = execution.claim
-        self._step(execution, "tool_requested", call_id=answer.call_id, tool_name=answer.name)
+        (item,) = self._ledger.batch(claim, execution.state.iterations)
+        with transaction(self._db):
+            self._begin_managed_tool(execution, item)
         token = self._current.set(_ActiveCall(claim, answer.visible_text, previous_text))
         try:
             result = await signal.work(self._abilities.execute(claim.run, tool, answer.arguments))
         except _HardPauseError:
-            self._step(
+            self._settle_managed_tool(
                 execution,
-                "tool_returned",
-                call_id=answer.call_id,
-                tool_name=answer.name,
-                error_code="TOOL_INTERRUPTED",
+                item,
+                {"error": "TOOL_INTERRUPTED", "effect": "unknown"},
+                "TOOL_INTERRUPTED",
             )
             execution.state.inputs.extend(
                 (
@@ -560,7 +543,8 @@ class TurnExecutor:
             raise
         finally:
             self._current.reset(token)
-        self._step(execution, "tool_returned", call_id=answer.call_id, tool_name=answer.name)
+        value = {"response": result.text} if isinstance(result, TurnCompletion) else result
+        self._settle_managed_tool(execution, item, value, None)
         return result
 
     def _step(self, execution: _Execution, kind: StepKind, **fields: str | None) -> None:

@@ -67,12 +67,17 @@ def test_origin_write_rolls_back_claim_and_head_together(tmp_path):
         assert start.sequence == root.sequence + 1
         settled = core.messages.complete(claim, "完成")
         terminal = core.action_chains.history(agent, branch.branch_id)[0]
-        assert terminal.node_id == "end-" + settled.delivery.delivery_id
+        assert terminal.kind == "reply_adopted" and terminal.call_id == settled.reply.message_id
+        end = core.action_chains.events.history(agent)[-1]
+        assert end.kind == "turn_completed" and end.base_node_id == terminal.node_id
+        assert (
+            end.node_id is None
+            and end.batch_id == core.action_chains.events.history(agent)[-2].batch_id
+        )
         with closing(sqlite3.connect(path)) as db:
             assert db.execute("SELECT * FROM action_chain_turn_origins").fetchone() == (
                 pending.turn_id,
                 agent,
                 branch.branch_id,
-                start.node_id,
                 root.node_id,
             )

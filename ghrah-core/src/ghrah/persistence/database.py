@@ -3,9 +3,20 @@
 import sqlite3
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+from uuid import uuid4
 
 from .file_lock import file_lock
+
+# 触发器和显式写入共用事务身份。回滚后不会将其带到下一次提交。
+_write_batch = ContextVar[str]("write_batch")
+
+
+def write_batch() -> str:
+    """返回当前写事务的批次标识，禁止在事务外记录执行事实。"""
+    return _write_batch.get()
+
 
 APPLICATION_ID = 0x47485243
 
@@ -27,12 +38,25 @@ def lock_database(database: Path) -> Iterator[Path]:
 def transaction(db: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """在事务内完成同一份领域事实的关联写入。"""
     db.execute("BEGIN IMMEDIATE")
+    token = _write_batch.set(uuid4().hex)
     try:
         yield db
         db.commit()
     except BaseException:
         db.rollback()
         raise
+    finally:
+        _write_batch.reset(token)
+
+
+@contextmanager
+def write_scope(db: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """组合多项领域写入时复用外层事务，单独调用时自行提交。"""
+    if db.in_transaction:
+        yield db
+    else:
+        with transaction(db):
+            yield db
 
 
 @contextmanager

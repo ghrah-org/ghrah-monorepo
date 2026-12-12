@@ -3,7 +3,7 @@ import type { PropType } from "vue";
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { ActionChainCanvas } from "./agent-action-chain-canvas.ts";
 import type { BranchRoomScope, BranchUsage, ChainBranch, ChainNode, ChainTopology } from "./agent-manager-client.ts";
-import { agentManagerApi, chainNodeLabel, forkedBranch } from "./agent-manager-client.ts";
+import { agentManagerApi, chainNodeLabel, forkedBranch, nodeLabels } from "./agent-manager-client.ts";
 import { renderUsage } from "./agent-branch-compaction.ts";
 import type { ManagementApi } from "./api.ts";
 import { ChainTurnDetail, elapsed, timeLabel } from "./agent-chain-turn.ts";
@@ -31,8 +31,6 @@ function nodeOutcome(node: ChainNode): string {
     case "model_replied":
       if (node.error_code) return "这一模型步骤失败，轮次未采用这次响应。";
       return node.model_text === "" ? "模型已返回，可见文字为空。" : "";
-    case "tool_requested":
-      return `已请求调用 ${node.tool_name ?? "工具"}。`;
     case "tool_returned":
       return `${node.tool_name ?? "工具"}${node.error_code ? "返回了错误。" : "已返回结果。"}`;
     default:
@@ -124,6 +122,7 @@ const ChainNodeDetail = defineComponent({
           logNext.value !== null && h("button", { type: "button", disabled: readingLog.value,
             onClick: readLog }, "加载下一段日志"),
         ]),
+        node?.settlement && h("p", nodeLabels[node.settlement]),
         node?.model_text && h("p", { class: "project-agent-session-text" }, node.model_text),
         node?.fork_reason && h("p", node.fork_reason),
         node && h("details", [
@@ -186,9 +185,8 @@ export const BranchHistory = defineComponent({
     const selectedNode = computed(() => allNodes.value.find((node) => node.node_id === selected.value)
       ?? (selectedPath.value.some((entry) => entry.node_id === selected.value)
         ? props.topology?.nodes.find((node) => node.node_id === selected.value) : undefined));
-    const terminal = new Set(["turn_completed", "turn_failed", "turn_interrupted"]);
     const endpoint = computed(() => selectedTurn.value
-      ? groups.value.get(selectedTurn.value)?.find((node) => terminal.has(node.kind)) : undefined);
+      ? groups.value.get(selectedTurn.value)?.find((node) => node.settlement) : undefined);
     const forkPoint = computed(() => detail.value?.node_id === selected.value
       && detail.value?.fork_reason === null && detail.value.node_id !== endpoint.value?.node_id
       ? detail.value : null);

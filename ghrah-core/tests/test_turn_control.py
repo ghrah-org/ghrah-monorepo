@@ -100,9 +100,14 @@ def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
         with pytest.raises(CoreError, match="代次已改变"):
             core.messages.controls.request(agent, command(pause, "stale-abort"), "abort")
         nodes = core.action_chains.history(agent, a.branch_id)
-        assert [(node.kind, node.execution_generation) for node in nodes[:2]] == [
-            ("turn_resumed", 2),
+        assert nodes[0].node_id == head and nodes[0].kind == "message_adopted"
+        events = core.action_chains.events.history(agent)
+        assert [(e.kind, e.execution_generation) for e in events if e.turn_id == first.turn_id] == [
             ("turn_started", 1),
+            ("message_adopted", 1),
+            ("turn_paused", 1),
+            ("turn_resume_queued", 1),
+            ("turn_resumed", 2),
         ]
         other = core.messages.claim(run, slots=slots, allow_shared=True)
         if slots == 2:

@@ -11,6 +11,7 @@ from ghrah.persistence.action_chain_cold_schema import (
     ARCHIVE_INDEX_SCHEMA,
 )
 from ghrah.persistence.action_chain_storage_schema import ACTION_CHAIN_STORAGE_SCHEMA
+from ghrah.persistence.agent_events import TOOL_RECEIVED
 from ghrah.persistence.agent_schema import (
     CREATIONS,
     ITERATIONS,
@@ -26,14 +27,14 @@ from ghrah.persistence.branch_configuration_schema import (
 )
 from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
-from ghrah.persistence.database import APPLICATION_ID, transaction
+from ghrah.persistence.database import APPLICATION_ID, transaction, write_batch
 from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA
 from ghrah.persistence.message_schema import (
     MESSAGE_SCHEMA,
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -47,6 +48,7 @@ MANAGED_TOOL_SCHEMA = """
 CREATE TABLE managed_tool_calls (
     turn_id TEXT NOT NULL REFERENCES turns(turn_id),
     model_step INTEGER NOT NULL CHECK (model_step > 0),
+    decision_node_id TEXT NOT NULL REFERENCES agent_events(node_id),
     position INTEGER NOT NULL CHECK (position >= 0),
     call_id TEXT NOT NULL,
     tool_name TEXT NOT NULL,
@@ -200,6 +202,7 @@ SCHEMA = (
     )
     """,
     MANAGED_TOOL_SCHEMA,
+    TOOL_RECEIVED,
     MANAGED_MESSAGE_SCHEMA,
     *HUMAN_INPUT_SCHEMA,
     AGENT_RETIREMENT_SCHEMA,
@@ -208,6 +211,7 @@ SCHEMA = (
 
 def initialize_database(db: sqlite3.Connection) -> None:
     """打开当前 Core 数据库，或在空目录初始化。"""
+    db.create_function("write_batch", 0, write_batch)
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):

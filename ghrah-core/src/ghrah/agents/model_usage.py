@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from contextlib import suppress
 from dataclasses import dataclass
 from time import time
 from typing import TYPE_CHECKING
 
-from ghrah.agents.branch_fork import FORK_HISTORY_BYTES
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_nodes import ActionNodes
-from ghrah.persistence.database import read_snapshot, transaction
+from ghrah.persistence.database import read_snapshot, write_scope
 
 if TYPE_CHECKING:
     from ghrah.agents.action_chain import ActionChains
@@ -103,26 +101,30 @@ class ModelUsage:
         call_id: str,
     ) -> str:
         """将用量、可见回复与模型回执节点作为一次提交写入。"""
-        with transaction(self._db):
+        with write_scope(self._db):
             failure = None
             if isinstance(answer, MeteredReply):
+                if answer.call_id != call_id:
+                    raise CoreError("INVALID_MODEL_OUTPUT", "模型回执与请求标识不符")
                 self.record(claim, answer)
                 failure = answer.error
                 visible = answer.text or "\n".join(
                     dict.fromkeys(call.visible_text for call in answer.tool_calls)
                 )
-                call_id = answer.call_id
             else:
                 visible = answer.visible_text if isinstance(answer, ToolCall) else answer
             node_id = chains.step(
                 claim, "model_replied", expected_head=head, call_id=call_id, error_code=failure
             )
-            if failure is None and isinstance(visible, str):
-                with suppress(UnicodeError):
-                    if len(visible.encode()) <= FORK_HISTORY_BYTES:
-                        self._db.execute(
-                            "INSERT INTO action_model_replies VALUES (?, ?)", (node_id, visible)
-                        )
+            if failure is None:
+                if not isinstance(visible, str):
+                    raise CoreError("INVALID_MODEL_OUTPUT", "模型未提供可采用的内容")
+                try:
+                    self._db.execute(
+                        "INSERT INTO action_model_replies VALUES (?, ?)", (node_id, visible)
+                    )
+                except UnicodeError as exc:
+                    raise CoreError("INVALID_REPLY", "回复编码无效") from exc
         return node_id
 
     def record_compaction(

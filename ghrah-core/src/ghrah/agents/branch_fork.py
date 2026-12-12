@@ -6,12 +6,11 @@ from collections.abc import Iterator
 
 from ghrah.chat.actor import Message
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_nodes import ActionNodes
+from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
 from ghrah.persistence.action_chain_record import ActionNode
 from ghrah.persistence.database import read_snapshot
 
-TERMINAL_NODES = frozenset(("turn_completed", "turn_failed", "turn_interrupted"))
-_PARTIAL = frozenset(("turn_started", "model_replied", "tool_returned"))
+_PARTIAL = frozenset(("message_adopted", "model_replied", "tool_returned"))
 FORK_HISTORY_BYTES = 65536
 
 
@@ -19,10 +18,12 @@ def fork_history(
     db: sqlite3.Connection, node: ActionNode, branch_id: str
 ) -> tuple[str | None, str | None]:
     """返回可继承的历史文本或无法从该节点派生的原因。"""
-    if node.kind in TERMINAL_NODES or node.kind in ("root", "summary_adopted"):
+    if node.kind in ("root", "summary_adopted"):
         return None, None
     with read_snapshot(db):
         nodes = ActionNodes(db)
+        if nodes.settlement(node, branch_id):
+            return None, None
         if node.kind == "configuration_changed":
             prior = next(
                 (
@@ -34,7 +35,7 @@ def fork_history(
             )
             if (
                 prior is None
-                or prior.kind in TERMINAL_NODES
+                or nodes.settlement(prior, branch_id)
                 or _saved(db, branch_id, prior.node_id)
             ):
                 return None, None
@@ -56,15 +57,17 @@ def _saved(db: sqlite3.Connection, branch_id: str, node_id: str) -> str | None:
 def _reconstruct(
     db: sqlite3.Connection, node: ActionNode, nodes: ActionNodes
 ) -> tuple[str | None, str | None]:
+    assert node.turn_id is not None
+    base = turn_parent(db, node.turn_id)
     prefix = []
     for item in nodes.ancestors(node.agent_id, node.node_id):
         if item.turn_id == node.turn_id:
             prefix.append(item)
-            if item.kind == "turn_started":
+            if item.parent_node_id == base:
                 break
         elif item.turn_id is not None:
             break
-    if not prefix or prefix[-1].kind != "turn_started":
+    if not prefix or not base or prefix[-1].parent_node_id != base:
         return None, "该轮缺少可验证的起点"
     message = db.execute(
         "SELECT m.text, m.blocks FROM turns JOIN deliveries USING (delivery_id) "
@@ -76,7 +79,6 @@ def _reconstruct(
     if any(block["type"] != "text" for block in json.loads(message["blocks"])):
         return None, "该轮包含附件，暂时无法重建轮次内历史"
     evidence = [{"用户输入": message["text"]}]
-    pending = set()
     for item in reversed(prefix):
         match item.kind:
             case "model_replied":
@@ -87,8 +89,6 @@ def _reconstruct(
                     return None, "可见模型回执未持久化，无法重建该节点"
                 if row[0]:
                     evidence.append({"模型已返回": row[0]})
-            case "tool_requested":
-                pending.add(item.call_id)
             case "tool_returned":
                 row = db.execute(
                     "SELECT result FROM managed_tool_calls WHERE turn_id = ? AND call_id = ? "
@@ -102,10 +102,7 @@ def _reconstruct(
                     and result.get("effect") == "unknown"
                 ):
                     return None, "工具缺少已确认的结果，无法重建该节点"
-                pending.discard(item.call_id)
                 evidence.append({"工具": item.tool_name, "结果": result})
-    if pending:
-        return None, "该节点仍有未结算的工具调用"
     history = json.dumps(evidence, ensure_ascii=False)
     if len(history.encode()) > FORK_HISTORY_BYTES:
         return None, "该轮历史超过可重建范围"

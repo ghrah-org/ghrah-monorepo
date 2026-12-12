@@ -11,9 +11,9 @@ from ghrah.agents.branch_configuration import (
     BranchConfigurations,
     ConfigurationSnapshot,
 )
-from ghrah.agents.branch_fork import TERMINAL_NODES, fork_history, inherit_fork_history
+from ghrah.agents.branch_fork import fork_history, inherit_fork_history
 from ghrah.agents.chain_inspection import ChainInspection
-from ghrah.agents.directory import require_agent, require_run
+from ghrah.agents.directory import require_agent
 from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
 from ghrah.communication.records import DeliveryClaim, TurnRecord
@@ -23,7 +23,7 @@ from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
 from ghrah.persistence.action_chain_nodes import StepKind as StepKind
 from ghrah.persistence.action_chain_schema import reserve_main
 from ghrah.persistence.branch_management_schema import require_writable_branch
-from ghrah.persistence.database import read_snapshot
+from ghrah.persistence.database import read_snapshot, write_scope
 from ghrah.validation import identifier, text_value
 
 _BRANCH_FIELDS = """
@@ -56,6 +56,7 @@ class ActionChains:
         self._db = db
         self.configurations = BranchConfigurations(db)
         self.nodes = ActionNodes(db)
+        self.events = self.nodes.events
         self.inspection = ChainInspection(db, self.nodes)
 
     def snapshot(self) -> AbstractContextManager[None]:
@@ -174,7 +175,9 @@ class ActionChains:
         ).fetchone()
         root = self.nodes.node(agent_id, base_node_id)
         assert root is not None
-        branch_id = self._insert_branch(agent_id, base_node_id, name, root.recorded_at)
+        branch_id = self._insert_branch(
+            agent_id, base_node_id, name, root.recorded_at, root.branch_id
+        )
         head = self.nodes.append(agent_id, branch_id, base_node_id, "configuration_changed")
         self.configurations.record(branch_id, head, configuration)
         return self._branch(agent_id, branch_id), base_node_id
@@ -190,26 +193,29 @@ class ActionChains:
         checked: bool = False,
     ) -> ActionBranch:
         """将新分支头指向来源分支中的真实节点，原分支继续执行。"""
-        require_agent(self._db, agent_id)
-        require_live_agent(self._db, agent_id)
-        identifier(node_id, "节点标识")
-        identifier(source_branch_id, "来源分支标识")
-        text_value(name, "分支名称", max_length=128)
-        source = self._branch(agent_id, source_branch_id)
-        match = self.nodes.node(agent_id, node_id)
-        if match is None or not self.nodes.includes(agent_id, source.head_node_id, node_id):
-            raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
-        if terminal_only and match.kind not in TERMINAL_NODES:
-            raise CoreError("INVALID_ARGUMENT", "该节点不是已结算轮次的结尾")
-        history = None
-        if checked:
-            history, reason = fork_history(self._db, match, source_branch_id)
-            if reason is not None:
-                raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
-        branch_id = self._insert_branch(agent_id, node_id, name, match.recorded_at)
-        inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
-        self.configurations.current(branch_id, agent_id, node_id)
-        return self._branch(agent_id, branch_id)
+        with write_scope(self._db):
+            require_agent(self._db, agent_id)
+            require_live_agent(self._db, agent_id)
+            identifier(node_id, "节点标识")
+            identifier(source_branch_id, "来源分支标识")
+            text_value(name, "分支名称", max_length=128)
+            source = self._branch(agent_id, source_branch_id)
+            match = self.nodes.node(agent_id, node_id)
+            if match is None or not self.nodes.includes(agent_id, source.head_node_id, node_id):
+                raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
+            if terminal_only and not self.nodes.settlement(match, source_branch_id):
+                raise CoreError("INVALID_ARGUMENT", "该节点不是已结算轮次的结尾")
+            history = None
+            if checked:
+                history, reason = fork_history(self._db, match, source_branch_id)
+                if reason is not None:
+                    raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
+            branch_id = self._insert_branch(
+                agent_id, node_id, name, match.recorded_at, source_branch_id
+            )
+            inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
+            self.configurations.current(branch_id, agent_id, node_id)
+            return self._branch(agent_id, branch_id)
 
     def _check_name(self, agent_id: str, name: str, *, excluding: str = "") -> None:
         row = self._db.execute(
@@ -221,14 +227,17 @@ class ActionChains:
         if row is not None:
             raise CoreError("BRANCH_NAME_CONFLICT", "该 Agent 已有同名分支")
 
-    def _insert_branch(self, agent_id: str, base_node_id: str, name: str, recorded_at: str) -> str:
+    def _insert_branch(
+        self, agent_id: str, base_node_id: str, name: str, recorded_at: str, source_branch_id: str
+    ) -> str:
         self._check_name(agent_id, name)
         branch_id = uuid4().hex
         self._db.execute(
             """INSERT INTO action_chain_branches
-               (branch_id, agent_id, name, head_node_id, head_recorded_at, display_name)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (branch_id, agent_id, branch_id, base_node_id, recorded_at, name),
+               (branch_id, agent_id, name, head_node_id, head_recorded_at, display_name,
+                source_branch_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (branch_id, agent_id, branch_id, base_node_id, recorded_at, name, source_branch_id),
         )
         return branch_id
 
@@ -251,22 +260,23 @@ class ActionChains:
 
     def archive(self, agent_id: str, branch_id: str) -> tuple[ActionBranch, bool]:
         """归档没有未结算工作的分支。"""
-        branch = self._branch(agent_id, branch_id)
-        if branch.archived:
-            return branch, False
-        busy = self._db.execute(
-            """SELECT 1 FROM deliveries WHERE branch_id = ?
-                   AND state IN ('pending', 'processing', 'paused', 'resume_queued')
-               UNION ALL SELECT 1 FROM branch_compaction_requests
-                   WHERE branch_id = ? AND state IN ('queued', 'running') LIMIT 1""",
-            (branch_id, branch_id),
-        ).fetchone()
-        if busy:
-            raise CoreError("CONTEXT_BUSY", "该分支仍有未结束的工作")
-        self._db.execute(
-            "UPDATE action_chain_branches SET archived = 1 WHERE branch_id = ?", (branch_id,)
-        )
-        return self._branch(agent_id, branch_id), True
+        with write_scope(self._db):
+            branch = self._branch(agent_id, branch_id)
+            if branch.archived:
+                return branch, False
+            busy = self._db.execute(
+                """SELECT 1 FROM deliveries WHERE branch_id = ?
+                       AND state IN ('pending', 'processing', 'paused', 'resume_queued')
+                   UNION ALL SELECT 1 FROM branch_compaction_requests
+                       WHERE branch_id = ? AND state IN ('queued', 'running') LIMIT 1""",
+                (branch_id, branch_id),
+            ).fetchone()
+            if busy:
+                raise CoreError("CONTEXT_BUSY", "该分支仍有未结束的工作")
+            self._db.execute(
+                "UPDATE action_chain_branches SET archived = 1 WHERE branch_id = ?", (branch_id,)
+            )
+            return self._branch(agent_id, branch_id), True
 
     def require_writable(self, agent_id: str, branch_id: str) -> ActionBranch:
         """核对分支归属及写入状态后返回当前分支。"""
@@ -311,22 +321,23 @@ class ActionChains:
         configuration: BranchConfiguration,
     ) -> tuple[ConfigurationSnapshot, bool]:
         """在配置修订的分支头仍有效且空闲时追加节点。"""
-        self.require_writable(agent_id, branch_id)
-        current = self.configuration(agent_id, branch_id)
-        if current.head_node_id != expected_head:
-            raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
-        active = self._db.execute(
-            """SELECT 1 FROM deliveries WHERE branch_id = ? AND state = 'processing'
-               UNION ALL SELECT 1 FROM branch_compaction_requests
-               WHERE branch_id = ? AND state = 'running' LIMIT 1""",
-            (branch_id, branch_id),
-        ).fetchone()
-        if active:
-            raise CoreError("CONTEXT_BUSY", "分支仍有活动轮次")
-        if current.configuration == configuration:
-            return current, False
-        node_id = self.nodes.append(agent_id, branch_id, expected_head, "configuration_changed")
-        return self.configurations.record(branch_id, node_id, configuration), True
+        with write_scope(self._db):
+            self.require_writable(agent_id, branch_id)
+            current = self.configuration(agent_id, branch_id)
+            if current.head_node_id != expected_head:
+                raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
+            active = self._db.execute(
+                """SELECT 1 FROM deliveries WHERE branch_id = ? AND state = 'processing'
+                   UNION ALL SELECT 1 FROM branch_compaction_requests
+                   WHERE branch_id = ? AND state = 'running' LIMIT 1""",
+                (branch_id, branch_id),
+            ).fetchone()
+            if active:
+                raise CoreError("CONTEXT_BUSY", "分支仍有活动轮次")
+            if current.configuration == configuration:
+                return current, False
+            node_id = self.nodes.append(agent_id, branch_id, expected_head, "configuration_changed")
+            return self.configurations.record(branch_id, node_id, configuration), True
 
     def admission_configuration(self, turn: TurnRecord, *, resume: bool) -> BranchConfiguration:
         """为候选轮次读取将使用的配置，保留主分支起点的按需创建。"""
@@ -357,16 +368,63 @@ class ActionChains:
         if self._branch(agent_id, branch_id).head_node_id is None:
             self.ensure_main(agent_id)
         snapshot = self.configuration(agent_id, branch_id)
+        self._db.execute(
+            "INSERT INTO action_chain_turn_origins VALUES (?, ?, ?, ?)",
+            (turn.turn_id, agent_id, branch_id, snapshot.head_node_id),
+        )
+        self._db.execute(
+            """INSERT INTO agent_events (agent_id, branch_id, kind, base_node_id,
+                turn_id, delivery_id, instance_id, execution_generation, cause_id)
+               SELECT ?, ?, 'turn_started', ?, ?, ?, ?, ?, event_id
+               FROM agent_events WHERE delivery_id=? AND kind='delivery_accepted'""",
+            (
+                agent_id,
+                branch_id,
+                snapshot.head_node_id,
+                turn.turn_id,
+                delivery.delivery_id,
+                delivery.instance_id,
+                delivery.execution_generation,
+                delivery.delivery_id,
+            ),
+        )
         self.nodes.append(
             agent_id,
             branch_id,
             snapshot.head_node_id,
-            "turn_started",
+            "message_adopted",
             turn_id=turn.turn_id,
             instance_id=delivery.instance_id,
             generation=delivery.execution_generation,
         )
         return snapshot
+
+    def adopt_reply(self, turn: TurnRecord, reply_id: str) -> None:
+        """直接回复由宿主首次提交。执行器已采用的模型或结束工具结果只做结算。"""
+        delivery = turn.delivery
+        head = self.head(turn)
+        existing = self._db.execute(
+            """SELECT 1 FROM agent_events e JOIN messages m ON m.message_id=?
+               LEFT JOIN action_model_replies r ON r.node_id=e.node_id
+               LEFT JOIN managed_tool_calls c ON c.turn_id=e.turn_id AND c.call_id=e.call_id
+               WHERE e.node_id=? AND e.turn_id=? AND (
+                   (e.kind='model_replied' AND r.text=m.text)
+                   OR (e.kind='tool_returned' AND c.result ->> 'response'=m.text)
+               )""",
+            (reply_id, head, turn.turn_id),
+        ).fetchone()
+        if existing:
+            return
+        self.nodes.append(
+            delivery.agent_id,
+            delivery.branch_id,
+            head,
+            "reply_adopted",
+            turn_id=turn.turn_id,
+            instance_id=delivery.instance_id,
+            generation=delivery.execution_generation,
+            call_id=reply_id,
+        )
 
     def reserve_main(self, agent_id: str) -> str:
         """在调用者的事务内取得或分配Agent 主分支地址，保留起点的按需创建。"""
@@ -410,8 +468,8 @@ class ActionChains:
         error_code: str | None = None,
         expected_head: str | None = None,
     ) -> str:
-        """核验实例、领取及预期链头，返回本次追加的节点标识。"""
-        node_id = self.nodes.step(
+        """核验实例、领取及预期链头，返回提交后的分支头。"""
+        return self.nodes.step(
             claim,
             kind,
             call_id=call_id,
@@ -419,10 +477,6 @@ class ActionChains:
             error_code=error_code,
             expected_head=expected_head,
         )
-        if node_id is None:
-            require_run(self._db, claim.run)
-            raise CoreError("STALE_DELIVERY", "轮次已失去写入 ActionChain 的资格")
-        return node_id
 
 
 def _branch_record(row: sqlite3.Row) -> ActionBranch:

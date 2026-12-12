@@ -22,7 +22,7 @@ from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import DeliveryClaim
 from ghrah.communication.turn_control import require_claim
 from ghrah.errors import CoreError
-from ghrah.persistence.database import transaction
+from ghrah.persistence.database import write_scope
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.exceptions import Unresolvable
@@ -54,22 +54,35 @@ class ManagedToolLedger:
         calls: tuple[ToolCall, ...],
         tools: tuple[BoundTool, ...],
         endpoint_revision: str | None,
+        *,
+        decision_node_id: str,
     ) -> None:
         """原子登记整个模型响应及其声明时的绑定身份。"""
         bindings = {tool.name: tool for tool in tools}
         delivery = claim.turn.delivery
-        with transaction(self.db):
+        with write_scope(self.db):
             require_claim(self.db, claim)
+            if (
+                self.db.execute(
+                    """SELECT 1 FROM agent_events e JOIN action_chain_branches b USING (branch_id)
+                   WHERE e.turn_id=? AND e.node_id=? AND e.kind='model_replied'
+                     AND e.node_id=b.head_node_id AND e.execution_generation=?""",
+                    (claim.turn.turn_id, decision_node_id, delivery.execution_generation),
+                ).fetchone()
+                is None
+            ):
+                raise CoreError("INVALID_TOOL_SEQUENCE", "工具计划缺少当前轮次的模型决定")
             self.db.executemany(
                 """INSERT INTO managed_tool_calls (
-                       turn_id, model_step, position, call_id, tool_name,
+                       turn_id, model_step, decision_node_id, position, call_id, tool_name,
                        arguments, visible_text, binding_id, tool_ref, target_ref,
                        model_generation, model_instance_id, configuration_node_id, endpoint_revision
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
                     (
                         claim.turn.turn_id,
                         model_step,
+                        decision_node_id,
                         position,
                         call.call_id,
                         call.name,
@@ -121,12 +134,15 @@ class ManagedToolLedger:
         if (
             self.db.execute(
                 """UPDATE managed_tool_calls SET state = 'running', execution_generation = ?
-               WHERE turn_id = ? AND model_step = ? AND position = ? AND state = 'pending'""",
+               WHERE turn_id = ? AND model_step = ? AND position = ?
+                 AND call_id = ? AND tool_name = ? AND state = 'pending'""",
                 (
                     claim.turn.delivery.execution_generation,
                     claim.turn.turn_id,
                     item.step,
                     item.position,
+                    item.call.call_id,
+                    item.call.name,
                 ),
             ).rowcount
             != 1
@@ -137,11 +153,18 @@ class ManagedToolLedger:
         self, claim: DeliveryClaim, item: LogicalToolCall, value: JsonValue, error: str | None
     ) -> None:
         """确认唯一执行的结果，或由新领取封存已中断的调用。"""
+        with write_scope(self.db):
+            self._finish(claim, item, value, error)
+
+    def _finish(
+        self, claim: DeliveryClaim, item: LogicalToolCall, value: JsonValue, error: str | None
+    ) -> None:
         require_claim(self.db, claim)
         if (
             self.db.execute(
                 """UPDATE managed_tool_calls SET state = 'returned', result = ?, error_code = ?
-               WHERE turn_id = ? AND model_step = ? AND position = ? AND state = 'running'
+               WHERE turn_id = ? AND model_step = ? AND position = ?
+                 AND call_id = ? AND tool_name = ? AND state = 'running'
                  AND execution_generation <= ?""",
                 (
                     encode_tool_json(value),
@@ -149,6 +172,8 @@ class ManagedToolLedger:
                     claim.turn.turn_id,
                     item.step,
                     item.position,
+                    item.call.call_id,
+                    item.call.name,
                     claim.turn.delivery.execution_generation,
                 ),
             ).rowcount

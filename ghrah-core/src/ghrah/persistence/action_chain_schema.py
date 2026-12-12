@@ -12,6 +12,7 @@ ACTION_CHAIN_SCHEMA = (
         head_node_id TEXT,
         head_recorded_at TEXT,
         display_name TEXT,
+        source_branch_id TEXT REFERENCES action_chain_branches(branch_id),
         archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
         UNIQUE (agent_id, name),
         UNIQUE (agent_id, branch_id)
@@ -21,15 +22,15 @@ ACTION_CHAIN_SCHEMA = (
     CREATE TABLE action_chain_nodes (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
         node_id TEXT NOT NULL UNIQUE,
+        event_id TEXT NOT NULL UNIQUE DEFAULT ('event-' || lower(hex(randomblob(16)))),
         agent_id TEXT NOT NULL,
         branch_id TEXT NOT NULL,
         parent_node_id TEXT,
         turn_id TEXT REFERENCES turns(turn_id),
         instance_id TEXT REFERENCES agent_runs(instance_id),
         kind TEXT NOT NULL CHECK (kind IN (
-            'root', 'turn_started', 'model_requested', 'model_replied',
-            'tool_requested', 'tool_returned', 'turn_completed', 'turn_failed',
-            'turn_interrupted', 'configuration_changed', 'summary_adopted', 'turn_resumed'
+            'root', 'message_adopted', 'model_replied', 'tool_returned',
+            'reply_adopted', 'configuration_changed', 'summary_adopted'
         )),
         recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         call_id TEXT,
@@ -46,7 +47,7 @@ ACTION_CHAIN_SCHEMA = (
     "CREATE UNIQUE INDEX action_chain_root ON action_chain_nodes(agent_id) WHERE kind = 'root'",
     """
     CREATE UNIQUE INDEX action_chain_turn_start ON action_chain_nodes(turn_id)
-    WHERE kind = 'turn_started'
+    WHERE kind = 'message_adopted'
     """,
     "CREATE INDEX action_chain_branch_history ON action_chain_nodes(branch_id, sequence)",
     """
