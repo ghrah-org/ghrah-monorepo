@@ -49,7 +49,7 @@ def send_managed(
     db: sqlite3.Connection,
     acceptance: MessageAcceptance,
     abilities: AbilityAccess,
-    project: str,
+    principal: str,
     address: ManagedCallAddress,
     arguments: dict,
 ) -> tuple[dict[str, str], bool]:
@@ -69,7 +69,6 @@ def send_managed(
             or (address.instance_id, address.delivery_id, address.branch_id)
             != (delivery.instance_id, delivery.delivery_id, delivery.branch_id)
             or address.room_id != (room.room_id if room else None)
-            or (room is not None and room.project_id != project)
         ):
             raise CoreError("STALE_DELIVERY", "定向发信的领取已经失效")
         key = (address.turn_id, address.model_step, address.position)
@@ -98,12 +97,12 @@ def send_managed(
         for agent_id in (run.agent_id, target.agent_id):
             if (
                 db.execute(
-                    "SELECT 1 FROM project_agent_sources WHERE agent_id = ? AND project_id = ?",
-                    (agent_id, project),
+                    "SELECT 1 FROM agent_creations WHERE agent_id = ? AND principal = ?",
+                    (agent_id, principal),
                 ).fetchone()
                 is None
             ):
-                raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
+                raise CoreError("AGENT_NOT_FOUND", "没有可管理的 Agent")
         require_branch(db, target)
         if previous := effect_receipt(db, *key):
             return previous, False

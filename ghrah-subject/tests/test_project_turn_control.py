@@ -38,7 +38,8 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
             a, _ = await _create_agent(call, workspace)
             before_start = await call(_AGENT + "get", a)
             assert before_start["runtime"]["wait_reason"] == "agent_offline"
-            source = before_start["core"]
+            assert "template_id" not in before_start["core"]
+            assert "template_revision" not in before_start["core"]
             other = await call(
                 "project/project-create", {"name": "其他项目", "request_id": "other"}
             )
@@ -63,8 +64,8 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
                     "project_id": a["project_id"],
                     "name": "另一个 Agent",
                     "request_id": "agent-b",
-                    "template_id": source["template_id"],
-                    "template_revision": 1,
+                    "template_id": before_start["template_id"],
+                    "template_revision": before_start["template_revision"],
                     "abilities": [CONVERSATION],
                 },
             )
@@ -316,7 +317,10 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
 
         async with _edition(manifest, {}) as call:
             assert (await read_turn(call, room_a, a))["state"] == "paused"
-            if (await call(_AGENT + "get", agent))["runtime"]["phase"] == "disabled":
+            runtime = (await call(_AGENT + "get", agent))["runtime"]
+            suspended = next(t for t in runtime["suspended_turns"] if t["turn_id"] == a)
+            assert suspended["room_id"] == room_a.room_id
+            if runtime["phase"] == "disabled":
                 await call(_AGENT + "start", agent)
             resume = _target(paused, "resume")
             resumed = await call(_AGENT + "turn-resume", resume)

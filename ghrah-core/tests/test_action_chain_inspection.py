@@ -9,14 +9,18 @@ from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import RoomAddress
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.project_agents import ProjectAgents
-from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 from ghrah_core.project_runtime.room_messages import RoomMessages
 
 
-def create_agent(core, project_id, request):
-    return ProjectSources(core.agents).create(
-        ProjectAgentSource(project_id, request, request, 1, 1, 0), AgentTemplate("worker"), tuple
+def create_agent(core, request):
+    return core.agents.create_once(
+        principal=SUBJECT_PRINCIPAL,
+        request_id=request,
+        name=request,
+        fingerprint=request,
+        template=AgentTemplate("worker", max_iterations=1, communication_timeout=0),
     )[0]
 
 
@@ -28,7 +32,7 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
         open_core(database) as core,
         closing(AbilityLibrary(core, None, core_tools)) as library,
     ):
-        agent_id = create_agent(core, project_id, "agent")
+        agent_id = create_agent(core, "agent")
         graph = ProjectAgents(core, library)
         messages = RoomMessages(core)
         primary = core.action_chains.default_branch(agent_id)
@@ -127,7 +131,7 @@ def test_activity_order_and_pagination(tmp_path):
         closing(AbilityLibrary(core, None, core_tools)) as library,
     ):
         project_id = "c" * 32
-        agent_id = create_agent(core, project_id, "sort")
+        agent_id = create_agent(core, "sort")
         room = RoomAddress(project_id, "d" * 32)
         room_branch = core.action_chains.default_branch(agent_id)
         messages = RoomMessages(core)

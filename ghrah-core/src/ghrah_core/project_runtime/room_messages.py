@@ -17,7 +17,7 @@ from ghrah.validation import identifier
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderResult
 
-from .project_sources import ProjectSources
+from .contracts import SUBJECT_PRINCIPAL
 from .workspace_publication import WORKSPACE_SHELL_KIND, WORKSPACE_WRITE_KIND
 
 SCHEME = "project-room-messages"
@@ -164,7 +164,7 @@ class RoomMessages:
 
     def __init__(self, core: Core) -> None:
         self._messages = core.messages
-        self._sources = ProjectSources(core.agents)
+        self._agents = core.agents
         self._chains = core.action_chains
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
@@ -180,7 +180,8 @@ class RoomMessages:
             signature(handler).bind(**arguments)
         except TypeError as exc:
             raise CoreError("INVALID_ARGUMENT", "Room 消息请求参数无效") from exc
-        self._sources.check_target(arguments)
+        if "agent_id" in arguments:
+            self._agents.require_owner(SUBJECT_PRINCIPAL, arguments["agent_id"])
         return handler(**arguments)
 
     def append(
@@ -348,7 +349,6 @@ class RoomMessages:
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
         if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
-        self._sources.require(project_id, agent_id)
         value, changed = self._messages.human_inputs.respond(
             RoomAddress(project_id, room_id),
             agent_id,

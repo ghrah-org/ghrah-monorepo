@@ -86,6 +86,29 @@ class Rooms:
             self._add_member_summaries(project_id, [room])
         return room
 
+    def record_turn(self, room_id: str, agent_id: str, delivery: dict) -> None:
+        """按实际投递回执保存来源，重试只能补录同一关联。"""
+        turn = resource_id(delivery.get("turn_id"))
+        delivery_id = resource_id(delivery.get("delivery_id"))
+        if delivery.get("agent_id") != agent_id:
+            raise SubjectError("INVALID_ARGUMENT", "投递回执与收件 Agent 不一致")
+        with transaction(self._db):
+            inserted = self._db.execute(
+                "INSERT INTO room_turns (turn_id, room_id, agent_id, delivery_id) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (turn, room_id, agent_id, delivery_id),
+            )
+            if not inserted.rowcount and self.turn_room(agent_id, delivery) != room_id:
+                raise SubjectError("IDEMPOTENCY_CONFLICT", "轮次已有其他 Room 投递记录")
+
+    def turn_room(self, agent_id: str, turn: dict) -> str | None:
+        """从原轮次与投递身份查找来源，分支可被多个 Room 共同使用。"""
+        row = self._db.execute(
+            "SELECT room_id FROM room_turns WHERE agent_id = ? AND turn_id = ? AND delivery_id = ?",
+            (agent_id, turn["turn_id"], turn["delivery_id"]),
+        ).fetchone()
+        return row["room_id"] if row else None
+
     def agent_room_delivery(self, project_id: str, agent_id: str, room_id: str) -> dict | None:
         """按 Room 成员关系读取投递状态和默认分支。"""
         row = self._db.execute(

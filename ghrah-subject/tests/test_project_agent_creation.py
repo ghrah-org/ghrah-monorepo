@@ -4,13 +4,13 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate
+from ghrah.agents.management import AgentManagement
 from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.project_agents import ProjectAgents
-from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
@@ -55,9 +55,10 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         assert narrowed["abilities"] == [{**info, "default_binding": "info"}]
         assert store.prepare("creator", "all", *args, [ask, info])[0] == complete
 
-        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
-        before = api.create(**narrowed)
-        agent = before.value["agent_id"]
+        api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
+        before, created = api.create(SUBJECT_PRINCIPAL, **narrowed)
+        assert created
+        agent = before["agent_id"]
         assert len(core.action_chains.branches(agent)) == 1
         assert core.abilities.granted_members(agent) == (
             ToolRef("ghrah.core", "0.1.0", "branch_info"),
@@ -65,7 +66,10 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         original = core.abilities.binding_snapshot(agent)
         assert [binding["name"] for binding in original["bindings"]] == ["info"]
         with pytest.raises(CoreError, match="创建编号"):
-            api.create(**(narrowed | {"abilities": [{**info, "default_binding": "other"}]}))
+            api.create(
+                SUBJECT_PRINCIPAL,
+                **(narrowed | {"abilities": [{**info, "default_binding": "other"}]}),
+            )
 
         core.abilities.revoke(agent, ToolRef("ghrah.core", "0.1.0", "branch_info"))
         assert not core.abilities.binding_snapshot(agent)["bindings"]
@@ -76,14 +80,14 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
             BEGIN SELECT RAISE(ABORT, 'fail default'); END
         """)
         with pytest.raises(sqlite3.IntegrityError, match="fail default"):
-            api.create(**complete)
+            api.create(SUBJECT_PRINCIPAL, **complete)
         for table in (
             "agents",
             "action_chain_branches",
             "action_chain_nodes",
             "agent_configuration_seeds",
             "ability_grants",
-            "project_agent_sources",
+            "agent_creations",
         ):
             assert db_core.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == (
                 2 if table == "ability_grants" else 1
@@ -92,14 +96,16 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
         db_core.execute("DROP TRIGGER fail_default")
 
     with open_core(core_path) as core:
-        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
-        assert api.create(**narrowed).value == before.value
+        api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
+        assert api.create(SUBJECT_PRINCIPAL, **narrowed) == (before, False)
         assert not core.abilities.binding_snapshot(agent)["bindings"]
-        receipt = api.create(**(complete | {"abilities": list(reversed(complete["abilities"]))}))
-        assert api.create(**complete).value == receipt.value
+        receipt, created = api.create(
+            SUBJECT_PRINCIPAL, **(complete | {"abilities": list(reversed(complete["abilities"]))})
+        )
+        assert api.create(SUBJECT_PRINCIPAL, **complete) == (receipt, False)
         assert [
             item["name"]
-            for item in core.abilities.binding_snapshot(receipt.value["agent_id"])["bindings"]
+            for item in core.abilities.binding_snapshot(receipt["agent_id"])["bindings"]
         ] == ["ask", "branch_info"]
 
 
@@ -129,15 +135,27 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         store = AgentStore(db)
         payload, existing = store.prepare(*args)
         assert existing is None
+        assert set(payload) == {
+            "name",
+            "request_id",
+            "model_endpoint",
+            "system_prompt",
+            "max_iterations",
+            "communication_timeout",
+            "abilities",
+        }
         with pytest.raises(SubjectError, match="不属于该模板修订"):
             store.prepare(*(("creator", "bad", *args[2:-1]) + ([{**selected, "version": "9"}],)))
         # The deployment has changed since the template was saved.
         library = AbilityLibrary(core, None, core_tools)
-        api = ProjectAgents(core, library)
+        api = AgentManagement(core, library)
         with pytest.raises(CoreError, match="能力成员版本"):
-            api.create(**(payload | {"abilities": [{**selected, "version": "9"}]}))
+            api.create(
+                SUBJECT_PRINCIPAL, **(payload | {"abilities": [{**selected, "version": "9"}]})
+            )
         assert core.agents.list() == ()
-        receipt = api.create(**payload).value
+        receipt, created = api.create(SUBJECT_PRINCIPAL, **payload)
+        assert created
         assert receipt["request_id"] == payload["request_id"]
         db.execute("""
             CREATE TRIGGER fail_relation BEFORE INSERT ON project_agents
@@ -149,12 +167,12 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         db.execute("DROP TRIGGER fail_relation")
 
     with open_database(subject_path) as db, open_core(core_path) as core:
-        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
+        api = AgentManagement(core, AbilityLibrary(core, None, core_tools))
         store = AgentStore(db)
         again, existing = store.prepare(*args)
         assert existing is None and again == payload
-        recovered = api.create(**again)
-        assert recovered.reported_effect == "NO_EFFECT" and recovered.value == receipt
+        recovered = api.create(SUBJECT_PRINCIPAL, **again)
+        assert recovered == (receipt, False)
         row = store.finish(payload["request_id"], receipt["agent_id"])
         assert row.changed and row.value["template_revision"] == 1
         assert store.prepare(*args)[1] == receipt["agent_id"]
@@ -167,13 +185,14 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
 def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
     project_id, room_id, other_room_id = "a" * 32, "b" * 32, "c" * 32
     with open_core(tmp_path / "core.sqlite3") as core:
-        template = AgentTemplate("template")
-        agent_id, _ = ProjectSources(core.agents).create(
-            ProjectAgentSource(project_id, "1" * 32, "first", 1, 1, 0), template, tuple
-        )
-        other_agent, _ = ProjectSources(core.agents).create(
-            ProjectAgentSource(project_id, "2" * 32, "second", 1, 1, 0), template, tuple
-        )
+        library = AbilityLibrary(core, None, core_tools)
+        management = AgentManagement(core, library)
+        agent_id = management.create(SUBJECT_PRINCIPAL, request_id="first", name="first")[0][
+            "agent_id"
+        ]
+        other_agent = management.create(SUBJECT_PRINCIPAL, request_id="second", name="second")[0][
+            "agent_id"
+        ]
         room = RoomAddress(project_id, room_id)
         independent = core.action_chains.default_branch(agent_id)
         member, _ = core.contexts.create_branch(agent_id, "Room 收件", "named")
@@ -183,7 +202,7 @@ def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
             for index in range(20)
         ]
 
-        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
+        api = ProjectAgents(core, library)
         scope = {"agent_id": agent_id}
         first = api.branch_directory(**scope)
         second = api.branch_directory(**scope, cursor=first.value["next_cursor"])

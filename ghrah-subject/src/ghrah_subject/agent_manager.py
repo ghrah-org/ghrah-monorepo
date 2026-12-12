@@ -10,7 +10,6 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
-    BRANCH_CREATE,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
     BRANCH_UPDATE,
@@ -19,7 +18,6 @@ from ghrah_core.project_runtime.manager_contract import (
     CHAIN_READS,
     CHAIN_TOPOLOGY,
     CHAIN_TURN,
-    EXECUTION_CONFIGURE,
     TURN_ABORT,
     TURN_ACTIONS,
     TURN_ADMISSION,
@@ -27,6 +25,7 @@ from ghrah_core.project_runtime.manager_contract import (
 )
 from ghrah_kernel.provider import ProviderResult
 
+from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError
@@ -200,8 +199,9 @@ class AgentManager:
         """核对写权限后，由 Core 从逻辑起点创建分支。"""
         self._store.writable(project_id, agent_id)
         result = await self._core(
-            BRANCH_CREATE, {"agent_id": agent_id, "name": name, "request_id": request_id}
+            "agent_branch_create", {"agent_id": agent_id, "name": name, "request_id": request_id}
         )
+        result.pop("agent_id", None)
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     async def branch_write(
@@ -252,16 +252,13 @@ class AgentManager:
     ) -> dict:
         """读取项目内 Agent 的能力、授权和工具绑定。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
-        return await self._core(
-            ABILITY_LIST, {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
-        )
+        return await self._core(ABILITY_LIST, {"agent_id": agent_id, "cursor": cursor})
 
     async def agent_write(
         self, action: str, /, *, project_id: str, agent_id: str, **arguments
     ) -> ProviderResult:
         """在可写项目与 Agent 上转发现有 Core 管理动作。"""
         self._store.writable(project_id, agent_id)
-        result = await self._core(
-            action, {**arguments, "project_id": project_id, "agent_id": agent_id}
-        )
+        core_action = "agent_execution_configure" if action == EXECUTION_CONFIGURE else action
+        result = await self._core(core_action, {**arguments, "agent_id": agent_id})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")

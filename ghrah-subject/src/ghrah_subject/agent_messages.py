@@ -59,7 +59,8 @@ class AgentMessages:
             self._path,
             CORE_SEND,
             {
-                **sender,
+                "agent_id": sender["agent_id"],
+                "instance_id": sender["instance_id"],
                 "target_agent_id": target_agent_id,
                 "branch_id": resource_id(branch_id),
                 "request_id": request_id,
@@ -70,7 +71,7 @@ class AgentMessages:
         )
 
     async def send_managed(
-        self, context: ProviderContext, /, *, project_id: str, address: dict, arguments: dict
+        self, context: ProviderContext, /, *, address: dict, arguments: dict
     ) -> ProviderResult:
         """持有 Subject 准入锁核对发件分支的 Room 准入和收件人，再由 Core 原子验权提交。"""
         if context.principal != CORE_PRINCIPAL:
@@ -82,9 +83,9 @@ class AgentMessages:
         room_id = address.get("room_id")
         target = resource_id(arguments.get("target_agent_id"))
         resource_id(arguments.get("branch_id"))
-        self._agents.writable(project_id, sender)
+        instance = self._access.for_instance(sender, resource_id(address.get("instance_id")))
+        project_id = instance.project_id
         self._agents.writable(project_id, target)
-        self._access.require_instance(project_id, sender, resource_id(address.get("instance_id")))
         if room_id is not None:
             room = self._rooms.agent_room_delivery(project_id, sender, resource_id(room_id))
             if room is None or room["archived"] or not room["active"]:
@@ -94,7 +95,7 @@ class AgentMessages:
             context,
             self._path,
             CORE_MANAGED_SEND,
-            {"project_id": project_id, "address": address, "arguments": arguments},
+            {"address": address, "arguments": arguments},
         )
 
     async def get(
@@ -107,5 +108,9 @@ class AgentMessages:
             context,
             self._path,
             CORE_GET,
-            {**sender, "message_id": resource_id(message_id)},
+            {
+                "agent_id": sender["agent_id"],
+                "instance_id": sender["instance_id"],
+                "message_id": resource_id(message_id),
+            },
         )

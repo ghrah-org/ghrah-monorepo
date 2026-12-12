@@ -1,10 +1,13 @@
 """通过 Kernel 的可信调用身份管理普通 Agent。"""
 
+from collections.abc import Callable
 from dataclasses import asdict
 from inspect import signature
 
+from ghrah.agents.action_chain import init_id
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.management import AgentManagement, turn_status
+from ghrah.agents.scheduler import RunExecution
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -84,6 +87,8 @@ class AgentProvider:
             value, changed = await self._stop(**arguments)
         else:
             value, changed = handler(*positional, **arguments)
+        if action == "agent_branch_create":
+            value = {**value, "init_node_id": init_id(value["agent_id"]), "changed": changed}
         return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
 
     def _get(self, *, agent_id: str) -> tuple[dict, bool]:
@@ -164,3 +169,66 @@ class AgentProvider:
     def _retire(self, *, agent_id: str, finish: bool) -> tuple[dict, bool]:
         changed = self._core.agents.retire(agent_id, finish=finish)
         return {"changed": changed}, changed
+
+
+class AgentAdmissions:
+    """按 Init 确认的进程域管理由宿主启动的 Agent 实例。"""
+
+    def __init__(
+        self,
+        core: Core,
+        management: AgentManagement,
+        owner: str,
+        execution: Callable[[AgentRun, str, str], RunExecution],
+    ) -> None:
+        self._core = core
+        self._management = management
+        self._owner = owner
+        self._execution = execution
+        self._running: dict[str, AgentRun] = {}
+
+    async def admit(self, arguments: dict) -> ProviderResult:
+        """只接收运行身份、模型入口和版本，不接收宿主的业务归属。"""
+        if "agent_id" not in arguments:
+            return ProviderResult({}, "NO_EFFECT")
+        if arguments.keys() != {
+            "agent_id",
+            "instance_id",
+            "domain_id",
+            "model_path",
+            "config_revision",
+        }:
+            raise CoreError("INVALID_ARGUMENT", "实例接纳参数不完整或多余")
+        agent, instance = arguments["agent_id"], arguments["instance_id"]
+        identifier(instance, "实例标识")
+        domain = arguments["domain_id"]
+        model_path = arguments["model_path"]
+        if model_path != f"/scheme/agent-model/{instance}":
+            raise CoreError("INVALID_ARGUMENT", "模型入口与 Agent 运行实例不一致")
+        self._core.agents.require_owner(self._owner, agent)
+        run = AgentRun(agent, instance)
+        if domain in self._running and self._running[domain] != run:
+            raise CoreError("STALE_AGENT_RUN", "该运行域已经属于其他实例")
+        if any(active == run and key != domain for key, active in self._running.items()):
+            raise CoreError("STALE_AGENT_RUN", "该实例已经由其他运行域接纳")
+        execution = self._execution(run, domain, model_path)
+        changed = self._management.start(run, arguments["config_revision"], execution)
+        self._running[domain] = run
+        return ProviderResult(
+            {"instance_id": run.instance_id}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
+        )
+
+    async def withdraw(self, arguments: dict) -> ProviderResult:
+        """撤回运行实例并收束尚未完成的投递。"""
+        domain = arguments["domain_id"]
+        run = self._running.get(domain)
+        if run is None:
+            return ProviderResult({}, "NO_EFFECT")
+        if (
+            arguments.get("instance_id", run.instance_id) != run.instance_id
+            or arguments.get("agent_id", run.agent_id) != run.agent_id
+        ):
+            raise CoreError("STALE_AGENT_RUN", "撤回目标与运行实例不一致")
+        changed = await self._management.stop(run)
+        self._running.pop(domain, None)
+        return ProviderResult({}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

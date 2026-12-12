@@ -15,7 +15,6 @@ from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
-from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 
@@ -26,10 +25,10 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
     proceed = asyncio.Event()
     committed = None
     source = None
-    project = "b" * 32
+    principal = "host"
 
     def commit(address, payload):
-        return core.messages.send_managed(core.abilities, project, address, payload)
+        return core.messages.send_managed(core.abilities, principal, address, payload)
 
     async def send(run, payload):
         nonlocal source, committed
@@ -89,16 +88,18 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
         core.abilities.replace_package_members(
             {DIRECTED_SEND: send}, (), conversations=(_DIALOGUE,), managed_effects=(DIRECTED_SEND,)
         )
-        sender, _ = ProjectSources(core.agents).create(
-            ProjectAgentSource(project, "sender", "s", 1, 5, 10),
-            AgentTemplate("worker"),
-            tuple,
-        )
-        receiver, _ = ProjectSources(core.agents).create(
-            ProjectAgentSource(project, "receiver", "r", 1, 5, 10),
-            AgentTemplate("worker"),
-            tuple,
-        )
+
+        def create(name, owner=principal):
+            return core.agents.create_once(
+                principal=owner,
+                request_id=name,
+                name=name,
+                fingerprint=name,
+                template=AgentTemplate("worker", max_iterations=5, communication_timeout=10),
+            )[0]
+
+        sender = create("sender")
+        receiver = create("receiver")
         source_context, _ = core.contexts.create_branch(sender, "发送分支", "source")
         source_session = source_context["branch_id"]
         recipient_context, _ = core.contexts.create_branch(receiver, "接收分支", "target")

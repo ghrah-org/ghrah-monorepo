@@ -10,7 +10,7 @@ from pathlib import Path
 from ghrah.persistence.file_lock import file_lock
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -95,6 +95,12 @@ CREATE TABLE agent_creations (
 
 
 ROOM_MEMBERS_SCHEMA = """
+CREATE TABLE room_turns (
+    turn_id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES rooms(room_id),
+    agent_id TEXT NOT NULL REFERENCES project_agents(agent_id),
+    delivery_id TEXT NOT NULL UNIQUE
+);
 CREATE TABLE room_members (
     room_id TEXT NOT NULL REFERENCES rooms(room_id),
     agent_id TEXT NOT NULL REFERENCES project_agents(agent_id),

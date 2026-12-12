@@ -4,7 +4,6 @@ import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
 
-from ghrah_core.project_runtime.contracts import CORE_RETIRE
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
@@ -56,9 +55,9 @@ class AgentDeletions:
         return ProviderResult({"agent_id": agent_id, "deleted": True}, "EFFECT_OCCURRED")
 
     async def _continue(self, project_id: str, agent_id: str) -> None:
-        address = {"project_id": project_id, "agent_id": agent_id}
+        address = {"agent_id": agent_id}
         try:
-            await self._core(CORE_RETIRE, {**address, "finish": False})
+            await self._core("agent_retire", {**address, "finish": False})
         except SubjectError as exc:
             if exc.code == "AGENT_BUSY":
                 with transaction(self._db):
@@ -67,7 +66,7 @@ class AgentDeletions:
         stopped = await self._control("stop", project_id, agent_id)
         if stopped.get("desired_state") != "stopped" or stopped.get("instance_id") is not None:
             raise ProviderFault("AGENT_CONTROL_FAILED", "原 Agent 实例尚未确认退出")
-        await self._core(CORE_RETIRE, {**address, "finish": True})
+        await self._core("agent_retire", {**address, "finish": True})
         self._workspaces.forget_agent(project_id, agent_id)
         with transaction(self._db):
             self._db.execute(

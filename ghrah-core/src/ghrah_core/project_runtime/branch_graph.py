@@ -3,12 +3,7 @@
 import json
 from dataclasses import asdict
 
-from ghrah.agents.action_chain import ActionNode
-
-
-def init_id(agent_id: str) -> str:
-    """用持久 Agent 身份寻址唯一逻辑空根，兼容节点序号从一开始。"""
-    return f"init-{agent_id}"
+from ghrah.agents.action_chain import ActionNode, init_id
 
 
 def init_data(agent_id: str) -> dict:

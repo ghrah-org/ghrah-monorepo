@@ -32,7 +32,7 @@ from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import BASE_BROWSER_ACTIONS
+from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
@@ -297,7 +297,7 @@ async def run() -> None:
                         allowed = [
                             action
                             for action in grant["allowed_actions"]
-                            if action != agent_messages.MANAGED_SEND
+                            if action not in (agent_messages.MANAGED_SEND, TURN_ADMISSION)
                             or context.principal == agent_messages.CORE_PRINCIPAL
                         ]
                         actions = protocol.open(path, allowed)

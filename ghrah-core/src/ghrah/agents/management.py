@@ -56,7 +56,6 @@ class AgentManagement:
         abilities: list | None = None,
     ) -> tuple[dict, bool]:
         """将初始配置、能力、默认绑定和按调用者隔离的回执一起提交。"""
-        text_value(principal, "创建主体", max_length=1024)
         text_value(name, "Agent 名称", max_length=128)
         template = AgentTemplate(
             "default", model_endpoint, system_prompt, max_iterations, communication_timeout

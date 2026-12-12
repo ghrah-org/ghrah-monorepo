@@ -51,7 +51,18 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
             await call(
                 delete_route, {**delete, "expected_revision": 1}, expected_error="REVISION_CONFLICT"
             )
-            pending = await call(messages, request)
+            with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
+                db.execute(
+                    "CREATE TRIGGER fail_receipt BEFORE INSERT ON room_turns "
+                    "BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END"
+                )
+                await call(messages, request, expected_error="STORAGE_UNAVAILABLE")
+                db.execute("DROP TRIGGER fail_receipt")
+                pending = await call(messages, request)
+                assert db.execute(
+                    "SELECT room_id, turn_id FROM room_turns WHERE agent_id = ?",
+                    (agent["agent_id"],),
+                ).fetchall() == [(room.room_id, pending["deliveries"][0]["turn_id"])]
             await call(delete_route, delete, expected_error="AGENT_BUSY")
             await call("project/project-agent-start", agent)
             await _wait_state(core, pending["deliveries"][0]["turn_id"], "completed")

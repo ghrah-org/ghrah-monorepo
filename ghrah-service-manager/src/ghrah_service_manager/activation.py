@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from .services import ServiceManager
 
 PROJECT_MODEL_CONTRACT = "ghrah.project-agent-model/v1"
-PROJECT_CORE_AGENTS_CONTRACT = "ghrah.project-core-agents/v1"
 
 
 @dataclass(slots=True)
@@ -38,6 +37,13 @@ class Instance:
     def admission(self, service: str) -> dict:
         """导出管理器核定的服务、内核域和启动代次。"""
         return {"service": service, "domain_id": self.domain_id, "generation": self.generation}
+
+
+def _agent_host(service: Service) -> bool:
+    return any(
+        spec["contract"] == AGENT_CONTRACT and "admit" in spec["actions"]
+        for spec in service.schemes
+    )
 
 
 async def activate(
@@ -75,25 +81,26 @@ async def activate(
     core_agent_hosts = {
         dependency
         for dependency in service.dependencies
-        if agent
-        and any(
-            spec["contract"] in (AGENT_CONTRACT, PROJECT_CORE_AGENTS_CONTRACT)
-            for spec in manager.services[dependency].schemes
-        )
+        if agent and _agent_host(manager.services[dependency])
     }
     # Core 接纳后会立即领取轮次，工具宿主须先收到 Init 核定的实例归属。
     for dependency in sorted(service.dependencies, key=core_agent_hosts.__contains__):
-        await manager._hook(
-            dependency,
-            "admit",
-            {
+        if dependency in core_agent_hosts:
+            admission = {
+                "domain_id": instance.domain_id,
+                "agent_id": identity["agent_id"],
+                "instance_id": identity["instance_id"],
+                "config_revision": instance.ready.get("config_revision"),
+                **model_binding,
+            }
+        else:
+            admission = {
                 "service": key,
                 "domain_id": instance.domain_id,
                 **identity,
-                **(model_binding if dependency in core_agent_hosts else {}),
                 **({"config_revision": instance.ready.get("config_revision")} if agent else {}),
-            },
-        )
+            }
+        await manager._hook(dependency, "admit", admission)
         await manager._hook(dependency, "admit_executor", instance.admission(key))
     manager._check_start_intent(key)
     if service.bindings:
@@ -125,9 +132,16 @@ async def withdraw_admissions(manager: ServiceManager, key: str, instance: Insta
         withdrawal.update(identity, instance_id=instance.ready["instance_id"])
     for dependency in reversed(manager.services[key].dependencies):
         if dependency in manager._running and not manager._running[dependency].status["reaped"]:
+            target = withdrawal
+            if _agent_host(manager.services[dependency]):
+                target = {
+                    key: value
+                    for key, value in withdrawal.items()
+                    if key in ("domain_id", "agent_id", "instance_id")
+                }
             for action, payload in (
                 ("withdraw_executor", instance.admission(key)),
-                ("withdraw", withdrawal),
+                ("withdraw", target),
             ):
                 try:
                     await manager._hook(dependency, action, payload)

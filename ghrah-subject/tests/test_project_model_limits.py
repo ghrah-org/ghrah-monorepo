@@ -154,6 +154,7 @@ async def test_room_model_step_uses_branch_timeout_and_output_budget(tmp_path):
             await asyncio.wait_for(entered["取消"].wait(), 5)
             active = (await call(agent_route + "get", agent))["runtime"]["active_turns"]
             (target,) = [item for item in active if item["turn_id"] == cancelled]
+            assert target["room_id"] == room.room_id
             keys = ("turn_id", "delivery_id", "branch_id", "room_id", "generation", "instance_id")
             await call(
                 agent_route + "turn-abort",

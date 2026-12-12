@@ -113,10 +113,10 @@ class MessageService:
             )
 
     def send_managed(
-        self, abilities: AbilityAccess, project: str, address: ManagedCallAddress, arguments: dict
+        self, abilities: AbilityAccess, principal: str, address: ManagedCallAddress, arguments: dict
     ) -> tuple[dict[str, str], bool]:
         """在同一 Core 事务提交持久消息并留下逻辑调用回执。"""
-        return send_managed(self._db, self._acceptance, abilities, project, address, arguments)
+        return send_managed(self._db, self._acceptance, abilities, principal, address, arguments)
 
     def sent_message(self, run: AgentRun, message_id: str) -> tuple[TurnRecord, ...]:
         """活动发送者按消息标识读回自己的投递和回复。"""

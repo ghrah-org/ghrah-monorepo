@@ -99,11 +99,6 @@ class ProjectAgentAccess:
         del self._active[domain_id]
         return True
 
-    def require_instance(self, project: str, agent: str, instance: str) -> None:
-        """核对受信宿主提交的精确已接纳实例。"""
-        if ActiveAgent(project, agent, instance) not in self._active.values():
-            raise SubjectError("ACCESS_DENIED", "发件实例尚未接纳或已撤回")
-
     def for_instance(self, agent_id: str, instance_id: str) -> ActiveAgent:
         """从 Init 的接纳记录取得当前实例的可写项目归属。"""
         for agent in self._active.values():

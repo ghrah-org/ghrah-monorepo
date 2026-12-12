@@ -8,18 +8,15 @@ CHAIN_TURN = "project_agent_chain_turn"
 CHAIN_READS = (CHAIN_BRANCHES, CHAIN_HISTORY, CHAIN_NODE, CHAIN_TOPOLOGY, CHAIN_TURN)
 
 CHAIN_FORK = "project_agent_chain_fork"
-BRANCH_CREATE = "project_agent_branch_create"
 BRANCH_DEFAULT = "project_agent_branch_default"
 BRANCH_DIRECTORY = "project_agent_branch_directory"
 BRANCH_TRANSCRIPT = "project_agent_branch_transcript"
-BRANCH_LIFECYCLE_ACTIONS = (BRANCH_CREATE, BRANCH_DEFAULT, BRANCH_DIRECTORY)
 BRANCH_UPDATE = "project_agent_branch_update"
 BRANCH_CONFIGURATION = "project_agent_branch_configuration"
 BRANCH_CONFIGURE = "project_agent_branch_configure"
 BRANCH_CONFIGURATION_ACTIONS = (BRANCH_CONFIGURATION, BRANCH_CONFIGURE)
 BRANCH_COMPACT = "project_agent_branch_compact"
 BRANCH_COMPACTION_STATUS = "project_agent_branch_compaction_status"
-EXECUTION_CONFIGURE = "project_agent_execution_configure"
 TURN_PAUSE = "project_agent_turn_pause"
 TURN_RESUME = "project_agent_turn_resume"
 TURN_ABORT = "project_agent_turn_abort"
@@ -42,7 +39,6 @@ MANAGER_ACTIONS = (
     *BRANCH_CONFIGURATION_ACTIONS,
     BRANCH_UPDATE,
     *TURN_ACTIONS,
-    EXECUTION_CONFIGURE,
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
 )

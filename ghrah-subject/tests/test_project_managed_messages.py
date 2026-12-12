@@ -197,7 +197,6 @@ async def test_internal_managed_send_rejects_noncore_even_with_well_formed_paylo
         with pytest.raises(SubjectError) as exception:
             await manager.send_managed(
                 context,
-                project_id="a" * 32,
                 address={
                     "agent_id": "b" * 32,
                     "instance_id": "c" * 32,

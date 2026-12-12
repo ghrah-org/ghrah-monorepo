@@ -250,7 +250,7 @@ async def run() -> None:
                     worker.caller,
                     core_agent_path,
                     "project_agent_model",
-                    {key: arguments[key] for key in ("project_id", "agent_id")},
+                    {"agent_id": arguments["agent_id"]},
                     timeout_ms=2000,
                 )
                 models = ProjectModels(config, session)

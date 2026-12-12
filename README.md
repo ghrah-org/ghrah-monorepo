@@ -34,7 +34,7 @@ ghrah distro status ghrah --json
 
 再次构建 `ghrah` 时可继续使用 `./dist/ghrah`，工具链会复用有效的组件缓存，并在校验通过后替换交付。重复安装相同产物会复用当前安装代。构建生成新产物时，先停止原实例，再将新产物安装到原实例名，以保留实例数据。
 
-如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
+如果已安装为 `full` 实例且数据库版本匹配，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例。`full` 在这里是本地实例名。
 
 旧版主发行版的固定聊天记录仍保存在原实例数据根的 `agent-room/chat.sqlite3`。需要读取这份历史时，停机后切回原安装代，或将数据库副本放入独立 `agent-room` 实例数据根下的同一相对路径。
 
@@ -151,7 +151,9 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 2. 调用 `agent_get` 读取配置版本和主分支。`agent_configure` 修改新分支的默认值，已有分支用 `agent_branch_configuration` 读取当前头，再用 `agent_branch_configure` 显式更新。
 3. 调用 `agent_start`，传入 `agent_id`、新的 `instance_id` 和以 `config_revision` 为值的 `expected_revision`。Core 开始处理待办。停止时将同一对身份传给 `agent_stop`。普通消息的外部投递还未接入这项服务。
 
-旧项目调用方须从 `/scheme/agent/project` 切换到 `/scheme/agent/default`。请一并升级 Core、Subject、服务管理器和发行清单。首次打开 v35 数据库会原地升级到 v36，升级前请停服并备份整个数据目录。如需回退到旧程序，应使用升级前的备份。
+项目应用仍通过 Subject 的 `/scheme/project/default` 管理 Agent。Subject 保存项目归属、模板版本和显示名称，并通过 `/scheme/agent/default` 创建和配置 Agent。项目工作进程由 Init 启停。Core、Subject、服务管理器和发行清单需要配套使用。
+
+v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v37，Subject 项目库使用 v12。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
 
 - 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。

@@ -13,6 +13,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
+from .contracts import PROJECT_MOUNT
 from .manager_contract import TURN_ADMISSION
 from .model_inputs import ProjectModelInputs
 from .project_model import ProjectTextModel
@@ -36,7 +37,7 @@ class ProjectExecution:
         self._assets = assets
         self._model_inputs = model_inputs
 
-    def project_run(self, run: AgentRun, domain: str, path: str, project_id: str) -> RunExecution:
+    def project_run(self, run: AgentRun, domain: str, path: str) -> RunExecution:
         """为已获接纳的项目实例绑定模型与现有授权检查。"""
         model = ProjectTextModel(
             self._caller,
@@ -47,16 +48,16 @@ class ProjectExecution:
             self._core.agents.get(run.agent_id).model_endpoint,
             model_inputs=self._model_inputs,
         )
-        return _ProjectRun(self._core, model, self._caller, project_id)
+        return _ProjectRun(self._core, model, self._caller, run)
 
 
 class _ProjectRun(RunExecution[ProjectTextModel]):
     def __init__(
-        self, core: Core, model: ProjectTextModel, caller: KernelClient, project_id: str
+        self, core: Core, model: ProjectTextModel, caller: KernelClient, run: AgentRun
     ) -> None:
         super().__init__(core, model)
         self._caller = caller
-        self._project_id = project_id
+        self._run = run
 
     async def probe(self, candidate: ModelCandidate) -> ModelToolSupport:
         """按候选分支配置探测模型能力。"""
@@ -71,7 +72,7 @@ class _ProjectRun(RunExecution[ProjectTextModel]):
             self._model.for_compaction(
                 lease.model_endpoint, lease.model_options, step_timeout=lease.communication_timeout
             ),
-            partial(self._require_admission, lease.run.agent_id, lease.branch_id, None),
+            partial(self._require_admission, lease.branch_id, None),
         )
 
     async def execute(self, claim: DeliveryClaim, signal: TurnSignal) -> None:
@@ -89,7 +90,6 @@ class _ProjectRun(RunExecution[ProjectTextModel]):
         turn = claim.turn
         room = turn.message.room
         return await self._read_admission(
-            claim.run.agent_id,
             turn.delivery.branch_id,
             room.room_id if room else None,
         )
@@ -121,19 +121,23 @@ class _ProjectRun(RunExecution[ProjectTextModel]):
 
     async def _require_admission(
         self,
-        agent_id: str,
         branch_id: str,
         room_id: str | None,
     ) -> None:
-        result = await self._read_admission(agent_id, branch_id, room_id)
+        result = await self._read_admission(branch_id, room_id)
         if result.get("admitted") is not True:
             raise CoreError("TURN_ADMISSION_UNAVAILABLE", "无法核实分支执行权限")
 
-    async def _read_admission(self, agent_id: str, branch_id: str, room_id: str | None) -> dict:
+    async def _read_admission(self, branch_id: str, room_id: str | None) -> dict:
         return await call_provider(
             self._caller,
-            f"/scheme/project/default/projects/{self._project_id}/agents/{agent_id}",
+            PROJECT_MOUNT,
             TURN_ADMISSION,
-            {"branch_id": branch_id, "room_id": room_id},
+            {
+                "agent_id": self._run.agent_id,
+                "instance_id": self._run.instance_id,
+                "branch_id": branch_id,
+                "room_id": room_id,
+            },
             timeout_ms=2000,
         )

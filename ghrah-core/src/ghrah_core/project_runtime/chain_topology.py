@@ -3,10 +3,10 @@
 from collections import Counter, defaultdict
 from itertools import islice
 
-from ghrah.agents.action_chain import ActionBranch, ActionChains
+from ghrah.agents.action_chain import ActionBranch, ActionChains, init_id
 from ghrah.persistence.action_chain_record import ActionNode
 
-from .branch_graph import init_data, init_id, node_data
+from .branch_graph import init_data, node_data
 
 MAX_BRANCHES = 6
 ANCESTOR_LIMIT = 192

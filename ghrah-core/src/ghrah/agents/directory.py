@@ -192,9 +192,9 @@ class AgentDirectory:
         members: Callable[[], Iterable[tuple[str, str, str]]] = tuple,
         model_options: ModelOptions = ModelOptions(),
         bind_defaults: Callable[[str], None] | None = None,
-        legacy_fingerprint: str | None = None,
     ) -> tuple[str, bool]:
         """按可信调用者保存创建回执，重试不重复授予已撤销的能力。"""
+        text_value(principal, "创建主体", max_length=1024)
         identifier(request_id, "创建编号")
         text_value(name, "Agent 名称", max_length=128)
         with transaction(self._db) as db:
@@ -204,7 +204,7 @@ class AgentDirectory:
                 (principal, request_id),
             ).fetchone()
             if old is not None:
-                if old["fingerprint"] not in (fingerprint, legacy_fingerprint):
+                if old["fingerprint"] != fingerprint:
                     raise CoreError("IDEMPOTENCY_CONFLICT", "创建编号已用于不同 Agent 输入")
                 return old["agent_id"], False
             refs = tuple(members())

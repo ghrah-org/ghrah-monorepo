@@ -10,6 +10,7 @@ from ghrah.agents.management import AgentManagement
 from ghrah.agents.scheduler import RunExecution
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_core.project_runtime.room_messages import RoomMessages
 
@@ -34,17 +35,10 @@ def test_generic_creation_is_atomic_and_independent_of_project_sources(tmp_path)
     ):
         management = AgentManagement(core, library)
         projects = ProjectAgents(core, library)
-        project_agent = projects.create(
-            project_id="2" * 32,
-            template_id="3" * 32,
-            template_revision=1,
-            request_id=request["request_id"],
-            system_prompt="",
-            model_endpoint=None,
-            max_iterations=1,
-            communication_timeout=3,
-            abilities=[],
-        ).value["agent_id"]
+        project_receipt, _ = management.create(
+            SUBJECT_PRINCIPAL, request_id=request["request_id"], name="host"
+        )
+        project_agent = project_receipt["agent_id"]
         with pytest.raises(CoreError, match="没有可管理"):
             core.agents.require_owner("host", project_agent)
         invalid = dict(request, abilities=[request["abilities"][0] | {"member": "not_found"}])
@@ -55,9 +49,9 @@ def test_generic_creation_is_atomic_and_independent_of_project_sources(tmp_path)
         agent = receipt["agent_id"]
         assert created and agent != project_agent
         target = {"agent_id": agent}
-        with pytest.raises(CoreError, match="不属于受管"):
+        with pytest.raises(CoreError, match="没有可管理"):
             projects.invoke("project_agent_branch_default", target)
-        with pytest.raises(CoreError, match="此 Agent"):
+        with pytest.raises(CoreError, match="没有可管理"):
             RoomMessages(core).invoke(
                 "room_message_append",
                 dict(
@@ -72,7 +66,9 @@ def test_generic_creation_is_atomic_and_independent_of_project_sources(tmp_path)
             )
         core.abilities.revoke(agent, ToolRef("ghrah.core", "0.1.0", "branch_info"))
         # 普通 Agent 的配置、幂等回执、分支与退役不再查询项目表。
-        core.agents._db.execute("DROP TABLE project_agent_sources")
+        assert not core.agents._db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'project_agent_sources'"
+        ).fetchone()
         assert management.create("host", **request) == (receipt, False)
         assert not core.abilities.granted_members(agent)
         assert not core.abilities.binding_snapshot(agent)["bindings"]

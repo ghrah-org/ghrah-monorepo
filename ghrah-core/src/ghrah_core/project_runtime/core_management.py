@@ -17,7 +17,7 @@ from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
+from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
@@ -25,12 +25,14 @@ from ghrah_kernel.worker import connect_worker
 from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah_core.ability_management.service import AbilityManagement
 from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
-from ghrah_core.agent_management import CONTROL, AgentProvider
+from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
 from ghrah_core.model import ChatModel
 
 from . import room_model_assets
+from .contracts import SUBJECT_PRINCIPAL
+from .manager_contract import ABILITY_WRITES
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
@@ -43,7 +45,6 @@ from .room_messages import SCHEME as ROOM_SCHEME
 from .room_messages import RoomMessages
 from .workspace_publication import workspace_definitions
 
-_SUBJECT = Subject("ghrah", "subject", "service").ref
 _SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS)
 SCHEMES = [
     ABILITY_SCHEME,
@@ -104,12 +105,10 @@ async def run() -> None:
             scheduler = AgentScheduler(core, tasks, limits)
             management = AgentManagement(core, abilities.library, scheduler)
             agents = ProjectAgents(
-                core,
-                abilities.library,
-                ProjectExecution(core, worker.caller, assets, model_inputs),
-                abilities=abilities.api,
-                management=management,
+                core, abilities.library, abilities=abilities.api, scheduler=scheduler
             )
+            execution = ProjectExecution(core, worker.caller, assets, model_inputs)
+            admissions = AgentAdmissions(core, management, SUBJECT_PRINCIPAL, execution.project_run)
             model_name = config.get("model_name")
             model = (
                 ChatModel(client, config["model_url"], model_name)
@@ -131,7 +130,7 @@ async def run() -> None:
                         EXECUTOR_CONTROL, CONTROL
                     )
                 )
-                if context.principal != _SUBJECT:
+                if context.principal != SUBJECT_PRINCIPAL:
                     actions = [action for action in actions if action not in _SUBJECT_ACTIONS]
                 if not actions:
                     raise ProviderFault("ACCESS_DENIED", "缺少 Core 动作许可", effect="NO_EFFECT")
@@ -162,20 +161,28 @@ async def run() -> None:
                         )
                     if action in MANAGEMENT_ACTIONS:
                         grant = identities.grant(context.principal, "system", service)
+                        permissions = set(grant["allowed_actions"])
+                        if context.principal == SUBJECT_PRINCIPAL:
+                            # 创建时沿用已授予的成员管理权限，不额外开放全局 Ability 写入。
+                            permissions.update(
+                                mapped
+                                for key, mapped in ABILITY_WRITES.items()
+                                if key in permissions
+                            )
                         return await agent_provider.invoke(
                             context.principal,
                             action,
                             arguments,
-                            permissions=set(grant["allowed_actions"]),
+                            permissions=permissions,
                         )
                     if action in CONTROL:
                         if context.principal != config["administrator"]:
                             raise ProviderFault(
                                 "ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT"
                             )
-                        return await (agents.admit if action == "admit" else agents.withdraw)(
-                            arguments
-                        )
+                        return await (
+                            admissions.admit if action == "admit" else admissions.withdraw
+                        )(arguments)
                     if action == room_model_assets.ACTION:
                         return await assets.read(context.caller_domain_id, arguments)
                     if action in ROOM_ACTIONS:

@@ -32,6 +32,11 @@ b.head_node_id, b.archived, (b.name = 'main') AS is_main
 """
 
 
+def init_id(agent_id: str) -> str:
+    """用持久 Agent 身份寻址唯一逻辑空根，兼容节点序号从一开始。"""
+    return f"init-{agent_id}"
+
+
 @dataclass(frozen=True, slots=True)
 class ActionBranch:
     """Agent 下有稳定身份和最新节点引用的分支。"""

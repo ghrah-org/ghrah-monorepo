@@ -1,9 +1,11 @@
 """校验 Project Room 聊天的归属并转发到 Core。"""
 
+import sqlite3
+
 from ghrah.agents.ask import ASK_KIND
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .message_port import call_message_port
@@ -100,7 +102,7 @@ class RoomChat:
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         allow_new = active and not (project["archived"] or room["archived"])
-        return await call_message_port(
+        result = await call_message_port(
             self._caller,
             context,
             CORE,
@@ -117,6 +119,25 @@ class RoomChat:
                 "allow_new": allow_new,
             },
         )
+
+        deliveries = result.value.get("deliveries") if isinstance(result.value, dict) else None
+        if (
+            not isinstance(deliveries, list)
+            or len(deliveries) != 1
+            or not isinstance(deliveries[0], dict)
+        ):
+            raise ProviderFault("CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试")
+        try:
+            self._rooms.record_turn(room_id, agent_id, deliveries[0])
+        except SubjectError as exc:
+            raise ProviderFault(
+                "CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试"
+            ) from exc
+        except sqlite3.Error as exc:
+            raise ProviderFault(
+                "STORAGE_UNAVAILABLE", "Room 投递已受理，回执保存失败，请用原请求重试"
+            ) from exc
+        return result
 
     async def set_default_branch(
         self,

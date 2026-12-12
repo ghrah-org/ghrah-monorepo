@@ -8,11 +8,9 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 
 from ghrah_core.project_runtime.manager_contract import (
-    BRANCH_CREATE,
     BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
-    MANAGER_ACTIONS,
     TURN_ADMISSION,
 )
 from ghrah_kernel.client import RemoteError
@@ -21,6 +19,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
+from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError, Write
@@ -245,7 +244,7 @@ class ProjectAgents:
         if existing:
             return Write(self._store.get(project_id=project_id, agent_id=existing), False)
         try:
-            receipt = await self._core("project_agent_create", payload)
+            receipt = await self._core("agent_create", payload)
         except ProviderFault as exc:
             raise ProviderFault("CREATION_PENDING", "创建结果待确认，请用同一请求重试") from exc
         if receipt.get("request_id") != payload["request_id"] or not isinstance(
@@ -316,7 +315,7 @@ class ProjectAgents:
         """聚合项目记录、Core 配置、实际进程状态及 Workspace。"""
         row = self._store.get(project_id=project_id, agent_id=agent_id)
         core, runtime = await asyncio.gather(
-            self._core("project_agent_get", {"project_id": project_id, "agent_id": agent_id}),
+            self._core("agent_get", {"agent_id": agent_id}),
             self._control.request("status", project_id, agent_id),
             return_exceptions=True,
         )
@@ -332,6 +331,15 @@ class ProjectAgents:
         )
         turn = core["turn_id"] if matching else None
         occupied = core.get("occupied_slots", int(turn is not None)) if matching else None
+
+        def runtime_turns(key: str) -> list[dict]:
+            if core is None:
+                return []
+            return [
+                {**turn, "room_id": self._rooms.turn_room(agent_id, turn)}
+                for turn in core.get(key, ())
+            ]
+
         return {
             **row,
             "core": core,
@@ -347,8 +355,8 @@ class ProjectAgents:
                     if matching or (core and core.get("wait_reason") == "agent_offline")
                     else None
                 ),
-                "active_turns": core.get("active_turns", []) if matching else [],
-                "suspended_turns": core.get("suspended_turns", []) if core else [],
+                "active_turns": runtime_turns("active_turns") if matching else [],
+                "suspended_turns": runtime_turns("suspended_turns"),
             },
             "workspace": self._workspace.get(project_id=project_id, agent_id=agent_id),
         }
@@ -362,7 +370,7 @@ class ProjectAgents:
             self._rooms.get(project_id=project_id, room_id=room_id)
         usage = await self._core(
             USAGE,
-            {"project_id": project_id, "agent_id": agent_id, "window": window, "room_id": room_id},
+            {"agent_id": agent_id, "window": window, "room_id": room_id},
         )
         usage["rooms"] = [
             {"room_id": key, "name": self._rooms.get(project_id=project_id, room_id=key)["name"]}
@@ -379,17 +387,20 @@ class ProjectAgents:
         model_endpoint: str | None,
         system_prompt: str,
         model_options: dict | None = None,
+        max_iterations: int | None = None,
+        communication_timeout: float | None = None,
     ) -> ProviderResult:
         """修改 Core 配置，保留项目展示修订。"""
         self._store.writable(project_id, agent_id)
         result = await self._core(
-            "project_agent_configure",
+            "agent_configure",
             {
-                "project_id": project_id,
                 "agent_id": agent_id,
                 "expected_revision": expected_revision,
                 "model_endpoint": model_endpoint,
                 "system_prompt": system_prompt,
+                "max_iterations": max_iterations,
+                "communication_timeout": communication_timeout,
                 **({"model_options": model_options} if model_options is not None else {}),
             },
         )

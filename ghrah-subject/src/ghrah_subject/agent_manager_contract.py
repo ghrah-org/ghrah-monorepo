@@ -1,19 +1,32 @@
 """Subject 根据可用路由生成 Project Agent 浏览器入口许可。"""
 
 from ghrah_core.project_runtime.manager_contract import (
+    ABILITY_ACTIONS,
     ABILITY_LIST,
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION_ACTIONS,
-    BRANCH_CREATE,
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
     BRANCH_UPDATE,
     CHAIN_FORK,
     CHAIN_READS,
-    EXECUTION_CONFIGURE,
     TURN_ACTIONS,
+)
+
+BRANCH_CREATE = "project_agent_branch_create"
+EXECUTION_CONFIGURE = "project_agent_execution_configure"
+MANAGER_ACTIONS = (
+    *CHAIN_READS,
+    *ABILITY_ACTIONS,
+    CHAIN_FORK,
+    *BRANCH_CONFIGURATION_ACTIONS,
+    BRANCH_UPDATE,
+    *TURN_ACTIONS,
+    EXECUTION_CONFIGURE,
+    BRANCH_COMPACT,
+    BRANCH_COMPACTION_STATUS,
 )
 
 

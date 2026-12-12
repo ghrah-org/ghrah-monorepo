@@ -4,6 +4,7 @@ from dataclasses import asdict
 from functools import partial
 
 from ghrah.ability.records import ToolRef
+from ghrah.agents.action_chain import init_id
 from ghrah.agents.scheduler import AgentScheduler
 from ghrah.chat.actor import MAX_REPLY_BYTES
 from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
@@ -15,7 +16,7 @@ from ghrah_kernel.provider import ProviderResult
 
 from ghrah_core.ability_management.ability_api import AbilityApi
 
-from .branch_graph import branch_cursor, history_items, init_data, init_id, node_data
+from .branch_graph import branch_cursor, history_items, init_data, node_data
 from .chain_topology import MAX_BRANCHES, topology
 from .manager_contract import (
     ABILITY_LIST,
@@ -24,7 +25,6 @@ from .manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
-    BRANCH_CREATE,
     BRANCH_DEFAULT,
     BRANCH_UPDATE,
     CHAIN_BRANCHES,
@@ -37,7 +37,6 @@ from .manager_contract import (
     TURN_PAUSE,
     TURN_RESUME,
 )
-from .project_sources import ProjectSources
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_wire
 
 
@@ -45,7 +44,6 @@ class AgentManager:
     """复用 Core 链读取与 Ability 权威，核定项目作用域。"""
 
     def __init__(self, core: Core, abilities: AbilityApi, execution: AgentScheduler | None) -> None:
-        self._sources = ProjectSources(core.agents)
         self._core, self._abilities, self._execution = core, abilities, execution
 
     def handlers(self) -> dict:
@@ -57,7 +55,6 @@ class AgentManager:
             CHAIN_TOPOLOGY: self.topology,
             CHAIN_TURN: self.turn,
             CHAIN_FORK: self.fork,
-            BRANCH_CREATE: self.create_branch,
             BRANCH_DEFAULT: self.default_branch,
             BRANCH_UPDATE: self.update_branch,
             BRANCH_CONFIGURATION: self.configuration,
@@ -262,11 +259,6 @@ class AgentManager:
             usage = self._core.usage.visible(agent_id, head, node.turn_id) if node.turn_id else None
         return ProviderResult({**detail, "fork_reason": reason, "turn_usage": usage}, "NO_EFFECT")
 
-    def create_branch(self, *, agent_id: str, name: str, request_id: str) -> ProviderResult:
-        """由 Core 从 Agent 的共同逻辑根创建分支。"""
-        value, changed = self._core.contexts.create_branch(agent_id, name, request_id)
-        return _write_result(({**_branch_data(value), "init_node_id": init_id(agent_id)}, changed))
-
     def default_branch(self, *, agent_id: str, branch_id: str | None = None) -> ProviderResult:
         """读取默认分支或核对指定分支的归属、写入状态与 Head。"""
         chains = self._core.action_chains
@@ -297,10 +289,9 @@ class AgentManager:
         if node_id == init_id(agent_id):
             if terminal_only:
                 raise CoreError("INVALID_ARGUMENT", "逻辑起点不是已结算轮次的结尾")
-            return self.create_branch(
-                agent_id=agent_id,
-                name=name,
-                request_id=request_id,
+            value, changed = self._core.contexts.create_branch(agent_id, name, request_id)
+            return _write_result(
+                ({**_branch_data(value), "init_node_id": init_id(agent_id)}, changed)
             )
         value, changed = self._core.contexts.fork(
             agent_id,
@@ -399,13 +390,9 @@ class AgentManager:
         value = self._core.branch_compactions.status(agent_id, branch_id, request_id)
         return ProviderResult(value, "NO_EFFECT")
 
-    def abilities(
-        self, *, project_id: str, agent_id: str, cursor: dict | None = None
-    ) -> ProviderResult:
+    def abilities(self, *, agent_id: str, cursor: dict | None = None) -> ProviderResult:
         """用现有能力目录和授权读面展示该 Agent 的能力。"""
-        identifier(project_id, "项目标识")
         identifier(agent_id, "Agent 标识")
-        self._sources.require(project_id, agent_id)
         page = self._abilities.catalog_list(cursor=cursor).value
         items = []
         for member in page["items"]:
@@ -414,13 +401,9 @@ class AgentManager:
             items.append({**member, **access})
         return ProviderResult({**page, "items": items}, "NO_EFFECT")
 
-    def ability_write(
-        self, action: str, /, *, project_id: str, agent_id: str, **arguments
-    ) -> ProviderResult:
+    def ability_write(self, action: str, /, *, agent_id: str, **arguments) -> ProviderResult:
         """在确认项目归属后调用原有授权应用服务，保留效果回执。"""
-        identifier(project_id, "项目标识")
         identifier(agent_id, "Agent 标识")
-        self._sources.require(project_id, agent_id)
         result = self._abilities.invoke(action, {**arguments, "agent_id": agent_id})
         return ProviderResult(
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},
