@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
@@ -10,27 +11,54 @@ from test_project_execution import _create_agent, _edition, _wait_state
 _AGENT = "project/project-agent-"
 
 
-def test_output_budget_honors_declared_capacity_and_explicit_override():
-    def endpoint(window, cap, *, stale=False):
-        return SimpleNamespace(
-            capabilities=SimpleNamespace(max_context_length=window, max_output_length=cap),
-            capability_sources={"max_context_length": "catalog", "max_output_length": "catalog"},
-            metadata=SimpleNamespace(stale=stale),
-            connection=SimpleNamespace(api_format="openai.chat_completions"),
-        )
+def _endpoint(window, cap, *, api_format="openai.chat_completions", stale=False):
+    return SimpleNamespace(
+        capabilities=SimpleNamespace(max_context_length=window, max_output_length=cap),
+        capability_sources={"max_context_length": "catalog", "max_output_length": "catalog"},
+        metadata=SimpleNamespace(stale=stale),
+        connection=SimpleNamespace(api_format=api_format),
+    )
 
+
+@pytest.mark.parametrize(
+    ("window", "cap", "expected", "api_format"),
+    [
+        pytest.param(128_000, 16_384, 16_384, "openai.chat_completions", id="gpt-4o"),
+        pytest.param(200_000, 64_000, 50_000, "anthropic.messages", id="claude-haiku-4-5"),
+        pytest.param(400_000, 128_000, 100_000, "openai.responses", id="gpt-5.4-mini"),
+        pytest.param(1_050_000, 128_000, 128_000, "openai.chat_completions", id="gpt-5.5"),
+        pytest.param(1_048_576, 393_216, 262_144, "openai.responses", id="deepseek-v4.1-flash"),
+    ],
+)
+def test_model_capacity_defaults_and_input_boundary(window, cap, expected, api_format):
+    endpoint = _endpoint(window, cap, api_format=api_format)
+    limits = EndpointTokenLimits.resolve(endpoint)
+    assert limits == EndpointTokenLimits(window, expected)
+    assert EndpointTokenLimits.resolve(endpoint, output_override=cap) == EndpointTokenLimits(
+        window, cap
+    )
+    assert EndpointTokenLimits.resolve(endpoint, output_override=cap + 1) == EndpointTokenLimits(
+        window, cap
+    )
+
+    # 按本地 UTF-8 估算器构造恰好用尽输入余量的请求，包含消息封装开销。
+    message = {"role": "user", "text": ""}
+    request = {"messages": [message]}
+    overhead = limits.measure(request, None).estimated_input_tokens
+    message["text"] = "a" * (window - expected - overhead)
+    assert limits.measure(request, None).fits_model_context is True
+    message["text"] += "a"
+    assert limits.measure(request, None).fits_model_context is False
+
+
+def test_output_budget_with_missing_stale_or_inconsistent_capacity():
     limits = EndpointTokenLimits.resolve
-    assert limits(endpoint(32_768, 8_192)) == EndpointTokenLimits(32_768, 8_192)
-    assert limits(endpoint(16_384, 8_192)) == EndpointTokenLimits(16_384, 4_096)
-    standard = endpoint(16_384, 8_192)
-    assert limits(standard, output_override=6_000) == EndpointTokenLimits(16_384, 6_000)
-    assert limits(standard, output_override=9_000) == EndpointTokenLimits(16_384, 8_192)
-    assert limits(endpoint(4096, 8192), output_override=8192) == EndpointTokenLimits(4096, 4095)
-    assert limits(endpoint(32_768, None)) == EndpointTokenLimits(32_768, 2_048)
-    assert limits(endpoint(None, 8_192)) == EndpointTokenLimits(None, 8_192)
-    assert limits(endpoint(32_768, 8_192, stale=True)) is None
-    assert EndpointTokenLimits.from_wire(EndpointTokenLimits(None, 8192).wire()) == (
-        EndpointTokenLimits(None, 8192)
+    assert limits(_endpoint(4096, 8192), output_override=8192) == EndpointTokenLimits(4096, 4095)
+    assert limits(_endpoint(400_000, None)) == EndpointTokenLimits(400_000, 2_048)
+    assert limits(_endpoint(None, 128_000)) == EndpointTokenLimits(None, 128_000)
+    assert limits(_endpoint(400_000, 128_000, stale=True)) is None
+    assert EndpointTokenLimits.from_wire(EndpointTokenLimits(None, 128_000).wire()) == (
+        EndpointTokenLimits(None, 128_000)
     )
 
 

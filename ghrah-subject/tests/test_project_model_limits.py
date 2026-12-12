@@ -31,7 +31,7 @@ async def test_room_model_step_uses_branch_timeout_and_output_budget(tmp_path):
                 await asyncio.Event().wait()
             if prompt == "长限":
                 await asyncio.sleep(long_delay)
-                enough = (output_limits[prompt] or 0) >= 6_000
+                enough = (output_limits[prompt] or 0) >= 128_000
                 return web.json_response(
                     {
                         "choices": [
@@ -60,9 +60,9 @@ async def test_room_model_step_uses_branch_timeout_and_output_budget(tmp_path):
             profile = config.catalog_create(
                 CapabilityProfile(
                     model_key="local/long-output",
-                    display_name="长输出",
-                    max_context_length=131_072,
-                    max_output_length=8_192,
+                    display_name="GPT-5.5 容量的本机端点",
+                    max_context_length=1_050_000,
+                    max_output_length=128_000,
                 )
             )
             config.create_provider(
@@ -138,16 +138,16 @@ async def test_room_model_step_uses_branch_timeout_and_output_budget(tmp_path):
                 while (record := turn(long))["state"] not in {"completed", "failed", "interrupted"}:
                     await asyncio.sleep(0.025)
             assert record["state"] == "completed", record["error"]
-            assert output_limits["长限"] == 8_192
+            assert output_limits["长限"] == 128_000
             assert record["reply"] == long_reply
 
-            await configure("short-http", 4, "short-http", max_output=6_000)
+            await configure("short-http", 4, "short-http", max_output=64_000)
             endpoint_timeout = await send("endpoint-timeout", "端点短限")
             await asyncio.wait_for(entered["端点短限"].wait(), 5)
             await _wait_state(database, endpoint_timeout, "failed")
             await asyncio.wait_for(disconnected["端点短限"].wait(), 5)
             assert turn(endpoint_timeout)["error"] == "MODEL_TIMEOUT"
-            assert output_limits["端点短限"] == 6_000
+            assert output_limits["端点短限"] == 64_000
 
             await configure("no-deadline", -1)
             cancelled = await send("cancelled", "取消")
