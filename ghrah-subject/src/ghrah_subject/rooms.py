@@ -86,20 +86,70 @@ class Rooms:
             self._add_member_summaries(project_id, [room])
         return room
 
-    def record_turn(self, room_id: str, agent_id: str, delivery: dict) -> None:
-        """按实际投递回执保存来源，重试只能补录同一关联。"""
-        turn = resource_id(delivery.get("turn_id"))
-        delivery_id = resource_id(delivery.get("delivery_id"))
-        if delivery.get("agent_id") != agent_id:
-            raise SubjectError("INVALID_ARGUMENT", "投递回执与收件 Agent 不一致")
+    def prepare_turn(
+        self,
+        request_id: str,
+        room_id: str,
+        agent_id: str,
+        branch_id: str,
+        *,
+        explicit: bool,
+        allow_new: bool,
+    ) -> tuple[str, bool]:
+        """在投递前固定分支。即使回执丢失，重试也沿用第一次解析的地址。"""
         with transaction(self._db):
-            inserted = self._db.execute(
-                "INSERT INTO room_turns (turn_id, room_id, agent_id, delivery_id) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                (turn, room_id, agent_id, delivery_id),
+            row = self._db.execute(
+                "SELECT * FROM room_turns WHERE client_request_id = ?", (request_key(request_id),)
+            ).fetchone()
+            if row is not None:
+                if (
+                    row["room_id"] != room_id
+                    or row["agent_id"] != agent_id
+                    or row["explicit"] != explicit
+                    or (explicit and row["branch_id"] != branch_id)
+                ):
+                    raise SubjectError("IDEMPOTENCY_CONFLICT", "请求编号已用于另一个投递目标")
+                return row["branch_id"], False
+            if not allow_new:
+                raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收新消息")
+            self._db.execute(
+                """INSERT INTO room_turns
+                   (client_request_id, room_id, agent_id, branch_id, explicit)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (request_id, room_id, agent_id, branch_id, explicit),
             )
-            if not inserted.rowcount and self.turn_room(agent_id, delivery) != room_id:
-                raise SubjectError("IDEMPOTENCY_CONFLICT", "轮次已有其他 Room 投递记录")
+            return branch_id, True
+
+    def discard_turn(self, request_id: str) -> None:
+        """仅在首次投递明确未生效时释放本次预留的请求号。"""
+        self._db.execute(
+            "DELETE FROM room_turns WHERE client_request_id = ? AND message_id IS NULL",
+            (request_id,),
+        )
+
+    def record_turn(self, request_id: str, message_id: str, delivery: dict) -> None:
+        """仅当完整回执与预留地址匹配时记录，禁止重试替换旧回执。"""
+        receipt = (
+            resource_id(message_id),
+            resource_id(delivery.get("turn_id")),
+            resource_id(delivery.get("delivery_id")),
+        )
+        with transaction(self._db):
+            updated = self._db.execute(
+                """UPDATE room_turns SET message_id = ?, turn_id = ?, delivery_id = ?
+                   WHERE client_request_id = ? AND agent_id = ? AND branch_id = ?
+                     AND (message_id IS NULL OR
+                          (message_id = ? AND turn_id = ? AND delivery_id = ?))""",
+                (
+                    *receipt,
+                    request_id,
+                    resource_id(delivery.get("agent_id")),
+                    resource_id(delivery.get("branch_id")),
+                    *receipt,
+                ),
+            )
+            if not updated.rowcount:
+                raise SubjectError("IDEMPOTENCY_CONFLICT", "回执与原投递记录不一致")
 
     def turn_room(self, agent_id: str, turn: dict) -> str | None:
         """从原轮次与投递身份查找来源，分支可被多个 Room 共同使用。"""

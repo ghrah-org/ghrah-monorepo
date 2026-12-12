@@ -96,9 +96,9 @@ definition = "subject-agent-templates"
 component = "ghrah-core"
 definition = "core-abilities"
 
-[services.core-abilities.bindings.project-room-messages]
-path = "/scheme/message/project-room"
-scheme = "project-room-messages"
+[services.core-abilities.bindings.message]
+path = "/scheme/message/default"
+scheme = "message"
 
 [services.core-abilities.bindings.agent]
 path = "/scheme/agent/default"
@@ -208,8 +208,8 @@ actions = [
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "agent_execution_configure", "project_agent_branch_compact",
     "project_agent_branch_compaction_status", "agent_branch_create", "project_agent_branch_transcript",
-    "project_agent_message_send",
-    "project_agent_message_get", "project_agent_managed_message_commit",
+    "message_send_from",
+    "message_get_sent", "message_commit_managed",
 ]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 

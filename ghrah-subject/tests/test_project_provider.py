@@ -111,7 +111,7 @@ async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp
         await asyncio.gather(*(client.aclose() for client in clients))
 
 
-def test_project_and_agent_contracts_match_components_and_distributions():
+def test_project_agent_and_message_contracts_match_components_and_distributions():
     import tomllib
 
     from ghrah_core.project_runtime.core_management import SCHEMES as CORE_SCHEMES
@@ -140,6 +140,14 @@ def test_project_and_agent_contracts_match_components_and_distributions():
         ]
     )
     assert agent == load("ghrah-core/core-abilities.toml")["schemes"]["agent"]
+    message = scheme(CORE_SCHEMES, "message")
+    component = load("ghrah-core/core-management.toml")["providers"]["core-abilities"]
+    assert message == component["schemes"]["message"]
+    assert message == load("ghrah-core/core-abilities.toml")["schemes"]["message"]
+    assert component["bindings"]["message"]["path"] == "/scheme/message/default"
+    directed = {"message_send_from", "message_get_sent", "message_commit_managed"}
+    assert directed | {"message_send", "message_get"} <= set(message["actions"])
+    assert not any("message" in action for action in agent["actions"])
     shared = {
         "agent_create",
         "agent_get",
@@ -164,7 +172,11 @@ def test_project_and_agent_contracts_match_components_and_distributions():
                 if rule.get("subject") == "subject" and rule["resource"] == "core-abilities"
             )
         )
-        assert shared <= grants and grants.isdisjoint(old)
+        assert shared | directed <= grants and grants.isdisjoint(old)
+        assert {"message_send", "message_get"}.isdisjoint(grants)
+        if "services" in load(path) and isinstance(load(path)["services"], dict):
+            binding = load(path)["services"]["core-abilities"]["bindings"]["message"]
+            assert binding == {"path": "/scheme/message/default", "scheme": "message"}
         assert {
             "agent_start",
             "agent_stop",

@@ -22,14 +22,17 @@ actions = [
     "register_executor", "admit_executor", "withdraw_executor",
 ]
 
-[providers.core-abilities.schemes.project-room-messages]
-contract = "ghrah.project-room-messages/v1"
-actions = ["room_message_append", "room_transcript_read", "room_branch_check",
-           "room_history_archive", "room_input_respond", "room_model_attachment"]
+[providers.core-abilities.schemes.message]
+contract = "ghrah.core.message/v1"
+actions = [
+    "message_send", "message_get", "message_send_from", "message_get_sent", "message_commit_managed",
+    "room_message_append", "room_transcript_read", "room_branch_check", "room_history_archive",
+    "room_input_respond", "room_model_attachment",
+]
 
-[providers.core-abilities.bindings.project-room-messages]
-path = "/scheme/message/project-room"
-scheme = "project-room-messages"
+[providers.core-abilities.bindings.message]
+path = "/scheme/message/default"
+scheme = "message"
 scope = "system"
 namespace = "system"
 
@@ -56,8 +59,7 @@ actions = [
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "project_agent_branch_default", "project_agent_branch_directory",
-    "project_agent_message_send", "project_agent_message_get",
-    "project_agent_managed_message_commit", "project_model_input",
+    "project_model_input",
 ]
 
 [providers.core-abilities.bindings.agent]

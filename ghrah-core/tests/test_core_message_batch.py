@@ -147,3 +147,26 @@ def test_text_blocks_without_room_keep_original_shape_and_replay_after_restart(t
         with pytest.raises(CoreError) as conflict:
             core.messages.accept_external_many("timer", targets, other)
         assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+
+
+def test_room_projection_failure_rolls_back_delivery_without_affecting_plain_messages(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        target = _target(core, "甲")
+        request = Submission("same", "测试")
+        with closing(sqlite3.connect(database)) as db:
+            columns = {r[1] for r in db.execute("PRAGMA table_info(messages)")}
+            assert columns.isdisjoint({"project_id", "room_id", "room_explicit_target"})
+            db.execute("""
+                CREATE TRIGGER unavailable BEFORE INSERT ON room_message_links
+                BEGIN SELECT RAISE(ABORT, 'link unavailable'); END
+            """)
+            with pytest.raises(sqlite3.IntegrityError, match="link unavailable"):
+                core.messages.accept_external_many(
+                    "viewer", (target,), request, room=RoomAddress("project", "room")
+                )
+            for table in ("messages", "deliveries", "turns"):
+                assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+            plain = core.messages.accept_external("viewer", target, request)
+            assert plain.created and plain.turn.message.room is None
+            assert db.execute("SELECT count(*) FROM room_message_links").fetchone() == (0,)

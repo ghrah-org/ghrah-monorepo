@@ -33,7 +33,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -121,7 +121,7 @@ SCHEMA = (
     """,
     "CREATE UNIQUE INDEX active_agent_run ON agent_runs (agent_id) WHERE active = 1",
     *MESSAGE_SCHEMA,
-    ROOM_HISTORY_SCHEMA,
+    *ROOM_HISTORY_SCHEMA,
     """
     CREATE TABLE ability_packages (
         package TEXT NOT NULL,

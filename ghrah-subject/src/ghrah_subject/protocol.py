@@ -240,7 +240,6 @@ class ProjectProtocol:
             )
             messages = agent_messages.AgentMessages(
                 caller,
-                target,
                 self.agent_access,
                 self._agents,
                 self._rooms,

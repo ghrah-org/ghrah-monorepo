@@ -12,11 +12,12 @@ from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderResult
 
+from ghrah_core.message_management import MOUNT as MOUNT
+
 from .provider_calls import call_provider
 
 TOKEN_BYTES = 32
 ACTION = "room_model_attachment"
-MOUNT = "/scheme/message/project-room"
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,11 +6,12 @@ from aiohttp import web
 from fixture_manifest import load_manifest
 from ghrah.core import open_core
 from ghrah_core.agent_management import ACTIONS
-from ghrah_core.messages import Submission
 from ghrah_kernel.client import RemoteError
 from test_core_runtime import ROOT, _core_host
 
 PATH = "/scheme/agent/default"
+MESSAGES = "/scheme/message/default"
+MESSAGE_ACTIONS = ["message_send", "message_get"]
 CREATE = {
     "name": "问答",
     "request_id": "one",
@@ -57,6 +58,15 @@ actions = ["execute"]
         str(ROOT / entry)
         for entry in ("ghrah-kernel/component.toml", "ghrah-core/core-management.toml")
     ]
+    grants = [
+        *ACTIONS,
+        *MESSAGE_ACTIONS,
+        "room_message_append",
+        "message_commit_managed",
+        "ability_grant",
+        "ability_bind",
+        "admit",
+    ]
     manifest = tmp_path / "agents.toml"
     manifest.write_text(f"""
 schema = 1
@@ -72,11 +82,11 @@ model_name = "demo"
 [[access]]
 subject = "operator"
 resource = "core-abilities"
-actions = {json.dumps([*ACTIONS, "ability_grant", "ability_bind", "admit"])}
+actions = {json.dumps(grants)}
 [[access]]
 subject = "responder"
 resource = "core-abilities"
-actions = {json.dumps(ACTIONS)}
+actions = {json.dumps([*ACTIONS, *MESSAGE_ACTIONS])}
 """)
     return load_manifest(manifest)
 
@@ -206,24 +216,37 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
                 change | {"request_id": "stale"},
                 "BRANCH_HEAD_CONFLICT",
             )
-        with open_core(database) as core:
-            target = core.messages.default_target(agent)
-            turn = core.messages.accept_external("test", target, Submission("request", "你好")).turn
+            messages = await caller.open(MESSAGES)
+            payload = {
+                "client_request_id": "request",
+                "targets": [branch],
+                "blocks": [{"type": "text", "text": "你好"}],
+            }
+            receipt = await caller.call(messages, "message_send", payload)
+            assert receipt["created"] and receipt["deliveries"][0]["state"] == "pending"
+            query = {"message_id": receipt["message_id"]}
         async with _core_host(distribution) as (_, connect):
             caller = await connect("operator", "peer")
             handle = await caller.open(PATH)
             assert await caller.call(handle, "agent_create", CREATE) == result
+            messages = await caller.open(MESSAGES)
+            replay = await caller.call(messages, "message_send", payload)
+            assert replay == receipt | {"created": False}
             await caller.call(
                 handle,
                 "agent_start",
                 {"agent_id": agent, "instance_id": "run", "expected_revision": 0},
             )
             async with asyncio.timeout(5):
-                while (
-                    not requests
-                    or (await caller.call(handle, "agent_get", {"agent_id": agent}))["active_turns"]
-                ):
+                while True:
+                    turn = (await caller.call(messages, "message_get", query))["turn"]
+                    if turn["state"] == "completed":
+                        break
                     await asyncio.sleep(0.01)
+            assert turn["turn_id"] == receipt["deliveries"][0]["turn_id"]
+            assert turn["blocks"] == payload["blocks"]
+            assert turn["reply"]["text"] == "已完成"
+            assert not {"room_id", "project_id"} & turn.keys()
     finally:
         await server.cleanup()
     assert len(requests) == 1
@@ -231,5 +254,67 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
     assert requests[0]["temperature"] == 0.3
     assert requests[0]["tools"][0]["function"]["name"] == "info"
     with open_core(database) as core:
-        assert core.messages.turn(agent, turn.turn_id).reply.text == "已完成"
+        assert core.messages.turn(agent, turn["turn_id"]).reply.text == "已完成"
         assert core.agents.get(agent).instance_id is None
+
+
+async def test_external_message_batch_is_atomic_and_scoped_to_caller(tmp_path):
+    distribution = _distribution(tmp_path, "http://127.0.0.1:1/unused")
+    async with _core_host(distribution) as (_, connect):
+        caller = await connect("operator", "peer")
+        peer = await connect("responder", "peer")
+        messages = await caller.open(MESSAGES)
+        other = await peer.open(MESSAGES)
+        for action in ("room_message_append", "message_commit_managed"):
+            with pytest.raises(RemoteError):
+                await caller.open(MESSAGES, actions=[action])
+
+        async def create(client, name):
+            handle = await client.open(PATH)
+            agent = await client.call(handle, "agent_create", {"name": name, "request_id": name})
+            target = {"agent_id": agent["agent_id"]}
+            status = await client.call(handle, "agent_get", target)
+            return target | {"branch_id": status["default_branch_id"]}
+
+        first = await create(caller, "first")
+        second = await create(caller, "second")
+        foreign = await create(peer, "first")
+        payload = {
+            "client_request_id": "shared",
+            "targets": [first, second],
+            "text": "通知",
+            "kind": "notification",
+        }
+        for invalid, code in (
+            ({"sender_id": "forged"}, "INVALID_ARGUMENT"),
+            ({"targets": [first, foreign]}, "AGENT_NOT_FOUND"),
+            ({"targets": [first, second | {"branch_id": first["branch_id"]}]}, "BRANCH_NOT_FOUND"),
+            ({"targets": [first, first]}, "INVALID_ARGUMENT"),
+            ({"kind": "response"}, "INVALID_ARGUMENT"),
+            (
+                {"text": "", "blocks": [{"type": "file", "attachment_id": "a" * 32}]},
+                "INVALID_ARGUMENT",
+            ),
+        ):
+            await _reject(caller, messages, "message_send", payload | invalid, code)
+        sent = await caller.call(messages, "message_send", payload)
+        assert sent["created"] and len(sent["deliveries"]) == 2
+        assert [d["agent_id"] for d in sent["deliveries"]] == [
+            first["agent_id"],
+            second["agent_id"],
+        ]
+        for change in ({"targets": [second, first]}, {"kind": "request"}, {"text": "已修改"}):
+            await _reject(
+                caller, messages, "message_send", payload | change, "IDEMPOTENCY_CONFLICT"
+            )
+        lookup = {"message_id": sent["message_id"]}
+        batch = await caller.call(messages, "message_get", lookup)
+        assert "turn" not in batch and batch["deliveries"] == sent["deliveries"]
+        delivery = sent["deliveries"][1]
+        single = await caller.call(
+            messages, "message_get", lookup | {"delivery_id": delivery["delivery_id"]}
+        )
+        assert single["turn"]["turn_id"] == delivery["turn_id"]
+        await _reject(peer, other, "message_get", lookup, "MESSAGE_NOT_FOUND")
+        own = await peer.call(other, "message_send", payload | {"targets": [foreign]})
+        assert own["created"] and own["message_id"] != sent["message_id"]

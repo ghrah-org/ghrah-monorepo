@@ -11,16 +11,11 @@ from ghrah.communication.records import (
     BranchTarget,
     MessageBatchReceipt,
     MessageKind,
-    RoomAddress,
-    RoomTarget,
-    TurnRecord,
 )
 from ghrah.communication.submission import InputError, Submission
 from ghrah.errors import CoreError
 from ghrah.persistence.branch_management_schema import require_writable_branch
 from ghrah.validation import identifier
-
-type MessageTarget = BranchTarget | RoomTarget
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,24 +52,23 @@ class MessageAcceptance:
     def accept(
         self,
         sender: Sender,
-        targets: tuple[MessageTarget, ...],
+        targets: tuple[BranchTarget, ...],
         submission: Submission,
         kind: MessageKind,
-        room: RoomAddress | None = None,
         *,
         allow_new: bool = True,
     ) -> MessageBatchReceipt:
         """由调用者持有事务，回放原请求或原子受理所有分支。"""
         if kind not in (MessageKind.REQUEST, MessageKind.NOTIFICATION):
             raise CoreError("INVALID_ARGUMENT", "只可发送请求或通知")
-        if room is None and any(block.type != "text" for block in submission.blocks):
-            raise InputError("INVALID_ARGUMENT", "附件引用需要 Room 作用域")
-        if not targets or len(set(targets)) != len(targets):
-            raise InputError("INVALID_ARGUMENT", "接收目标不能为空或重复")
-        room_targets = tuple(target for target in targets if isinstance(target, RoomTarget))
-        if room_targets and (room is None or len(targets) != 1):
-            raise InputError("INVALID_ARGUMENT", "Room 成员地址需要单个接收目标")
-        explicit = bool(room_targets and room_targets[0].explicit)
+        if not targets or any(not isinstance(t, BranchTarget) for t in targets):
+            raise InputError("INVALID_ARGUMENT", "新投递需要明确的 Branch 地址")
+        for target in targets:
+            identifier(target.agent_id, "接收 Agent 标识")
+            identifier(target.branch_id, "分支标识")
+        addresses = tuple((t.agent_id, t.branch_id) for t in targets)
+        if len(set(addresses)) != len(addresses):
+            raise InputError("INVALID_ARGUMENT", "接收目标不能重复")
         previous = self._db.execute(
             TURN_VIEW
             + """WHERE m.sender_is_agent = ? AND m.sender_id = ? AND m.client_request_id = ?
@@ -87,42 +81,21 @@ class MessageAcceptance:
             source = (message.sender_branch_id, message.sender_turn_id)
             if (
                 source != (sender.branch_id, sender.turn_id)
-                or (message.text, message.kind, message.room, message.blocks)
-                != (submission.text, kind, room, submission.blocks)
-                or bool(previous[0]["room_explicit_target"]) != explicit
-                or len(turns) != len(targets)
-                or not all(self._matches(turn, target) for turn, target in zip(turns, targets))
+                or (message.text, message.kind, message.blocks)
+                != (submission.text, kind, submission.blocks)
+                or tuple((t.delivery.agent_id, t.delivery.branch_id) for t in turns) != addresses
             ):
                 raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
             return MessageBatchReceipt(turns, False)
         if not allow_new:
-            code = "ROOM_READ_ONLY" if room is not None else "TARGET_READ_ONLY"
-            raise InputError(code, "该接收者当前无法接收新消息")
-        addresses = tuple(self._resolve(target) for target in targets)
-        if len(set(addresses)) != len(addresses):
-            raise InputError("INVALID_ARGUMENT", "接收目标解析到同一分支")
-        for agent_id, branch_id in addresses:
-            require_live_agent(self._db, agent_id)
-            require_writable_branch(self._db, branch_id)
+            raise InputError("TARGET_READ_ONLY", "该接收者当前无法接收新消息")
+        for target in targets:
+            require_branch(self._db, target)
+            require_live_agent(self._db, target.agent_id)
+            require_writable_branch(self._db, target.branch_id)
         if sender.is_agent:
             require_live_agent(self._db, sender.sender_id)
-        return self._insert(sender, addresses, submission, kind, room, explicit)
-
-    def _resolve(self, target: MessageTarget) -> tuple[str, str]:
-        if isinstance(target, BranchTarget | RoomTarget):
-            require_branch(self._db, BranchTarget(target.agent_id, target.branch_id))
-            return target.agent_id, target.branch_id
-        raise InputError("INVALID_ARGUMENT", "新投递需要明确的 Branch 地址")
-
-    def _matches(self, turn: TurnRecord, target: MessageTarget) -> bool:
-        delivery = turn.delivery
-        if delivery.agent_id != target.agent_id:
-            return False
-        if isinstance(target, BranchTarget):
-            return delivery.branch_id == target.branch_id
-        if isinstance(target, RoomTarget):
-            return not target.explicit or delivery.branch_id == target.branch_id
-        return False
+        return self._insert(sender, addresses, submission, kind)
 
     def _insert(
         self,
@@ -130,16 +103,14 @@ class MessageAcceptance:
         addresses: tuple[tuple[str, str], ...],
         submission: Submission,
         kind: MessageKind,
-        room: RoomAddress | None,
-        explicit: bool,
     ) -> MessageBatchReceipt:
         message_id = uuid4().hex
         self._db.execute(
             """
             INSERT INTO messages (message_id, sender_id, sender_is_agent,
                                   sender_branch_id, sender_turn_id, client_request_id,
-                                  text, kind, project_id, room_id, blocks, room_explicit_target)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  text, kind, blocks)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 message_id,
@@ -150,10 +121,7 @@ class MessageAcceptance:
                 submission.client_request_id,
                 submission.text,
                 kind,
-                room.project_id if room else None,
-                room.room_id if room else None,
                 json.dumps([block.wire() for block in submission.blocks], ensure_ascii=False),
-                explicit,
             ),
         )
         for address in addresses:

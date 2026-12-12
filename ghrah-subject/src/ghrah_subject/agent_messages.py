@@ -1,11 +1,7 @@
 """在 Project 授权边界转交受管 Agent 的定向消息。"""
 
-from ghrah_core.project_runtime.contracts import (
-    CORE_GET,
-    CORE_MANAGED_SEND,
-    CORE_SEND,
-    MANAGED_SEND,
-)
+from ghrah_core.message_management import COMMIT, GET_SENT, MOUNT, SEND_FROM
+from ghrah_core.project_runtime.contracts import MANAGED_SEND
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
@@ -30,12 +26,11 @@ class AgentMessages:
     def __init__(
         self,
         caller: KernelClient,
-        path: str,
         access: ProjectAgentAccess,
         agents: AgentStore,
         rooms: Rooms,
     ) -> None:
-        self._caller, self._path, self._access, self._agents = caller, path, access, agents
+        self._caller, self._access, self._agents = caller, access, agents
         self._rooms = rooms
 
     async def send(
@@ -56,8 +51,8 @@ class AgentMessages:
         return await call_message_port(
             self._caller,
             context,
-            self._path,
-            CORE_SEND,
+            MOUNT,
+            SEND_FROM,
             {
                 "agent_id": sender["agent_id"],
                 "instance_id": sender["instance_id"],
@@ -93,8 +88,8 @@ class AgentMessages:
         return await call_message_port(
             self._caller,
             context,
-            self._path,
-            CORE_MANAGED_SEND,
+            MOUNT,
+            COMMIT,
             {"address": address, "arguments": arguments},
         )
 
@@ -106,8 +101,8 @@ class AgentMessages:
         return await call_message_port(
             self._caller,
             context,
-            self._path,
-            CORE_GET,
+            MOUNT,
+            GET_SENT,
             {
                 "agent_id": sender["agent_id"],
                 "instance_id": sender["instance_id"],

@@ -53,16 +53,25 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
             )
             with closing(sqlite3.connect(tmp_path / "subject/project.sqlite3")) as db:
                 db.execute(
-                    "CREATE TRIGGER fail_receipt BEFORE INSERT ON room_turns "
+                    "CREATE TRIGGER fail_receipt BEFORE UPDATE ON room_turns "
                     "BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END"
                 )
                 await call(messages, request, expected_error="STORAGE_UNAVAILABLE")
                 db.execute("DROP TRIGGER fail_receipt")
+                switched = await call(
+                    "/api/project-room/default-branch",
+                    {**target, "branch_id": other_history.branch_id, "expected_revision": 1},
+                )
+                assert switched["default_branch_id"] != history.branch_id
                 pending = await call(messages, request)
+                assert not pending["created"]
+                assert pending["deliveries"][0]["branch_id"] == history.branch_id
                 assert db.execute(
-                    "SELECT room_id, turn_id FROM room_turns WHERE agent_id = ?",
+                    "SELECT room_id, turn_id, message_id FROM room_turns WHERE agent_id = ?",
                     (agent["agent_id"],),
-                ).fetchall() == [(room.room_id, pending["deliveries"][0]["turn_id"])]
+                ).fetchall() == [
+                    (room.room_id, pending["deliveries"][0]["turn_id"], pending["message_id"])
+                ]
             await call(delete_route, delete, expected_error="AGENT_BUSY")
             await call("project/project-agent-start", agent)
             await _wait_state(core, pending["deliveries"][0]["turn_id"], "completed")

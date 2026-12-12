@@ -191,7 +191,7 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
 
 
 async def test_internal_managed_send_rejects_noncore_even_with_well_formed_payload():
-    manager = AgentMessages(None, "/core", None, None, None)
+    manager = AgentMessages(None, None, None, None)
     for caller in ("observer", "project-agent-runtime"):
         context = SimpleNamespace(principal=Subject("ghrah", caller, "service").ref)
         with pytest.raises(SubjectError) as exception:
