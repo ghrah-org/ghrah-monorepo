@@ -58,3 +58,17 @@ async def test_remaining_history_can_be_compacted_again_after_a_large_tool_resul
         result,
     ]
     assert model.measure_input(state.inputs, (), "next").fits_model_context
+
+
+def test_history_selection_keeps_supplements_with_their_trigger():
+    from ghrah.agents.managed_compaction import HistoryPrefix
+
+    inputs = [
+        Message("user", "已有摘要"),
+        Message("user", "原始输入"),
+        Message("user", "补充"),
+        Message("assistant", "共同回复"),
+    ]
+    for index in range(4):
+        inputs.extend([Message("user", str(index)), Message("assistant", "近期")])
+    assert HistoryPrefix(1, len(inputs)).summarizable(inputs) == [(4, "原始输入\n补充", "共同回复")]

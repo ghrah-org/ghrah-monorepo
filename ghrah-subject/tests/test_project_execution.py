@@ -161,6 +161,23 @@ async def _create_agent(call, workspace: Path | None):
     return scope, rooms
 
 
+async def _wait_delivery(
+    database: Path, delivery_id: str, expected: str | None = None
+) -> str | None:
+    """按受理回执等待投递达到指定状态，未指定状态时等到首次消费。"""
+    async with asyncio.timeout(6):
+        with closing(sqlite3.connect(database, isolation_level=None, timeout=0.25)) as reader:
+            while True:
+                row = reader.execute(
+                    """SELECT state, turn_id FROM deliveries
+                       LEFT JOIN delivery_consumptions USING(delivery_id) WHERE delivery_id=?""",
+                    (delivery_id,),
+                ).fetchone()
+                if row and (row[0] == expected if expected else row[1] is not None):
+                    return row[1]
+                await asyncio.sleep(0.025)
+
+
 async def _wait_state(database: Path, turn_id: str, expected: str) -> None:
     async with asyncio.timeout(6):
         with closing(sqlite3.connect(database, isolation_level=None, timeout=0.25)) as reader:
@@ -307,7 +324,7 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
                     Submission(f"request-{count}", text),
                     room=room,
                 )
-                turns[text] = receipt.turns[0].turn_id
+                turns[text] = receipt.deliveries[0].delivery.delivery_id
 
         async with _edition(manifest, environment) as call:
             assert await call("instance-storage") == storage
@@ -315,12 +332,12 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
             await asyncio.wait_for(started.wait(), 10)
             assert first["phase"] == "ready"
             await call("project/project-agent-stop", scope)
-            await _wait_state(db, turns["等待停止"], "interrupted")
-            await _wait_state(db, turns["重启继续"], "pending")
+            await _wait_delivery(db, turns["等待停止"], "interrupted")
+            await _wait_delivery(db, turns["重启继续"], "pending")
             release.set()
             replacement = await call("project/project-agent-start", scope)
             assert replacement["instance_id"] != first["instance_id"]
-            await _wait_state(db, turns["重启继续"], "completed")
+            await _wait_delivery(db, turns["重启继续"], "completed")
             usage = await call("project/project-agent-usage", {**scope, "window": "all"})
             assert usage["totals"] == {
                 "calls": 4,
@@ -354,8 +371,8 @@ async def test_managed_project_agent_calls_http_model_and_settles_room_deliverie
         ]
         with open_core(db) as core:
             outcomes = {
-                prompt: core.messages.turn(scope["agent_id"], turn_id)
-                for prompt, turn_id in turns.items()
+                prompt: core.messages.delivery(scope["agent_id"], delivery_id)
+                for prompt, delivery_id in turns.items()
             }
             assert outcomes["甲二"].reply.text == "模型回复：甲二"
             assert outcomes["失败"].delivery.error == "MODEL_RATE_LIMITED"
@@ -507,7 +524,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             initial = await send("共同基点")
             (original,) = initial["deliveries"]
             assert original["branch_id"] == main["branch_id"] and "session_id" not in original
-            await _wait_state(database, original["turn_id"], "completed")
+            original_turn = await _wait_delivery(database, original["delivery_id"], "completed")
             assert requests["共同基点"] == [first_prompt, "共同基点"]
             assert model_parameters["共同基点"] == {
                 "model": "future",
@@ -525,8 +542,8 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             (later_main,) = (await send("基点以后的主线"))["deliveries"]
             other_receipt = await send("另一个 Room", other_room)
             (other_delivery,) = other_receipt["deliveries"]
-            for delivery in (later_main, other_delivery):
-                await _wait_state(database, delivery["turn_id"], "completed")
+            await _wait_delivery(database, later_main["delivery_id"], "completed")
+            other_turn = await _wait_delivery(database, other_delivery["delivery_id"], "completed")
             assert (await member(call, room_b.room_id))["default_branch_id"] == (
                 other_delivery["branch_id"]
             )
@@ -565,11 +582,19 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
 
             replay = await send("共同基点")
             assert not replay["created"] and replay["message_id"] == initial["message_id"]
-            assert replay["deliveries"] == [{**original, "state": "completed"}]
+            assert replay["deliveries"] == [
+                {
+                    **original,
+                    "state": "completed",
+                    "turn_id": original_turn,
+                    "iteration": 0,
+                    "position": 0,
+                }
+            ]
             for text in ("派生第一轮", "派生第二轮"):
                 (delivery,) = (await send(text))["deliveries"]
                 assert delivery["branch_id"] == branch_id
-                await _wait_state(database, delivery["turn_id"], "completed")
+                await _wait_delivery(database, delivery["delivery_id"], "completed")
             assert model_parameters["派生第二轮"] == {
                 "model": "future-branch-endpoint",
                 "temperature": 0.8,
@@ -588,7 +613,7 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
             (main_delivery,) = (await send("显式发送给主线", branch_id=original["branch_id"]))[
                 "deliveries"
             ]
-            await _wait_state(database, main_delivery["turn_id"], "completed")
+            await _wait_delivery(database, main_delivery["delivery_id"], "completed")
             assert main_delivery["branch_id"] == original["branch_id"]
             await call(
                 route,
@@ -632,7 +657,15 @@ async def test_room_branch_switch_replays_original_and_model_uses_only_fork_ance
                 },
             )
             assert not restored["created"] and restored["message_id"] == other_receipt["message_id"]
-            assert restored["deliveries"] == [{**other_delivery, "state": "completed"}]
+            assert restored["deliveries"] == [
+                {
+                    **other_delivery,
+                    "state": "completed",
+                    "iteration": 0,
+                    "position": 0,
+                    "turn_id": other_turn,
+                }
+            ]
             assert (await member(call, room_b.room_id))["default_branch_id"] == (
                 other_delivery["branch_id"]
             )

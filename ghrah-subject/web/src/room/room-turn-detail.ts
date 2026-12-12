@@ -14,7 +14,7 @@ export async function readTurnDetail(
     const result = await host.request("/api/project-room/transcript", "POST", {
       body: {
         project_id: room.projectId, room_id: room.roomId,
-        detail: { agent_id: turn.agent_id, turn_id: turn.turn_id, offset, version },
+        detail: { agent_id: turn.agent_id, delivery_id: turn.delivery_id, offset, version },
       },
       signal,
     });
@@ -32,7 +32,7 @@ export async function readTurnDetail(
     offset += bytes.length;
   }
   const detail: unknown = JSON.parse(chunks.join(""));
-  if (!isTurnData(detail) || detail.turn_id !== turn.turn_id || detail.agent_id !== turn.agent_id)
+  if (!isTurnData(detail) || detail.delivery_id !== turn.delivery_id || detail.agent_id !== turn.agent_id)
     throw new TypeError("轮次详情与所请求的记录不符");
   return detail;
 }

@@ -218,7 +218,8 @@ export default defineComponent({
             || !Array.isArray(receipt.deliveries) || receipt.deliveries.length !== 1
             || !receipt.deliveries.some((delivery: unknown) => record(delivery)
               && delivery.agent_id === agent_id && (!branch_id || delivery.branch_id === branch_id)
-              && typeof delivery.turn_id === "string")) {
+              && typeof delivery.delivery_id === "string"
+              && (delivery.turn_id === null || typeof delivery.turn_id === "string"))) {
           throw new TypeError("无法确认 Room 投递回执");
         }
         const target = receipt.branch_head;

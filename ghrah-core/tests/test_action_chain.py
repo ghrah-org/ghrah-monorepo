@@ -53,7 +53,7 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
 
         turn = await core.run_next(run, Model())
         assert turn.reply.text == "已完成"
-        assert turn.turn_id == accepted.turn.turn_id
+        assert turn.delivery.delivery_id == accepted.item.delivery.delivery_id
         (branch,) = core.action_chains.branches(agent_id)
         assert branch.name == "main"
         newest = core.action_chains.history(agent_id, branch.branch_id, limit=3)
@@ -164,7 +164,7 @@ async def test_retired_instance_cannot_append_late_tool_return(tmp_path):
 
     with open_core(database) as core:
         (branch,) = core.action_chains.branches(agent.agent_id)
-        result = core.messages.turn(agent.agent_id, accepted.turn.turn_id)
+        result = core.messages.delivery(agent.agent_id, accepted.item.delivery.delivery_id)
         assert result.delivery.state == DeliveryState.INTERRUPTED
         nodes = core.action_chains.history(agent.agent_id, branch.branch_id)
         events = core.action_chains.events.history(agent.agent_id)

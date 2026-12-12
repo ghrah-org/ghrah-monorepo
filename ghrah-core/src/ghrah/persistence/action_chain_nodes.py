@@ -282,7 +282,7 @@ class ActionNodes:
             ).fetchall()
             if kind == "root":
                 record_root_configuration(self._db, agent_id, row[0])
-            elif kind == "message_adopted":
+            elif kind == "message_adopted" and parent == turn_parent(self._db, turn_id):
                 assert parent is not None
                 record_message_configuration(self._db, agent_id, branch_id, parent, row[0])
         return row[0]

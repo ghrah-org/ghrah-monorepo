@@ -52,9 +52,10 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       const { deliveries: [delivery] } = await call("project-room/messages", {
         ...identity, room_id, text, client_request_id: crypto.randomUUID(),
       });
-      await expect.poll(async () => (await call("project-room/transcript", { project_id, room_id }))
-        .turns.find((turn: { turn_id: string }) => turn.turn_id === delivery.turn_id)?.state).toBe("completed");
-      return delivery.turn_id as string;
+      const read = async () => (await call("project-room/transcript", { project_id, room_id }))
+        .turns.find((turn: { delivery_id: string }) => turn.delivery_id === delivery.delivery_id);
+      await expect.poll(read).toMatchObject({ state: "completed", turn_id: expect.any(String) });
+      return (await read()).turn_id as string;
     }
     const firstTurn = await send("停止前执行");
     const scope = { ...identity, room_id, branch_id: default_branch_id };
@@ -153,7 +154,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     expect(delivered.deliveries[0].branch_id).toBe(forkId);
     expect(delivered.branch_head).toEqual({ branch_id: forkId, head_node_id: expect.any(String) });
     await expect.poll(async () => (await call("project-room/transcript", { project_id, room_id }))
-      .turns.find((turn: { turn_id: string }) => turn.turn_id === delivered.deliveries[0].turn_id)?.state).toBe("completed");
+      .turns.find((turn: { delivery_id: string }) => turn.delivery_id === delivered.deliveries[0].delivery_id)?.state).toBe("completed");
 
     await chain.getByText("分支操作", { exact: true }).click();
     await chain.getByRole("button", { name: "重命名分支" }).click();

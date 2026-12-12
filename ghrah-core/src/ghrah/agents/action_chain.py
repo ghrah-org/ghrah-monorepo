@@ -16,7 +16,7 @@ from ghrah.agents.chain_inspection import ChainInspection
 from ghrah.agents.directory import require_agent
 from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
-from ghrah.communication.records import DeliveryClaim, TurnRecord
+from ghrah.communication.records import DeliveryClaim, DeliveryView, TurnRecord
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_nodes import ActionNode as ActionNode
 from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
@@ -344,9 +344,10 @@ class ActionChains:
             node_id = self.nodes.append(agent_id, branch_id, expected_head, "configuration_changed")
             return self.configurations.record(branch_id, node_id, configuration), True
 
-    def admission_configuration(self, turn: TurnRecord, *, resume: bool) -> BranchConfiguration:
+    def admission_configuration(self, turn: DeliveryView, *, resume: bool) -> BranchConfiguration:
         """为候选轮次读取将使用的配置，保留主分支起点的按需创建。"""
         if resume:
+            assert isinstance(turn, TurnRecord)
             return self.claimed_configuration(turn).configuration
         delivery = turn.delivery
         branch = self._branch(delivery.agent_id, delivery.branch_id)

@@ -18,12 +18,15 @@ from ghrah.communication.acceptance import (
     Sender,
     require_branch,
 )
+from ghrah.communication.consumption import candidates, consume
 from ghrah.communication.dispatch import claim_next, model_candidate, scheduling_status
 from ghrah.communication.human_input import HumanInputs
 from ghrah.communication.managed_messages import send_managed
 from ghrah.communication.queries import (
     TURN_VIEW,
     RoomToolStatus,
+    delivery_view,
+    read_delivery,
     read_turn,
     recent_turns,
     room_tool_statuses,
@@ -35,6 +38,7 @@ from ghrah.communication.records import (
     BranchTarget,
     DeliveryClaim,
     DeliveryRecord,
+    DeliveryView,
     MessageBatchReceipt,
     MessageKind,
     MessageReceipt,
@@ -70,7 +74,8 @@ class MessageService:
     ) -> MessageReceipt:
         """向明确分支受理来自宿主已验证身份的外部请求。"""
         receipt = self.accept_external_many(sender_id, (target,), submission)
-        return MessageReceipt(receipt.turns[0], receipt.created)
+        (item,) = receipt.deliveries
+        return MessageReceipt(item, receipt.created)
 
     def accept_external_many(
         self,
@@ -88,23 +93,29 @@ class MessageService:
             raise InputError("INVALID_ARGUMENT", "附件引用需要已验证的来源")
         with transaction(self._db):
             receipt = self._acceptance.accept(
-                Sender(sender_id), tuple(targets), submission, kind, allow_new=allow_new
+                Sender(sender_id), tuple(targets), submission, kind, allow_new=allow_new, room=room
             )
             return link_message(self._db, receipt, room)
 
-    def external_message(self, sender_id: str, message_id: str) -> tuple[TurnRecord, ...]:
+    def external_message(
+        self, sender_id: str, message_id: str | None, *, delivery_id: str | None = None
+    ) -> tuple[DeliveryView, ...]:
         """仅向原外部发送者返回该条消息的投递与回复。"""
         identifier(sender_id, "外部发送者标识")
-        identifier(message_id, "消息标识")
+        if message_id is None:
+            identifier(delivery_id, "投递标识")
+            where, key = "d.delivery_id = ?", delivery_id
+        else:
+            identifier(message_id, "消息标识")
+            where, key = "m.message_id = ?", message_id
         rows = self._db.execute(
             TURN_VIEW
-            + """ WHERE m.sender_is_agent = 0 AND m.sender_id = ?
-                         AND m.message_id = ? ORDER BY d.sequence""",
-            (sender_id, message_id),
+            + f" WHERE m.sender_is_agent=0 AND m.sender_id=? AND {where} ORDER BY d.sequence",
+            (sender_id, key),
         ).fetchall()
         if not rows:
             raise CoreError("MESSAGE_NOT_FOUND", "没有该调用者发出的消息")
-        return tuple(turn_record(row) for row in rows)
+        return tuple(delivery_view(row) for row in rows)
 
     def send_from(
         self,
@@ -132,7 +143,7 @@ class MessageService:
         """在同一 Core 事务提交持久消息并留下逻辑调用回执。"""
         return send_managed(self._db, self._acceptance, abilities, principal, address, arguments)
 
-    def sent_message(self, run: AgentRun, message_id: str) -> tuple[TurnRecord, ...]:
+    def sent_message(self, run: AgentRun, message_id: str) -> tuple[DeliveryView, ...]:
         """活动发送者按消息标识读回自己的投递和回复。"""
         require_run(self._db, run)
         identifier(message_id, "消息标识")
@@ -144,11 +155,11 @@ class MessageService:
         ).fetchall()
         if not rows:
             raise CoreError("MESSAGE_NOT_FOUND", "没有该 Agent 发出的消息")
-        return tuple(turn_record(row) for row in rows)
+        return tuple(delivery_view(row) for row in rows)
 
     def room_turns(
         self, room: RoomAddress, *, before: int | None = None, after: int = 0, limit: int = 20
-    ) -> tuple[TurnRecord, ...]:
+    ) -> tuple[DeliveryView, ...]:
         """从最新向前读取 Room 的真实投递，游标排除已见记录。"""
         return recent_turns(self._db, room, before, limit, after=after)
 
@@ -166,13 +177,17 @@ class MessageService:
         """读取当前 Room 中这些轮次的受管工具状态。"""
         return room_tool_statuses(self._db, room, turn_ids)
 
+    def delivery(self, agent_id: str, delivery_id: str) -> DeliveryView:
+        """读取尚在排队或已被轮次采用的投递。"""
+        return read_delivery(self._db, agent_id, delivery_id)
+
     def turn(self, agent_id: str, turn_id: str) -> TurnRecord:
         """读取指定接收 Agent 的轮次，离线时也可查询。"""
         return read_turn(self._db, agent_id, turn_id)
 
     def branch_turns(
         self, target: BranchTarget, room: RoomAddress | None, *, before: int | None, limit: int
-    ) -> tuple[TurnRecord, ...]:
+    ) -> tuple[DeliveryView, ...]:
         """按分支与渠道读取轮次以及可见的派生历史。"""
         require_branch(self._db, target)
         return recent_turns(
@@ -185,7 +200,7 @@ class MessageService:
 
     def branch_mailbox(
         self, target: BranchTarget, *, after: int = 0, limit: int = 30
-    ) -> tuple[TurnRecord, ...]:
+    ) -> tuple[DeliveryView, ...]:
         """按持久受理顺序读取指定分支的投递及回执。"""
         require_branch(self._db, target)
         validate_page(after, limit)
@@ -195,11 +210,11 @@ class MessageService:
                            ORDER BY d.sequence LIMIT ?""",
             (target.agent_id, target.branch_id, after, limit),
         )
-        return tuple(turn_record(row) for row in rows)
+        return tuple(delivery_view(row) for row in rows)
 
     def sent(
         self, source: BranchTarget, *, after: int = 0, limit: int = 30
-    ) -> tuple[TurnRecord, ...]:
+    ) -> tuple[DeliveryView, ...]:
         """读取指定分支发出的请求、通知和关联回复。"""
         require_branch(self._db, source)
         validate_page(after, limit)
@@ -212,7 +227,7 @@ class MessageService:
         """,
             (source.agent_id, source.branch_id, after, limit),
         )
-        return tuple(turn_record(row) for row in rows)
+        return tuple(delivery_view(row) for row in rows)
 
     def claim(
         self,
@@ -356,8 +371,27 @@ class MessageService:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""
         return require_claim(self._db, claim)
 
+    def supplements(self, claim: DeliveryClaim) -> tuple[DeliveryView, ...]:
+        """读取当前领取允许采用的补充，预算预检期间不改变投递状态。"""
+        return candidates(self._db, self.require_claim(claim))
+
+    def consume_supplements(
+        self,
+        claim: DeliveryClaim,
+        delivery_ids: tuple[str, ...],
+        *,
+        iteration: int,
+        expected_head: str,
+    ) -> str:
+        """在当前领取下记录补充及其采用顺序，返回新的分支头。"""
+        return consume(self._db, self.action_chains, claim, delivery_ids, iteration, expected_head)
+
     def context(self, claim: DeliveryClaim) -> tuple[Message, ...]:
         """读取本轮基点可见的近期对话。"""
+        return self.history_inputs(claim)[0]
+
+    def history_inputs(self, claim: DeliveryClaim) -> tuple[tuple[Message, ...], int]:
+        """同时读取历史与原文起点，避免把独立摘要算作某一轮的用户补充。"""
         return turn_context(self._db, self.require_claim(claim))
 
     def complete(

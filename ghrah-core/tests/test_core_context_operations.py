@@ -129,7 +129,17 @@ def test_room_deliveries_share_agent_head_and_keep_room_receipts_separate(tmp_pa
             "head_node_id": initial_head,
         }
         run = core.agents.attach_run(agent, "runner")
-        core.messages.complete(core.messages.claim(run), "第一轮回复")
+        assert first["deliveries"][0]["turn_id"] is None
+        detail = {
+            "agent_id": agent,
+            "delivery_id": first["deliveries"][0]["delivery_id"],
+            "offset": 0,
+        }
+        assert portal.read(**room_a, detail=detail).value["data"]
+        with pytest.raises(CoreError, match="Room 内没有"):
+            portal.read(**room_b, detail=detail)
+        assert core.messages.branch_control_turn(BranchTarget(agent, branch["branch_id"])) is None
+        finished = core.messages.complete(core.messages.claim(run), "第一轮回复")
         subsequent_head = portal.check_branch(**target).value["head_node_id"]
         assert subsequent_head != initial_head
         second = portal.append(
@@ -149,10 +159,7 @@ def test_room_deliveries_share_agent_head_and_keep_room_receipts_separate(tmp_pa
         ]
         assert [row["text"] for row in portal.read(**room_a).value["turns"]] == ["第一轮"]
         assert [row["text"] for row in portal.read(**room_b).value["turns"]] == ["第二轮"]
-        assert (
-            portal.append(**request).value["deliveries"][0]["turn_id"]
-            == first["deliveries"][0]["turn_id"]
-        )
+        assert portal.append(**request).value["deliveries"][0]["turn_id"] == finished.turn_id
         with pytest.raises(CoreError, match="分支不存在"):
             portal.append(
                 **{**request, "agent_id": other_agent, "client_request_id": "wrong-agent"}

@@ -91,6 +91,10 @@ class DeliveryRecord:
     execution_generation: int = 0
     exclusive: bool = True
     pause_mode: PauseMode | None = None
+    purpose: str = "task"
+    target_turn_id: str | None = None
+    iteration: int | None = None
+    position: int | None = None
 
     @property
     def control_state(self) -> str:
@@ -101,28 +105,36 @@ class DeliveryRecord:
 
 
 @dataclass(frozen=True, slots=True)
-class TurnRecord:
-    """同一轮的受理消息、接收进度和已提交回复。"""
+class DeliveryView:
+    """按投递查询原消息及可选的消费归属。"""
 
-    turn_id: str
+    turn_id: str | None
     message: MessageRecord
     delivery: DeliveryRecord
     reply: MessageRecord | None
 
 
 @dataclass(frozen=True, slots=True)
+class TurnRecord(DeliveryView):
+    """已创建轮次及其唯一的触发投递。"""
+
+    turn_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class MessageReceipt:
     """持久受理结果与是否创建了新消息。"""
 
-    turn: TurnRecord
+    item: DeliveryView
     created: bool
 
 
 @dataclass(frozen=True, slots=True)
 class MessageBatchReceipt:
-    """同一消息各收件者的轮次，顺序与首次受理时一致。"""
+    """同一消息各收件者的投递，顺序与首次受理时一致。"""
 
-    turns: tuple[TurnRecord, ...]
+    message: MessageRecord
+    deliveries: tuple[DeliveryView, ...]
     created: bool
 
 

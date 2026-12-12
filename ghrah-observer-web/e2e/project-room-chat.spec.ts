@@ -266,7 +266,16 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     expect(receipt.deliveries[0]).not.toHaveProperty("session_id");
 
-    const card = room.locator(`.turn-card[data-turn-id="${receipt.deliveries[0].turn_id}"]`);
+    expect(receipt.deliveries[0].turn_id).toBeNull();
+    const consumed = async (address: typeof scope, deliveryId: string) => {
+      const lookup = async () => (await call("project-room/transcript", address)).turns.find(
+        (row: { delivery_id: string }) => row.delivery_id === deliveryId,
+      )?.turn_id;
+      await expect.poll(lookup).toEqual(expect.any(String));
+      return lookup();
+    };
+    const firstTurnId = await consumed(scope, receipt.deliveries[0].delivery_id);
+    const card = room.locator(`.turn-card[data-turn-id="${firstTurnId}"]`);
     await expect(card).toHaveAttribute("data-status", "open");
     await expect.poll(() => prompts).toMatchObject([
       { model: "test-model", messages: [{ content: "项目交谈" }, { content: text }] },
@@ -280,7 +289,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       const detail = management.getByRole("region", { name: "Agent 详情" });
       await expect(detail.getByRole("status").filter({ hasText: "处理中" })).toBeVisible();
       const executing = {
-        busy: true, turn_id: receipt.deliveries[0].turn_id, instance_id: started.instance_id,
+        busy: true, turn_id: firstTurnId, instance_id: started.instance_id,
         executing_branch_id: member.default_branch_id,
       };
       const sessions = detail.getByRole("region", { name: "ActionChain" });
@@ -405,7 +414,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       await expect(headNode).toHaveAttribute("aria-pressed", "true");
       const nodeDetail = chain.getByRole("region", { name: "节点详情" });
       await nodeDetail.getByText("诊断详情", { exact: true }).click();
-      await expect(nodeDetail.getByText(receipt.deliveries[0].turn_id, { exact: true })).toBeVisible();
+      await expect(nodeDetail.getByText(firstTurnId, { exact: true })).toBeVisible();
       await expect(nodeDetail.getByText(started.instance_id, { exact: true })).toBeVisible();
       const offset = () => headNode.evaluate((element) => element.getBoundingClientRect().x
         - element.closest(".ac-canvas-viewport")!.getBoundingClientRect().x);
@@ -474,7 +483,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(card.locator(".tc-reply h3")).toHaveCSS("font-weight", "600");
     const durable = (await call("project-room/transcript", scope)).turns;
     expect(durable).toMatchObject([{
-      turn_id: receipt.deliveries[0].turn_id, message_id: receipt.message_id,
+      turn_id: firstTurnId, message_id: receipt.message_id,
       state: "completed", branch_id: member.default_branch_id, reply: { text: firstReply },
     }]);
     expect(Date.parse(durable[0].submitted_at)).toBeGreaterThan(0);
@@ -530,7 +539,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(card.locator(".tc-reply strong")).toHaveText("已完成实际执行");
     expect((await call("project-room/transcript", scope)).turns).toEqual(durable);
     expect((await readBranch(firstBranch)).turns).toMatchObject([{
-      turn_id: receipt.deliveries[0].turn_id, text, reply: { text: firstReply },
+      turn_id: firstTurnId, text, reply: { text: firstReply },
     }]);
     expect((await readBranch(secondBranch)).turns).toMatchObject([{
       branch_id: secondBranch.branch_id, text: "另一间 Room 的文本", reply: { text: "另一间 Room 的回复" },
@@ -561,7 +570,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const nodeScope = { ...firstChain, branch_id: branch.branch_id, node_id: branch.head_node_id };
     const chainHead = await call(chainPath("node"), nodeScope);
     expect(chainHead).toMatchObject({
-      branch_id: branch.branch_id, kind: "model_replied", settlement: "turn_completed", turn_id: receipt.deliveries[0].turn_id,
+      branch_id: branch.branch_id, kind: "model_replied", settlement: "turn_completed", turn_id: firstTurnId,
     });
     const slice = { ...firstChain, branch_id: branch.branch_id, limit: 1 };
     const latestChain = await call(chainPath("history"), slice);
@@ -603,10 +612,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     await expect(editor).toHaveValue("");
     const explicitTurn = {
-      turn_id: explicitReceipt.deliveries[0].turn_id, branch_id: branch.branch_id, text: explicitText, state: "completed",
+      delivery_id: explicitReceipt.deliveries[0].delivery_id, branch_id: branch.branch_id, text: explicitText, state: "completed",
     };
     await expect.poll(async () => (await readBranch(firstBranch)).turns.find(
-      (turn: { turn_id: string }) => turn.turn_id === explicitTurn.turn_id,
+      (turn: { delivery_id: string }) => turn.delivery_id === explicitTurn.delivery_id,
     )).toMatchObject(explicitTurn);
     expect((await call("subject/project/room-member-list", scope)).items).toMatchObject([
       { agent_id, default_branch_id: forked.branch_id },
@@ -617,7 +626,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const replay = await call("project-room/messages", payload);
     expect(replay).toMatchObject({
       created: false, message_id: receipt.message_id,
-      deliveries: [{ turn_id: receipt.deliveries[0].turn_id, branch_id: branch.branch_id, state: "completed" }],
+      deliveries: [{ turn_id: firstTurnId, branch_id: branch.branch_id, state: "completed" }],
     });
     const refused = await post("project-room/messages", { ...payload, client_request_id: "after-removal" });
     expect(refused.status()).toBe(409);
@@ -629,7 +638,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await call("subject/project/project-agent-stop", sessionScope);
     expect((await readBranches()).items).toContainEqual(expect.objectContaining({ branch_id: firstBranch.branch_id }));
     expect((await readBranch(firstBranch)).turns).toMatchObject([{
-      turn_id: receipt.deliveries[0].turn_id, reply: { text: firstReply },
+      turn_id: firstTurnId, reply: { text: firstReply },
     }, explicitTurn]);
     expect(prompts).toHaveLength(3);
     expect(submittedTexts).toEqual([text, "另一间 Room 的文本", explicitText, explicitText]);
@@ -727,17 +736,18 @@ with AgentsConfig(Path(sys.argv[1])) as config:
         (turn: { state: string }) => turn.state === "completed",
       )).toHaveLength(12);
       const heldTurn = await sendSecond(stopText);
+      const heldId = await consumed(secondScope, heldTurn.deliveries[0].delivery_id);
       const stopping = controls.getByRole("list", { name: "活动与挂起轮次" });
       await expect.poll(() => prompts.at(-1)).toMatchObject({
         messages: expect.arrayContaining([{ role: "user", content: stopText }]),
       });
-      await controls.getByRole("combobox", { name: "可控轮次" }).selectOption(heldTurn.deliveries[0].turn_id);
+      await controls.getByRole("combobox", { name: "可控轮次" }).selectOption(heldId);
       const stopResponse = controls.waitForResponse((value) => value.url().endsWith("/project-agent-turn-pause"));
       await stopping.getByRole("button", { name: "停止", exact: true }).click();
       const stopped = await stopResponse;
       expect(stopped.ok(), await stopped.text()).toBe(true);
       expect(stopped.request().postDataJSON()).toMatchObject({
-        mode: "hard", turn_id: heldTurn.deliveries[0].turn_id,
+        mode: "hard", turn_id: heldId,
       });
       await expect(stopping.getByText(/已暂停/)).toBeVisible();
 

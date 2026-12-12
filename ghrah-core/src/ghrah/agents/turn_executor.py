@@ -6,7 +6,6 @@ import traceback
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
-from uuid import uuid4
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue, ToolRef
@@ -15,7 +14,7 @@ from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.branch_fork import check_inherited_tools
 from ghrah.agents.directory import AgentRun
-from ghrah.agents.managed_compaction import record_selection
+from ghrah.agents.iteration import prepare_request
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
 from ghrah.agents.managed_tools import (
@@ -206,8 +205,9 @@ class TurnExecutor:
         inputs: list[ModelInput] = (
             [Message("system", config.system_prompt)] if config.system_prompt else []
         )
-        start = len(inputs)
-        inputs.extend(self._messages.context(claim))
+        prior, offset = self._messages.history_inputs(claim)
+        start = len(inputs) + offset
+        inputs.extend(prior)
         history = (start, len(inputs))
         inputs.append(claim.turn.message.prompt())
         return ExecutionCheckpoint(
@@ -254,18 +254,19 @@ class TurnExecutor:
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
             if budget >= 0 and state.iterations >= budget:
                 raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
-            call_id = uuid4().hex
-            if managed or (state.iterations == 0 and not tools):
-                await self._budget.prepare(
-                    execution, model, signal, tools, call_id, managed=managed
-                )
-                if self._messages.require_claim(claim).delivery.pause_mode:
-                    return
-            if not state.iterations and claim.checkpoint is None:
-                check_inherited_tools(self._abilities, claim, tools, managed=managed)
-            with transaction(self._db):
-                self._step(execution, "model_requested", call_id=call_id)
-                record_selection(self._db, claim.turn.turn_id, call_id, state.replacements)
+            call_id = await prepare_request(
+                self._db,
+                self._messages,
+                self._abilities,
+                self._budget,
+                execution,
+                model,
+                signal,
+                tools,
+                managed=managed,
+            )
+            if call_id is None:
+                return
             try:
                 answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
             except ModelError as exc:

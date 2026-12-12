@@ -118,12 +118,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const send = (room_id: string, client_request_id: string, text: string) =>
       call("project-room/messages", { ...agent, room_id, client_request_id, text });
     const transcript = (room_id: string) => call("project-room/transcript", { project_id, room_id });
-    const { deliveries: [{ turn_id }] } = await send(first.room_id, "question", "请先提问");
+    const { deliveries: [{ delivery_id }] } = await send(first.room_id, "question", "请先提问");
     const original = async () => (await transcript(first.room_id)).turns.find(
-      (turn: { turn_id: string }) => turn.turn_id === turn_id,
+      (turn: { delivery_id: string }) => turn.delivery_id === delivery_id,
     );
     await expect.poll(original).toMatchObject({ state: "paused", error: "WAITING_HUMAN_INPUT" });
     const waiting = await original();
+    const { turn_id } = waiting;
     const manual = await post("subject/project/project-agent-turn-resume", {
       ...branchScope, turn_id, delivery_id: waiting.delivery_id, generation: waiting.generation,
       instance_id: waiting.instance_id, request_id: "manual",
@@ -187,9 +188,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       .toEqual({ request_id: requestId, status: "responded" });
     expect((await post("project-room/respond", { ...replay, answers: null })).status()).toBe(409);
 
-    const { deliveries: [{ turn_id: racedTurn }] } = await send(first.room_id, "race", "请并发答复");
+    const { deliveries: [{ delivery_id: racedDelivery }] } = await send(first.room_id, "race", "请并发答复");
     const race = async () => (await transcript(first.room_id)).turns.find(
-      (turn: { turn_id: string }) => turn.turn_id === racedTurn,
+      (turn: { delivery_id: string }) => turn.delivery_id === racedDelivery,
     );
     await expect.poll(race).toMatchObject({ state: "paused", error: "WAITING_HUMAN_INPUT" });
     const racedRequest = (await race()).human_input.request_id;

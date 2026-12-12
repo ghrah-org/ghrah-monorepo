@@ -33,7 +33,7 @@ def test_current_schema_has_one_agent_root_and_agent_branch_foreign_keys(tmp_pat
         assert side["base_node_id"] == default.head_node_id
         turn = core.messages.accept_external(
             "viewer", core.messages.default_target(a), Submission("queued", "问题")
-        ).turn
+        ).item
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
         assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
@@ -56,7 +56,10 @@ def test_current_schema_has_one_agent_root_and_agent_branch_foreign_keys(tmp_pat
                 (b, turn.delivery.delivery_id),
             )
     with open_core(database) as core:
-        assert core.messages.turn(a, turn.turn_id).delivery.branch_id == default.branch_id
+        assert (
+            core.messages.delivery(a, turn.delivery.delivery_id).delivery.branch_id
+            == default.branch_id
+        )
         assert core.action_chains.history(a, side["branch_id"])[-1].node_id == default.head_node_id
 
 
@@ -101,4 +104,4 @@ with open_core(Path(sys.argv[1])) as core:
         assert interrupted.delivery.error == "TURN_INTERRUPTED"
         assert pending.delivery.state == DeliveryState.PENDING
         run = core.agents.attach_run(agent.agent_id, "replacement")
-        assert core.messages.claim(run).turn.turn_id == pending.turn_id
+        assert core.messages.claim(run).turn.delivery.delivery_id == pending.delivery.delivery_id

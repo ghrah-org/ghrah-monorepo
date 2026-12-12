@@ -12,6 +12,7 @@ from ghrah.communication.records import (
     BranchTarget,
     DeliveryRecord,
     DeliveryState,
+    DeliveryView,
     MessageKind,
     MessageRecord,
     RoomAddress,
@@ -23,7 +24,7 @@ from ghrah.persistence.agent_events import branch_cutoff
 from ghrah.persistence.database import read_snapshot
 
 _TURN_FIELDS = """
-d.*, t.turn_id, m.sender_id, m.sender_is_agent,
+d.*, t.turn_id, c.iteration, c.position, m.sender_id, m.sender_is_agent,
        m.sender_branch_id, m.sender_turn_id,
        m.client_request_id, m.text, m.kind, link.project_id, link.room_id, m.blocks,
        p.mode AS pause_mode,
@@ -31,7 +32,8 @@ d.*, t.turn_id, m.sender_id, m.sender_is_agent,
 """
 _TURN_JOINS = """
 FROM deliveries d
-JOIN turns t ON t.delivery_id = d.delivery_id
+LEFT JOIN delivery_consumptions c ON c.delivery_id = d.delivery_id
+LEFT JOIN turns t ON t.turn_id=c.turn_id
 JOIN messages m ON m.message_id = d.message_id
 LEFT JOIN room_message_links link ON link.message_id = d.message_id
 LEFT JOIN messages r ON r.message_id = d.reply_message_id
@@ -50,8 +52,8 @@ class RoomToolStatus(TypedDict):
     target_ref: NotRequired[dict[str, str]]
 
 
-def turn_record(row: sqlite3.Row) -> TurnRecord:
-    """从一次一致性读取构造不可变轮次。"""
+def delivery_view(row: sqlite3.Row) -> DeliveryView:
+    """从一次一致性读取构造不可变投递视图。"""
     room = RoomAddress(row["project_id"], row["room_id"]) if row["room_id"] is not None else None
     message = MessageRecord(
         row["message_id"],
@@ -79,6 +81,10 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
         row["execution_generation"],
         bool(row["exclusive"]),
         row["pause_mode"],
+        row["purpose"],
+        row["target_turn_id"],
+        row["iteration"],
+        row["position"],
     )
     reply = None
     if row["reply_id"] is not None:
@@ -94,29 +100,49 @@ def turn_record(row: sqlite3.Row) -> TurnRecord:
             sender_branch_id=delivery.branch_id,
             sender_turn_id=row["reply_turn_id"],
         )
-    return TurnRecord(row["turn_id"], message, delivery, reply)
+    view = TurnRecord if delivery.position == 0 else DeliveryView
+    return view(row["turn_id"], message, delivery, reply)
+
+
+def read_delivery(db: sqlite3.Connection, agent_id: str, delivery_id: str) -> DeliveryView:
+    """按稳定的投递身份查询，未领取时没有轮次。"""
+    row = db.execute(
+        TURN_VIEW + " WHERE d.agent_id=? AND d.delivery_id=?", (agent_id, delivery_id)
+    ).fetchone()
+    if row is None:
+        raise CoreError("DELIVERY_NOT_FOUND", "Agent 的投递不存在")
+    return delivery_view(row)
 
 
 def read_turn(db: sqlite3.Connection, agent_id: str, turn_id: str) -> TurnRecord:
     """按接收 Agent 读取指定轮次及控制状态。"""
     row = db.execute(
-        TURN_VIEW + " WHERE d.agent_id = ? AND t.turn_id = ?", (agent_id, turn_id)
+        TURN_VIEW + " WHERE d.agent_id = ? AND t.turn_id = ? AND c.position=0", (agent_id, turn_id)
     ).fetchone()
     if row is None:
         raise CoreError("TURN_NOT_FOUND", "Agent 的消息轮次不存在")
     return turn_record(row)
 
 
-def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
+def turn_record(row: sqlite3.Row) -> TurnRecord:
+    """仅触发投递可以作为轮次控制对象。"""
+    turn = delivery_view(row)
+    if not isinstance(turn, TurnRecord):
+        raise CoreError("TURN_NOT_FOUND", "投递尚无可控制的轮次")
+    return turn
+
+
+def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[tuple[Message, ...], int]:
     """只读领取时的基点，之后的回复、结算和摘要均不可见。"""
     with read_snapshot(db):
         parent = turn_parent(db, turn.turn_id)
         if parent is None:
             raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
-        return dialogue(context_at(db, turn.delivery.agent_id, parent))
+        context = context_at(db, turn.delivery.agent_id, parent)
+        return dialogue(context), int(context.summary is not None)
 
 
-def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
+def turn_has_attachments(db: sqlite3.Connection, turn: DeliveryView) -> bool:
     """按与模型输入相同的可见前缀检查附件，包括尚未结算的派生片段。"""
     if any(block.type != "text" for block in turn.message.blocks):
         return True
@@ -151,6 +177,21 @@ def adopted_summary(db: sqlite3.Connection, agent_id: str, head: str | None) -> 
         return context_references(db, agent_id, head)[0]
 
 
+def summary_inputs(
+    db: sqlite3.Connection, row: sqlite3.Row
+) -> tuple[TurnRecord, tuple[Message, ...]]:
+    """按轮内采用顺序返回触发消息与补充，供正式摘要逐条比对。"""
+    turn = turn_record(row)
+    extras = db.execute(
+        TURN_VIEW + " WHERE c.turn_id=? AND c.position>0 ORDER BY c.position",
+        (turn.turn_id,),
+    )
+    return turn, (
+        turn.message.prompt(),
+        *(delivery_view(extra).message.prompt() for extra in extras),
+    )
+
+
 def summary_history(
     db: sqlite3.Connection,
     agent_id: str,
@@ -176,7 +217,7 @@ def summary_history(
             + """
             JOIN visible v ON v.turn_id=t.turn_id
             LEFT JOIN turn_ends finish ON finish.turn_id=t.turn_id AND finish.base_node_id=v.node_id
-            WHERE d.agent_id=? AND d.sequence>? ORDER BY v.ordinal""",
+            WHERE c.position=0 AND d.agent_id=? AND d.sequence>? ORDER BY v.ordinal""",
             (json.dumps(ids), agent_id, covered),
         ).fetchall()
         complete = []
@@ -209,7 +250,7 @@ def recent_turns(
     *,
     target: BranchTarget | None = None,
     after: int = 0,
-) -> tuple[TurnRecord, ...]:
+) -> tuple[DeliveryView, ...]:
     """从持久投递倒序读取 Room 或分支可见的轮次。"""
     validate_page(0 if before is None else before, limit)
     query = TURN_VIEW + " WHERE (? IS NULL OR d.sequence < ?) AND d.sequence > ?"
@@ -238,12 +279,14 @@ def recent_turns(
                     d.branch_id = ?
                     OR (d.state = 'completed' AND EXISTS (
                         SELECT 1 FROM json_each(?) b
-                        WHERE b.key = d.branch_id AND d.sequence <= b.value
+                        WHERE b.key = d.branch_id AND (
+                            SELECT sequence FROM deliveries WHERE delivery_id=t.delivery_id
+                        ) <= b.value
                     ))
                 )"""
                 arguments += (branch_id, json.dumps(bounds))
         rows = db.execute(query + " ORDER BY d.sequence DESC LIMIT ?", (*arguments, limit))
-        return tuple(turn_record(row) for row in rows)
+        return tuple(delivery_view(row) for row in rows)
 
 
 def room_tool_statuses(

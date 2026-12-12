@@ -2,7 +2,7 @@ import asyncio
 
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery
 
 _AGENT = "project/project-agent-"
 _COMPACT = _AGENT + "branch-compact"
@@ -52,11 +52,11 @@ async def test_branch_compaction_shares_agent_slots_and_pins_fork_visibility(tmp
                         **({"branch_id": branch_id} if branch_id else {}),
                     },
                 )
-                return result["deliveries"][0]["turn_id"]
+                return result["deliveries"][0]["delivery_id"]
 
             old_texts = [f"历史 {index} " + "内容" * 14 for index in range(5)]
             for index, text in enumerate(old_texts):
-                await _wait_state(database, await send(text, f"history-{index}"), "completed")
+                await _wait_delivery(database, await send(text, f"history-{index}"), "completed")
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             target = {**scope, "branch_id": branch["branch_id"]}
             expected = branch["head_node_id"]
@@ -86,8 +86,8 @@ async def test_branch_compaction_shares_agent_slots_and_pins_fork_visibility(tmp
             )
             delayed = await send("同分支新消息", "on-held-branch")
             peer = await send("旧派生消息", "on-peer-branch", old_fork["branch_id"])
-            await _wait_state(database, peer, "completed")
-            await _wait_state(database, delayed, "pending")
+            await _wait_delivery(database, peer, "completed")
+            await _wait_delivery(database, delayed, "pending")
             assert old_texts[0] in model_inputs["旧派生消息"]
             assert not any(_SUMMARY in text for text in model_inputs["旧派生消息"])
             assert "同分支新消息" not in model_inputs
@@ -95,7 +95,7 @@ async def test_branch_compaction_shares_agent_slots_and_pins_fork_visibility(tmp
             assert second["state"] == "queued"
 
             release.set()
-            await _wait_state(database, delayed, "completed")
+            await _wait_delivery(database, delayed, "completed")
             completed = await call(_STATUS, {**target, "request_id": "compress"})
             record, summary = completed["request"], completed["summary"]
             assert record["state"] == "done" and record["outcome"] == "compacted"

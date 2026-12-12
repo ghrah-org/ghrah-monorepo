@@ -32,6 +32,8 @@ MESSAGE_SCHEMA = (
         state TEXT NOT NULL CHECK (state IN (
             'pending', 'processing', 'completed', 'failed', 'interrupted', 'paused', 'resume_queued'
         )),
+        purpose TEXT NOT NULL DEFAULT 'task' CHECK (purpose IN ('task','supplement','targeted')),
+        target_turn_id TEXT REFERENCES turns(turn_id),
         instance_id TEXT,
         error TEXT,
         reply_message_id TEXT UNIQUE,
@@ -40,6 +42,7 @@ MESSAGE_SCHEMA = (
         finished_at TEXT,
         execution_generation INTEGER NOT NULL DEFAULT 0 CHECK (execution_generation >= 0),
         exclusive INTEGER NOT NULL DEFAULT 1 CHECK (exclusive IN (0, 1)),
+        CHECK ((purpose='targeted') = (target_turn_id IS NOT NULL)),
         UNIQUE (message_id, branch_id),
         FOREIGN KEY (agent_id, branch_id) REFERENCES action_chain_branches(agent_id, branch_id),
         FOREIGN KEY (agent_id, instance_id) REFERENCES agent_runs(agent_id, instance_id),
@@ -54,6 +57,26 @@ MESSAGE_SCHEMA = (
         turn_id TEXT PRIMARY KEY,
         delivery_id TEXT NOT NULL UNIQUE REFERENCES deliveries(delivery_id)
     )
+    """,
+    """
+    CREATE TABLE delivery_consumptions (
+        delivery_id TEXT PRIMARY KEY REFERENCES deliveries(delivery_id),
+        turn_id TEXT NOT NULL REFERENCES turns(turn_id),
+        iteration INTEGER NOT NULL CHECK (iteration >= 0),
+        position INTEGER NOT NULL CHECK (position >= 0),
+        UNIQUE (turn_id, position)
+    )
+    """,
+    "CREATE INDEX targeted_pending ON deliveries(target_turn_id) WHERE state='pending'",
+    """
+    CREATE TRIGGER expire_targeted AFTER UPDATE OF state ON deliveries
+    WHEN NEW.state IN ('completed','failed','interrupted') AND OLD.state != NEW.state
+    BEGIN
+        UPDATE deliveries SET state='failed', error='TURN_ENDED',
+            finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE target_turn_id=(SELECT turn_id FROM turns WHERE delivery_id=NEW.delivery_id)
+            AND state='pending';
+    END
     """,
     "CREATE INDEX agent_delivery_queue ON deliveries(agent_id, state, sequence)",
     "CREATE INDEX branch_delivery_order ON deliveries(branch_id, sequence)",

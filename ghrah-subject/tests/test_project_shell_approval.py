@@ -5,7 +5,7 @@ import pytest
 from aiohttp import web
 from ghrah_subject.linux_sandbox import backend_available
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _function, _reply
 
 _AGENT = "project/project-agent-"
@@ -84,7 +84,7 @@ async def test_room_shell_approval_restarts_runs_once_and_rechecks_workspace(tmp
                     "text": key,
                 },
             )
-            return receipt["deliveries"][0]["turn_id"]
+            return await _wait_delivery(database, receipt["deliveries"][0]["delivery_id"])
 
         async def read_turn(call, turn_id):
             transcript = await call(

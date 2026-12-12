@@ -72,7 +72,7 @@ async def test_model_tool_results_drive_a_directed_exchange_between_two_agents(t
             (core.messages.default_target(b.agent_id),),
             Submission("from-a", arguments["text"]),
         )
-        return {"accepted": receipt.turns[0].message.message_id}
+        return {"accepted": receipt.message.message_id}
 
     class SenderModel:
         supports_conversation = True

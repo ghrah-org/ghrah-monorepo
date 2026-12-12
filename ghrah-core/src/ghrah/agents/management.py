@@ -8,14 +8,14 @@ from ghrah.agents.directory import AgentRun, AgentTemplate
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.scheduler import AgentScheduler, RunExecution
-from ghrah.communication.records import TurnRecord
+from ghrah.communication.records import DeliveryView, TurnRecord
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import text_value
 
 
-def turn_status(turn: TurnRecord) -> dict:
-    """返回可用于精确控制的轮次地址和状态。"""
+def turn_status(turn: DeliveryView) -> dict:
+    """返回投递状态，只有已消费的触发投递可用于控制轮次。"""
     delivery = turn.delivery
     return {
         "turn_id": turn.turn_id,
@@ -24,6 +24,10 @@ def turn_status(turn: TurnRecord) -> dict:
         "branch_id": delivery.branch_id,
         "instance_id": delivery.instance_id,
         "generation": delivery.execution_generation,
+        "purpose": delivery.purpose,
+        "target_turn_id": delivery.target_turn_id,
+        "iteration": delivery.iteration,
+        "position": delivery.position,
         "state": delivery.control_state,
         "pause_mode": delivery.pause_mode,
         "error": delivery.error,

@@ -71,6 +71,8 @@ EVENT_SCHEMA = (
     "CREATE INDEX agent_events_agent ON agent_events(agent_id, position)",
     "CREATE UNIQUE INDEX agent_events_delivery ON agent_events(delivery_id) "
     "WHERE kind='delivery_accepted'",
+    """CREATE UNIQUE INDEX adopted_delivery ON agent_events(delivery_id)
+       WHERE kind='message_adopted'""",
     "CREATE INDEX agent_events_turn ON agent_events(turn_id, position)",
     """CREATE UNIQUE INDEX agent_events_call ON agent_events(turn_id, kind, call_id)
        WHERE call_id IS NOT NULL AND turn_id IS NOT NULL""",
@@ -116,15 +118,21 @@ EVENT_SCHEMA = (
             instance_id, execution_generation, call_id, tool_name, error_code, cause_id
         ) VALUES (
             NEW.event_id, NEW.agent_id, NEW.branch_id, NEW.kind, NEW.parent_node_id, NEW.node_id,
-            NEW.turn_id, (SELECT delivery_id FROM turns WHERE turn_id=NEW.turn_id),
+            NEW.turn_id, CASE WHEN NEW.kind='message_adopted' THEN
+                (SELECT delivery_id FROM delivery_consumptions WHERE turn_id=NEW.turn_id
+                 ORDER BY position DESC LIMIT 1)
+                ELSE (SELECT delivery_id FROM turns WHERE turn_id=NEW.turn_id) END,
             NEW.instance_id, NEW.execution_generation, NEW.call_id, NEW.tool_name, NEW.error_code,
             CASE WHEN NEW.kind IN ('model_replied', 'tool_returned') THEN
                 (SELECT event_id FROM agent_events WHERE turn_id=NEW.turn_id AND call_id=NEW.call_id
                  AND kind=CASE NEW.kind WHEN 'model_replied' THEN 'model_requested'
                           ELSE 'tool_received' END)
             WHEN NEW.kind='message_adopted' THEN
-                (SELECT event_id FROM agent_events WHERE turn_id=NEW.turn_id
-                    AND kind='turn_started')
+                (SELECT e.event_id FROM delivery_consumptions c
+                 JOIN agent_events e USING(delivery_id)
+                 WHERE c.turn_id=NEW.turn_id AND e.kind=CASE WHEN c.position=0
+                     THEN 'turn_started' ELSE 'delivery_accepted' END
+                 ORDER BY c.position DESC LIMIT 1)
             WHEN NEW.kind='root' THEN
                 (SELECT event_id FROM agent_events WHERE branch_id=NEW.branch_id
                     AND kind='branch_created')

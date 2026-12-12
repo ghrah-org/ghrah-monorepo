@@ -116,7 +116,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
                 (BranchTarget(agent, target_branch),),
                 Submission(key, content),
                 room=scope,
-            ).turns[0]
+            ).deliveries[0]
             for key, content, scope, target_branch in (
                 ("first", "询问", room, branch_id),
                 ("queued", "线内排队", room, branch_id),
@@ -125,6 +125,8 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         )
         run = core.agents.attach_run(agent, "first-instance")
         claim = core.claim_next(run, 1)
+        assert first.delivery.delivery_id == claim.turn.delivery.delivery_id
+        first = claim.turn
         parked = await core.run_claim(claim, Model(), TurnSignal(), human_input=available)
         assert parked.delivery.error == "WAITING_HUMAN_INPUT"
         request = pending(core)
@@ -135,7 +137,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         assert failure.value.code == "WAITING_HUMAN_INPUT"
         assert not core.messages.human_inputs.pending(other, (first.turn_id,), kind=ASK_KIND)
         next_claim = core.claim_next(run, 1)
-        assert next_claim.turn.turn_id == independent.turn_id
+        assert next_claim.turn.delivery.delivery_id == independent.delivery.delivery_id
         assert (await core.run_claim(next_claim, Model(), TurnSignal())).reply.text == "已执行"
         assert core.claim_next(run, 1) is None
         if decision == "abort":
@@ -168,7 +170,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
 
         run = core.agents.attach_run(agent, "next-instance")
         if decision in ("abort", "orphaned"):
-            assert core.claim_next(run, 1).turn.turn_id == queued.turn_id
+            assert core.claim_next(run, 1).turn.delivery.delivery_id == queued.delivery.delivery_id
             expected = "cancelled" if decision == "abort" else "orphaned"
             assert inputs.result(first.turn_id, 1, 0, kind=ASK_KIND)["status"] == expected
             return
@@ -198,10 +200,10 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         _publish(core)
         run = core.agents.attach_run(agent, "answer-instance")
         resumed = core.claim_next(run, 1)
-        assert resumed.turn.turn_id == first.turn_id
+        assert resumed.turn.delivery.delivery_id == first.delivery.delivery_id
         assert resumed.turn.delivery.execution_generation == 2
         assert (await core.run_claim(resumed, Model(), TurnSignal())).reply.text == "已继续"
-        assert core.claim_next(run, 1).turn.turn_id == queued.turn_id
+        assert core.claim_next(run, 1).turn.delivery.delivery_id == queued.delivery.delivery_id
         assert model_calls == ["询问", "另一分支"]
         (result,) = tool_results
         assert result.call_id == "original-call"

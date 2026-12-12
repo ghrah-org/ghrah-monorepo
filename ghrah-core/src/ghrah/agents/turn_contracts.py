@@ -19,9 +19,9 @@ class TurnAdmission(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ModelCandidate:
-    """调度器当前候选轮次所选的模型入口。"""
+    """调度器当前候选投递所选的模型入口。"""
 
-    turn_id: str
+    delivery_id: str
     endpoint: str | None
     tools_override: bool | None = None
 

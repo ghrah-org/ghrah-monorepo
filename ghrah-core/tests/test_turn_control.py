@@ -41,7 +41,9 @@ def _targets(core):
 
 
 def _send(core, target, key):
-    return core.messages.accept_external_many("viewer", (target,), Submission(key, key)).turns[0]
+    return core.messages.accept_external_many("viewer", (target,), Submission(key, key)).deliveries[
+        0
+    ]
 
 
 @pytest.mark.parametrize("slots", [1, 2])
@@ -54,7 +56,8 @@ def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
         )
         run = core.agents.attach_run(agent, "initial")
         claim = core.messages.claim(run, slots=slots, allow_shared=True)
-        assert claim.turn.turn_id == first.turn_id
+        assert claim.turn.delivery.delivery_id == first.delivery.delivery_id
+        first = claim.turn
         paused, changed = core.messages.controls.request(agent, command(claim.turn, "soft"), "soft")
         assert changed and paused.delivery.control_state == "pausing"
         hard = command(claim.turn, "upgrade")
@@ -92,7 +95,7 @@ def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
         assert not core.messages.controls.request(agent, control, "resume")[1]
         run = core.agents.attach_run(agent, "second")
         renewed = core.messages.claim(run, slots=slots, allow_shared=True)
-        assert renewed.turn.turn_id == first.turn_id
+        assert renewed.turn.delivery.delivery_id == first.delivery.delivery_id
         assert renewed.turn.delivery.delivery_id == first.delivery.delivery_id
         assert renewed.turn.delivery.sequence == first.delivery.sequence
         assert renewed.turn.delivery.execution_generation == 2
@@ -111,7 +114,7 @@ def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
         ]
         other = core.messages.claim(run, slots=slots, allow_shared=True)
         if slots == 2:
-            assert other.turn.turn_id == peer.turn_id
+            assert other.turn.delivery.delivery_id == peer.delivery.delivery_id
             assert core.messages.processing_claim(run) is None
             assert len(core.messages.active_turns(run)) == 2
         else:
@@ -119,7 +122,8 @@ def test_suspended_branch_reclaims_original_turn_after_restart(tmp_path, slots):
         assert core.messages.claim(run, slots=slots, allow_shared=True) is None
         assert core.messages.complete(renewed, "继续完成").reply.text == "继续完成"
         assert (
-            core.messages.claim(run, slots=slots, allow_shared=True).turn.turn_id == second.turn_id
+            core.messages.claim(run, slots=slots, allow_shared=True).turn.delivery.delivery_id
+            == second.delivery.delivery_id
         )
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -133,6 +137,7 @@ def test_failed_resume_keeps_queue_head_until_abort(tmp_path):
         )
         run = core.agents.attach_run(agent, "one")
         claim = core.messages.claim(run, slots=2, allow_shared=True)
+        first = claim.turn
         core.messages.controls.request(agent, command(claim.turn, "pause"), "hard")
         paused = core.messages.controls.suspend(
             claim,
@@ -149,14 +154,17 @@ def test_failed_resume_keeps_queue_head_until_abort(tmp_path):
             "configure",
         )
         other = core.messages.claim(run, slots=2, allow_shared=True)
-        assert other.turn.turn_id == peer.turn_id
+        assert other.turn.delivery.delivery_id == peer.delivery.delivery_id
         current = core.messages.turn(agent, first.turn_id)
         assert current.delivery.control_state == "paused"
         assert current.delivery.error == "BRANCH_HEAD_CONFLICT"
         assert core.messages.claim(run, slots=2, allow_shared=True) is None
         aborted, changed = core.messages.controls.request(agent, command(paused, "abort"), "abort")
         assert changed and aborted.delivery.error == "TURN_ABORTED"
-        assert core.messages.claim(run, slots=2, allow_shared=True).turn.turn_id == second.turn_id
+        assert (
+            core.messages.claim(run, slots=2, allow_shared=True).turn.delivery.delivery_id
+            == second.delivery.delivery_id
+        )
 
 
 async def test_soft_pause_keeps_confirmed_reply_and_same_instance_rejects_old_claim(tmp_path):

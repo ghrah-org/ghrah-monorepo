@@ -1,5 +1,6 @@
 interface TurnBase {
-  readonly turn_id: string;
+  readonly turn_id: string | null;
+  readonly delivery_id?: string;
   readonly message_id: string;
   readonly client_request_id: string;
   readonly text: string;
@@ -28,7 +29,9 @@ function isPendingState(state: unknown): state is PendingState {
 }
 
 function isTurn(input: unknown): input is ChatTurn {
-  if (!isRecord(input) || typeof input.turn_id !== "string" || typeof input.message_id !== "string"
+  if (!isRecord(input) || typeof input.message_id !== "string"
+      || (typeof input.turn_id !== "string" && !(input.turn_id === null
+        && input.state === "queued" && typeof input.delivery_id === "string"))
       || typeof input.client_request_id !== "string" || typeof input.text !== "string"
       || (typeof input.error !== "string" && input.error !== null)) {
     return false;

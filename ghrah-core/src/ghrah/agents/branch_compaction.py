@@ -20,7 +20,7 @@ from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.chat.actor import Message, ModelError
-from ghrah.communication.queries import adopted_summary, summary_history, turn_record
+from ghrah.communication.queries import adopted_summary, summary_history, summary_inputs
 from ghrah.communication.records import DeliveryClaim, TurnRecord
 from ghrah.communication.turn_control import require_claim, require_head
 from ghrah.errors import CoreError
@@ -174,10 +174,12 @@ class BranchCompactions:
         replaced = [Message("user", "此前对话摘要：\n" + previous)] if previous is not None else []
         first, last = None, None
         for row in rows:
-            turn = turn_record(row)
-            if any(block.type != "text" for block in turn.message.blocks):
+            turn, inputs = summary_inputs(self._db, row)
+            if any(block.type != "text" for item in inputs for block in item.blocks):
                 break
-            payload["turns"].append({"input": turn.message.text, "reply": row["reply_text"]})
+            payload["turns"].append(
+                {"input": "\n".join(item.text for item in inputs), "reply": row["reply_text"]}
+            )
             data = json.dumps(payload, ensure_ascii=False)
             if encoded_size(data) > _MAX_INPUT or (
                 fits is not None and not fits((Message("system", _PROMPT), Message("user", data)))
@@ -186,7 +188,7 @@ class BranchCompactions:
                 break
             first = first or turn
             last = turn
-            replaced.extend((turn.message.prompt(), Message("assistant", row["reply_text"])))
+            replaced.extend((*inputs, Message("assistant", row["reply_text"])))
         if first is None or last is None:
             return None
         data = json.dumps(payload, ensure_ascii=False)
@@ -336,11 +338,11 @@ class BranchCompactions:
     def _insert_version(self, lease: BranchCompactionLease, draft: _Draft) -> str:
         history = draft.history
         context = context_at(self._db, lease.run.agent_id, lease.expected_head)
-        retained = [
-            entry.node_id
-            for entry in context.entries
-            if entry.sequence > history.last.delivery.sequence
-        ]
+        # 补充的受理序号可能晚于下一轮触发投递，保留范围按实际采用顺序截取。
+        end = max(
+            i for i, entry in enumerate(context.entries) if entry.turn_id == history.last.turn_id
+        )
+        retained = [entry.node_id for entry in context.entries[end + 1 :]]
         node_id = self._chains.nodes.append(
             lease.run.agent_id,
             lease.branch_id,

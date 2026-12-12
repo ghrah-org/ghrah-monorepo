@@ -5,7 +5,7 @@ from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery
 from test_project_managed_tools import _function, _reply
 
 _AGENT = "project/project-agent-"
@@ -131,7 +131,7 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
                 result = await call(
                     _SEND, {**agent, "room_id": room_id, "client_request_id": key, "text": prompt}
                 )
-                return result["deliveries"][0]["turn_id"]
+                return result["deliveries"][0]["delivery_id"]
 
             async def state():
                 return (await call(_AGENT + "get", agent))["runtime"]
@@ -148,11 +148,11 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
 
             effect = await send(tool_room, prompts[2], "write")
             release[prompts[1]].set()
-            await _wait_state(database, b, "completed")
+            await _wait_delivery(database, b, "completed")
             assert (await state())["wait_reason"] == "exclusive_wait"
             assert not entered[prompts[2]].is_set()
             release[prompts[0]].set()
-            await _wait_state(database, a, "completed")
+            await _wait_delivery(database, a, "completed")
             await model_entered(prompts[2])
             assert declared[prompts[2]] == ["write_file"]
 
@@ -160,7 +160,7 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
             assert (await state())["wait_reason"] == "exclusive_running"
             assert not entered[prompts[3]].is_set()
             release[prompts[2]].set()
-            await _wait_state(database, effect, "paused")
+            await _wait_delivery(database, effect, "paused")
             await model_entered(prompts[3])
             assert not written.exists() and results == []
             transcript = await call(_READ, {**project, "room_id": tool_room})
@@ -177,8 +177,8 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
             assert (await state())["wait_reason"] == "exclusive_wait"
             assert not written.exists()
             release[prompts[3]].set()
-            await _wait_state(database, other, "completed")
-            await _wait_state(database, effect, "completed")
+            await _wait_delivery(database, other, "completed")
+            await _wait_delivery(database, effect, "completed")
             assert await call("/api/project-room/respond", decision) == approved
             assert written.read_text(encoding="utf-8") == "原批准写入"
             assert results == [
@@ -189,7 +189,8 @@ async def test_project_admission_shares_text_and_serializes_work_before_and_afte
             ]
             finished = (await call(_READ, {**project, "room_id": tool_room}))["turns"][0]
             assert (
-                finished["turn_id"] == effect
+                finished["turn_id"] == waiting["turn_id"]
+                and finished["delivery_id"] == effect
                 and finished["generation"] == waiting["generation"] + 1
             )
     finally:

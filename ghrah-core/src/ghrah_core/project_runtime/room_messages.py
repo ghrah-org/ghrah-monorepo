@@ -8,7 +8,7 @@ from ghrah.agents.ask import ASK_KIND, ask_answers
 from ghrah.agents.management import turn_status
 from ghrah.agents.tool_approval import approval_answer
 from ghrah.communication.queries import RoomToolStatus
-from ghrah.communication.records import BranchTarget, RoomAddress, TurnRecord
+from ghrah.communication.records import BranchTarget, DeliveryView, RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -33,7 +33,7 @@ DETAIL_BYTES = 24 * 1024
 SENDER = "project-room-viewer"
 
 
-def turn_control_wire(turn: TurnRecord) -> dict:
+def turn_control_wire(turn: DeliveryView) -> dict:
     """按原投递投影可用于后续控制的目标、代次和状态。"""
     return {
         **turn_status(turn),
@@ -41,12 +41,12 @@ def turn_control_wire(turn: TurnRecord) -> dict:
     }
 
 
-def turn_wire(turn: TurnRecord) -> dict:
+def turn_wire(turn: DeliveryView) -> dict:
     """投影持久轮次、实际收件分支和关联回复。"""
     return {**turn_data(turn), "room_id": turn.message.room.room_id if turn.message.room else None}
 
 
-def turn_summary(turn: TurnRecord) -> dict:
+def turn_summary(turn: DeliveryView) -> dict:
     """保留稳定导航字段，正文和状态列表由详情端口读取。"""
 
     def preview(value: str) -> str:
@@ -67,9 +67,11 @@ def turn_summary(turn: TurnRecord) -> dict:
     }
 
 
-def turn_detail_wire(turn, tools, inputs) -> dict:
+def turn_detail_wire(turn: DeliveryView, tools: dict, inputs: dict) -> dict:
     """在同一个详情版本下包含原始消息和可观察状态。"""
     item = turn_wire(turn)
+    if turn.delivery.position != 0:
+        return item
     if statuses := tools.get(turn.turn_id):
         item["tool_calls"] = statuses
     if turn.turn_id in inputs:
@@ -92,7 +94,7 @@ def history_before(before: str | None) -> int | None:
 
 
 def turn_page(
-    rows: tuple[TurnRecord, ...],
+    rows: tuple[DeliveryView, ...],
     *,
     tools: dict[str, list[RoomToolStatus]] | None = None,
     inputs: dict[str, dict] | None = None,
@@ -156,6 +158,8 @@ class RoomMessages:
         branch_id: str,
         text: str = "",
         blocks: list | None = None,
+        purpose: str = "task",
+        target_turn_id: str | None = None,
     ) -> ProviderResult:
         """受理已核定的单收件人文本，或回放已提交的回执。"""
         if type(allow_new) is not bool:
@@ -164,12 +168,12 @@ class RoomMessages:
         receipt = self._messages.accept_external_many(
             SENDER,
             (BranchTarget(agent_id, branch_id),),
-            submission(client_request_id, text, blocks),
+            submission(client_request_id, text, blocks, purpose, target_turn_id),
             room=RoomAddress(project_id, room_id),
             allow_new=allow_new,
         )
         result = receipt_result(receipt)
-        target = self._chains.read_branch(agent_id, receipt.turns[0].delivery.branch_id)
+        target = self._chains.read_branch(agent_id, branch_id)
         return ProviderResult(
             {
                 **result.value,
@@ -225,17 +229,22 @@ class RoomMessages:
     def _detail(self, room: RoomAddress, detail: dict) -> ProviderResult:
         if (
             not isinstance(detail, dict)
-            or not {"agent_id", "turn_id", "offset"} <= detail.keys()
-            or (detail.keys() - {"agent_id", "turn_id", "offset", "version"})
+            or not {"agent_id", "offset"} <= detail.keys()
+            or len({"turn_id", "delivery_id"} & detail.keys()) != 1
+            or (detail.keys() - {"agent_id", "turn_id", "delivery_id", "offset", "version"})
         ):
             raise CoreError("INVALID_ARGUMENT", "Room 详情参数无效")
         offset, version = detail["offset"], detail.get("version")
         if type(offset) is not int or offset < 0 or (offset and not isinstance(version, str)):
             raise CoreError("INVALID_ARGUMENT", "Room 详情偏移无效")
-        agent_id, turn_id = detail["agent_id"], detail["turn_id"]
+        agent_id = detail["agent_id"]
         identifier(agent_id, "Agent 标识")
-        identifier(turn_id, "轮次标识")
-        turn = self._messages.turn(agent_id, turn_id)
+        if "delivery_id" in detail:
+            identifier(detail["delivery_id"], "投递标识")
+            turn = self._messages.delivery(agent_id, detail["delivery_id"])
+        else:
+            identifier(detail["turn_id"], "轮次标识")
+            turn = self._messages.turn(agent_id, detail["turn_id"])
         if turn.message.room != room:
             raise CoreError("NOT_FOUND", "Room 内没有该轮次")
         tools, inputs = self._details(room, (turn,))
@@ -256,8 +265,8 @@ class RoomMessages:
             "NO_EFFECT",
         )
 
-    def _details(self, room: RoomAddress, rows: tuple[TurnRecord, ...]) -> tuple[dict, dict]:
-        turn_ids = tuple(row.turn_id for row in rows)
+    def _details(self, room: RoomAddress, rows: tuple[DeliveryView, ...]) -> tuple[dict, dict]:
+        turn_ids = tuple(row.turn_id for row in rows if row.delivery.position == 0)
         tools = self._messages.room_tool_statuses(room, turn_ids)
         asks = self._messages.human_inputs.pending(room, turn_ids, kind=ASK_KIND)
         inputs = {

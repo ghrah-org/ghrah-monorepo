@@ -7,7 +7,7 @@ from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 
 
 async def test_room_model_step_uses_branch_timeout_and_output_budget(tmp_path):
@@ -111,7 +111,7 @@ async def test_room_model_step_uses_branch_timeout_and_output_budget(tmp_path):
                     {**agent, **address, "client_request_id": key, "text": prompt},
                 )
                 (delivery,) = receipt["deliveries"]
-                return delivery["turn_id"]
+                return await _wait_delivery(database, delivery["delivery_id"])
 
             def turn(turn_id):
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as reader:

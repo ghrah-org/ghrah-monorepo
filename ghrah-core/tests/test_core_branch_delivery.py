@@ -37,7 +37,7 @@ def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
         fork, _ = core.contexts.fork(agent, main.branch_id, base.head_node_id, "派生", "fork")
         derived = BranchTarget(agent, fork["branch_id"])
         first = core.messages.accept_external_many("viewer", (derived, main), request)
-        queued, runnable = first.turns
+        queued, runnable = first.deliveries
         assert first.created and queued.message == runnable.message
         assert queued.delivery.delivery_id != runnable.delivery.delivery_id
         assert queued.delivery.branch_id == derived.branch_id
@@ -55,11 +55,11 @@ def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
 
         run = core.agents.attach_run(agent, "first-run")
         claim = core.messages.claim(run)
-        assert claim.turn.turn_id == queued.turn_id
+        assert claim.turn.delivery.delivery_id == queued.delivery.delivery_id
         assert core.messages.claim(run) is None
         settled_fork = core.messages.complete(claim, "派生分支回复")
         claim = core.messages.claim(run)
-        assert claim.turn.turn_id == runnable.turn_id
+        assert claim.turn.delivery.delivery_id == runnable.delivery.delivery_id
         completed = core.messages.complete(claim, "主分支回复")
         assert completed.reply.sender_branch_id == main.branch_id
         assert completed.reply.sender_turn_id == completed.turn_id
@@ -78,7 +78,7 @@ def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
         replay = core.messages.accept_external_many(
             "viewer", (derived, main), request, allow_new=False
         )
-        assert not replay.created and replay.turns == (settled_fork, completed)
+        assert not replay.created and replay.deliveries == (settled_fork, completed)
         with pytest.raises(CoreError) as conflict:
             core.messages.accept_external_many("viewer", (main, derived), request)
         assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
@@ -101,8 +101,8 @@ def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
         submission = Submission("delegate", "委派消息")
         sent = core.messages.send_from(claim, (recipient,), submission)
         replay = core.messages.send_from(claim, (recipient,), submission)
-        assert sent.created and not replay.created and replay.turns == sent.turns
-        (turn,) = sent.turns
+        assert sent.created and not replay.created and replay.deliveries == sent.deliveries
+        (turn,) = sent.deliveries
         assert turn.message.sender_id == source
         assert turn.message.sender_branch_id == claim.turn.delivery.branch_id
         assert turn.message.sender_turn_id == claim.turn.turn_id
@@ -199,25 +199,38 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         run = core.agents.attach_run(agent, "worker")
 
         def submit(target, key):
-            return core.messages.accept_external("viewer", target, Submission(key, key)).turn
+            return core.messages.accept_external("viewer", target, Submission(key, key)).item
 
         a, b, guarded, later = (
             submit(target, key)
             for target, key in ((plain_a, "a"), (plain_b, "b"), (tools, "tool"), (plain_b, "later"))
         )
         first, second = core.claim_next(run, slots), core.claim_next(run, slots)
-        assert first.turn.turn_id == a.turn_id and not first.turn.delivery.exclusive
-        assert second.turn.turn_id == b.turn_id and not second.turn.delivery.exclusive
+        assert (
+            first.turn.delivery.delivery_id == a.delivery.delivery_id
+            and not first.turn.delivery.exclusive
+        )
+        assert (
+            second.turn.delivery.delivery_id == b.delivery.delivery_id
+            and not second.turn.delivery.exclusive
+        )
         core.messages.complete(second, "先完成")
         assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
         target = core.model_candidate(run, slots, ())
-        assert target.turn_id == guarded.turn_id and target.endpoint == "configured-endpoint"
+        assert (
+            target.delivery_id == guarded.delivery.delivery_id
+            and target.endpoint == "configured-endpoint"
+        )
         stale = TextOnlyModel(replace(target, endpoint="different"), "unrelated")
         assert core.claim_next(run, slots, text_only_model=stale) is None
 
         core.messages.complete(first, "释放共享槽")
         claim = core.claim_next(run, slots)
-        assert claim.turn.turn_id == guarded.turn_id and claim.turn.delivery.exclusive
+        assert (
+            claim.turn.delivery.delivery_id == guarded.delivery.delivery_id
+            and claim.turn.delivery.exclusive
+        )
+        guarded = claim.turn
         assert claim.configuration.source_node_id == selected["source_node_id"]
         assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
         assert core.claim_next(run, slots) is None
@@ -240,7 +253,8 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         )
         concurrently = core.claim_next(run, slots)
         assert (
-            concurrently.turn.turn_id == later.turn_id and not concurrently.turn.delivery.exclusive
+            concurrently.turn.delivery.delivery_id == later.delivery.delivery_id
+            and not concurrently.turn.delivery.exclusive
         )
         core.abilities.revoke(agent, ref)
         command = TurnControlCommand(
@@ -263,7 +277,9 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
 
         now_unavailable = submit(tools, "revoked-choice")
         shared_without_grant = core.claim_next(run, slots)
-        assert shared_without_grant.turn.turn_id == now_unavailable.turn_id
+        assert (
+            shared_without_grant.turn.delivery.delivery_id == now_unavailable.delivery.delivery_id
+        )
         assert not shared_without_grant.turn.delivery.exclusive
 
         core.abilities.grant(agent, ref)
@@ -292,7 +308,10 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         target = core.model_candidate(run, slots, ())
         evidence = TextOnlyModel(target, "proven-revision")
         shared = core.claim_work(run, slots, text_only_model=evidence)
-        assert shared.turn.turn_id == proof_turn.turn_id and not shared.turn.delivery.exclusive
+        assert (
+            shared.turn.delivery.delivery_id == proof_turn.delivery.delivery_id
+            and not shared.turn.delivery.exclusive
+        )
         assert shared.endpoint_revision == "proven-revision"
 
         class Model:

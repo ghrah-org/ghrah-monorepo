@@ -10,7 +10,13 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_subject.agent_messages import AgentMessages
 from ghrah_subject.storage import SubjectError
 from project_execution_fixture import model_edition
-from test_project_execution import CONVERSATION, _create_agent, _edition, _wait_state
+from test_project_execution import (
+    CONVERSATION,
+    _create_agent,
+    _edition,
+    _wait_delivery,
+    _wait_state,
+)
 from test_project_managed_tools import _reply
 
 _AGENT = "project/project-agent-"
@@ -135,7 +141,7 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
                         "client_request_id": key,
                     },
                 )
-                return response["deliveries"][0]["turn_id"]
+                return await _wait_delivery(database, response["deliveries"][0]["delivery_id"])
 
             source_turn = await submit(call, "定向发信", "success")
             await asyncio.wait_for(paused_at_model.wait(), 8)

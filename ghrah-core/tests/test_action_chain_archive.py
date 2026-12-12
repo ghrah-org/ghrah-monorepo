@@ -75,7 +75,7 @@ class SummaryModel:
 def _send(core: Core, agent: str, branch: str, key: str) -> TurnRecord:
     return core.messages.accept_external_many(
         "viewer", (BranchTarget(agent, branch),), Submission(key.encode().hex(), key * 30)
-    ).turns[0]
+    ).deliveries[0]
 
 
 def _control(turn: TurnRecord, request_id: str) -> TurnControlCommand:
@@ -126,6 +126,7 @@ async def hot_history(tmp_path):
         peer = core.agents.attach_run(other, "run-b")
         first = _send(core, agent, main.branch_id, "工具")
         assert (await core.run_next(run, EchoModel())).reply.text == "工具完成"
+        first = core.messages.delivery(agent, first.delivery.delivery_id)
         first_end = core.action_chains.history(agent, main.branch_id)[0]
         assert first_end.kind == "model_replied" and first_end.turn_id == first.turn_id
         assert (

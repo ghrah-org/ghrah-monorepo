@@ -7,7 +7,7 @@ from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _function, _reply
 
 _AGENT = "project/project-agent-"
@@ -100,8 +100,8 @@ async def test_managed_room_continues_workspace_pages(tmp_path, scenario):
                     "text": "续查",
                 },
             )
-            turn_id = response["deliveries"][0]["turn_id"]
             database = tmp_path / "core/core.sqlite3"
+            turn_id = await _wait_delivery(database, response["deliveries"][0]["delivery_id"])
             if scenario == "context-full":
                 await _wait_state(database, turn_id, "failed")
                 with closing(sqlite3.connect(database)) as db:

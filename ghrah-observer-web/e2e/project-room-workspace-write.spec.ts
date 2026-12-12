@@ -111,14 +111,14 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const send = (text: string, client_request_id: string) =>
       call("project-room/messages", { ...agent, room_id, client_request_id, text });
-    const { deliveries: [{ turn_id }] } = await send("请求批准", "approve");
+    const { deliveries: [{ delivery_id }] } = await send("请求批准", "approve");
     const transcript = () => call("project-room/transcript", { project_id, room_id });
     await expect.poll(transcript).toMatchObject({
-      turns: [{ turn_id, state: "paused", human_input: isShell
+      turns: [{ delivery_id, turn_id: expect.any(String), state: "paused", human_input: isShell
         ? { kind, command: command("approved"), cwd: workspace, write_roots: [workspace] }
         : { kind, preview: content } }],
     });
-    const original = (await transcript()).turns[0].human_input;
+    const { turn_id, human_input: original } = (await transcript()).turns[0];
     const written = join(workspace, "approved.txt");
     await expect(stat(written)).rejects.toMatchObject({ code: "ENOENT" });
     await runtime.stop();
@@ -159,7 +159,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expect(returned).toEqual({ file_path: written, bytes_written: Buffer.byteLength(content) });
     }
 
-    const { deliveries: [{ turn_id: denied }] } = await send("请求拒绝", "deny");
+    const { deliveries: [{ delivery_id: deniedDelivery }] } = await send("请求拒绝", "deny");
+    const deniedRow = async () => (await transcript()).turns.find(
+      (row: { delivery_id: string }) => row.delivery_id === deniedDelivery,
+    );
+    await expect.poll(deniedRow).toMatchObject({ state: "paused" });
+    const denied = (await deniedRow()).turn_id;
     await approval(denied).getByRole("button", { name: `拒绝${decision}` }).click();
     await expect(card(denied)).toHaveAttribute("data-status", "closed");
     await expect(stat(join(workspace, "denied.txt"))).rejects.toMatchObject({ code: "ENOENT" });

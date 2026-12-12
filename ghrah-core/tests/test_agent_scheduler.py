@@ -23,7 +23,7 @@ def _attach(core, name):
 
 def _submit(core, run, request, branch=None):
     target = branch or core.messages.default_target(run.agent_id)
-    return core.messages.accept_external("timer", target, Submission(request, request)).turn
+    return core.messages.accept_external("timer", target, Submission(request, request)).item
 
 
 def _command(turn, key):
@@ -75,19 +75,28 @@ async def test_agent_slots_share_one_scheduler_without_host_services(tmp_path, s
                 scheduler.start(run, RunExecution(core, model))
                 scheduler.start(other, RunExecution(core, _Model()))
                 await model.entered.wait()
-                assert (await scheduler.wait_turn(other, peer.turn_id)).reply.text == "peer-done"
+                assert (
+                    await scheduler.wait_delivery(other, peer.delivery.delivery_id)
+                ).reply.text == "peer-done"
                 if slots == 1:
                     assert model.calls == ["first"]
                     assert (
-                        core.messages.turn(run.agent_id, second.turn_id).delivery.state == "pending"
+                        core.messages.delivery(
+                            run.agent_id, second.delivery.delivery_id
+                        ).delivery.state
+                        == "pending"
                     )
                 else:
                     assert (
-                        await scheduler.wait_turn(run, second.turn_id)
+                        await scheduler.wait_delivery(run, second.delivery.delivery_id)
                     ).reply.text == "second-done"
                 model.release.set()
-                assert (await scheduler.wait_turn(run, first.turn_id)).reply.text == "first-done"
-                assert (await scheduler.wait_turn(run, second.turn_id)).reply.text == "second-done"
+                assert (
+                    await scheduler.wait_delivery(run, first.delivery.delivery_id)
+                ).reply.text == "first-done"
+                assert (
+                    await scheduler.wait_delivery(run, second.delivery.delivery_id)
+                ).reply.text == "second-done"
                 assert model.calls == ["first", "second"]
             finally:
                 await scheduler.close()
@@ -106,18 +115,22 @@ async def test_paused_head_returns_queued_receipt_then_resumes_without_host_quer
             try:
                 scheduler.start(run, RunExecution(core, model))
                 await model.entered.wait()
-                active = core.messages.turn(run.agent_id, first.turn_id)
+                active = core.messages.delivery(run.agent_id, first.delivery.delivery_id)
                 scheduler.control(run.agent_id, _command(active, "pause"), "soft")
                 model.release.set()
-                paused = await scheduler.wait_turn(run, first.turn_id)
+                paused = await scheduler.wait_delivery(run, first.delivery.delivery_id)
                 assert paused.delivery.state == "paused"
                 second = _submit(core, run, "second")
-                assert (await scheduler.wait_turn(run, second.turn_id)).delivery.state == "pending"
+                assert (
+                    await scheduler.wait_delivery(run, second.delivery.delivery_id)
+                ).delivery.state == "pending"
                 scheduler.control(run.agent_id, _command(paused, "resume"), "resume")
-                resumed = await scheduler.wait_turn(run, first.turn_id)
+                resumed = await scheduler.wait_delivery(run, first.delivery.delivery_id)
                 assert resumed.reply.text == "first-done"
                 assert resumed.delivery.execution_generation == 2
-                assert (await scheduler.wait_turn(run, second.turn_id)).reply.text == "second-done"
+                assert (
+                    await scheduler.wait_delivery(run, second.delivery.delivery_id)
+                ).reply.text == "second-done"
                 assert model.calls == ["first", "second"]
             finally:
                 await scheduler.close()

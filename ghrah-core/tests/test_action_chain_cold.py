@@ -32,12 +32,12 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
             )
             return core.messages.accept_external_many(
                 "viewer", (BranchTarget(agent, branch),), Submission(key, key, blocks), room=address
-            ).turns[0]
+            ).deliveries[0]
 
         def finish(branch, key, address=room, *, attachment=False):
             turn = send(branch, key, address, attachment=attachment)
             claim = core.claim_next(run, 1)
-            assert claim.turn.turn_id == turn.turn_id
+            assert claim.turn.delivery.delivery_id == turn.delivery.delivery_id
             return core.messages.complete(claim, f"回复 {key}")
 
         def reply_node(turn):
@@ -107,7 +107,7 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
             db.row_factory = sqlite3.Row
             assert turn_has_attachments(db, incoming)
         claim = core.claim_next(run, 1)
-        assert claim.turn.turn_id == incoming.turn_id
+        assert claim.turn.delivery.delivery_id == incoming.delivery.delivery_id
         monkeypatch.setattr(ActionArchives, "path", unexpected_walk)
         visible = main_turns[11:31] + fork_turns
         expected = ["此前对话摘要：\n摘要 10"]
@@ -202,7 +202,7 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
         )
         run = core.agents.attach_run(data.agent, "reopened")
         resumed = core.claim_next(run, 1)
-        assert resumed.turn.turn_id == paused.turn_id
+        assert resumed.turn.delivery.delivery_id == paused.delivery.delivery_id
         assert resumed.configuration.configuration.system_prompt == "派生提示"
         core.messages.complete(resumed, "暂停轮次已续跑")
 

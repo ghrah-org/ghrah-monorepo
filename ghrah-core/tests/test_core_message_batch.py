@@ -22,16 +22,21 @@ def test_shared_input_keeps_independent_reply_and_context_after_restart(tmp_path
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         a, b = targets = (_target(core, "甲"), _target(core, "乙"))
         receipt = core.messages.accept_external_many("viewer", targets, submission, room=room)
-        left, right = receipt.turns
+        left, right = receipt.deliveries
         assert receipt.created and left.message == right.message
         assert left.message.room == room
         assert left.delivery.delivery_id != right.delivery.delivery_id
-        assert left.turn_id != right.turn_id
+        assert left.turn_id is right.turn_id is None
         with closing(sqlite3.connect(database)) as reader:
             assert reader.execute("SELECT count(*) FROM messages").fetchone() == (1,)
         run_a = core.agents.attach_run(a.agent_id, "run-a")
         run_b = core.agents.attach_run(b.agent_id, "run-b")
-        claim_a, claim_b = core.messages.claim(run_a), core.messages.claim(run_b)
+        claim_a = core.messages.claim(run_a)
+        assert core.messages.delivery(b.agent_id, right.delivery.delivery_id) == right
+        claim_b = core.messages.claim(run_b)
+        left = core.messages.delivery(a.agent_id, left.delivery.delivery_id)
+        right = core.messages.delivery(b.agent_id, right.delivery.delivery_id)
+        assert left.turn_id != right.turn_id
         assert claim_a.turn == core.messages.turn(a.agent_id, left.turn_id)
         assert claim_b.turn == core.messages.turn(b.agent_id, right.turn_id)
         settled_b = core.messages.complete(claim_b, "乙的回复")
@@ -44,7 +49,7 @@ def test_shared_input_keeps_independent_reply_and_context_after_restart(tmp_path
         core.messages.accept_external_many("viewer", targets, Submission("next", "继续"), room=room)
     with open_core(database) as core:
         replay = core.messages.accept_external_many("viewer", targets, submission, room=room)
-        assert not replay.created and replay.turns == (settled_a, settled_b)
+        assert not replay.created and replay.deliveries == (settled_a, settled_b)
         for target, expected in ((a, "甲的回复"), (b, "乙的回复")):
             run = core.agents.attach_run(target.agent_id, f"restored-{target.agent_id}")
             claim = core.messages.claim(run)
@@ -79,7 +84,7 @@ def test_replay_conflicts_for_changed_scope_recipients_order_or_text(tmp_path):
                 core.messages.accept_external_many("viewer", invalid, payload, room=room)
             assert error.value.code == "INVALID_ARGUMENT"
         replay = core.messages.accept_external_many("viewer", [a, b], payload, room=room)
-        assert not replay.created and replay.turns == first.turns
+        assert not replay.created and replay.deliveries == first.deliveries
 
 
 def test_failed_second_delivery_rolls_back_message_and_first_turn(tmp_path):
@@ -99,7 +104,7 @@ def test_failed_second_delivery_rolls_back_message_and_first_turn(tmp_path):
                 assert writer.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
             writer.execute("DROP TRIGGER reject_second_delivery")
         receipt = core.messages.accept_external_many("viewer", targets, request)
-        assert receipt.created and len(receipt.turns) == 2
+        assert receipt.created and len(receipt.deliveries) == 2
 
 
 def test_agent_batch_notifications_appear_in_sent_order_without_replies(tmp_path):
@@ -111,7 +116,7 @@ def test_agent_batch_notifications_appear_in_sent_order_without_replies(tmp_path
         request = Submission("notice", "通知")
         batch = core.messages.send_from(claim, (a, b), request, kind=MessageKind.NOTIFICATION)
         replay = core.messages.send_from(claim, (a, b), request, kind=MessageKind.NOTIFICATION)
-        assert not replay.created and replay.turns == batch.turns
+        assert not replay.created and replay.deliveries == batch.deliveries
         for receiver in (a, b):
             active = core.agents.attach_run(receiver.agent_id, f"run-{receiver.agent_id}")
             completed = core.messages.complete(core.messages.claim(active))
@@ -136,13 +141,13 @@ def test_text_blocks_without_room_keep_original_shape_and_replay_after_restart(t
                 core.messages.accept_external_many("timer", targets, mixed)
             assert denied.value.code == "INVALID_ARGUMENT"
         first = core.messages.accept_external_many("timer", targets, submission)
-        assert first.created and len(first.turns) == 2
+        assert first.created and len(first.deliveries) == 2
         assert all(
-            turn.message.blocks == blocks and turn.message.room is None for turn in first.turns
+            turn.message.blocks == blocks and turn.message.room is None for turn in first.deliveries
         )
     with open_core(database) as core:
         replay = core.messages.accept_external_many("timer", targets, submission)
-        assert not replay.created and replay.turns == first.turns
+        assert not replay.created and replay.deliveries == first.deliveries
         other = Submission("scheduled", submission.text, (ContentBlock("text", submission.text),))
         with pytest.raises(CoreError) as conflict:
             core.messages.accept_external_many("timer", targets, other)
@@ -168,5 +173,5 @@ def test_room_projection_failure_rolls_back_delivery_without_affecting_plain_mes
             for table in ("messages", "deliveries", "turns"):
                 assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
             plain = core.messages.accept_external("viewer", target, request)
-            assert plain.created and plain.turn.message.room is None
+            assert plain.created and plain.item.message.room is None
             assert db.execute("SELECT count(*) FROM room_message_links").fetchone() == (0,)

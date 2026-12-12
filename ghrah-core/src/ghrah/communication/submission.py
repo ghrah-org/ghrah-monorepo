@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from ghrah.chat.content import ContentBlock, block_text, content_blocks
 from ghrah.errors import CoreError
-from ghrah.validation import MAX_TEXT_BYTES, encoded_size
+from ghrah.validation import MAX_TEXT_BYTES, encoded_size, identifier
 
 
 class InputError(CoreError):
@@ -19,8 +19,16 @@ class Submission:
     client_request_id: str
     text: str
     blocks: tuple[ContentBlock, ...] = ()
+    purpose: str = "task"
+    target_turn_id: str | None = None
 
     def __post_init__(self) -> None:
+        if self.purpose not in ("task", "supplement", "targeted") or (
+            (self.purpose == "targeted") != (self.target_turn_id is not None)
+        ):
+            raise InputError("INVALID_ARGUMENT", "投递用途和指定轮次不匹配")
+        if self.target_turn_id is not None:
+            identifier(self.target_turn_id, "目标轮次标识")
         if not isinstance(self.client_request_id, str) or not re.fullmatch(
             r"[A-Za-z0-9_-]{1,128}", self.client_request_id
         ):

@@ -22,7 +22,9 @@ export interface TurnControlTarget {
   readonly error: string | null;
 }
 
-export interface TurnData extends TurnControlTarget {
+export interface TurnData extends Omit<TurnControlTarget, "turn_id"> {
+  readonly turn_id: string | null;
+  readonly position?: number | null;
   readonly sequence: string;
   readonly message_id: string;
   readonly client_request_id: string | null;
@@ -58,8 +60,12 @@ export function turnSequence(input: unknown): input is string {
 }
 
 export function isTurnControlTarget(input: unknown): input is TurnControlTarget {
-  return object(input)
-    && typeof input.turn_id === "string" && typeof input.delivery_id === "string"
+  return object(input) && typeof input.turn_id === "string"
+    && (input.position === undefined || input.position === 0) && validAddress(input);
+}
+
+function validAddress(input: Record<string, unknown>) {
+  return typeof input.delivery_id === "string"
     && typeof input.agent_id === "string"
     && (input.room_id === undefined || optionalText(input.room_id))
     && typeof input.branch_id === "string" && optionalText(input.instance_id)
@@ -78,7 +84,10 @@ export function isTurnData(input: unknown): input is TurnData {
       || typeof input.text !== "string" || !optionalText(input.client_request_id)
       || !optionalText(input.submitted_at)
       || !optionalText(input.started_at) || !optionalText(input.finished_at)
-      || !isTurnControlTarget(input)) return false;
+      || !validAddress(input) || !optionalText(input.turn_id)
+      || (input.turn_id === null && !["pending", "failed", "interrupted"].includes(String(input.state)))
+      || (input.position != null && (typeof input.position !== "number"
+        || !Number.isSafeInteger(input.position) || input.position < 0))) return false;
   return input.reply === null || input.state === "completed" && object(input.reply)
     && typeof input.reply.message_id === "string" && typeof input.reply.text === "string";
 }

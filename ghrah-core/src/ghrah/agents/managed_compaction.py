@@ -32,26 +32,24 @@ class HistoryPrefix:
     start: int
     end: int
 
-    def summarizable(self, inputs: list[ModelInput]) -> HistoryPrefix | None:
-        """保留最近完整对话，遇到附件就结束可压缩前缀。"""
-        start = self.start
-        if (self.end - start) % 2:
-            # 分支摘要作为独立的 user 消息进入模型输入。
-            start += 1
-        limit = min(self.end - _KEEP_RECENT * 2, start + _BATCH_SIZE * 2)
-        end = start
-        for offset in range(start, limit, 2):
-            user, assistant = inputs[offset : offset + 2]
-            if (
-                not isinstance(user, Message)
-                or user.role != "user"
-                or not isinstance(assistant, Message)
-                or assistant.role != "assistant"
-                or any(block.type != "text" for item in (user, assistant) for block in item.blocks)
-            ):
+    def summarizable(self, inputs: list[ModelInput]) -> list[tuple[int, str, str]]:
+        """按完整问答分组，保留最近四轮，补充和触发消息一起进入摘要。"""
+        groups = []
+        prompts = []
+        for index in range(self.start, self.end):
+            item = inputs[index]
+            if not isinstance(item, Message) or any(b.type != "text" for b in item.blocks):
                 break
-            end += 2
-        return HistoryPrefix(start, end) if end > start else None
+            if item.role == "user":
+                prompts.append(item.text)
+            elif item.role == "assistant" and prompts:
+                groups.append((index + 1, "\n".join(prompts), item.text))
+                prompts.clear()
+                if len(groups) == _BATCH_SIZE + _KEEP_RECENT:
+                    break
+            else:
+                break
+        return groups[:-_KEEP_RECENT]
 
 
 async def compress_managed_history(
@@ -64,7 +62,7 @@ async def compress_managed_history(
 ) -> tuple[tuple[ModelInput, ...], HistoryPrefix, tuple[int, int, str]] | None:
     """生成一份候选输入，系统提示和活跃的调用与结果保持原样。"""
     portion = prefix.summarizable(inputs)
-    if portion is None:
+    if not portion:
         return None
     prepare = getattr(model, "prepare", None)
     if callable(prepare):
@@ -74,10 +72,8 @@ async def compress_managed_history(
     turns = []
     selected = 0
     prompt: tuple[Message, ...] = ()
-    for offset in range(portion.start, portion.end, 2):
-        first, second = inputs[offset : offset + 2]
-        assert isinstance(first, Message) and isinstance(second, Message)
-        turns.append({"input": first.text, "reply": second.text})
+    for end, prompt_text, reply in portion:
+        turns.append({"input": prompt_text, "reply": reply})
         source = json.dumps({"turns": turns}, ensure_ascii=False)
         if encoded_size(source) > _MAX_INPUT:
             break
@@ -86,7 +82,7 @@ async def compress_managed_history(
             budget = measure(candidate, (), request_id)
             if not budget.fits_ipc or budget.fits_model_context is False:
                 break
-        prompt, selected = candidate, offset + 2
+        prompt, selected = candidate, end
     if not prompt:
         return None
     answer = await model.step(prompt, ())
@@ -98,14 +94,14 @@ async def compress_managed_history(
     text_value(answer, "轮次历史摘要", max_length=_MAX_SUMMARY)
     summary = "此前对话摘要：\n" + answer.strip()
     candidate = (
-        *inputs[: portion.start],
+        *inputs[: prefix.start],
         Message("user", summary),
         *inputs[selected:],
     )
     return (
         candidate,
-        HistoryPrefix(portion.start + 1, prefix.end - (len(inputs) - len(candidate))),
-        (portion.start, selected, summary),
+        HistoryPrefix(prefix.start + 1, prefix.end - (len(inputs) - len(candidate))),
+        (prefix.start, selected, summary),
     )
 
 

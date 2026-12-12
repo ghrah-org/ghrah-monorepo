@@ -102,7 +102,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const first = await send("核对当前分支", "first");
     expect(first.branch_head).toMatchObject({ branch_id: default_branch_id, head_node_id: expect.any(String) });
     const state = async (receipt: typeof first) => (await call("project-room/transcript", room))
-      .turns.find((turn: { turn_id: string }) => turn.turn_id === receipt.deliveries[0].turn_id)?.state;
+      .turns.find((turn: { delivery_id: string }) => turn.delivery_id === receipt.deliveries[0].delivery_id)?.state;
 
     await page.setViewportSize({ width: 1440, height: 1050 });
     await page.goto(url);
@@ -177,7 +177,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(logs.getByText(/Traceback/)).toBeVisible();
     await expect(logs.getByText(/MODEL_INCOMPLETE/)).toBeVisible();
     await expect(logs.getByText(/stage=/)).toBeVisible();
-    await expect(detail.getByText(failed.deliveries[0].turn_id, { exact: true })).toBeHidden();
+    await expect(detail.getByText(failure.turn_id, { exact: true })).toBeHidden();
     await page.setViewportSize({ width: 430, height: 860 });
     await expect(detail).toBeVisible();
     expect(await chain.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

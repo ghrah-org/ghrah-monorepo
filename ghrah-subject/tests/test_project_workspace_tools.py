@@ -4,7 +4,7 @@ import json
 import pytest
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _function, _reply
 
 _AGENT = "project/project-agent-"
@@ -184,7 +184,7 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
                         "text": prompt,
                     },
                 )
-                return result["deliveries"][0]["turn_id"]
+                return await _wait_delivery(database, result["deliveries"][0]["delivery_id"])
 
             async def settled(turn_id, prompt, expected_errors):
                 await _wait_state(database, turn_id, "completed")
@@ -384,7 +384,7 @@ async def test_project_text_and_branch_info_survive_unavailable_workspace(
                         "text": prompt,
                     },
                 )
-                turn_id = sent["deliveries"][0]["turn_id"]
+                turn_id = await _wait_delivery(database, sent["deliveries"][0]["delivery_id"])
                 await _wait_state(database, turn_id, "completed")
                 transcript = await call("/api/project-room/transcript", address)
                 turn = next(item for item in transcript["turns"] if item["turn_id"] == turn_id)

@@ -82,6 +82,8 @@ class RoomChat:
         branch_id: str | None = None,
         text: str = "",
         blocks: list | None = None,
+        purpose: str = "task",
+        target_turn_id: str | None = None,
     ) -> ProviderResult:
         """只允许当前有效的 Room 成员接收新消息，保留历史请求的回执。"""
         project = self._projects.get(project_id=project_id)
@@ -123,6 +125,8 @@ class RoomChat:
                     "branch_id": selected,
                     "client_request_id": client_request_id,
                     "text": text,
+                    "purpose": purpose,
+                    "target_turn_id": target_turn_id,
                     **({"blocks": blocks} if blocks is not None else {}),
                     "allow_new": allow_new,
                 },
@@ -216,6 +220,8 @@ class RoomChat:
         if detail is not None:
             return response
         data = response.value
+        for turn in data["turns"]:
+            self._rooms.turn_room(turn["agent_id"], turn, room_id=room_id)
         names = {
             agent_id: self._agents.get(project_id=project_id, agent_id=agent_id)["name"]
             for agent_id in {turn["agent_id"] for turn in data["turns"]}

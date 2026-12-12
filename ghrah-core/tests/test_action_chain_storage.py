@@ -46,7 +46,7 @@ def test_origin_write_rolls_back_claim_and_head_together(tmp_path):
     with open_core(path, templates=(AgentTemplate("worker"),)) as core:
         agent, branch = _create(core)
         target = BranchTarget(agent, branch.branch_id)
-        pending = core.messages.accept_external("viewer", target, Submission("start", "开始")).turn
+        pending = core.messages.accept_external("viewer", target, Submission("start", "开始")).item
         run = core.agents.attach_run(agent, "first")
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("""
@@ -55,13 +55,17 @@ def test_origin_write_rolls_back_claim_and_head_together(tmp_path):
             """)
         with pytest.raises(sqlite3.IntegrityError, match="origin write failed"):
             core.claim_next(run, 1)
-        assert core.messages.turn(agent, pending.turn_id).delivery.state == "pending"
+        assert (
+            core.messages.delivery(agent, pending.delivery.delivery_id).delivery.state == "pending"
+        )
         assert core.action_chains.branches(agent) == (branch,)
         with closing(sqlite3.connect(path)) as db, db:
             assert db.execute("SELECT count(*) FROM action_chain_turn_origins").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM turns").fetchone() == (0,)
+            assert db.execute("SELECT count(*) FROM delivery_consumptions").fetchone() == (0,)
             db.execute("DROP TRIGGER reject_origin")
         claim = core.claim_next(run, 1)
-        assert claim.turn.turn_id == pending.turn_id
+        assert claim.turn.delivery.delivery_id == pending.delivery.delivery_id
         root = core.action_chains.node(agent, branch.head_node_id)
         start = core.action_chains.history(agent, branch.branch_id)[0]
         assert start.sequence == root.sequence + 1
@@ -76,7 +80,7 @@ def test_origin_write_rolls_back_claim_and_head_together(tmp_path):
         )
         with closing(sqlite3.connect(path)) as db:
             assert db.execute("SELECT * FROM action_chain_turn_origins").fetchone() == (
-                pending.turn_id,
+                claim.turn.turn_id,
                 agent,
                 branch.branch_id,
                 root.node_id,

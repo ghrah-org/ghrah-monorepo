@@ -15,6 +15,7 @@ from ghrah.communication.records import (
     DeliveryClaim,
     DeliveryRecord,
     DeliveryState,
+    DeliveryView,
     TurnControlCommand,
     TurnRecord,
 )
@@ -80,11 +81,11 @@ class AgentScheduler:
         if event := self._progress.pop(run, None):
             event.set()
 
-    async def wait_turn(self, run: AgentRun, turn_id: str) -> TurnRecord:
-        """等待指定轮次结算或暂停。队首阻塞时返回排队状态。"""
+    async def wait_delivery(self, run: AgentRun, delivery_id: str) -> DeliveryView:
+        """等待指定投递结算或暂停。队首阻塞时返回排队状态。"""
         self.notify(run.agent_id)
         while True:
-            turn = self._core.messages.turn(run.agent_id, turn_id)
+            turn = self._core.messages.delivery(run.agent_id, delivery_id)
             consumer = self._tasks.get(run)
             if (
                 consumer is None
@@ -99,7 +100,7 @@ class AgentScheduler:
                 return turn
             await self._progress.setdefault(run, asyncio.Event()).wait()
             if not self._active.get(run) and not self._branch_jobs.get(run):
-                return self._core.messages.turn(run.agent_id, turn_id)
+                return self._core.messages.delivery(run.agent_id, delivery_id)
 
     def control(
         self, agent_id: str, command: TurnControlCommand, action: ControlAction

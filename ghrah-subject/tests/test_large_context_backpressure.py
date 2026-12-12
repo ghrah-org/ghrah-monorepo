@@ -11,7 +11,7 @@ from aiohttp import web
 from ghrah.agents.branch_context_observations import COMPACTION_WATERMARK
 from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery
 
 _MODELS = [
     pytest.param("subq-savant-1.4", 4_194_304, 2_516_583, id="subq-savant-1.4"),
@@ -117,8 +117,7 @@ async def test_large_room_history_compacts_then_refuses_overflow(
                     {**scope, "client_request_id": str(len(dialogues)), "text": prompt},
                 )
                 (delivery,) = receipt["deliveries"]
-                await _wait_state(database, delivery["turn_id"], state)
-                return delivery["turn_id"]
+                return await _wait_delivery(database, delivery["delivery_id"], state)
 
             # 短历史可以摘要，最近四轮的大回复保留原文。三份填充越过软水位，四份越过硬上限。
             for index in range(4):

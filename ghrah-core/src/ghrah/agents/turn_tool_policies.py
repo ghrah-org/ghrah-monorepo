@@ -31,13 +31,13 @@ class TurnToolPolicies:
     def decide(
         self,
         agent_id: str,
-        turn_id: str,
+        delivery_id: str,
         config: BranchConfiguration,
         *,
         plain: bool,
         forced: TurnAdmission | None,
         evidence: ModelToolSupport | None,
-        legacy_resume: bool = False,
+        resume_turn_id: str | None = None,
     ) -> TurnToolPolicy:
         """为候选解析声明、目标及槽位准入，忽略属于其他候选的端点证据。"""
         tools = resolve_branch_tools(self._abilities, agent_id, config)
@@ -45,20 +45,20 @@ class TurnToolPolicies:
             evidence
             if evidence
             and evidence.candidate
-            == ModelCandidate(turn_id, config.model_endpoint, config.model_options.tools)
+            == ModelCandidate(delivery_id, config.model_endpoint, config.model_options.tools)
             else None
         )
         tool_support = match.supports_tool_calls if match else None
         if config.model_options.tools is False:
             tool_support = False
         managed = tools.managed if tool_support is not False else ()
-        if legacy_resume:
+        if resume_turn_id is not None:
             known = {
                 (row["binding_id"], row["tool_name"], tuple(json.loads(row["tool_ref"])))
                 for row in self._db.execute(
                     "SELECT DISTINCT binding_id, tool_name, tool_ref FROM managed_tool_calls "
                     "WHERE turn_id = ? AND tool_ref IS NOT NULL",
-                    (turn_id,),
+                    (resume_turn_id,),
                 )
             }
             if known:

@@ -18,7 +18,7 @@ from ghrah.chat.content import ContentBlock
 from ghrah_core.project_runtime.project_model import ProjectTextModel
 from ghrah_kernel.payloads import encode_payload
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 
 _AGENT = "project/project-agent-"
 _SEND = "/api/project-room/messages"
@@ -137,7 +137,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
                 _SEND,
                 {**agent, "room_id": room.room_id, "client_request_id": key, "text": text},
             )
-            return result["deliveries"][0]["turn_id"]
+            return await _wait_delivery(database, result["deliveries"][0]["delivery_id"])
 
         async def read_turn(call, room, turn_id):
             transcript = await call(_READ, {"project_id": room.project_id, "room_id": room.room_id})
@@ -350,7 +350,7 @@ async def test_real_managed_tool_counts_do_not_limit_a_model_step_or_turn(tmp_pa
                     _SEND,
                     {**agent, "room_id": room.room_id, "client_request_id": key, "text": prompt},
                 )
-                turn_id = result["deliveries"][0]["turn_id"]
+                turn_id = await _wait_delivery(database, result["deliveries"][0]["delivery_id"])
                 await _wait_state(database, turn_id, state)
                 transcript = await call(
                     _READ, {"project_id": room.project_id, "room_id": room.room_id}

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease, claim_branch_compaction
@@ -17,8 +18,14 @@ from ghrah.agents.turn_contracts import (
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import Message
-from ghrah.communication.queries import read_turn, turn_has_attachments
-from ghrah.communication.records import DeliveryClaim, DeliveryRecord, DeliveryState, TurnRecord
+from ghrah.communication.queries import read_delivery, read_turn, turn_has_attachments
+from ghrah.communication.records import (
+    DeliveryClaim,
+    DeliveryRecord,
+    DeliveryState,
+    DeliveryView,
+    TurnRecord,
+)
 from ghrah.communication.turn_control import hold_paused, resume_checkpoint
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
@@ -26,12 +33,12 @@ from ghrah.persistence.database import transaction
 _ACTIVE = """SELECT delivery_id, execution_generation, branch_id, exclusive
              FROM deliveries WHERE agent_id = ? AND state = 'processing'"""
 _HEAD = """
-    SELECT t.turn_id, d.sequence FROM deliveries d JOIN turns t USING (delivery_id)
-    WHERE d.agent_id = ? AND d.state IN ('pending', 'resume_queued')
+    SELECT d.delivery_id, d.sequence FROM deliveries d
+    WHERE d.agent_id = ? AND d.target_turn_id IS NULL AND d.state IN ('pending', 'resume_queued')
     AND d.branch_id NOT IN (SELECT value FROM json_each(?))
     AND NOT EXISTS (
         SELECT 1 FROM deliveries prior WHERE prior.branch_id = d.branch_id
-        AND prior.sequence < d.sequence
+        AND prior.target_turn_id IS NULL AND prior.sequence < d.sequence
         AND prior.state IN ('pending', 'processing', 'paused', 'resume_queued')
     ) AND NOT EXISTS (
         SELECT 1 FROM deliveries active WHERE active.branch_id = d.branch_id
@@ -85,9 +92,10 @@ def claim_next(
                 continue
             if row is None:
                 return None
-            turn = read_turn(db, run.agent_id, row["turn_id"])
+            turn = read_delivery(db, run.agent_id, row["delivery_id"])
             head, checkpoint = None, None
             if turn.delivery.state == DeliveryState.RESUME_QUEUED:
+                assert isinstance(turn, TurnRecord)
                 try:
                     head, checkpoint = resume_checkpoint(db, turn)
                 except CoreError as exc:
@@ -143,9 +151,10 @@ def scheduling_status(
     if exclusive:
         return active, "exclusive_running"
     if active:
-        turn = read_turn(db, run.agent_id, row["turn_id"])
+        turn = read_delivery(db, run.agent_id, row["delivery_id"])
         checkpoint = None
         if turn.delivery.state == DeliveryState.RESUME_QUEUED:
+            assert isinstance(turn, TurnRecord)
             try:
                 _, checkpoint = resume_checkpoint(db, turn)
             except CoreError:
@@ -173,14 +182,14 @@ def model_candidate(
     row, job = _heads(db, (run.agent_id, json.dumps(branches)), branch_jobs=True)
     if row is None or (job is not None and _job_precedes(row, job)):
         return None
-    turn = read_turn(db, run.agent_id, row["turn_id"])
+    turn = read_delivery(db, run.agent_id, row["delivery_id"])
     if turn.delivery.state != DeliveryState.PENDING:
         return None
     configuration = _candidate_configuration(chains, turn, resume=False)
     if configuration is None or not policies.has_tools(run.agent_id, configuration):
         return None
     return ModelCandidate(
-        turn.turn_id, configuration.model_endpoint, configuration.model_options.tools
+        turn.delivery.delivery_id, configuration.model_endpoint, configuration.model_options.tools
     )
 
 
@@ -241,7 +250,7 @@ def _occupancy(
 
 
 def _candidate_configuration(
-    chains: ActionChains, turn: TurnRecord, *, resume: bool
+    chains: ActionChains, turn: DeliveryView, *, resume: bool
 ) -> BranchConfiguration | None:
     try:
         return chains.admission_configuration(turn, resume=resume)
@@ -255,12 +264,13 @@ def _admission(
     db: sqlite3.Connection,
     chains: ActionChains,
     policies: TurnToolPolicies,
-    turn: TurnRecord,
+    turn: DeliveryView,
     checkpoint: str | None,
     admission: TurnAdmission | BranchAdmission,
 ) -> TurnToolPolicy:
     resume = checkpoint is not None
     if resume:
+        assert isinstance(turn, TurnRecord)
         original = policies.read(turn.turn_id, chains.claimed_configuration(turn))
         if original is not None:
             return original
@@ -274,16 +284,16 @@ def _admission(
         forced = TurnAdmission.EXCLUSIVE if turn.delivery.exclusive else TurnAdmission.SHARED
     return policies.decide(
         turn.delivery.agent_id,
-        turn.turn_id,
+        turn.delivery.delivery_id,
         configuration,
         plain=_text_only(db, turn, checkpoint),
         forced=forced,
         evidence=admission.model if isinstance(admission, BranchAdmission) and not resume else None,
-        legacy_resume=resume,
+        resume_turn_id=turn.turn_id if resume else None,
     )
 
 
-def _text_only(db: sqlite3.Connection, turn: TurnRecord, checkpoint: str | None) -> bool:
+def _text_only(db: sqlite3.Connection, turn: DeliveryView, checkpoint: str | None) -> bool:
     if checkpoint is None:
         return not turn_has_attachments(db, turn)
     if db.execute(
@@ -301,7 +311,7 @@ def _claim(
     chains: ActionChains,
     policies: TurnToolPolicies,
     run: AgentRun,
-    turn: TurnRecord,
+    turn: DeliveryView,
     head: str | None,
     checkpoint: str | None,
     policy: TurnToolPolicy,
@@ -313,7 +323,14 @@ def _claim(
            WHERE delivery_id = ?""",
         (run.instance_id, policy.exclusive, turn.delivery.delivery_id),
     )
-    turn = read_turn(db, run.agent_id, turn.turn_id)
+    turn_id = turn.turn_id
+    if turn.delivery.state == DeliveryState.PENDING:
+        turn_id = uuid4().hex
+        delivery_id = turn.delivery.delivery_id
+        db.execute("INSERT INTO turns VALUES (?, ?)", (turn_id, delivery_id))
+        db.execute("INSERT INTO delivery_consumptions VALUES (?, ?, 0, 0)", (delivery_id, turn_id))
+    assert turn_id is not None
+    turn = read_turn(db, run.agent_id, turn_id)
     if checkpoint is not None:
         snapshot = chains.claimed_configuration(turn)
         if policies.read(turn.turn_id, snapshot) is None:

@@ -10,6 +10,7 @@ export const turnControlErrors: Readonly<Record<string, string>> = {
   CHECKPOINT_UNAVAILABLE: "轮次检查点无法读取",
   CONVERSATION_UNAVAILABLE: "当前对话权限已失效",
   MODEL_CONFIGURATION_UNAVAILABLE: "原模型配置不可用",
+  TURN_ENDED: "指定轮次已结束，资料未送达",
   ROOM_READ_ONLY: "原 Room 的成员授权已失效",
   TURN_ADMISSION_UNAVAILABLE: "暂时无法核对继续权限",
 };

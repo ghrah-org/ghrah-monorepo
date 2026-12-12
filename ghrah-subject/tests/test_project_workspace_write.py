@@ -8,7 +8,7 @@ from aiohttp import web
 from ghrah.ability.system_entries import EXECUTE_TOOL
 from ghrah.persistence.schema import SCHEMA_VERSION
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 from test_project_managed_tools import _function, _reply
 
 _AGENT = "project/project-agent-"
@@ -89,7 +89,7 @@ async def test_room_workspace_write_approval_restarts_and_revalidates(tmp_path, 
                     "text": prompt,
                 },
             )
-            return receipt["deliveries"][0]["turn_id"]
+            return await _wait_delivery(database, receipt["deliveries"][0]["delivery_id"])
 
         async def read_turn(call, turn_id, target=None):
             transcript = await call(

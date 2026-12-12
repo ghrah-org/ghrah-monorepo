@@ -25,7 +25,7 @@ def test_directed_messages_keep_per_agent_fifo_and_correlate_offline_replies(tmp
         claim_a = core.messages.claim(run_a)
         first = core.messages.send_from(claim_a, (destination,), Submission("one", "问题"))
         repeated = core.messages.send_from(claim_a, (destination,), Submission("one", "问题"))
-        assert not repeated.created and repeated.turns == first.turns
+        assert not repeated.created and repeated.deliveries == first.deliveries
         with pytest.raises(CoreError) as conflict:
             core.messages.send_from(claim_a, (secondary,), Submission("one", "问题"))
         assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
@@ -37,20 +37,21 @@ def test_directed_messages_keep_per_agent_fifo_and_correlate_offline_replies(tmp
             Submission("two", "通知"),
             kind=MessageKind.NOTIFICATION,
         )
-        (first_turn,) = first.turns
-        (notice_turn,) = notice.turns
+        (first_turn,) = first.deliveries
+        (notice_turn,) = notice.deliveries
         claim_b = core.messages.claim(run_b)
-        assert claim_b.turn.turn_id == first_turn.turn_id
+        assert claim_b.turn.delivery.delivery_id == first_turn.delivery.delivery_id
         assert core.messages.claim(run_b) is None
-        assert claim_a.turn.turn_id == incoming.turn.turn_id
+        assert claim_a.turn.delivery.delivery_id == incoming.item.delivery.delivery_id
         core.messages.complete(claim_a, "答复外部")
         completed = core.messages.complete(claim_b, "来自乙")
         assert completed.reply.kind == MessageKind.RESPONSE
         assert completed.reply.reply_to == first_turn.message.message_id
         second_claim = core.messages.claim(run_b)
-        assert second_claim.turn.turn_id == notice_turn.turn_id
+        assert second_claim.turn.delivery.delivery_id == notice_turn.delivery.delivery_id
         assert core.messages.context(second_claim) == ()
         assert core.messages.complete(second_claim).reply is None
+        first_turn, notice_turn = claim_b.turn, second_claim.turn
         assert core.messages.abort(b.agent_id, first_turn.turn_id) == completed
 
         core.agents.detach_run(run_b)

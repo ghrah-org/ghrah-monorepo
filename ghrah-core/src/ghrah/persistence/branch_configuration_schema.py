@@ -39,7 +39,10 @@ BRANCH_CONFIGURATION_SCHEMA = (
     """
     CREATE TRIGGER inherit_configuration AFTER INSERT ON agent_events
     WHEN NEW.node_id IS NOT NULL
-        AND NEW.kind NOT IN ('root','configuration_changed','message_adopted')
+        AND NEW.kind NOT IN ('root','configuration_changed')
+        AND (NEW.kind != 'message_adopted' OR EXISTS (
+            SELECT 1 FROM delivery_consumptions WHERE delivery_id=NEW.delivery_id AND position>0
+        ))
     BEGIN
         INSERT INTO node_configurations
         SELECT NEW.node_id, source_node_id, ability, model, assembly

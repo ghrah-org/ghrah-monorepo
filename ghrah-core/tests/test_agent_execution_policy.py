@@ -22,7 +22,9 @@ def _queue(core, agent_id, name):
         if branch.branch_id == session["branch_id"]
     )
     target = BranchTarget(agent_id, branch.branch_id)
-    return core.messages.accept_external_many("viewer", (target,), Submission(name, name)).turns[0]
+    return core.messages.accept_external_many(
+        "viewer", (target,), Submission(name, name)
+    ).deliveries[0]
 
 
 def test_execution_policy_persists_and_has_independent_revision(tmp_path):
@@ -85,7 +87,7 @@ def test_policy_claim_counts_processing_and_local_cleanup_without_overlap(tmp_pa
             )
 
         old = claim(admission=TurnAdmission.EXCLUSIVE)
-        assert old is not None and old.turn.turn_id == turns[0].turn_id
+        assert old is not None and old.turn.delivery.delivery_id == turns[0].delivery.delivery_id
         assert old.turn.delivery.exclusive
         assert claim() is None
         core_messages.complete(old, "完成独占")
@@ -97,7 +99,9 @@ def test_policy_claim_counts_processing_and_local_cleanup_without_overlap(tmp_pa
 
         claims = [claim() for _ in range(4)]
         assert all(item is not None for item in claims)
-        assert [item.turn.turn_id for item in claims] == [turn.turn_id for turn in turns[1:5]]
+        assert [item.turn.delivery.delivery_id for item in claims] == [
+            turn.delivery.delivery_id for turn in turns[1:5]
+        ]
         assert core_messages.scheduling_status(
             run, limits, TurnAdmission.SHARED, tuple(item.turn.delivery for item in claims)
         ) == (4, "slot_limit")
@@ -108,4 +112,7 @@ def test_policy_claim_counts_processing_and_local_cleanup_without_overlap(tmp_pa
         assert len(core_messages.active_turns(run)) == 1
         assert claim(claims[2].turn.delivery, claims[3].turn.delivery) is None
         followup = claim(claims[3].turn.delivery)
-        assert followup is not None and followup.turn.turn_id == turns[5].turn_id
+        assert (
+            followup is not None
+            and followup.turn.delivery.delivery_id == turns[5].delivery.delivery_id
+        )

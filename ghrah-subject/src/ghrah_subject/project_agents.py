@@ -339,6 +339,7 @@ class ProjectAgents:
             return [
                 {**turn, "room_id": self._rooms.turn_room(agent_id, turn)}
                 for turn in core.get(key, ())
+                if turn.get("turn_id") is not None
             ]
 
         return {

@@ -8,7 +8,7 @@ from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.messages import Submission
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery
 
 
 async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_path):
@@ -64,8 +64,15 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
                 )
                 assert switched["default_branch_id"] != history.branch_id
                 pending = await call(messages, request)
-                assert not pending["created"]
+                assert not pending["created"] and pending["deliveries"][0]["turn_id"] is None
                 assert pending["deliveries"][0]["branch_id"] == history.branch_id
+                rows = await call(
+                    "/api/project-room/transcript",
+                    {"project_id": room.project_id, "room_id": room.room_id},
+                )
+                (queued,) = rows["turns"]
+                assert queued["delivery_id"] == pending["deliveries"][0]["delivery_id"]
+                assert queued["turn_id"] is None and queued["state"] == "pending"
                 assert db.execute(
                     "SELECT room_id, turn_id, message_id FROM room_turns WHERE agent_id = ?",
                     (agent["agent_id"],),
@@ -74,8 +81,11 @@ async def test_agent_deletion_recovers_after_core_cleanup_and_keeps_history(tmp_
                 ]
             await call(delete_route, delete, expected_error="AGENT_BUSY")
             await call("project/project-agent-start", agent)
-            await _wait_state(core, pending["deliveries"][0]["turn_id"], "completed")
+            turn_id = await _wait_delivery(
+                core, pending["deliveries"][0]["delivery_id"], "completed"
+            )
             receipt = await call(messages, request)
+            assert receipt["deliveries"][0]["turn_id"] == turn_id and turn_id
             await call(
                 "project/room-archive",
                 {"project_id": other.project_id, "room_id": other.room_id, "expected_revision": 1},

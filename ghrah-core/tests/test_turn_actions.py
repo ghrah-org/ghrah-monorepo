@@ -151,7 +151,7 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
         run = core.agents.attach_run(agent, "worker")
         pending = core.messages.accept_external(
             "viewer", target, Submission("request", "结束任务")
-        ).turn
+        ).item
         claim = core.claim_next(run, 1)
         if withdraw:
             core.abilities.revoke(agent, END_TASK)
@@ -171,12 +171,12 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
         )
         assert core.claim_next(run, 1) is None
     with open_core(database) as core, closing(sqlite3.connect(database)) as db:
-        assert core.messages.turn(agent, pending.turn_id) == result
+        assert core.messages.delivery(agent, pending.delivery.delivery_id) == result
         if not withdraw:
             rows = db.execute(
                 "SELECT call_id, state, result FROM managed_tool_calls "
                 "WHERE turn_id = ? ORDER BY position",
-                (pending.turn_id,),
+                (result.turn_id,),
             ).fetchall()
             assert [(call, state) for call, state, _ in rows] == [
                 ("finish", "returned"),
@@ -184,5 +184,5 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
             ]
             assert json.loads(rows[0][2]) == {"response": "原始结算文本"}
         assert db.execute(
-            "SELECT count(*) FROM messages WHERE sender_turn_id = ?", (pending.turn_id,)
+            "SELECT count(*) FROM messages WHERE sender_turn_id = ?", (result.turn_id,)
         ).fetchone() == (1,)

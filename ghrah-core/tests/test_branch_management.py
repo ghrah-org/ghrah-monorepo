@@ -60,11 +60,13 @@ async def test_reconstructs_settled_prefix_without_replaying_tools_or_counting_l
         core.abilities.bind(agent, "echo", REF)
 
         run = core.agents.attach_run(agent, "runner")
-        turn = core.messages.accept_external(
+        pending = core.messages.accept_external(
             "viewer", main, Submission("source", "原轮次输入")
-        ).turn
+        ).item
         claim = core.claim_next(run, 1)
-        assert (await core.run_claim(claim, ToolModel(), TurnSignal())).reply.text == "原轮次结尾"
+        turn = await core.run_claim(claim, ToolModel(), TurnSignal())
+        assert turn.delivery.delivery_id == pending.delivery.delivery_id
+        assert turn.turn_id and turn.reply.text == "原轮次结尾"
         _, changed = core.contexts.update_branch(
             *scope,
             name=None,

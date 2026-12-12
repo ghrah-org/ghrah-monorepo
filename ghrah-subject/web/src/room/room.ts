@@ -50,7 +50,7 @@ function turnRow(turn: ChatTurn, agent: string) {
   const failure = turn.error !== null && Object.hasOwn(FAILURES, turn.error)
     ? FAILURES[turn.error] : undefined;
   const detail = failure === undefined ? "" : `：${failure}`;
-  return h("article", { key: turn.turn_id, class: "room-turn" }, [
+  return h("article", { key: turn.delivery_id ?? turn.message_id, class: "room-turn" }, [
     message(turn.message_id, "你", turn.text),
     turn.state === "completed"
       ? message(turn.reply_id, agent, turn.reply)

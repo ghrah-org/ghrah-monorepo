@@ -5,7 +5,7 @@ import pytest
 from agentconf import AgentsConfig
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import CONVERSATION, _create_agent, _edition, _wait_state
+from test_project_execution import CONVERSATION, _create_agent, _edition, _wait_delivery
 
 _AGENT = "project/project-agent-"
 _SEND = "/api/project-room/messages"
@@ -106,7 +106,7 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
                 result = await call(
                     _SEND, {**destinations[name], "client_request_id": name, "text": name}
                 )
-                return result["deliveries"][0]["turn_id"]
+                return result["deliveries"][0]["delivery_id"]
 
             async def wait_entered(*names):
                 await asyncio.wait_for(asyncio.gather(*(entered[name].wait() for name in names)), 5)
@@ -131,10 +131,10 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
             )
             for name in ("a1", "a2"):
                 released[name].set()
-                await _wait_state(database, ids[name], "completed")
+                await _wait_delivery(database, ids[name], "completed")
             assert not entered["a5"].is_set()
             released["a3"].set()
-            await _wait_state(database, ids["a3"], "completed")
+            await _wait_delivery(database, ids["a3"], "completed")
             await wait_entered("a5")
             policy_b = (await call(_AGENT + "get", b))["core"]["execution_policy"]
             assert (
@@ -152,8 +152,8 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
             assert (await update(None, 2))["effective_slots"] == 1
             for release in released.values():
                 release.set()
-            for turn_id in ids.values():
-                await _wait_state(database, turn_id, "completed")
+            for delivery_id in ids.values():
+                await _wait_delivery(database, delivery_id, "completed")
             assert (await update(4, 3))["effective_slots"] == 4
             await call(_AGENT + "stop", b)
             b_revision = (await call(_AGENT + "get", b))["revision"]
@@ -222,8 +222,10 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
                 "turns"
             ]
 
-        async def read_turn(call, room, turn_id):
-            return next(item for item in await transcript(call, room) if item["turn_id"] == turn_id)
+        async def read_turn(call, room, delivery_id):
+            return next(
+                item for item in await transcript(call, room) if item["delivery_id"] == delivery_id
+            )
 
         def _target(turn, request_id):
             return {
@@ -283,7 +285,7 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
                         **extra,
                     },
                 )
-                return result["deliveries"][0]["turn_id"]
+                return result["deliveries"][0]["delivery_id"]
 
             a = await send(room_a, "first-a", "甲一")
             await asyncio.wait_for(first_a.wait(), 5)
@@ -294,44 +296,48 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
             c = await send(room_b, "third-branch", "乙室派生消息", branch_id=fork["branch_id"])
             state = (await call(_AGENT + "get", agent))["runtime"]
             assert state["occupied_slots"] == slots
-            assert {turn["turn_id"] for turn in state["active_turns"]} == (
+            assert {turn["delivery_id"] for turn in state["active_turns"]} == (
                 {a, b} if slots == 2 else {a}
             )
-            assert state["turn_id"] == (a if slots == 1 else None)
-            assert (await read_turn(call, room_b, c))["state"] == "pending"
             original = await read_turn(call, room_a, a)
+            assert original["turn_id"] and state["turn_id"] == (
+                original["turn_id"] if slots == 1 else None
+            )
+            assert (await read_turn(call, room_b, c))["state"] == "pending"
             soft = await call(_AGENT + "turn-pause", {**_target(original, "soft"), "mode": "soft"})
             assert soft["state"] == "pausing" and soft["pause_mode"] == "soft"
             assert not cancelled_a.is_set()
             hard = await call(_AGENT + "turn-pause", {**_target(original, "hard"), "mode": "hard"})
             assert hard["state"] in ("pausing", "paused")
             await asyncio.wait_for(cancelled_a.wait(), 5)
-            await _wait_state(database, a, "paused")
+            await _wait_delivery(database, a, "paused")
             await asyncio.wait_for(first_b.wait(), 5)
             assert (await read_turn(call, room_b, b))["state"] == "processing"
             release_b.set()
-            await _wait_state(database, b, "completed")
-            await _wait_state(database, c, "completed")
+            await _wait_delivery(database, b, "completed")
+            await _wait_delivery(database, c, "completed")
             assert (await read_turn(call, room_a, a_next))["state"] == "pending"
             paused = await read_turn(call, room_a, a)
 
         async with _edition(manifest, {}) as call:
             assert (await read_turn(call, room_a, a))["state"] == "paused"
             runtime = (await call(_AGENT + "get", agent))["runtime"]
-            suspended = next(t for t in runtime["suspended_turns"] if t["turn_id"] == a)
+            suspended = next(
+                t for t in runtime["suspended_turns"] if t["turn_id"] == original["turn_id"]
+            )
             assert suspended["room_id"] == room_a.room_id
             if runtime["phase"] == "disabled":
                 await call(_AGENT + "start", agent)
             resume = _target(paused, "resume")
             resumed = await call(_AGENT + "turn-resume", resume)
             assert resumed["state"] == "resume_queued"
-            await _wait_state(database, a, "completed")
+            await _wait_delivery(database, a, "completed")
             assert not (await call(_AGENT + "turn-resume", resume))["changed"]
-            await _wait_state(database, a_next, "completed")
+            await _wait_delivery(database, a_next, "completed")
             end = await read_turn(call, room_a, a)
             assert (end["turn_id"], end["delivery_id"], end["generation"]) == (
+                original["turn_id"],
                 a,
-                original["delivery_id"],
                 2,
             )
             assert end["reply"]["text"] == "回复甲一"
@@ -345,12 +351,12 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
                 await call(
                     _AGENT + "turn-pause", {**_target(running, "drift-pause"), "mode": "hard"}
                 )
-                await _wait_state(database, drift, "paused")
+                await _wait_delivery(database, drift, "paused")
                 with AgentsConfig(tmp_path / "agentconf.db") as config:
                     endpoint = config.resolve_model_endpoint("alternate")
                     config.delete_model_endpoint("alternate", expected_revision=endpoint.revision)
                 await call(_AGENT + "turn-resume", _target(running, "drift-resume"))
-                await _wait_state(database, drift, "paused")
+                await _wait_delivery(database, drift, "paused")
                 blocked = await read_turn(call, room_b, drift)
                 assert blocked["error"] == "MODEL_CONFIGURATION_UNAVAILABLE"
                 assert blocked["generation"] == 2 and requests["检查原端点"] == 1

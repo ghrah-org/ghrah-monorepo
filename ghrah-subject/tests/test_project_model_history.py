@@ -8,7 +8,7 @@ import pytest
 from aiohttp import web
 from project_execution_fixture import model_edition
 from test_large_context_backpressure import _register_model
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 
 _AGENT = "project/project-agent-"
 
@@ -87,7 +87,7 @@ async def test_model_budget_decides_whether_to_retain_or_compact_history(tmp_pat
                     "/api/project-room/messages",
                     {**scope, "client_request_id": str(index), "text": prompt},
                 )
-                turn = receipt["deliveries"][0]["turn_id"]
+                turn = await _wait_delivery(database, receipt["deliveries"][0]["delivery_id"])
                 turns.append(turn)
                 if scenario == "summary-failure" and index == 18:
                     await _wait_state(database, turn, "failed")

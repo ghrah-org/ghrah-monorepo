@@ -233,7 +233,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const file = await downloaded;
     expect(file.suggestedFilename()).toBe("说明.txt");
     expect(await readFile((await file.path())!, "utf8")).toBe(fileText);
-    expect((await call("project-room/transcript", scope)).turns[0].turn_id).toBe(receipt.deliveries[0].turn_id);
+    expect((await call("project-room/transcript", scope)).turns[0].delivery_id).toBe(receipt.deliveries[0].delivery_id);
     expect(prompts).toHaveLength(2);
   } finally {
     await runtime?.stop();

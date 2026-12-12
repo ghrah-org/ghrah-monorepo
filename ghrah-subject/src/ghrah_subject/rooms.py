@@ -131,15 +131,17 @@ class Rooms:
         """仅当完整回执与预留地址匹配时记录，禁止重试替换旧回执。"""
         receipt = (
             resource_id(message_id),
-            resource_id(delivery.get("turn_id")),
+            resource_id(delivery["turn_id"]) if delivery.get("turn_id") is not None else None,
             resource_id(delivery.get("delivery_id")),
         )
         with transaction(self._db):
             updated = self._db.execute(
-                """UPDATE room_turns SET message_id = ?, turn_id = ?, delivery_id = ?
+                """UPDATE room_turns SET message_id = ?, turn_id = COALESCE(turn_id, ?),
+                          delivery_id = ?
                    WHERE client_request_id = ? AND agent_id = ? AND branch_id = ?
                      AND (message_id IS NULL OR
-                          (message_id = ? AND turn_id = ? AND delivery_id = ?))""",
+                          (message_id = ? AND (turn_id IS NULL OR turn_id = COALESCE(?,turn_id))
+                           AND delivery_id = ?))""",
                 (
                     *receipt,
                     request_id,
@@ -151,13 +153,25 @@ class Rooms:
             if not updated.rowcount:
                 raise SubjectError("IDEMPOTENCY_CONFLICT", "回执与原投递记录不一致")
 
-    def turn_room(self, agent_id: str, turn: dict) -> str | None:
-        """从原轮次与投递身份查找来源，分支可被多个 Room 共同使用。"""
+    def turn_room(self, agent_id: str, turn: dict, *, room_id: str | None = None) -> str | None:
+        """仅按原投递的地址关联实际轮次，同一分支可以被多个 Room 使用。"""
+        if not turn.get("turn_id"):
+            return None
         row = self._db.execute(
-            "SELECT room_id FROM room_turns WHERE agent_id = ? AND turn_id = ? AND delivery_id = ?",
-            (agent_id, turn["turn_id"], turn["delivery_id"]),
+            """SELECT room_id, turn_id FROM room_turns
+               WHERE agent_id=? AND branch_id=? AND delivery_id=?""",
+            (agent_id, turn["branch_id"], turn["delivery_id"]),
         ).fetchone()
-        return row["room_id"] if row else None
+        if row is None or (room_id is not None and room_id != row["room_id"]):
+            return None
+        if row["turn_id"] is None:
+            updated = self._db.execute(
+                """UPDATE room_turns SET turn_id=? WHERE delivery_id=?
+                   AND (turn_id IS NULL OR turn_id=?)""",
+                (turn["turn_id"], turn["delivery_id"], turn["turn_id"]),
+            )
+            return row["room_id"] if updated.rowcount else None
+        return row["room_id"] if row["turn_id"] == turn["turn_id"] else None
 
     def agent_room_delivery(self, project_id: str, agent_id: str, room_id: str) -> dict | None:
         """按 Room 成员关系读取投递状态和默认分支。"""

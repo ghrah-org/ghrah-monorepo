@@ -204,14 +204,14 @@ export const BranchHistory = defineComponent({
     }
 
     const visibleTurns = computed(() => {
-      const turns = new Map(transcript.data.value.items.map((turn) => [turn.turn_id, turn]));
+      const turns = new Map(transcript.data.value.items.map((turn) => [turn.position ? turn.delivery_id : turn.turn_id ?? turn.delivery_id, turn]));
       const timeline = new Map<string, { id: string; node?: ChainNode; at: string | null; turn?: TurnData }>();
       for (const [id, members] of groups.value) {
         const node = members[0];
         if (node) timeline.set(id, { id, node, at: node.recorded_at, turn: turns.get(id) });
       }
-      for (const turn of turns.values()) timeline.set(turn.turn_id, {
-        id: turn.turn_id, node: timeline.get(turn.turn_id)?.node, at: turn.started_at ?? turn.submitted_at, turn,
+      for (const [id, turn] of turns) timeline.set(id, {
+        id, node: timeline.get(id)?.node, at: turn.started_at ?? turn.submitted_at, turn,
       });
       return [...timeline.values()].sort((a, b) =>
         (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));
@@ -275,8 +275,8 @@ export const BranchHistory = defineComponent({
             const active = turn && (turn.state === "processing" || turn.state === "pausing");
             const state = turn ? turnStateLabels[turn.state] : node ? chainNodeLabel(node) : "";
             return h("li", { key: id }, h("button", {
-              type: "button", "aria-pressed": isTurn ? selectedTurn.value === id : selected.value === id,
-              onClick: () => isTurn ? selectTurn(id) : select(id),
+              type: "button", disabled: !node && !turn?.turn_id, "aria-pressed": isTurn ? selectedTurn.value === (turn?.turn_id ?? id) : selected.value === id,
+              onClick: () => isTurn ? selectTurn(turn?.turn_id ?? id) : select(id),
             }, [
               h("strong", state),
               h("span", { class: "ac-muted" }, timeLabel(at)),

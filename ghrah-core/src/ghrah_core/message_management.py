@@ -7,7 +7,7 @@ from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.management import turn_status
 from ghrah.chat.content import block_text, content_blocks
-from ghrah.communication.records import BranchTarget, MessageBatchReceipt, MessageKind, TurnRecord
+from ghrah.communication.records import BranchTarget, DeliveryView, MessageBatchReceipt, MessageKind
 from ghrah.communication.submission import Submission
 from ghrah.core import Core
 from ghrah.errors import CoreError
@@ -24,14 +24,20 @@ ACTIONS = (SEND, GET, SEND_FROM, GET_SENT, COMMIT)
 MAX_TARGETS = 32
 
 
-def submission(client_request_id: str, text: str, blocks: list | None) -> Submission:
+def submission(
+    client_request_id: str,
+    text: str,
+    blocks: list | None,
+    purpose: str = "task",
+    target_turn_id: str | None = None,
+) -> Submission:
     """保留内容块顺序，纯文本和内容块只能提供一种。"""
     if blocks is None:
-        return Submission(client_request_id, text)
+        return Submission(client_request_id, text, purpose=purpose, target_turn_id=target_turn_id)
     payload = content_blocks(blocks)
     if not payload or text != "":
         raise CoreError("INVALID_ARGUMENT", "请提交文本或内容块")
-    return Submission(client_request_id, block_text(payload), payload)
+    return Submission(client_request_id, block_text(payload), payload, purpose, target_turn_id)
 
 
 def _kind(kind: str) -> MessageKind:
@@ -45,8 +51,14 @@ def _sender(principal: str) -> str:
     return "caller-" + sha256(principal.encode()).hexdigest()
 
 
-def _delivery(turn: TurnRecord) -> dict:
+def _delivery(turn: DeliveryView) -> dict:
     return {
+        "sequence": str(turn.delivery.sequence),
+        "purpose": turn.delivery.purpose,
+        "target_turn_id": turn.delivery.target_turn_id,
+        "iteration": turn.delivery.iteration,
+        "position": turn.delivery.position,
+        "error": turn.delivery.error,
         "delivery_id": turn.delivery.delivery_id,
         "agent_id": turn.delivery.agent_id,
         "branch_id": turn.delivery.branch_id,
@@ -56,20 +68,20 @@ def _delivery(turn: TurnRecord) -> dict:
 
 
 def receipt_result(receipt: MessageBatchReceipt) -> ProviderResult:
-    """返回确定的消息、投递顺序和轮次，重试返回原标识。"""
-    message = receipt.turns[0].message
+    """返回确定的消息、投递顺序和实际消费归属，重试返回原标识。"""
+    message = receipt.message
     return ProviderResult(
         {
             "created": receipt.created,
             "message_id": message.message_id,
             "client_request_id": message.client_request_id,
-            "deliveries": [_delivery(turn) for turn in receipt.turns],
+            "deliveries": [_delivery(turn) for turn in receipt.deliveries],
         },
         "EFFECT_OCCURRED" if receipt.created else "NO_EFFECT",
     )
 
 
-def turn_data(turn: TurnRecord) -> dict:
+def turn_data(turn: DeliveryView) -> dict:
     """读取单轮正文、发送来源、投递状态和关联回复。"""
     delivery, message = turn.delivery, turn.message
     reply = turn.reply
@@ -120,6 +132,8 @@ class MessageProvider:
         text: str = "",
         blocks: list | None = None,
         kind: str = "request",
+        purpose: str = "task",
+        target_turn_id: str | None = None,
     ) -> ProviderResult:
         if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_TARGETS:
             raise CoreError("INVALID_ARGUMENT", "接收目标数量无效")
@@ -134,18 +148,20 @@ class MessageProvider:
             self._core.messages.accept_external_many(
                 _sender(principal),
                 addresses,
-                submission(client_request_id, text, blocks),
+                submission(client_request_id, text, blocks, purpose, target_turn_id),
                 kind=_kind(kind),
             )
         )
 
     def _get(
-        self, principal: str, *, message_id: str, delivery_id: str | None = None
+        self, principal: str, *, message_id: str | None = None, delivery_id: str | None = None
     ) -> ProviderResult:
-        turns = self._core.messages.external_message(_sender(principal), message_id)
+        turns = self._core.messages.external_message(
+            _sender(principal), message_id, delivery_id=delivery_id
+        )
         # 批量投递的回复总大小可能超过单次 IPC 载荷，逐投递取正文。
         result = {
-            "message_id": message_id,
+            "message_id": turns[0].message.message_id,
             "client_request_id": turns[0].message.client_request_id,
             "kind": turns[0].message.kind.value,
             "deliveries": [_delivery(t) for t in turns],
@@ -156,7 +172,8 @@ class MessageProvider:
             if not turns:
                 raise CoreError("MESSAGE_NOT_FOUND", "消息没有此投递")
         if len(turns) == 1:
-            result["turn"] = turn_data(turns[0])
+            item = turns[0]
+            result["turn" if item.turn_id else "delivery"] = turn_data(item)
         return ProviderResult(result, "NO_EFFECT")
 
     def _send_from(
@@ -170,6 +187,8 @@ class MessageProvider:
         request_id: str,
         text: str,
         kind: str = "request",
+        purpose: str = "task",
+        target_turn_id: str | None = None,
         allow_new: bool = True,
     ) -> ProviderResult:
         """从当前活跃领取确定来源，核验发件和收件 Agent 的归属。"""
@@ -184,7 +203,7 @@ class MessageProvider:
         receipt = self._core.messages.send_from(
             claim,
             (target,),
-            Submission(request_id, text),
+            Submission(request_id, text, purpose=purpose, target_turn_id=target_turn_id),
             kind=_kind(kind),
             allow_new=allow_new,
         )

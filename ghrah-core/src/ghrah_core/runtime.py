@@ -145,7 +145,7 @@ class Runtime:
         sender = hashlib.sha256(principal.encode()).hexdigest()
         target = BranchTarget(self._agent, args["branch_id"])
         receipt = self.core.messages.accept_external(sender, target, submission)
-        turn = await self._scheduler.wait_turn(self._run, receipt.turn.turn_id)
+        turn = await self._scheduler.wait_delivery(self._run, receipt.item.delivery.delivery_id)
         return ProviderResult(asdict(turn), "EFFECT_OCCURRED" if receipt.created else "NO_EFFECT")
 
     def _input_turn(self, branch_id: str, turn_id: str) -> TurnRecord:

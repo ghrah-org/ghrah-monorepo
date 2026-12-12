@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from ghrah.agents.retirement import require_live_agent
-from ghrah.communication.queries import TURN_VIEW, turn_record
+from ghrah.communication.queries import TURN_VIEW, delivery_view, read_turn
 from ghrah.communication.records import (
     BranchTarget,
     MessageBatchReceipt,
     MessageKind,
+    RoomAddress,
 )
 from ghrah.communication.submission import InputError, Submission
 from ghrah.errors import CoreError
@@ -44,7 +45,7 @@ def require_branch(db: sqlite3.Connection, target: BranchTarget) -> None:
 
 
 class MessageAcceptance:
-    """保存同一消息、分支投递、轮次与幂等回执。"""
+    """保存同一消息、分支投递与幂等回执。"""
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
@@ -57,6 +58,7 @@ class MessageAcceptance:
         kind: MessageKind,
         *,
         allow_new: bool = True,
+        room: RoomAddress | None = None,
     ) -> MessageBatchReceipt:
         """由调用者持有事务，回放原请求或原子受理所有分支。"""
         if kind not in (MessageKind.REQUEST, MessageKind.NOTIFICATION):
@@ -76,17 +78,22 @@ class MessageAcceptance:
             (sender.is_agent, sender.sender_id, submission.client_request_id),
         ).fetchall()
         if previous:
-            turns = tuple(turn_record(row) for row in previous)
-            message = turns[0].message
+            items = tuple(delivery_view(row) for row in previous)
+            message = items[0].message
             source = (message.sender_branch_id, message.sender_turn_id)
             if (
                 source != (sender.branch_id, sender.turn_id)
                 or (message.text, message.kind, message.blocks)
                 != (submission.text, kind, submission.blocks)
-                or tuple((t.delivery.agent_id, t.delivery.branch_id) for t in turns) != addresses
+                or tuple((t.delivery.agent_id, t.delivery.branch_id) for t in items) != addresses
+                or any(
+                    (t.delivery.purpose, t.delivery.target_turn_id)
+                    != (submission.purpose, submission.target_turn_id)
+                    for t in items
+                )
             ):
                 raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
-            return MessageBatchReceipt(turns, False)
+            return MessageBatchReceipt(message, items, False)
         if not allow_new:
             raise InputError("TARGET_READ_ONLY", "该接收者当前无法接收新消息")
         for target in targets:
@@ -95,7 +102,16 @@ class MessageAcceptance:
             require_writable_branch(self._db, target.branch_id)
         if sender.is_agent:
             require_live_agent(self._db, sender.sender_id)
-        return self._insert(sender, addresses, submission, kind)
+        ended = False
+        if submission.target_turn_id is not None:
+            if len(targets) != 1:
+                raise InputError("INVALID_ARGUMENT", "指定轮次只能投递到一个分支")
+            target = targets[0]
+            turn = read_turn(self._db, target.agent_id, submission.target_turn_id)
+            if turn.delivery.branch_id != target.branch_id or turn.message.room != room:
+                raise InputError("TURN_NOT_FOUND", "目标分支和 Room 内没有该轮次")
+            ended = turn.delivery.state in ("completed", "failed", "interrupted")
+        return self._insert(sender, addresses, submission, kind, ended)
 
     def _insert(
         self,
@@ -103,6 +119,7 @@ class MessageAcceptance:
         addresses: tuple[tuple[str, str], ...],
         submission: Submission,
         kind: MessageKind,
+        ended: bool,
     ) -> MessageBatchReceipt:
         message_id = uuid4().hex
         self._db.execute(
@@ -129,13 +146,24 @@ class MessageAcceptance:
             self._db.execute(
                 """
                 INSERT INTO deliveries
-                    (delivery_id, message_id, agent_id, branch_id, state, submitted_at)
-                VALUES (?, ?, ?, ?, 'pending', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    (delivery_id, message_id, agent_id, branch_id, purpose, target_turn_id,
+                     state, submitted_at, error, finished_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?,
+                        CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END)
                 """,
-                (delivery_id, message_id, *address),
+                (
+                    delivery_id,
+                    message_id,
+                    *address,
+                    submission.purpose,
+                    submission.target_turn_id,
+                    "failed" if ended else "pending",
+                    "TURN_ENDED" if ended else None,
+                    ended,
+                ),
             )
-            self._db.execute("INSERT INTO turns VALUES (?, ?)", (uuid4().hex, delivery_id))
         rows = self._db.execute(
             TURN_VIEW + " WHERE d.message_id = ? ORDER BY d.sequence", (message_id,)
         )
-        return MessageBatchReceipt(tuple(turn_record(row) for row in rows), True)
+        items = tuple(delivery_view(row) for row in rows)
+        return MessageBatchReceipt(items[0].message, items, True)

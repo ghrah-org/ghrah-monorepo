@@ -19,7 +19,7 @@ import { readTurnDetail } from "./room-turn-detail.ts";
 import { RoomCard, roomCardStyles } from "./room-card.ts";
 import type { ActionNode, RoomActivity, TranscriptEntryView, TurnCardView } from "./room-card.ts";
 import type { TurnData } from "./turn-data.ts";
-import { isTurnData, turnSequence, turnStateLabels } from "./turn-data.ts";
+import { isTurnControlTarget, isTurnData, turnSequence, turnStateLabels } from "./turn-data.ts";
 import { TurnControls, turnControlErrors } from "./turn-controls.ts";
 
 const TRANSCRIPT = "/api/project-room/transcript";
@@ -51,7 +51,7 @@ const savedViews = new WeakMap<object, RoomView>();
 
 function isTurn(input: unknown): input is Turn {
   return object(input) && typeof input.agent_name === "string" && isTurnData(input)
-    && (input.state !== "completed" || input.reply !== null);
+    && (input.state !== "completed" || input.reply !== null || Boolean(input.position));
 }
 
 function decode(input: unknown, scope: ProjectRoomAddress): Snapshot {
@@ -110,6 +110,34 @@ function turnRow(
   const finished = Date.parse(row.finished_at ?? "");
   const opener = entry(row.message_id, "你", "human", row.text, submitted);
   const time = row.submitted_at ? formatClock(row.submitted_at, "zh-CN") : "";
+  const address = { key: row.delivery_id, "data-room-delivery": row.delivery_id, "data-room-turn": row.turn_id };
+  const content = [
+    h("article", {
+      class: "room-message-row project-room-opener",
+      "data-room-item": "", "data-entry-id": row.message_id, "data-message-id": row.message_id,
+    }, [
+      h("span", { class: "room-message-avatar", "aria-hidden": "true" }, "你"),
+      h("div", { class: "project-room-opener-body" }, [
+        h("div", { class: "project-room-opener-meta" }, [
+          h("strong", "你"),
+          time && h("time", { datetime: row.submitted_at }, time),
+        ]),
+        row.blocks?.length ? row.blocks.map((block, index) => block.type === "text"
+          ? h("p", { class: "project-room-opener-text", key: index }, block.text)
+          : h(AttachmentView, { host, scope, attachmentId: block.attachment_id,
+              image: block.type === "image", key: index }))
+          : h("p", { class: "project-room-opener-text" }, row.text),
+      ]),
+    ]),
+    detail,
+  ];
+  if (!row.turn_id || row.position) {
+    const label = row.position ? "已补充到本轮" : row.error
+      ? turnControlErrors[row.error] ?? row.error : turnStateLabels[row.state];
+    return h("li", address, [...content,
+      h("p", { class: "project-room-turn-status", role: "status" }, row.agent_name + " · " + label),
+    ]);
+  }
   const reply = row.reply && entry(row.reply.message_id, row.agent_name, "agent", row.reply.text, finished);
   const status = row.state === "paused" && row.error === "WAITING_HUMAN_INPUT" ? "waiting_human_input"
     : active(row) || row.state === "paused" ? "open"
@@ -140,25 +168,7 @@ function turnRow(
     phase: row.state === "pending" ? "queued" : "generating",
     startedAt: Number.isFinite(started) ? started : submitted, steps: nodes.length,
   } : undefined;
-  return h("li", { key: turn.turn_id, "data-room-turn": turn.turn_id }, [
-    h("article", {
-      class: "room-message-row project-room-opener",
-      "data-room-item": "", "data-entry-id": row.message_id, "data-message-id": row.message_id,
-    }, [
-      h("span", { class: "room-message-avatar", "aria-hidden": "true" }, "你"),
-      h("div", { class: "project-room-opener-body" }, [
-        h("div", { class: "project-room-opener-meta" }, [
-          h("strong", "你"),
-          time && h("time", { datetime: row.submitted_at }, time),
-        ]),
-        row.blocks?.length ? row.blocks.map((block, index) => block.type === "text"
-          ? h("p", { class: "project-room-opener-text", key: index }, block.text)
-          : h(AttachmentView, { host, scope, attachmentId: block.attachment_id,
-              image: block.type === "image", key: index }))
-          : h("p", { class: "project-room-opener-text" }, row.text),
-      ]),
-    ]),
-    detail,
+  return h("li", address, [...content,
     h(RoomCard, {
       ...scope, turn, opener, replies: reply ? [reply] : [], activity, now,
       detail: { turn, nodes },
@@ -219,36 +229,36 @@ export default defineComponent({
     }
 
     function merge(rows: readonly Turn[]) {
-      const indexed = new Map(turns.value.map((turn) => [turn.turn_id, turn]));
+      const indexed = new Map(turns.value.map((turn) => [turn.delivery_id, turn]));
       for (const row of rows) {
-        const known = indexed.get(row.turn_id);
+        const known = indexed.get(row.delivery_id);
         if (known && row.generation < known.generation) continue;
-        if (row.detail_pending && known && !known.detail_pending && expandedDetails.has(row.turn_id)
+        if (row.detail_pending && known && !known.detail_pending && expandedDetails.has(row.delivery_id)
             && row.generation === known.generation && row.state === known.state
             && row.reply?.message_id === known.reply?.message_id) continue;
-        indexed.set(row.turn_id, row);
+        indexed.set(row.delivery_id, row);
       }
       turns.value = [...indexed.values()].sort((a, b) => BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1);
     }
 
     async function loadDetail(row: Turn) {
-      if (loadingDetails.value.has(row.turn_id)) return;
-      loadingDetails.value = new Set([...loadingDetails.value, row.turn_id]);
-      detailErrors.value = new Set([...detailErrors.value].filter((item) => item !== row.turn_id));
+      if (loadingDetails.value.has(row.delivery_id)) return;
+      loadingDetails.value = new Set([...loadingDetails.value, row.delivery_id]);
+      detailErrors.value = new Set([...detailErrors.value].filter((item) => item !== row.delivery_id));
       try {
         const detail = await readTurnDetail(host, address, row, lifetime.signal);
-        const current = turns.value.find((item) => item.turn_id === row.turn_id);
+        const current = turns.value.find((item) => item.delivery_id === row.delivery_id);
         if (lifetime.signal.aborted || !current || current.generation !== detail.generation
             || current.state !== detail.state) return;
         const saved = position();
-        expandedDetails.add(row.turn_id);
+        expandedDetails.add(row.delivery_id);
         merge([{ ...detail, agent_name: row.agent_name }]);
         await nextTick();
         restore(saved);
       } catch {
-        if (!lifetime.signal.aborted) detailErrors.value = new Set([...detailErrors.value, row.turn_id]);
+        if (!lifetime.signal.aborted) detailErrors.value = new Set([...detailErrors.value, row.delivery_id]);
       } finally {
-        loadingDetails.value = new Set([...loadingDetails.value].filter((item) => item !== row.turn_id));
+        loadingDetails.value = new Set([...loadingDetails.value].filter((item) => item !== row.delivery_id));
       }
     }
 
@@ -270,9 +280,9 @@ export default defineComponent({
         verified.value = true;
         merge(page.turns);
         issue.value = "";
-        const currentIds = new Set(page.turns.map((turn) => turn.turn_id));
+        const currentIds = new Set(page.turns.map((turn) => turn.delivery_id));
         const older = turns.value.filter((turn) =>
-          (active(turn) || turn.state === "paused") && !currentIds.has(turn.turn_id),
+          (active(turn) || turn.state === "paused") && !currentIds.has(turn.delivery_id),
         );
         if (older.length) {
           const targets = Array.from({ length: Math.min(2, older.length) }, () =>
@@ -280,7 +290,7 @@ export default defineComponent({
           );
           const rows = await Promise.allSettled(targets.map(async (turn) => {
             const page = await read(String(BigInt(turn.sequence) + 1n));
-            return page.turns.filter((item) => item.turn_id === turn.turn_id);
+            return page.turns.filter((item) => item.delivery_id === turn.delivery_id);
           }));
           if (lifetime.signal.aborted) return;
           merge(rows.flatMap((row) => row.status === "fulfilled" ? row.value : []));
@@ -463,7 +473,7 @@ export default defineComponent({
               current && !turns.value.length && h("p", { class: "project-room-empty" }, "暂无消息。"),
               h("ol", { class: "project-room-entries", role: "list" },
                 turns.value.map((row) => turnRow(row, address, now.value, host,
-                  props.scope.turnControlEnabled && verified.value && current && !current.read_only
+                  props.scope.turnControlEnabled && verified.value && current && !current.read_only && isTurnControlTarget(row)
                     ? h(TurnControls, {
                         api, projectId: address.projectId, target: row, surface: "room",
                         refresh: async () => {
@@ -471,8 +481,8 @@ export default defineComponent({
                           await refresh();
                         },
                         receipt: (value: unknown) => {
-                          if (isTurnData(value) && value.turn_id === row.turn_id) {
-                            const currentTurn = turns.value.find((turn) => turn.turn_id === row.turn_id);
+                          if (isTurnData(value) && value.delivery_id === row.delivery_id) {
+                            const currentTurn = turns.value.find((turn) => turn.delivery_id === row.delivery_id);
                             merge([{ ...currentTurn, ...value, agent_name: row.agent_name }]);
                           }
                         },
@@ -480,9 +490,9 @@ export default defineComponent({
                     : null,
                   inputCard(row, Boolean(verified.value && current?.human_input_enabled && !current.read_only)),
                   row.detail_pending ? h("button", {
-                    type: "button", disabled: loadingDetails.value.has(row.turn_id), onClick: () => loadDetail(row),
-                  }, detailErrors.value.has(row.turn_id) ? "重试读取完整轮次"
-                    : loadingDetails.value.has(row.turn_id) ? "正在读取完整轮次…" : "读取完整轮次") : null))),
+                    type: "button", disabled: loadingDetails.value.has(row.delivery_id), onClick: () => loadDetail(row),
+                  }, detailErrors.value.has(row.delivery_id) ? "重试读取完整轮次"
+                    : loadingDetails.value.has(row.delivery_id) ? "正在读取完整轮次…" : "读取完整轮次") : null))),
             ]),
           ]),
           column.handle("left", historyId),

@@ -102,8 +102,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
         bindings: [{ name: "branch_info", ref: sessionInfo }],
       },
     });
-    await project("project-agent-start", agent);
-    const { deliveries: [{ turn_id }] } = await call("project-room/messages", {
+    const { deliveries: [{ delivery_id }] } = await call("project-room/messages", {
       ...agent, room_id, client_request_id: "inspect", text: "请核对会话",
     });
 
@@ -111,7 +110,18 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await page.getByRole("button", { name: "工具项目", exact: true }).click();
     await page.getByRole("region", { name: "Room 导航" }).locator(".room-list-row")
       .filter({ hasText: "调用记录" }).click();
-    const card = page.locator(`[data-turn-id="${turn_id}"]`);
+    const extra = await call("project-room/messages", {
+      ...agent, room_id, client_request_id: "more", text: "再核实一次", purpose: "supplement",
+    });
+    const row = page.locator('[data-room-delivery="' + delivery_id + '"]');
+    const supplement = page.locator('[data-room-delivery="' + extra.deliveries[0].delivery_id + '"]');
+    await expect(row).toContainText("等待执行");
+    await expect(supplement).toContainText("等待执行");
+    await expect(row.getByRole("button")).toHaveCount(0);
+    await project("project-agent-start", agent);
+    await expect(supplement).toContainText("已补充到本轮");
+    await expect(supplement.locator(".turn-card")).toHaveCount(0);
+    const card = page.locator(`[data-room-delivery="${delivery_id}"] .turn-card`);
     await card.getByRole("button", { name: "展开 工具协作者 的轮次步骤" }).click();
     await expect(card).toHaveAttribute("data-status", "open");
     const tools = card.locator("[data-turn-node]");
@@ -265,12 +275,12 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await project("project-agent-start", agent);
 
     async function turn(roomId: string, requestId: string, text: string) {
-      const { deliveries: [{ turn_id }] } = await call("project-room/messages", {
+      const { deliveries: [{ delivery_id }] } = await call("project-room/messages", {
         ...agent, room_id: roomId, client_request_id: requestId, text,
       });
       async function current() {
         const { turns } = await call("project-room/transcript", { project_id, room_id: roomId });
-        return turns.find((row: { turn_id: string }) => row.turn_id === turn_id);
+        return turns.find((row: { delivery_id: string }) => row.delivery_id === delivery_id);
       }
       await expect.poll(current).toMatchObject({ state: "completed" });
       return current();

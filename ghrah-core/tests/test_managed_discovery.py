@@ -130,9 +130,12 @@ async def test_managed_discovery_lists_exact_versions_and_executes_unbound_targe
                 assert results["offline"] == {"error": "TOOL_UNAVAILABLE"}
                 return "发现与转调完成"
 
-        turn = core.messages.accept_external("viewer", target, Submission("request", "读取")).turn
+        turn = core.messages.accept_external("viewer", target, Submission("request", "读取")).item
         claim = core.claim_next(run, 1)
-        assert claim.turn.turn_id == turn.turn_id and claim.turn.delivery.exclusive
+        assert (
+            claim.turn.delivery.delivery_id == turn.delivery.delivery_id
+            and claim.turn.delivery.exclusive
+        )
         finished = await core.run_claim(claim, Model(), TurnSignal())
         assert finished.reply.text == "发现与转调完成"
         assert len(host.calls) == 1 and host.calls[0][0] == REF
@@ -218,12 +221,17 @@ async def test_managed_dispatch_never_replays_an_interrupted_call(tmp_path):
         session = core.contexts.create_branch(agent, "暂停测试", "create")[0]["branch_id"]
         target = BranchTarget(agent, session)
         run = core.agents.attach_run(agent, "worker")
-        turn = core.messages.accept_external("viewer", target, Submission("request", "调用")).turn
+        turn = core.messages.accept_external("viewer", target, Submission("request", "调用")).item
         claim = core.claim_next(run, 1)
         running = asyncio.create_task(core.run_claim(claim, Model(), signal))
         await asyncio.wait_for(host.entered.wait(), 2)
         command = TurnControlCommand(
-            target.branch_id, turn.turn_id, turn.delivery.delivery_id, 1, "pause", run.instance_id
+            target.branch_id,
+            claim.turn.turn_id,
+            turn.delivery.delivery_id,
+            1,
+            "pause",
+            run.instance_id,
         )
         core.messages.controls.request(agent, command, "hard")
         signal.hard_pause()

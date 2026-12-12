@@ -32,7 +32,7 @@ export interface AgentBranchSections {
 function turnRow(turn: TurnData, host: ObserverHost, projectId: string, roomId?: string) {
   const at = turn.submitted_at ? new Date(turn.submitted_at) : null;
   const scope = roomId ? { projectId, roomId } : null;
-  return h("li", { key: turn.turn_id, class: "project-agent-session-turn" }, [
+  return h("li", { key: turn.delivery_id, class: "project-agent-session-turn" }, [
     h("div", { class: "project-agent-session-meta" }, [
       h("strong", turnStateLabels[turn.state]),
       at && Number.isFinite(at.getTime()) && h("time", { datetime: turn.submitted_at }, at.toLocaleString("zh-CN")),

@@ -11,7 +11,7 @@ from aiohttp import web
 from ghrah.core import open_core
 from ghrah_kernel.payloads import encode_payload
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="需要 Linux 共享映射和 procfs")
 
@@ -101,7 +101,7 @@ async def test_project_model_mapping_dispatches_long_history_and_recovers_after_
                         "text": prompts[index],
                     },
                 )
-                return result["deliveries"][0]["turn_id"]
+                return await _wait_delivery(database, result["deliveries"][0]["delivery_id"])
 
             expected = ["采用项目模型"]
             for index in range(5):
@@ -238,7 +238,9 @@ async def test_large_mixed_reply_and_room_detail_survive_control_frame_budget(tm
                     "text": "混合",
                 },
             )
-            turn = submitted["deliveries"][0]["turn_id"]
+            turn = await _wait_delivery(
+                tmp_path / "core/core.sqlite3", submitted["deliveries"][0]["delivery_id"]
+            )
             await _wait_state(tmp_path / "core/core.sqlite3", turn, "completed")
             route = "/api/project-room/transcript"
             summary = (await call(route, address))["turns"][0]

@@ -8,7 +8,7 @@ from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
 
 _AGENT = "project/project-agent-"
 _READ = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
@@ -121,7 +121,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
                         "text": text,
                     },
                 )
-                return result["deliveries"][0]["turn_id"]
+                return await _wait_delivery(database, result["deliveries"][0]["delivery_id"])
 
             await call(_AGENT + "start", agent)
             for index, text in enumerate(initial):

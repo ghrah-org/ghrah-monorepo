@@ -6,7 +6,7 @@ from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery
 
 _AGENT = "project/project-agent-"
 
@@ -151,8 +151,7 @@ async def test_declared_endpoint_window_is_enforced_before_the_http_dialogue(tmp
                     },
                 )
                 (delivery,) = receipt["deliveries"]
-                await _wait_state(database, delivery["turn_id"], state)
-                return delivery["turn_id"]
+                return await _wait_delivery(database, delivery["delivery_id"], state)
 
             await send(room, "accepted", "中文", "completed")
             assert requests[0]["max_completion_tokens"] == 70

@@ -47,10 +47,6 @@ ACTION_CHAIN_SCHEMA = (
     )
     """,
     "CREATE UNIQUE INDEX action_chain_root ON action_chain_nodes(agent_id) WHERE kind = 'root'",
-    """
-    CREATE UNIQUE INDEX action_chain_turn_start ON action_chain_nodes(turn_id)
-    WHERE kind = 'message_adopted'
-    """,
     "CREATE INDEX action_chain_branch_history ON action_chain_nodes(branch_id, sequence)",
     """
     CREATE TRIGGER action_chain_check_parent BEFORE INSERT ON action_chain_nodes

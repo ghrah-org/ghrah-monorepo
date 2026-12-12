@@ -18,3 +18,11 @@ test("拒绝状态与回复矛盾的快照", () => {
     agent_name: "Agent", has_more: false, turns: [{ ...turn, state: "completed" }],
   }), TypeError);
 });
+
+test("排队时按投递区分多条尚无轮次的消息", () => {
+  const pending = { ...turn, turn_id: null, delivery_id: "d1", state: "queued" };
+  const snapshot = { agent_name: "Agent", has_more: false,
+    turns: [pending, { ...pending, delivery_id: "d2", message_id: "msg-two" }] };
+  assert.deepEqual(decodeSnapshot(snapshot), snapshot);
+  assert.throws(() => decodeSnapshot({ ...snapshot, turns: [{ ...pending, state: "running" }] }), TypeError);
+});

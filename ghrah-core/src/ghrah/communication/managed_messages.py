@@ -33,10 +33,10 @@ def effect_receipt(
 ) -> dict[str, str] | None:
     """读取已提交的稳定消息回执，不重新发信。"""
     row = db.execute(
-        """SELECT effect.message_id, d.delivery_id, t.turn_id, d.branch_id
+        """SELECT effect.message_id, d.delivery_id, d.agent_id, d.branch_id,
+                  CAST(d.sequence AS TEXT) AS sequence
            FROM managed_message_effects AS effect
            JOIN deliveries d ON d.message_id = effect.message_id
-           JOIN turns t USING (delivery_id)
            WHERE effect.turn_id = ? AND effect.model_step = ? AND effect.position = ?""",
         (turn_id, model_step, position),
     ).fetchone()
@@ -114,10 +114,9 @@ def send_managed(
             Submission(uuid4().hex, arguments["text"]),
             kind,
         )
-        recipient = accepted.turns[0]
         db.execute(
             "INSERT INTO managed_message_effects VALUES (?, ?, ?, ?)",
-            (*key, recipient.message.message_id),
+            (*key, accepted.message.message_id),
         )
         receipt = effect_receipt(db, *key)
         assert receipt is not None

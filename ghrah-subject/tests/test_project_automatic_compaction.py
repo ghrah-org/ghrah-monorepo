@@ -6,7 +6,7 @@ from agentconf import AgentsConfig
 from agentconf.models.capability_profile import CapabilityProfile
 from aiohttp import web
 from project_execution_fixture import model_edition
-from test_project_execution import _create_agent, _edition, _wait_state
+from test_project_execution import _create_agent, _edition, _wait_delivery
 
 _AGENT = "project/project-agent-"
 _SUMMARY = "自动摘要保留早期决策"
@@ -86,8 +86,7 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                     },
                 )
                 (delivery,) = receipt["deliveries"]
-                await _wait_state(database, delivery["turn_id"], expected)
-                return delivery["turn_id"]
+                return await _wait_delivery(database, delivery["delivery_id"], expected)
 
             async def main_branch():
                 (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]

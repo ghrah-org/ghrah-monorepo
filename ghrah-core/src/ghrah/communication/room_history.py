@@ -35,7 +35,7 @@ def link_message(
     db: sqlite3.Connection, receipt: MessageBatchReceipt, room: RoomAddress | None
 ) -> MessageBatchReceipt:
     """在原投递事务内固定历史来源，重试不得把已有消息挂到其他 Room。"""
-    message = receipt.turns[0].message
+    message = receipt.message
     if not receipt.created:
         if message.room != room:
             raise InputError("IDEMPOTENCY_CONFLICT", "该请求编号已用于另一条消息")
@@ -47,7 +47,9 @@ def link_message(
         (message.message_id, room.project_id, room.room_id),
     )
     linked = replace(message, room=room)
-    return MessageBatchReceipt(tuple(replace(t, message=linked) for t in receipt.turns), True)
+    return MessageBatchReceipt(
+        linked, tuple(replace(t, message=linked) for t in receipt.deliveries), True
+    )
 
 
 def history_bounds(db: sqlite3.Connection, room: RoomAddress) -> tuple[int, int]:

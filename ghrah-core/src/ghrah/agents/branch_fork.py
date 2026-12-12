@@ -23,12 +23,16 @@ def dialogue(context: Context) -> tuple[Message, ...]:
             raise CoreError("AGENT_STATE_UNAVAILABLE", "上下文缺少已采用的输入")
         if last.kind in ("reply_adopted", "model_replied") and not last.declarations:
             assert last.message is not None
-            messages.extend((first.message, last.message))
-        elif len(group) == 1:
-            messages.append(first.message)
+            messages.extend(e.message for e in group if e.kind == "message_adopted" and e.message)
+            messages.append(last.message)
+        elif all(e.kind == "message_adopted" for e in group):
+            messages.extend(e.message for e in group if e.message)
         else:
-            if first.message.blocks:
-                messages.append(first.message)
+            messages.extend(
+                e.message
+                for e in group
+                if e.kind == "message_adopted" and e.message and e.message.blocks
+            )
             messages.append(_fragment(group))
     return tuple(messages)
 
@@ -41,7 +45,10 @@ def _fragment(group: tuple[ContextEntry, ...]) -> Message:
     )
     declarations = {}
     for entry in group[1:]:
-        if entry.message and entry.message.text:
+        if entry.kind == "message_adopted" and entry.message:
+            if not entry.message.blocks:
+                evidence.append({"用户补充": entry.message.text, "来源": entry.node_id})
+        elif entry.message and entry.message.text:
             evidence.append({"模型已返回": entry.message.text, "来源": entry.node_id})
         for call in entry.declarations:
             declarations[entry.node_id, call.call_id] = call
