@@ -14,6 +14,7 @@ from .action_chain_archives import ActionArchives
 from .action_chain_record import ActionNode as ActionNode
 from .agent_events import AgentEvent, AgentEvents, branch_cutoff
 from .agent_events import StepKind as StepKind
+from .branch_configuration_schema import record_message_configuration, record_root_configuration
 from .database import read_snapshot, write_scope
 
 if TYPE_CHECKING:
@@ -279,6 +280,11 @@ class ActionNodes:
                     error_code,
                 ),
             ).fetchall()
+            if kind == "root":
+                record_root_configuration(self._db, agent_id, row[0])
+            elif kind == "message_adopted":
+                assert parent is not None
+                record_message_configuration(self._db, agent_id, branch_id, parent, row[0])
         return row[0]
 
     def step(

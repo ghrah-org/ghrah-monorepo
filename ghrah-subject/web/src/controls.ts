@@ -30,6 +30,7 @@ const ERRORS: Record<string, string> = {
   BRANCH_SCOPE_CONFLICT: "只有空白且无待处理工作的独立分支可以接入 Room。",
   BRANCH_ARCHIVED: "此分支已归档，历史仍可浏览。",
   BRANCH_DEFAULT: "请先切换 Room 默认分支。",
+  AGENT_STATE_UNAVAILABLE: "历史状态所需的内容缺失或损坏，无法继续。",
   BRANCH_FORK_UNAVAILABLE: "该节点的状态暂时无法重建，请重新选择派生点。",
   ACTION_CHAIN_ARCHIVE_UNAVAILABLE: "暂时无法读取节点归档。",
   ACTION_CHAIN_CORRUPT: "无法核对分支的历史节点引用。",

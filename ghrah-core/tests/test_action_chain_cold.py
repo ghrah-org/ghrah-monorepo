@@ -154,13 +154,19 @@ def test_cold_head_fork_context_continue_and_reopen(hot_history):
             remaining = core.action_chains.history(*scope, before=first[-1].sequence, limit=100)
             assert first + remaining == expected
         run = core.agents.attach_run(data.agent, "cold-run")
-        for scope, expected in ((inside, []), (outside, ["工具" * 30, "工具完成"])):
+        for scope, expected in ((inside, None), (outside, ["工具" * 30, "工具完成"])):
             target = BranchTarget(data.agent, scope["branch_id"])
             core.messages.accept_external_many(
                 "viewer", (target,), Submission(scope["branch_id"], "新轮次")
             )
             claim = core.claim_next(run, 1)
-            assert [message.text for message in core.messages.context(claim)] == expected
+            context = core.messages.context(claim)
+            if expected is None:
+                (fragment,) = context
+                assert "回执" in fragment.text and cold.node_id in fragment.text
+                assert "工具完成" not in fragment.text and "工具" * 30 in fragment.text
+            else:
+                assert [message.text for message in context] == expected
             core.messages.complete(claim, "派生已完成")
         core.messages.accept_external_many(
             "viewer",

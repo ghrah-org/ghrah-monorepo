@@ -1,6 +1,7 @@
 """只压缩受管轮次已完成的纯文本历史。"""
 
 import json
+import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -60,7 +61,7 @@ async def compress_managed_history(
     model: ToolModel,
     revision: str | None,
     usage: ModelUsage,
-) -> tuple[tuple[ModelInput, ...], HistoryPrefix] | None:
+) -> tuple[tuple[ModelInput, ...], HistoryPrefix, tuple[int, int, str]] | None:
     """生成一份候选输入，系统提示和活跃的调用与结果保持原样。"""
     portion = prefix.summarizable(inputs)
     if portion is None:
@@ -95,9 +96,31 @@ async def compress_managed_history(
             raise ModelError(answer.error)
         answer = answer.text
     text_value(answer, "轮次历史摘要", max_length=_MAX_SUMMARY)
+    summary = "此前对话摘要：\n" + answer.strip()
     candidate = (
         *inputs[: portion.start],
-        Message("user", "此前对话摘要：\n" + answer.strip()),
+        Message("user", summary),
         *inputs[selected:],
     )
-    return candidate, HistoryPrefix(portion.start + 1, prefix.end - (len(inputs) - len(candidate)))
+    return (
+        candidate,
+        HistoryPrefix(portion.start + 1, prefix.end - (len(inputs) - len(candidate))),
+        (portion.start, selected, summary),
+    )
+
+
+def record_selection(
+    db: sqlite3.Connection,
+    turn_id: str,
+    call_id: str,
+    replacements: tuple[tuple[int, int, str], ...],
+) -> None:
+    """把有序的临时替换区间和实际摘要关联到请求。每个区间基于上一步的输入。"""
+    if replacements:
+        db.execute(
+            """INSERT INTO model_history_selections VALUES (
+                (SELECT event_id FROM agent_events WHERE turn_id=? AND call_id=?
+                 AND kind='model_requested'),?
+            )""",
+            (turn_id, call_id, json.dumps(replacements, ensure_ascii=False)),
+        )

@@ -142,6 +142,7 @@ class TurnBudget:
         prefix = HistoryPrefix(*state.uncompressed_history)
         inputs = state.inputs
         previous = budget
+        replacements = []
         try:
             while True:
                 result = await signal.work(
@@ -165,7 +166,8 @@ class TurnBudget:
                     observations.record_automatic(claim, "unchanged", reason)
                     state.uncompressed_history = None
                     return budget
-                candidate, prefix = result
+                candidate, prefix, replacement = result
+                replacements.append(replacement)
                 revised = measure(candidate)
                 if revised.encoded_bytes >= previous.encoded_bytes:
                     observations.record_automatic(claim, "unchanged", "SUMMARY_NOT_SHORTER")
@@ -180,6 +182,7 @@ class TurnBudget:
             observations.record_automatic(claim, "failed", exc.code)
             return budget
         state.inputs = list(candidate)
+        state.replacements += tuple(replacements)
         state.uncompressed_history = (
             (prefix.start, prefix.end) if prefix.summarizable(state.inputs) is not None else None
         )

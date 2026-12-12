@@ -54,3 +54,16 @@ def claim_branch_compaction(
         configuration.configuration.model_options,
         configuration.configuration.communication_timeout,
     )
+
+
+def compaction_receipt(row: sqlite3.Row) -> dict:
+    """投影受理、状态查询共用的压缩回执。"""
+    value = {key: row[key] for key in ("branch_id", "request_id", "expected_head", "state")}
+    if row["state"] == "done":
+        node = row["summary_node_id"]
+        value["outcome"] = "compacted" if node else "unchanged"
+        if node:
+            value["summary_node_id"] = node
+    if row["error"] is not None:
+        value["error"] = row["error"]
+    return value

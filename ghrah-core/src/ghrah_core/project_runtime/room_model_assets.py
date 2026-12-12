@@ -39,13 +39,16 @@ class RoomModelAssets:
     @staticmethod
     def addresses(messages: tuple[Message, ...]) -> dict[str, tuple[str, str]]:
         """计算步骤中的附件地址，无需建立租约。"""
-        return {
-            block.value: message.room
-            for message in messages
-            if message.room is not None
-            for block in message.blocks
-            if block.type != "text"
-        }
+        addresses = {}
+        for message in messages:
+            for block in message.blocks:
+                if block.type == "text":
+                    continue
+                if message.room is None:
+                    raise CoreError("MODEL_ATTACHMENT_UNAVAILABLE", "附件缺少来源 Room")
+                if addresses.setdefault(block.value, message.room) != message.room:
+                    raise CoreError("ACCESS_DENIED", "同一附件引用不能指向不同的 Room")
+        return addresses
 
     @contextmanager
     def lease(
@@ -59,6 +62,9 @@ class RoomModelAssets:
         if claim is None:
             raise CoreError("STALE_DELIVERY", "当前步骤没有有效领取")
         self._core.messages.require_claim(claim)
+        room = claim.turn.message.room
+        if room and any(project != room.project_id for project, _ in addresses.values()):
+            raise CoreError("ACCESS_DENIED", "当前项目不能读取其他项目的附件")
         token = uuid4().hex
         self._leases[token] = Lease(domain, claim, addresses)
         try:

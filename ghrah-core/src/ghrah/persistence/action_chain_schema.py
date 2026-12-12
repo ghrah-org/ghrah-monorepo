@@ -3,6 +3,8 @@
 import sqlite3
 from uuid import uuid4
 
+from .branch_configuration_schema import record_root_configuration
+
 ACTION_CHAIN_SCHEMA = (
     """
     CREATE TABLE action_chain_branches (
@@ -101,4 +103,5 @@ def ensure_main_root(db: sqlite3.Connection, agent_id: str) -> tuple[str, str]:
             "VALUES (?, ?, ?, 'root')",
             (head, agent_id, branch_id),
         )
+        record_root_configuration(db, agent_id, head)
     return branch_id, head

@@ -2,12 +2,10 @@
 
 import json
 import sqlite3
-from collections.abc import Iterator
-from heapq import merge
-from operator import itemgetter
 from typing import NotRequired, TypedDict
 
-from ghrah.agents.branch_fork import visible_fork_history
+from ghrah.agents.agent_state import context_at, context_references
+from ghrah.agents.branch_fork import dialogue
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
 from ghrah.communication.records import (
@@ -20,7 +18,8 @@ from ghrah.communication.records import (
     TurnRecord,
 )
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_nodes import ActionNode, ActionNodes, turn_parent
+from ghrah.persistence.action_chain_nodes import ActionNodes, turn_parent
+from ghrah.persistence.agent_events import branch_cutoff
 from ghrah.persistence.database import read_snapshot
 
 _TURN_FIELDS = """
@@ -39,12 +38,6 @@ LEFT JOIN messages r ON r.message_id = d.reply_message_id
 LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.execution_generation
 """
 TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
-_HISTORY_FROM = """
-    FROM deliveries d JOIN messages m ON m.message_id = d.message_id
-    LEFT JOIN room_message_links link ON link.message_id = d.message_id
-    JOIN messages r ON r.message_id = d.reply_message_id
-    WHERE d.branch_id = ? AND d.sequence > ? AND d.sequence <= ? AND d.state = 'completed'
-"""
 
 
 class RoomToolStatus(TypedDict):
@@ -115,93 +108,47 @@ def read_turn(db: sqlite3.Connection, agent_id: str, turn_id: str) -> TurnRecord
 
 
 def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
-    """读取本轮起点之前的已完成对话，派生分支沿父边继承历史。"""
+    """只读领取时的基点，之后的回复、结算和摘要均不可见。"""
     with read_snapshot(db):
-        return _turn_context(db, turn)
-
-
-def _turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
-    checkpoint, bounds, head = _history_scope(db, turn, before_claim=False)
-    covered = checkpoint["through_sequence"] if checkpoint else 0
-    history = (
-        (sequence, (item,))
-        for sequence, item in visible_fork_history(
-            db, turn.delivery.agent_id, turn.delivery.branch_id, head
-        )
-    )
-    streams = [
-        _branch_dialogue(db, branch_id, covered, upper) for branch_id, upper in bounds.items()
-    ]
-    messages = [Message("user", "此前对话摘要：\n" + checkpoint["summary"])] if checkpoint else []
-    for _, items in merge(history, *streams, key=itemgetter(0)):
-        messages.extend(items)
-    return tuple(messages)
-
-
-def _branch_dialogue(
-    db: sqlite3.Connection, branch_id: str, covered: int, upper: int
-) -> Iterator[tuple[int, tuple[Message, Message]]]:
-    query = (
-        "SELECT d.sequence, m.text, m.blocks, link.project_id, link.room_id, r.text AS reply "
-        + _HISTORY_FROM
-        + " ORDER BY d.sequence"
-    )
-    for row in db.execute(query, (branch_id, covered, upper)):
-        room = (row["project_id"], row["room_id"]) if row["room_id"] is not None else None
-        prompt = Message("user", row["text"], content_blocks(json.loads(row["blocks"])), room)
-        yield row["sequence"], (prompt, Message("assistant", row["reply"]))
+        parent = turn_parent(db, turn.turn_id)
+        if parent is None:
+            raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
+        return dialogue(context_at(db, turn.delivery.agent_id, parent))
 
 
 def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
-    """按模型历史的可见范围检查附件，首个命中即可决定领取方式。"""
+    """按与模型输入相同的可见前缀检查附件，包括尚未结算的派生片段。"""
     if any(block.type != "text" for block in turn.message.blocks):
         return True
     with read_snapshot(db):
-        checkpoint, bounds, _ = _history_scope(db, turn, before_claim=True)
-        covered = checkpoint["through_sequence"] if checkpoint else 0
-        query = (
-            "SELECT 1 " + _HISTORY_FROM + " AND EXISTS (SELECT 1 FROM json_each(m.blocks) "
-            "WHERE json_extract(value, '$.type') != 'text') LIMIT 1"
-        )
-        return any(
-            db.execute(query, (branch_id, covered, upper)).fetchone() is not None
-            for branch_id, upper in bounds.items()
+        (head,) = db.execute(
+            "SELECT head_node_id FROM action_chain_branches WHERE branch_id=?",
+            (turn.delivery.branch_id,),
+        ).fetchone()
+        if not head:
+            return False
+        _, ids = context_references(db, turn.delivery.agent_id, head)
+        return (
+            db.execute(
+                """SELECT 1 FROM json_each(?) ids
+                JOIN agent_events e ON e.node_id=ids.value
+                JOIN deliveries d ON d.delivery_id=e.delivery_id
+                JOIN messages m ON m.message_id=d.message_id
+                WHERE e.kind='message_adopted' AND EXISTS (
+                    SELECT 1 FROM json_each(m.blocks) WHERE value ->> 'type'!='text'
+                ) LIMIT 1""",
+                (json.dumps(ids),),
+            ).fetchone()
+            is not None
         )
 
 
 def adopted_summary(db: sqlite3.Connection, agent_id: str, head: str | None) -> sqlite3.Row | None:
-    """只返回在指定链头祖先中实际采用的最近一个分支摘要。"""
-    with read_snapshot(db):
-        return _adopted_summary(db, ActionNodes(db), agent_id, head)
-
-
-def _adopted_summary(
-    db: sqlite3.Connection,
-    nodes: ActionNodes,
-    agent_id: str,
-    head: str | None,
-    prefixes: dict[str, ActionNode] | None = None,
-) -> sqlite3.Row | None:
+    """只读指定节点的最近完整检查点。"""
     if head is None:
         return None
-    summaries = db.execute(
-        """SELECT * FROM branch_summary_versions
-           WHERE agent_id = ?""",
-        (agent_id,),
-    ).fetchall()
-    if not summaries:
-        return None
-    if prefixes is None:
-        prefixes = nodes.prefix_heads(agent_id, head)
-    latest, sequence = None, 0
-    for summary in summaries:
-        node = nodes.node(agent_id, summary["node_id"])
-        if node is None or node.kind != "summary_adopted":
-            continue
-        prefix = prefixes.get(node.branch_id)
-        if prefix is not None and sequence < node.sequence <= prefix.sequence:
-            latest, sequence = summary, node.sequence
-    return latest
+    with read_snapshot(db):
+        return context_references(db, agent_id, head)[0]
 
 
 def summary_history(
@@ -214,48 +161,36 @@ def summary_history(
     batch: int,
 ) -> list[sqlite3.Row]:
     """保留近期完整对话，仅返回本作用域已完成历史中最早的有界增量。"""
-    nodes = ActionNodes(db)
-    bounds = nodes.prefix_delivery_bounds(nodes.prefix_heads(agent_id, head), 2**63 - 1, branch_id)
-    where = """WHERE d.agent_id = ? AND d.state='completed' AND r.message_id IS NOT NULL
-               AND d.sequence>? AND EXISTS (SELECT 1 FROM json_each(?) b
-                   WHERE b.key=d.branch_id AND d.sequence<=b.value) """
-    params = (agent_id, covered, json.dumps(bounds))
-    cutoff = db.execute(
-        "SELECT d.sequence " + _TURN_JOINS + where + " ORDER BY d.sequence DESC LIMIT 1 OFFSET ?",
-        (*params, keep_recent - 1),
-    ).fetchone()
-    if cutoff is None:
-        return []
-    return db.execute(
-        TURN_VIEW + where + " AND d.sequence < ? ORDER BY d.sequence LIMIT ?",
-        (*params, cutoff[0], batch),
-    ).fetchall()
-
-
-def _history_scope(
-    db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
-) -> tuple[sqlite3.Row | None, dict[str, int], str | None]:
-    delivery = turn.delivery
-    branch = db.execute(
-        "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
-        (delivery.branch_id,),
-    ).fetchone()
-    head = branch["head_node_id"]
-    if not before_claim:
-        head = turn_parent(db, turn.turn_id)
-        if head is None:
-            raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
-
-    nodes = ActionNodes(db)
-    upper = delivery.sequence - 1
-    prefixes = None
-    if branch["name"] == "main":
-        bounds = {delivery.branch_id: upper}
-    else:
-        prefixes = nodes.prefix_heads(delivery.agent_id, head)
-        bounds = nodes.prefix_delivery_bounds(prefixes, upper, delivery.branch_id)
-    checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, prefixes)
-    return checkpoint, bounds, head if prefixes is not None else None
+    # 连续前缀在首个未结算组停止，不可跨过派生片段再用序号覆盖它。
+    with read_snapshot(db):
+        _, ids = context_references(db, agent_id, head)
+        cutoffs = {branch_id: 2**63 - 1}
+        rows = db.execute(
+            """WITH visible AS (
+                SELECT e.turn_id, e.branch_id, e.node_id, max(ids.key) AS ordinal
+                FROM json_each(?) ids JOIN agent_events e ON e.node_id=ids.value
+                GROUP BY e.turn_id
+            ) SELECT v.node_id, v.branch_id AS source, finish.position AS finished, """
+            + _TURN_FIELDS
+            + _TURN_JOINS
+            + """
+            JOIN visible v ON v.turn_id=t.turn_id
+            LEFT JOIN turn_ends finish ON finish.turn_id=t.turn_id AND finish.base_node_id=v.node_id
+            WHERE d.agent_id=? AND d.sequence>? ORDER BY v.ordinal""",
+            (json.dumps(ids), agent_id, covered),
+        ).fetchall()
+        complete = []
+        for row in rows:
+            if row["source"] not in cutoffs:
+                cutoffs[row["source"]] = branch_cutoff(db, branch_id, row["source"])
+            if (
+                row["reply_id"] is None
+                or row["finished"] is None
+                or row["finished"] > cutoffs[row["source"]]
+            ):
+                break
+            complete.append(row)
+        return complete[:-keep_recent][:batch]
 
 
 def validate_page(after: int, limit: int) -> None:

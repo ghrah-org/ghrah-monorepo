@@ -180,6 +180,7 @@ class ProjectAgents:
                 "BRANCH_SCOPE_CONFLICT",
                 "BRANCH_ARCHIVED",
                 "BRANCH_DEFAULT",
+                "AGENT_STATE_UNAVAILABLE",
                 "BRANCH_FORK_UNAVAILABLE",
                 "ACTION_CHAIN_ARCHIVE_UNAVAILABLE",
                 "ACTION_CHAIN_CORRUPT",

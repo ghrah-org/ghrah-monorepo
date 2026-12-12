@@ -35,9 +35,20 @@ BRANCH_COMPACTION_SCHEMA = (
         last_turn_id TEXT NOT NULL REFERENCES turns(turn_id),
         through_sequence INTEGER NOT NULL CHECK (through_sequence > 0),
         summary TEXT NOT NULL,
+        retained_nodes TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(retained_nodes)),
         model_endpoint TEXT,
         endpoint_revision TEXT,
         FOREIGN KEY (agent_id, branch_id) REFERENCES action_chain_branches(agent_id, branch_id)
+    )
+    """,
+    """
+    CREATE TRIGGER immutable_summary BEFORE UPDATE ON branch_summary_versions
+    BEGIN SELECT RAISE(ABORT, 'immutable summary'); END
+    """,
+    """
+    CREATE TABLE model_history_selections (
+        request_event_id TEXT PRIMARY KEY REFERENCES agent_events(event_id),
+        replacements TEXT NOT NULL CHECK(json_valid(replacements))
     )
     """,
     "CREATE INDEX branch_summary_agent ON branch_summary_versions(agent_id)",

@@ -25,7 +25,7 @@ from ghrah.persistence.branch_configuration_schema import (
     BRANCH_CONFIGURATION_SCHEMA,
     TURN_TOOL_SNAPSHOTS,
 )
-from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA
+from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA, TOOL_HISTORY_SCHEMA
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction, write_batch
 from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA
@@ -34,7 +34,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -52,7 +52,7 @@ CREATE TABLE managed_tool_calls (
     position INTEGER NOT NULL CHECK (position >= 0),
     call_id TEXT NOT NULL,
     tool_name TEXT NOT NULL,
-    arguments TEXT NOT NULL,
+    arguments TEXT NOT NULL CHECK(json_valid(arguments)),
     visible_text TEXT NOT NULL,
     binding_id TEXT,
     tool_ref TEXT,
@@ -63,7 +63,7 @@ CREATE TABLE managed_tool_calls (
     endpoint_revision TEXT,
     execution_generation INTEGER,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'returned')),
-    result TEXT,
+    result TEXT CHECK(result IS NULL OR json_valid(result)),
     error_code TEXT,
     PRIMARY KEY (turn_id, model_step, position),
     UNIQUE (turn_id, call_id),
@@ -202,6 +202,7 @@ SCHEMA = (
     )
     """,
     MANAGED_TOOL_SCHEMA,
+    *TOOL_HISTORY_SCHEMA,
     TOOL_RECEIVED,
     MANAGED_MESSAGE_SCHEMA,
     *HUMAN_INPUT_SCHEMA,

@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease
+from ghrah.agents.agent_state import context_at
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease, compaction_receipt
 from ghrah.agents.branch_context_observations import BranchContextObservations
 from ghrah.agents.directory import require_run
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
@@ -93,7 +94,7 @@ class BranchCompactions:
                     expected_head,
                 ):
                     raise CoreError("IDEMPOTENCY_CONFLICT", "请求标识已经用于另一项分支压缩")
-                return _receipt(previous), False
+                return compaction_receipt(previous), False
             require_live_agent(db, agent_id)
             self._chains.require_writable(agent_id, branch_id)
             if head != expected_head:
@@ -106,7 +107,7 @@ class BranchCompactions:
                              'queued') RETURNING *""",
                 (agent_id, branch_id, request_id, expected_head),
             ).fetchone()
-            return _receipt(row), True
+            return compaction_receipt(row), True
 
     def status(self, agent_id: str, branch_id: str, request_id: str | None = None) -> dict:
         """读取指定或最新请求，并投影当前分支已经采用的摘要。"""
@@ -126,7 +127,7 @@ class BranchCompactions:
         return {
             "branch_id": branch_id,
             "model_endpoint": snapshot.configuration.model_endpoint,
-            "request": _receipt(row) if row else None,
+            "request": compaction_receipt(row) if row else None,
             "summary": {
                 "node_id": summary["node_id"],
                 "through_sequence": str(summary["through_sequence"]),
@@ -334,6 +335,12 @@ class BranchCompactions:
 
     def _insert_version(self, lease: BranchCompactionLease, draft: _Draft) -> str:
         history = draft.history
+        context = context_at(self._db, lease.run.agent_id, lease.expected_head)
+        retained = [
+            entry.node_id
+            for entry in context.entries
+            if entry.sequence > history.last.delivery.sequence
+        ]
         node_id = self._chains.nodes.append(
             lease.run.agent_id,
             lease.branch_id,
@@ -345,8 +352,8 @@ class BranchCompactions:
             """INSERT INTO branch_summary_versions (
                    node_id, agent_id, branch_id, previous_node_id,
                    first_turn_id, last_turn_id, through_sequence, summary,
-                   model_endpoint, endpoint_revision
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   model_endpoint, endpoint_revision, retained_nodes
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 node_id,
                 lease.run.agent_id,
@@ -358,6 +365,7 @@ class BranchCompactions:
                 draft.text,
                 draft.endpoint,
                 draft.revision,
+                json.dumps(retained),
             ),
         )
         return node_id
@@ -385,15 +393,3 @@ class BranchCompactions:
             ).rowcount
             == 1
         )
-
-
-def _receipt(row: sqlite3.Row) -> dict:
-    value = {key: row[key] for key in ("branch_id", "request_id", "expected_head", "state")}
-    if row["state"] == "done":
-        node = row["summary_node_id"]
-        value["outcome"] = "compacted" if node else "unchanged"
-        if node:
-            value["summary_node_id"] = node
-    if row["error"] is not None:
-        value["error"] = row["error"]
-    return value

@@ -13,7 +13,9 @@ from ghrah.ability.records import BoundTool, JsonValue, ToolRef
 from ghrah.ability.system_entries import CONFIGURATION_ACTIONS, END_TASK
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
+from ghrah.agents.branch_fork import check_inherited_tools
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_compaction import record_selection
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
 from ghrah.agents.managed_tools import (
@@ -150,9 +152,14 @@ class TurnExecutor:
         human_input: HumanInputPort | None = None,
     ) -> TurnRecord:
         """推进已领取轮次，按其代次原子暂停或结算。"""
-        execution = _Execution(
-            claim, self._state(claim), self._chains.head(claim.turn), human_input
-        )
+        head = self._chains.head(claim.turn)
+        try:
+            state = self._state(claim)
+        except CoreError as exc:
+            if exc.code != "AGENT_STATE_UNAVAILABLE":
+                raise
+            return self._messages.fail(claim, exc.code, expected_head=head)
+        execution = _Execution(claim, state, head, human_input)
         try:
             await self._generate(execution, model, signal)
             if self._messages.require_claim(claim).delivery.pause_mode:
@@ -213,6 +220,8 @@ class TurnExecutor:
         managed = getattr(model, "managed_tool_calls", False) is True
         policy = claim.tool_policy
         saved_tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
+        if claim.checkpoint is None:
+            check_inherited_tools(self._abilities, claim, saved_tools, managed=managed)
         if claim.checkpoint is not None and not saved_tools:
             self._require_conversation(claim, model)
         if self._messages.require_claim(claim).delivery.pause_mode:
@@ -252,7 +261,11 @@ class TurnExecutor:
                 )
                 if self._messages.require_claim(claim).delivery.pause_mode:
                     return
-            self._step(execution, "model_requested", call_id=call_id)
+            if not state.iterations and claim.checkpoint is None:
+                check_inherited_tools(self._abilities, claim, tools, managed=managed)
+            with transaction(self._db):
+                self._step(execution, "model_requested", call_id=call_id)
+                record_selection(self._db, claim.turn.turn_id, call_id, state.replacements)
             try:
                 answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
             except ModelError as exc:

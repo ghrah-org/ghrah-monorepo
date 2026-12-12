@@ -8,6 +8,7 @@ from typing import Annotated
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import MAX_MODEL_TOOLS
+from ghrah.agents.agent_state import AgentState
 from ghrah.agents.branch_configuration import BranchConfiguration, BranchToolChoice
 from ghrah.agents.branch_tools import (
     pin_branch_bindings,
@@ -101,6 +102,13 @@ class ContextOperations:
             model_options=ModelOptions.model_validate(agent.model_options),
         )
 
+    def state_at(self, agent_id: str, branch_id: str, node_id: str) -> AgentState:
+        """核对所选分支的可见范围后读取历史状态。"""
+        chains = self._messages.action_chains
+        with chains.snapshot():
+            chains.visible_head(agent_id, branch_id, node_id)
+            return chains.state_at(agent_id, node_id)
+
     def fork(
         self,
         agent_id: str,
@@ -170,7 +178,7 @@ class ContextOperations:
         with transaction(self._db):
             snapshot = self._messages.action_chains.configuration(agent_id, branch_id)
             config = snapshot.configuration
-            tools = resolve_branch_tools(self._abilities, agent_id, config)
+            tools = resolve_branch_tools(self._abilities, agent_id, snapshot.for_admission())
             claimed = self._messages.tool_policies.latest(agent_id, branch_id)
             support = None
             if claimed and claimed["source_node_id"] == snapshot.source_node_id:

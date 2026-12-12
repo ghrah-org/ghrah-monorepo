@@ -48,6 +48,8 @@ async def test_remaining_history_can_be_compacted_again_after_a_large_tool_resul
     await service.prepare(execution, model, TurnSignal(), (Mock(),), "next", managed=True)
     assert batches[-1] == [str(n) for n in range(16, 24)]
     assert len(batches) == 3
+    assert [item[:2] for item in state.replacements] == [(0, 16), (1, 17), (2, 18)]
+    assert ExecutionCheckpoint.decode(state.encode()).replacements == state.replacements
     assert state.inputs == [
         *([Message("user", "此前对话摘要：\n保留决策")] * 3),
         *history[-8:],

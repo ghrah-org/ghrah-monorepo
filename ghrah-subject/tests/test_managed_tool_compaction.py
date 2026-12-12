@@ -191,6 +191,15 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
             ).fetchall() == [
                 (key, "returned", 2 if pause_before_compaction else 1) for key in _TOOL_IDS
             ]
+            selections = db.execute(
+                """SELECT s.replacements FROM model_history_selections s
+                   JOIN agent_events e ON e.event_id=s.request_event_id
+                   WHERE e.turn_id=? AND e.kind='model_requested'""",
+                (turn_id,),
+            ).fetchall()
+            assert len(selections) == len(continued)
+            assert len({row[0] for row in selections}) == 1
+            assert db.execute("SELECT COUNT(*) FROM branch_summary_versions").fetchone() == (0,)
             assert db.execute(
                 """
                 SELECT COUNT(*) FROM model_usage WHERE turn_id = ? AND purpose = 'compaction'

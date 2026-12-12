@@ -7,11 +7,12 @@ from typing import Literal
 from ghrah.ability.records import ToolRef
 from ghrah.agents.model_options import ModelOptions
 from ghrah.errors import CoreError
-from ghrah.persistence.action_chain_nodes import ActionNodes
+from ghrah.persistence.branch_configuration_schema import read_configuration, store_configuration
+from ghrah.persistence.database import write_scope
 from ghrah.validation import identifier, text_value
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
-_FORMAT_VERSION = 2
+_FORMAT_VERSION = 3
 type ToolMode = Literal["inherit", "override", "text_only"]
 
 
@@ -99,6 +100,23 @@ class ConfigurationSnapshot:
     source_node_id: str
     origin: ConfigurationOrigin
     configuration: BranchConfiguration
+    defaults: tuple[BranchBinding, ...] = ()
+    shared: bool = False
+
+    def for_admission(self) -> BranchConfiguration:
+        """在其他分支的基点上按已保存的默认绑定解析首次声明。"""
+        config = self.configuration
+        if not self.shared or config.tool_mode != "inherit":
+            return config
+        return config.model_copy(
+            update={
+                "tool_mode": "override",
+                "bindings": self.defaults,
+                "abilities": tuple(
+                    dict.fromkeys((*config.abilities, *(b.ref for b in self.defaults)))
+                ),
+            }
+        )
 
     def wire(self) -> dict:
         """返回分支配置管理面需要的字段。"""
@@ -119,32 +137,21 @@ class BranchConfigurations:
         self._db = db
 
     def at_node(self, branch_id: str, agent_id: str, node_id: str) -> ConfigurationSnapshot:
-        """沿指定节点的祖先取得最近的配置提交或历史根基线。"""
-        lineage, params = ActionNodes(self._db).lineage(
-            agent_id, node_id, kinds=("configuration_changed",)
-        )
-        row = self._db.execute(
-            lineage
-            + """SELECT a.node_id AS source, 'node' AS origin, c.configuration
-                 FROM ancestors a JOIN node_configurations c USING (node_id)
-                 WHERE a.agent_id = ? ORDER BY a.sequence DESC LIMIT 1""",
-            (*params, agent_id),
-        ).fetchone()
-        if row is None:
-            row = self._db.execute(
-                """SELECT n.node_id AS source, 'default' AS origin, s.configuration
-                   FROM agent_configuration_seeds s JOIN action_chain_nodes n USING (agent_id)
-                   WHERE s.agent_id = ? AND n.kind = 'root'""",
-                (agent_id,),
-            ).fetchone()
-        if row is None:
-            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "分支的历史配置不可用")
+        """直接读取节点引用的三份完整版本，不使用默认值补救缺失版本。"""
+        source, kind, owner, data = read_configuration(self._db, agent_id, node_id)
+        try:
+            defaults = tuple(BranchBinding.model_validate(row) for row in data.pop("defaults"))
+            config = BranchConfiguration.model_validate(data)
+        except ValueError as exc:
+            raise CoreError("BRANCH_CONFIGURATION_UNAVAILABLE", "节点配置无效") from exc
         return ConfigurationSnapshot(
             branch_id,
             node_id,
-            row["source"],
-            row["origin"],
-            BranchConfiguration.model_validate_json(row["configuration"]),
+            source,
+            "default" if kind == "root" else "node",
+            config,
+            defaults,
+            owner != branch_id,
         )
 
     def seed(self, agent_id: str) -> BranchConfiguration:
@@ -161,33 +168,36 @@ class BranchConfigurations:
         self, branch_id: str, agent_id: str, head_node_id: str, *, remember: bool = True
     ) -> ConfigurationSnapshot:
         """读当前分支头的快照，缺失或格式过期时按历史重建。"""
-        row = self._db.execute(
-            """SELECT source_node_id, origin, configuration FROM branch_configuration_snapshots
-               WHERE branch_id = ? AND head_node_id = ? AND format_version = ?""",
-            (branch_id, head_node_id, _FORMAT_VERSION),
-        ).fetchone()
-        if row is not None:
-            return ConfigurationSnapshot(
-                branch_id,
-                head_node_id,
-                row["source_node_id"],
-                row["origin"],
-                BranchConfiguration.model_validate_json(row["configuration"]),
-            )
         snapshot = self.at_node(branch_id, agent_id, head_node_id)
-        if remember:
-            self._remember(snapshot)
+        if (
+            remember
+            and not self._db.execute(
+                """SELECT 1 FROM branch_configuration_snapshots WHERE branch_id=?
+            AND head_node_id=? AND source_node_id=? AND origin=? AND format_version=?
+            AND configuration=?""",
+                (
+                    branch_id,
+                    head_node_id,
+                    snapshot.source_node_id,
+                    snapshot.origin,
+                    _FORMAT_VERSION,
+                    snapshot.configuration.model_dump_json(),
+                ),
+            ).fetchone()
+        ):
+            with write_scope(self._db):
+                self._remember(snapshot)
         return snapshot
 
     def record(
         self, branch_id: str, node_id: str, configuration: BranchConfiguration
     ) -> ConfigurationSnapshot:
         """在同一事务中固定配置节点的内容并更新分支快照。"""
-        self._db.execute(
-            "INSERT INTO node_configurations VALUES (?, ?)",
-            (node_id, configuration.model_dump_json()),
-        )
-        snapshot = ConfigurationSnapshot(branch_id, node_id, node_id, "node", configuration)
+        store_configuration(self._db, node_id, configuration.model_dump(mode="json"))
+        (agent_id,) = self._db.execute(
+            "SELECT agent_id FROM agent_events WHERE node_id=?", (node_id,)
+        ).fetchone()
+        snapshot = self.at_node(branch_id, agent_id, node_id)
         self._remember(snapshot)
         return snapshot
 

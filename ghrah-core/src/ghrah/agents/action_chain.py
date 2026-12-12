@@ -6,12 +6,12 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from uuid import uuid4
 
+from ghrah.agents.agent_state import AgentState, state_at
 from ghrah.agents.branch_configuration import (
     BranchConfiguration,
     BranchConfigurations,
     ConfigurationSnapshot,
 )
-from ghrah.agents.branch_fork import fork_history, inherit_fork_history
 from ghrah.agents.chain_inspection import ChainInspection
 from ghrah.agents.directory import require_agent
 from ghrah.agents.retirement import require_live_agent
@@ -205,15 +205,10 @@ class ActionChains:
                 raise CoreError("NODE_NOT_FOUND", "节点不属于所选分支的历史")
             if terminal_only and not self.nodes.settlement(match, source_branch_id):
                 raise CoreError("INVALID_ARGUMENT", "该节点不是已结算轮次的结尾")
-            history = None
-            if checked:
-                history, reason = fork_history(self._db, match, source_branch_id)
-                if reason is not None:
-                    raise CoreError("BRANCH_FORK_UNAVAILABLE", reason)
+            self.state_at(agent_id, node_id)
             branch_id = self._insert_branch(
                 agent_id, node_id, name, match.recorded_at, source_branch_id
             )
-            inherit_fork_history(self._db, branch_id, source_branch_id, match, history)
             self.configurations.current(branch_id, agent_id, node_id)
             return self._branch(agent_id, branch_id)
 
@@ -295,7 +290,17 @@ class ActionChains:
 
     def fork_reason(self, node: ActionNode, branch_id: str | None = None) -> str | None:
         """返回管理面从该节点派生时会遇到的状态限制。"""
-        return fork_history(self._db, node, branch_id or node.branch_id)[1]
+        try:
+            if branch_id is not None:
+                self.visible_head(node.agent_id, branch_id, node.node_id)
+            self.state_at(node.agent_id, node.node_id)
+        except CoreError as exc:
+            return str(exc)
+        return None
+
+    def state_at(self, agent_id: str, node_id: str) -> AgentState:
+        """读取本 Agent 的可继承状态，事件标识不能用作节点标识。"""
+        return state_at(self._db, agent_id, node_id)
 
     def visible_head(self, agent_id: str, branch_id: str, node_id: str) -> str:
         """核对节点在所选分支的父链上，返回该分支的有效链头。"""
@@ -349,7 +354,7 @@ class ActionChains:
             return self.configurations.seed(branch.agent_id)
         return self.configurations.current(
             branch.branch_id, branch.agent_id, branch.head_node_id, remember=False
-        ).configuration
+        ).for_admission()
 
     def claimed_configuration(self, turn: TurnRecord) -> ConfigurationSnapshot:
         """从该轮起点的父边读取实际领取时固定的配置。"""
