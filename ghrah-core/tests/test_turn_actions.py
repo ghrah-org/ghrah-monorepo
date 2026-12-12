@@ -30,14 +30,20 @@ INFO = ToolRef("ghrah.core", "0.1.0", "branch_info")
 class Model:
     managed_tool_calls = supports_tool_calls = supports_conversation = True
 
-    def __init__(self, calls, declared, results):
+    def __init__(self, calls, declared, results, next_tools, during=None):
+        self.during = during
+        self.next_tools = next_tools
         self.calls, self.declared, self.results = calls, declared, results
         self.steps = 0
 
     async def step_for_turn(self, inputs, tools, call_id):
         self.steps += 1
-        assert {tool.name for tool in tools} == self.declared
+        assert {tool.name for tool in tools} == (
+            self.declared if self.steps == 1 else self.next_tools
+        )
         if isinstance(inputs[-1], Message):
+            if self.during:
+                self.during()
             return MeteredReply(call_id, "test", "model", None, None, None, self.calls)
         assert self.results is not None
         assert {item.call_id: item.value for item in inputs if isinstance(item, ToolResult)} == (
@@ -46,7 +52,7 @@ class Model:
         return "已结算"
 
 
-async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_path):
+async def test_default_binding_actions_take_effect_on_next_inherited_iteration(tmp_path):
     with (
         open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core,
         closing(AbilityLibrary(core, None, core_tools)) as library,
@@ -75,7 +81,6 @@ async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_p
             return {item["name"] for item in snapshot["tools"] if item["declared"]}
 
         claim = await next_claim("bind")
-        core.abilities.grant(agent, UNBIND_MEMBER)
         first = Model(
             (bind, recursive),
             {"bind_member", "execute_tool"},
@@ -83,6 +88,8 @@ async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_p
                 "bind": {"name": "inspect", "changed": True},
                 "recursive": {"error": "ABILITY_DENIED"},
             },
+            {"bind_member", "unbind_member", "execute_tool", "inspect"},
+            during=lambda: core.abilities.grant(agent, UNBIND_MEMBER),
         )
         assert (await core.run_claim(claim, first, TurnSignal())).reply.text == "已结算"
         assert declared(scope) == {"bind_member", "unbind_member", "execute_tool", "inspect"}
@@ -107,6 +114,7 @@ async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_p
             (unbind,),
             {"bind_member", "unbind_member", "execute_tool", "inspect"},
             {"unbind": {"name": "inspect", "changed": True}},
+            {"bind_member", "unbind_member", "execute_tool"},
         )
         assert (
             await core.run_claim(await next_claim("unbind"), second, TurnSignal())
@@ -117,11 +125,12 @@ async def test_default_binding_actions_take_effect_on_next_inherited_claim(tmp_p
         assert core.abilities.explain(agent, INFO).allowed
 
         revoked = await next_claim("revoked")
-        core.abilities.revoke(agent, BIND_MEMBER)
         model = Model(
             (bind,),
             {"bind_member", "unbind_member", "execute_tool"},
             {"bind": {"error": "ABILITY_DENIED"}},
+            {"unbind_member", "execute_tool"},
+            during=lambda: core.abilities.revoke(agent, BIND_MEMBER),
         )
         assert (await core.run_claim(revoked, model, TurnSignal())).reply.text == "已结算"
         assert core.abilities.binding_snapshot(agent)["bindings"] == []
@@ -153,14 +162,14 @@ async def test_managed_end_task_settles_once_and_skips_remaining_calls(tmp_path,
             "viewer", target, Submission("request", "结束任务")
         ).item
         claim = core.claim_next(run, 1)
-        if withdraw:
-            core.abilities.revoke(agent, END_TASK)
         end = ToolCall("finish", "finish", {"summary": "原始结算文本"})
         later = ToolCall("late", BIND_MEMBER.member, {"ref": asdict(INFO)})
         model = Model(
             (end,) if withdraw else (end, later),
             {"finish", "bind_member"},
             {"finish": {"error": "ABILITY_DENIED"}} if withdraw else None,
+            {"bind_member"},
+            during=(lambda: core.abilities.revoke(agent, END_TASK)) if withdraw else None,
         )
         result = await core.run_claim(claim, model, TurnSignal())
         assert result.reply.text == ("已结算" if withdraw else "原始结算文本")

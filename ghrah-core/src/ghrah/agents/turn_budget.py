@@ -37,6 +37,8 @@ class TurnBudget:
         call_id: str,
         *,
         managed: bool,
+        frozen: bool = False,
+        changing: bool = False,
     ) -> None:
         """预检即将提交的真实输入，在适用时尝试压缩已完成的旧历史。"""
         claim, state = execution.claim, execution.state
@@ -53,13 +55,18 @@ class TurnBudget:
         observations.record_budget(claim, budget)
         factory = getattr(model, "for_compaction", None)
         threshold = claim.configuration.configuration.model_options.compaction_threshold
-        if callable(factory) and budget.near_limit(threshold or COMPACTION_WATERMARK):
+        if (
+            not frozen
+            and callable(factory)
+            and budget.near_limit(threshold or COMPACTION_WATERMARK)
+        ):
             texts = tuple(item for item in state.inputs if isinstance(item, Message))
             structured = bool(tools) or len(texts) != len(state.inputs)
-            if structured and managed and state.uncompressed_history is not None:
+            if (structured or changing) and managed and state.uncompressed_history is not None:
                 budget = await self._compact_managed(execution, signal, factory, measure, budget)
             elif (
                 not structured
+                and not changing
                 and state.iterations == 0
                 and claim.checkpoint is None
                 and all(block.type == "text" for item in texts for block in item.blocks)
@@ -69,6 +76,11 @@ class TurnBudget:
                 )
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
+        self.check(budget)
+
+    @staticmethod
+    def check(budget: ModelInputBudget) -> None:
+        """最终地址确定后仍须满足传输上限和端点窗口。"""
         if not budget.fits_ipc:
             raise ModelError("MODEL_INPUT_TOO_LARGE")
         if budget.fits_model_context is False:

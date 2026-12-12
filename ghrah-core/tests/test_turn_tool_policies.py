@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict, replace
@@ -8,7 +9,7 @@ from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
-from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
+from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
 from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
@@ -68,12 +69,20 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
             "pause",
             run.instance_id,
         )
-        core.messages.controls.request(agent, command, "hard")
-        core.messages.controls.suspend(
-            original,
-            core.action_chains.head(original.turn),
-            ExecutionCheckpoint([Message("user", "开始")]),
-        )
+        signal = TurnSignal()
+        frozen = []
+
+        class PausingModel:
+            managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+            async def step_for_turn(self, inputs, tools, call_id):
+                assert tuple(tools) == (binding,)
+                frozen.append(core.messages.processing_claim(run).tool_policy)
+                core.messages.controls.request(agent, command, "hard")
+                signal.hard_pause()
+                await asyncio.sleep(0)
+
+        assert (await core.run_claim(original, PausingModel(), signal)).delivery.state == "paused"
         core.abilities.revoke(agent, FIRST)
         new_binding = core.abilities.bind(agent, "example", SECOND)
         assert new_binding.binding_id != binding.binding_id
@@ -86,8 +95,8 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
         managed_tool_calls = supports_tool_calls = supports_conversation = True
 
         async def step_for_turn(self, inputs, tools, call_id):
-            assert tuple(tools) == (binding,)
             if isinstance(inputs[-1], Message):
+                assert tuple(tools) == (binding,)
                 return MeteredReply(
                     call_id,
                     "endpoint",
@@ -97,6 +106,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
                     None,
                     (ToolCall("attempt", "example", {"old_input": "value"}),),
                 )
+            assert tuple(tools) == (new_binding,)
             assert inputs[-1] == ToolResult("attempt", {"error": "ABILITY_DENIED"})
             return "旧调用已拒绝"
 
@@ -115,7 +125,7 @@ async def test_resumed_claim_keeps_first_schema_and_rechecks_replaced_binding(tm
             agent, replace(command, request_id="resume", instance_id=None), "resume"
         )
         resumed = core.claim_work(run, SlotLimits())
-        assert resumed.tool_policy == original.tool_policy
+        assert frozen == [resumed.tool_policy]
         snapshot = core.contexts.configuration(*scope)
         assert snapshot["last_claim"]["declarations"][0]["binding_id"] == binding.binding_id
         assert snapshot["tools"][0]["binding_id"] == new_binding.binding_id

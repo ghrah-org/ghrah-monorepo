@@ -76,12 +76,12 @@ class _ProjectRun(RunExecution[ProjectTextModel]):
         )
 
     async def execute(self, claim: DeliveryClaim, signal: TurnSignal) -> None:
-        """恢复前复核项目权限，按本次领取准备模型和人类输入。"""
+        """恢复前复核项目权限，由每次迭代独立绑定模型。"""
         if claim.checkpoint is not None and not await self._check_resume(claim, claim.checkpoint):
             return
         await self._core.run_claim(
             claim,
-            self._model.for_claim(claim),
+            self._model,
             signal,
             human_input=partial(self._room_input_available, claim),
         )

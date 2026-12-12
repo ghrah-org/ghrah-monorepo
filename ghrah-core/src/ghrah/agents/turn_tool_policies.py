@@ -1,4 +1,4 @@
-"""首次领取写入的工具声明、效果范围与调度证据。"""
+"""领取和迭代时写入的工具声明、效果范围与调度证据。"""
 
 import json
 import sqlite3
@@ -17,7 +17,7 @@ from ghrah.errors import CoreError
 
 
 class TurnToolPolicies:
-    """在领取事务记录原范围，后续代次沿同一个轮次引用。"""
+    """分别记录调度准入与每次迭代实际采用的声明。"""
 
     def __init__(self, db: sqlite3.Connection, abilities: AbilityAccess) -> None:
         self._db, self._abilities = db, abilities
@@ -38,6 +38,7 @@ class TurnToolPolicies:
         forced: TurnAdmission | None,
         evidence: ModelToolSupport | None,
         resume_turn_id: str | None = None,
+        legacy: bool = False,
     ) -> TurnToolPolicy:
         """为候选解析声明、目标及槽位准入，忽略属于其他候选的端点证据。"""
         tools = resolve_branch_tools(self._abilities, agent_id, config)
@@ -82,7 +83,7 @@ class TurnToolPolicies:
             exclusive, reason = False, "text_only_policy"
         elif tool_support is False:
             exclusive, reason = False, "endpoint_tools_unsupported"
-        elif managed:
+        elif managed or (legacy and tools.legacy):
             exclusive = True
             reason = "on_demand_scope" if tools.on_demand_targets else "tool_declarations"
         else:
@@ -111,7 +112,8 @@ class TurnToolPolicies:
     def read(self, turn_id: str, configuration: ConfigurationSnapshot) -> TurnToolPolicy | None:
         """恢复原记录并复核其配置节点地址。"""
         row = self._db.execute(
-            "SELECT configuration_node_id, policy FROM turn_tool_snapshots WHERE turn_id = ?",
+            "SELECT configuration_node_id, policy FROM turn_tool_snapshots "
+            "WHERE turn_id = ? ORDER BY iteration DESC LIMIT 1",
             (turn_id,),
         ).fetchone()
         if row is None:
@@ -121,15 +123,20 @@ class TurnToolPolicies:
         return TurnToolPolicy.model_validate_json(row["policy"])
 
     def record(
-        self, turn_id: str, configuration: ConfigurationSnapshot, policy: TurnToolPolicy
+        self,
+        turn_id: str,
+        configuration: ConfigurationSnapshot,
+        policy: TurnToolPolicy,
+        *,
+        iteration: int = -1,
     ) -> None:
-        """将工具快照与同一领取事务中的轮次起点关联。"""
+        """以 -1 标记领取准入，非负序号对应已固定输入。"""
         if not self._db.in_transaction:
-            raise RuntimeError("轮次工具快照须与领取共同提交")
+            raise RuntimeError("工具快照须在事务内提交")
         self._db.execute(
-            "INSERT INTO turn_tool_snapshots (turn_id, configuration_node_id, policy) "
-            "VALUES (?, ?, ?)",
-            (turn_id, configuration.source_node_id, policy.model_dump_json()),
+            "INSERT INTO turn_tool_snapshots (turn_id, iteration, configuration_node_id, policy) "
+            "VALUES (?, ?, ?, ?)",
+            (turn_id, iteration, configuration.source_node_id, policy.model_dump_json()),
         )
 
     def latest(self, agent_id: str, branch_id: str) -> dict | None:
@@ -138,7 +145,8 @@ class TurnToolPolicies:
             """SELECT t.turn_id, s.configuration_node_id, s.policy
                FROM turn_tool_snapshots s JOIN turns t USING (turn_id)
                JOIN deliveries d USING (delivery_id)
-               WHERE d.agent_id = ? AND d.branch_id = ? ORDER BY d.sequence DESC LIMIT 1""",
+               WHERE d.agent_id = ? AND d.branch_id = ?
+               ORDER BY d.sequence DESC,s.iteration DESC LIMIT 1""",
             (agent_id, branch_id),
         ).fetchone()
         if row is None:

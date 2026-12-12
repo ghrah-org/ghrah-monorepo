@@ -14,6 +14,7 @@ from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah.persistence.database import transaction
 
 
 def command(turn, request_id):
@@ -147,12 +148,13 @@ def test_failed_resume_keeps_queue_head_until_abort(tmp_path):
         core.messages.controls.request(agent, command(paused, "resume"), "resume")
         scope = (agent, a.branch_id)
         snapshot = core.contexts.configuration(*scope)
-        core.contexts.configure(
-            *scope,
-            snapshot["head_node_id"],
-            {**snapshot["configuration"], "system_prompt": "分支头改变"},
-            "configure",
-        )
+        # 正常配置写入会排队。直接模拟另一写入者在恢复前推进分支头。
+        chains = core.action_chains
+        with transaction(chains._db):
+            old = chains.configuration(*scope)
+            node = chains.nodes.append(*scope, snapshot["head_node_id"], "configuration_changed")
+            config = old.configuration.model_copy(update={"system_prompt": "分支头改变"})
+            chains.configurations.record(a.branch_id, node, config)
         other = core.messages.claim(run, slots=2, allow_shared=True)
         assert other.turn.delivery.delivery_id == peer.delivery.delivery_id
         current = core.messages.turn(agent, first.turn_id)

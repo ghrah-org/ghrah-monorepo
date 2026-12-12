@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from agentconf.models.resolved import ResolvedModelEndpoint
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import ClientConnectionError, ClientError, ClientSession, ClientTimeout
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, input_wire, read_chat_calls
 from ghrah.agents.turn_state import ModelInput
@@ -277,6 +277,8 @@ class EndpointModel:
                 result = await response.json()
         except TimeoutError as exc:
             raise ModelError("MODEL_TIMEOUT") from exc
+        except ClientConnectionError as exc:
+            raise ModelError("MODEL_CONNECTION_LOST") from exc
         except (ClientError, KeyError, IndexError, ValueError, TypeError) as exc:
             if isinstance(exc, ModelError):
                 raise

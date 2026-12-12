@@ -59,7 +59,7 @@ class ToolTarget:
 
 
 class TurnToolPolicy(BaseModel):
-    """首次领取时持久确认的模型声明、目标范围和准入依据。"""
+    """领取或固定迭代时持久确认的模型声明、目标范围和准入依据。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -67,6 +67,7 @@ class TurnToolPolicy(BaseModel):
     endpoint: str | None
     endpoint_revision: str | None = None
     supports_tool_calls: bool | None = None
+    supports_large_reply: bool = False
     exclusive: bool
     reason: str
     conversation: tuple[ToolRef, ...] = ()

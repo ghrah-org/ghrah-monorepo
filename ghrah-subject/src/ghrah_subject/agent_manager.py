@@ -161,7 +161,9 @@ class AgentManager:
         )
         result = await self._core(action, {**arguments, **scope, "agent_id": agent_id})
         if action == BRANCH_CONFIGURATION and self._lookup_endpoint is not None:
-            if endpoint := result["configuration"]["model_endpoint"]:
+            if endpoint := result.get("pending_configuration", result["configuration"])[
+                "model_endpoint"
+            ]:
                 result["endpoint_profile"] = await self._lookup_endpoint(endpoint)
         return result
 

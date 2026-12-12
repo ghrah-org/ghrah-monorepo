@@ -349,6 +349,7 @@ class AgentManager:
         expected_head: str,
         configuration: dict,
         request_id: str,
+        expected_revision: str | None = None,
         tool_selection: list[dict] | None = None,
         tool_policy_editable: bool = True,
     ) -> ProviderResult:
@@ -361,6 +362,7 @@ class AgentManager:
                 expected_head,
                 configuration,
                 request_id,
+                expected_revision=expected_revision,
                 tool_selection=tool_selection,
                 tool_policy_editable=tool_policy_editable,
             )

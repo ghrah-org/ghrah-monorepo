@@ -71,7 +71,9 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
         batch = scenarios[prompt]
         names = [tool["function"]["name"] for tool in body["tools"]]
         expected_names = set(_TOOLS)
-        if prompt == "撤权后新领取":
+        if prompt == "撤权后新领取" or (
+            prompt == "运行中撤销能力" and messages[-1]["role"] == "tool"
+        ):
             expected_names.remove("read_file")
         assert set(names) == expected_names
         if messages[-1]["role"] == "tool":

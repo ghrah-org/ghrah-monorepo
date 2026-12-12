@@ -66,9 +66,11 @@ class ProjectTextModel:
         self._revision: str | None = None
         self._token_limits: EndpointTokenLimits | None = None
         self.supports_tool_calls = False
+        self._attachments: bool | None = None
+        self._vision: bool | None = None
 
     def for_claim(self, claim: DeliveryClaim) -> ProjectTextModel:
-        """为每次领取独立持有模型引用、修订和附件权限。"""
+        """为每次迭代独立持有模型引用、修订和附件权限。"""
         configuration = claim.configuration.configuration
         return ProjectTextModel(
             self._caller,
@@ -82,6 +84,16 @@ class ProjectTextModel:
             self._model_inputs,
             step_timeout=configuration.communication_timeout,
         )
+
+    def bind_iteration(self, claim: DeliveryClaim) -> None:
+        """在同一预检端口补上提交时才确定的配置节点地址。"""
+        if (
+            self._claim is None
+            or self._claim.configuration.configuration != claim.configuration.configuration
+            or self._revision != claim.endpoint_revision
+        ):
+            raise ModelError("MODEL_CONFIGURATION_UNAVAILABLE")
+        self._claim = claim
 
     def for_compaction(
         self,
@@ -167,6 +179,8 @@ class ProjectTextModel:
             result.get("result_mapping_windows") is True and self._caller.supports_mapping_windows
         )
         self.supports_tool_calls = tool_support
+        self._attachments = result.get("supports_attachments")
+        self._vision = result.get("supports_vision")
         return revision
 
     async def step(
@@ -192,7 +206,11 @@ class ProjectTextModel:
         """按实际端口编码计量，附件占位符与真实租约令牌等长。"""
         request = self._request(inputs, tools, call_id)
         messages = tuple(item for item in inputs if isinstance(item, Message))
-        token = "0" * TOKEN_BYTES if RoomModelAssets.addresses(messages) else None
+        token = "0" * TOKEN_BYTES if RoomModelAssets.validate(self._claim, messages) else None
+        if token and self._attachments is False:
+            raise ModelError("MODEL_ATTACHMENT_UNSUPPORTED")
+        if self._vision is False and any(b.type == "image" for m in messages for b in m.blocks):
+            raise ModelError("MODEL_IMAGE_UNSUPPORTED")
         return self._with_budget(request, token)
 
     def _with_budget(self, request: dict, token: str | None) -> ModelInputBudget:
@@ -269,6 +287,8 @@ class ProjectTextModel:
                     return await self._infer(handle, request)
         except TimeoutError as exc:
             raise ModelError("MODEL_TIMEOUT") from exc
+        except ConnectionError as exc:
+            raise ModelError("MODEL_CONNECTION_LOST") from exc
         except (RemoteError, OSError) as exc:
             raise ModelError("MODEL_UNAVAILABLE") from exc
 

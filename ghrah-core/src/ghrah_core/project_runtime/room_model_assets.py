@@ -50,21 +50,29 @@ class RoomModelAssets:
                     raise CoreError("ACCESS_DENIED", "同一附件引用不能指向不同的 Room")
         return addresses
 
+    @staticmethod
+    def validate(
+        claim: DeliveryClaim | None, messages: tuple[Message, ...]
+    ) -> dict[str, tuple[str, str]]:
+        """预算预检和派发使用同一份 Room 授权范围。"""
+        addresses = RoomModelAssets.addresses(messages)
+        room = claim.turn.message.room if isinstance(claim, DeliveryClaim) else None
+        if room and any(project != room.project_id for project, _ in addresses.values()):
+            raise CoreError("ACCESS_DENIED", "当前项目不能读取其他项目的附件")
+        return addresses
+
     @contextmanager
     def lease(
         self, claim: DeliveryClaim | None, domain: str, messages: tuple[Message, ...]
     ) -> Iterator[str | None]:
         """将本步骤中的引用限制在模型调用生存期内。"""
-        addresses = self.addresses(messages)
+        addresses = self.validate(claim, messages)
         if not addresses:
             yield None
             return
         if claim is None:
             raise CoreError("STALE_DELIVERY", "当前步骤没有有效领取")
         self._core.messages.require_claim(claim)
-        room = claim.turn.message.room
-        if room and any(project != room.project_id for project, _ in addresses.values()):
-            raise CoreError("ACCESS_DENIED", "当前项目不能读取其他项目的附件")
         token = uuid4().hex
         self._leases[token] = Lease(domain, claim, addresses)
         try:

@@ -173,15 +173,16 @@ def test_old_generation_cannot_write_or_cancel_same_turn_in_same_instance(tmp_pa
         assert first.turn.delivery.execution_generation == 1
         assert core.messages.processing_claim(run) == first
         current = core.contexts.configuration(agent, target.branch_id)
-        with pytest.raises(CoreError) as busy:
-            core.contexts.configure(
-                agent,
-                target.branch_id,
-                current["head_node_id"],
-                {**current["configuration"], "system_prompt": "并发修改"},
-                "change",
-            )
-        assert busy.value.code == "CONTEXT_BUSY"
+        queued, changed = core.contexts.configure(
+            agent,
+            target.branch_id,
+            current["head_node_id"],
+            {**current["configuration"], "system_prompt": "并发修改"},
+            "change",
+        )
+        assert changed and queued["head_node_id"] == current["head_node_id"]
+        assert queued["configuration"] == current["configuration"]
+        assert queued["pending_configuration"]["system_prompt"] == "并发修改"
 
         # 模拟重新领取推进代次，轮次控制暂不对外开放。
         with closing(sqlite3.connect(path)) as db, db:

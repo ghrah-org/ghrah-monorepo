@@ -116,6 +116,7 @@ export const BranchConfigurationEditor = defineComponent({
             },
           }, "刷新分支配置"),
         ]),
+        snapshot?.pendingRevision && h("p", { role: "status" }, "正在编辑待采用的配置。当前迭代继续使用原配置。"),
         notice(error.value || commands.error.value),
         reading.value && !snapshot && h("p", { role: "status" }, "正在读取分支配置…"),
         snapshot && h("form", {
@@ -135,6 +136,7 @@ export const BranchConfigurationEditor = defineComponent({
             });
             await commands.run("project-agent-branch-configure", {
               ...props.scope, branch_id: props.branchId, expected_head: snapshot.head_node_id,
+              ...(snapshot.pendingRevision ? { expected_revision: snapshot.pendingRevision } : {}),
               configuration: {
                 ...snapshot.configuration, model_endpoint: fieldValue(data, "endpoint") || null,
                 communication_timeout: Number(fieldValue(data, "communication_timeout")),

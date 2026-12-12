@@ -44,13 +44,16 @@ def installed(tmp_path):
 class Model:
     managed_tool_calls = supports_tool_calls = supports_conversation = True
 
-    def __init__(self, calls, check):
+    def __init__(self, calls, check, during=None):
+        self.during = during
         self.calls, self.check = calls, check
 
     async def step_for_turn(self, inputs, tools, call_id):
         if isinstance(inputs[-1], Message):
             names = {tool.name for tool in tools}
             assert all(call.name in names for call in self.calls)
+            if self.during:
+                self.during()
             return MeteredReply(call_id, "fixture", "model", None, None, None, self.calls)
         self.check({item.call_id: item.value for item in inputs if isinstance(item, ToolResult)})
         return "完成"
@@ -122,8 +125,11 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
         assert library.skill(agent, SKILL, "assets/example.md")["content"] == "assets"
         with pytest.raises(CoreError, match="可读技能资源"):
             library.skill(agent, SKILL, "scripts/render.py")
-        if change in ("revoke-entry", "revoke-skill"):
-            core.abilities.revoke(agent, RUN_SCRIPT if change == "revoke-entry" else SKILL)
+
+        def during():
+            if change in ("revoke-entry", "revoke-skill"):
+                core.abilities.revoke(agent, RUN_SCRIPT if change == "revoke-entry" else SKILL)
+
         key = "other" if change == "scope" else "render"
         calls = (
             ToolCall("search", SEARCH_SKILLS.member, {"query": "report-guide"}),
@@ -148,7 +154,7 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
             else:
                 assert values["script"] == {"error": "ABILITY_DENIED"}
 
-        result = await core.run_claim(claim, Model(calls, check), TurnSignal())
+        result = await core.run_claim(claim, Model(calls, check, during), TurnSignal())
         assert result.reply.text == "完成"
 
     if change == "success":

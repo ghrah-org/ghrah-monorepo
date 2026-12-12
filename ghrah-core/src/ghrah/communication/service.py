@@ -371,6 +371,24 @@ class MessageService:
         """检查轮次仍由这次运行领取，供工具执行和结算共同使用。"""
         return require_claim(self._db, claim)
 
+    def require_model_attempt(self, claim: DeliveryClaim, call_id: str) -> None:
+        """映射大输入时只允许读取本代次已派发且尚未回报的请求。"""
+        turn = self.require_claim(claim)
+        if not self._db.execute(
+            """SELECT 1 FROM model_attempts a JOIN model_iterations i USING(request_id)
+               JOIN turn_tool_snapshots s USING(turn_id,iteration)
+               WHERE a.call_id=? AND i.turn_id=? AND a.generation=? AND a.instance_id=?
+                   AND s.configuration_node_id=? AND a.status='dispatched'""",
+            (
+                call_id,
+                turn.turn_id,
+                turn.delivery.execution_generation,
+                claim.run.instance_id,
+                claim.configuration.source_node_id,
+            ),
+        ).fetchone():
+            raise CoreError("STALE_DELIVERY", "模型输入不属于当前请求")
+
     def supplements(self, claim: DeliveryClaim) -> tuple[DeliveryView, ...]:
         """读取当前领取允许采用的补充，预算预检期间不改变投递状态。"""
         return candidates(self._db, self.require_claim(claim))

@@ -35,7 +35,7 @@ class ProjectModelInputs:
     ) -> Iterator[dict]:
         """在本次调用生存期内允许发布完整输入。"""
         if claim is not None:
-            self._core.messages.require_claim(claim)
+            self._core.messages.require_model_attempt(claim, call_id)
         token = uuid4().hex
         self._pending[token] = _Input(domain, call_id, claim, payload)
         try:
@@ -63,7 +63,7 @@ class ProjectModelInputs:
         ):
             raise CoreError("ACCESS_DENIED", "没有本次模型输入的读取许可")
         if lease.claim is not None:
-            self._core.messages.require_claim(lease.claim)
+            self._core.messages.require_model_attempt(lease.claim, lease.call_id)
         transfer = context.mapping_transfer
         if transfer is None or (lease.transfer is not None and transfer != lease.transfer):
             raise CoreError("ACCESS_DENIED", "模型输入已绑定另一条窗口序列")

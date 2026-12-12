@@ -211,6 +211,10 @@ async def run() -> None:
                     return ProviderResult(
                         {
                             "revision": revision,
+                            "supports_attachments": callable(
+                                getattr(model, "generate_with_assets", None)
+                            ),
+                            "supports_vision": getattr(model, "supports_vision", None),
                             "token_limits": limits.wire() if limits else None,
                             "input_mapping_windows": mapping_windows,
                             "result_mapping_windows": result_windows,

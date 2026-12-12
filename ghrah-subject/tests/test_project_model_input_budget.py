@@ -50,3 +50,26 @@ async def test_text_budget_matches_actual_ipc_and_rejects_before_model_contact(m
         await model.step_for_turn(too_large, (), "call")
     assert declined.value.code == "MODEL_INPUT_TOO_LARGE"
     assert len(exchanged) == Caller.open_receipt.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("feature", "error"),
+    [
+        ("supports_vision", "MODEL_IMAGE_UNSUPPORTED"),
+        ("supports_attachments", "MODEL_ATTACHMENT_UNSUPPORTED"),
+    ],
+)
+async def test_switched_endpoint_rejects_incompatible_assets_before_dispatch(
+    monkeypatch, feature, error
+):
+    model = ProjectTextModel(None, "/model", "domain", AgentRun("agent", "run"), None, "next")
+    exchange = AsyncMock(
+        return_value={"revision": "new", "supports_tool_calls": False, feature: False}
+    )
+    monkeypatch.setattr(model, "_exchange", exchange)
+    assert await model.prepare(None) == "new"
+    item = Message("user", "", (ContentBlock("image", "1" * 32),), ("project", "room"))
+    with pytest.raises(ModelError) as denied:
+        model.measure_input((item,), (), "step")
+    assert denied.value.code == error
+    assert exchange.await_count == 1

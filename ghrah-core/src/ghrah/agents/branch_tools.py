@@ -291,3 +291,21 @@ def validate_tool_selection(
             and (row.binding, row.reason) not in previous
         ):
             raise CoreError("INVALID_TOOL_SELECTION", f"工具 {row.binding.name}：{row.reason}")
+
+
+def require_selected_bindings(
+    abilities: AbilityAccess, agent_id: str, config: BranchConfiguration
+) -> None:
+    """待采用的显式选择不能因撤权或换绑而悄悄缩小。"""
+    if config.tool_mode != "override" or config.model_options.tools is False:
+        return
+    current = {_binding(tool) for tool in abilities.authorized_tools(agent_id)}
+    if any(binding not in current for binding in config.bindings):
+        raise CoreError("ABILITY_DENIED", "候选配置的工具绑定已失效")
+
+
+def default_bindings(abilities: AbilityAccess, agent_id: str) -> tuple[BranchBinding, ...]:
+    """读取当前默认绑定，供新迭代与节点保存的版本比较。"""
+    return tuple(
+        _binding(tool) for tool in abilities.authorized_tools(agent_id, defaults_only=True)
+    )

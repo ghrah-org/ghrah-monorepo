@@ -164,15 +164,15 @@ async def test_managed_dispatch_checks_scope_and_both_live_grants(tmp_path, with
         run = core.agents.attach_run(agent, "worker")
         core.messages.accept_external("viewer", target, Submission("request", "读取"))
         claim = core.claim_next(run, 1)
-        core.abilities.grant(agent, SECOND_REF)
-        if withdraw:
-            core.abilities.revoke(agent, EXECUTE_TOOL if withdraw == "entry" else REF)
 
         class Model:
             managed_tool_calls = supports_tool_calls = supports_conversation = True
 
             async def step_for_turn(self, inputs, _tools, call_id):
                 if isinstance(inputs[-1], Message):
+                    core.abilities.grant(agent, SECOND_REF)
+                    if withdraw:
+                        core.abilities.revoke(agent, EXECUTE_TOOL if withdraw == "entry" else REF)
                     return _reply(
                         call_id,
                         _execute("current", REF, value="authorized"),

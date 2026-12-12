@@ -13,6 +13,7 @@ from ghrah.agents.branch_configuration import (
     ConfigurationSnapshot,
 )
 from ghrah.agents.chain_inspection import ChainInspection
+from ghrah.agents.configuration_updates import pending, register
 from ghrah.agents.directory import require_agent
 from ghrah.agents.retirement import require_live_agent
 from ghrah.communication.queries import validate_page
@@ -324,23 +325,21 @@ class ActionChains:
         branch_id: str,
         expected_head: str,
         configuration: BranchConfiguration,
+        *,
+        request_id: str | None = None,
+        expected_revision: str | None = None,
     ) -> tuple[ConfigurationSnapshot, bool]:
-        """在配置修订的分支头仍有效且空闲时追加节点。"""
+        """空闲时直接写入，运行中登记有序的候选配置。"""
         with write_scope(self._db):
             self.require_writable(agent_id, branch_id)
             current = self.configuration(agent_id, branch_id)
             if current.head_node_id != expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
-            active = self._db.execute(
-                """SELECT 1 FROM deliveries WHERE branch_id = ? AND state = 'processing'
-                   UNION ALL SELECT 1 FROM branch_compaction_requests
-                   WHERE branch_id = ? AND state = 'running' LIMIT 1""",
-                (branch_id, branch_id),
-            ).fetchone()
-            if active:
-                raise CoreError("CONTEXT_BUSY", "分支仍有活动轮次")
-            if current.configuration == configuration:
-                return current, False
+            queued = register(
+                self._db, current, configuration, request_id or uuid4().hex, expected_revision
+            )
+            if queued is not None:
+                return current, queued
             node_id = self.nodes.append(agent_id, branch_id, expected_head, "configuration_changed")
             return self.configurations.record(branch_id, node_id, configuration), True
 
@@ -353,13 +352,20 @@ class ActionChains:
         branch = self._branch(delivery.agent_id, delivery.branch_id)
         if branch.head_node_id is None:
             return self.configurations.seed(branch.agent_id)
+        if updates := pending(self._db, branch.branch_id):
+            return updates[-1].configuration
         return self.configurations.current(
             branch.branch_id, branch.agent_id, branch.head_node_id, remember=False
         ).for_admission()
 
     def claimed_configuration(self, turn: TurnRecord) -> ConfigurationSnapshot:
-        """从该轮起点的父边读取实际领取时固定的配置。"""
-        parent = turn_parent(self._db, turn.turn_id)
+        """恢复最近迭代的配置，尚未固定输入时回到轮次起点。"""
+        row = self._db.execute(
+            """SELECT state_node_id FROM model_iterations WHERE turn_id=?
+               ORDER BY iteration DESC LIMIT 1""",
+            (turn.turn_id,),
+        ).fetchone()
+        parent = row[0] if row else turn_parent(self._db, turn.turn_id)
         if parent is None:
             raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
         delivery = turn.delivery

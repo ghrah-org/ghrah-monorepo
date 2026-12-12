@@ -2,11 +2,12 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from ghrah.agents.model_tool_wire import input_wire
 from ghrah.agents.turn_budget import TurnBudget
 from ghrah.agents.turn_signal import TurnSignal
 from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
-from ghrah.chat.actor import Message
+from ghrah.chat.actor import Message, ModelError
 from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
 
 
@@ -45,6 +46,12 @@ async def test_remaining_history_can_be_compacted_again_after_a_large_tool_resul
     call = ToolCall("lookup", "lookup", {}, "")
     result = ToolResult("lookup", "y" * 3800)
     state.inputs.extend([call, result])
+    frozen = state.encode()
+    with pytest.raises(ModelError, match="MODEL_CONTEXT_BUDGET_EXCEEDED"):
+        await service.prepare(
+            execution, model, TurnSignal(), (Mock(),), "retry", managed=True, frozen=True
+        )
+    assert state.encode() == frozen and len(batches) == 2
     await service.prepare(execution, model, TurnSignal(), (Mock(),), "next", managed=True)
     assert batches[-1] == [str(n) for n in range(16, 24)]
     assert len(batches) == 3

@@ -17,6 +17,7 @@ from ghrah.agents.branch_tools import (
     tool_candidates,
     validate_tool_selection,
 )
+from ghrah.agents.configuration_updates import describe, pending
 from ghrah.agents.directory import AgentDirectory
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.retirement import require_live_agent
@@ -170,7 +171,9 @@ class ContextOperations:
         """读取分支头的执行配置，缺失的快照由历史节点重建。"""
         identifier(branch_id, "分支标识")
         with transaction(self._db):
-            return self._messages.action_chains.configuration(agent_id, branch_id).wire()
+            return describe(
+                self._db, self._messages.action_chains.configuration(agent_id, branch_id)
+            )
 
     def configuration(self, agent_id: str, branch_id: str) -> dict:
         """读取该 Agent 分支的当前配置和来源节点。"""
@@ -192,8 +195,15 @@ class ContextOperations:
                 if support is False
                 else None
             )
+            value = describe(self._db, snapshot)
+            if "pending_configuration" in value:
+                candidate = BranchConfiguration.model_validate(value["pending_configuration"])
+                value["pending_tools"] = [
+                    row.wire(self._abilities)
+                    for row in resolve_branch_tools(self._abilities, agent_id, candidate).rows
+                ]
             return {
-                **snapshot.wire(),
+                **value,
                 "tools": [tool.wire(self._abilities) for tool in tools.rows],
                 "tool_candidates": tool_candidates(self._abilities, agent_id),
                 "tool_resolution": {
@@ -214,6 +224,7 @@ class ContextOperations:
         configuration: dict,
         request_id: str,
         *,
+        expected_revision: str | None = None,
         tool_selection: list[dict] | None = None,
         tool_policy_editable: bool = True,
     ) -> tuple[dict, bool]:
@@ -232,6 +243,9 @@ class ContextOperations:
         if choices is None and config.tool_mode != "override" and config.bindings:
             raise CoreError("INVALID_TOOL_SELECTION", "仅显式覆盖可以保存工具绑定")
         identity = [branch_id, expected_head, config.model_dump(mode="json")]
+        if expected_revision is not None:
+            identifier(expected_revision, "预期配置版本")
+            identity.append(expected_revision)
         if choices is not None:
             identity.append([choice.model_dump(mode="json") for choice in choices])
         signature = json.dumps(identity)
@@ -244,13 +258,15 @@ class ContextOperations:
             previous = chains.configuration(agent_id, branch_id)
             if previous.head_node_id != expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新配置")
+            updates = pending(self._db, branch_id)
+            prior = updates[-1].configuration if updates else previous.configuration
             if not tool_policy_editable and (
                 choices is not None
                 or (config.tool_mode, config.abilities, config.bindings)
                 != (
-                    previous.configuration.tool_mode,
-                    previous.configuration.abilities,
-                    previous.configuration.bindings,
+                    prior.tool_mode,
+                    prior.abilities,
+                    prior.bindings,
                 )
             ):
                 raise CoreError("ACCESS_DENIED", "修改分支工具策略需要 Agent 工具绑定权限")
@@ -259,9 +275,16 @@ class ContextOperations:
                 config, bindings_changed = select_branch_tools(
                     self._abilities, agent_id, config, choices
                 )
-            config = pin_branch_bindings(self._abilities, agent_id, previous.configuration, config)
-            validate_tool_selection(self._abilities, agent_id, previous.configuration, config)
-            snapshot, changed = chains.configure(agent_id, branch_id, expected_head, config)
-            value = snapshot.wire()
+            config = pin_branch_bindings(self._abilities, agent_id, prior, config)
+            validate_tool_selection(self._abilities, agent_id, prior, config)
+            snapshot, changed = chains.configure(
+                agent_id,
+                branch_id,
+                expected_head,
+                config,
+                request_id=request_id,
+                expected_revision=expected_revision,
+            )
+            value = describe(self._db, snapshot)
             self._remember(agent_id, request_id, "configure_branch", signature, "done", value)
             return value, changed or bindings_changed

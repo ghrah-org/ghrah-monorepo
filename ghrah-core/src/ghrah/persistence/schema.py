@@ -29,12 +29,13 @@ from ghrah.persistence.branch_fork_schema import BRANCH_FORK_SCHEMA, TOOL_HISTOR
 from ghrah.persistence.context_schema import CONTEXT_SCHEMA
 from ghrah.persistence.database import APPLICATION_ID, transaction, write_batch
 from ghrah.persistence.human_input_schema import HUMAN_INPUT_SCHEMA
+from ghrah.persistence.iteration_schema import ITERATION_SCHEMA
 from ghrah.persistence.message_schema import (
     MESSAGE_SCHEMA,
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -192,6 +193,7 @@ SCHEMA = (
     *BRANCH_OBSERVATION_SCHEMA,
     *BRANCH_CONFIGURATION_SCHEMA,
     TURN_TOOL_SNAPSHOTS,
+    *ITERATION_SCHEMA,
     """
     CREATE TABLE turn_failure_logs (
         turn_id TEXT NOT NULL REFERENCES turns(turn_id),

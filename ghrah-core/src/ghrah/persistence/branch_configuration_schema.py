@@ -8,9 +8,11 @@ from ghrah.errors import CoreError
 
 TURN_TOOL_SNAPSHOTS = """
 CREATE TABLE IF NOT EXISTS turn_tool_snapshots (
-    turn_id TEXT PRIMARY KEY REFERENCES turns(turn_id),
+    turn_id TEXT NOT NULL REFERENCES turns(turn_id),
+    iteration INTEGER NOT NULL CHECK(iteration >= -1),
     configuration_node_id TEXT NOT NULL,
-    policy TEXT NOT NULL CHECK (json_valid(policy))
+    policy TEXT NOT NULL CHECK (json_valid(policy)),
+    PRIMARY KEY (turn_id, iteration)
 )
 """
 

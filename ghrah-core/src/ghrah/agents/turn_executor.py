@@ -12,9 +12,8 @@ from ghrah.ability.records import BoundTool, JsonValue, ToolRef
 from ghrah.ability.system_entries import CONFIGURATION_ACTIONS, END_TASK
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
-from ghrah.agents.branch_fork import check_inherited_tools
 from ghrah.agents.directory import AgentRun
-from ghrah.agents.iteration import prepare_request
+from ghrah.agents.iteration import initial_state, prepare_request
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
 from ghrah.agents.managed_tools import (
@@ -35,7 +34,7 @@ from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.agents.turn_state import ModelInput as ModelInput
 from ghrah.agents.turn_state import ToolCall as ToolCall
 from ghrah.agents.turn_state import ToolResult as ToolResult
-from ghrah.chat.actor import Message, ModelError
+from ghrah.chat.actor import ModelError
 from ghrah.communication.managed_messages import effect_receipt
 from ghrah.communication.records import DeliveryClaim, MessageKind, TurnRecord
 from ghrah.communication.service import MessageService
@@ -153,7 +152,7 @@ class TurnExecutor:
         """推进已领取轮次，按其代次原子暂停或结算。"""
         head = self._chains.head(claim.turn)
         try:
-            state = self._state(claim)
+            state = initial_state(self._messages, claim)
         except CoreError as exc:
             if exc.code != "AGENT_STATE_UNAVAILABLE":
                 raise
@@ -167,7 +166,9 @@ class TurnExecutor:
                 claim,
                 execution.state.reply if claim.turn.message.kind == MessageKind.REQUEST else None,
                 expected_head=execution.head,
-                allow_large_reply=getattr(model, "supports_large_reply", False) is True,
+                allow_large_reply=bool(
+                    execution.claim.tool_policy and execution.claim.tool_policy.supports_large_reply
+                ),
             )
         except _TurnStoppedError as stopped:
             return stopped.turn
@@ -198,47 +199,18 @@ class TurnExecutor:
                 diagnostic="".join(traceback.TracebackException.from_exception(exc).format()),
             )
 
-    def _state(self, claim: DeliveryClaim) -> ExecutionCheckpoint:
-        if claim.checkpoint is not None:
-            return ExecutionCheckpoint.decode(claim.checkpoint)
-        config = claim.configuration.configuration
-        inputs: list[ModelInput] = (
-            [Message("system", config.system_prompt)] if config.system_prompt else []
-        )
-        prior, offset = self._messages.history_inputs(claim)
-        start = len(inputs) + offset
-        inputs.extend(prior)
-        history = (start, len(inputs))
-        inputs.append(claim.turn.message.prompt())
-        return ExecutionCheckpoint(
-            inputs, endpoint_revision=claim.endpoint_revision, uncompressed_history=history
-        )
-
     async def _generate(self, execution: _Execution, model: ToolModel, signal: TurnSignal) -> None:
         claim, state = execution.claim, execution.state
-        prepare = getattr(model, "prepare", None)
         managed = getattr(model, "managed_tool_calls", False) is True
         policy = claim.tool_policy
-        saved_tools = (policy.managed if managed else policy.legacy) if policy is not None else ()
-        if claim.checkpoint is None:
-            check_inherited_tools(self._abilities, claim, saved_tools, managed=managed)
-        if claim.checkpoint is not None and not saved_tools:
+        if (
+            claim.checkpoint is not None
+            and policy
+            and not (policy.managed if managed else policy.legacy)
+        ):
             self._require_conversation(claim, model)
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
-        if callable(prepare):
-            state.endpoint_revision = await signal.work(prepare(state.endpoint_revision))
-        supports_tools = getattr(model, "supports_tool_calls", False) is True
-        if (
-            managed
-            and policy
-            and (
-                policy.supports_tool_calls not in (None, supports_tools)
-                or (saved_tools and not supports_tools)
-            )
-        ):
-            raise CoreError("MODEL_CONFIGURATION_UNAVAILABLE", "模型端点的工具能力与领取时不一致")
-        tools = saved_tools
         previous_text = next(
             (
                 item.visible_text
@@ -250,11 +222,9 @@ class TurnExecutor:
         if managed:
             previous_text = await self._resume_tool_batch(execution, signal, previous_text)
         seen = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
-        budget = claim.configuration.configuration.max_iterations
+        retried = False
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
-            if budget >= 0 and state.iterations >= budget:
-                raise CoreError("TURN_BUDGET_EXHAUSTED", "轮次已用尽迭代预算")
-            call_id = await prepare_request(
+            request = await prepare_request(
                 self._db,
                 self._messages,
                 self._abilities,
@@ -262,16 +232,29 @@ class TurnExecutor:
                 execution,
                 model,
                 signal,
-                tools,
                 managed=managed,
             )
-            if call_id is None:
+            if request is None:
                 return
+            claim, state = execution.claim, execution.state
+            call_id, tools = request.call_id, request.tools
             try:
-                answer = await signal.work(_model_step(model, tuple(state.inputs), tools, call_id))
+                answer = await signal.work(
+                    _model_step(request.model, tuple(state.inputs), tools, call_id)
+                )
             except ModelError as exc:
                 self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
+                if exc.code == "MODEL_CONNECTION_LOST" and not retried:
+                    retried = True
+                    continue
                 raise
+            except _HardPauseError, asyncio.CancelledError:
+                with transaction(self._db):
+                    self._db.execute(
+                        "UPDATE model_attempts SET status='interrupted' WHERE call_id=?", (call_id,)
+                    )
+                raise
+            retried = False
             receipt = answer if isinstance(answer, MeteredReply) else None
             execution.head = adopt_decision(
                 self._usage,
@@ -298,7 +281,7 @@ class TurnExecutor:
                     continue
                 answer = receipt.text
             if isinstance(answer, str):
-                self._require_conversation(claim, model)
+                self._require_conversation(claim, request.model)
                 state.reply = answer
                 return
             if (
@@ -591,5 +574,7 @@ async def _model_step(
         return await model.step(inputs, tools)
     except ModelError:
         raise
+    except ConnectionError as exc:
+        raise ModelError("MODEL_CONNECTION_LOST") from exc
     except Exception as exc:
         raise ModelError("MODEL_FAILED") from exc

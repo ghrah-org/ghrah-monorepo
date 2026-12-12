@@ -52,6 +52,7 @@ export const nodeLabels: Readonly<Record<string, string>> = {
 export type BranchToolMode = "inherit" | "override" | "text_only";
 
 export interface BranchConfigurationSnapshot {
+  pendingRevision: string | null;
   source: string;
   endpointProfile: Record<string, unknown> | null;
   branch_id: string;
@@ -320,7 +321,7 @@ function toolCandidate(value: unknown): BranchToolCandidate {
 export function branchConfiguration(value: unknown, branchId: string): BranchConfigurationSnapshot {
   const snapshot = record(value);
   if (snapshot.branch_id !== branchId) throw new TypeError("分支配置回执归属不符");
-  const configuration = record(snapshot.configuration);
+  const configuration = record(snapshot.pending_configuration ?? snapshot.configuration);
   const communicationTimeout = configuration.communication_timeout;
   if (typeof communicationTimeout !== "number" || !Number.isFinite(communicationTimeout) || communicationTimeout < -1) {
     throw new TypeError("分支模型步骤超时无效");
@@ -336,7 +337,8 @@ export function branchConfiguration(value: unknown, branchId: string): BranchCon
     source: snapshot.origin === "node" ? "来源为分支配置节点" : "来源为该分支的初始配置",
     endpointProfile: snapshot.endpoint_profile == null ? null : record(snapshot.endpoint_profile),
     head_node_id: text(snapshot.head_node_id),
-    tools: rows(snapshot.tools, branchTool),
+    pendingRevision: nullable(snapshot.configuration_revision ?? null),
+    tools: rows(snapshot.pending_tools ?? snapshot.tools, branchTool),
     tool_candidates: rows(snapshot.tool_candidates, toolCandidate),
     endpointLimited: resolution?.declaration_limit === "ENDPOINT_TOOLS_UNSUPPORTED",
     lastClaim: claimed === null ? null : {

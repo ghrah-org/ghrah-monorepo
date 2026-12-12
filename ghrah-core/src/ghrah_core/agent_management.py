@@ -137,6 +137,7 @@ class AgentProvider:
         expected_head: str,
         configuration: dict,
         request_id: str,
+        expected_revision: str | None = None,
     ) -> tuple[dict, bool]:
         return self._core.contexts.configure(
             agent_id,
@@ -144,6 +145,7 @@ class AgentProvider:
             expected_head,
             configuration,
             request_id,
+            expected_revision=expected_revision,
             tool_policy_editable=False,
         )
 
