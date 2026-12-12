@@ -46,10 +46,10 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
                 main_id,
                 f"main-{i}",
                 other_room if i % 4 == 3 else room,
-                attachment=i in (29, 42),
+                attachment=i in (12, 42),
             )
             main_turns.append(turn)
-            if i not in (18, 27, 42):
+            if i not in (8, 10, 42):
                 continue
             node_id = core.action_chains.nodes.append(
                 agent, main_id, f"end-{turn.delivery.delivery_id}", "summary_adopted"
@@ -102,11 +102,9 @@ def test_derived_model_context_uses_visible_prefixes_across_rooms(tmp_path, monk
         claim = core.claim_next(run, 1)
         assert claim.turn.turn_id == incoming.turn_id
         monkeypatch.setattr(ActionArchives, "path", unexpected_walk)
-        visible = main_turns[28:31] + fork_turns
-        expected = ["此前对话摘要：\n摘要 27"]
-        expected += [
-            text for turn in visible[-16:] for text in (turn.message.text, turn.reply.text)
-        ]
+        visible = main_turns[11:31] + fork_turns
+        expected = ["此前对话摘要：\n摘要 10"]
+        expected += [text for turn in visible for text in (turn.message.text, turn.reply.text)]
         assert [message.text for message in core.messages.context(claim)] == expected
 
 

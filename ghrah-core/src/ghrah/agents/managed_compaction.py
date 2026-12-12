@@ -60,7 +60,7 @@ async def compress_managed_history(
     model: ToolModel,
     revision: str | None,
     usage: ModelUsage,
-) -> tuple[ModelInput, ...] | None:
+) -> tuple[tuple[ModelInput, ...], HistoryPrefix] | None:
     """生成一份候选输入，系统提示和活跃的调用与结果保持原样。"""
     portion = prefix.summarizable(inputs)
     if portion is None:
@@ -95,8 +95,9 @@ async def compress_managed_history(
             raise ModelError(answer.error)
         answer = answer.text
     text_value(answer, "轮次历史摘要", max_length=_MAX_SUMMARY)
-    return (
+    candidate = (
         *inputs[: portion.start],
         Message("user", "此前对话摘要：\n" + answer.strip()),
         *inputs[selected:],
     )
+    return candidate, HistoryPrefix(portion.start + 1, prefix.end - (len(inputs) - len(candidate)))

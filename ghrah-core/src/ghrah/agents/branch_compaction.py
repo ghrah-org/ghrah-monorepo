@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.branch_compaction_queue import BranchCompactionLease
@@ -142,9 +143,23 @@ class BranchCompactions:
         identifier(branch, "分支标识")
         return self._chains.configuration(agent, branch).head_node_id
 
-    def _history(self, lease: BranchCompactionLease) -> _History | None:
-        summary = adopted_summary(self._db, lease.run.agent_id, lease.expected_head)
-        covered = summary["through_sequence"] if summary else 0
+    def _history(
+        self,
+        lease: BranchCompactionLease,
+        pending: _Draft | None = None,
+        fits: Callable[[tuple[Message, ...]], bool] | None = None,
+    ) -> _History | None:
+        if pending is None:
+            summary = adopted_summary(self._db, lease.run.agent_id, lease.expected_head)
+            covered = summary["through_sequence"] if summary else 0
+            previous = summary["summary"] if summary else None
+            first_turn = summary["first_turn_id"] if summary else None
+            previous_node = summary["node_id"] if summary else None
+        else:
+            covered = pending.history.last.delivery.sequence
+            previous = pending.text
+            first_turn = pending.history.first_turn_id
+            previous_node = pending.history.previous_node_id
         rows = summary_history(
             self._db,
             lease.run.agent_id,
@@ -153,15 +168,18 @@ class BranchCompactions:
             _KEEP_RECENT,
             _BATCH_SIZE,
         )
-        payload = {"previous_summary": summary["summary"] if summary else "", "turns": []}
-        replaced = [Message("user", "此前对话摘要：\n" + summary["summary"])] if summary else []
+        payload = {"previous_summary": previous or "", "turns": []}
+        replaced = [Message("user", "此前对话摘要：\n" + previous)] if previous is not None else []
         first, last = None, None
         for row in rows:
             turn = turn_record(row)
             if any(block.type != "text" for block in turn.message.blocks):
                 break
             payload["turns"].append({"input": turn.message.text, "reply": row["reply_text"]})
-            if encoded_size(json.dumps(payload, ensure_ascii=False)) > _MAX_INPUT:
+            data = json.dumps(payload, ensure_ascii=False)
+            if encoded_size(data) > _MAX_INPUT or (
+                fits is not None and not fits((Message("system", _PROMPT), Message("user", data)))
+            ):
                 payload["turns"].pop()
                 break
             first = first or turn
@@ -174,9 +192,9 @@ class BranchCompactions:
             encoded_size(row["input"]) + encoded_size(row["reply"]) for row in payload["turns"]
         )
         return _History(
-            summary["first_turn_id"] if summary else first.turn_id,
+            first_turn or first.turn_id,
             last,
-            summary["node_id"] if summary else None,
+            previous_node,
             (Message("system", _PROMPT), Message("user", data)),
             tuple(replaced),
             size,
@@ -187,10 +205,8 @@ class BranchCompactions:
         lease: BranchCompactionLease,
         history: _History,
         model: ToolModel,
-        expected_revision: str | None,
+        revision: str | None,
     ) -> _Draft:
-        prepare = getattr(model, "prepare", None)
-        revision = await prepare(expected_revision) if callable(prepare) else None
         output = await model.step(history.inputs, ())
         endpoint = lease.model_endpoint
         call_id = None
@@ -209,6 +225,7 @@ class BranchCompactions:
         model: ToolModel,
         inputs: tuple[Message, ...],
         expected_revision: str | None,
+        pending: CompactionPreview | None = None,
     ) -> CompactionPreview | None:
         """只生成能逐项匹配当前真实历史前缀的候选，保留系统提示和当前输入。"""
         turn = claim.turn
@@ -222,14 +239,25 @@ class BranchCompactions:
             claim.configuration.configuration.model_options,
             claim.configuration.configuration.communication_timeout,
         )
-        history = self._history(lease)
+        prepare = getattr(model, "prepare", None)
+        revision = await prepare(expected_revision) if callable(prepare) else None
+        measure = getattr(model, "measure_input", None)
+        call_id = uuid4().hex
+
+        def fits(prompt: tuple[Message, ...]) -> bool:
+            budget = measure(prompt, (), call_id)
+            return budget.fits_ipc and budget.fits_model_context is not False
+
+        history = self._history(
+            lease, pending.draft if pending else None, fits if callable(measure) else None
+        )
         if history is None:
             return None
         offset = int(bool(inputs) and inputs[0].role == "system")
         end = offset + len(history.replaced)
         if end >= len(inputs) or inputs[offset:end] != history.replaced:
             return None
-        draft = await self._draft(lease, history, model, expected_revision)
+        draft = await self._draft(lease, history, model, revision)
         context = (
             *inputs[:offset],
             Message("user", "此前对话摘要：\n" + draft.text),
@@ -272,7 +300,9 @@ class BranchCompactions:
             if history is None:
                 self._settle(lease, state="done")
                 return
-            draft = await self._draft(lease, history, model, None)
+            prepare = getattr(model, "prepare", None)
+            revision = await prepare(None) if callable(prepare) else None
+            draft = await self._draft(lease, history, model, revision)
             if admit is not None:
                 await admit()
             self._adopt(lease, draft)

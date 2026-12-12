@@ -118,15 +118,15 @@ class ChatStore:
         )
 
     def context(self, before: int) -> tuple[Message, ...]:
-        """从最近的已完成轮次恢复模型上下文。"""
+        """按顺序恢复当前轮次之前的已完成问答。"""
         rows = self._connection.execute(
             "SELECT text, reply FROM turns WHERE state = 'completed' AND sequence < ? "
-            "ORDER BY sequence DESC LIMIT 16",
+            "ORDER BY sequence",
             (before,),
-        ).fetchall()
+        )
         return tuple(
             message
-            for row in reversed(rows)
+            for row in rows
             for message in (Message("user", row["text"]), Message("assistant", row["reply"]))
         )
 

@@ -156,7 +156,7 @@ def visible_fork_history(
             sequence,
             Message("assistant", "派生前已记录的对话片段（历史资料）\n" + results[sequence][1]),
         )
-        for sequence in sorted(results)[-16:]
+        for sequence in sorted(results)
     )
 
 

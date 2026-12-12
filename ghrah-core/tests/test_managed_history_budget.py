@@ -1,0 +1,58 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from ghrah.agents.model_tool_wire import input_wire
+from ghrah.agents.turn_budget import TurnBudget
+from ghrah.agents.turn_signal import TurnSignal
+from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall, ToolResult
+from ghrah.chat.actor import Message
+from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+
+
+async def test_remaining_history_can_be_compacted_again_after_a_large_tool_result():
+    limits = EndpointTokenLimits(8192, 1024)
+    batches = []
+
+    class Model:
+        def for_compaction(self, endpoint):
+            return self
+
+        def measure_input(self, inputs, tools, call_id):
+            return limits.measure({"messages": [input_wire(item) for item in inputs]}, None)
+
+        async def step(self, inputs, tools):
+            batch = json.loads(inputs[-1].text)["turns"]
+            batches.append([item["input"] for item in batch])
+            return "保留决策"
+
+    messages = Mock()
+    messages.require_claim.return_value.delivery.pause_mode = None
+    service = TurnBudget(messages, Mock(), Mock())
+    claim = Mock()
+    claim.configuration.configuration.model_options.compaction_threshold = 85
+    history = [
+        message
+        for n in range(28)
+        for message in (Message("user", str(n)), Message("assistant", "x" * 400))
+    ]
+    current = Message("user", "查询")
+    state = ExecutionCheckpoint([*history, current], uncompressed_history=(0, len(history)))
+    execution = SimpleNamespace(claim=claim, state=state)
+    model = Model()
+    await service.prepare(execution, model, TurnSignal(), (Mock(),), "first", managed=True)
+    assert batches == [[str(n) for n in range(8)], [str(n) for n in range(8, 16)]]
+    call = ToolCall("lookup", "lookup", {}, "")
+    result = ToolResult("lookup", "y" * 3800)
+    state.inputs.extend([call, result])
+    await service.prepare(execution, model, TurnSignal(), (Mock(),), "next", managed=True)
+    assert batches[-1] == [str(n) for n in range(16, 24)]
+    assert len(batches) == 3
+    assert state.inputs == [
+        *([Message("user", "此前对话摘要：\n保留决策")] * 3),
+        *history[-8:],
+        current,
+        call,
+        result,
+    ]
+    assert model.measure_input(state.inputs, (), "next").fits_model_context

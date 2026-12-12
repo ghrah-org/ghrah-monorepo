@@ -87,24 +87,34 @@ class TurnBudget:
         observations = self._compactions.observations
         observations.record_automatic(claim, "running")
         try:
-            preview = await signal.work(
-                self._compactions.preview_for_turn(
-                    claim,
-                    execution.head,
-                    factory(claim.configuration.configuration.model_endpoint),
-                    inputs,
-                    state.endpoint_revision,
+            preview = None
+            previous = budget
+            while True:
+                candidate = await signal.work(
+                    self._compactions.preview_for_turn(
+                        claim,
+                        execution.head,
+                        factory(claim.configuration.configuration.model_endpoint),
+                        inputs,
+                        state.endpoint_revision,
+                        preview,
+                    )
                 )
-            )
-            if self._messages.require_claim(claim).delivery.pause_mode:
-                return budget
-            if preview is None:
-                observations.record_automatic(claim, "unchanged", "NO_COMPRESSIBLE_HISTORY")
-                return budget
-            revised = measure(preview.inputs)
-            if reason := _rejection(budget, revised):
-                observations.record_automatic(claim, "unchanged", reason)
-                return budget
+                if self._messages.require_claim(claim).delivery.pause_mode:
+                    return budget
+                if candidate is None:
+                    reason = "SUMMARY_OVER_BUDGET" if preview else "NO_COMPRESSIBLE_HISTORY"
+                    observations.record_automatic(claim, "unchanged", reason)
+                    return budget
+                preview = candidate
+                inputs = preview.inputs
+                revised = measure(inputs)
+                if revised.encoded_bytes >= previous.encoded_bytes:
+                    observations.record_automatic(claim, "unchanged", "SUMMARY_NOT_SHORTER")
+                    return budget
+                if revised.fits_ipc and revised.fits_model_context is not False:
+                    break
+                previous = revised
             head = self._compactions.adopt_for_turn(claim, preview, revised)
         except (CoreError, ModelError) as exc:
             if self._messages.require_claim(claim).delivery.pause_mode is None:
@@ -129,40 +139,50 @@ class TurnBudget:
         assert state.uncompressed_history is not None
         observations = self._compactions.observations
         observations.record_automatic(claim, "running")
+        prefix = HistoryPrefix(*state.uncompressed_history)
+        inputs = state.inputs
+        previous = budget
         try:
-            candidate = await signal.work(
-                compress_managed_history(
-                    claim,
-                    HistoryPrefix(*state.uncompressed_history),
-                    state.inputs,
-                    factory(claim.configuration.configuration.model_endpoint),
-                    state.endpoint_revision,
-                    self._usage,
+            while True:
+                result = await signal.work(
+                    compress_managed_history(
+                        claim,
+                        prefix,
+                        inputs,
+                        factory(claim.configuration.configuration.model_endpoint),
+                        state.endpoint_revision,
+                        self._usage,
+                    )
                 )
-            )
+                if self._messages.require_claim(claim).delivery.pause_mode:
+                    return budget
+                if result is None:
+                    reason = (
+                        "NO_COMPRESSIBLE_HISTORY"
+                        if inputs is state.inputs
+                        else "SUMMARY_OVER_BUDGET"
+                    )
+                    observations.record_automatic(claim, "unchanged", reason)
+                    state.uncompressed_history = None
+                    return budget
+                candidate, prefix = result
+                revised = measure(candidate)
+                if revised.encoded_bytes >= previous.encoded_bytes:
+                    observations.record_automatic(claim, "unchanged", "SUMMARY_NOT_SHORTER")
+                    state.uncompressed_history = None
+                    return budget
+                if revised.fits_ipc and revised.fits_model_context is not False:
+                    break
+                previous, inputs = revised, list(candidate)
         except (CoreError, ModelError) as exc:
             self._messages.require_claim(claim)
             state.uncompressed_history = None
             observations.record_automatic(claim, "failed", exc.code)
             return budget
-        self._messages.require_claim(claim)
-        state.uncompressed_history = None
-        if candidate is None:
-            observations.record_automatic(claim, "unchanged", "NO_COMPRESSIBLE_HISTORY")
-            return budget
-        revised = measure(candidate)
-        if reason := _rejection(budget, revised):
-            observations.record_automatic(claim, "unchanged", reason)
-            return budget
         state.inputs = list(candidate)
+        state.uncompressed_history = (
+            (prefix.start, prefix.end) if prefix.summarizable(state.inputs) is not None else None
+        )
         observations.record_budget(claim, revised)
         observations.record_automatic(claim, "compacted")
         return revised
-
-
-def _rejection(before: ModelInputBudget, after: ModelInputBudget) -> str | None:
-    if not after.fits_ipc or after.fits_model_context is False:
-        return "SUMMARY_OVER_BUDGET"
-    if after.encoded_bytes >= before.encoded_bytes:
-        return "SUMMARY_NOT_SHORTER"
-    return None

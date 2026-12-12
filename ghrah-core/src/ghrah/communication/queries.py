@@ -2,6 +2,9 @@
 
 import json
 import sqlite3
+from collections.abc import Iterator
+from heapq import merge
+from operator import itemgetter
 from typing import NotRequired, TypedDict
 
 from ghrah.agents.branch_fork import visible_fork_history
@@ -35,7 +38,11 @@ LEFT JOIN messages r ON r.message_id = d.reply_message_id
 LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.execution_generation
 """
 TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
-_CONTEXT_HISTORY_LIMIT = 16
+_HISTORY_FROM = """
+    FROM deliveries d JOIN messages m ON m.message_id = d.message_id
+    JOIN messages r ON r.message_id = d.reply_message_id
+    WHERE d.branch_id = ? AND d.sequence > ? AND d.sequence <= ? AND d.state = 'completed'
+"""
 
 
 class RoomToolStatus(TypedDict):
@@ -112,34 +119,52 @@ def turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...
 
 
 def _turn_context(db: sqlite3.Connection, turn: TurnRecord) -> tuple[Message, ...]:
-    summary, rows, head = _history(db, turn, before_claim=False)
-    prefix = (Message("user", "此前对话摘要：\n" + summary),) if summary is not None else ()
-    history = [
+    checkpoint, bounds, head = _history_scope(db, turn, before_claim=False)
+    covered = checkpoint["through_sequence"] if checkpoint else 0
+    history = (
         (sequence, (item,))
         for sequence, item in visible_fork_history(
             db, turn.delivery.agent_id, turn.delivery.branch_id, head
         )
+    )
+    streams = [
+        _branch_dialogue(db, branch_id, covered, upper) for branch_id, upper in bounds.items()
     ]
-    history.extend(
-        (
-            row["sequence"],
-            (turn_record(row).message.prompt(), Message("assistant", row["reply_text"])),
-        )
-        for row in rows
+    messages = [Message("user", "此前对话摘要：\n" + checkpoint["summary"])] if checkpoint else []
+    for _, items in merge(history, *streams, key=itemgetter(0)):
+        messages.extend(items)
+    return tuple(messages)
+
+
+def _branch_dialogue(
+    db: sqlite3.Connection, branch_id: str, covered: int, upper: int
+) -> Iterator[tuple[int, tuple[Message, Message]]]:
+    query = (
+        "SELECT d.sequence, m.text, m.blocks, m.project_id, m.room_id, r.text AS reply "
+        + _HISTORY_FROM
+        + " ORDER BY d.sequence"
     )
-    return prefix + tuple(
-        message for _, items in sorted(history, key=lambda item: item[0])[-16:] for message in items
-    )
+    for row in db.execute(query, (branch_id, covered, upper)):
+        room = (row["project_id"], row["room_id"]) if row["room_id"] is not None else None
+        prompt = Message("user", row["text"], content_blocks(json.loads(row["blocks"])), room)
+        yield row["sequence"], (prompt, Message("assistant", row["reply"]))
 
 
 def turn_has_attachments(db: sqlite3.Connection, turn: TurnRecord) -> bool:
-    """领取时只检查本轮和可见历史的内容块，不组装模型输入。"""
+    """按模型历史的可见范围检查附件，首个命中即可决定领取方式。"""
     if any(block.type != "text" for block in turn.message.blocks):
         return True
-    _, rows, _ = _history(db, turn, before_claim=True)
-    return any(
-        block.type != "text" for row in rows for block in content_blocks(json.loads(row["blocks"]))
-    )
+    with read_snapshot(db):
+        checkpoint, bounds, _ = _history_scope(db, turn, before_claim=True)
+        covered = checkpoint["through_sequence"] if checkpoint else 0
+        query = (
+            "SELECT 1 " + _HISTORY_FROM + " AND EXISTS (SELECT 1 FROM json_each(m.blocks) "
+            "WHERE json_extract(value, '$.type') != 'text') LIMIT 1"
+        )
+        return any(
+            db.execute(query, (branch_id, covered, upper)).fetchone() is not None
+            for branch_id, upper in bounds.items()
+        )
 
 
 def adopted_summary(db: sqlite3.Connection, agent_id: str, head: str | None) -> sqlite3.Row | None:
@@ -210,58 +235,30 @@ def summary_history(
     ).fetchall()
 
 
-def _history(
+def _history_scope(
     db: sqlite3.Connection, turn: TurnRecord, *, before_claim: bool
-) -> tuple[str | None, list[sqlite3.Row], str | None]:
+) -> tuple[sqlite3.Row | None, dict[str, int], str | None]:
     delivery = turn.delivery
-    with read_snapshot(db):
-        branch = db.execute(
-            "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
-            (delivery.branch_id,),
-        ).fetchone()
-        head = branch["head_node_id"]
-        if not before_claim:
-            head = turn_parent(db, turn.turn_id)
-            if head is None:
-                raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
+    branch = db.execute(
+        "SELECT name, head_node_id FROM action_chain_branches WHERE branch_id = ?",
+        (delivery.branch_id,),
+    ).fetchone()
+    head = branch["head_node_id"]
+    if not before_claim:
+        head = turn_parent(db, turn.turn_id)
+        if head is None:
+            raise CoreError("STALE_DELIVERY", "领取尚未关联轮次起点")
 
-        nodes = ActionNodes(db)
-        upper = delivery.sequence - 1
-        prefixes = None
-        if branch["name"] == "main":
-            bounds = {delivery.branch_id: upper}
-        else:
-            prefixes = nodes.prefix_heads(delivery.agent_id, head)
-            bounds = nodes.prefix_delivery_bounds(prefixes, upper)
-        checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, prefixes)
-        covered = checkpoint["through_sequence"] if checkpoint else 0
-        fields = "m.blocks, d.sequence" if before_claim else _TURN_FIELDS
-        rows = _latest_context_rows(db, fields, bounds, covered)
-        summary = checkpoint["summary"] if checkpoint and not before_claim else None
-    return summary, rows, head if prefixes is not None else None
-
-
-def _latest_context_rows(
-    db: sqlite3.Connection,
-    fields: str,
-    bounds: dict[str, int],
-    covered: int,
-) -> list[sqlite3.Row]:
-    query = (
-        "SELECT "
-        + fields
-        + _TURN_JOINS
-        + """WHERE d.branch_id = ? AND d.sequence <= ? AND d.sequence > ?
-               AND d.state = 'completed' AND r.message_id IS NOT NULL"""
-    )
-    limit = f" ORDER BY d.sequence DESC LIMIT {_CONTEXT_HISTORY_LIMIT}"
-    rows = [
-        row
-        for branch_id, bound in bounds.items()
-        for row in db.execute(query + limit, (branch_id, bound, covered))
-    ]
-    rows.sort(key=lambda row: row["sequence"], reverse=True)
-    return rows[:_CONTEXT_HISTORY_LIMIT]
+    nodes = ActionNodes(db)
+    upper = delivery.sequence - 1
+    prefixes = None
+    if branch["name"] == "main":
+        bounds = {delivery.branch_id: upper}
+    else:
+        prefixes = nodes.prefix_heads(delivery.agent_id, head)
+        bounds = nodes.prefix_delivery_bounds(prefixes, upper)
+    checkpoint = _adopted_summary(db, nodes, delivery.agent_id, head, prefixes)
+    return checkpoint, bounds, head if prefixes is not None else None
 
 
 def validate_page(after: int, limit: int) -> None:
