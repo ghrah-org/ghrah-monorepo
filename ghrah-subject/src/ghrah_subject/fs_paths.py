@@ -5,6 +5,7 @@ import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import BinaryIO
 from uuid import uuid4
 
 from ghrah.errors import CoreError
@@ -65,13 +66,20 @@ def regular(fd: int, name: str, *, missing_ok: bool = False) -> os.stat_result |
     return info
 
 
-def read(fd: int, name: str) -> bytes:
-    """从固定目录内读取有界普通文件。"""
+@contextmanager
+def open_regular(fd: int, name: str) -> Iterator[BinaryIO]:
+    """相对固定目录打开普通文件并校验实际打开的句柄。"""
     with os.fdopen(
         os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb"
     ) as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise CoreError("ACCESS_DENIED", "文件操作只接受普通文件")
+        yield source
+
+
+def read(fd: int, name: str) -> bytes:
+    """为整文件操作读取有界内容。"""
+    with open_regular(fd, name) as source:
         value = source.read(MAX_FILE_BYTES + 1)
     if len(value) > MAX_FILE_BYTES:
         raise CoreError("TOOL_PAYLOAD_TOO_LARGE", "文件超过读取上限")

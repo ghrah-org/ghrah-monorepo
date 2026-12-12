@@ -14,7 +14,8 @@ _VERSION = "0.1.0"
 _FS = "ghrah.fs"
 WRITE = ToolRef(_FS, _VERSION, "write_file")
 SHELL = ToolRef("ghrah.shell", _VERSION, "execute_command")
-READS = tuple(ToolRef(_FS, _VERSION, member) for member in READONLY)
+PAGED_READS = tuple(ToolRef(_FS, "0.2.0", member) for member in ("read_file", "search_files"))
+READS = tuple(ToolRef(_FS, _VERSION, member) for member in READONLY) + PAGED_READS
 APPROVALS = {WRITE: WORKSPACE_WRITE_KIND, SHELL: WORKSPACE_SHELL_KIND}
 
 
@@ -23,18 +24,26 @@ def workspace_definitions(host: str | None, root: Path) -> dict:
     if host is None:
         return {}
     packages = []
-    for package in (_FS, SHELL.package):
-        definition = root / package.split(".")[1] / "ability.yaml"
+    for package, version, folder in (
+        (_FS, _VERSION, "fs"),
+        (_FS, "0.2.0", "fs/0.2.0"),
+        (SHELL.package, _VERSION, "shell"),
+    ):
+        definition = root / folder / "ability.yaml"
         digest = sha256(definition.read_bytes()).hexdigest()
         packages.append(
             {
                 "package": package,
-                "version": _VERSION,
+                "version": version,
                 "definition": str(definition),
                 "digest": f"sha256:{digest}",
-                "readonly": [ref.member for ref in READS if ref.package == package],
+                "readonly": [
+                    ref.member for ref in READS if (ref.package, ref.version) == (package, version)
+                ],
                 "approvals": {
-                    ref.member: kind for ref, kind in APPROVALS.items() if ref.package == package
+                    ref.member: kind
+                    for ref, kind in APPROVALS.items()
+                    if (ref.package, ref.version) == (package, version)
                 },
             }
         )

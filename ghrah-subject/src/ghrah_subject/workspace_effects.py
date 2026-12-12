@@ -183,6 +183,25 @@ class WorkspaceEffects:
         """在持有当前工作区授权的 Subject 进程内完成只读文件操作。"""
         return read(self._file_scope(owner, project_id, agent_id, instance_id), member, arguments)
 
+    async def read_file_page(
+        self,
+        owner: str,
+        *,
+        project_id: str,
+        agent_id: str,
+        instance_id: str,
+        member: str,
+        arguments: dict,
+        paged: bool,
+    ) -> dict:
+        """在工作线程执行读取，在交付前再次确认授权修订。"""
+        identity = owner, project_id, agent_id, instance_id
+        scope = self._file_scope(*identity)
+        value = await asyncio.to_thread(read, scope, member, arguments, paged=paged)
+        if self._file_scope(*identity) != scope:
+            raise SubjectError("ACCESS_DENIED", "执行期间 Workspace 文件授权已改变")
+        return value
+
     def preview(
         self,
         owner: str,
@@ -229,7 +248,9 @@ class WorkspaceEffects:
         self, owner: str, project: str, agent: str, instance: str
     ) -> WorkspaceFileScope:
         scope = self._runs.scope(owner, project, agent, instance)
-        return WorkspaceFileScope(scope.cwd, scope.read, scope.write, scope.revision)
+        return WorkspaceFileScope(
+            scope.cwd, scope.read, scope.write, scope.revision, (owner, project, agent, instance)
+        )
 
     async def stop(
         self, owner: str, *, project_id: str, agent_id: str, instance_id: str

@@ -56,11 +56,23 @@ def test_default_binding_batch_checks_version_and_rolls_back(tmp_path):
 
 
 def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
+    # 先用已发布的成员组合创建旧目录，再验证发行版可在同一数据库上登记两个版本。
+    definitions = workspace_definitions("subject", Path(subject_file).parent / "ability_packages")
+    old = dict(definitions["subject"])
+    old["packages"] = [p for p in old["packages"] if p["version"] == "0.1.0"]
+    legacy_fs = next(p for p in old["packages"] if p["package"] == "ghrah.fs")
+    assert legacy_fs["digest"] == (
+        "sha256:57beea2683d7bc25ca0ced88205ad66a4479bfacf172f20120668e72282321ba"
+    )
+    assert legacy_fs["readonly"] == ["list_directory", "read_file", "search_files"]
+    assert legacy_fs["approvals"] == {"write_file": "workspace_write"}
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
+        ExecutorRegistry(None, core.abilities.component_tools, {"subject": old})
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
         ExecutorRegistry(
             None,
             core.abilities.component_tools,
-            workspace_definitions("subject", Path(subject_file).parent / "ability_packages"),
+            definitions,
         )
         library = AbilityLibrary(core, None, core_tools)
         try:
@@ -77,6 +89,8 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
                 if cursor is None:
                     break
             read = members["ghrah.fs", "0.1.0", "read_file"]
+            assert ("ghrah.fs", "0.2.0", "read_file") in members
+            assert ("ghrah.fs", "0.2.0", "search_files") in members
             write = members["ghrah.fs", "0.1.0", "write_file"]
             assert read["kind"] == write["kind"] == "operation"
             assert ("ghrah.fs", "0.1.0", "delete_file") not in members

@@ -7,6 +7,9 @@ from ghrah_core.project_runtime.workspace_publication import (
     CONTRACT as CONTRACT,
 )
 from ghrah_core.project_runtime.workspace_publication import (
+    PAGED_READS as PAGED_READS,
+)
+from ghrah_core.project_runtime.workspace_publication import (
     READONLY as READONLY,
 )
 from ghrah_core.project_runtime.workspace_publication import (
