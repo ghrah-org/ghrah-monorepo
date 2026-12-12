@@ -43,6 +43,7 @@ class ExecutionCheckpoint:
     endpoint_revision: str | None = None
     uncompressed_history: tuple[int, int] | None = None
     replacements: tuple[tuple[int, int, str], ...] = ()
+    waiting_id: str | None = None
 
     def encode(self) -> str:
         """将冻结的模型输入与执行位置一起持久化。"""
@@ -58,6 +59,8 @@ class ExecutionCheckpoint:
             payload.append(self.uncompressed_history)
         if self.replacements:
             payload = [3, *payload[1:5], self.uncompressed_history, self.replacements]
+        if self.waiting_id:
+            payload = [4, self.waiting_id, payload]
         return json.dumps(payload, ensure_ascii=False, allow_nan=False)
 
     @classmethod
@@ -66,6 +69,10 @@ class ExecutionCheckpoint:
         try:
             history = None
             value = json.loads(raw)
+            waiting_id = None
+            match value:
+                case [4, str() as request_id, list() as nested] if request_id:
+                    waiting_id, value = request_id, nested
             replacements = ()
             if isinstance(value, list) and value and value[0] == 3:
                 if len(value) != 7 or not isinstance(value[-1], list):
@@ -98,7 +105,13 @@ class ExecutionCheckpoint:
             ):
                 raise ValueError
             return cls(
-                [_read(item) for item in inputs], iterations, reply, revision, history, replacements
+                [_read(item) for item in inputs],
+                iterations,
+                reply,
+                revision,
+                history,
+                replacements,
+                waiting_id,
             )
         except (ValueError, TypeError, CoreError) as exc:
             raise CoreError("CHECKPOINT_UNAVAILABLE", "轮次检查点无法读取") from exc

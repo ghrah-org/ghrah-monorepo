@@ -37,11 +37,16 @@ def _publish(core):
     )
 
 
-@pytest.mark.parametrize("decision", ["responded", "cancelled", "expired", "abort", "orphaned"])
+@pytest.mark.parametrize(
+    "decision", ["responded", "held", "cancelled", "expired", "abort", "orphaned"]
+)
 @pytest.mark.parametrize("independent", [False, True], ids=["room", "independent"])
 async def test_durable_input_releases_slot_and_reloads_original_call(
     tmp_path, monkeypatch, decision, independent
 ):
+    held = decision == "held"
+    if held:
+        decision = "responded"
     database = tmp_path / "core.sqlite3"
     room = None if independent else RoomAddress("project", "room")
     other = RoomAddress("project", "other")
@@ -140,6 +145,10 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         assert next_claim.turn.delivery.delivery_id == independent.delivery.delivery_id
         assert (await core.run_claim(next_claim, Model(), TurnSignal())).reply.text == "已执行"
         assert core.claim_next(run, 1) is None
+        if held:
+            core.messages.controls.request(
+                agent, TurnControlCommand(*control, "hold", run.instance_id), "soft"
+            )
         if decision == "abort":
             core.messages.controls.request(
                 agent, TurnControlCommand(*control, "abort", run.instance_id), "abort"
@@ -199,6 +208,10 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
     with open_core(database) as core:
         _publish(core)
         run = core.agents.attach_run(agent, "answer-instance")
+        if held:
+            assert core.claim_next(run, 1) is None
+            assert not tool_results
+            core.messages.controls.request(agent, TurnControlCommand(*control, "unhold"), "resume")
         resumed = core.claim_next(run, 1)
         assert resumed.turn.delivery.delivery_id == first.delivery.delivery_id
         assert resumed.turn.delivery.execution_generation == 2

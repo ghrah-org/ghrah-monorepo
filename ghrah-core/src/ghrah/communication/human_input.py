@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from time import time
 from uuid import uuid4
 
@@ -70,23 +71,34 @@ class HumanInputs:
                    WHERE turn_id = ? AND model_step = ? AND position = ?""",
                 key,
             ).fetchone()
-            if call is None or tuple(call) != ("pending", binding_id):
+            if (
+                checkpoint.iterations != step
+                or call is None
+                or tuple(call) != ("pending", binding_id)
+            ):
                 raise CoreError("STALE_DELIVERY", "工具调用已失去登记资格")
             previous = db.execute(
-                """SELECT kind, prompt, status FROM human_input_requests
+                """SELECT kind, prompt, status,request_id FROM human_input_requests
                    WHERE turn_id = ? AND model_step = ? AND position = ?""",
                 key,
             ).fetchone()
+            request_id = previous["request_id"] if previous else uuid4().hex
             if previous is None:
                 db.execute(
                     """INSERT INTO human_input_requests
                        (request_id, turn_id, model_step, position, kind, prompt, expires_at, status)
                        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')""",
-                    (uuid4().hex, *key, kind, payload, int(time()) + DEFAULT_WAIT_SECONDS),
+                    (request_id, *key, kind, payload, int(time()) + DEFAULT_WAIT_SECONDS),
                 )
-            elif tuple(previous) != (kind, payload, "pending"):
+            elif tuple(previous)[:3] != (kind, payload, "pending"):
                 raise CoreError("IDEMPOTENCY_CONFLICT", "原工具调用已有不同的等待记录")
-            save_checkpoint(db, turn, head, checkpoint.encode(), WAITING_HUMAN_INPUT)
+            save_checkpoint(
+                db,
+                turn,
+                head,
+                replace(checkpoint, waiting_id=request_id).encode(),
+                WAITING_HUMAN_INPUT,
+            )
             return read_turn(db, turn.delivery.agent_id, turn.turn_id)
 
     def result(
@@ -256,7 +268,10 @@ class HumanInputs:
             (status, response, row["request_id"]),
         )
         self._db.execute(
-            "UPDATE deliveries SET state = 'resume_queued', error = NULL WHERE delivery_id = ?",
+            """UPDATE deliveries SET state = CASE WHEN EXISTS(
+                SELECT 1 FROM turn_pauses p WHERE p.delivery_id=deliveries.delivery_id
+                AND p.generation=deliveries.execution_generation AND p.held=1)
+                THEN 'paused' ELSE 'resume_queued' END,error=NULL WHERE delivery_id=?""",
             (row["delivery_id"],),
         )
         return status

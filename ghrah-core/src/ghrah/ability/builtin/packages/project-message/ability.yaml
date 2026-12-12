@@ -3,7 +3,7 @@ schema_version: '2'
 identity:
   namespace: ghrah
   name: project_message
-  version: 0.1.0
+  version: 0.2.0
 title: Project Messages
 description: Send a durable directed message to an independent branch in the current Project.
 members:
@@ -38,11 +38,12 @@ members:
     output_schema:
       type: object
       additionalProperties: false
-      required: [message_id, delivery_id, turn_id, branch_id]
+      required: [message_id, delivery_id, agent_id, branch_id, sequence]
       properties:
         message_id: {type: string}
         delivery_id: {type: string}
-        turn_id: {type: string}
+        agent_id: {type: string}
+        sequence: {type: string}
         branch_id: {type: string}
     tags: [communication]
     effects: ['project:message']

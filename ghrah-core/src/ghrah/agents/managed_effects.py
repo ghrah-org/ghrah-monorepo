@@ -7,7 +7,7 @@ from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 
-DIRECTED_SEND = ToolRef("ghrah.project_message", "0.1.0", "send")
+DIRECTED_SEND = ToolRef("ghrah.project_message", "0.2.0", "send")
 
 
 @dataclass(frozen=True, slots=True)

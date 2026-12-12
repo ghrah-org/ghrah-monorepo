@@ -95,6 +95,7 @@ class DeliveryRecord:
     target_turn_id: str | None = None
     iteration: int | None = None
     position: int | None = None
+    result_ref: str | None = None
 
     @property
     def control_state(self) -> str:

@@ -13,7 +13,7 @@ from ghrah.ability.system_entries import CONFIGURATION_ACTIONS, END_TASK
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
 from ghrah.agents.directory import AgentRun
-from ghrah.agents.iteration import initial_state, prepare_request
+from ghrah.agents.iteration import initial_state
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort, InputRequest, needs_input, prepare_input
 from ghrah.agents.managed_tools import (
@@ -21,6 +21,7 @@ from ghrah.agents.managed_tools import (
     ManagedToolLedger,
 )
 from ghrah.agents.model_decision import adopt_decision
+from ghrah.agents.model_step import check_resume, next_reply, require_conversation
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.agents.tool_approval import ApprovedPlan
@@ -203,13 +204,8 @@ class TurnExecutor:
         claim, state = execution.claim, execution.state
         managed = getattr(model, "managed_tool_calls", False) is True
         policy = claim.tool_policy
-        if (
-            claim.checkpoint is not None
-            and policy
-            and not (policy.managed if managed else policy.legacy)
-        ):
-            self._require_conversation(claim, model)
-        if self._messages.require_claim(claim).delivery.pause_mode:
+        check_resume(self._db, self._abilities, execution, model, managed=managed)
+        if state.reply is not None or self._messages.require_claim(claim).delivery.pause_mode:
             return
         previous_text = next(
             (
@@ -221,10 +217,17 @@ class TurnExecutor:
         )
         if managed:
             previous_text = await self._resume_tool_batch(execution, signal, previous_text)
+        elif state.iterations and policy:
+            batch = self._ledger.batch(claim, state.iterations)
+            if batch and not any(
+                isinstance(x, ToolCall) and x.call_id == batch[0].call.call_id for x in state.inputs
+            ):
+                previous_text = await self._legacy_result(
+                    execution, signal, batch[0].call, policy.legacy, previous_text
+                )
         seen = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
-        retried = False
         while state.reply is None and not self._messages.require_claim(claim).delivery.pause_mode:
-            request = await prepare_request(
+            reply = await next_reply(
                 self._db,
                 self._messages,
                 self._abilities,
@@ -234,27 +237,11 @@ class TurnExecutor:
                 signal,
                 managed=managed,
             )
-            if request is None:
+            if reply is None or self._messages.require_claim(execution.claim).delivery.pause_mode:
                 return
+            request, answer = reply
             claim, state = execution.claim, execution.state
             call_id, tools = request.call_id, request.tools
-            try:
-                answer = await signal.work(
-                    _model_step(request.model, tuple(state.inputs), tools, call_id)
-                )
-            except ModelError as exc:
-                self._step(execution, "model_replied", call_id=call_id, error_code=exc.code)
-                if exc.code == "MODEL_CONNECTION_LOST" and not retried:
-                    retried = True
-                    continue
-                raise
-            except _HardPauseError, asyncio.CancelledError:
-                with transaction(self._db):
-                    self._db.execute(
-                        "UPDATE model_attempts SET status='interrupted' WHERE call_id=?", (call_id,)
-                    )
-                raise
-            retried = False
             receipt = answer if isinstance(answer, MeteredReply) else None
             execution.head = adopt_decision(
                 self._usage,
@@ -281,25 +268,30 @@ class TurnExecutor:
                     continue
                 answer = receipt.text
             if isinstance(answer, str):
-                self._require_conversation(claim, request.model)
+                require_conversation(self._abilities, claim, request.model)
                 state.reply = answer
                 return
-            if (
-                managed
-                or not isinstance(answer, ToolCall)
-                or not isinstance(answer.visible_text, str)
-            ):
-                raise CoreError("INVALID_MODEL_OUTPUT", "模型返回了无效的轮次动作")
-            tool = next((item for item in tools if item.name == answer.name), None)
-            if tool is None:
-                raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
-            result = await self._tool(execution, signal, tool, answer, previous_text)
-            if isinstance(result, TurnCompletion):
-                state.reply = result.text
-                return
-            if answer.visible_text.strip():
-                previous_text = answer.visible_text
-            state.inputs.extend((answer, ToolResult(answer.call_id, result)))
+            previous_text = await self._legacy_result(
+                execution, signal, answer, tools, previous_text
+            )
+
+    async def _legacy_result(
+        self,
+        execution: _Execution,
+        signal: TurnSignal,
+        answer: ToolCall,
+        tools: tuple[BoundTool, ...],
+        previous_text: str,
+    ) -> str:
+        tool = next((item for item in tools if item.name == answer.name), None)
+        if tool is None:
+            raise CoreError("ABILITY_DENIED", "模型请求了未获授的工具")
+        result = await self._tool(execution, signal, tool, answer, previous_text)
+        if isinstance(result, TurnCompletion):
+            execution.state.reply = result.text
+        else:
+            execution.state.inputs.extend((answer, ToolResult(answer.call_id, result)))
+        return answer.visible_text if answer.visible_text.strip() else previous_text
 
     async def _resume_tool_batch(
         self, execution: _Execution, signal: TurnSignal, previous_text: str
@@ -314,7 +306,9 @@ class TurnExecutor:
             if self._messages.require_claim(claim).delivery.pause_mode:
                 return previous_text
             value = item.value
-            if item.state != "returned":
+            if item.state == "returned":
+                self._adopt_tool(execution, item)
+            else:
                 value = await self._run_logical_tool(execution, signal, item, previous_text)
             results.append(ToolResult(item.call.call_id, value))
             if item.call.visible_text.strip():
@@ -375,6 +369,14 @@ class TurnExecutor:
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
             value = result
+            if isinstance(value, dict) and value.get("effect") == "unknown":
+                error = "TOOL_EFFECT_UNKNOWN"
+            elif (
+                isinstance(value, dict)
+                and value.get("effect") == "none"
+                and isinstance(value.get("error"), str)
+            ):
+                error = value["error"]
         except _HardPauseError:
             error = "TOOL_INTERRUPTED"
             self._settle_managed_tool(execution, item, {"error": error, "effect": "unknown"}, error)
@@ -398,6 +400,7 @@ class TurnExecutor:
 
     def _begin_managed_tool(self, execution: _Execution, item: LogicalToolCall) -> None:
         self._ledger.start(execution.claim, item)
+        execution.state.waiting_id = None
         self._step(execution, "tool_requested", call_id=item.call.call_id, tool_name=item.call.name)
 
     def _complete_from_tool(
@@ -484,30 +487,32 @@ class TurnExecutor:
     def _settle_managed_tool(
         self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None
     ) -> JsonValue:
-        with transaction(self._db):
-            committed = effect_receipt(
-                self._db,
-                execution.claim.turn.turn_id,
-                item.step,
-                item.position,
-            )
-            if committed is not None:
-                value, error = committed, None
-            self._record_tool_result(execution, item, value, error)
+        if item.state == "running":
+            value = self._ledger.interrupt(execution.claim, item)
+        else:
+            with transaction(self._db):
+                committed = effect_receipt(
+                    self._db,
+                    execution.claim.turn.turn_id,
+                    item.step,
+                    item.position,
+                )
+                if committed is not None:
+                    value, error = committed, None
+                self._ledger.finish(execution.claim, item, value, error)
+        self._adopt_tool(execution, item)
         return value
 
     def _record_tool_result(
         self, execution: _Execution, item: LogicalToolCall, value: JsonValue, error: str | None
     ) -> None:
         self._ledger.finish(execution.claim, item, value, error)
-        execution.head = self._chains.step(
-            execution.claim,
-            "tool_returned",
-            expected_head=execution.head,
-            call_id=item.call.call_id,
-            tool_name=item.call.name,
-            error_code=error,
-        )
+        self._adopt_tool(execution, item)
+
+    def _adopt_tool(self, execution: _Execution, item: LogicalToolCall) -> None:
+        if self._messages.require_claim(execution.claim).delivery.pause_mode:
+            raise _HardPauseError
+        execution.head = self._ledger.adopt(self._chains, execution.claim, item, execution.head)
 
     async def _tool(
         self,
@@ -519,6 +524,19 @@ class TurnExecutor:
     ) -> JsonValue | TurnCompletion:
         claim = execution.claim
         (item,) = self._ledger.batch(claim, execution.state.iterations)
+        if item.state == "returned":
+            self._adopt_tool(execution, item)
+            if item.ends_turn:
+                assert isinstance(item.value, dict) and isinstance(item.value["response"], str)
+                return TurnCompletion(item.value["response"])
+            return item.value
+        if item.state == "running":
+            return self._settle_managed_tool(
+                execution,
+                item,
+                {"error": "TOOL_INTERRUPTED", "effect": "unknown"},
+                "TOOL_INTERRUPTED",
+            )
         with transaction(self._db):
             self._begin_managed_tool(execution, item)
         token = self._current.set(_ActiveCall(claim, answer.visible_text, previous_text))
@@ -531,50 +549,17 @@ class TurnExecutor:
                 {"error": "TOOL_INTERRUPTED", "effect": "unknown"},
                 "TOOL_INTERRUPTED",
             )
-            execution.state.inputs.extend(
-                (
-                    answer,
-                    ToolResult(answer.call_id, {"error": "TOOL_INTERRUPTED", "effect": "unknown"}),
-                )
-            )
             raise
         finally:
             self._current.reset(token)
-        value = {"response": result.text} if isinstance(result, TurnCompletion) else result
-        self._settle_managed_tool(execution, item, value, None)
+        if isinstance(result, TurnCompletion):
+            self._ledger.finish(claim, item, {"response": result.text}, None, ends_turn=True)
+            self._adopt_tool(execution, item)
+        else:
+            self._settle_managed_tool(execution, item, result, None)
         return result
 
     def _step(self, execution: _Execution, kind: StepKind, **fields: str | None) -> None:
         execution.head = self._chains.step(
             execution.claim, kind, expected_head=execution.head, **fields
         )
-
-    def _require_conversation(self, claim: DeliveryClaim, model: ToolModel) -> None:
-        policy = claim.tool_policy
-        allowed = (
-            self._abilities.allows_conversation(claim.run)
-            if policy is None
-            else any(
-                self._abilities.conversation_available(ref)
-                and self._abilities.explain(claim.run.agent_id, ref).allowed
-                for ref in policy.conversation
-            )
-        )
-        if getattr(model, "supports_conversation", False) is not True or not allowed:
-            raise CoreError("CONVERSATION_UNAVAILABLE", "当前轮次未启用纯文本对话")
-
-
-async def _model_step(
-    model: ToolModel, inputs: tuple[ModelInput, ...], tools: tuple[BoundTool, ...], call_id: str
-) -> str | ToolCall | MeteredReply:
-    try:
-        step_for_turn = getattr(model, "step_for_turn", None)
-        if callable(step_for_turn):
-            return await step_for_turn(inputs, tools, call_id)
-        return await model.step(inputs, tools)
-    except ModelError:
-        raise
-    except ConnectionError as exc:
-        raise ModelError("MODEL_CONNECTION_LOST") from exc
-    except Exception as exc:
-        raise ModelError("MODEL_FAILED") from exc

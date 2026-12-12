@@ -283,7 +283,14 @@ class AgentEvents:
             row = self._db.execute(
                 """SELECT event_id FROM agent_events WHERE turn_id=? AND kind=? AND call_id=?
                    AND tool_name IS ? AND (kind='tool_received'
-                       OR (execution_generation=? AND base_node_id=?))""",
+                       OR ((execution_generation=? OR EXISTS (
+                         SELECT 1 FROM model_receipts r JOIN model_attempts a USING(call_id)
+                         JOIN model_iterations i USING(request_id)
+                         WHERE r.call_id=agent_events.call_id AND r.adopted=1
+                           AND i.turn_id=agent_events.turn_id
+                           AND a.generation=agent_events.execution_generation
+                           AND a.instance_id=agent_events.instance_id
+                       )) AND base_node_id=?))""",
                 (
                     turn_id,
                     request,

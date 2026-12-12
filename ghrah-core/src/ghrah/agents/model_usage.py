@@ -106,7 +106,14 @@ class ModelUsage:
             if isinstance(answer, MeteredReply):
                 if answer.call_id != call_id:
                     raise CoreError("INVALID_MODEL_OUTPUT", "模型回执与请求标识不符")
-                self.record(claim, answer)
+                # 已收存的物理尝试按派发代次计量。直接调用的模型端口在此登记。
+                stored = self._db.execute(
+                    "SELECT adopted FROM model_receipts WHERE call_id=?", (call_id,)
+                ).fetchone()
+                if stored is None:
+                    self.record(claim, answer)
+                elif not stored[0]:
+                    raise CoreError("STALE_RECEIPT", "模型回执尚未选定")
                 failure = answer.error
                 visible = answer.text or "\n".join(
                     dict.fromkeys(call.visible_text for call in answer.tool_calls)

@@ -90,7 +90,7 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         assert events[7].cause_id == events[6].event_id
         assert events[8].cause_id == events[7].event_id
         assert events[9].cause_id == events[8].event_id
-        assert events[9].batch_id == events[8].batch_id
+        assert events[9].batch_id != events[8].batch_id
         assert events[-1].base_node_id == nodes[-1].node_id
         assert nodes[0].parent_node_id is None and nodes[0].turn_id is None
         assert nodes[-1].node_id == branch.head_node_id

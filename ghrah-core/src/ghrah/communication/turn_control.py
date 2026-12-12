@@ -60,7 +60,21 @@ def resume_checkpoint(db: sqlite3.Connection, turn: TurnRecord) -> tuple[str, st
     if row is None or row["head_node_id"] is None:
         raise CoreError("CHECKPOINT_UNAVAILABLE", "轮次缺少可续跑检查点")
     require_head(db, delivery.branch_id, row["head_node_id"])
-    ExecutionCheckpoint.decode(row["checkpoint"])
+    checkpoint = ExecutionCheckpoint.decode(row["checkpoint"])
+    if delivery.error == WAITING_HUMAN_INPUT and not checkpoint.waiting_id:
+        raise CoreError("CHECKPOINT_UNAVAILABLE", "缺少原等待身份")
+    if (
+        checkpoint.waiting_id
+        and db.execute(
+            """SELECT 1 FROM human_input_requests h
+        JOIN managed_tool_calls c USING(turn_id,model_step,position)
+        WHERE h.request_id=? AND h.turn_id=? AND h.model_step=? AND c.state='pending'
+            AND h.status!='orphaned'""",
+            (checkpoint.waiting_id, turn.turn_id, checkpoint.iterations),
+        ).fetchone()
+        is None
+    ):
+        raise CoreError("CHECKPOINT_UNAVAILABLE", "原等待和迭代位置不符")
     return row["head_node_id"], row["checkpoint"]
 
 
@@ -177,6 +191,15 @@ class TurnControl:
                 (delivery.delivery_id,),
             )
             return True
+        if delivery.state == DeliveryState.PAUSED and delivery.error == WAITING_HUMAN_INPUT:
+            return (
+                self._db.execute(
+                    """UPDATE turn_pauses SET held=1,mode=?
+                WHERE delivery_id=? AND generation=? AND held=0""",
+                    (action, delivery.delivery_id, delivery.execution_generation),
+                ).rowcount
+                == 1
+            )
         if delivery.state != DeliveryState.PROCESSING:
             return False
         if delivery.pause_mode in (action, "hard"):

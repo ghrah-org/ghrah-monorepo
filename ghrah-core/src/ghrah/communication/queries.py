@@ -27,11 +27,12 @@ _TURN_FIELDS = """
 d.*, t.turn_id, c.iteration, c.position, m.sender_id, m.sender_is_agent,
        m.sender_branch_id, m.sender_turn_id,
        m.client_request_id, m.text, m.kind, link.project_id, link.room_id, m.blocks,
-       p.mode AS pause_mode,
+       p.mode AS pause_mode, bg.result_ref,
        r.message_id AS reply_id, r.text AS reply_text, r.sender_turn_id AS reply_turn_id
 """
 _TURN_JOINS = """
 FROM deliveries d
+LEFT JOIN background_results bg ON bg.delivery_id=d.delivery_id
 LEFT JOIN delivery_consumptions c ON c.delivery_id = d.delivery_id
 LEFT JOIN turns t ON t.turn_id=c.turn_id
 JOIN messages m ON m.message_id = d.message_id
@@ -85,6 +86,7 @@ def delivery_view(row: sqlite3.Row) -> DeliveryView:
         row["target_turn_id"],
         row["iteration"],
         row["position"],
+        row["result_ref"],
     )
     reply = None
     if row["reply_id"] is not None:
@@ -301,8 +303,7 @@ def room_tool_statuses(
                   CASE
                     WHEN effect.message_id IS NOT NULL THEN 'completed'
                     WHEN c.error_code IN ('TOOL_INTERRUPTED', 'TOOL_EFFECT_UNKNOWN') THEN 'unknown'
-                    WHEN c.error_code IS NOT NULL
-                         AND json_extract(c.result, '$.effect') = 'unknown' THEN 'unknown'
+                    WHEN c.effect_state='unknown' THEN 'unknown'
                     WHEN c.error_code IS NOT NULL THEN 'failed'
                     WHEN c.state = 'returned' THEN 'completed'
                     WHEN c.state = 'running' THEN CASE

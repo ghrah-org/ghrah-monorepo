@@ -123,7 +123,10 @@ def _interrupted(db: sqlite3.Connection, instance_id: str | None = None) -> None
 
 def retire_runs(db: sqlite3.Connection) -> None:
     """当 Core 收回数据根时结清上一个持有者的运行事实。"""
+    from ghrah.agents.execution_recovery import recover_executions
+
     with transaction(db):
+        recover_executions(db)
         _interrupted(db)
         db.execute("UPDATE agent_runs SET active = 0 WHERE active = 1")
 

@@ -42,6 +42,23 @@ ITERATION_SCHEMA = (
     )
     """,
     "CREATE INDEX request_attempts ON model_attempts(request_id)",
+    "CREATE UNIQUE INDEX attempt_identity ON model_attempts(request_id,call_id)",
+    """
+    CREATE TABLE model_receipts (
+        request_id TEXT NOT NULL,
+        call_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL CHECK(json_valid(payload)),
+        adopted INTEGER NOT NULL DEFAULT 0 CHECK(adopted IN (0,1)),
+        FOREIGN KEY(request_id,call_id) REFERENCES model_attempts(request_id,call_id)
+    )
+    """,
+    "CREATE UNIQUE INDEX adopted_reply ON model_receipts(request_id) WHERE adopted=1",
+    """
+    CREATE TRIGGER guard_model_receipt BEFORE UPDATE ON model_receipts
+    WHEN OLD.adopted=1 OR NEW.payload<>OLD.payload OR NEW.call_id<>OLD.call_id
+        OR NEW.request_id<>OLD.request_id
+    BEGIN SELECT RAISE(ABORT,'immutable model receipt'); END
+    """,
     """
     CREATE TRIGGER record_model_reply AFTER INSERT ON agent_events
     WHEN NEW.kind='model_replied'

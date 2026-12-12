@@ -35,7 +35,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -64,12 +64,15 @@ CREATE TABLE managed_tool_calls (
     endpoint_revision TEXT,
     execution_generation INTEGER,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'returned')),
+    ends_turn INTEGER NOT NULL DEFAULT 0 CHECK(ends_turn IN (0,1)),
+    effect_state TEXT CHECK(effect_state IN ('none','unknown','reported','unspecified')),
     result TEXT CHECK(result IS NULL OR json_valid(result)),
     error_code TEXT,
     PRIMARY KEY (turn_id, model_step, position),
     UNIQUE (turn_id, call_id),
     CHECK ((binding_id IS NULL) = (tool_ref IS NULL)),
     CHECK ((state = 'pending') = (execution_generation IS NULL)),
+    CHECK ((state = 'returned') = (effect_state IS NOT NULL)),
     CHECK ((state = 'returned') = (result IS NOT NULL))
 )
 """
@@ -204,6 +207,19 @@ SCHEMA = (
     )
     """,
     MANAGED_TOOL_SCHEMA,
+    """
+    CREATE TABLE background_results (
+        turn_id TEXT NOT NULL,
+        model_step INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        task_id TEXT NOT NULL,
+        result_ref TEXT NOT NULL,
+        delivery_id TEXT NOT NULL UNIQUE REFERENCES deliveries(delivery_id),
+        PRIMARY KEY(turn_id,model_step,position,result_ref),
+        FOREIGN KEY(turn_id,model_step,position)
+            REFERENCES managed_tool_calls(turn_id,model_step,position)
+    )
+    """,
     *TOOL_HISTORY_SCHEMA,
     TOOL_RECEIVED,
     MANAGED_MESSAGE_SCHEMA,

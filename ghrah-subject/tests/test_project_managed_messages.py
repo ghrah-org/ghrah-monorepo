@@ -20,7 +20,7 @@ from test_project_execution import (
 from test_project_managed_tools import _reply
 
 _AGENT = "project/project-agent-"
-_EFFECT = {"package": "ghrah.project_message", "version": "0.1.0", "member": "send"}
+_EFFECT = {"package": "ghrah.project_message", "version": "0.2.0", "member": "send"}
 
 
 async def test_managed_message_uses_original_branch_and_survives_pause_restart(tmp_path):
@@ -157,7 +157,14 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
                     for key in ("turn_id", "delivery_id", "generation", "instance_id")
                 },
             }
-            assert "message_id" in receipts["定向发信"]
+            assert set(receipts["定向发信"]) == {
+                "message_id",
+                "delivery_id",
+                "agent_id",
+                "branch_id",
+                "sequence",
+            }
+            assert isinstance(receipts["定向发信"]["sequence"], str)
             await call(_AGENT + "turn-pause", {**control, "mode": "hard", "request_id": "pause"})
             await asyncio.wait_for(provider_cancelled.wait(), 5)
             await _wait_state(database, source_turn, "paused")

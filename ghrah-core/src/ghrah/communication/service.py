@@ -18,6 +18,7 @@ from ghrah.communication.acceptance import (
     Sender,
     require_branch,
 )
+from ghrah.communication.background_results import BackgroundResults
 from ghrah.communication.consumption import candidates, consume
 from ghrah.communication.dispatch import claim_next, model_candidate, scheduling_status
 from ghrah.communication.human_input import HumanInputs
@@ -62,6 +63,7 @@ class MessageService:
         self.tool_policies = TurnToolPolicies(db, abilities)
         self.controls = TurnControl(db)
         self.human_inputs = HumanInputs(db)
+        self.background_results = BackgroundResults(db, self._acceptance)
 
     def default_target(self, agent_id: str) -> BranchTarget:
         """取得独立默认分支的稳定投递地址。"""

@@ -3,6 +3,7 @@
 from ghrah.ability.records import BoundTool
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.managed_tools import ManagedToolLedger
+from ghrah.agents.model_receipts import select_receipt
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.turn_state import ExecutionCheckpoint, ToolCall
 from ghrah.communication.records import DeliveryClaim
@@ -41,6 +42,7 @@ def adopt_decision(
     for call in calls:
         identifier(call.call_id, "工具调用标识")
     with transaction(ledger.db):
+        select_receipt(ledger.db, claim, state.iterations, head, call_id, answer)
         node = usage.record_reply(chains, claim, head, answer, call_id)
         if calls:
             ledger.plan(

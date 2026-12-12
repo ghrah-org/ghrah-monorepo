@@ -5,6 +5,7 @@ TURN_CONTROL_SCHEMA = (
     CREATE TABLE turn_pauses (
         delivery_id TEXT NOT NULL REFERENCES deliveries(delivery_id),
         generation INTEGER NOT NULL CHECK (generation > 0),
+        held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1)),
         mode TEXT NOT NULL CHECK (mode IN ('soft', 'hard')),
         head_node_id TEXT REFERENCES action_chain_nodes(node_id),
         checkpoint TEXT CHECK (json_valid(checkpoint)),
