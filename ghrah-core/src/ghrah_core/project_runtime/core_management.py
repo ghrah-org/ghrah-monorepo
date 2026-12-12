@@ -5,11 +5,14 @@ import os
 import sqlite3
 from pathlib import Path
 
+import httpx2 as httpx
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolHandler, ToolRef
-from ghrah.agents.execution_policy import MAX_TURN_SLOTS
+from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
 from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.agents.management import AgentManagement
+from ghrah.agents.scheduler import AgentScheduler
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
@@ -21,12 +24,13 @@ from ghrah_kernel.worker import connect_worker
 
 from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah_core.ability_management.service import AbilityManagement
+from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
+from ghrah_core.agent_management import CONTROL, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
-from ghrah_core.executor_registry import ExecutorRegistry
+from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
+from ghrah_core.model import ChatModel
 
 from . import room_model_assets
-from .contracts import CORE_MANAGED_SEND, CORE_RETIRE
-from .manager_contract import BRANCH_CREATE, BRANCH_DEFAULT, BRANCH_UPDATE
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
@@ -40,31 +44,23 @@ from .room_messages import RoomMessages
 from .workspace_publication import workspace_definitions
 
 _SUBJECT = Subject("ghrah", "subject", "service").ref
-_SUBJECT_ACTIONS = {
-    "project_agent_create",
-    CORE_MANAGED_SEND,
-    CORE_RETIRE,
-    BRANCH_CREATE,
-    BRANCH_DEFAULT,
-    BRANCH_UPDATE,
-}
+_SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS)
 SCHEMES = [
     ABILITY_SCHEME,
-    {"name": "executors", "contract": "ghrah.core.executors/v1", "actions": [REGISTER_EXECUTOR]},
     {
         "name": ROOM_SCHEME,
         "contract": ROOM_CONTRACT,
         "actions": [*ROOM_ACTIONS, room_model_assets.ACTION],
     },
     {
-        "name": "project-agents",
-        "contract": "ghrah.project-core-agents/v1",
-        "actions": [*AGENT_ACTIONS, INPUT_ACTION],
+        "name": "agent",
+        "contract": "ghrah.core.agent/v1",
+        "actions": [*MANAGEMENT_ACTIONS, *CONTROL, *AGENT_ACTIONS, INPUT_ACTION],
     },
     {
         "name": "lifecycle",
         "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "admit", "withdraw", "admit_executor", "withdraw_executor"],
+        "actions": ["publish"],
     },
 ]
 
@@ -73,6 +69,7 @@ async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
     async with (
         connect_worker(accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1") as worker,
+        httpx.AsyncClient(timeout=30, trust_env=False) as client,
         asyncio.TaskGroup() as tasks,
     ):
         config = worker.configuration
@@ -100,32 +97,44 @@ async def run() -> None:
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
             model_inputs = ProjectModelInputs(core)
-            execution = ProjectExecution(
-                core,
-                worker.caller,
-                tasks,
-                assets,
-                model_inputs,
-                slots=config.get("turn_slots", 1),
-                max_slots=config.get("max_turn_slots", MAX_TURN_SLOTS),
+            limits = SlotLimits(
+                default=config.get("turn_slots", 1),
+                maximum=config.get("max_turn_slots", MAX_TURN_SLOTS),
             )
-            agents = ProjectAgents(core, abilities.library, execution, abilities=abilities.api)
+            scheduler = AgentScheduler(core, tasks, limits)
+            management = AgentManagement(core, abilities.library, scheduler)
+            agents = ProjectAgents(
+                core,
+                abilities.library,
+                ProjectExecution(core, worker.caller, assets, model_inputs),
+                abilities=abilities.api,
+                management=management,
+            )
+            model_name = config.get("model_name")
+            model = (
+                ChatModel(client, config["model_url"], model_name)
+                if config.get("model_url")
+                else None
+            )
+            agent_provider = AgentProvider(core, management, model, model_name)
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]
                 if path != "/" or scheme["name"] == "lifecycle":
-                    raise ProviderFault("NOT_FOUND", "Ability 资源不存在", effect="NO_EFFECT")
+                    raise ProviderFault("NOT_FOUND", "Core 资源不存在", effect="NO_EFFECT")
                 try:
                     grant = identities.grant(context.principal, "system", service)
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
-                actions = sorted(set(scheme["actions"]) & set(grant["allowed_actions"]))
+                actions = sorted(
+                    (set(scheme["actions"]) & set(grant["allowed_actions"])).difference(
+                        EXECUTOR_CONTROL, CONTROL
+                    )
+                )
                 if context.principal != _SUBJECT:
                     actions = [action for action in actions if action not in _SUBJECT_ACTIONS]
                 if not actions:
-                    raise ProviderFault(
-                        "ACCESS_DENIED", "缺少 Ability 动作许可", effect="NO_EFFECT"
-                    )
+                    raise ProviderFault("ACCESS_DENIED", "缺少 Core 动作许可", effect="NO_EFFECT")
                 return {
                     "result": "opened",
                     "provider_object_id": scheme["name"],
@@ -145,13 +154,21 @@ async def run() -> None:
                         return ProviderResult(
                             {"changed": await registry.register(context, arguments)}, "NO_EFFECT"
                         )
-                    if action in ("admit_executor", "withdraw_executor"):
+                    if action in EXECUTOR_CONTROL:
                         if context.principal != config["administrator"]:
                             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
                         return ProviderResult(
                             {"changed": registry.lifecycle(action, arguments)}, "NO_EFFECT"
                         )
-                    if action in ("admit", "withdraw"):
+                    if action in MANAGEMENT_ACTIONS:
+                        grant = identities.grant(context.principal, "system", service)
+                        return await agent_provider.invoke(
+                            context.principal,
+                            action,
+                            arguments,
+                            permissions=set(grant["allowed_actions"]),
+                        )
+                    if action in CONTROL:
                         if context.principal != config["administrator"]:
                             raise ProviderFault(
                                 "ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT"
@@ -178,7 +195,7 @@ async def run() -> None:
                 offset: int,
                 target: memoryview,
             ) -> MappingWindow:
-                if action != INPUT_ACTION or context.provider_object_id != "project-agents":
+                if action != INPUT_ACTION or context.provider_object_id != "agent":
                     raise ProviderFault(
                         "NOT_SUPPORTED", "该 Core 资源不提供映射", effect="NO_EFFECT"
                     )
@@ -203,7 +220,7 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
                 map_handler=map_input,
-                mapping_actions={"project-agents": [INPUT_ACTION]},
+                mapping_actions={"agent": [INPUT_ACTION]},
             )
 
             async def maintain_human_inputs() -> None:
@@ -218,7 +235,7 @@ async def run() -> None:
             finally:
                 expiry.cancel()
                 await asyncio.gather(expiry, return_exceptions=True)
-                await execution.close()
+                await scheduler.close()
                 abilities.close()
 
 

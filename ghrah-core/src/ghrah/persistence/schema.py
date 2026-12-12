@@ -11,6 +11,13 @@ from ghrah.persistence.action_chain_cold_schema import (
     ARCHIVE_INDEX_SCHEMA,
 )
 from ghrah.persistence.action_chain_storage_schema import ACTION_CHAIN_STORAGE_SCHEMA
+from ghrah.persistence.agent_schema import (
+    CREATIONS,
+    ITERATIONS,
+    PROJECT_SOURCES,
+    TIMEOUT,
+    upgrade_agent_configuration,
+)
 from ghrah.persistence.branch_compaction_schema import (
     BRANCH_COMPACTION_SCHEMA,
     BRANCH_OBSERVATION_SCHEMA,
@@ -28,7 +35,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -38,18 +45,6 @@ CREATE TABLE agent_execution_policies (
     revision INTEGER NOT NULL CHECK (revision > 0)
 )
 """
-PROJECT_AGENT_SOURCES = """
-CREATE TABLE project_agent_sources (
-    agent_id TEXT PRIMARY KEY REFERENCES agents(agent_id),
-    project_id TEXT NOT NULL,
-    request_id TEXT NOT NULL UNIQUE,
-    fingerprint TEXT NOT NULL,
-    template_revision INTEGER NOT NULL CHECK (template_revision > 0),
-    max_iterations INTEGER NOT NULL,
-    communication_timeout REAL NOT NULL
-)
-"""
-
 MANAGED_TOOL_SCHEMA = """
 CREATE TABLE managed_tool_calls (
     turn_id TEXT NOT NULL REFERENCES turns(turn_id),
@@ -113,7 +108,9 @@ SCHEMA = (
         model_endpoint TEXT,
         system_prompt TEXT NOT NULL,
         config_revision INTEGER NOT NULL DEFAULT 0,
-        {_MODEL_OPTIONS}
+        {_MODEL_OPTIONS},
+        {ITERATIONS},
+        {TIMEOUT}
     )
     """,
     """
@@ -181,7 +178,8 @@ SCHEMA = (
         FOREIGN KEY (package, version, member) REFERENCES ability_members(package, version, member)
     )
     """,
-    PROJECT_AGENT_SOURCES,
+    CREATIONS,
+    PROJECT_SOURCES,
     *MODEL_USAGE_SCHEMA,
     *ACTION_CHAIN_STORAGE_SCHEMA,
     *ARCHIVE_DIRECTORY_SCHEMA,
@@ -216,6 +214,14 @@ def initialize_database(db: sqlite3.Connection) -> None:
     owner = db.execute("PRAGMA application_id").fetchone()[0]
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if (owner, version) == (APPLICATION_ID, SCHEMA_VERSION):
+        return
+    if (owner, version) == (APPLICATION_ID, 35):
+        try:
+            with transaction(db):
+                upgrade_agent_configuration(db)
+                db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        except sqlite3.Error as exc:
+            raise ValueError("Core 数据库升级失败，已回滚至原版本") from exc
         return
     empty = (owner, version) == (0, 0) and db.execute(
         "SELECT 1 FROM sqlite_schema LIMIT 1"

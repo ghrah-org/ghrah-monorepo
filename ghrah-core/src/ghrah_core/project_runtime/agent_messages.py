@@ -8,6 +8,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderResult
 
+from .project_sources import ProjectSources
 from .room_messages import receipt_result, turn_wire
 
 
@@ -15,6 +16,7 @@ class AgentMessages:
     """受信 Subject 已核定 Project 归属，Core 核对实例与分支。"""
 
     def __init__(self, core: Core) -> None:
+        self._sources = ProjectSources(core.agents)
         self._core = core
 
     def send(
@@ -33,8 +35,8 @@ class AgentMessages:
         """从当前活跃领取确定来源，只向同项目 Agent 的分支发信。"""
         if type(allow_new) is not bool or kind not in ("request", "notification"):
             raise CoreError("INVALID_ARGUMENT", "定向消息的类型或准入参数无效")
-        self._core.agents.project_agent(project_id, agent_id)
-        self._core.agents.project_agent(project_id, target_agent_id)
+        self._sources.require(project_id, agent_id)
+        self._sources.require(project_id, target_agent_id)
         target = BranchTarget(target_agent_id, branch_id)
         claim = self._core.messages.processing_claim(AgentRun(agent_id, instance_id))
         if claim is None:
@@ -69,6 +71,6 @@ class AgentMessages:
         self, *, project_id: str, agent_id: str, instance_id: str, message_id: str
     ) -> ProviderResult:
         """由活动实例按消息标识读取本 Agent 的持久回执。"""
-        self._core.agents.project_agent(project_id, agent_id)
+        self._sources.require(project_id, agent_id)
         turns = self._core.messages.sent_message(AgentRun(agent_id, instance_id), message_id)
         return ProviderResult({"turns": [turn_wire(turn) for turn in turns]}, "NO_EFFECT")

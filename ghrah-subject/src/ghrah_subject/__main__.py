@@ -108,7 +108,7 @@ async def run() -> None:
             raise ValueError("ability_catalog 必须是绝对 Scheme 路径")
         browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else list(ACTIONS)
         agent_routes = config.get("agent_control")
-        agent_catalog = config.get("core_agent_catalog", "/scheme/agent/project")
+        agent_catalog = config.get("core_agent_catalog", "/scheme/agent/default")
         if agent_routes is not None:
             if (
                 not isinstance(agent_routes, dict)

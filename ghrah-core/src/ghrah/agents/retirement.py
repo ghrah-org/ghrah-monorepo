@@ -17,14 +17,14 @@ def require_live_agent(db: sqlite3.Connection, agent_id: str) -> None:
         raise CoreError("AGENT_RETIRED", "Agent 已进入删除流程")
 
 
-def retire(db: sqlite3.Connection, project_id: str, agent_id: str, *, finish: bool) -> bool:
+def retire(db: sqlite3.Connection, agent_id: str, *, finish: bool) -> bool:
     """原子关闭全部分支的写入，确认离线后清理活跃配置。"""
     with transaction(db):
         if not db.execute(
-            "SELECT 1 FROM project_agent_sources WHERE project_id = ? AND agent_id = ?",
-            (project_id, agent_id),
+            "SELECT 1 FROM agents WHERE agent_id = ?",
+            (agent_id,),
         ).fetchone():
-            raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
+            raise CoreError("AGENT_NOT_FOUND", "Agent 不存在")
         state = db.execute(
             "SELECT finished FROM retired_agents WHERE agent_id = ?", (agent_id,)
         ).fetchone()

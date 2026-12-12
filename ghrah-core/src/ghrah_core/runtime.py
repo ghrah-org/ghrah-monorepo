@@ -1,4 +1,4 @@
-"""独立 Core 受管服务，提供能力登记和不依赖 Room 的 Agent 轮次。"""
+"""待退役的单 Agent 入口，复用通用运行调度与能力登记。"""
 
 import asyncio
 import hashlib
@@ -11,8 +11,10 @@ import httpx2 as httpx
 from ghrah.ability.records import ToolRef
 from ghrah.agents.ask import ASK_KIND, ask_answers
 from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.turn_executor import TurnSignal
-from ghrah.communication.records import BranchTarget, DeliveryState, TurnRecord
+from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.scheduler import AgentScheduler, RunExecution
+from ghrah.chat.content import block_text, content_blocks
+from ghrah.communication.records import BranchTarget, TurnRecord
 from ghrah.communication.submission import Submission
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
@@ -24,30 +26,31 @@ from ghrah_kernel.worker import connect_worker
 
 from .ability_management.service import SCHEME as ABILITY_SCHEME
 from .ability_management.service import AbilityManagement
-from .executor_registry import ACTION, ExecutorRegistry, fields, tool_ref
+from .executor_registry import ACTION, EXECUTOR_CONTROL, ExecutorRegistry, fields, tool_ref
 from .model import ChatModel
 
 _READ_INPUT = "read_human_input"
 _RESPOND_INPUT = "respond_human_input"
-_LIFECYCLE = ("admit_executor", "withdraw_executor")
 SCHEMES = [
-    ABILITY_SCHEME,
     {
-        "name": "runtime",
-        "contract": "ghrah.core.runtime/v1",
+        "name": "agent",
+        "contract": "ghrah.core.agent/v1",
+        "actions": ["agent_list", "open_branch", "read_turn"],
+    },
+    {
+        **ABILITY_SCHEME,
         "actions": [
-            "open_branch",
+            *(action for action in ABILITY_SCHEME["actions"] if action != "agent_list"),
             "grant_tool",
             "bind_tool",
-            "run_turn",
-            "read_turn",
             "tool_configuration",
-            _READ_INPUT,
-            _RESPOND_INPUT,
         ],
     },
-    {"name": "registry", "contract": "ghrah.core.executors/v1", "actions": [ACTION]},
-    {"name": "lifecycle", "contract": "ghrah.service-lifecycle/v1", "actions": list(_LIFECYCLE)},
+    {
+        "name": "message",
+        "contract": "ghrah.core.message/v1",
+        "actions": ["run_turn", _READ_INPUT, _RESPOND_INPUT],
+    },
 ]
 _CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 
@@ -55,15 +58,16 @@ _CONVERSATION = ToolRef("ghrah.core", "0.1.0", "conversation")
 class Runtime:
     """运行一个由本 Core 持有的 Agent，等待同一轮次的持久回执。"""
 
-    def __init__(self, core: Core, model: ChatModel, *, can_answer: bool) -> None:
-        self.core, self.model = core, model
+    def __init__(
+        self, core: Core, model: ChatModel, scheduler: AgentScheduler, *, can_answer: bool
+    ) -> None:
+        self.core, self._scheduler = core, scheduler
         agent = next(iter(core.agents.list()), None) or core.agents.create("Agent", "default")
         self._agent = agent.agent_id
         core.abilities.apply_template_grants(self._agent, [_CONVERSATION])
         self._run = core.agents.attach_run(self._agent, uuid4().hex)
-        self._turns = asyncio.Lock()
-        self._wake = asyncio.Event()
         self._can_answer = can_answer
+        scheduler.start(self._run, RunExecution(core, model, human_input=self._input_available))
 
     async def invoke(self, principal: str, action: str, args: dict) -> ProviderResult:
         """把受权 Scheme 请求投影到现有 Core 应用服务。"""
@@ -95,9 +99,7 @@ class Runtime:
                 binding = self.core.abilities.bind(self._agent, args["name"], ref)
                 return ProviderResult(asdict(binding), "NO_EFFECT" if exists else "EFFECT_OCCURRED")
             case "run_turn":
-                return await self._submit(
-                    principal, fields(args, "branch_id", "request_id", "text")
-                )
+                return await self._submit(principal, args)
             case "read_turn":
                 turn = self.core.messages.turn(self._agent, fields(args, "turn_id")["turn_id"])
                 return ProviderResult(asdict(turn), "NO_EFFECT")
@@ -121,7 +123,7 @@ class Runtime:
                     normalize=ask_answers,
                     turn_id=args["turn_id"],
                 )
-                self._wake.set()
+                self._scheduler.notify(self._agent)
                 return ProviderResult(result, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
             case "tool_configuration":
                 branch_id = fields(args, "branch_id")["branch_id"]
@@ -133,18 +135,18 @@ class Runtime:
         raise CoreError("INVALID_ARGUMENT", "未知的 Core Runtime 操作")
 
     async def _submit(self, principal: str, args: dict) -> ProviderResult:
+        if isinstance(args, dict) and "blocks" in args:
+            fields(args, "branch_id", "request_id", "blocks")
+            blocks = content_blocks(args["blocks"])
+            submission = Submission(args["request_id"], block_text(blocks), blocks)
+        else:
+            fields(args, "branch_id", "request_id", "text")
+            submission = Submission(args["request_id"], args["text"])
         sender = hashlib.sha256(principal.encode()).hexdigest()
         target = BranchTarget(self._agent, args["branch_id"])
-        submission = Submission(args["request_id"], args["text"])
-        async with self._turns:
-            receipt = self.core.messages.accept_external(sender, target, submission)
-            turn, changed = receipt.turn, receipt.created
-            while turn.delivery.state in (DeliveryState.PENDING, DeliveryState.RESUME_QUEUED):
-                if not await self._run_one():
-                    break
-                turn = self.core.messages.turn(self._agent, turn.turn_id)
-                changed = True
-            return ProviderResult(asdict(turn), "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+        receipt = self.core.messages.accept_external(sender, target, submission)
+        turn = await self._scheduler.wait_turn(self._run, receipt.turn.turn_id)
+        return ProviderResult(asdict(turn), "EFFECT_OCCURRED" if receipt.created else "NO_EFFECT")
 
     def _input_turn(self, branch_id: str, turn_id: str) -> TurnRecord:
         turn = self.core.messages.turn(self._agent, turn_id)
@@ -155,27 +157,11 @@ class Runtime:
     async def _input_available(self, kind: str) -> bool:
         return kind == ASK_KIND and self._can_answer
 
-    async def _run_one(self) -> bool:
-        claim = self.core.claim_next(self._run, 1)
-        if claim is None:
-            return False
-        await self.core.run_claim(
-            claim, self.model, TurnSignal(), human_input=self._input_available
-        )
-        return True
 
-    async def resume_waits(self) -> None:
-        """处理待续轮次和到期输入，答复提交后可独立推进原调用。"""
-        while True:
-            self._wake.clear()
-            async with self._turns:
-                self.core.messages.human_inputs.maintain()
-                while await self._run_one():
-                    pass
-            try:
-                await asyncio.wait_for(self._wake.wait(), timeout=1)
-            except TimeoutError:
-                pass
+async def _maintain_input(core: Core) -> None:
+    while True:
+        core.messages.human_inputs.maintain()
+        await asyncio.sleep(1)
 
 
 def _has_answer_channel(identities: StaticIdentityConfig, service: str) -> bool:
@@ -210,65 +196,76 @@ async def run() -> None:
             open_core(database, templates=(template,)) as core,
             closing(AbilityManagement(core, config)) as abilities,
         ):
-            runtime = Runtime(
-                core, model, can_answer=_has_answer_channel(identities, config["service_id"])
-            )
-            registry = ExecutorRegistry(
-                worker.caller, core.abilities.component_tools, config.get("executors", {})
-            )
-
-            def open_resource(context: ProviderContext, path: str) -> dict:
-                spec = provider.bound[context.scheme_id]
-                if path != "/" or spec["name"] == "lifecycle":
-                    raise ProviderFault("NOT_FOUND", "Core 资源不存在", effect="NO_EFFECT")
-                try:
-                    grant = identities.grant(context.principal, "system", config["service_id"])
-                except ValueError as exc:
-                    raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
-                allowed = sorted(set(grant["allowed_actions"]) & set(spec["actions"]))
-                if not allowed:
-                    raise ProviderFault(
-                        "ACCESS_DENIED", "调用者没有方案动作授权", effect="NO_EFFECT"
-                    )
-                return {
-                    "result": "opened",
-                    "provider_object_id": spec["name"],
-                    "actions": allowed,
-                    "grant": {**grant, "allowed_actions": allowed},
-                }
-
-            async def invoke(context: ProviderContext, action: str, args: dict) -> ProviderResult:
-                try:
-                    if action in _LIFECYCLE:
-                        if context.principal != config["administrator"]:
-                            raise CoreError("ACCESS_DENIED", "需要系统管理权限")
-                        return ProviderResult(
-                            {"changed": registry.lifecycle(action, args)}, "NO_EFFECT"
-                        )
-                    if action == ACTION:
-                        return ProviderResult(
-                            {"changed": await registry.register(context, args)}, "NO_EFFECT"
-                        )
-                    if action in ABILITY_SCHEME["actions"]:
-                        return await abilities.invoke(context, action, args)
-                    return await runtime.invoke(context.principal, action, args)
-                except CoreError as exc:
-                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-
-            provider = Provider(
-                worker.endpoint,
-                worker.enrollment,
-                SCHEMES,
-                open_handler=open_resource,
-                invoke_handler=invoke,
-            )
             async with asyncio.TaskGroup() as tasks:
-                resume = tasks.create_task(runtime.resume_waits())
+                scheduler = AgentScheduler(core, tasks, SlotLimits(maximum=1))
+                runtime = Runtime(
+                    core,
+                    model,
+                    scheduler,
+                    can_answer=_has_answer_channel(identities, config["service_id"]),
+                )
+                registry = ExecutorRegistry(
+                    worker.caller, core.abilities.component_tools, config.get("executors", {})
+                )
+
+                def open_resource(context: ProviderContext, path: str) -> dict:
+                    spec = provider.bound[context.scheme_id]
+                    if path != "/":
+                        raise ProviderFault("NOT_FOUND", "Core 资源不存在", effect="NO_EFFECT")
+                    try:
+                        grant = identities.grant(context.principal, "system", config["service_id"])
+                    except ValueError as exc:
+                        raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
+                    allowed = sorted(
+                        (set(grant["allowed_actions"]) & set(spec["actions"])).difference(
+                            EXECUTOR_CONTROL
+                        )
+                    )
+                    if not allowed:
+                        raise ProviderFault(
+                            "ACCESS_DENIED", "调用者没有方案动作授权", effect="NO_EFFECT"
+                        )
+                    return {
+                        "result": "opened",
+                        "provider_object_id": spec["name"],
+                        "actions": allowed,
+                        "grant": {**grant, "allowed_actions": allowed},
+                    }
+
+                async def invoke(
+                    context: ProviderContext, action: str, args: dict
+                ) -> ProviderResult:
+                    try:
+                        if action in EXECUTOR_CONTROL:
+                            if context.principal != config["administrator"]:
+                                raise CoreError("ACCESS_DENIED", "需要系统管理权限")
+                            return ProviderResult(
+                                {"changed": registry.lifecycle(action, args)}, "NO_EFFECT"
+                            )
+                        if action == ACTION:
+                            return ProviderResult(
+                                {"changed": await registry.register(context, args)}, "NO_EFFECT"
+                            )
+                        if action in ABILITY_SCHEME["actions"]:
+                            return await abilities.invoke(context, action, args)
+                        return await runtime.invoke(context.principal, action, args)
+                    except CoreError as exc:
+                        raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+
+                provider = Provider(
+                    worker.endpoint,
+                    worker.enrollment,
+                    SCHEMES,
+                    open_handler=open_resource,
+                    invoke_handler=invoke,
+                )
+                expiry = tasks.create_task(_maintain_input(core))
                 try:
                     async with archive_maintenance(database, config.get("action_chain_archive")):
                         await provider.serve()
                 finally:
-                    resume.cancel()
+                    expiry.cancel()
+                    await scheduler.close()
 
 
 if __name__ == "__main__":

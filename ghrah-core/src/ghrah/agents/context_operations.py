@@ -90,16 +90,11 @@ class ContextOperations:
 
     def _branch_defaults(self, agent_id: str) -> BranchConfiguration:
         agent = self._agents.get(agent_id)
-        policy = self._db.execute(
-            "SELECT max_iterations, communication_timeout FROM project_agent_sources "
-            "WHERE agent_id = ?",
-            (agent_id,),
-        ).fetchone()
         return BranchConfiguration(
             model_endpoint=agent.model_endpoint,
             system_prompt=agent.system_prompt,
-            max_iterations=policy["max_iterations"] if policy else -1,
-            communication_timeout=policy["communication_timeout"] if policy else 300.0,
+            max_iterations=agent.max_iterations,
+            communication_timeout=agent.communication_timeout,
             abilities=self._abilities.granted_members(agent_id),
             bindings=(),
             tool_mode="inherit",
@@ -162,6 +157,12 @@ class ContextOperations:
             else:
                 raise CoreError("INVALID_ARGUMENT", "请选择重命名或归档")
             return asdict(branch), changed
+
+    def configuration_snapshot(self, agent_id: str, branch_id: str) -> dict:
+        """读取分支头的执行配置，缺失的快照由历史节点重建。"""
+        identifier(branch_id, "分支标识")
+        with transaction(self._db):
+            return self._messages.action_chains.configuration(agent_id, branch_id).wire()
 
     def configuration(self, agent_id: str, branch_id: str) -> dict:
         """读取该 Agent 分支的当前配置和来源节点。"""

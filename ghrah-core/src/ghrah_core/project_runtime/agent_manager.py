@@ -4,6 +4,7 @@ from dataclasses import asdict
 from functools import partial
 
 from ghrah.ability.records import ToolRef
+from ghrah.agents.scheduler import AgentScheduler
 from ghrah.chat.actor import MAX_REPLY_BYTES
 from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.turn_control import ControlAction
@@ -36,16 +37,15 @@ from .manager_contract import (
     TURN_PAUSE,
     TURN_RESUME,
 )
-from .project_execution import ProjectExecution
+from .project_sources import ProjectSources
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_wire
 
 
 class AgentManager:
     """复用 Core 链读取与 Ability 权威，核定项目作用域。"""
 
-    def __init__(
-        self, core: Core, abilities: AbilityApi, execution: ProjectExecution | None
-    ) -> None:
+    def __init__(self, core: Core, abilities: AbilityApi, execution: AgentScheduler | None) -> None:
+        self._sources = ProjectSources(core.agents)
         self._core, self._abilities, self._execution = core, abilities, execution
 
     def handlers(self) -> dict:
@@ -384,7 +384,7 @@ class AgentManager:
             agent_id, branch_id, expected_head, request_id
         )
         if result[1] and self._execution is not None:
-            self._execution.policy_changed(agent_id)
+            self._execution.notify(agent_id)
         return _write_result(result)
 
     def branch_compaction_status(
@@ -405,7 +405,7 @@ class AgentManager:
         """用现有能力目录和授权读面展示该 Agent 的能力。"""
         identifier(project_id, "项目标识")
         identifier(agent_id, "Agent 标识")
-        self._core.agents.project_agent(project_id, agent_id)
+        self._sources.require(project_id, agent_id)
         page = self._abilities.catalog_list(cursor=cursor).value
         items = []
         for member in page["items"]:
@@ -420,7 +420,7 @@ class AgentManager:
         """在确认项目归属后调用原有授权应用服务，保留效果回执。"""
         identifier(project_id, "项目标识")
         identifier(agent_id, "Agent 标识")
-        self._core.agents.project_agent(project_id, agent_id)
+        self._sources.require(project_id, agent_id)
         result = self._abilities.invoke(action, {**arguments, "agent_id": agent_id})
         return ProviderResult(
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},

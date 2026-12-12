@@ -3,18 +3,19 @@ from contextlib import closing
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.managed_tools import ManagedToolLedger
 from ghrah.agents.turn_state import ToolCall
 from ghrah.communication.records import RoomAddress
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 from ghrah_core.project_runtime.room_messages import RoomMessages
 
 
 def create_agent(core, project_id, request):
-    return core.agents.create_project_agent(
+    return ProjectSources(core.agents).create(
         ProjectAgentSource(project_id, request, request, 1, 1, 0), AgentTemplate("worker"), tuple
     )[0]
 

@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import pytest
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
@@ -15,6 +15,7 @@ from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 
 _DIALOGUE = ToolRef("ghrah.core", "0.1.0", "conversation")
 
@@ -88,12 +89,12 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
         core.abilities.replace_package_members(
             {DIRECTED_SEND: send}, (), conversations=(_DIALOGUE,), managed_effects=(DIRECTED_SEND,)
         )
-        sender, _ = core.agents.create_project_agent(
+        sender, _ = ProjectSources(core.agents).create(
             ProjectAgentSource(project, "sender", "s", 1, 5, 10),
             AgentTemplate("worker"),
             tuple,
         )
-        receiver, _ = core.agents.create_project_agent(
+        receiver, _ = ProjectSources(core.agents).create(
             ProjectAgentSource(project, "receiver", "r", 1, 5, 10),
             AgentTemplate("worker"),
             tuple,

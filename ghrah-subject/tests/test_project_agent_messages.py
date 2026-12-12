@@ -5,11 +5,12 @@ from contextlib import closing
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentTemplate
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
@@ -28,7 +29,7 @@ class LocalCoreCaller:
         self._agents = agents
 
     async def open(self, path, *, actions):
-        assert path == "/scheme/agent/project"
+        assert path == "/scheme/agent/default"
         return actions[0]
 
     async def invoke(self, handle, action, arguments, *, deadline):
@@ -72,7 +73,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
             data_dir=tmp_path,
             agent_management=(
                 caller,
-                "/scheme/agent/project",
+                "/scheme/agent/default",
                 {"path": "unused", "token": "unused"},
             ),
         )
@@ -93,7 +94,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         def create_agent(name):
             pending, _ = store.prepare("admin", name, project, template, 1, name, "", [])
             source = ProjectAgentSource(project, pending["request_id"], name, 1, 3, 10.0)
-            agent, _ = core.agents.create_project_agent(source, AgentTemplate("sample"), tuple)
+            agent, _ = ProjectSources(core.agents).create(source, AgentTemplate("sample"), tuple)
             store.finish(pending["request_id"], agent)
             return agent
 

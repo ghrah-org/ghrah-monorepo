@@ -17,7 +17,7 @@ from .storage import SubjectError
 from .workspace_ability import APPROVALS, CONTRACT, PAGED_READS, READS, WRITE
 from .workspace_effects import WorkspaceEffects, shell_result
 
-REGISTRY = "/scheme/core/executors"
+REGISTRY = "/scheme/ability/default"
 PUBLISH = "publish_executor"
 SCHEME = {"name": "workspace-tools", "contract": CONTRACT, "actions": [EXECUTE, PLAN]}
 

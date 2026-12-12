@@ -67,8 +67,8 @@ class MessageAcceptance:
         """由调用者持有事务，回放原请求或原子受理所有分支。"""
         if kind not in (MessageKind.REQUEST, MessageKind.NOTIFICATION):
             raise CoreError("INVALID_ARGUMENT", "只可发送请求或通知")
-        if submission.blocks and room is None:
-            raise InputError("INVALID_ARGUMENT", "内容块需要 Room 作用域")
+        if room is None and any(block.type != "text" for block in submission.blocks):
+            raise InputError("INVALID_ARGUMENT", "附件引用需要 Room 作用域")
         if not targets or len(set(targets)) != len(targets):
             raise InputError("INVALID_ARGUMENT", "接收目标不能为空或重复")
         room_targets = tuple(target for target in targets if isinstance(target, RoomTarget))

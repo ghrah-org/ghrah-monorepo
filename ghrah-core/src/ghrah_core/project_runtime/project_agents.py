@@ -6,8 +6,9 @@ from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentRun, AgentTemplate, ProjectAgentSource
-from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.creation_policy import CreationPolicy, request_fingerprint
+from ghrah.agents.directory import AgentRun, AgentTemplate
+from ghrah.agents.management import AgentManagement
 from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.core import Core
 from ghrah.errors import CoreError
@@ -19,7 +20,6 @@ from .agent_manager import AgentManager
 from .agent_messages import AgentMessages
 from .branch_graph import branch_cursor, init_id
 from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_RETIRE, CORE_SEND
-from .creation_policy import CreationPolicy, request_fingerprint
 from .manager_contract import (
     BRANCH_DIRECTORY,
     BRANCH_LIFECYCLE_ACTIONS,
@@ -28,6 +28,7 @@ from .manager_contract import (
     MANAGER_ACTIONS,
 )
 from .project_execution import ProjectExecution
+from .project_sources import ProjectAgentSource, ProjectSources
 from .room_messages import PAGE_SIZE, history_before, turn_control_wire, turn_page
 
 _AGENT_ACTIONS = (
@@ -65,11 +66,13 @@ class ProjectAgents:
         execution: ProjectExecution | None = None,
         *,
         abilities: AbilityApi | None = None,
+        management: AgentManagement | None = None,
     ) -> None:
+        self._sources = ProjectSources(core.agents)
         self._core = core
         self._library = library
         self._execution = execution
-        self._slot_limits = execution.limits if execution is not None else SlotLimits()
+        self._management = management or AgentManagement(core, library)
         self._running: dict[str, AgentRun] = {}
         messages = AgentMessages(core)
         self._handlers = dict(
@@ -87,7 +90,9 @@ class ProjectAgents:
             )
         )
         self._handlers.update(
-            AgentManager(core, abilities or AbilityApi(core, library), execution).handlers()
+            AgentManager(
+                core, abilities or AbilityApi(core, library), self._management.scheduler
+            ).handlers()
         )
         self._handlers.update(
             {
@@ -107,6 +112,7 @@ class ProjectAgents:
             signature(handler).bind(**arguments)
         except TypeError as exc:
             raise CoreError("INVALID_ARGUMENT", "Core Agent 请求参数无效") from exc
+        self._sources.check_target(arguments)
         return handler(**arguments)
 
     def create(
@@ -137,7 +143,12 @@ class ProjectAgents:
             raise CoreError("INVALID_ARGUMENT", "模板修订或能力快照无效")
         template = AgentTemplate(_id(template_id), model_endpoint, system_prompt)
         policy = CreationPolicy.parse(abilities)
-        identity = [project_id, template_revision, asdict(template), max_iterations]
+        snapshot = {
+            "template_id": template_id,
+            "model_endpoint": model_endpoint,
+            "system_prompt": system_prompt,
+        }
+        identity = [project_id, template_revision, snapshot, max_iterations]
         normalized = [*identity, float(communication_timeout)]
         legacy = (
             request_fingerprint([*identity, communication_timeout, abilities])
@@ -153,15 +164,11 @@ class ProjectAgents:
             communication_timeout,
         )
 
-        def bind_defaults(agent_id: str) -> None:
-            for name, ref in policy.bindings():
-                self._core.abilities.bind_in_transaction(agent_id, name, ref, managed=True)
-
-        agent_id, changed = self._core.agents.create_project_agent(
+        agent_id, changed = self._sources.create(
             source,
             template,
             lambda: policy.require_members(self._library),
-            bind_defaults=bind_defaults,
+            bind_defaults=lambda agent: policy.bind(self._core.abilities, agent),
             legacy_fingerprint=legacy,
         )
         return ProviderResult(
@@ -171,33 +178,14 @@ class ProjectAgents:
 
     def get(self, *, project_id: str, agent_id: str) -> ProviderResult:
         """按 Project 归属返回 Core 的配置及运行实例。"""
-        source = self._core.agents.project_agent(_id(project_id), _id(agent_id))
-        agent = self._core.agents.get(agent_id)
-        run = AgentRun(agent_id, agent.instance_id) if agent.instance_id else None
-        active = self._core.messages.active_turns(run) if run else ()
-        if run is None:
-            occupied, wait_reason = 0, "agent_offline"
-        elif self._execution is None:
-            occupied, wait_reason = len(active), None
-        else:
-            occupied, wait_reason = self._execution.scheduling_status(run)
-        policy = self._core.agents.execution_policy(agent_id, self._slot_limits)
-        current = active[0] if len(active) == 1 else None
+        source = self._sources.require(_id(project_id), _id(agent_id))
+        state, active, suspended = self._management.status(agent_id)
         return ProviderResult(
             {
-                **asdict(agent),
+                **state,
                 **source,
-                "turn_id": current.turn_id if current else None,
-                "executing_branch_id": current.delivery.branch_id if current else None,
-                "occupied_slots": occupied,
-                "turn_slots": policy.effective_slots,
-                "execution_policy": policy.wire(),
-                "wait_reason": wait_reason,
                 "active_turns": [turn_control_wire(turn) for turn in active],
-                "suspended_turns": [
-                    turn_control_wire(turn)
-                    for turn in self._core.messages.suspended_turns(agent_id)
-                ],
+                "suspended_turns": [turn_control_wire(turn) for turn in suspended],
             },
             "NO_EFFECT",
         )
@@ -211,22 +199,17 @@ class ProjectAgents:
         expected_revision: int,
     ) -> ProviderResult:
         """以发行版的实际硬上限限制经过 Project 核对的配置写入。"""
-        self._core.agents.project_agent(_id(project_id), _id(agent_id))
-        policy, changed = self._core.agents.configure_execution(
-            agent_id,
+        self._sources.require(_id(project_id), _id(agent_id))
+        result, changed = self._management.configure_execution(
+            agent_id=agent_id,
             configured_slots=configured_slots,
             expected_revision=expected_revision,
-            limits=self._slot_limits,
         )
-        if changed and self._execution is not None:
-            self._execution.policy_changed(agent_id)
-        return ProviderResult(
-            {**policy.wire(), "changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
-        )
+        return ProviderResult(result, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
 
     def model(self, *, project_id: str, agent_id: str) -> ProviderResult:
         """向受管 Worker 提供本次进程接纳所需的配置修订。"""
-        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        self._sources.require(_id(project_id), _id(agent_id))
         record = self._core.agents.get(agent_id)
         return ProviderResult(
             {"config_revision": record.config_revision, "model_endpoint": record.model_endpoint},
@@ -282,7 +265,7 @@ class ProjectAgents:
         self, *, project_id: str, agent_id: str, window: str = "7d", room_id: str | None = None
     ) -> ProviderResult:
         """汇总指定项目 Agent 的模型用量。"""
-        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        self._sources.require(_id(project_id), _id(agent_id))
         room = _id(room_id) if room_id is not None else None
         return ProviderResult(self._core.usage.summary(agent_id, window, room), "NO_EFFECT")
 
@@ -290,7 +273,8 @@ class ProjectAgents:
         """由受信 Subject 请求创建删除屏障或在离线时收尾。"""
         if type(finish) is not bool:
             raise CoreError("INVALID_ARGUMENT", "删除阶段无效")
-        changed = self._core.agents.retire(_id(project_id), _id(agent_id), finish=finish)
+        self._sources.require(_id(project_id), _id(agent_id))
+        changed = self._core.agents.retire(agent_id, finish=finish)
         return ProviderResult({"changed": changed}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
 
     def configure(
@@ -304,7 +288,7 @@ class ProjectAgents:
         model_options: dict | None = None,
     ) -> ProviderResult:
         """在 Core 自己的配置修订上写入下次启动使用的配置。"""
-        self._core.agents.project_agent(_id(project_id), _id(agent_id))
+        self._sources.require(_id(project_id), _id(agent_id))
         record = self._core.agents.update_config(
             agent_id,
             expected_revision=expected_revision,
@@ -325,21 +309,34 @@ class ProjectAgents:
         model_path = arguments.get("model_path")
         if model_path is not None and model_path != f"/scheme/agent-model/{instance}":
             raise CoreError("INVALID_ARGUMENT", "模型入口与 Agent 运行实例不一致")
-        self._core.agents.project_agent(project, agent)
-        if self._core.agents.get(agent).config_revision != arguments.get("config_revision"):
-            raise CoreError("AGENT_CONFIG_CONFLICT", "Agent 启动期间模型配置已改变，请重试")
-        run = self._core.agents.attach_run(agent, instance)
+        self._sources.require(project, agent)
+        run = AgentRun(agent, instance)
+        if domain in self._running and self._running[domain] != run:
+            raise CoreError("STALE_AGENT_RUN", "该运行域已经属于其他实例")
+        if any(active == run and key != domain for key, active in self._running.items()):
+            raise CoreError("STALE_AGENT_RUN", "该实例已经由其他运行域接纳")
+        execution = (
+            self._execution.project_run(run, domain, model_path, project)
+            if model_path is not None and self._execution is not None
+            else None
+        )
+        changed = self._management.start(run, arguments.get("config_revision"), execution)
         self._running[domain] = run
-        if model_path is not None and self._execution is not None:
-            self._execution.start(run, domain, model_path, project)
-        return ProviderResult({"instance_id": run.instance_id}, "EFFECT_OCCURRED")
+        return ProviderResult(
+            {"instance_id": run.instance_id}, "EFFECT_OCCURRED" if changed else "NO_EFFECT"
+        )
 
     async def withdraw(self, arguments: dict) -> ProviderResult:
         """撤回运行实例并收束尚未完成的投递。"""
-        run = self._running.pop(arguments["domain_id"], None)
+        domain = arguments["domain_id"]
+        run = self._running.get(domain)
         if run is None:
             return ProviderResult({}, "NO_EFFECT")
-        self._core.agents.detach_run(run)
-        if self._execution is not None:
-            await self._execution.stop(run)
-        return ProviderResult({}, "EFFECT_OCCURRED")
+        if (
+            arguments.get("instance_id", run.instance_id) != run.instance_id
+            or arguments.get("agent_id", run.agent_id) != run.agent_id
+        ):
+            raise CoreError("STALE_AGENT_RUN", "撤回目标与运行实例不一致")
+        changed = await self._management.stop(run)
+        self._running.pop(domain, None)
+        return ProviderResult({}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")

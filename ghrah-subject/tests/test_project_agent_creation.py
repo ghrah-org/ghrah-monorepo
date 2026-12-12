@@ -4,12 +4,13 @@ import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentTemplate
 from ghrah.communication.records import BranchTarget, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
@@ -167,10 +168,10 @@ def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):
     project_id, room_id, other_room_id = "a" * 32, "b" * 32, "c" * 32
     with open_core(tmp_path / "core.sqlite3") as core:
         template = AgentTemplate("template")
-        agent_id, _ = core.agents.create_project_agent(
+        agent_id, _ = ProjectSources(core.agents).create(
             ProjectAgentSource(project_id, "1" * 32, "first", 1, 1, 0), template, tuple
         )
-        other_agent, _ = core.agents.create_project_agent(
+        other_agent, _ = ProjectSources(core.agents).create(
             ProjectAgentSource(project_id, "2" * 32, "second", 1, 1, 0), template, tuple
         )
         room = RoomAddress(project_id, room_id)

@@ -5,6 +5,7 @@ from hashlib import sha256
 from inspect import signature
 
 from ghrah.agents.ask import ASK_KIND, ask_answers
+from ghrah.agents.management import turn_status
 from ghrah.agents.tool_approval import approval_answer
 from ghrah.chat.content import block_text, content_blocks
 from ghrah.communication.queries import RoomToolStatus
@@ -16,6 +17,7 @@ from ghrah.validation import identifier
 from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import ProviderResult
 
+from .project_sources import ProjectSources
 from .workspace_publication import WORKSPACE_SHELL_KIND, WORKSPACE_WRITE_KIND
 
 SCHEME = "project-room-messages"
@@ -35,18 +37,9 @@ SENDER = "project-room-viewer"
 
 def turn_control_wire(turn: TurnRecord) -> dict:
     """按原投递投影可用于后续控制的目标、代次和状态。"""
-    delivery = turn.delivery
     return {
-        "turn_id": turn.turn_id,
-        "delivery_id": delivery.delivery_id,
-        "agent_id": delivery.agent_id,
-        "branch_id": delivery.branch_id,
+        **turn_status(turn),
         "room_id": turn.message.room.room_id if turn.message.room else None,
-        "instance_id": delivery.instance_id,
-        "generation": delivery.execution_generation,
-        "state": delivery.control_state,
-        "pause_mode": delivery.pause_mode,
-        "error": delivery.error,
     }
 
 
@@ -170,7 +163,8 @@ class RoomMessages:
     """将已授权的 Room 操作交给 Core Message 权威。"""
 
     def __init__(self, core: Core) -> None:
-        self._messages, self._agents = core.messages, core.agents
+        self._messages = core.messages
+        self._sources = ProjectSources(core.agents)
         self._chains = core.action_chains
 
     def invoke(self, action: str, arguments: dict) -> ProviderResult:
@@ -186,6 +180,7 @@ class RoomMessages:
             signature(handler).bind(**arguments)
         except TypeError as exc:
             raise CoreError("INVALID_ARGUMENT", "Room 消息请求参数无效") from exc
+        self._sources.check_target(arguments)
         return handler(**arguments)
 
     def append(
@@ -353,7 +348,7 @@ class RoomMessages:
             raise CoreError("INVALID_ARGUMENT", "人类输入请求种类无效")
         if kind != ASK_KIND and answers is None:
             raise CoreError("INVALID_ARGUMENT", "请提交明确的批准或拒绝")
-        self._agents.project_agent(project_id, agent_id)
+        self._sources.require(project_id, agent_id)
         value, changed = self._messages.human_inputs.respond(
             RoomAddress(project_id, room_id),
             agent_id,

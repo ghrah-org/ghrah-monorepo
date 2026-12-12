@@ -7,6 +7,7 @@ from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah_core.project_runtime.project_sources import ProjectAgentSource, ProjectSources
 from ghrah_core.project_runtime.room_messages import RoomMessages
 
 
@@ -60,7 +61,11 @@ def test_create_branch_reuses_init_and_pins_current_agent_defaults(tmp_path):
 
 def test_room_deliveries_share_agent_head_and_keep_room_receipts_separate(tmp_path):
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
-        agent = core.agents.create("协作者", "worker").agent_id
+        agent, _ = ProjectSources(core.agents).create(
+            ProjectAgentSource("a" * 32, "first", "first", 1, -1, 300),
+            AgentTemplate("worker"),
+            tuple,
+        )
         other_agent = core.agents.create("另一 Agent", "worker").agent_id
         api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
         portal = RoomMessages(core)

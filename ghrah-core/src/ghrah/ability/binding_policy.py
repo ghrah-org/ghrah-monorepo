@@ -18,7 +18,7 @@ _RESERVED = {
         "end_task",
         "conversation",
     )
-} | {"ask": "ghrah.human_input", "send": "ghrah.project_message"}
+} | {"ask": "ghrah.human_input"}
 
 
 def name_conflict(name: str, requested: ToolRef, existing: ToolRef) -> CoreError:

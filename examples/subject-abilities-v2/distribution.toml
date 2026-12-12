@@ -100,9 +100,9 @@ definition = "core-abilities"
 path = "/scheme/message/project-room"
 scheme = "project-room-messages"
 
-[services.core-abilities.bindings.project-agents]
-path = "/scheme/agent/project"
-scheme = "project-agents"
+[services.core-abilities.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
 
 [services.core-abilities.bindings.ability]
 path = "/scheme/ability/default"
@@ -305,10 +305,6 @@ placement = { parent = "subject-instance-settings", slot = "settings" }
 [services.subject.bindings.workspace-tools]
 path = "/scheme/subject/workspace-tools"
 scheme = "workspace-tools"
-
-[services.core-abilities.bindings.executors]
-path = "/scheme/core/executors"
-scheme = "executors"
 
 [[access]]
 subject = "subject"

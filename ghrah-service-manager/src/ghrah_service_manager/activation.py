@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .bindings import BindingBatch
-from .manifest import NAMESPACE_CONTRACT, SCOPE, Service
+from .manifest import AGENT_CONTRACT, NAMESPACE_CONTRACT, SCOPE, Service
 
 if TYPE_CHECKING:
     from .services import ServiceManager
@@ -77,7 +77,7 @@ async def activate(
         for dependency in service.dependencies
         if agent
         and any(
-            spec["contract"] == PROJECT_CORE_AGENTS_CONTRACT
+            spec["contract"] in (AGENT_CONTRACT, PROJECT_CORE_AGENTS_CONTRACT)
             for spec in manager.services[dependency].schemes
         )
     }

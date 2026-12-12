@@ -13,24 +13,19 @@ module = "ghrah_core.runtime"
 contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
-    "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
+    "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
     "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin",
     "import_append", "import_finish", "import_abort",
+    "register_executor", "admit_executor", "withdraw_executor",
+    "grant_tool", "bind_tool", "tool_configuration",
 ]
 
-[schemes.runtime]
-contract = "ghrah.core.runtime/v1"
-actions = [
-    "open_branch", "grant_tool", "bind_tool", "run_turn", "read_turn", "tool_configuration",
-    "read_human_input", "respond_human_input",
-]
+[schemes.agent]
+contract = "ghrah.core.agent/v1"
+actions = ["agent_list", "open_branch", "read_turn"]
 
-[schemes.registry]
-contract = "ghrah.core.executors/v1"
-actions = ["register_executor"]
-
-[schemes.lifecycle]
-contract = "ghrah.service-lifecycle/v1"
-actions = ["admit_executor", "withdraw_executor"]
+[schemes.message]
+contract = "ghrah.core.message/v1"
+actions = ["run_turn", "read_human_input", "respond_human_input"]
 
 [dependencies.names]

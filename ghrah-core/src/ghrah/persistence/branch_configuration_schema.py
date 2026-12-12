@@ -49,8 +49,8 @@ _SEED_CONFIGURATION = """
     SELECT a.agent_id, json_object(
         'model_endpoint', a.model_endpoint, 'system_prompt', a.system_prompt,
         'model_options', json(a.model_options),
-        'max_iterations', COALESCE(p.max_iterations, -1),
-        'communication_timeout', COALESCE(p.communication_timeout, 300.0),
+        'max_iterations', a.max_iterations,
+        'communication_timeout', a.communication_timeout,
         'tool_mode', 'inherit',
         'abilities', json((SELECT json_group_array(json_object(
             'package', g.package, 'version', g.version, 'member', g.member
@@ -59,7 +59,6 @@ _SEED_CONFIGURATION = """
         'bindings', json('[]')
     )
     FROM agents a
-    LEFT JOIN project_agent_sources p USING (agent_id)
 """
 
 

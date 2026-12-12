@@ -1,0 +1,235 @@
+import asyncio
+import json
+
+import pytest
+from aiohttp import web
+from fixture_manifest import load_manifest
+from ghrah.core import open_core
+from ghrah_core.agent_management import ACTIONS
+from ghrah_core.messages import Submission
+from ghrah_kernel.client import RemoteError
+from test_core_runtime import ROOT, _core_host
+
+PATH = "/scheme/agent/default"
+CREATE = {
+    "name": "问答",
+    "request_id": "one",
+    "model_endpoint": "demo",
+    "system_prompt": "首次配置",
+    "max_iterations": 5,
+    "communication_timeout": 10,
+    "abilities": [
+        {
+            "package": "ghrah.core",
+            "version": "0.1.0",
+            "member": "conversation",
+            "kind": "operation",
+        },
+        {
+            "package": "ghrah.core",
+            "version": "0.1.0",
+            "member": "branch_info",
+            "kind": "operation",
+            "default_binding": "info",
+        },
+    ],
+}
+
+
+def _distribution(tmp_path, url):
+    callers = tmp_path / "callers.toml"
+    callers.write_text(
+        'schema = 1\nid = "callers"\nversion = "0.1.0"\n[build]\n'
+        + "".join(
+            f"""
+[providers.{name}]
+module = "core_executor_fixture"
+provider = "{name}"
+kind = "operator"
+[providers.{name}.schemes.echo]
+contract = "ghrah.test.echo/v1"
+actions = ["execute"]
+"""
+            for name in ("operator", "responder")
+        )
+    )
+    components = [
+        str(ROOT / entry)
+        for entry in ("ghrah-kernel/component.toml", "ghrah-core/core-management.toml")
+    ]
+    manifest = tmp_path / "agents.toml"
+    manifest.write_text(f"""
+schema = 1
+version = "test-agents"
+services = ["names", "core-abilities"]
+components = {json.dumps([*components, str(callers)])}
+[ready_dependencies]
+core-abilities = ["names"]
+[settings.core-abilities]
+data_dir = {json.dumps(str(tmp_path / "core"))}
+model_url = {json.dumps(url)}
+model_name = "demo"
+[[access]]
+subject = "operator"
+resource = "core-abilities"
+actions = {json.dumps([*ACTIONS, "ability_grant", "ability_bind", "admit"])}
+[[access]]
+subject = "responder"
+resource = "core-abilities"
+actions = {json.dumps(ACTIONS)}
+""")
+    return load_manifest(manifest)
+
+
+async def _reject(client, handle, action, params, code):
+    with pytest.raises(RemoteError) as error:
+        await client.call(handle, action, params)
+    assert error.value.code == code
+
+
+async def test_generic_management_without_project_or_subject(tmp_path):
+    distribution = _distribution(tmp_path, "http://127.0.0.1:1/unused")
+    async with _core_host(distribution) as (_, connect):
+        caller = await connect("operator", "peer")
+        peer = await connect("responder", "peer")
+        handle = await caller.open(PATH)
+        other = await peer.open(PATH)
+        with pytest.raises(RemoteError):
+            await caller.open(PATH, actions=["admit"])
+        await _reject(peer, other, "agent_create", CREATE, "ACCESS_DENIED")
+        await _reject(
+            caller, handle, "agent_create", CREATE | {"principal": "x"}, "INVALID_ARGUMENT"
+        )
+        result = await caller.call(handle, "agent_create", CREATE)
+        assert await caller.call(handle, "agent_create", CREATE) == result
+        await _reject(
+            caller, handle, "agent_create", CREATE | {"name": "变更"}, "IDEMPOTENCY_CONFLICT"
+        )
+        await _reject(
+            caller, handle, "agent_create", CREATE | {"request_id": "two"}, "AGENT_NAME_CONFLICT"
+        )
+        target = {"agent_id": result["agent_id"]}
+        assert (await peer.call(other, "agent_create", CREATE | {"abilities": []})) != result
+        await _reject(peer, other, "agent_get", target, "AGENT_NOT_FOUND")
+        before = await caller.call(handle, "agent_get", target)
+        assert before["name"] == "问答" and before["default_branch_id"]
+        assert not {"project_id", "template_id", "room_id"} & before.keys()
+        config = dict(
+            **target,
+            expected_revision=0,
+            model_endpoint="demo",
+            system_prompt="二次配置",
+            max_iterations=7,
+            communication_timeout=13,
+            model_options={"temperature": 0.4},
+        )
+        assert (await caller.call(handle, "agent_configure", config))["config_revision"] == 1
+        await _reject(caller, handle, "agent_configure", config, "AGENT_CONFIG_CONFLICT")
+        slots = dict(**target, expected_revision=0, configured_slots=2)
+        await caller.call(handle, "agent_execution_configure", slots)
+        await _reject(
+            caller, handle, "agent_execution_configure", slots, "AGENT_EXECUTION_CONFLICT"
+        )
+        run = target | {"instance_id": "first"}
+        start = run | {"expected_revision": 1}
+        await _reject(
+            caller, handle, "agent_start", start | {"expected_revision": 0}, "AGENT_CONFIG_CONFLICT"
+        )
+        assert await caller.call(handle, "agent_start", start) == run
+        assert await caller.call(handle, "agent_start", start) == run
+        status = await caller.call(handle, "agent_get", target)
+        assert status["instance_id"] == "first" and status["turn_slots"] == 2
+        assert status["max_iterations"] == 7 and status["communication_timeout"] == 13
+        assert status["model_options"] == {"temperature": 0.4}
+        branch = await caller.call(
+            handle, "agent_branch_create", target | {"name": "新分支", "request_id": "branch"}
+        )
+        for branch_id, prompt in (
+            (before["default_branch_id"], "首次配置"),
+            (branch["branch_id"], "二次配置"),
+        ):
+            state = await caller.call(
+                handle, "agent_branch_configuration", target | {"branch_id": branch_id}
+            )
+            assert state["configuration"]["system_prompt"] == prompt
+        assert state["configuration"]["max_iterations"] == 7
+        assert state["configuration"]["communication_timeout"] == 13
+        assert await caller.call(handle, "agent_stop", run) == run
+        assert await caller.call(handle, "agent_stop", run) == run
+        await _reject(caller, handle, "agent_start", start, "STALE_AGENT_RUN")
+        await caller.call(handle, "agent_start", start | {"instance_id": "second"})
+        await _reject(caller, handle, "agent_stop", run, "STALE_AGENT_RUN")
+        await caller.call(handle, "agent_retire", target | {"finish": False})
+        await _reject(caller, handle, "agent_retire", target | {"finish": True}, "AGENT_BUSY")
+        await caller.call(handle, "agent_stop", target | {"instance_id": "second"})
+        await caller.call(handle, "agent_retire", target | {"finish": True})
+        assert (await caller.call(handle, "agent_get", target))["retirement_state"] == "retired"
+        await _reject(caller, handle, "agent_start", start, "AGENT_RETIRED")
+
+
+async def test_managed_core_consumes_pending_turn_after_restart_without_subject(tmp_path):
+    requests = []
+
+    async def model(request):
+        requests.append(await request.json())
+        return web.json_response({"choices": [{"message": {"content": "已完成"}}]})
+
+    app = web.Application()
+    app.router.add_post("/chat", model)
+    server = web.AppRunner(app)
+    await server.setup()
+    database = tmp_path / "core/core.sqlite3"
+    try:
+        await web.TCPSite(server, "127.0.0.1", 0).start()
+        distribution = _distribution(tmp_path, f"http://127.0.0.1:{server.addresses[0][1]}/chat")
+        async with _core_host(distribution) as (_, connect):
+            caller = await connect("operator", "peer")
+            handle = await caller.open(PATH)
+            result = await caller.call(handle, "agent_create", CREATE)
+            agent = result["agent_id"]
+            status = await caller.call(handle, "agent_get", {"agent_id": agent})
+            branch = {"agent_id": agent, "branch_id": status["default_branch_id"]}
+            state = await caller.call(handle, "agent_branch_configuration", branch)
+            change = {
+                **branch,
+                "expected_head": state["head_node_id"],
+                "request_id": "reconfigure",
+                "configuration": state["configuration"]
+                | {"system_prompt": "指定分支配置", "model_options": {"temperature": 0.3}},
+            }
+            updated = await caller.call(handle, "agent_branch_configure", change)
+            assert await caller.call(handle, "agent_branch_configure", change) == updated
+            await _reject(
+                caller,
+                handle,
+                "agent_branch_configure",
+                change | {"request_id": "stale"},
+                "BRANCH_HEAD_CONFLICT",
+            )
+        with open_core(database) as core:
+            target = core.messages.default_target(agent)
+            turn = core.messages.accept_external("test", target, Submission("request", "你好")).turn
+        async with _core_host(distribution) as (_, connect):
+            caller = await connect("operator", "peer")
+            handle = await caller.open(PATH)
+            assert await caller.call(handle, "agent_create", CREATE) == result
+            await caller.call(
+                handle,
+                "agent_start",
+                {"agent_id": agent, "instance_id": "run", "expected_revision": 0},
+            )
+            async with asyncio.timeout(5):
+                while (
+                    not requests
+                    or (await caller.call(handle, "agent_get", {"agent_id": agent}))["active_turns"]
+                ):
+                    await asyncio.sleep(0.01)
+    finally:
+        await server.cleanup()
+    assert len(requests) == 1
+    assert requests[0]["messages"][0]["content"] == "指定分支配置"
+    assert requests[0]["temperature"] == 0.3
+    assert requests[0]["tools"][0]["function"]["name"] == "info"
+    with open_core(database) as core:
+        assert core.messages.turn(agent, turn.turn_id).reply.text == "已完成"
+        assert core.agents.get(agent).instance_id is None
