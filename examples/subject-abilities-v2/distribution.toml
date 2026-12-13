@@ -134,8 +134,12 @@ agentconf_catalog = "/scheme/agentconf/default"
 agentconf_api_formats = ["openai.chat_completions", "openai.responses", "anthropic.messages"]
 
 [settings.core-abilities]
-workspace_tool_host = "subject"
 agentconf_mcp = true
+
+[settings.core-abilities.executors.subject]
+path = "/scheme/subject/workspace-tools"
+contract = "ghrah.subject.workspace-tools/v1"
+allowed_packages = ["ghrah.fs", "ghrah.shell"]
 
 [projections.observer.web-root]
 kind = "artifact"
@@ -177,7 +181,7 @@ to = "/data_dir"
 kind = "artifact"
 component = "ghrah-subject"
 artifact = "workspace-abilities"
-to = "/workspace_ability_root"
+to = "/executors/subject/artifact_root"
 
 [projections.core-abilities.ability-install-root]
 kind = "instance-path"

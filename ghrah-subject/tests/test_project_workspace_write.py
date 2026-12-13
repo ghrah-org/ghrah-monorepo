@@ -375,7 +375,7 @@ async def test_workspace_request_is_a_new_execution(tmp_path, forwarded):
         async def update(**policy):
             project = {"project_id": agent["project_id"]}
             listing = await call("project/workspace-list", project)
-            mount = listing["items"][0]
+            mount = next(row for row in listing["items"] if row["path"] == str(workspace))
             return await call(
                 "project/workspace-update",
                 {

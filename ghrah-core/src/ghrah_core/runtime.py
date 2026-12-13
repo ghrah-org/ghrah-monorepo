@@ -27,6 +27,7 @@ from ghrah_kernel.worker import connect_worker
 from .ability_management.service import SCHEME as ABILITY_SCHEME
 from .ability_management.service import AbilityManagement
 from .executor_registry import ACTION, EXECUTOR_CONTROL, ExecutorRegistry, fields, tool_ref
+from .host_artifacts import executor_publishers
 from .model import ChatModel
 
 _READ_INPUT = "read_human_input"
@@ -205,7 +206,7 @@ async def run() -> None:
                     can_answer=_has_answer_channel(identities, config["service_id"]),
                 )
                 registry = ExecutorRegistry(
-                    worker.caller, core.abilities.component_tools, config.get("executors", {})
+                    worker.caller, core.abilities.component_tools, executor_publishers(config)
                 )
 
                 def open_resource(context: ProviderContext, path: str) -> dict:

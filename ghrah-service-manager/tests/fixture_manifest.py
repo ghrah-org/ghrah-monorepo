@@ -128,8 +128,11 @@ def load_manifest(path: Path, *, environment: Mapping[str, str] | None = None) -
         current = providers[key].get("requires_ready", [])
         providers[key]["requires_ready"] = list(dict.fromkeys((*current, *_strings(requirements))))
     for settings in raw.get("settings", {}).values():
-        if isinstance(settings, dict) and isinstance(
-            root := settings.get("workspace_ability_root"), str
-        ):
+        if not isinstance(settings, dict):
+            continue
+        for executor in settings.get("executors", {}).values():
+            if isinstance(root := executor.get("artifact_root"), str):
+                executor["artifact_root"] = str((path.parent / root).resolve())
+        if isinstance(root := settings.get("workspace_ability_root"), str):
             settings["workspace_ability_root"] = str((path.parent / root).resolve())
     return _assemble_manifest(path, raw, providers, caller_modes, environment)

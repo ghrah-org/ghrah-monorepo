@@ -55,3 +55,34 @@ def host_packages(root: Path, *, allowed: frozenset[str]) -> list[dict]:
             }
         )
     return result
+
+
+def executor_publishers(config: dict) -> dict:
+    """从受信配置装配发布者，兼容显式包清单和带包名范围的制品目录。"""
+    sources = config.get("executors", {})
+    if not isinstance(sources, dict):
+        raise CoreError("INVALID_ARGUMENT", "执行器配置必须使用服务表")
+    publishers = {}
+    for service, source in sources.items():
+        if not isinstance(source, dict):
+            raise CoreError("INVALID_ARGUMENT", "执行器配置无效")
+        if "packages" in source:
+            publishers[service] = fields(source, "path", "contract", "packages")
+            continue
+        fields(source, "path", "contract", "artifact_root", "allowed_packages")
+        root, names = source["artifact_root"], source["allowed_packages"]
+        if (
+            not isinstance(root, str)
+            or not Path(root).is_absolute()
+            or not isinstance(names, list)
+            or not names
+            or not all(isinstance(name, str) and name for name in names)
+            or len(set(names)) != len(names)
+        ):
+            raise CoreError("INVALID_ARGUMENT", "执行器须提供绝对制品路径和明确的包名范围")
+        publishers[service] = {
+            "path": source["path"],
+            "contract": source["contract"],
+            "packages": host_packages(Path(root), allowed=frozenset(names)),
+        }
+    return publishers

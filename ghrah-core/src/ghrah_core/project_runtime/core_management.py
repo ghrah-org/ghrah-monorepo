@@ -28,6 +28,7 @@ from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
+from ghrah_core.host_artifacts import executor_publishers
 from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
 from ghrah_core.message_management import COMMIT, MessageProvider
 from ghrah_core.model import ChatModel
@@ -79,7 +80,7 @@ async def run() -> None:
         identities = StaticIdentityConfig.from_dict(config["identities"])
         database = Path(config["data_dir"]).resolve() / "core.sqlite3"
         with open_core(database) as core:
-            publishers = dict(config.get("executors", {}))
+            publishers = executor_publishers(config)
             if host := config.get("workspace_tool_host"):
                 if host in publishers:
                     raise ValueError("Workspace 执行器发布者重复配置")

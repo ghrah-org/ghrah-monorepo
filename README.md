@@ -185,7 +185,7 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v44，Subject 项目库使用 v14。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
 
-- 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
+- 正式发行版在 `settings.core-abilities.executors.subject` 中核准 Subject 的执行端点、契约和包名，按 `artifact_root` 指向的制品读取定义。Subject 将各宿主的可用成员合并发布，默认包含 FS 和 Shell。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 

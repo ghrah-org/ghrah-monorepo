@@ -129,15 +129,26 @@ class ExecutorRegistry:
     async def register(self, context: ProviderContext, args: dict) -> dict:
         """从 Kernel 上下文识别登记者，并验证目标句柄来自同一实例和契约。"""
         replace = isinstance(args, dict) and "expected_revision" in args
-        fields(args, "contract", "refs", "expected_revision") if replace else fields(
-            args, "contract", "refs"
-        )
+        query = isinstance(args, dict) and args.get("query") == "publication"
+        if query:
+            fields(args, "contract", "query")
+        elif replace:
+            fields(args, "contract", "refs", "expected_revision")
+        else:
+            fields(args, "contract", "refs")
         instance = self._registry.admitted(context.principal)
         if instance is None or instance.domain_id != context.caller_domain_id:
             raise CoreError("ACCESS_DENIED", "执行器调用域未获接纳")
         publisher = self._allowed[context.principal]
         if publisher.contract != args["contract"]:
             raise CoreError("ACCESS_DENIED", "执行器契约与核定配置不符")
+        if query:
+            host = self._hosts.get(context.principal)
+            revision = self._registry.revision(instance)
+            if host is None and revision:
+                raise CoreError("STALE_REFERENCE", "增量登记没有完整发布回执")
+            refs = host.offer.refs if host is not None else ()
+            return {"revision": revision, "refs": [asdict(ref) for ref in refs]}
         if not isinstance(args["refs"], list):
             raise CoreError("INVALID_ARGUMENT", "执行器成员须为完整引用列表")
         refs = tuple(tool_ref(item) for item in args["refs"])
@@ -198,8 +209,13 @@ class ExecutorRegistry:
         expected = args["expected_revision"]
         if host is None:
             host = _KernelHost(instance, offer, execute, plan)
-        elif type(expected) is int and expected == 0 and current == 1 and offer == host.offer:
-            # 初次发布回执丢失时可以原样重试，不能借重试恢复已撤回的成员。
+        elif (
+            type(expected) is int
+            and expected >= 0
+            and current == expected + 1
+            and offer == host.offer
+        ):
+            # 原样补领最近一次完整发布的回执。旧集合绝不能覆盖后续发布。
             return {"changed": False, "revision": current}
         previous = host.offer
         host.offer = offer

@@ -25,7 +25,8 @@ class WorkspaceHost:
         """发布本机文件系统的读取、分页和受管写入操作。"""
         return HostOffer(CONTRACT, (*READS, WRITE, REQUEST_WRITE))
 
-    def _prepare(self, call: HostCall) -> tuple[str, dict]:
+    def prepare(self, call: HostCall) -> tuple[str, dict]:
+        """核对受信身份并准备文件操作与 Shell 共用的运行范围。"""
         owner = call.caller_domain_id
         if not owner:
             raise CoreError("ACCESS_DENIED", "Workspace 调用缺少受信调用域")
@@ -39,7 +40,7 @@ class WorkspaceHost:
         """在申请写入审批前，先核对当前 Workspace 的文件权限。"""
         if call.ref == REQUEST_WRITE and call.approval is None:
             try:
-                owner, identity = self._prepare(call)
+                owner, identity = self.prepare(call)
                 return self.effects.file_write_ruling(owner, **identity, arguments=call.arguments)
             except (CoreError, SubjectError, ProviderFault) as exc:
                 if exc.code != "ACCESS_DENIED" or (
@@ -49,13 +50,13 @@ class WorkspaceHost:
                 return {"decision": "DENY", "reason": str(exc), "requestable": False}
         if call.ref != WRITE or call.approval is not None:
             raise CoreError("ACCESS_DENIED", "仅允许试算未批准的文件写入")
-        owner, identity = self._prepare(call)
+        owner, identity = self.prepare(call)
         return self.effects.file_write_plan(owner, **identity, arguments=call.arguments).value
 
     async def invoke(self, call: HostCall) -> JsonValue:
         """读取后复核归属，写入前复核原计划和当前权限。"""
         if call.ref in READS and call.approval is None:
-            owner, identity = self._prepare(call)
+            owner, identity = self.prepare(call)
             result = await self.effects.read_file_page(
                 owner,
                 **identity,
@@ -72,7 +73,7 @@ class WorkspaceHost:
             return result
         if call.ref not in (WRITE, REQUEST_WRITE) or call.approval is None:
             raise CoreError("ACCESS_DENIED", "文件成员或原调用批准无效")
-        owner, identity = self._prepare(call)
+        owner, identity = self.prepare(call)
         if isinstance(call.approval, DirectPlan):
             if call.ref != REQUEST_WRITE:
                 raise CoreError("ACCESS_DENIED", "旧版文件写入需要审批")

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import sqlite3
+from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 
 from ghrah.errors import CoreError
@@ -23,6 +24,9 @@ from . import agent_messages, appearance, room_attachments, room_chat, storage_s
 from .ability_choices import ACTION as ABILITY_CHOICES
 from .ability_choices import RESOURCE as ABILITY_RESOURCE
 from .ability_choices import read_choices
+from .ability_hosts import PUBLISH as PUBLISH_TOOLS
+from .ability_hosts import SCHEME as HOST_SCHEME
+from .ability_hosts import SubjectHosts
 from .agent_access import ACTION as RESOLVE_AGENT
 from .agent_access import CONTRACT as AGENT_ACCESS_CONTRACT
 from .agent_access import SCHEME as AGENT_ACCESS_SCHEME
@@ -45,13 +49,11 @@ from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
 from .template_protocol import TemplateProtocol, model_endpoint_names
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
-from .workspace_tools import PUBLISH as PUBLISH_TOOLS
-from .workspace_tools import SCHEME as WORKSPACE_TOOL_SCHEME
-from .workspace_tools import WorkspaceTools
+from .workspace_tools import workspace_hosts
 from .workspaces import WorkspacePathError
 
 SCHEMES = [
-    WORKSPACE_TOOL_SCHEME,
+    HOST_SCHEME,
     {
         "name": "project",
         "contract": "ghrah.projects/v1",
@@ -86,7 +88,7 @@ HTTP_ROOT = "/api/subject/project"
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
 
-async def run() -> None:
+async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None = None) -> None:
     """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
     async with connect_worker() as worker:
         config = worker.configuration
@@ -223,7 +225,7 @@ async def run() -> None:
                 if agent_routes
                 else None,
             )
-            tools = WorkspaceTools(
+            tools = workspace_hosts(
                 worker.caller,
                 protocol.workspace_effects,
                 protocol.agent_access,
@@ -245,11 +247,11 @@ async def run() -> None:
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]["name"]
                 if (
-                    scheme == WORKSPACE_TOOL_SCHEME["name"]
+                    scheme == HOST_SCHEME["name"]
                     and path == "/"
                     and tools.permits(context.principal)
                 ):
-                    resource = WORKSPACE_TOOL_SCHEME["name"]
+                    resource = HOST_SCHEME["name"]
                 elif scheme == "agent-templates" and path == "/":
                     resource = TEMPLATE_RESOURCE
                 elif scheme in ("project", AGENT_ACCESS_SCHEME):
@@ -265,9 +267,9 @@ async def run() -> None:
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
                 try:
-                    if scheme == WORKSPACE_TOOL_SCHEME["name"]:
+                    if scheme == HOST_SCHEME["name"]:
                         actions = sorted(
-                            set(WORKSPACE_TOOL_SCHEME["actions"]) & set(grant["allowed_actions"])
+                            set(HOST_SCHEME["actions"]) & set(grant["allowed_actions"])
                         )
                     elif scheme == AGENT_ACCESS_SCHEME:
                         actions = (
@@ -319,11 +321,18 @@ async def run() -> None:
             async def invoke(
                 context: ProviderContext, action: str, arguments: dict
             ) -> ProviderResult:
-                if action in WORKSPACE_TOOL_SCHEME["actions"]:
+                if action in HOST_SCHEME["actions"]:
                     try:
                         return await tools.invoke(context, action, arguments)
-                    except (CoreError, SubjectError) as exc:
-                        raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                    except (CoreError, SubjectError, ProviderFault) as exc:
+                        if isinstance(exc, ProviderFault) and exc.effect != "NO_EFFECT":
+                            raise
+                        if isinstance(exc, CoreError) and exc.effect_unknown:
+                            raise ProviderFault(exc.code, str(exc)) from exc
+                        code = exc.code
+                        if code in ("WORKSPACE_UNAVAILABLE", "STORAGE_UNAVAILABLE"):
+                            code = "TOOL_UNAVAILABLE"
+                        raise ProviderFault(code, str(exc), effect="NO_EFFECT") from exc
                 if action == PUBLISH_TOOLS:
                     if context.principal != config["administrator"]:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
@@ -499,12 +508,15 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )
-            recovery = asyncio.create_task(protocol.recover())
-            try:
-                await provider.serve()
-            finally:
-                recovery.cancel()
-                await asyncio.gather(recovery, return_exceptions=True)
+            async with asyncio.TaskGroup() as tasks:
+                recovery = tasks.create_task(protocol.recover())
+                manager = tasks.create_task(manage_hosts(tools)) if manage_hosts else None
+                try:
+                    await provider.serve()
+                finally:
+                    recovery.cancel()
+                    if manager is not None:
+                        manager.cancel()
 
 
 if __name__ == "__main__":
