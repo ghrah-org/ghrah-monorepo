@@ -63,6 +63,8 @@ export function packageCard(group: PackageGroup, state: CardState) {
       h("span", { class: "ability-package-id" }, [
         h("span", { class: "ability-package-titleline" }, [
           h("span", { class: "ability-package-title" }, title), pill(label),
+          multi ? group.versions.some((v) => v.effects) && pill("含副作用")
+            : primary?.effects && pill(primary.effectsEnabled ? "副作用已启用" : "副作用未启用", !primary.effectsEnabled),
           problem && pill(issueLabel(problem), true),
         ]),
         h("span", { class: "ability-package-sub" }, [
@@ -85,6 +87,7 @@ export function packageCard(group: PackageGroup, state: CardState) {
             onClick: () => state.toggleVersion(group.full_name, version.version),
           }, [
             h("span", { class: "ability-version-name" }, version.version),
+            version.effects && pill(version.effectsEnabled ? "副作用已启用" : "副作用未启用", !version.effectsEnabled),
             version.is_latest && pill("最新安装版本"),
             version.problem && pill(issueLabel(version.problem), true),
             h("span", { class: "ability-version-meta" },

@@ -107,7 +107,9 @@ class AbilityAccess:
 
     def managed_declarable(self, ref: ToolRef) -> bool:
         """核对 Core 是否认可该版本的受管工具声明。"""
-        return ref in self._managed_declarations or self.registry.declares(ref)
+        return ref in self._managed_declarations or (
+            self.registry.declares(ref) and self.registry.permitted(ref)
+        )
 
     def trusted_managed(self, ref: ToolRef) -> bool:
         """检查当前是否装配经验证的受管入口。"""

@@ -199,11 +199,33 @@ export const catalogStyles = `
     gap: var(--spacing-2);
   }
 
+  .ability-host, .ability-host-policy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-2);
+    padding: 0.625rem 0.75rem;
+    background: var(--color-surface-2);
+    border-radius: var(--radius-md);
+    font-size: var(--font-ui-note);
+  }
+
+  .ability-host-meta, .ability-host-policy p, .ability-host-policy div {
+    width: 100%;
+    margin: 0;
+    color: var(--color-text-muted);
+  }
+
+  .ability-host-policy { margin-bottom: var(--spacing-2); }
+  .ability-host strong { font-size: var(--font-ui-body); color: var(--color-text); }
   .ability-section-head {
     display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    min-width: 0;
     align-items: center;
     gap: 0.375rem;
-    margin-top: 0.5rem;
+    margin: 0;
     padding: 0.375rem 0.25rem;
     border: none;
     border-radius: var(--radius-md);

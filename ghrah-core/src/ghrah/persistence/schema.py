@@ -36,7 +36,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -146,6 +146,17 @@ SCHEMA = (
         parameters TEXT NOT NULL,
         PRIMARY KEY (package, version, member),
         FOREIGN KEY (package, version) REFERENCES ability_packages(package, version)
+    )
+    """,
+    """
+    CREATE TABLE ability_host_settings (
+        principal TEXT NOT NULL,
+        contract TEXT NOT NULL,
+        package TEXT NOT NULL,
+        version TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        PRIMARY KEY (principal, contract, package, version),
+        CHECK ((package = '') = (version = ''))
     )
     """,
     """

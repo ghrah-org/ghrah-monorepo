@@ -27,7 +27,7 @@ from ghrah.ability.host import (
 from ghrah.ability.package.definition import AbilityDefinition
 from ghrah.ability.package.sources import PackageVersion, capture_packages
 from ghrah.ability.records import JsonValue, ToolRef, encode_tool_json
-from ghrah.ability.requests import check_ruling
+from ghrah.ability.requests import OPERATION_REQUEST, check_ruling
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.tool_approval import DirectPlan, ExecutionPlan
 from ghrah.errors import CoreError
@@ -78,6 +78,7 @@ class AbilityRegistry:
         self._verified: dict[ExecutorInstance, set[tuple[str, str]]] = {}
         self._definitions: dict[ToolRef, OperationContract] = {}
         self._versions: dict[tuple[str, str], PackageVersion] = {}
+        self._sources: dict[tuple[str, str], ComponentAbility] = {}
         self._admitted: dict[str, tuple[ExecutorInstance, bool]] = {}
         self._executors: dict[ToolRef, HostRoute] = {}
         self._revisions: dict[ExecutorInstance, int] = {}
@@ -132,6 +133,7 @@ class AbilityRegistry:
         activated = not definitions.keys() <= self._definitions.keys()
         self._definitions.update(definitions)
         self._versions[(source.package, source.version)] = row
+        self._sources[(source.package, source.version)] = source
         return installed or activated
 
     def declare_local(
@@ -309,7 +311,7 @@ class AbilityRegistry:
     def resolve(self, ref: ToolRef) -> HostRoute:
         """按精确版本解析，禁止转投其他宿主或本地处理器。"""
         route = self._executors.get(ref)
-        if route is None:
+        if route is None or not self.permitted(ref):
             raise CoreError("TOOL_UNAVAILABLE", "组件工具当前没有执行器")
         return route
 
@@ -344,7 +346,81 @@ class AbilityRegistry:
 
     def online(self, ref: ToolRef) -> bool:
         """检查精确成员是否有活动执行器。"""
-        return ref in self._executors
+        return ref in self._executors and self.permitted(ref)
+
+    def permitted(self, ref: ToolRef) -> bool:
+        """受托服务的发布不直接授予副作用执行权。"""
+        item = self._definitions.get(ref)
+        if item is None or item.principal not in self._delegations:
+            return True
+        return self._catalog.host_enabled(item.principal, item.contract) and (
+            not item.effectful
+            or self._catalog.host_enabled(item.principal, item.contract, ref.package, ref.version)
+        )
+
+    def configure_host(
+        self, principal: str, contract: str, enabled: bool, effects_for: dict | None
+    ) -> bool:
+        """仅由 Core 管理端启停受托宿主，或核准其指定包版本的副作用。"""
+        if (
+            not isinstance(principal, str)
+            or not isinstance(contract, str)
+            or type(enabled) is not bool
+        ):
+            raise CoreError("INVALID_ARGUMENT", "宿主配置无效")
+        scope = self._delegations.get(principal)
+        if scope is None or scope.contract != contract:
+            raise CoreError("ACCESS_DENIED", "不是当前可管理的受托宿主")
+        package = version = ""
+        if effects_for is not None:
+            if not isinstance(effects_for, dict) or effects_for.keys() != {"package", "version"}:
+                raise CoreError("INVALID_ARGUMENT", "须指定精确的副作用包版本")
+            package, version = effects_for["package"], effects_for["version"]
+            ToolRef(package, version, "profile")
+            source = self._sources.get((package, version))
+            if not source or source.principal != principal or not source.requests:
+                raise CoreError("ACCESS_DENIED", "该版本没有可由此宿主管理的副作用")
+        return self._catalog.set_host_enabled(principal, contract, package, version, enabled)
+
+    def component_hosts(self) -> dict[str, dict]:
+        """读取服务主体及其执行范围。已接纳与已发布分别统计。"""
+        hosts = {}
+        for source in self._sources.values():
+            hosts[source.principal] = {"contract": source.contract, "kind": "component"}
+        for principal, scope in self._delegations.items():
+            hosts[principal] = {
+                "contract": scope.contract,
+                "kind": "delegated",
+                "enabled": self._catalog.host_enabled(principal, scope.contract),
+                "namespaces": sorted(scope.namespaces),
+                "packages": sorted(scope.packages),
+            }
+        for principal, host in hosts.items():
+            host.update(
+                principal=principal, online=self.admitted(principal) is not None, published=0
+            )
+        for route in self._executors.values():
+            if route.instance.principal in hosts:
+                hosts[route.instance.principal]["published"] += 1
+        return hosts
+
+    def component_policy(self, package: str, version: str) -> dict | None:
+        """读取指定组件版本的来源及受托效果，独立于宿主总开关。"""
+        source = self._sources.get((package, version))
+        if source is None:
+            return None
+        owner = source.principal
+        if owner not in self._delegations or not source.requests:
+            return {"host": owner}
+        definition = self._versions[package, version].definition
+        assert definition is not None
+        return {
+            "host": owner,
+            "effects": {
+                member: list(definition.operations[member].effects) for member, _ in source.requests
+            },
+            "effects_enabled": self._catalog.host_enabled(owner, source.contract, package, version),
+        }
 
     def permits_turn_completion(self, ref: ToolRef) -> bool:
         """只允许发行配置明确核准的成员代表本次调用请求完成。"""
@@ -374,8 +450,8 @@ class AbilityRegistry:
         self, ref: ToolRef, address: ManagedCallAddress, arguments: dict[str, JsonValue]
     ) -> dict:
         """请求试算并核对计划回执，保持原逻辑调用地址。"""
-        route = self._executors.get(ref)
-        if route is None or route.plan is None or not self.requires_plan(ref):
+        route = self.resolve(ref)
+        if route.plan is None or not self.requires_plan(ref):
             raise CoreError("TOOL_UNAVAILABLE", "组件工具当前没有计划入口")
         try:
             result = await route.plan(ref, address, arguments)
@@ -384,8 +460,21 @@ class AbilityRegistry:
         self._require_current(ref, route)
         if not isinstance(result, dict):
             raise CoreError("INVALID_TOOL_OUTPUT", "执行器计划必须是 JSON 对象")
-        if self.request_kind(ref) is not None:
-            return check_ruling(result)
+        kind = self.request_kind(ref)
+        if kind is not None:
+            ruling = check_ruling(result, generic=kind == OPERATION_REQUEST)
+            if kind == OPERATION_REQUEST and ruling.get("requestable"):
+                # 身份与效果取自核定的来源和定义，不接受执行器代填。
+                definition = self._versions[ref.package, ref.version].definition
+                assert definition is not None
+                plan = {
+                    **ruling["plan"],
+                    "principal": route.instance.principal,
+                    "operation": f"{ref.package}@{ref.version}/{ref.member}",
+                    "effects": list(definition.operations[ref.member].effects),
+                }
+                return {**ruling, "plan": plan}
+            return ruling
         identifier(result.get("plan_id"), "工具计划标识")
         return result
 
@@ -441,7 +530,7 @@ class AbilityRegistry:
         return result
 
     def _require_current(self, ref: ToolRef, route: HostRoute, *, effectful: bool = False) -> None:
-        if self._executors.get(ref) is not route:
+        if self._executors.get(ref) is not route or not self.permitted(ref):
             if effectful:
                 raise CoreError("TOOL_EFFECT_UNKNOWN", "执行期间宿主已撤回，效果无法核验")
             raise CoreError("TOOL_UNAVAILABLE", "组件工具的执行器已被撤回或替换")

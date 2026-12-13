@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ghrah.ability.declarations import ComponentAbility
 from ghrah.ability.package.definition import AbilityDefinition, definition_from_data
 from ghrah.ability.records import encode_tool_json
+from ghrah.ability.requests import OPERATION_REQUEST
 from ghrah.errors import CoreError
 
 _NAME = r"[a-z][a-z0-9_-]*"
@@ -27,7 +28,7 @@ def _names(values: object, *, packages: bool) -> frozenset[str]:
 
 @dataclass(frozen=True, slots=True)
 class DefinitionDelegation:
-    """服务可在指定命名空间或精确包名下登记自己的只读操作。"""
+    """发行方限制登记范围，Core 管理受托服务的执行许可。"""
 
     contract: str
     namespaces: frozenset[str]
@@ -72,16 +73,30 @@ class DefinitionDelegation:
         if identity.namespace not in self.namespaces and identity.full_name not in self.packages:
             raise CoreError("ACCESS_DENIED", "能力包不在组件受托的命名范围内")
         if definition.origin != "source" or any(
-            op.effects or op.permissions.get("require_hitl") or not op.expose or op.mcp
+            op.permissions.get("require_hitl") or not op.expose or op.mcp
             for op in definition.operations.values()
         ):
-            raise CoreError("ACCESS_DENIED", "委派只允许公开的只读操作")
+            raise CoreError("ACCESS_DENIED", "委派只允许公开且不依赖旧审批的原生操作")
+        readonly = []
+        requests = []
+        for member, op in definition.operations.items():
+            if not op.effects:
+                readonly.append(member)
+                continue
+            if (
+                len(set(op.effects)) != len(op.effects)
+                or "agent:turn_completion" in op.effects
+                or any(not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", name) for name in op.effects)
+            ):
+                raise CoreError("ACCESS_DENIED", "操作效果重复、无效或由 Core 保留")
+            requests.append((member, OPERATION_REQUEST))
         source = ComponentAbility(
             identity.full_name,
             identity.version,
             "sha256:" + hashlib.sha256(raw).hexdigest(),
             principal,
             self.contract,
-            tuple(definition.operations),
+            tuple(readonly),
+            requests=tuple(requests),
         )
         return source, definition

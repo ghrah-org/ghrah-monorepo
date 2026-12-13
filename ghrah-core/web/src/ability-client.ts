@@ -20,6 +20,9 @@ export interface Member {
 }
 
 export interface PackageVersion {
+  host: string;
+  effects?: Record<string, string[]>;
+  effectsEnabled: boolean;
   version: string;
   origin: "builtin" | "installed" | "component";
   operations: string[];
@@ -28,6 +31,27 @@ export interface PackageVersion {
   lock_state: string;
   is_latest: boolean;
   shadowed_builtin: boolean;
+}
+
+export interface AbilityHost {
+  principal: string;
+  kind: "builtin" | "installed" | "component" | "delegated";
+  contract?: string;
+  online?: boolean;
+  published?: number;
+  enabled: boolean;
+  scope: string[];
+}
+
+export function hostName(host: AbilityHost): string {
+  if (host.kind === "builtin") return "CoreHost";
+  if (host.kind === "installed") return "PackageHost";
+  try {
+    const identity: unknown = JSON.parse(host.principal);
+    if (Array.isArray(identity) && identity.length === 2 && identity[0] === "ghrah"
+      && typeof identity[1] === "string") return identity[1];
+  } catch { /* 自定义主体直接显示登记标识。 */ }
+  return host.principal;
 }
 
 export interface PackageGroup {
@@ -125,7 +149,14 @@ function version(value: unknown): PackageVersion {
   if ((row.origin !== "builtin" && row.origin !== "installed" && row.origin !== "component") || !Array.isArray(row.operations)
     || !Array.isArray(row.skills) || typeof row.is_latest !== "boolean"
     || typeof row.shadowed_builtin !== "boolean") throw new TypeError("能力版本无效");
+  if (row.effects !== undefined && typeof row.effects_enabled !== "boolean") {
+    throw new TypeError("缺少副作用许可状态");
+  }
   return {
+    host: text(row.host),
+    effects: row.effects === undefined ? undefined : Object.fromEntries(
+      Object.entries(record(row.effects)).map(([member, names]) => [member, strings(names)])),
+    effectsEnabled: row.effects_enabled === true,
     version: text(row.version), origin: row.origin, operations: row.operations.map(text),
     skills: row.skills.map(text), problem: row.problem === null ? null : text(row.problem),
     lock_state: text(row.lock_state), is_latest: row.is_latest, shadowed_builtin: row.shadowed_builtin,
@@ -143,13 +174,30 @@ function group(value: unknown): PackageGroup {
   };
 }
 
+function parseHost(value: unknown): AbilityHost {
+  const row = record(value);
+  const kind = row.kind;
+  if (kind === "builtin" || kind === "installed") {
+    return { principal: text(row.principal), kind, enabled: true, scope: [] };
+  }
+  if ((kind !== "delegated" && kind !== "component") || typeof row.online !== "boolean"
+    || typeof row.published !== "number" || !Number.isSafeInteger(row.published) || row.published < 0
+    || (kind === "delegated" && typeof row.enabled !== "boolean")) throw new TypeError("宿主状态无效");
+  return {
+    principal: text(row.principal), kind, contract: text(row.contract), online: row.online, published: row.published,
+    enabled: kind === "component" || row.enabled === true,
+    scope: kind === "component" ? [] :
+      [...strings(row.namespaces).map((name) => name + ".*"), ...strings(row.packages)],
+  };
+}
+
 function groups(value: unknown) {
   const row = record(value);
   if (row.format !== "ghrah.ability-control.package-groups.v1" || row.scope !== "distribution"
-    || typeof row.installed_available !== "boolean" || !Array.isArray(row.groups)) {
+    || typeof row.installed_available !== "boolean" || !Array.isArray(row.groups) || !Array.isArray(row.hosts)) {
     throw new TypeError("能力包组目录无效");
   }
-  return { groups: row.groups.map(group), installed: row.installed_available };
+  return { groups: row.groups.map(group), installed: row.installed_available, hosts: row.hosts.map(parseHost) };
 }
 
 function agent(value: unknown): Agent {

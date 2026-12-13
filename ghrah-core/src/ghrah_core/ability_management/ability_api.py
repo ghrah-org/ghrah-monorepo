@@ -17,6 +17,7 @@ ACTIONS = (
     "catalog_member",
     "catalog_profile",
     "catalog_reload",
+    "ability_host_configure",
     "agent_list",
     "ability_inspect",
     "ability_grant",
@@ -52,6 +53,7 @@ class AbilityApi:
             "catalog_member": self.catalog_member,
             "catalog_profile": self.catalog_profile,
             "catalog_reload": self.catalog_reload,
+            "ability_host_configure": self.configure_host,
             "agent_list": self.agent_list,
             "ability_inspect": self.inspect,
             "ability_grant": self.grant,
@@ -99,6 +101,15 @@ class AbilityApi:
     def catalog_groups(self) -> ProviderResult:
         """读取按 v0.2 wire 分组的版本、Operation 和 Skill。"""
         return _result(self._library.groups())
+
+    def configure_host(
+        self, *, principal: str, contract: str, enabled: bool, effects_for: dict | None
+    ) -> ProviderResult:
+        """修改受托宿主的运行许可，不替代 Agent 授权或单次执行申请。"""
+        changed = self._core.abilities.registry.configure_host(
+            principal, contract, enabled, effects_for
+        )
+        return _result({"enabled": enabled}, changed)
 
     def catalog_member(self, *, ref: dict) -> ProviderResult:
         """读取单个成员的完整契约和装配状态。"""

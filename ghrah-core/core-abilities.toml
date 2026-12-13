@@ -13,6 +13,7 @@ module = "ghrah_core.project_runtime.core_management"
 contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "ability_host_configure",
     "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind",
     "ability_unbind", "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish",
     "import_abort",
@@ -62,6 +63,7 @@ node = "core.ability-management"
 scheme = "ability"
 
 [observer.web.routes]
+ability-host-configure = { method = "POST", path = "/api/core/ability/ability-host-configure", action = "ability_host_configure" }
 catalog-groups = { method = "POST", path = "/api/core/ability/catalog-groups", action = "catalog_groups" }
 catalog-member = { method = "POST", path = "/api/core/ability/catalog-member", action = "catalog_member" }
 catalog-profile = { method = "POST", path = "/api/core/ability/catalog-profile", action = "catalog_profile" }

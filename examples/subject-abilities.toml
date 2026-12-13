@@ -229,6 +229,7 @@ subject = "observer"
 resource = "core-abilities"
 actions = [
     "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
+    "ability_host_configure",
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind", "ability_bindings", "ability_bindings_replace",
     "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
 ]

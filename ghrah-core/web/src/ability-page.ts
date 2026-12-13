@@ -1,7 +1,7 @@
 import type { ObserverHost, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
 import type { PropType, WatchSource } from "vue";
 import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import type { Access, Agent, JsonObject, Member, PackageGroup, PackageVersion, ToolRef } from "./ability-client.ts";
+import type { AbilityHost, Access, Agent, JsonObject, Member, PackageGroup, PackageVersion, ToolRef } from "./ability-client.ts";
 import { abilityClient, memberKey } from "./ability-client.ts";
 import Catalog from "./catalog.ts";
 import ImportDialog from "./import-dialog.ts";
@@ -41,6 +41,7 @@ export default defineComponent({
     const importNotice = ref("");
     let importTrigger: HTMLButtonElement | undefined;
     const groups = shallowRef<PackageGroup[]>([]);
+    const hosts = shallowRef<AbilityHost[]>([]);
     const installed = ref(false);
     const expandedGroups = ref(new Set<string>());
     const expandedVersions = ref(new Set<string>());
@@ -104,6 +105,7 @@ export default defineComponent({
               && group.versions.some((version) => expandedVersions.value.has(versionKey(group.full_name, version.version)))),
           ).map((group) => group.full_name));
           groups.value = snapshot.groups;
+          hosts.value = snapshot.hosts;
           installed.value = snapshot.installed;
           revision.value += 1;
           const current = member.value;
@@ -279,7 +281,11 @@ export default defineComponent({
         error.value && h("p", { role: "alert", class: "ability-error" }, error.value),
         importNotice.value && h("p", { role: "status", class: "ability-import-notice" }, importNotice.value),
         h(Catalog, {
-          groups: groups.value, installed: installed.value,
+          groups: groups.value, hosts: hosts.value, installed: installed.value,
+          configure: (host: AbilityHost, enabled: boolean, target: { package: string; version: string } | null) =>
+            run("ability-host-configure", {
+              principal: host.principal, contract: host.contract!, enabled, effects_for: target,
+            }, loadCatalog),
           refreshing: busy.value || catalogLoading.value, pending: catalogLoading.value,
           refresh: () => run("catalog-reload", {}, loadCatalog),
           importPackage: importLimit.value > 0 ? (event: MouseEvent) => {

@@ -1,10 +1,10 @@
 import { defineComponent, h, ref } from "vue";
 import type { PropType } from "vue";
-import type { ApprovalAnswer, WorkspaceShellInput, WorkspaceWriteInput } from "./human-input-data.ts";
+import type { ApprovalAnswer, ApprovalInput } from "./human-input-data.ts";
 
 export const WorkspaceApproval = defineComponent({
   props: {
-    request: { type: Object as PropType<WorkspaceWriteInput | WorkspaceShellInput>, required: true },
+    request: { type: Object as PropType<ApprovalInput>, required: true },
     canRespond: Boolean,
     respond: { type: Function as PropType<(approval: ApprovalAnswer) => Promise<void>>, required: true },
   },
@@ -33,14 +33,24 @@ export const WorkspaceApproval = defineComponent({
     return () => {
       const request = props.request;
       const shell = request.kind === "workspace_shell";
+      const operation = request.kind === "operation_request";
       const requested = !shell && request.request_reason !== undefined;
-      const action = shell ? "执行" : "写入";
+      const action = shell || operation ? "执行" : "写入";
       return h("section", {
         class: "room-human-input",
-        "aria-label": requested ? "Workspace 文件写入申请" :
+        "aria-label": operation ? "工具执行申请" : requested ? "Workspace 文件写入申请" :
           shell ? "审批 Workspace Shell 执行" : "审批 Workspace 文件写入",
       }, [
-        ...(shell ? [
+        ...(operation ? [
+          h("strong", ["申请执行 ", h("code", request.operation)]),
+          h("p", ["服务 ", h("code", request.principal)]),
+          h("p", ["声明效果 ", h("code", request.effects.join("、") || "无")]),
+          h("p", ["目标 ", h("span", request.target)]),
+          h("p", ["影响 ", h("span", request.impact)]),
+          h("p", ["宿主限制 ", h("span", request.reason)]),
+          h("p", ["Agent 申请理由 ", h("span", request.request_reason)]),
+          h("p", ["有效期至 ", new Date(request.expires_at * 1000).toLocaleString()]),
+        ] : shell ? [
           h("pre", { "aria-label": "Shell 命令" }, request.command),
           h("p", ["工作目录 ", h("code", request.cwd)]),
           h("p", ["读取范围 ", h("code", request.read_roots.join("、"))]),
@@ -57,7 +67,7 @@ export const WorkspaceApproval = defineComponent({
         ]),
         props.canRespond && h("div", { class: "project-agent-actions" }, [
           h("button", { type: "button", disabled: busy.value || done.value, onClick: () => void submit(true) },
-            requested ? "允许本次写入" : `批准${action}`),
+            requested ? `允许本次${action}` : `批准${action}`),
           h("button", { type: "button", disabled: busy.value || done.value, onClick: () => void submit(false) },
             `拒绝${action}`),
         ]),

@@ -6,6 +6,7 @@ from typing import Any
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import ToolRef
+from ghrah.ability.requests import OPERATION_REQUEST
 from ghrah.agents.ask import ASK, ASK_KIND, check_questions
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall
@@ -70,9 +71,12 @@ async def prepare_input(
     prompt = await registry.plan(invocation.ref, address, invocation.arguments)
     if request_kind:
         ruling = prompt
+        changed = (
+            "OPERATION_PLAN_CHANGED" if kind == OPERATION_REQUEST else "WORKSPACE_PLAN_CHANGED"
+        )
         if ruling["decision"] == "ALLOW":
             if approval is not None:
-                raise CoreError("WORKSPACE_PLAN_CHANGED", "等待期间执行策略已变化")
+                raise CoreError(changed, "等待期间执行策略已变化")
             return DirectPlan(ruling["plan_id"])
         if not ruling["requestable"] or not invocation.request_reason:
             return {
@@ -90,7 +94,7 @@ async def prepare_input(
             authorize()
             await _require_channel(check, kind)
         elif prompt != decision["prompt"]:
-            raise CoreError("WORKSPACE_PLAN_CHANGED", "申请计划已变化")
+            raise CoreError(changed, "申请计划已变化")
     if approval is None:
         return InputRequest(kind, prompt)
     if prompt["plan_id"] != approval.plan_id:

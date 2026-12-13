@@ -25,3 +25,22 @@ test("写入申请分开显示宿主限制和不受信的模型理由，兼容�
   assert.match(html, /允许本次写入/);
   assert.match(await render(legacy), /批准写入/);
 });
+
+test("外部操作申请校验来源、影响和理由，以纯文本展示", async () => {
+  const request = {
+    kind: "operation_request", request_id: "r2", expires_at: 12345,
+    principal: "metrics", operation: "lab.metrics@1.1.0/save", effects: ["notes:write"],
+    target: "周报", impact: "<b>覆盖</b>", reason: "已发布", request_reason: "更新数据",
+  };
+  assert.ok(isHumanInput(request));
+  for (const invalid of [{ principal: "" }, { target: " " }, { impact: 5 }, { reason: null },
+    { request_reason: undefined }, { operation: "" }, { effects: [false] }]) {
+    assert.equal(isHumanInput({ ...request, ...invalid }), false);
+  }
+  const html = await renderToString(createSSRApp(WorkspaceApproval, {
+    request, canRespond: true, respond: async () => {},
+  }));
+  assert.match(html, /lab.metrics@1.1.0\/save.*notes:write.*周报.*&lt;b&gt;覆盖&lt;\/b&gt;/);
+  assert.match(html, /宿主限制.*已发布.*Agent 申请理由.*更新数据/);
+  assert.match(html, /允许本次执行.*拒绝执行/);
+});

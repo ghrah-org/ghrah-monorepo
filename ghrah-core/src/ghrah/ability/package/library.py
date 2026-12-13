@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ghrah.ability.builtin.core_host import BRANCH_INFO, CoreHost
+from ghrah.ability.builtin.core_host import BRANCH_INFO, CORE_PRINCIPAL, CoreHost
 from ghrah.ability.content import names, read_script_source, read_skill
 from ghrah.ability.execution.invocation import HostInvocation
 from ghrah.ability.execution.skill_process import run_script_process
@@ -174,10 +174,23 @@ class AbilityLibrary:
         return changed or packages_changed
 
     def groups(self) -> dict:
-        """读取旧版发行版范围的完整包组。"""
-        components = self._core.abilities.registry.versions()
+        """在包组读面逐版本标明提供方，保留尚未交付定义的受托宿主。"""
+        registry = self._core.abilities.registry
+        components = registry.versions()
         rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
-        return package_groups(self._available, rows.values())
+        groups = package_groups(self._available, rows.values())
+        hosts = registry.component_hosts()
+        for group in groups["groups"]:
+            for version in group["versions"]:
+                policy = registry.component_policy(group["full_name"], version["version"])
+                if policy is not None:
+                    version.update(policy)
+                    continue
+                kind = version["origin"]
+                owner = CORE_PRINCIPAL if kind == "builtin" else "local:package"
+                hosts.setdefault(owner, {"principal": owner, "kind": kind})
+                version["host"] = owner
+        return {**groups, "hosts": list(hosts.values())}
 
     def _version(self, package: str, version: str) -> PackageVersion | None:
         return self._core.abilities.registry.version(package, version) or self._rows.get(
@@ -194,7 +207,12 @@ class AbilityLibrary:
             return None
         access = self._core.abilities
         registered = access.catalog.has_member(ref)
-        healthy = registered and row.problem is None and row.digest is not None
+        healthy = (
+            registered
+            and row.problem is None
+            and row.digest is not None
+            and access.registry.permitted(ref)
+        )
         conversation = healthy and access.conversation_available(ref)
         has_tool_entry = op is not None and op.expose
         executable = healthy and access.executor_registered(ref)

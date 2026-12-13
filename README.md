@@ -179,7 +179,7 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 若任一动作返回 `json_fragment`，保持原查询参数和返回的 `through`，将 `next_offset` 作为下一次的 `offset`。直到 `next_offset` 为空，再拼接片段并解析 JSON。
 
-### 让受托服务登记自己的只读操作
+### 让受托服务登记能力并在 Core 管理宿主
 
 发行版可为独立服务指定命名空间或完整包名。以下示例允许已装配的 `metrics` 服务在 Core 启动后提交 `lab` 下的定义。默认发行版未启用这个测试服务。
 
@@ -195,16 +195,23 @@ executor_target = "core-abilities"
 
 服务需要绑定上述端点，提供生命周期动作 `publish_executor`。发行配置将 Core 的 `declare_ability`、`register_executor` 分别授权给服务，将服务的 `execute` 授权给 Core。服务收到发布通知后，依次调用 `/scheme/ability/default` 上的两个动作。
 
-1. `declare_ability` 接收 `contract` 与 `definition`。后者是解析后的 v2 定义对象，按紧凑 JSON 编码最多 32 KiB。只接受公开、无副作用且无需审批的外部 Operation。操作路径仍按包内成员格式填写，Core 不加载该路径。返回包名、版本、定义摘要和变更标记。
+1. `declare_ability` 接收 `contract` 与 `definition`。后者是解析后的 v2 定义对象，按紧凑 JSON 编码最多 32 KiB。仅接受公开的原生外部 Operation。可以混合只读成员和声明了 `effects` 的成员。保留的 `agent:turn_completion`、旧 `require_hitl` 和申请成员的同名业务参数 `request_reason` 会使整包登记失败。操作路径仍按包内成员格式填写，Core 不加载该路径。返回包名、版本、定义摘要和变更标记。
 2. `register_executor` 接收 `contract`、`refs` 和 `expected_revision`。首次从零发布完整的可用成员，Agent 仍需单独授权和绑定。服务或 Core 重启后先重新提交原定义，再发布可用成员。
 
 若只核准单个包，可以使用 `delegation = { packages = ["lab.metrics"] }`。共享的 `ghrah` 命名空间只允许逐包核准，Core 内建包和 MCP 快照身份不可委派。定义内容、来源或契约有变更时需使用新版本。示例见[独立测试宿主](ghrah-service-manager/tests/metrics_host_fixture.py)。
+
+在系统设置的 **Ability 配置** 中按宿主展开包组。宿主以 Core 接纳的服务主体为管理边界。一个 Subject 进程合并发布的操作显示在同一个服务下。内建能力和安装目录分别归入 CoreHost 和 PackageHost。
+
+- 受托服务默认可用，副作用成员按包版本默认关闭。展开具体版本，核对成员和效果，选择「启用本版本副作用」，再按需授予 Agent。新版本须另行启用。停用宿主会同时阻止读写，保留已有许可和 Agent 绑定，不终止服务进程。
+- 管理动作 `ability_host_configure` 只应授予受信管理端。参数包括目录返回的 `principal`、`contract`、布尔值 `enabled` 和 `effects_for`。后者为 `null` 时设置宿主开关，为 `{"package":"lab.metrics","version":"1.1.0"}` 时设置该版本的副作用许可。
+- 发布有副作用的成员还要向 Core 开放 `plan`。宿主先无效果裁定，允许时可直接执行。拒绝时给出 `reason` 与 `requestable`。可申请时还需提供 `plan`，仅含 `plan_id`、目标 `target` 和影响 `impact`。只有 Agent 明确提供 `request_reason` 才会在可用的 Room 等待用户决定。批准仅针对这次调用，恢复时重新核对权限和计划。
+- 启用副作用意味着信任组件正确声明效果并执行资源权限检查。宿主只应向有权处置该资源的 Room 开放申请。进程隔离和系统资源权限由部署方配置。
 
 ### Subject 项目与数据库
 
 项目应用仍通过 Subject 的 `/scheme/project/default` 管理 Agent。Subject 保存项目归属、模板版本和显示名称，并通过 `/scheme/agent/default` 创建和配置 Agent。项目工作进程由 Init 启停。Core、Subject、服务管理器和发行清单需要配套使用。
 
-v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v44，Subject 项目库使用 v14。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
+v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v45，Subject 项目库使用 v14。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
 
 - 正式发行版在 `settings.core-abilities.executors.subject` 中核准 Subject 的执行端点、契约和包名，按 `artifact_root` 指向的制品读取定义。Subject 将各宿主的可用成员合并发布，默认包含 FS 和 Shell。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。

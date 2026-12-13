@@ -48,7 +48,19 @@ export interface WorkspaceShellInput extends InputRequest {
   readonly timeout_ms: number;
 }
 
-export type HumanInput = AskInput | WorkspaceWriteInput | WorkspaceShellInput;
+export interface OperationInput extends InputRequest {
+  readonly kind: "operation_request";
+  readonly principal: string;
+  readonly operation: string;
+  readonly effects: readonly string[];
+  readonly target: string;
+  readonly impact: string;
+  readonly reason: string;
+  readonly request_reason: string;
+}
+
+export type ApprovalInput = WorkspaceWriteInput | WorkspaceShellInput | OperationInput;
+export type HumanInput = AskInput | ApprovalInput;
 export type ApprovalAnswer = { approve: boolean };
 
 export type AskAnswer = { id: string; text: string }
@@ -70,6 +82,12 @@ function isQuestion(value: unknown): value is AskQuestion {
 export function isHumanInput(value: unknown): value is HumanInput {
   if (!object(value) || typeof value.request_id !== "string" || !Number.isSafeInteger(value.expires_at)) {
     return false;
+  }
+  if (value.kind === "operation_request") {
+    const nonblank = (s: unknown) => typeof s === "string" && s.trim().length > 0;
+    return [value.principal, value.operation, value.target, value.impact,
+      value.reason, value.request_reason].every(nonblank)
+      && Array.isArray(value.effects) && value.effects.every(nonblank);
   }
   if (value.kind === "workspace_write") {
     const legacy = value.request_reason === undefined && value.reason === undefined;

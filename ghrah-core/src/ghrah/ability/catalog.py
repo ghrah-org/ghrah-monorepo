@@ -28,6 +28,32 @@ class AbilityCatalog:
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
 
+    def host_enabled(
+        self, principal: str, contract: str, package: str = "", version: str = ""
+    ) -> bool:
+        """受托宿主默认启用，精确包版本的副作用默认关闭。"""
+        row = self._db.execute(
+            "SELECT enabled FROM ability_host_settings "
+            "WHERE (principal, contract, package, version) = (?, ?, ?, ?)",
+            (principal, contract, package, version),
+        ).fetchone()
+        return bool(row[0]) if row else not package
+
+    def set_host_enabled(
+        self, principal: str, contract: str, package: str, version: str, enabled: bool
+    ) -> bool:
+        """保存宿主开关或不可变包版本的副作用许可，保留 Agent 既有绑定。"""
+        with transaction(self._db) as db:
+            if self.host_enabled(principal, contract, package, version) == enabled:
+                return False
+            db.execute(
+                "INSERT INTO ability_host_settings VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(principal, contract, package, version) "
+                "DO UPDATE SET enabled = excluded.enabled",
+                (principal, contract, package, version, enabled),
+            )
+        return True
+
     def has_member(self, ref: ToolRef) -> bool:
         """报告这个精确成员是否已写入权威目录。"""
         return (

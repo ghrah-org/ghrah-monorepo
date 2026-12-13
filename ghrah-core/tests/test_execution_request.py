@@ -51,6 +51,27 @@ def test_ambiguous_ruling_never_authorizes(ruling):
     assert failure.value.code == "INVALID_TOOL_OUTPUT"
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"target": ""},
+        {"impact": None},
+        {"impact": "x" * 513},
+        {"principal": "fake"},
+        {"effects": ["fs:read"]},
+        {"operation": "other"},
+        {"request_reason": "代填"},
+    ],
+)
+def test_operation_request_requires_bounded_target_and_impact(change):
+    plan = {"plan_id": "p1", "target": "本室", "impact": "写入"}
+    ruling = {"decision": "DENY", "reason": "请确认", "requestable": True, "plan": plan}
+    assert check_ruling(ruling, generic=True) == ruling
+    with pytest.raises(CoreError) as failure:
+        check_ruling({**ruling, "plan": {**plan, **change}}, generic=True)
+    assert failure.value.code == "INVALID_TOOL_OUTPUT"
+
+
 def test_cannot_repurpose_a_business_parameter(tmp_path):
     raw = RAW.replace(b"properties: {value:", b"properties: {request_reason:", 1)
     with open_core(tmp_path / "core.db") as core, pytest.raises(CoreError, match="执行方式"):

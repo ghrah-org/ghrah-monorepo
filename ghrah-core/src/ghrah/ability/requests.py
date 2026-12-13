@@ -5,6 +5,7 @@ from ghrah.errors import CoreError
 from ghrah.validation import identifier, text_value
 
 MAX_REASON = 512
+OPERATION_REQUEST = "operation_request"
 
 
 def request_schema(schema: dict) -> dict:
@@ -35,7 +36,7 @@ def separate_reason(arguments: dict[str, JsonValue]) -> tuple[dict[str, JsonValu
     return business, reason.strip()
 
 
-def check_ruling(result: dict) -> dict:
+def check_ruling(result: dict, *, generic: bool = False) -> dict:
     """校验无效果的裁定，禁止含混答复进入等待或直接执行。"""
     try:
         if result.get("decision") == "ALLOW" and result.keys() == {"decision", "plan_id"}:
@@ -50,6 +51,11 @@ def check_ruling(result: dict) -> dict:
                 if not isinstance(plan, dict) or {"reason", "request_reason"} & plan.keys():
                     raise CoreError("INVALID_TOOL_OUTPUT", "申请计划无效")
                 identifier(plan.get("plan_id"), "计划标识")
+                if generic:
+                    if plan.keys() != {"plan_id", "target", "impact"}:
+                        raise CoreError("INVALID_TOOL_OUTPUT", "通用申请计划字段无效")
+                    for key in ("target", "impact"):
+                        text_value(plan[key], "申请计划说明", max_length=MAX_REASON)
             if result.keys() == keys:
                 return result
     except CoreError as exc:

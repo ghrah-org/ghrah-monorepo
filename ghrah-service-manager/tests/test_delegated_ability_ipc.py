@@ -192,6 +192,8 @@ async def test_project_core_admits_external_service(tmp_path, model_server):
         )
         service = await manager.start("metrics")
         await _published(manager)
+        with pytest.raises(RemoteError):
+            await operator.open("/scheme/ability/default", actions=["ability_host_configure"])
         entry = {**agent, "ref": asdict(REF)}
         result = await operator.call(handle, "ability_inspect", entry)
         assert result["executable"] and result["member_source"] == "component"

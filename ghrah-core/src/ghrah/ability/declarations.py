@@ -13,6 +13,7 @@ from ghrah.ability.package.definition import AbilityDefinition, parse_definition
 from ghrah.ability.package.digest import tree_digest
 from ghrah.ability.package.sources import PackageVersion
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
+from ghrah.ability.requests import OPERATION_REQUEST
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from jsonschema import Draft202012Validator, SchemaError
@@ -103,6 +104,7 @@ def prepare_component(
             operation is None
             or not operation.expose
             or operation.mcp is not None
+            or approval_kind == OPERATION_REQUEST
             or (completion and operation.effects != ["agent:turn_completion"])
             or (completion and operation.permissions.get("require_hitl"))
             or (not completion and "agent:turn_completion" in operation.effects)

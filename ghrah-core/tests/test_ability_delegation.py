@@ -87,6 +87,7 @@ def _offer(*refs, revision=0):
         {"packages": ["demo.tools", "demo.tools"]},
         {"packages": "demo.tools"},
         {"namespaces": ["demo"], "turn_completion": True},
+        {"namespaces": ["demo"], "effects": {"demo.tools": ["fs:write"]}},
     ],
 )
 def test_scope_must_be_explicit_and_cannot_delegate_shared_namespaces(tmp_path, scope):
@@ -166,7 +167,8 @@ def test_no_path_loading_or_implicit_effect_authority(tmp_path):
         adapter.lifecycle("admit_executor", _INSTANCE)
         for options in (
             {"effects": ["agent:turn_completion"]},
-            {"effects": ["fs:write"]},
+            {"effects": ["fs:write", "fs:write"]},
+            {"effects": [""]},
             {"permissions": {"require_hitl": True}},
             {"expose": False},
         ):
@@ -216,6 +218,75 @@ def test_preinstalled_executor_has_no_declaration_right(tmp_path):
         assert adapter.lifecycle("admit_executor", _INSTANCE)
         assert_error("ACCESS_DENIED", adapter.declare, _CONTEXT, _payload("demo", "other"))
         assert core.abilities.registry.declares(REF)
+        assert_error(
+            "ACCESS_DENIED",
+            core.abilities.registry.configure_host,
+            _CONTEXT.principal,
+            _CONTRACT,
+            False,
+            None,
+        )
+
+
+async def test_effect_gate_is_pinned_to_host_and_immutable_version(tmp_path):
+    database = tmp_path / "core.db"
+    owner = _CONTEXT.principal
+    package = {"package": REF.package, "version": REF.version}
+    data = _payload(effects=["notes:write"])
+    second = replace(REF, version="0.2.0")
+    newer = _payload(effects=["notes:write"])
+    newer["definition"]["identity"]["version"] = second.version
+    member = newer["definition"]["members"][0]
+    member["version"] = second.version
+    member["data"]["path"] = member["data"]["path"].replace(REF.version, second.version)
+
+    async def execute(*args):
+        pytest.fail("未经许可派发执行")
+
+    async def plan(*args):
+        pytest.fail("未经许可发起试算")
+
+    with open_core(database) as core:
+        adapter = _adapter(core)
+        registry = core.abilities.registry
+        adapter.lifecycle("admit_executor", _INSTANCE)
+        adapter.declare(_CONTEXT, data)
+        adapter.declare(_CONTEXT, newer)
+        instance = registry.admitted(owner)
+        assert registry.request_kind(REF) == "operation_request"
+        assert registry.effectful(REF) and not registry.permitted(REF)
+        with pytest.raises(CoreError, match="计划入口"):
+            registry.register(instance, _CONTRACT, (REF,), execute)
+        registry.register(instance, _CONTRACT, (REF, second), execute, plan)
+        with pytest.raises(CoreError, match="没有执行器"):
+            await registry.plan(REF, None, {})
+        with pytest.raises(CoreError, match="没有执行器"):
+            await registry.execute(REF, None, {}, approval=None, authorize=lambda: None)
+        configure = registry.configure_host
+        assert_error("INVALID_ARGUMENT", configure, owner, _CONTRACT, 1, package)
+        assert_error("INVALID_ARGUMENT", configure, owner, _CONTRACT, True, {})
+        assert_error("ACCESS_DENIED", configure, "other", _CONTRACT, True, package)
+        assert_error("ACCESS_DENIED", configure, owner, "wrong", True, package)
+        assert_error(
+            "ACCESS_DENIED", configure, owner, _CONTRACT, True, {**package, "version": "2.0.0"}
+        )
+        assert configure(owner, _CONTRACT, True, package)
+        assert not configure(owner, _CONTRACT, True, package)
+        assert registry.online(REF) and not registry.online(second)
+        assert configure(owner, _CONTRACT, False, None)
+        assert not registry.online(REF)
+    with open_core(database) as core:
+        adapter = _adapter(core)
+        registry = core.abilities.registry
+        adapter.lifecycle("admit_executor", _INSTANCE)
+        adapter.declare(_CONTEXT, data)
+        adapter.declare(_CONTEXT, newer)
+        assert not registry.permitted(REF)
+        assert registry.configure_host(owner, _CONTRACT, True, None)
+        assert registry.permitted(REF) and not registry.permitted(second)
+        assert not registry.online(REF)
+        assert registry.configure_host(owner, _CONTRACT, False, package)
+        assert not registry.permitted(REF)
 
 
 def test_restart_rechecks_scope_source_digest_and_preserves_grants(tmp_path):

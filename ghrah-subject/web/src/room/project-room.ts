@@ -339,9 +339,9 @@ export default defineComponent({
       if (!request || row.state !== "paused" || row.error !== "WAITING_HUMAN_INPUT") return null;
       const props = { key: request.request_id, canRespond, respond: (answers: AskAnswer[] | ApprovalAnswer | null) =>
         respond(row, request, answers) };
-      return request.kind === "workspace_write" || request.kind === "workspace_shell"
-        ? h(WorkspaceApproval, { ...props, request })
-        : h(HumanInputForm, { ...props, request });
+      return "questions" in request
+        ? h(HumanInputForm, { ...props, request })
+        : h(WorkspaceApproval, { ...props, request });
     }
 
     async function earlier() {

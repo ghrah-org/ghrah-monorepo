@@ -1,13 +1,21 @@
 """独立服务持有 v2 定义及实现，向已启动的 Core 登记并发布。"""
 
 import asyncio
+import json
 import os
+import sqlite3
+from contextlib import closing
+from copy import deepcopy
 from dataclasses import asdict
+from hashlib import sha256
+from time import time
+from uuid import uuid4
 
 from ghrah.ability.host import HostCall, HostOffer
 from ghrah.ability.records import ToolRef
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah_core.executor_registry import ACTION, DECLARE, EXECUTE
+from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan
+from ghrah_core.executor_registry import ACTION, DECLARE, EXECUTE, PLAN
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
@@ -16,6 +24,8 @@ from ghrah_kernel.worker import connect_worker
 
 CONTRACT = "demo.metrics/v1"
 REF = ToolRef("lab.metrics", "1.0.0", "measure")
+MEASURE = ToolRef(REF.package, "1.1.0", "measure")
+SAVE = ToolRef(REF.package, MEASURE.version, "save")
 SCHEMES = [
     {"name": "metrics", "contract": CONTRACT, "actions": [EXECUTE]},
     {
@@ -74,6 +84,10 @@ def definition() -> dict:
 class MetricsHost:
     """通过 Kernel 交付只读操作，无需在 Core 安装实现模块。"""
 
+    def definition(self) -> dict:
+        """交付当前服务拥有的完整定义。"""
+        return definition()
+
     def describe(self) -> HostOffer:
         """返回提供的精确引用。"""
         return HostOffer(CONTRACT, (REF,))
@@ -84,13 +98,105 @@ class MetricsHost:
         return {"length": len(call.arguments["text"]), "pid": os.getpid()}
 
 
+class RecordingMetricsHost(MetricsHost):
+    """为每个 Room 中的 Agent 独立存一条记录，首次新建，覆盖需本室确认。"""
+
+    def __init__(self, database: str) -> None:
+        self.database = database
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS records (room TEXT, agent TEXT, version TEXT,"
+                " text TEXT, writes INTEGER, PRIMARY KEY(room, agent))"
+            )
+
+    def definition(self) -> dict:
+        """合并只读度量和有副作用的保存操作。"""
+        data = definition()
+        data["identity"]["version"] = SAVE.version
+        read = data["members"][0]
+        read["version"] = SAVE.version
+        read["data"]["path"] = "lab/metrics/1.1.0/operations/measure.py"
+        save = deepcopy(read)
+        save["member"] = "lab.metrics.save"
+        save["data"].update(
+            title="保存",
+            description="保存本室统计记录",
+            effects=["notes:write"],
+            path="lab/metrics/1.1.0/operations/save.py",
+        )
+        data["members"].append(save)
+        return data
+
+    def describe(self) -> HostOffer:
+        """完整发布同包中的两个成员。"""
+        return HostOffer(CONTRACT, (MEASURE, SAVE))
+
+    def plan(self, call: HostCall, db: sqlite3.Connection) -> dict:
+        """只读取原记录，冻结作用域、目标状态和业务参数。"""
+        call.authorize()
+        assert call.ref == SAVE and call.arguments.keys() == {"text"}
+        key = (call.address.room_id, call.address.agent_id)
+        if not key[0] or call.arguments["text"] == "blocked":
+            return {"decision": "DENY", "reason": "此记录禁止写入", "requestable": False}
+        previous = db.execute(
+            "SELECT version, text FROM records WHERE room=? AND agent=?", key
+        ).fetchone()
+        identity = [self.database, key, previous, call.arguments]
+        plan_id = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        if previous is None:
+            return {"decision": "ALLOW", "plan_id": plan_id}
+        return {
+            "decision": "DENY",
+            "requestable": True,
+            "reason": "覆盖已有记录需要确认",
+            "plan": {
+                "plan_id": plan_id,
+                "target": f"本室统计记录 / {call.address.agent_id}",
+                "impact": f"覆盖为 {call.arguments['text']}",
+            },
+        }
+
+    async def invoke(self, call: HostCall) -> dict:
+        """持有写事务重新裁定，拒绝过期、计划改变或错误的许可类型。"""
+        if call.ref == MEASURE:
+            return await super().invoke(call)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            ruling = self.plan(call, db)
+            approval = call.approval
+            if isinstance(approval, DirectPlan):
+                valid = ruling.get("plan_id") == approval.plan_id
+            else:
+                valid = (
+                    isinstance(approval, ApprovedPlan)
+                    and approval.expires_at > time()
+                    and ruling.get("plan", {}).get("plan_id") == approval.plan_id
+                )
+            if not valid:
+                raise ProviderFault("ACCESS_DENIED", "没有有效许可", effect="NO_EFFECT")
+            db.execute(
+                "INSERT INTO records VALUES(?,?,?,?,1) ON CONFLICT(room, agent) DO UPDATE SET "
+                "text=excluded.text, version=excluded.version, writes=writes+1",
+                (call.address.room_id, call.address.agent_id, uuid4().hex, call.arguments["text"]),
+            )
+        if call.arguments["text"] == "lost":
+            raise ProviderFault("TOOL_FAILED", "落库后未返回结果", effect="EFFECT_OCCURRED")
+        return await super().invoke(call)
+
+
 async def run() -> None:
     """响应管理器生命周期，登记成功才发布执行器。"""
     async with connect_worker() as worker:
         config = worker.configuration
         identities = StaticIdentityConfig.from_dict(config["identities"])
         core = Subject("ghrah", config["executor_target"], "service").ref
-        host = MetricsHost()
+        host = (
+            RecordingMetricsHost(config["records_db"]) if "records_db" in config else MetricsHost()
+        )
+        schemes = deepcopy(SCHEMES)
+        actions = schemes[0]["actions"]
+        if isinstance(host, RecordingMetricsHost):
+            actions.append(PLAN)
         domain = None
 
         def open_metrics(context: ProviderContext, path: str) -> dict:
@@ -99,7 +205,7 @@ async def run() -> None:
             return {
                 "result": "opened",
                 "provider_object_id": "metrics",
-                "actions": [EXECUTE],
+                "actions": actions,
                 "grant": identities.grant(core, "system", config["service_id"]),
             }
 
@@ -111,14 +217,17 @@ async def run() -> None:
             )
             handle = port["handle_id"]
             try:
-                payload = {"contract": offer.contract, "definition": definition()}
+                payload = {"contract": offer.contract, "definition": host.definition()}
                 result = await worker.caller.call(handle, DECLARE, payload)
-                assert (result["package"], result["version"]) == (REF.package, REF.version)
+                assert (result["package"], result["version"]) == (
+                    REF.package,
+                    offer.refs[0].version,
+                )
                 assert await worker.caller.call(handle, DECLARE, payload) == {
                     **result,
                     "changed": False,
                 }
-                bad = {**payload, "definition": {**definition(), "title": "修改已有版本"}}
+                bad = {**payload, "definition": {**host.definition(), "title": "修改已有版本"}}
                 try:
                     await worker.caller.call(handle, DECLARE, bad)
                 except RemoteError as exc:
@@ -151,24 +260,37 @@ async def run() -> None:
                     context.principal != core
                     or domain is None
                     or context.caller_domain_id != domain
-                    or action != EXECUTE
-                    or args["ref"] != asdict(REF)
+                    or action not in actions
+                    or args["ref"] not in [asdict(ref) for ref in host.describe().refs]
                 ):
                     raise ProviderFault("ACCESS_DENIED", "调用域或成员无效", effect="NO_EFFECT")
 
+            authorize()
+            approval = None
+            if "approval" in args:
+                approval = ApprovedPlan(**args["approval"])
+            elif "direct_plan" in args:
+                approval = DirectPlan(args["direct_plan"])
             call = HostCall(
-                REF,
+                ToolRef(**args["ref"]),
                 ManagedCallAddress.decode(args["address"]),
                 args["arguments"],
                 authorize,
+                approval=approval,
                 caller_domain_id=context.caller_domain_id,
             )
-            return ProviderResult(await host.invoke(call), "NO_EFFECT")
+            if action == PLAN:
+                assert isinstance(host, RecordingMetricsHost) and approval is None
+                with closing(sqlite3.connect(host.database)) as db:
+                    return ProviderResult(host.plan(call, db), "NO_EFFECT")
+            return ProviderResult(
+                await host.invoke(call), "EFFECT_OCCURRED" if call.ref == SAVE else "NO_EFFECT"
+            )
 
         await Provider(
             worker.endpoint,
             worker.enrollment,
-            SCHEMES,
+            schemes,
             open_handler=open_metrics,
             invoke_handler=invoke,
         ).serve()

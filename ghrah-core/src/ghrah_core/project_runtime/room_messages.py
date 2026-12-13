@@ -4,6 +4,7 @@ from base64 import b64encode
 from hashlib import sha256
 from inspect import signature
 
+from ghrah.ability.requests import OPERATION_REQUEST
 from ghrah.agents.ask import ASK_KIND, ask_answers
 from ghrah.agents.management import turn_status
 from ghrah.agents.tool_approval import approval_answer
@@ -26,7 +27,7 @@ RESPOND = "room_input_respond"
 CHECK = "room_branch_check"
 ARCHIVE = "room_history_archive"
 ACTIONS = (APPEND, READ, CHECK, ARCHIVE, RESPOND)
-INPUT_KINDS = frozenset({ASK_KIND, WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND})
+INPUT_KINDS = frozenset({ASK_KIND, WORKSPACE_WRITE_KIND, WORKSPACE_SHELL_KIND, OPERATION_REQUEST})
 PAGE_SIZE = 20
 PAGE_BYTES = 36_000
 DETAIL_BYTES = 24 * 1024
@@ -278,6 +279,7 @@ class RoomMessages:
             for turn_id, request in asks.items()
         }
         for kind, fields in (
+            (OPERATION_REQUEST, ("principal", "operation", "effects", "target", "impact")),
             (WORKSPACE_WRITE_KIND, ("file_path", "bytes", "overwrite", "preview", "truncated")),
             (WORKSPACE_SHELL_KIND, ("command", "cwd", "read_roots", "write_roots", "timeout_ms")),
         ):

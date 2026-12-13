@@ -18,6 +18,7 @@ requires_ready = ["names"]
 contract = "ghrah.abilities/v1"
 actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload",
+    "ability_host_configure",
     "ability_inspect", "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
     "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin",
     "import_append", "import_finish", "import_abort",
