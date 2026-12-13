@@ -1,6 +1,7 @@
 """由现有 Core 领域服务直接实现的内核件成员。"""
 
 from collections.abc import Mapping
+from functools import partial
 
 from ghrah.ability.records import JsonValue, ToolHandler, ToolOutcome, ToolRef
 from ghrah.ability.system_entries import (
@@ -9,6 +10,8 @@ from ghrah.ability.system_entries import (
     LOAD_SKILL,
     SEARCH_SKILLS,
     SEARCH_TOOLS,
+    SKILL_LOAD,
+    SKILL_SEARCH,
 )
 from ghrah.agents.ask import ASK
 from ghrah.agents.directory import AgentRun
@@ -127,6 +130,8 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         DESCRIBE_TOOL: discovery.describe_tool,
         SEARCH_SKILLS: discovery.search_skills,
         LOAD_SKILL: discovery.load_skill,
+        SKILL_SEARCH: partial(discovery.search_skills, entry=SKILL_SEARCH),
+        SKILL_LOAD: partial(discovery.load_skill, entry=SKILL_LOAD),
         EXECUTE_TOOL: execute_tool,
         **{
             ToolRef("ghrah.core", "0.1.0", handler.__name__): handler

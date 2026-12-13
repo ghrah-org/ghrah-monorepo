@@ -13,8 +13,8 @@ from ghrah.ability.records import (
 from ghrah.ability.system_entries import (
     CONFIGURATION_ACTIONS,
     EXECUTE_TOOL,
-    LOAD_SKILL,
-    RUN_SCRIPT,
+    SCRIPT_RUNNERS,
+    SKILL_LOADERS,
     exact_ref,
     generic_target,
 )
@@ -265,7 +265,7 @@ def accepted_target(claim: DeliveryClaim, tool: BoundTool | None, call: ToolCall
     policy = claim.tool_policy
     if (
         tool is None
-        or tool.ref not in (*CONFIGURATION_ACTIONS, EXECUTE_TOOL, LOAD_SKILL, RUN_SCRIPT)
+        or tool.ref not in (*CONFIGURATION_ACTIONS, EXECUTE_TOOL, *SKILL_LOADERS, *SCRIPT_RUNNERS)
         or policy is None
     ):
         return None
@@ -277,10 +277,10 @@ def accepted_target(claim: DeliveryClaim, tool: BoundTool | None, call: ToolCall
         return ref
     script = call.arguments.get("script")
     scope = tuple(item for item in policy.on_demand_targets if item.ref == ref)
-    if tool.ref == LOAD_SKILL and any(item.effect == "skill" for item in scope):
+    if tool.ref in SKILL_LOADERS and any(item.effect == "skill" for item in scope):
         return ref
     if (
-        tool.ref == RUN_SCRIPT
+        tool.ref in SCRIPT_RUNNERS
         and isinstance(script, str)
         and any(item.effect == "script" and item.script == script for item in scope)
     ):

@@ -58,6 +58,7 @@ async def test_installed_versions_load_verified_python_and_skill(tmp_path, insta
                 "ghrah.core",
                 "ghrah.human_input",
                 "ghrah.project_message",
+                "ghrah.skill",
             ]
             external = groups["groups"][0]
             assert external["latest_version"] == "0.10.0"

@@ -9,6 +9,7 @@ from ghrah.ability.system_entries import (
     EXECUTE_TOOL,
     LOAD_SKILL,
     RUN_SCRIPT,
+    SCRIPT_RUNNERS,
     SYSTEM_ENTRIES,
     generic_target,
     system_binding,
@@ -57,7 +58,7 @@ def _binding(tool: BoundTool) -> BranchBinding:
 
 def tool_effect(abilities: AbilityAccess, ref: ToolRef) -> ToolEffect:
     """读取 Core 对工具当前效果类别的核定。"""
-    if ref in (EXECUTE_TOOL, RUN_SCRIPT):
+    if ref == EXECUTE_TOOL or ref in SCRIPT_RUNNERS:
         return "dispatch"
     if ref == ASK:
         return "input"
@@ -99,7 +100,10 @@ def resolve_branch_tools(
     mode = config.tool_mode
     entries = {}
     if mode != "text_only":
+        # 同名入口并存时沿用先前的精确授权，单独迁移的成员才使用新入口。
         for ref in SYSTEM_ENTRIES:
+            if ref.member in entries:
+                continue
             if ref in grants and abilities.managed_declarable(ref):
                 spec = abilities.catalog.tool_spec(ref)
                 if spec is not None:

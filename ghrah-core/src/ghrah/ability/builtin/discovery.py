@@ -9,6 +9,7 @@ from ghrah.ability.system_entries import (
     LOAD_SKILL,
     SEARCH_SKILLS,
     SEARCH_TOOLS,
+    SKILL_SEARCH,
     exact_ref,
 )
 from ghrah.agents.directory import AgentRun
@@ -30,9 +31,11 @@ class Discovery:
         """分页列出授权的 Operation 摘要。"""
         return self._search(run, arguments, SEARCH_TOOLS, kind="operation")
 
-    async def search_skills(self, run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
+    async def search_skills(
+        self, run: AgentRun, arguments: dict[str, JsonValue], *, entry: ToolRef = SEARCH_SKILLS
+    ) -> JsonValue:
         """分页列出授权的 Skill 摘要。"""
-        return self._search(run, arguments, SEARCH_SKILLS, kind="skill")
+        return self._search(run, arguments, entry, kind="skill")
 
     async def describe_tool(self, run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
         """返回精确授予的 Operation 契约与实时装配状态。"""
@@ -55,9 +58,11 @@ class Discovery:
             },
         }
 
-    async def load_skill(self, run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
+    async def load_skill(
+        self, run: AgentRun, arguments: dict[str, JsonValue], *, entry: ToolRef = LOAD_SKILL
+    ) -> JsonValue:
         """读取当轮已固定且仍有授权的 Skill。"""
-        policy = self._policy(run, LOAD_SKILL)
+        policy = self._policy(run, entry)
         ref = exact_ref(arguments.get("ref"))
         if not any(
             target.ref == ref and target.effect == "skill" for target in policy.on_demand_targets
@@ -114,6 +119,11 @@ class Discovery:
             if len(items) == limit:
                 return {"items": items, "next_cursor": items[-1]["ref"]}
             summary = self._summary(ref, policy, data, state)
+            if entry == SKILL_SEARCH:
+                summary["in_load_scope"] = any(
+                    target.ref == ref and target.effect == "skill"
+                    for target in policy.on_demand_targets
+                )
             try:
                 encode_tool_json({"items": [*items, summary], "next_cursor": summary["ref"]})
             except CoreError as exc:

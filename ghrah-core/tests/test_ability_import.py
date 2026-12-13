@@ -119,6 +119,7 @@ def test_skill_only_package_supplies_content_without_a_tool(tmp_path):
         agent = core.agents.create("甲", "local")
         state = library.state(ref)
         assert state.kind == "skill" and state.grantable and state.available
+        assert not core.abilities.registry.declares(ref) and not core.abilities.registry.online(ref)
         assert not state.has_tool_entry and not state.declarable and not state.executable
         assert library.member_status(ref) == "skill"
         assert library.member_status(ref, agent.agent_id) is None

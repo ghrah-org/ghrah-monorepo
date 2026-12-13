@@ -7,6 +7,7 @@ from runpy import run_path
 import pytest
 import yaml
 from aiohttp import web
+from ghrah.ability.package.host import PackageHost
 from ghrah.ability.package.import_mcp import read_mcp_declaration
 from ghrah.ability.package.installer import install_package, prepare_mcp
 from ghrah.ability.package.lock import read_lock
@@ -167,6 +168,7 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
     fixtures["install_mcp_fixture"](root)
     calls = []
     schema_changed = False
+    withdraw_during_list = False
 
     async def endpoint(request):
         if request.method == "DELETE":
@@ -194,6 +196,8 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 "isError": value == "failed",
             }
         elif method == "tools/list":
+            if withdraw_during_list and message.get("params", {}).get("cursor"):
+                registry.withdraw(registry.resolve(ref).instance)
             assert message.get("params", {}).get("cursor") in {None, "second-page"}
             result = {
                 "tools": [
@@ -236,6 +240,9 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
             library = AbilityLibrary(core, root, core_tools, mcp=mcp)
             try:
                 ref = ToolRef("mcp.demo", "1.0.0", "render")
+                registry = core.abilities.registry
+                route = registry.resolve(ref)
+                assert isinstance(route.host, PackageHost)
                 core.abilities.grant(agent.agent_id, ref)
                 assert library.member_status(ref) == "operation"
                 assert library.member(ref)["member_source"] == "mcp"
@@ -322,6 +329,24 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 (member,) = snapshot["members"]
                 assert member["type"] == "operation" and "axes" not in member
                 assert member["data"]["mcp"]["tool"] == "render_document"
+                assert registry.resolve(ref) is route
+                assert registry.resolve(new_ref).instance != route.instance
+                assert registry.withdraw(route.instance)
+                core.abilities.grant(agent.agent_id, new_ref)
+                ref = new_ref
+                core.messages.accept_external("viewer", target, Submission("v2", "新版 MCP"))
+                assert (
+                    await core.run_claim(core.claim_next(run, 1), Forward(), TurnSignal())
+                ).reply.text == "完成"
+                assert calls.count("managed") == 2
+                library.reload(refresh_connections=True)
+                assert registry.online(new_ref)
+                assert not registry.online(ToolRef("mcp.demo", "1.0.0", "render"))
+                withdraw_during_list = True
+                with pytest.raises(CoreError) as withdrawn:
+                    await core.abilities.execute_granted(run, new_ref, {"text": "late-sdk"})
+                assert withdrawn.value.code == "TOOL_UNAVAILABLE"
+                assert "late-sdk" not in calls
             finally:
                 library.close()
     finally:

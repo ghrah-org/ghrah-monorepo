@@ -1,0 +1,95 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity: {namespace: ghrah, name: skill, version: '0.1.0'}
+title: Core Skill Operations
+description: Find and read granted Skills and run explicitly enabled scripts.
+members:
+- namespace: ghrah
+  name: skill
+  member: ghrah.skill.search_skills
+  type: operation
+  ability_type: kernel
+  data:
+    title: Search Skills
+    description: Find granted Skills and the script keys available in the current iteration.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        query: {type: string, maxLength: 256}
+        limit: {type: integer, minimum: 1, maximum: 20}
+        cursor:
+          anyOf:
+          - &ref
+            type: object
+            additionalProperties: false
+            properties:
+              package: {type: string}
+              version: {type: string}
+              member: {type: string}
+            required: [package, version, member]
+          - {type: 'null'}
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {type: object}}
+        next_cursor: {anyOf: [*ref, {type: 'null'}]}
+      required: [items, next_cursor]
+    execution: &execution {mode: request, timeout_ms: 60000, cancellation: cooperative, on_revoke: drain, retry: never}
+    path: ghrah/skill/operations/search_skills.py
+- namespace: ghrah
+  name: skill
+  member: ghrah.skill.load_skill
+  type: operation
+  ability_type: kernel
+  data:
+    title: Load Skill
+    description: Read a granted Skill by exact reference, optionally selecting a declared text resource relative to its document.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        ref: *ref
+        path: {anyOf: [{type: string}, {type: 'null'}]}
+      required: [ref]
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        full_name: {type: string}
+        instance_id: {type: string}
+        version_digest: {type: string}
+        member: {type: string}
+        path: {type: string}
+        media_type: {type: string}
+        digest: {type: string}
+        total_bytes: {type: integer}
+        alias: {type: string}
+        uri: {type: string}
+        content: {type: string}
+      required: [path, media_type, digest, total_bytes, content]
+    execution: *execution
+    path: ghrah/skill/operations/load_skill.py
+- namespace: ghrah
+  name: skill
+  member: ghrah.skill.run_script
+  type: operation
+  ability_type: kernel
+  data:
+    title: Run Skill Script
+    description: Run a declared script by exact Skill reference and its deployed script key.
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        ref: *ref
+        script: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_.-]+$'}
+        arguments: {type: object}
+      required: [ref, script, arguments]
+    output_schema:
+      type: object
+      additionalProperties: false
+      patternProperties: {'.*': {}}
+    execution: {mode: request, timeout_ms: 8000, cancellation: cooperative, on_revoke: drain, retry: never}
+    path: ghrah/skill/operations/run_script.py

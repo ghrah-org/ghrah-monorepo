@@ -6,15 +6,15 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ghrah.ability.builtin.core_host import BRANCH_INFO, CoreHost
 from ghrah.ability.content import names, read_script_source, read_skill
-from ghrah.ability.execution.invocation import HostedTool, HostInvocation
+from ghrah.ability.execution.invocation import HostInvocation
 from ghrah.ability.execution.skill_process import run_script_process
 from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
 from ghrah.ability.records import AbilityPackage, JsonValue, ToolHandler, ToolRef, ToolSpec
 from ghrah.ability.system_entries import (
     END_TASK,
     RECALL_CONTEXT,
-    RUN_SCRIPT,
     SYSTEM_ENTRIES,
     TRANSACTIONAL_ACTIONS,
     exact_ref,
@@ -26,6 +26,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 
 from .groups import conversation_member, grantable_operations, package_groups
+from .host import PackageHosts
 from .installed_runtime import InstalledRuntime
 from .member import MemberType
 from .profile import profile
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
 _MANAGED_BUILTINS = (
-    ToolRef("ghrah.core", "0.1.0", "branch_info"),
+    BRANCH_INFO,
     ASK,
     *SYSTEM_ENTRIES,
     DIRECTED_SEND,
@@ -80,8 +81,10 @@ class AbilityLibrary:
         self._core = core
         self._root = root
         self._runtime = InstalledRuntime(lambda agent: core.agents.get(agent).name, python_readonly)
+        self._packages = PackageHosts(core, self._runtime, mcp)
         self._script_pins = scripts
         self._builtin = builtin_handlers(core, self)
+        self._host = CoreHost(self._builtin, self._run_script)
         self._mcp = mcp
         self._builtin_packages = builtin_packages
         self._available = False
@@ -90,6 +93,8 @@ class AbilityLibrary:
 
     def close(self) -> None:
         """撤销这个安装根发布的执行器并卸载已经加载的模块。"""
+        self._packages.close()
+        self._host.close(self._core.abilities.registry)
         self._core.abilities.replace_package_members({}, ())
         self._runtime.close()
 
@@ -102,12 +107,9 @@ class AbilityLibrary:
     def _load(self) -> bool:
         available, rows = capture_packages(self._root)
         handlers: dict[ToolRef, ToolHandler] = {}
-        hosted: dict[ToolRef, HostedTool] = {}
-        declarations: set[ToolRef] = set()
         skills: set[ToolRef] = set()
         components = {
-            (row.full_name, row.version): row
-            for row in self._core.abilities.component_tools.versions()
+            (row.full_name, row.version): row for row in self._core.abilities.registry.versions()
         }
         loaded = {}
         for row in rows:
@@ -120,7 +122,7 @@ class AbilityLibrary:
             ):
                 continue
             try:
-                self._register(row, handlers, hosted, declarations, skills)
+                self._register(row, handlers, skills)
             except CoreError as exc:
                 if exc.code == "ABILITY_VERSION_CONFLICT":
                     row = replace(row, problem="definition_changed")
@@ -154,8 +156,8 @@ class AbilityLibrary:
             ref for ref in _MANAGED_BUILTINS if ref in declared and ref != DIRECTED_SEND
         )
         scripts = self._script_keys(loaded)
-        if scripts and RUN_SCRIPT in declared:
-            hosted[RUN_SCRIPT] = self._run_script
+        self._host.sync(self._core.abilities.registry, loaded, declared, scripts=bool(scripts))
+        packages_changed, declarations = self._packages.sync(loaded, handlers)
         self._core.abilities.replace_package_members(
             handlers,
             skills,
@@ -163,23 +165,22 @@ class AbilityLibrary:
             readonly=readonly,
             managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
             managed_declarations=declared | declarations,
-            hosted=hosted,
             skill_scripts=scripts,
             transactional_actions=declared.intersection(TRANSACTIONAL_ACTIONS),
         )
         changed = (self._available, self._rows) != (available, loaded)
         self._available = available
         self._rows = loaded
-        return changed
+        return changed or packages_changed
 
     def groups(self) -> dict:
         """读取旧版发行版范围的完整包组。"""
-        components = self._core.abilities.component_tools.versions()
+        components = self._core.abilities.registry.versions()
         rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
         return package_groups(self._available, rows.values())
 
     def _version(self, package: str, version: str) -> PackageVersion | None:
-        return self._core.abilities.component_tools.version(package, version) or self._rows.get(
+        return self._core.abilities.registry.version(package, version) or self._rows.get(
             (package, version)
         )
 
@@ -293,8 +294,6 @@ class AbilityLibrary:
         self,
         row: PackageVersion,
         handlers: dict[ToolRef, ToolHandler],
-        hosted: dict[ToolRef, HostedTool],
-        declarations: set[ToolRef],
         skills: set[ToolRef],
     ) -> None:
         definition = row.definition
@@ -317,25 +316,11 @@ class AbilityLibrary:
             if row.origin == "builtin" and row.full_name == "ghrah.core"
             else (),
         )
-        for key in grantable:
-            ref = ToolRef(row.full_name, row.version, key)
-            op = definition.operations[key]
-            if row.origin == "builtin":
+        if row.origin == "builtin":
+            for key in grantable:
+                ref = ToolRef(row.full_name, row.version, key)
                 if handler := self._builtin.get(ref):
                     handlers[ref] = handler
-                continue
-            elif op.mcp is not None:
-                if self._mcp is None or not self._mcp.permits(op):
-                    continue
-                source = self._mcp.handler(self._core, ref, row, op)
-            else:
-                if not self._runtime.permits(row, ref, op):
-                    continue
-                source = self._runtime.handler(row, ref, op)
-            declarations.add(ref)
-            if source is not None:
-                handlers[ref] = source
-                hosted[ref] = source
         skills.update(ToolRef(row.full_name, row.version, key) for key in definition.skills)
 
     def _script_keys(

@@ -9,6 +9,12 @@ SEARCH_TOOLS, DESCRIBE_TOOL, SEARCH_SKILLS, LOAD_SKILL, EXECUTE_TOOL = (
 )
 DISCOVERY_ENTRIES = (SEARCH_TOOLS, DESCRIBE_TOOL, SEARCH_SKILLS, LOAD_SKILL, EXECUTE_TOOL)
 RUN_SCRIPT = ToolRef("ghrah.core", "0.3.0", "run_script")
+SKILL_SEARCH, SKILL_LOAD, SKILL_RUN = (
+    ToolRef("ghrah.skill", "0.1.0", name) for name in ("search_skills", "load_skill", "run_script")
+)
+SKILL_ENTRIES = (SKILL_SEARCH, SKILL_LOAD, SKILL_RUN)
+SKILL_LOADERS = (LOAD_SKILL, SKILL_LOAD)
+SCRIPT_RUNNERS = (RUN_SCRIPT, SKILL_RUN)
 BIND_MEMBER, UNBIND_MEMBER = (
     ToolRef("ghrah.core", "0.4.0", name) for name in ("bind_member", "unbind_member")
 )
@@ -16,20 +22,15 @@ END_TASK = ToolRef("ghrah.core", "0.1.0", "end_task")
 RECALL_CONTEXT = ToolRef("ghrah.core", "0.1.0", "recall_context")
 CONFIGURATION_ACTIONS = (BIND_MEMBER, UNBIND_MEMBER)
 TRANSACTIONAL_ACTIONS = (*CONFIGURATION_ACTIONS, END_TASK)
-SYSTEM_ENTRIES = (*DISCOVERY_ENTRIES, RUN_SCRIPT, *CONFIGURATION_ACTIONS)
-_DEDICATED = {
-    ("ghrah.core", name)
-    for name in (
-        "conversation",
-        "branch_info",
-        "bind_member",
-        "unbind_member",
-        "end_task",
-        "run_script",
-        "recall_context",
-        *(ref.member for ref in DISCOVERY_ENTRIES),
-    )
-} | {("ghrah.human_input", "ask"), ("ghrah.project_message", "send")}
+SYSTEM_ENTRIES = (*DISCOVERY_ENTRIES, RUN_SCRIPT, *CONFIGURATION_ACTIONS, *SKILL_ENTRIES)
+_DEDICATED = {(ref.package, ref.member) for ref in SYSTEM_ENTRIES} | {
+    ("ghrah.core", "conversation"),
+    ("ghrah.core", "branch_info"),
+    ("ghrah.core", "end_task"),
+    ("ghrah.core", "recall_context"),
+    ("ghrah.human_input", "ask"),
+    ("ghrah.project_message", "send"),
+}
 
 
 def system_binding(ref: ToolRef, spec: ToolSpec) -> BoundTool:
@@ -62,4 +63,6 @@ def exact_ref(value: object) -> ToolRef:
 
 
 def _binding_id(ref: ToolRef) -> str:
+    if ref in SKILL_ENTRIES:
+        return f"system-{ref.package}-{ref.member}-{ref.version}"
     return f"system-{ref.member}-{ref.version}"

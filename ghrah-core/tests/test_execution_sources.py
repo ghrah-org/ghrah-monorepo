@@ -14,7 +14,13 @@ from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.package.lock import read_lock
 from ghrah.ability.records import ToolRef
-from ghrah.ability.system_entries import EXECUTE_TOOL, RUN_SCRIPT, SEARCH_SKILLS
+from ghrah.ability.system_entries import (
+    EXECUTE_TOOL,
+    RUN_SCRIPT,
+    SEARCH_SKILLS,
+    SKILL_RUN,
+    SKILL_SEARCH,
+)
 from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.model_usage import MeteredReply
@@ -107,8 +113,11 @@ async def test_installed_python_needs_deployment_pin_and_receives_model_call_id(
             assert result.reply.text == "完成"
 
 
+@pytest.mark.parametrize("runner,search", [(RUN_SCRIPT, SEARCH_SKILLS), (SKILL_RUN, SKILL_SEARCH)])
 @pytest.mark.parametrize("change", ["success", "no-host", "revoke-entry", "revoke-skill", "scope"])
-async def test_script_permissions_and_original_ledger(tmp_path, installed, monkeypatch, change):
+async def test_script_permissions_and_original_ledger(
+    tmp_path, installed, monkeypatch, change, runner, search
+):
     root, digest = installed
     db = tmp_path / "core.sqlite3"
     monkeypatch.setenv("GHRAH_TEST_SECRET", "must stay in parent")
@@ -121,21 +130,21 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
         open_core(db, templates=(AgentTemplate("worker"),)) as core,
         closing(AbilityLibrary(core, root, core_tools, scripts=pins)) as library,
     ):
-        agent, claim = _claim(core, (SKILL, RUN_SCRIPT, SEARCH_SKILLS))
+        agent, claim = _claim(core, (SKILL, runner, search))
         assert library.skill(agent, SKILL, "assets/example.md")["content"] == "assets"
         with pytest.raises(CoreError, match="可读技能资源"):
             library.skill(agent, SKILL, "scripts/render.py")
 
         def during():
             if change in ("revoke-entry", "revoke-skill"):
-                core.abilities.revoke(agent, RUN_SCRIPT if change == "revoke-entry" else SKILL)
+                core.abilities.revoke(agent, runner if change == "revoke-entry" else SKILL)
 
         key = "other" if change == "scope" else "render"
         calls = (
-            ToolCall("search", SEARCH_SKILLS.member, {"query": "report-guide"}),
+            ToolCall("search", search.member, {"query": "report-guide"}),
             ToolCall(
                 "script",
-                RUN_SCRIPT.member,
+                runner.member,
                 {
                     "ref": asdict(SKILL),
                     "script": key,
@@ -148,6 +157,8 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
             if change == "success":
                 [skill] = values["search"]["items"]
                 assert skill["scripts"] == ["render"]
+                if search == SKILL_SEARCH:
+                    assert not skill["in_load_scope"]
                 assert values["script"] == {"result": "from-parent", "secret": False}
             elif change == "no-host":
                 assert values["script"] == {"error": "TOOL_UNAVAILABLE"}
@@ -162,7 +173,7 @@ async def test_script_permissions_and_original_ledger(tmp_path, installed, monke
             call_id, target, state, value = reader.execute(
                 "SELECT call_id, target_ref, state, result FROM managed_tool_calls "
                 "WHERE turn_id = ? AND tool_name = ?",
-                (claim.turn.turn_id, RUN_SCRIPT.member),
+                (claim.turn.turn_id, runner.member),
             ).fetchone()
         assert call_id == "script" and ToolRef(*json.loads(target)) == SKILL
         assert state == "returned" and json.loads(value) == {

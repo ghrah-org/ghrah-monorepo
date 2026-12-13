@@ -8,7 +8,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx2
-from ghrah.ability.execution.invocation import HostInvocation, SourceTool
+from ghrah.ability.execution.invocation import HostInvocation, SdkInvocation, SourceTool
 from ghrah.ability.package.definition import OperationDefinition
 from ghrah.ability.package.sources import PackageVersion
 from ghrah.ability.records import JsonValue, ToolRef
@@ -148,13 +148,18 @@ class McpTools:
         return (
             member is not None
             and member.read_only
+            and not set(operation.effects) - {"net:request"}
+            and not operation.resources.get("paths")
+            and not any(
+                value for key, value in operation.permissions.items() if key != "net_access"
+            )
             and member.tool in self._readonly.get(member.server, ())
         )
 
-    def handler(
+    def bind(
         self, core: Core, ref: ToolRef, version: PackageVersion, operation: OperationDefinition
-    ) -> SourceTool | None:
-        """关联快照中的 server/tool 与受信端点。"""
+    ) -> tuple[ConnectionSnapshot, SourceTool] | None:
+        """把只读快照与受信端点绑定，返回调用所用的同一份连接修订。"""
         member = operation.mcp
         if member is None or not self.permits(operation):
             return None
@@ -176,7 +181,9 @@ class McpTools:
                 raise CoreError("ABILITY_DENIED", "MCP 成员授权或实例已撤回")
 
         async def invoke(
-            run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation | None = None
+            run: AgentRun,
+            arguments: dict[str, JsonValue],
+            invocation: HostInvocation | SdkInvocation,
         ) -> JsonValue:
             require_access(run)
             try:
@@ -206,8 +213,7 @@ class McpTools:
                     if await asyncio.to_thread(endpoint.connect) != connection:
                         raise CoreError("MCP_CONFIG_CHANGED", "MCP 连接或凭据已变化")
                     require_access(run)
-                    if invocation is not None:
-                        invocation.authorize()
+                    invocation.authorize()
                     response = await session.call_tool(member.tool, arguments=arguments)
             except Exception as exc:
                 if error := _contains_core_error(exc):
@@ -223,7 +229,7 @@ class McpTools:
                 return dict(outcome.structured)
             return {"content": outcome.render_for_model()}
 
-        return invoke
+        return endpoint, invoke
 
 
 async def _list_tools(session: ClientSession) -> list[Tool]:

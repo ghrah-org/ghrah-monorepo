@@ -31,6 +31,9 @@ class Output(BaseModel, extra="forbid"):
     text: str
 
 async def execute(call, services):
+    if call.arguments["text"] == "runtime":
+        import os, sys
+        return ActionResult(ActionOutcome.SUCCESS, {"text": f"{os.getpid()}:{id(sys)}"})
     if call.arguments["text"] == "call-id":
         return ActionResult(ActionOutcome.SUCCESS, {"text": call.tool_call_id})
     return ActionResult(ActionOutcome.SUCCESS, {"text": PREFIX + call.arguments["text"]})

@@ -7,7 +7,6 @@ import inspect
 import sys
 from collections.abc import Callable
 from types import ModuleType
-from uuid import uuid4
 
 from ghrah.ability.execution.execution_services import ExecutionServices
 from ghrah.ability.execution.invocation import (
@@ -15,6 +14,7 @@ from ghrah.ability.execution.invocation import (
     InvocationIdentity,
     MemberReference,
     OperationCall,
+    SdkInvocation,
     SourceTool,
 )
 from ghrah.ability.execution.trust import ExecutablePin
@@ -72,12 +72,13 @@ class InstalledRuntime:
         digest = version.digest
 
         async def invoke(
-            run: AgentRun, arguments: dict[str, JsonValue], invocation: HostInvocation | None = None
+            run: AgentRun,
+            arguments: dict[str, JsonValue],
+            invocation: HostInvocation | SdkInvocation,
         ) -> JsonValue:
             if not version.available():
                 raise CoreError("TOOL_UNAVAILABLE", "安装版本已撤回或摘要已改变")
-            if invocation is not None:
-                invocation.authorize()
+            invocation.authorize()
             try:
                 module = self._operation(version, relative, operation)
             except (ValueError, OSError, ImportError, SyntaxError) as exc:
@@ -94,7 +95,7 @@ class InstalledRuntime:
                     version_digest=digest,
                 ),
                 arguments=checked,
-                tool_call_id=invocation.call_id if invocation is not None else uuid4().hex,
+                tool_call_id=invocation.call_id,
                 identity=InvocationIdentity(
                     agent=run.agent_id,
                     run=run.instance_id,
@@ -104,8 +105,7 @@ class InstalledRuntime:
             )
             try:
                 async with asyncio.timeout(operation.execution.timeout_ms / 1000):
-                    if invocation is not None:
-                        invocation.authorize()
+                    invocation.authorize()
                     result = await module.execute(call, ExecutionServices())
                 if (
                     not isinstance(result, ActionResult)

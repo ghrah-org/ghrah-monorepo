@@ -158,6 +158,8 @@ def _members_list_to_tables(items: list[Any], identity: Any, source: str) -> dic
                 "scripts": data.get("scripts") or {},
             }
             continue
+        if "expose" in data and not isinstance(data["expose"], bool):
+            raise ManifestValidationError(f"{source}: 成员 {key} 的 expose 必须为布尔值")
         operation: dict[str, Any] = {
             "title": data["title"],
             "description": data["description"],
@@ -166,7 +168,7 @@ def _members_list_to_tables(items: list[Any], identity: Any, source: str) -> dic
             "effects": data.get("effects") or [],
             "resources": data.get("resources") or {},
             "execution": data.get("execution") or dict(DEFAULT_EXECUTION),
-            "expose": bool(data.get("expose", True)),
+            "expose": data.get("expose", True),
             "tags": data.get("tags") or [],
             "permissions": data.get("permissions") or {},
         }

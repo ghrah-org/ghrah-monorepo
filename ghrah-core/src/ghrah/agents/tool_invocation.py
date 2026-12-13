@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue, ToolRef
-from ghrah.ability.system_entries import EXECUTE_TOOL, LOAD_SKILL, RUN_SCRIPT, exact_ref
+from ghrah.ability.system_entries import EXECUTE_TOOL, SCRIPT_RUNNERS, SKILL_LOADERS, exact_ref
 from ghrah.agents.branch_tools import tool_effect
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall, accepted_target, validate_arguments
@@ -40,7 +40,7 @@ class ManagedInvocation:
             raise CoreError("ABILITY_DENIED", "目标成员未获授权")
         if not abilities.trusted_managed(self.ref):
             raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
-        if self.ref == RUN_SCRIPT and self.skill is not None:
+        if self.ref in SCRIPT_RUNNERS and self.skill is not None:
             if self.arguments["script"] not in abilities.skill_scripts(self.skill):
                 raise CoreError("ABILITY_DENIED", "Skill 脚本执行许可已失效")
         if self.forwarded:
@@ -97,14 +97,14 @@ def resolve_invocation(
         raise CoreError("ABILITY_DENIED", "工具不在轮次领取范围内")
     validate_arguments(declaration, item.call.arguments)
     ref, arguments, skill = declaration.ref, item.call.arguments, None
-    if ref == RUN_SCRIPT and not abilities.trusted_managed(ref):
+    if ref in SCRIPT_RUNNERS and not abilities.trusted_managed(ref):
         ManagedInvocation(declaration, ref, arguments).authorize(abilities, claim)
-    if ref in (EXECUTE_TOOL, LOAD_SKILL, RUN_SCRIPT):
+    if ref in (EXECUTE_TOOL, *SKILL_LOADERS, *SCRIPT_RUNNERS):
         exact_ref(arguments.get("ref"))
         accepted = item.target_ref
         if accepted is None or accepted != accepted_target(claim, declaration, item.call):
             raise CoreError("ABILITY_DENIED", "目标成员超出轮次授权范围")
-        if ref in (LOAD_SKILL, RUN_SCRIPT):
+        if ref in (*SKILL_LOADERS, *SCRIPT_RUNNERS):
             skill = accepted
         else:
             ref, arguments = accepted, arguments["arguments"]

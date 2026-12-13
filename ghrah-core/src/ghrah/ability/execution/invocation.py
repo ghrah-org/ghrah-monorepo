@@ -29,6 +29,14 @@ if TYPE_CHECKING:
 type HostedTool = Callable[[AgentRun, dict[str, JsonValue], HostInvocation], Awaitable[JsonValue]]
 
 
+@dataclass(frozen=True, slots=True)
+class SdkInvocation:
+    """本地 SDK 请求只有独立编号和核权回调，不具备受管领取地址。"""
+
+    call_id: str
+    authorize: Callable[[], None]
+
+
 class SourceTool(Protocol):
     """同一来源适配器支持受管领取及可信 SDK 调用。"""
 
@@ -36,7 +44,7 @@ class SourceTool(Protocol):
         self,
         run: AgentRun,
         arguments: dict[str, JsonValue],
-        invocation: HostInvocation | None = None,
+        invocation: HostInvocation | SdkInvocation,
     ) -> Awaitable[JsonValue]:
         """执行已装配的精确成员。"""
         ...
