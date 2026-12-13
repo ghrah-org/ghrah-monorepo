@@ -10,7 +10,7 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
-from ..executor_registry import ACTION, EXECUTOR_CONTROL
+from ..executor_registry import ACTION, DECLARE, EXECUTOR_CONTROL
 from .ability_api import ACTIONS as API_ACTIONS
 from .ability_api import AbilityApi
 from .ability_import import IMPORT_ACTIONS, IMPORT_MAX_BYTES, AbilityImport
@@ -22,7 +22,7 @@ ACTIONS = (*API_ACTIONS, *IMPORT_ACTIONS)
 SCHEME = {
     "name": "ability",
     "contract": "ghrah.abilities/v1",
-    "actions": [*ACTIONS, ACTION, *EXECUTOR_CONTROL],
+    "actions": [*ACTIONS, DECLARE, ACTION, *EXECUTOR_CONTROL],
 }
 
 

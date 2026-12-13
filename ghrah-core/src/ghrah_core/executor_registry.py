@@ -6,6 +6,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ghrah.ability.delegation import DefinitionDelegation
 from ghrah.ability.host import ComponentExecute, ComponentPlan, HostCall, HostOffer
 from ghrah.ability.records import JsonValue, ToolRef
 from ghrah.ability.registry import AbilityRegistry, ComponentAbility, ExecutorInstance
@@ -18,6 +19,7 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 
 ACTION = "register_executor"
+DECLARE = "declare_ability"
 EXECUTOR_CONTROL = ("admit_executor", "withdraw_executor")
 EXECUTE = "execute"
 PLAN = "plan"
@@ -71,14 +73,19 @@ class ExecutorRegistry:
         self._hosts: dict[str, _KernelHost] = {}
         self._allowed: dict[str, _Publisher] = {}
         for service, item in publishers.items():
-            item = fields(item, "path", "contract", "packages")
+            delegated = isinstance(item, dict) and "delegation" in item
+            item = fields(item, "path", "contract", "delegation" if delegated else "packages")
             principal = Subject("ghrah", service, "service").ref
             path, contract = item["path"], item["contract"]
             if not isinstance(path, str) or not path.startswith("/"):
                 raise CoreError("INVALID_ARGUMENT", "执行器目标须为绝对命名路径")
+            self._allowed[principal] = _Publisher(path, contract)
+            if delegated:
+                scope = DefinitionDelegation.from_config(contract, item["delegation"])
+                self._registry.delegate(principal, scope)
+                continue
             if not isinstance(item["packages"], list) or not item["packages"]:
                 raise CoreError("INVALID_ARGUMENT", "执行器须交付至少一个核定的能力包")
-            self._allowed[principal] = _Publisher(path, contract)
             for package in item["packages"]:
                 if not isinstance(package, dict):
                     raise CoreError("INVALID_ARGUMENT", "执行器定义必须使用配置表")
@@ -126,6 +133,23 @@ class ExecutorRegistry:
             self._hosts.pop(principal, None)
         return changed
 
+    def _identify(
+        self, context: ProviderContext, contract: str
+    ) -> tuple[ExecutorInstance, _Publisher]:
+        instance = self._registry.admitted(context.principal)
+        if instance is None or instance.domain_id != context.caller_domain_id:
+            raise CoreError("ACCESS_DENIED", "执行器调用域未获接纳")
+        publisher = self._allowed[context.principal]
+        if publisher.contract != contract:
+            raise CoreError("ACCESS_DENIED", "执行器契约与核定配置不符")
+        return instance, publisher
+
+    def declare(self, context: ProviderContext, args: dict) -> dict:
+        """受托服务只能提交定义数据，不接受调用方指定的文件路径或发布身份。"""
+        fields(args, "contract", "definition")
+        instance, _ = self._identify(context, args["contract"])
+        return self._registry.declare_delegated(instance, args["definition"])
+
     async def register(self, context: ProviderContext, args: dict) -> dict:
         """从 Kernel 上下文识别登记者，并验证目标句柄来自同一实例和契约。"""
         replace = isinstance(args, dict) and "expected_revision" in args
@@ -136,12 +160,7 @@ class ExecutorRegistry:
             fields(args, "contract", "refs", "expected_revision")
         else:
             fields(args, "contract", "refs")
-        instance = self._registry.admitted(context.principal)
-        if instance is None or instance.domain_id != context.caller_domain_id:
-            raise CoreError("ACCESS_DENIED", "执行器调用域未获接纳")
-        publisher = self._allowed[context.principal]
-        if publisher.contract != args["contract"]:
-            raise CoreError("ACCESS_DENIED", "执行器契约与核定配置不符")
+        instance, publisher = self._identify(context, args["contract"])
         if query:
             host = self._hosts.get(context.principal)
             revision = self._registry.revision(instance)

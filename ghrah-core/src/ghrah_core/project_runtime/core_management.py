@@ -27,7 +27,7 @@ from ghrah_core.ability_management.service import AbilityManagement
 from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
-from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
+from ghrah_core.executor_registry import DECLARE, EXECUTOR_CONTROL, ExecutorRegistry
 from ghrah_core.host_artifacts import executor_publishers
 from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
 from ghrah_core.message_management import COMMIT, MessageProvider
@@ -151,6 +151,11 @@ async def run() -> None:
                         raise ProviderFault("ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT")
                     return await abilities.publish(worker.caller, arguments)
                 try:
+                    if action == DECLARE:
+                        result = registry.declare(context, arguments)
+                        return ProviderResult(
+                            result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT"
+                        )
                     if action == REGISTER_EXECUTOR:
                         return ProviderResult(
                             await registry.register(context, arguments), "NO_EFFECT"

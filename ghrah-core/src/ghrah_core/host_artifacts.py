@@ -58,7 +58,7 @@ def host_packages(root: Path, *, allowed: frozenset[str]) -> list[dict]:
 
 
 def executor_publishers(config: dict) -> dict:
-    """从受信配置装配发布者，兼容显式包清单和带包名范围的制品目录。"""
+    """按服务选择预装包、核准制品目录或运行时定义委派。"""
     sources = config.get("executors", {})
     if not isinstance(sources, dict):
         raise CoreError("INVALID_ARGUMENT", "执行器配置必须使用服务表")
@@ -66,6 +66,9 @@ def executor_publishers(config: dict) -> dict:
     for service, source in sources.items():
         if not isinstance(source, dict):
             raise CoreError("INVALID_ARGUMENT", "执行器配置无效")
+        if "delegation" in source:
+            publishers[service] = fields(source, "path", "contract", "delegation")
+            continue
         if "packages" in source:
             publishers[service] = fields(source, "path", "contract", "packages")
             continue

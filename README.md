@@ -179,6 +179,27 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 若任一动作返回 `json_fragment`，保持原查询参数和返回的 `through`，将 `next_offset` 作为下一次的 `offset`。直到 `next_offset` 为空，再拼接片段并解析 JSON。
 
+### 让受托服务登记自己的只读操作
+
+发行版可为独立服务指定命名空间或完整包名。以下示例允许已装配的 `metrics` 服务在 Core 启动后提交 `lab` 下的定义。默认发行版未启用这个测试服务。
+
+```toml
+[settings.core-abilities.executors.metrics]
+path = "/scheme/lab/metrics"
+contract = "demo.metrics/v1"
+delegation = { namespaces = ["lab"] }
+
+[settings.metrics]
+executor_target = "core-abilities"
+```
+
+服务需要绑定上述端点，提供生命周期动作 `publish_executor`。发行配置将 Core 的 `declare_ability`、`register_executor` 分别授权给服务，将服务的 `execute` 授权给 Core。服务收到发布通知后，依次调用 `/scheme/ability/default` 上的两个动作。
+
+1. `declare_ability` 接收 `contract` 与 `definition`。后者是解析后的 v2 定义对象，按紧凑 JSON 编码最多 32 KiB。只接受公开、无副作用且无需审批的外部 Operation。操作路径仍按包内成员格式填写，Core 不加载该路径。返回包名、版本、定义摘要和变更标记。
+2. `register_executor` 接收 `contract`、`refs` 和 `expected_revision`。首次从零发布完整的可用成员，Agent 仍需单独授权和绑定。服务或 Core 重启后先重新提交原定义，再发布可用成员。
+
+若只核准单个包，可以使用 `delegation = { packages = ["lab.metrics"] }`。共享的 `ghrah` 命名空间只允许逐包核准，Core 内建包和 MCP 快照身份不可委派。定义内容、来源或契约有变更时需使用新版本。示例见[独立测试宿主](ghrah-service-manager/tests/metrics_host_fixture.py)。
+
 ### Subject 项目与数据库
 
 项目应用仍通过 Subject 的 `/scheme/project/default` 管理 Agent。Subject 保存项目归属、模板版本和显示名称，并通过 `/scheme/agent/default` 创建和配置 Agent。项目工作进程由 Init 启停。Core、Subject、服务管理器和发行清单需要配套使用。

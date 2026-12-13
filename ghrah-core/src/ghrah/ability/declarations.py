@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 from ghrah.ability.catalog import AbilityCatalog
 from ghrah.ability.host import HostOffer
-from ghrah.ability.package.definition import parse_definition
+from ghrah.ability.package.definition import AbilityDefinition, parse_definition
 from ghrah.ability.package.digest import tree_digest
 from ghrah.ability.package.sources import PackageVersion
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
@@ -50,8 +50,16 @@ class OperationContract:
     effectful: bool = False
 
 
+def read_component(raw: bytes, package: str) -> AbilityDefinition:
+    """从预装制品解析能力定义。"""
+    try:
+        return parse_definition(raw.decode("utf-8"), source=package)
+    except (ValueError, yaml.YAMLError, TypeError, RecursionError) as exc:
+        raise CoreError("INVALID_ARGUMENT", "组件能力定义无效") from exc
+
+
 def prepare_component(
-    source: ComponentAbility, raw: bytes, definition_path: Path | None
+    source: ComponentAbility, definition: AbilityDefinition, definition_path: Path | None
 ) -> tuple[AbilityPackage, str, dict[ToolRef, OperationContract], PackageVersion]:
     """校验组件提供的原始定义、成员及审批方式，返回目录指纹与版本。"""
     digest = source.digest
@@ -59,10 +67,6 @@ def prepare_component(
         raise CoreError("ACCESS_DENIED", "组件不能认领本地宿主身份")
     if not source.principal or not isinstance(source.contract, str) or not source.contract:
         raise CoreError("INVALID_ARGUMENT", "能力定义缺少执行宿主身份或契约")
-    try:
-        definition = parse_definition(raw.decode("utf-8"), source=source.package)
-    except (ValueError, yaml.YAMLError, TypeError, RecursionError) as exc:
-        raise CoreError("INVALID_ARGUMENT", "组件能力定义无效") from exc
     identity = definition.identity
     if (identity.full_name, identity.version) != (source.package, source.version):
         raise CoreError("ACCESS_DENIED", "能力定义与发行版核定的包或版本不符")

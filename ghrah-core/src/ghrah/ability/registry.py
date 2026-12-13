@@ -1,4 +1,4 @@
-"""接纳发行版核定的能力定义，并跟踪受信组件的活动执行器。"""
+"""登记预装和受托组件的能力定义，并跟踪活动执行器。"""
 
 import asyncio
 import hashlib
@@ -13,7 +13,9 @@ from ghrah.ability.declarations import (
     OperationContract,
     prepare_component,
     prepare_local,
+    read_component,
 )
+from ghrah.ability.delegation import DefinitionDelegation
 from ghrah.ability.host import (
     AbilityHost,
     CallbackHost,
@@ -22,6 +24,7 @@ from ghrah.ability.host import (
     HostCall,
     HostOffer,
 )
+from ghrah.ability.package.definition import AbilityDefinition
 from ghrah.ability.package.sources import PackageVersion, capture_packages
 from ghrah.ability.records import JsonValue, ToolRef, encode_tool_json
 from ghrah.ability.requests import check_ruling
@@ -71,6 +74,8 @@ class AbilityRegistry:
     def __init__(self, catalog: AbilityCatalog) -> None:
         self._catalog = catalog
         self._reserved: set[str] | None = None
+        self._delegations: dict[str, DefinitionDelegation] = {}
+        self._verified: dict[ExecutorInstance, set[tuple[str, str]]] = {}
         self._definitions: dict[ToolRef, OperationContract] = {}
         self._versions: dict[tuple[str, str], PackageVersion] = {}
         self._admitted: dict[str, tuple[ExecutorInstance, bool]] = {}
@@ -84,11 +89,41 @@ class AbilityRegistry:
         digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
         if digest != source.digest:
             raise CoreError("ACCESS_DENIED", "能力定义与发行版核定摘要不符")
+        return self._install(source, read_component(raw, source.package), definition_path)
+
+    register_definition = declare
+
+    def delegate(self, principal: str, scope: DefinitionDelegation) -> None:
+        """受信装配预先委派命名范围，尚未接纳实例或开放路由。"""
+        if not principal or principal.startswith("local:") or principal in self._delegations:
+            raise CoreError("INVALID_ARGUMENT", "定义委派主体无效或重复")
+        self._delegations[principal] = scope
+
+    def declare_delegated(self, instance: ExecutorInstance, data: dict) -> dict:
+        """由已接纳的外部实例登记一个版本，发布实现仍需单独授权。"""
+        scope = self._delegations.get(instance.principal)
+        if scope is None or self.admitted(instance.principal) != instance:
+            raise CoreError("ACCESS_DENIED", "实例没有当前定义登记权")
+        source, definition = scope.prepare(instance.principal, data)
+        changed = self._install(source, definition, None)
+        self._verified.setdefault(instance, set()).add((source.package, source.version))
+        return {
+            "package": source.package,
+            "version": source.version,
+            "digest": source.digest,
+            "changed": changed,
+        }
+
+    def _install(
+        self, source: ComponentAbility, definition: AbilityDefinition, definition_path: Path | None
+    ) -> bool:
         if self._reserved is None:
             self._reserved = {row.full_name for row in capture_packages(None)[1]}
         if source.package in self._reserved:
             raise CoreError("ACCESS_DENIED", "组件不能认领 Core 内建包身份")
-        package, fingerprint, definitions, row = prepare_component(source, raw, definition_path)
+        package, fingerprint, definitions, row = prepare_component(
+            source, definition, definition_path
+        )
         if self._catalog.has_version(source.package, source.version) and (
             self._catalog.version_digest(source.package, source.version) != fingerprint
         ):
@@ -98,8 +133,6 @@ class AbilityRegistry:
         self._definitions.update(definitions)
         self._versions[(source.package, source.version)] = row
         return installed or activated
-
-    register_definition = declare
 
     def declare_local(
         self,
@@ -147,9 +180,14 @@ class AbilityRegistry:
         """读取精确组件版本，与执行器代次无关。"""
         return self._versions.get((package, version))
 
+    def _known(self, principal: str) -> bool:
+        return principal in self._delegations or any(
+            item.principal == principal for item in self._definitions.values()
+        )
+
     def admit(self, instance: ExecutorInstance) -> bool:
         """由受信生命周期入口接纳当前实例，并撤下被替换的执行器。"""
-        if not any(item.principal == instance.principal for item in self._definitions.values()):
+        if not self._known(instance.principal):
             raise CoreError("ACCESS_DENIED", "执行器主体未获发行版核定")
         previous = self._admitted.get(instance.principal)
         if previous is not None and instance.generation <= previous[0].generation:
@@ -197,12 +235,21 @@ class AbilityRegistry:
             raise CoreError("INVALID_ARGUMENT", "宿主声明或规划入口无效")
         if len(set(offer.refs)) != len(offer.refs):
             raise CoreError("INVALID_ARGUMENT", "执行器成员重复")
-        if not offer.refs and not any(
-            (item.principal, item.contract) == (instance.principal, offer.contract)
-            for item in self._definitions.values()
+        scope = self._delegations.get(instance.principal)
+        if scope and scope.contract != offer.contract:
+            raise CoreError("ACCESS_DENIED", "执行器与委派契约不符")
+        if (
+            not offer.refs
+            and not scope
+            and not any(
+                (item.principal, item.contract) == (instance.principal, offer.contract)
+                for item in self._definitions.values()
+            )
         ):
             raise CoreError("ACCESS_DENIED", "空供给也必须属于已核定的宿主契约")
         for ref in offer.refs:
+            if scope and (ref.package, ref.version) not in self._verified.get(instance, ()):
+                raise CoreError("ACCESS_DENIED", "当前实例尚未核验该能力定义")
             item = self._definitions.get(ref)
             if item is None or (item.principal, item.contract) != (
                 instance.principal,
@@ -270,7 +317,7 @@ class AbilityRegistry:
         """撤回精确实例的所有执行器，保留能力声明与已记录的代次。"""
         previous = self._admitted.get(instance.principal)
         if previous is None:
-            if not any(item.principal == instance.principal for item in self._definitions.values()):
+            if not self._known(instance.principal):
                 return False
         elif instance.generation < previous[0].generation or (
             instance.generation == previous[0].generation and previous != (instance, True)
@@ -278,6 +325,7 @@ class AbilityRegistry:
             return False
         if previous:
             self._revisions.pop(previous[0], None)
+            self._verified.pop(previous[0], None)
         self._admitted[instance.principal] = (instance, False)
         self._executors = {
             ref: route

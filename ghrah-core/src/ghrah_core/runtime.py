@@ -26,7 +26,7 @@ from ghrah_kernel.worker import connect_worker
 
 from .ability_management.service import SCHEME as ABILITY_SCHEME
 from .ability_management.service import AbilityManagement
-from .executor_registry import ACTION, EXECUTOR_CONTROL, ExecutorRegistry, fields, tool_ref
+from .executor_registry import ACTION, DECLARE, EXECUTOR_CONTROL, ExecutorRegistry, fields, tool_ref
 from .host_artifacts import executor_publishers
 from .model import ChatModel
 
@@ -242,6 +242,11 @@ async def run() -> None:
                                 raise CoreError("ACCESS_DENIED", "需要系统管理权限")
                             return ProviderResult(
                                 {"changed": registry.lifecycle(action, args)}, "NO_EFFECT"
+                            )
+                        if action == DECLARE:
+                            result = registry.declare(context, args)
+                            return ProviderResult(
+                                result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT"
                             )
                         if action == ACTION:
                             return ProviderResult(

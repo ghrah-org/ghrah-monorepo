@@ -19,7 +19,7 @@ actions = [
     "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind",
     "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",
-    "register_executor", "admit_executor", "withdraw_executor",
+    "declare_ability", "register_executor", "admit_executor", "withdraw_executor",
 ]
 
 [providers.core-abilities.schemes.message]

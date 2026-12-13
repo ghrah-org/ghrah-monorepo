@@ -251,7 +251,7 @@ def test_core_release_matches_registered_schemes_and_bindings(
         actions = schemes["lifecycle"]["actions"]
         actions[actions.index("publish")] = "publish_ui"
     assert schemes == load(definition)["schemes"]
-    for action in ("register_executor", "admit_executor", "withdraw_executor"):
+    for action in ("declare_ability", "register_executor", "admit_executor", "withdraw_executor"):
         assert [name for name, spec in schemes.items() if action in spec["actions"]] == ["ability"]
     for distribution in distributions:
         release = load(f"examples/{distribution}/distribution.toml")
