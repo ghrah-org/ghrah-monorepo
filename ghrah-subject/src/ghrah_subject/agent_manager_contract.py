@@ -12,11 +12,17 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_UPDATE,
     CHAIN_FORK,
     CHAIN_READS,
-    TURN_ACTIONS,
 )
 
 BRANCH_CREATE = "project_agent_branch_create"
 EXECUTION_CONFIGURE = "project_agent_execution_configure"
+TURN_ABORT = "project_agent_turn_abort"
+TURN_RESUME = "project_agent_turn_resume"
+TURN_ACTIONS = {
+    "project_agent_turn_pause": "agent_turn_pause",
+    TURN_RESUME: "agent_turn_resume",
+    TURN_ABORT: "agent_turn_abort",
+}
 MANAGER_ACTIONS = (
     *CHAIN_READS,
     *ABILITY_ACTIONS,

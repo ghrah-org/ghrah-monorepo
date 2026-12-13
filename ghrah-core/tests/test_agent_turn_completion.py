@@ -335,11 +335,17 @@ def test_release_must_explicitly_delegate(tmp_path):
             core.abilities.registry.declare(source, RAW)
 
 
-def test_action_only_in_agent_scheme():
+def test_turn_actions_only_in_agent_scheme():
     root = Path(__file__).parents[1]
-    assert [s["name"] for s in SCHEMES if ACTION in s["actions"]] == ["agent"]
+    actions = {"agent_turn_pause", "agent_turn_resume", "agent_turn_abort", ACTION}
+    expected = next(s["actions"] for s in SCHEMES if s["name"] == "agent")
+    assert actions <= set(expected)
+    assert not any(f"project_{action}" in expected for action in actions)
+    assert "agent_turn_start" not in expected
     for file in ("core-abilities.toml", "core-management.toml"):
         config = tomllib.loads((root / file).read_text())
         if "providers" in config:
             config = config["providers"]["core-abilities"]
-        assert [k for k, v in config["schemes"].items() if ACTION in v["actions"]] == ["agent"]
+        schemes = config["schemes"]
+        assert schemes["agent"]["actions"] == expected
+        assert [k for k, v in schemes.items() if actions.intersection(v["actions"])] == ["agent"]

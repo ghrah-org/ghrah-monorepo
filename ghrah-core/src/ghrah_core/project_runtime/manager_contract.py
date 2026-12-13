@@ -17,10 +17,6 @@ BRANCH_CONFIGURE = "project_agent_branch_configure"
 BRANCH_CONFIGURATION_ACTIONS = (BRANCH_CONFIGURATION, BRANCH_CONFIGURE)
 BRANCH_COMPACT = "project_agent_branch_compact"
 BRANCH_COMPACTION_STATUS = "project_agent_branch_compaction_status"
-TURN_PAUSE = "project_agent_turn_pause"
-TURN_RESUME = "project_agent_turn_resume"
-TURN_ABORT = "project_agent_turn_abort"
-TURN_ACTIONS = (TURN_PAUSE, TURN_RESUME, TURN_ABORT)
 TURN_ADMISSION = "project_agent_turn_admission"
 
 ABILITY_LIST = "project_agent_ability_list"
@@ -38,7 +34,6 @@ MANAGER_ACTIONS = (
     CHAIN_FORK,
     *BRANCH_CONFIGURATION_ACTIONS,
     BRANCH_UPDATE,
-    *TURN_ACTIONS,
     BRANCH_COMPACT,
     BRANCH_COMPACTION_STATUS,
 )

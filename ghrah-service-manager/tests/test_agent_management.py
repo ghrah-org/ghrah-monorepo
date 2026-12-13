@@ -177,6 +177,101 @@ async def test_generic_management_without_project_or_subject(tmp_path):
         await _reject(caller, handle, "agent_start", start, "AGENT_RETIRED")
 
 
+async def test_turn_controls_are_owned_agent_actions_without_subject(tmp_path):
+    entered = asyncio.Queue()
+
+    async def model(request):
+        await request.json()
+        entered.put_nowait(True)
+        await asyncio.Event().wait()
+
+    app = web.Application()
+    app.router.add_post("/chat", model)
+    server = web.AppRunner(app, handler_cancellation=True)
+    await server.setup()
+    try:
+        await web.TCPSite(server, "127.0.0.1", 0).start()
+        distribution = _distribution(tmp_path, f"http://127.0.0.1:{server.addresses[0][1]}/chat")
+        async with _core_host(distribution) as (_, connect):
+            caller = await connect("operator", "peer")
+            peer = await connect("responder", "peer")
+            handle = await caller.open(PATH)
+            other = await peer.open(PATH)
+            created = await caller.call(handle, "agent_create", CREATE)
+            agent = {"agent_id": created["agent_id"]}
+            status = await caller.call(handle, "agent_get", agent)
+            branch = agent | {"branch_id": status["default_branch_id"]}
+
+            async def current():
+                return await caller.call(handle, "agent_turn_pause", branch)
+
+            assert await current() == {"state": "idle", "changed": False}
+            await _reject(
+                caller, handle, "agent_turn_pause", branch | {"room_id": "x"}, "INVALID_ARGUMENT"
+            )
+            await _reject(caller, handle, "agent_turn_abort", branch, "INVALID_ARGUMENT")
+            await caller.call(
+                handle, "agent_start", agent | {"instance_id": "run", "expected_revision": 0}
+            )
+            messages = await caller.open(MESSAGES)
+            await caller.call(
+                messages,
+                "message_send",
+                {
+                    "client_request_id": "request",
+                    "targets": [branch],
+                    "blocks": [{"type": "text", "text": "等待控制"}],
+                },
+            )
+            await asyncio.wait_for(entered.get(), 5)
+            first = await current()
+            assert first["state"] == "processing" and not first["changed"]
+            assert "room_id" not in first and "project_id" not in first
+
+            def target(turn, key):
+                fields = ("turn_id", "delivery_id", "generation", "instance_id")
+                return branch | {k: turn[k] for k in fields} | {"request_id": key}
+
+            pause = target(first, "pause") | {"mode": "hard"}
+            for name in ("pause", "resume", "abort"):
+                await _reject(
+                    peer, other, f"agent_turn_{name}", target(first, name), "AGENT_NOT_FOUND"
+                )
+            await _reject(
+                caller,
+                handle,
+                "agent_turn_pause",
+                pause | {"delivery_id": "other"},
+                "TURN_NOT_FOUND",
+            )
+            await _reject(
+                caller, handle, "agent_turn_pause", pause | {"mode": "abort"}, "INVALID_ARGUMENT"
+            )
+            result = await caller.call(handle, "agent_turn_pause", pause)
+            assert result["changed"] and "room_id" not in result
+            async with asyncio.timeout(5):
+                while (paused := await current())["state"] != "paused":
+                    await asyncio.sleep(0.01)
+            assert not (await caller.call(handle, "agent_turn_pause", pause))["changed"]
+            resume = target(paused, "resume")
+            assert (await caller.call(handle, "agent_turn_resume", resume))["changed"]
+            await asyncio.wait_for(entered.get(), 5)
+            running = await current()
+            assert running["turn_id"] == first["turn_id"]
+            assert running["generation"] > first["generation"]
+            await _reject(
+                caller, handle, "agent_turn_abort", target(first, "old"), "STALE_DELIVERY"
+            )
+            abort = target(running, "abort")
+            final = await caller.call(handle, "agent_turn_abort", abort)
+            assert final["state"] == "interrupted" and final["error"] == "TURN_ABORTED"
+            assert not (await caller.call(handle, "agent_turn_abort", abort))["changed"]
+            assert await current() == {"state": "idle", "changed": False}
+            assert (await caller.call(handle, "agent_get", agent))["instance_id"] == "run"
+    finally:
+        await server.cleanup()
+
+
 async def test_managed_core_consumes_pending_turn_after_restart_without_subject(tmp_path):
     requests = []
 

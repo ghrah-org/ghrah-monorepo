@@ -18,14 +18,17 @@ from ghrah_core.project_runtime.manager_contract import (
     CHAIN_READS,
     CHAIN_TOPOLOGY,
     CHAIN_TURN,
-    TURN_ABORT,
-    TURN_ACTIONS,
     TURN_ADMISSION,
-    TURN_RESUME,
 )
 from ghrah_kernel.provider import ProviderResult
 
-from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE
+from .agent_manager_contract import (
+    BRANCH_CREATE,
+    EXECUTION_CONFIGURE,
+    TURN_ABORT,
+    TURN_ACTIONS,
+    TURN_RESUME,
+)
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError
@@ -233,12 +236,18 @@ class AgentManager:
             )
         ):
             raise SubjectError("BRANCH_DEFAULT", "请先切换 Room 默认分支")
-        scope = (
-            {"project_id": project_id, "room_id": room_id}
-            if (room_id is not None and action in TURN_ACTIONS)
-            else {}
-        )
-        result = await self._core(action, {**arguments, **scope, "agent_id": agent_id})
+        control = TURN_ACTIONS.get(action)
+        if control and room_id is not None and arguments.get("turn_id") is not None:
+            self._rooms.require_control_delivery(
+                room_id, agent_id, arguments.get("branch_id"), arguments.get("delivery_id")
+            )
+        result = await self._core(control or action, {**arguments, "agent_id": agent_id})
+        if control and result.get("turn_id"):
+            original = self._rooms.turn_room(agent_id, result, room_id=room_id)
+            if room_id is not None and original is None and arguments.get("turn_id") is None:
+                # 仅按分支查询时，不能泄漏共享分支上其他 Room 的执行状态。
+                return ProviderResult({"state": "idle", "changed": False}, "NO_EFFECT")
+            result = {**result, "room_id": original}
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     def turn_admission(

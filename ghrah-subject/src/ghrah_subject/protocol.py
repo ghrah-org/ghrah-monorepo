@@ -16,7 +16,6 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_TRANSCRIPT,
     BRANCH_UPDATE,
     CHAIN_FORK,
-    TURN_ACTIONS,
     TURN_ADMISSION,
 )
 from ghrah_kernel.context import ProviderContext
@@ -26,7 +25,12 @@ from ghrah_kernel.provider import ProviderResult
 from . import agent_messages, appearance, room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
-from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE, MANAGER_ACTIONS
+from .agent_manager_contract import (
+    BRANCH_CREATE,
+    EXECUTION_CONFIGURE,
+    MANAGER_ACTIONS,
+    TURN_ACTIONS,
+)
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents

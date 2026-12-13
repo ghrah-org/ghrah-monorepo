@@ -153,6 +153,18 @@ class Rooms:
             if not updated.rowcount:
                 raise SubjectError("IDEMPOTENCY_CONFLICT", "回执与原投递记录不一致")
 
+    def require_control_delivery(
+        self, room_id: str, agent_id: str, branch_id: str, delivery_id: str
+    ) -> None:
+        """用已确认的原投递限定控制范围，不从浏览器请求回填轮次标识。"""
+        row = self._db.execute(
+            """SELECT 1 FROM room_turns
+               WHERE room_id=? AND agent_id=? AND branch_id=? AND delivery_id=?""",
+            (room_id, agent_id, resource_id(branch_id), resource_id(delivery_id)),
+        ).fetchone()
+        if row is None:
+            raise SubjectError("TURN_NOT_FOUND", "该 Room 没有指定分支上的投递")
+
     def turn_room(self, agent_id: str, turn: dict, *, room_id: str | None = None) -> str | None:
         """仅按原投递的地址关联实际轮次，同一分支可以被多个 Room 使用。"""
         if not turn.get("turn_id"):

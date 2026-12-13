@@ -194,7 +194,7 @@ actions = ["catalog_list", "agent_create", "agent_get", "agent_configure", "agen
     "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_chain_fork",
     "project_agent_branch_configuration", "project_agent_branch_configure", "project_agent_branch_update",
-    "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
+    "agent_turn_pause", "agent_turn_resume", "agent_turn_abort",
     "agent_execution_configure",
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "agent_branch_create", "project_agent_branch_transcript",

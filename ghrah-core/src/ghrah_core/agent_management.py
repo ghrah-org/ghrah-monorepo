@@ -3,18 +3,23 @@
 import json
 from collections.abc import Callable
 from dataclasses import asdict
+from functools import partial
 from inspect import signature
+from typing import Literal
 
 from ghrah.agents.action_chain import init_id
 from ghrah.agents.directory import AgentRun
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.management import AgentManagement, turn_status
 from ghrah.agents.scheduler import RunExecution
+from ghrah.communication.records import BranchTarget, TurnControlCommand
+from ghrah.communication.turn_control import ControlAction
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 from ghrah_kernel.provider import ProviderResult
 
+from .message_management import turn_data
 from .model import ChatExecution, ChatModel
 
 HISTORY = (
@@ -23,6 +28,11 @@ HISTORY = (
     "agent_history_turn",
     "agent_history_iteration",
 )
+TURN_CONTROLS = {
+    "agent_turn_pause": "pause",
+    "agent_turn_resume": "resume",
+    "agent_turn_abort": "abort",
+}
 ACTIONS = (
     "agent_create",
     "agent_get",
@@ -34,8 +44,9 @@ ACTIONS = (
     "agent_branch_configure",
     "agent_start",
     "agent_stop",
-    "agent_turn_completion",
     "agent_retire",
+    *TURN_CONTROLS,
+    "agent_turn_completion",
 )
 CONTROL = ("admit", "withdraw")
 
@@ -83,6 +94,10 @@ class AgentProvider:
             "agent_branch_configure": self._branch_configure,
             "agent_start": self._start,
             "agent_stop": self._stop,
+            **{
+                name: partial(self._control_turn, operation)
+                for name, operation in TURN_CONTROLS.items()
+            },
             "agent_retire": self._retire,
         }
 
@@ -151,6 +166,52 @@ class AgentProvider:
         if action == "agent_branch_create":
             value = {**value, "init_node_id": init_id(value["agent_id"]), "changed": changed}
         return ProviderResult(value, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
+
+    def _control_turn(
+        self,
+        action: Literal["pause", "resume", "abort"],
+        /,
+        *,
+        agent_id: str,
+        branch_id: str,
+        turn_id: str | None = None,
+        delivery_id: str | None = None,
+        instance_id: str | None = None,
+        generation: int = 0,
+        request_id: str | None = None,
+        mode: str | None = None,
+    ) -> tuple[dict, bool]:
+        """按原分支与投递控制轮次，保留仅指定分支时的暂停状态查询。"""
+        self._core.action_chains.read_branch(agent_id, branch_id)
+        if (
+            action == "pause"
+            and turn_id is delivery_id is instance_id is request_id is mode is None
+            and type(generation) is int
+            and generation == 0
+        ):
+            current = self._core.messages.branch_control_turn(BranchTarget(agent_id, branch_id))
+            status = turn_status(current) if current else {"state": "idle"}
+            return {**status, "changed": False}, False
+        if not isinstance(turn_id, str) or not isinstance(delivery_id, str) or request_id is None:
+            raise CoreError("INVALID_ARGUMENT", "轮次控制需要准确的轮次、投递和请求标识")
+        if instance_id is not None:
+            identifier(instance_id, "运行实例标识")
+        operation: ControlAction
+        if action == "pause":
+            if mode not in ("soft", "hard"):
+                raise CoreError("INVALID_ARGUMENT", "轮次暂停模式无效")
+            operation = mode
+        else:
+            if mode is not None:
+                raise CoreError("INVALID_ARGUMENT", "只有暂停动作接受暂停模式")
+            operation = action
+        command = TurnControlCommand(
+            branch_id, turn_id, delivery_id, generation, request_id, instance_id
+        )
+        scheduler = self._management.scheduler
+        control = scheduler.control if scheduler else self._core.messages.controls.request
+        turn, changed = control(agent_id, command, operation)
+        return {**turn_data(turn), "changed": changed}, changed
 
     def _get(self, *, agent_id: str) -> tuple[dict, bool]:
         state, active, suspended = self._management.status(agent_id)

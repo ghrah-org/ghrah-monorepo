@@ -1,15 +1,45 @@
 import asyncio
+import tomllib
 from collections import Counter
+from pathlib import Path
 
 import pytest
 from agentconf import AgentsConfig
 from aiohttp import web
+from ghrah_subject.agent_manager_contract import TURN_ACTIONS, manager_browser_grants
 from project_execution_fixture import model_edition
 from test_project_execution import CONVERSATION, _create_agent, _edition, _wait_delivery
 
 _AGENT = "project/project-agent-"
 _SEND = "/api/project-room/messages"
 _READ = "/api/project-room/transcript"
+
+
+def test_browser_and_executor_get_separate_turn_grants():
+    project = {f"project_agent_turn_{name}" for name in ("pause", "resume", "abort")}
+    core = {name.removeprefix("project_") for name in project}
+    assert TURN_ACTIONS == {name: name.removeprefix("project_") for name in project}
+    actions, flags = manager_browser_grants(True, project)
+    assert set(actions) == project and flags["agent_turn_control"]
+    for granted in (core, project - {"project_agent_turn_abort"}, {"agent_turn_completion"}):
+        actions, flags = manager_browser_grants(True, granted)
+        assert not actions and not flags["agent_turn_control"]
+
+    examples = Path(__file__).parents[2] / "examples"
+    for name in (
+        "ghrah/distribution.toml",
+        "subject-abilities-v2/distribution.toml",
+        "subject-abilities.toml",
+    ):
+        grants = tomllib.loads((examples / name).read_text())["access"]
+        controls = {
+            action
+            for grant in grants
+            if grant["subject"] == "subject" and grant["resource"] == "core-abilities"
+            for action in grant["actions"]
+            if "agent_turn_" in action
+        }
+        assert controls == core
 
 
 async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp_path):
@@ -304,8 +334,20 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
                 original["turn_id"] if slots == 1 else None
             )
             assert (await read_turn(call, room_b, c))["state"] == "pending"
+            probe = {**agent, "branch_id": original["branch_id"], "room_id": room_a.room_id}
+            status = await call(_AGENT + "turn-pause", probe)
+            assert status["turn_id"] == original["turn_id"] and not status["changed"]
+            assert status["room_id"] == room_a.room_id
+            hidden = await call(_AGENT + "turn-pause", probe | {"room_id": room_b.room_id})
+            assert hidden == {"state": "idle", "changed": False}
+            await call(
+                _AGENT + "turn-abort",
+                _target(original, "wrong-room") | {"room_id": room_b.room_id},
+                expected_error="TURN_NOT_FOUND",
+            )
             soft = await call(_AGENT + "turn-pause", {**_target(original, "soft"), "mode": "soft"})
             assert soft["state"] == "pausing" and soft["pause_mode"] == "soft"
+            assert soft["room_id"] == room_a.room_id
             assert not cancelled_a.is_set()
             hard = await call(_AGENT + "turn-pause", {**_target(original, "hard"), "mode": "hard"})
             assert hard["state"] in ("pausing", "paused")
