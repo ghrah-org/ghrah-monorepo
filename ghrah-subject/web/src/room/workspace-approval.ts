@@ -33,10 +33,12 @@ export const WorkspaceApproval = defineComponent({
     return () => {
       const request = props.request;
       const shell = request.kind === "workspace_shell";
+      const requested = !shell && request.request_reason !== undefined;
       const action = shell ? "执行" : "写入";
       return h("section", {
         class: "room-human-input",
-        "aria-label": shell ? "审批 Workspace Shell 执行" : "审批 Workspace 文件写入",
+        "aria-label": requested ? "Workspace 文件写入申请" :
+          shell ? "审批 Workspace Shell 执行" : "审批 Workspace 文件写入",
       }, [
         ...(shell ? [
           h("pre", { "aria-label": "Shell 命令" }, request.command),
@@ -45,6 +47,9 @@ export const WorkspaceApproval = defineComponent({
           h("p", ["可写范围 ", request.write_roots.length ? h("code", request.write_roots.join("、")) : "无"]),
           h("p", `禁用网络，最长 ${request.timeout_ms / 1000} 秒`),
         ] : [
+          requested && h("strong", "申请执行本次文件写入"),
+          requested && h("p", ["Workspace 限制 ", h("span", request.reason)]),
+          requested && h("p", ["Agent 申请理由 ", h("span", request.request_reason)]),
           h("p", [request.overwrite ? "覆盖文件 " : "创建文件 ", h("code", request.file_path)]),
           h("p", `写入 ${request.bytes} 字节`),
           request.preview && h("pre", request.preview),
@@ -52,7 +57,7 @@ export const WorkspaceApproval = defineComponent({
         ]),
         props.canRespond && h("div", { class: "project-agent-actions" }, [
           h("button", { type: "button", disabled: busy.value || done.value, onClick: () => void submit(true) },
-            `批准${action}`),
+            requested ? "允许本次写入" : `批准${action}`),
           h("button", { type: "button", disabled: busy.value || done.value, onClick: () => void submit(false) },
             `拒绝${action}`),
         ]),

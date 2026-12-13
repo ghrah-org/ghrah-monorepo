@@ -116,6 +116,7 @@ class Workspaces:
             "name": row["name"],
             "path": row["path"],
             "read_only": bool(row["read_only"]),
+            "direct_create": bool(row["direct_create"]),
             "project_id": project_id,
             "is_default": bool(row["is_default"]),
             "available": self.mounted(row),
@@ -231,8 +232,9 @@ class Workspaces:
         expected_revision: int,
         name: str,
         read_only: bool | None = None,
+        direct_create: bool | None = None,
     ) -> Write:
-        """修改项目内的名称或只读上限，省略策略时保持原值。"""
+        """修改挂载名称、只读上限和新建文件策略，省略策略时保持原值。"""
         name = text(name, 160)
         with self.open(project_id, writable=True) as db, transaction(db):
             number = current_revision(db)
@@ -242,11 +244,20 @@ class Workspaces:
                 read_only = bool(old["read_only"])
             if type(read_only) is not bool:
                 raise SubjectError("INVALID_ARGUMENT", "Workspace 只读设置无效")
-            if old["name"] == name and old["read_only"] == read_only:
+            if direct_create is None:
+                direct_create = bool(old["direct_create"])
+            if type(direct_create) is not bool:
+                raise SubjectError("INVALID_ARGUMENT", "直接新建设置无效")
+            if (old["name"], old["read_only"], old["direct_create"]) == (
+                name,
+                read_only,
+                direct_create,
+            ):
                 return Write(self._view(project_id, old, number), False)
             db.execute(
-                "UPDATE mounts SET name = ?, read_only = ? WHERE workspace_id = ?",
-                (name, read_only, workspace_id),
+                "UPDATE mounts SET name = ?, read_only = ?, direct_create = ? "
+                "WHERE workspace_id = ?",
+                (name, read_only, direct_create, workspace_id),
             )
             return Write(
                 self._view(project_id, self._require(db, workspace_id), bump_revision(db)), True

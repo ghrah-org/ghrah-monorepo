@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan
 from ghrah.core import open_core
 from ghrah.errors import CoreError
 from ghrah_core.executor_registry import ExecutorRegistry
@@ -20,7 +20,7 @@ from ghrah_kernel.provider import ProviderFault
 from ghrah_subject import __file__ as subject_file
 from ghrah_subject.projects import Projects
 from ghrah_subject.storage import SubjectError, open_database
-from ghrah_subject.workspace_ability import CONTRACT, READS, SHELL, WRITE
+from ghrah_subject.workspace_ability import CONTRACT, READS, REQUEST_WRITE, SHELL, WRITE
 from ghrah_subject.workspace_effects import WorkspaceEffects
 from ghrah_subject.workspace_host import WorkspaceHost
 from ghrah_subject.workspace_runs import WorkspaceRuns
@@ -108,6 +108,81 @@ def test_scope_and_pending_plan_do_not_follow_a_path(tmp_path):
             runs.scope("core", **second)
 
 
+async def test_file_plan_and_cursor_follow_current_access_only(tmp_path):
+    """无关挂载改名后管理端须刷新，原写入计划和读取游标仍可用。"""
+    with open_database(tmp_path / "db/subject.db") as db:
+        project = Projects(db).create("caller", request_id="p", name="项目").value["project_id"]
+        mounts = Workspaces(db)
+        runs = WorkspaceRuns(mounts)
+        effects = WorkspaceEffects(runs)
+        root, other = tmp_path / "reports", tmp_path / "other"
+        for number, path in enumerate((root, other)):
+            path.mkdir()
+            mount = mounts.attach(
+                "caller",
+                project_id=project,
+                request_id=path.name,
+                expected_revision=number,
+                name=path.name,
+                path=str(path),
+            ).value
+        report = root / "report"
+        report.write_text("one\ntwo\n")
+        agent = {"project_id": project, "agent_id": uuid4().hex}
+        identity = {**agent, "instance_id": uuid4().hex}
+
+        def configure(number, writable):
+            return runs.configure(
+                **agent,
+                expected_revision=number,
+                override=None,
+                read_roots=[str(root)],
+                write_roots=[str(root)] if writable else [],
+            ).value["revision"]
+
+        number = configure(2, True)
+        effects.prepare("core", **identity)
+        query = {"file_path": "report", "limit": 1}
+        page = {"member": "read_file", "paged": True, **identity}
+        first = await effects.read_file_page("core", **page, arguments=query)
+        args = {"file_path": "report", "content": "updated"}
+        plan = effects.file_write_ruling("core", **identity, arguments=args)["plan"]
+
+        def execute():
+            return effects.file_write_execute(
+                "core",
+                **identity,
+                arguments=args,
+                plan_id=plan["plan_id"],
+                expires_at=int(time()) + 60,
+            )
+
+        renamed = mounts.update(
+            project_id=project,
+            workspace_id=mount["workspace_id"],
+            expected_revision=number,
+            name="备用目录",
+        ).value
+        with pytest.raises(SubjectError) as stale:
+            configure(number, False)
+        assert stale.value.code == "REVISION_CONFLICT"
+        assert effects.file_write_ruling("core", **identity, arguments=args)["plan"] == plan
+        next_page = await effects.read_file_page(
+            "core", **page, arguments={**query, "cursor": first["next_cursor"]}
+        )
+        assert next_page["content"] == "2: two"
+
+        revoked = configure(renamed["revision"], False)
+        with pytest.raises(ProviderFault) as denied:
+            execute()
+        assert (denied.value.code, denied.value.effect) == ("ACCESS_DENIED", "NO_EFFECT")
+        assert report.read_text() == "one\ntwo\n"
+        # 仅验证宿主的计划一致性。已经由 Core 结束的调用不会自动恢复。
+        configure(revoked, True)
+        assert execute().reported_effect == "EFFECT_OCCURRED"
+        assert report.read_text() == "updated"
+
+
 class Kernel:
     def __init__(self):
         self.entered = asyncio.Event()
@@ -155,7 +230,7 @@ async def test_workspace_publication_replaces_only_changed_refs(tmp_path):
         adapter = ExecutorRegistry(kernel, registry, definitions)
         assert adapter.lifecycle("admit_executor", instance)
         offer = WorkspaceHost(None, None).describe()
-        assert set(offer.refs) == {*READS, WRITE}
+        assert set(offer.refs) == {*READS, WRITE, REQUEST_WRITE}
         refs = [asdict(ref) for ref in (*offer.refs, SHELL)]
         initial = {"contract": offer.contract, "refs": refs, "expected_revision": 0}
         with pytest.raises(CoreError, match="未获接纳"):
@@ -219,3 +294,74 @@ def test_workspace_manifest_cannot_claim_another_package_or_escape(tmp_path):
         )
         with pytest.raises(CoreError, match="未获装配授权"):
             workspace_definitions("subject", tmp_path)
+
+
+def test_direct_create_is_bound_to_current_mount_and_absent_target(tmp_path):
+    """新建计划不能覆盖并发写入、跨项目使用或在挂载撤权后生效。"""
+    root = tmp_path / "shared"
+    root.mkdir()
+    with open_database(tmp_path / "db/subject.db") as db:
+        projects = Projects(db)
+        mounts = Workspaces(db)
+        runs = WorkspaceRuns(mounts)
+        effects = WorkspaceEffects(runs)
+
+        def setup(key):
+            project = projects.create("caller", request_id=key, name=key).value["project_id"]
+            mount = mounts.attach(
+                "caller",
+                project_id=project,
+                request_id="attach",
+                expected_revision=0,
+                name=key,
+                path=str(root),
+            ).value
+            assert not mount["direct_create"]
+            agent = {"project_id": project, "agent_id": uuid4().hex}
+            runs.configure(
+                **agent,
+                expected_revision=1,
+                override=None,
+                read_roots=[str(root)],
+                write_roots=[str(root)],
+            )
+            identity = {**agent, "instance_id": uuid4().hex}
+            effects.prepare("core", **identity)
+            return identity, {
+                "project_id": project,
+                "workspace_id": mount["workspace_id"],
+                "name": key,
+            }
+
+        first, scope = setup("first")
+        second, _ = setup("second")
+        mounts.update(**scope, expected_revision=2, direct_create=True)
+        args = {"file_path": "report", "content": "new"}
+        allow = effects.file_write_ruling("core", **first, arguments=args)
+        assert allow["decision"] == "ALLOW"
+        assert effects.file_write_ruling("core", **second, arguments=args)["decision"] == "DENY"
+        assert (
+            effects.file_write_ruling(
+                "core", **first, arguments={**args, "file_path": "new/report"}
+            )["decision"]
+            == "DENY"
+        )
+        assert not (root / "new").exists()
+
+        def reject(identity):
+            with pytest.raises(ProviderFault) as exc:
+                effects.file_create_direct(
+                    "core", **identity, arguments=args, plan=DirectPlan(allow["plan_id"])
+                )
+            assert (exc.value.code, exc.value.effect) == ("WORKSPACE_PLAN_CHANGED", "NO_EFFECT")
+
+        reject(second)
+        target = root / "report"
+        target.write_text("other")
+        reject(first)
+        assert target.read_text() == "other"
+        args["file_path"] = "another"
+        allow = effects.file_write_ruling("core", **first, arguments=args)
+        mounts.update(**scope, expected_revision=3, direct_create=False)
+        reject(first)
+        assert not (root / "another").exists()

@@ -9,7 +9,9 @@ from ghrah_subject.fs_tools import WorkspaceFileScope, read
 
 @pytest.fixture
 def scope(tmp_path):
-    return WorkspaceFileScope(tmp_path, (tmp_path,), (), 1, ("owner", "project", "agent", "run"))
+    return WorkspaceFileScope(
+        tmp_path, (tmp_path,), (), instance=("owner", "project", "agent", "run")
+    )
 
 
 def pages(scope, member, args):
@@ -112,7 +114,7 @@ def test_cursor_replay_file_and_authority_changes(scope, member, args):
     assert replay[key] == second[key]
     for changed, code in (
         (replace(scope, read=()), "ACCESS_DENIED"),
-        (replace(scope, revision=2), "WORKSPACE_CURSOR_STALE"),
+        (replace(scope, workspace=("other",)), "WORKSPACE_CURSOR_STALE"),
         (replace(scope, instance=("other",)), "WORKSPACE_CURSOR_STALE"),
     ):
         with pytest.raises(CoreError) as exc:

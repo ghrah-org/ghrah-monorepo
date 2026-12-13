@@ -1,0 +1,68 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity:
+  namespace: ghrah
+  name: fs
+  version: 0.3.0
+title: Filesystem
+description: Write files under the current workspace policy.
+members:
+- namespace: ghrah
+  name: fs
+  member: ghrah.fs.write_file
+  type: operation
+  version: 0.3.0
+  ability_type: external
+  data:
+    title: Write File
+    description: Write a file in this workspace. If denied, inspect reason and requestable before deciding whether to request this execution.
+    input_schema:
+      additionalProperties: false
+      properties:
+        file_path:
+          description: Path to the file to write
+          type: string
+        content:
+          description: Content to write to the file
+          type: string
+        create_dirs:
+          default: true
+          description: Create parent directories if they do not exist
+          type: boolean
+        encoding:
+          default: utf-8
+          description: Text encoding for the file
+          type: string
+      required:
+      - file_path
+      - content
+      type: object
+    output_schema:
+      additionalProperties: false
+      properties:
+        file_path:
+          description: Path of the file that was written
+          type: string
+        bytes_written:
+          description: Number of bytes written
+          type: integer
+      required:
+      - file_path
+      - bytes_written
+      type: object
+    tags:
+    - filesystem
+    - write
+    effects:
+    - filesystem:write
+    permissions:
+      fs_write: true
+    resources: {}
+    execution:
+      mode: request
+      timeout_ms: 60000
+      cancellation: unsupported
+      on_revoke: drain
+      retry: never
+    expose: true
+    path: ghrah/fs/0.3.0/operations/write_file.py

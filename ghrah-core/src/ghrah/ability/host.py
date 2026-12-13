@@ -6,7 +6,7 @@ from typing import Protocol
 
 from ghrah.ability.records import JsonValue, ToolRef
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import ExecutionPlan
 from ghrah.errors import CoreError
 
 
@@ -35,7 +35,7 @@ class HostCall:
     address: ManagedCallAddress
     arguments: dict[str, JsonValue]
     authorize: Callable[[], None]
-    approval: ApprovedPlan | None = None
+    approval: ExecutionPlan | None = None
     tool_call_id: str | None = None
     caller_domain_id: str | None = None
 
@@ -53,7 +53,7 @@ class AbilityHost(Protocol):
 
 
 type ComponentExecute = Callable[
-    [ToolRef, ManagedCallAddress, dict[str, JsonValue], ApprovedPlan | None, Callable[[], None]],
+    [ToolRef, ManagedCallAddress, dict[str, JsonValue], ExecutionPlan | None, Callable[[], None]],
     Awaitable[JsonValue],
 ]
 type ComponentPlan = Callable[[ToolRef, ManagedCallAddress, dict[str, JsonValue]], Awaitable[dict]]

@@ -28,7 +28,7 @@ from ghrah.agents.directory import AgentRun, require_agent, require_run
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import ExecutionPlan
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier
@@ -121,6 +121,7 @@ class AbilityAccess:
             ref in self._effects
             or ref in self._actions
             or self.registry.permits_turn_completion(ref)
+            or self.registry.effectful(ref)
         )
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
@@ -399,7 +400,7 @@ class AbilityAccess:
         *,
         managed: bool = False,
         address: ManagedCallAddress | None = None,
-        approval: ApprovedPlan | None = None,
+        approval: ExecutionPlan | None = None,
         check_claim: Callable[[], object] | None = None,
         tool_call_id: str | None = None,
     ) -> ToolOutcome:
@@ -426,7 +427,7 @@ class AbilityAccess:
         arguments: dict[str, JsonValue],
         *,
         address: ManagedCallAddress,
-        approval: ApprovedPlan | None,
+        approval: ExecutionPlan | None,
         authorize_call: Callable[[], None],
         tool_call_id: str | None = None,
     ) -> ToolOutcome:
@@ -448,7 +449,7 @@ class AbilityAccess:
         ref: ToolRef,
         arguments: dict[str, JsonValue],
         address: ManagedCallAddress | None,
-        approval: ApprovedPlan | None,
+        approval: ExecutionPlan | None,
         authorize: Callable[[], None],
         tool_call_id: str | None,
     ) -> ToolOutcome:

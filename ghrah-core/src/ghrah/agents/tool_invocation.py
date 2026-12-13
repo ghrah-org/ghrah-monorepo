@@ -5,12 +5,13 @@ from dataclasses import dataclass
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.records import BoundTool, JsonValue, ToolRef
+from ghrah.ability.requests import separate_reason
 from ghrah.ability.system_entries import EXECUTE_TOOL, SCRIPT_RUNNERS, SKILL_LOADERS, exact_ref
 from ghrah.agents.branch_tools import tool_effect
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_tools import LogicalToolCall, accepted_target, validate_arguments
 from ghrah.agents.termination import TurnCompletion
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import ExecutionPlan
 from ghrah.communication.records import DeliveryClaim
 from ghrah.errors import CoreError
 
@@ -23,6 +24,7 @@ class ManagedInvocation:
     ref: ToolRef
     arguments: dict[str, JsonValue]
     skill: ToolRef | None = None
+    request_reason: str | None = None
 
     @property
     def forwarded(self) -> bool:
@@ -56,7 +58,7 @@ class ManagedInvocation:
         abilities: AbilityAccess,
         claim: DeliveryClaim,
         address: ManagedCallAddress,
-        approval: ApprovedPlan | None,
+        approval: ExecutionPlan | None,
         call_id: str,
         authorize: Callable[[], None],
     ) -> JsonValue | TurnCompletion:
@@ -109,9 +111,13 @@ def resolve_invocation(
         else:
             ref, arguments = accepted, arguments["arguments"]
             assert isinstance(arguments, dict)
-    invocation = ManagedInvocation(declaration, ref, arguments, skill)
+    reason = None
+    request_kind = abilities.registry.request_kind(ref)
+    if request_kind:
+        arguments, reason = separate_reason(arguments)
+    invocation = ManagedInvocation(declaration, ref, arguments, skill, reason)
     invocation.authorize(abilities, claim)
-    if invocation.forwarded:
+    if invocation.forwarded or request_kind:
         spec = abilities.catalog.tool_spec(ref)
         if spec is None:
             raise CoreError("TOOL_UNAVAILABLE", "按需调用目标的定义不可用")

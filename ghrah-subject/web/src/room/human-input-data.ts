@@ -30,6 +30,8 @@ export interface AskInput extends InputRequest {
 
 export interface WorkspaceWriteInput extends InputRequest {
   readonly kind: "workspace_write";
+  readonly request_reason?: string;
+  readonly reason?: string;
   readonly file_path: string;
   readonly bytes: number;
   readonly overwrite: boolean;
@@ -70,7 +72,10 @@ export function isHumanInput(value: unknown): value is HumanInput {
     return false;
   }
   if (value.kind === "workspace_write") {
-    return typeof value.file_path === "string" && typeof value.bytes === "number"
+    const legacy = value.request_reason === undefined && value.reason === undefined;
+    const requested = typeof value.request_reason === "string" && value.request_reason.trim().length > 0
+      && typeof value.reason === "string" && value.reason.trim().length > 0;
+    return (legacy || requested) && typeof value.file_path === "string" && typeof value.bytes === "number"
       && Number.isSafeInteger(value.bytes) && value.bytes >= 0 && typeof value.overwrite === "boolean"
       && typeof value.preview === "string" && typeof value.truncated === "boolean";
   }

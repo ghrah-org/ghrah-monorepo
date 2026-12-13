@@ -8,14 +8,15 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from time import time
 
+from ghrah.agents.tool_approval import DirectPlan
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from . import fs_paths
 from .fs_tools import WorkspaceFileScope
 
-# 目录关联策略变更后，旧计划的批准失效。
-_PLAN_VERSION = 3
+# 指纹格式改变后，旧计划的批准失效。
+_PLAN_VERSION = 4
 
 
 def _file_identity(info: os.stat_result | None) -> tuple | None:
@@ -55,13 +56,14 @@ def file_write(
     scope: WorkspaceFileScope,
     arguments: dict,
     *,
-    approval: tuple[str, int] | None = None,
+    approval: tuple[str, int] | DirectPlan | None = None,
+    ruling: bool = False,
 ) -> ProviderResult:
     """复核当前路径、内容和授权，在批准仍有效时原子发布文件。"""
     created: list[tuple[int, str]] = []
     with ExitStack() as stack:
         try:
-            return _write(stack, created, scope, arguments, approval)
+            return _write(stack, created, scope, arguments, approval, ruling)
         except (CoreError, LookupError, ValueError, OSError) as exc:
             for parent, name in reversed(created):
                 try:
@@ -89,7 +91,8 @@ def _write(
     created: list[tuple[int, str]],
     scope: WorkspaceFileScope,
     arguments: dict,
-    approval: tuple[str, int] | None,
+    approval: tuple[str, int] | DirectPlan | None,
+    ruling: bool,
 ) -> ProviderResult:
     if not isinstance(arguments, dict):
         raise CoreError("INVALID_ARGUMENT", "写入参数无效")
@@ -122,7 +125,6 @@ def _write(
         plan,
         str(scope.cwd),
         str(root),
-        scope.revision,
         tuple(map(str, scope.write)),
         hashlib.sha256(value).hexdigest(),
         create,
@@ -131,16 +133,37 @@ def _write(
         previous,
     )
     plan_id = hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()
+    can_create = scope.direct_create and previous is None and not missing
     if approval is None:
+        preview = {
+            **plan,
+            "plan_id": plan_id,
+            "preview": content[:240],
+            "truncated": len(content) > 240,
+        }
+        if not ruling:
+            return ProviderResult(preview, "NO_EFFECT")
+        if can_create:
+            return ProviderResult({"decision": "ALLOW", "plan_id": plan_id}, "NO_EFFECT")
+        reason = "该挂载新建文件需要确认"
+        if previous is not None:
+            reason = "覆盖已有文件需要确认"
+        elif missing:
+            reason = "创建缺失的父目录需要确认"
         return ProviderResult(
-            {**plan, "plan_id": plan_id, "preview": content[:240], "truncated": len(content) > 240},
+            {"decision": "DENY", "requestable": True, "reason": reason, "plan": preview},
             "NO_EFFECT",
         )
-    expected, expires_at = approval
+    if isinstance(approval, DirectPlan):
+        if not can_create:
+            raise CoreError("WORKSPACE_PLAN_CHANGED", "当前操作不再允许直接新建")
+        expected, expires_at = approval.plan_id, None
+    else:
+        expected, expires_at = approval
     if plan_id != expected:
         raise CoreError("WORKSPACE_PLAN_CHANGED", "Workspace 写入计划已改变")
 
-    if expires_at <= time():
+    if expires_at is not None and expires_at <= time():
         raise CoreError("APPROVAL_EXPIRED", "写入审批已经到期")
     for segment in missing:
         try:
@@ -160,7 +183,7 @@ def _write(
             raise CoreError("WORKSPACE_PLAN_CHANGED", "目标目录已改变") from exc
         if _file_identity(current) != previous:
             raise CoreError("WORKSPACE_PLAN_CHANGED", "目标文件已改变")
-        if expires_at <= time():
+        if expires_at is not None and expires_at <= time():
             raise CoreError("APPROVAL_EXPIRED", "写入审批已经到期")
 
     fs_paths.write(parent, name, value, guard=guard)

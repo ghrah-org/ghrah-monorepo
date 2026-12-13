@@ -289,6 +289,11 @@ class RoomMessages:
                         "request_id": request["request_id"],
                         "expires_at": request["expires_at"],
                         **{key: request["prompt"][key] for key in fields},
+                        **{
+                            key: request["prompt"][key]
+                            for key in ("request_reason", "reason")
+                            if key in request["prompt"]
+                        },
                     }
                     for turn_id, request in approvals.items()
                 }

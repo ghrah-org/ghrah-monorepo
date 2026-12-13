@@ -11,7 +11,7 @@ def test_subject_filesystem_read_extent_and_implementation(tmp_path):
     outside = tmp_path / "outside"
     outside.write_text("private", encoding="utf-8")
     (root / "link").symlink_to(outside)
-    scope = WorkspaceFileScope(root, (root,), (root,), 1)
+    scope = WorkspaceFileScope(root, (root,), (root,))
     result = read(scope, "read_file", {"file_path": "note.txt", "offset": 1, "limit": 1})
     assert result["content"] == "2: second"
     assert len(read(scope, "search_files", {"path": ".", "pattern": "sec.nd"})["matches"]) == 1

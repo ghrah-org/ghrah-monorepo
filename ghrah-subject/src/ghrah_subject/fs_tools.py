@@ -28,14 +28,15 @@ RESULT_BYTES = 22_000
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceFileScope:
-    """从 Subject 读取的运行目录、文件授权和修订。"""
+    """当前运行实例的目录、挂载身份和有效文件授权。"""
 
     cwd: Path
     read: tuple[Path, ...]
     write: tuple[Path, ...]
-    revision: int
     instance: tuple[str, ...] = ()
     workspace: tuple[str, ...] = ()
+    read_only: bool = False
+    direct_create: bool = False
 
     def select(
         self, arguments: Arguments, keys: tuple[str, ...], *, write: bool
@@ -44,6 +45,8 @@ class WorkspaceFileScope:
         if any(not arguments[key] for key in keys):
             raise CoreError("INVALID_ARGUMENT", "文件路径无效")
         targets = tuple(self.cwd / arguments[key] for key in keys)
+        if write and self.read_only:
+            raise CoreError("ACCESS_DENIED", "当前 Workspace 挂载为只读")
         roots = self.write if write else self.read
         for root in sorted(roots, key=lambda path: -len(path.parts)):
             if all(target.is_relative_to(root) for target in targets):

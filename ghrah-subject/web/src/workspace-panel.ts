@@ -52,10 +52,16 @@ export const WorkspacePanel = defineComponent({
             workspace.read_only && h("p", "此 Workspace 只读"),
             !workspace.available && h("p", "目录不可用"),
             writable && h("form", { onSubmit: (event: Event) => submit(event, (data) =>
-              command.run("workspace-update", { ...id, name: fieldValue(data, "name"), read_only: data.has("read_only") })) }, [
+              command.run("workspace-update", {
+                ...id, name: fieldValue(data, "name"), read_only: data.has("read_only"),
+                direct_create: data.has("direct_create"),
+              })) }, [
               field("Workspace 名称", "name", workspace.name),
               h("label", [h("input", { type: "checkbox", name: "read_only", checked: workspace.read_only }),
                 "限制为只读"]),
+              h("label", [h("input", { type: "checkbox", name: "direct_create", checked: workspace.direct_create }),
+                "允许在已授权的写入目录内直接新建文件"]),
+              h("p", "仅适用于新版文件写入工具。覆盖文件或创建父目录仍要申请。只读限制优先。"),
               workspace.read_only && h("p", "解除只读限制后，已保存的 Agent 写入授权将重新生效。"),
               h("button", { type: "submit", disabled: command.busy.value }, "保存 Workspace"),
             ]),

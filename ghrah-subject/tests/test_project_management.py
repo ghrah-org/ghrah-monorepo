@@ -232,6 +232,7 @@ def test_legacy_workspace_import_preserves_identity_revision_and_replay(tmp_path
         assert workspaces.get(project_id=project_id, workspace_id=workspace_id) == {
             **old,
             "read_only": False,
+            "direct_create": False,
         }
         replay = workspaces.attach("caller", request_id="old", **args)
         assert replay.value == old and not replay.changed

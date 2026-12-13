@@ -24,7 +24,7 @@ from ghrah.agents.model_decision import adopt_decision
 from ghrah.agents.model_step import check_resume, next_reply, require_conversation
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion, completion_text
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan, ExecutionPlan
 from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
 from ghrah.agents.turn_actions import update_default_tools
 from ghrah.agents.turn_budget import TurnBudget
@@ -340,8 +340,10 @@ class TurnExecutor:
         prepared = None
         if invocation is not None and needs_input(invocation.ref, self._abilities):
             prepared, error = await self._prepare_tool_input(execution, signal, item, invocation)
-        approval = prepared if isinstance(prepared, ApprovedPlan) else None
-        ready = {"error": error} if error is not None else prepared if approval is None else None
+        approval = prepared if isinstance(prepared, (DirectPlan, ApprovedPlan)) else None
+        ready = None if approval is not None else prepared
+        if ready is None and error is not None:
+            ready = {"error": error}
         with transaction(self._db):
             self._begin_managed_tool(execution, item)
             if invocation is not None and invocation.ref in CONFIGURATION_ACTIONS:
@@ -457,7 +459,7 @@ class TurnExecutor:
         signal: TurnSignal,
         item: LogicalToolCall,
         invocation: ManagedInvocation,
-    ) -> tuple[dict[str, JsonValue] | ApprovedPlan | None, str | None]:
+    ) -> tuple[dict[str, JsonValue] | ExecutionPlan | None, str | None]:
         claim = execution.claim
         waits = self._messages.human_inputs
         try:
@@ -480,10 +482,14 @@ class TurnExecutor:
                 raise
             if self._messages.require_claim(claim).delivery.pause_mode:
                 raise _HardPauseError from exc
+            if exc.effect_unknown or exc.code == "TOOL_EFFECT_UNKNOWN":
+                return {"effect": "unknown", "error": exc.code}, exc.code
             if exc.code in ("INVALID_ARGUMENT", "INVALID_TOOL_JSON", "TOOL_PAYLOAD_TOO_LARGE"):
                 return None, "INVALID_TOOL_ARGUMENTS"
             return None, exc.code
         if not isinstance(prepared, InputRequest):
+            if isinstance(prepared, dict) and prepared.get("effect") == "none":
+                return prepared, prepared["error"]
             return prepared, None
         try:
             turn = waits.wait(

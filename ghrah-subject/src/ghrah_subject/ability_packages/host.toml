@@ -18,3 +18,10 @@ version = "0.1.0"
 definition = "shell/ability.yaml"
 readonly = []
 approvals = { execute_command = "workspace_shell" }
+
+[[packages]]
+package = "ghrah.fs"
+version = "0.3.0"
+definition = "fs/0.3.0/ability.yaml"
+readonly = []
+requests = { write_file = "workspace_write" }

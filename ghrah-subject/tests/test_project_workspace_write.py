@@ -288,3 +288,182 @@ async def test_room_workspace_write_approval_restarts_and_revalidates(tmp_path, 
             assert changed_file.read_text(encoding="utf-8") == "批准后的外部变更"
     finally:
         await server.cleanup()
+
+
+@pytest.mark.parametrize("forwarded", [False, True])
+async def test_workspace_request_is_a_new_execution(tmp_path, forwarded):
+    """旧拒绝结束，只有新调用能等待和执行，答复不能跨调用复用。"""
+    ref = {**_REF, "version": "0.3.0"}
+    name = EXECUTE_TOOL.member if forwarded else ref["member"]
+    workspace = tmp_path / "reports"
+    workspace.mkdir()
+    database = tmp_path / "core/core.sqlite3"
+    report = workspace / "report.txt"
+    report.write_text("original")
+    reason = "更新正式报告"
+    observed = {}
+
+    def write(key, path, why=None):
+        args = {"file_path": path, "content": key}
+        if why is not None:
+            args["request_reason"] = why
+        if forwarded:
+            args = {"ref": ref, "arguments": args}
+        return _reply(calls=[_function(key, name, json.dumps(args))])
+
+    async def infer(request):
+        body = await request.json()
+        last = body["messages"][-1]
+        if last["role"] == "tool":
+            key = last["tool_call_id"]
+            observed[key] = json.loads(last["content"])
+            if key == "A":
+                return write("B", "report.txt", reason)
+            return _reply(text="done")
+        if not forwarded:
+            spec = next(t["function"] for t in body["tools"] if t["function"]["name"] == name)
+            assert spec["parameters"]["properties"]["request_reason"]["type"] == "string"
+        key = last["content"]
+        return write(
+            key,
+            *{
+                "A": ("report.txt",),
+                "again": ("report.txt",),
+                "outside": ("../outside", reason),
+                "blank": ("report.txt", "  "),
+                "new": ("draft.txt",),
+                "before": ("draft.txt",),
+                "reject": ("report.txt", reason),
+                "changed": ("report.txt", reason),
+                "read-only": ("report.txt", reason),
+            }[key],
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", infer)
+    server = web.AppRunner(app, handler_cancellation=True)
+    await server.setup()
+    try:
+        await web.TCPSite(server, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, server.addresses[0][1])
+
+        async def send(key, state="completed"):
+            receipt = await call(
+                "/api/project-room/messages", {**scope, "client_request_id": key, "text": key}
+            )
+            turn = await _wait_delivery(database, receipt["deliveries"][0]["delivery_id"])
+            await _wait_state(database, turn, state)
+            if state == "completed":
+                return observed[key]
+            transcript = await call(
+                "/api/project-room/transcript",
+                {"project_id": agent["project_id"], "room_id": room.room_id},
+            )
+            row = next(row for row in transcript["turns"] if row["turn_id"] == turn)
+            prompt = row["human_input"]
+            assert prompt["request_reason"] == reason
+            assert prompt["reason"] == "覆盖已有文件需要确认"
+            assert prompt["preview"] == ("B" if key == "A" else key)
+            assert prompt["overwrite"] and prompt["file_path"] == str(report)
+            if key == "A":
+                assert [(c["call_id"], c["state"]) for c in row["tool_calls"]] == [
+                    ("A", "failed"),
+                    ("B", "queued"),
+                ]
+            return turn, {**scope, "kind": prompt["kind"], "request_id": prompt["request_id"]}
+
+        async def update(**policy):
+            project = {"project_id": agent["project_id"]}
+            listing = await call("project/workspace-list", project)
+            mount = listing["items"][0]
+            return await call(
+                "project/workspace-update",
+                {
+                    **project,
+                    "expected_revision": listing["revision"],
+                    "name": mount["name"],
+                    "workspace_id": mount["workspace_id"],
+                    **policy,
+                },
+            )
+
+        async with _edition(manifest, {}) as call:
+            agent, ((room, _), _) = await _create_agent(call, workspace)
+            scope = {**agent, "room_id": room.room_id}
+            await call(
+                _WORKSPACE + "configure",
+                {
+                    **agent,
+                    "expected_revision": 1,
+                    "override": None,
+                    "read_roots": [str(workspace)],
+                    "write_roots": [str(workspace)],
+                },
+            )
+            await call(_AGENT + "start", agent)
+            await call(_AGENT + "ability-grant", {**agent, "ref": ref})
+            if forwarded:
+                await call(_AGENT + "ability-grant", {**agent, "ref": asdict(EXECUTE_TOOL)})
+            else:
+                await call(_AGENT + "ability-bind", {**agent, "ref": ref, "name": name})
+            assert (await send("before"))["requestable"] is True
+            assert not (workspace / "draft.txt").exists()
+            await update(direct_create=True)
+            assert (await send("new"))["bytes_written"] == 3
+            assert (workspace / "draft.txt").read_text() == "new"
+            assert (await send("blank"))["error"] == "INVALID_TOOL_ARGUMENTS"
+            denied = await send("outside")
+            assert denied["requestable"] is False and denied["reason"]
+            assert not (tmp_path / "outside").exists()
+            turn, response = await send("A", "paused")
+            assert observed["A"] == {
+                "error": "ACCESS_DENIED",
+                "effect": "none",
+                "reason": "覆盖已有文件需要确认",
+                "requestable": True,
+            }
+            assert report.read_text() == "original"
+            # 等待期间增加另一个挂载，重启后仍须按原计划恢复本次写入。
+            other = tmp_path / "unrelated"
+            other.mkdir()
+            project = {"project_id": agent["project_id"]}
+            listing = await call("project/workspace-list", project)
+            await call(
+                "project/workspace-attach",
+                {
+                    **project,
+                    "expected_revision": listing["revision"],
+                    "request_id": "unrelated",
+                    "path": str(other),
+                    "name": "备用目录",
+                },
+            )
+            await call(_AGENT + "stop", agent)
+
+        async with _edition(manifest, {}) as call:
+            approve = {**response, "answers": {"approve": True}}
+            await call(_RESPOND, approve)
+            await call(_AGENT + "start", agent)
+            await _wait_state(database, turn, "completed")
+            assert observed["B"] == {"file_path": str(report), "bytes_written": 1}
+            assert report.read_text() == "B"
+            before = report.stat()
+            await call(_RESPOND, approve)
+            assert await send("again") == observed["A"]
+            assert report.stat() == before
+            turn, response = await send("reject", "paused")
+            await call(_RESPOND, {**response, "answers": {"approve": False}})
+            await _wait_state(database, turn, "completed")
+            assert observed["reject"]["error"] == "APPROVAL_DENIED"
+            assert report.stat() == before
+            turn, response = await send("changed", "paused")
+            report.write_text("another writer")
+            await call(_RESPOND, {**response, "answers": {"approve": True}})
+            await _wait_state(database, turn, "completed")
+            assert observed["changed"]["error"] == "WORKSPACE_PLAN_CHANGED"
+            await update(read_only=True)
+            denied = await send("read-only")
+            assert denied["requestable"] is False and "只读" in denied["reason"]
+            assert report.read_text() == "another writer"
+    finally:
+        await server.cleanup()

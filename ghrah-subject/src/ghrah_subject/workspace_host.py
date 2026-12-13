@@ -4,11 +4,13 @@ from dataclasses import asdict, dataclass
 
 from ghrah.ability.host import HostCall, HostOffer
 from ghrah.ability.records import JsonValue
+from ghrah.agents.tool_approval import DirectPlan
 from ghrah.errors import CoreError
 from ghrah_kernel.provider import ProviderFault
 
 from .agent_access import ProjectAgentAccess
-from .workspace_ability import CONTRACT, PAGED_READS, READS, WRITE
+from .storage import SubjectError
+from .workspace_ability import CONTRACT, PAGED_READS, READS, REQUEST_WRITE, WRITE
 from .workspace_effects import WorkspaceEffects
 
 
@@ -21,7 +23,7 @@ class WorkspaceHost:
 
     def describe(self) -> HostOffer:
         """发布本机文件系统的读取、分页和受管写入操作。"""
-        return HostOffer(CONTRACT, (*READS, WRITE))
+        return HostOffer(CONTRACT, (*READS, WRITE, REQUEST_WRITE))
 
     def _prepare(self, call: HostCall) -> tuple[str, dict]:
         owner = call.caller_domain_id
@@ -35,6 +37,16 @@ class WorkspaceHost:
 
     def plan(self, call: HostCall) -> dict:
         """在申请写入审批前，先核对当前 Workspace 的文件权限。"""
+        if call.ref == REQUEST_WRITE and call.approval is None:
+            try:
+                owner, identity = self._prepare(call)
+                return self.effects.file_write_ruling(owner, **identity, arguments=call.arguments)
+            except (CoreError, SubjectError, ProviderFault) as exc:
+                if exc.code != "ACCESS_DENIED" or (
+                    isinstance(exc, ProviderFault) and exc.effect != "NO_EFFECT"
+                ):
+                    raise
+                return {"decision": "DENY", "reason": str(exc), "requestable": False}
         if call.ref != WRITE or call.approval is not None:
             raise CoreError("ACCESS_DENIED", "仅允许试算未批准的文件写入")
         owner, identity = self._prepare(call)
@@ -58,12 +70,19 @@ class WorkspaceHost:
             ):
                 raise CoreError("ACCESS_DENIED", "读取期间项目归属改变")
             return result
-        if call.ref != WRITE or call.approval is None:
+        if call.ref not in (WRITE, REQUEST_WRITE) or call.approval is None:
             raise CoreError("ACCESS_DENIED", "文件成员或原调用批准无效")
         owner, identity = self._prepare(call)
-        receipt = self.effects.file_write_execute(
-            owner, **identity, arguments=call.arguments, **asdict(call.approval)
-        )
+        if isinstance(call.approval, DirectPlan):
+            if call.ref != REQUEST_WRITE:
+                raise CoreError("ACCESS_DENIED", "旧版文件写入需要审批")
+            receipt = self.effects.file_create_direct(
+                owner, **identity, arguments=call.arguments, plan=call.approval
+            )
+        else:
+            receipt = self.effects.file_write_execute(
+                owner, **identity, arguments=call.arguments, **asdict(call.approval)
+            )
         if receipt.reported_effect != "EFFECT_OCCURRED":
             raise ProviderFault("TOOL_EFFECT_UNKNOWN", "缺少文件写入效果证据")
         return receipt.value

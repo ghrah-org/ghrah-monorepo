@@ -33,14 +33,15 @@ class Running:
 
 @dataclass(frozen=True, slots=True)
 class Scope:
-    """本次调用可以请求的项目目录和当前授权修订。"""
+    """本次调用绑定的挂载、工作目录和有效权限。"""
 
     cwd: Path
     read: tuple[Path, ...]
     write: tuple[Path, ...]
     excluded: tuple[Path, ...]
-    revision: int
     workspace_id: str
+    read_only: bool
+    direct_create: bool
 
 
 class WorkspaceRuns:
@@ -86,7 +87,7 @@ class WorkspaceRuns:
         """返回已保存的工作目录配置和当前工具绑定。"""
         agent_id = request_key(agent_id)
         with self._workspaces.open(project_id) as db:
-            return self._view(db, project_id, agent_id)
+            return {"revision": current_revision(db), **self._view(db, project_id, agent_id)}
 
     def _view(self, db: sqlite3.Connection, project_id: str, agent_id: str) -> dict:
         row = db.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
@@ -105,7 +106,6 @@ class WorkspaceRuns:
         return {
             "project_id": project_id,
             "agent_id": agent_id,
-            "revision": current_revision(db),
             "override": asdict(override) if override else None,
             "selected": asdict(selected) if selected else None,
             "next_start": next_start,
@@ -130,8 +130,9 @@ class WorkspaceRuns:
         """按项目修订设置工作目录和显式读写根。"""
         request_key(agent_id)
         with self._workspaces.open(project_id, writable=True) as db, transaction(db):
+            number = current_revision(db)
+            revision(expected_revision, number)
             previous = self._view(db, project_id, agent_id)
-            revision(expected_revision, previous["revision"])
             mounts = self._mounts(db)
             if override is not None:
                 if not isinstance(override, dict) or not {"workspace_id"} <= override.keys() <= {
@@ -165,7 +166,7 @@ class WorkspaceRuns:
                 previous["read_roots"],
                 previous["write_roots"],
             ):
-                return Write(previous, False)
+                return Write({"revision": number, **previous}, False)
             db.execute(
                 """INSERT INTO agents VALUES (?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO UPDATE
                 SET workspace_id = excluded.workspace_id, subpath = excluded.subpath,
@@ -178,8 +179,8 @@ class WorkspaceRuns:
                     json.dumps(write),
                 ),
             )
-            bump_revision(db)
-            return Write(self._view(db, project_id, agent_id), True)
+            number = bump_revision(db)
+            return Write({"revision": number, **self._view(db, project_id, agent_id)}, True)
 
     def prepare(self, owner: str, *, project_id: str, agent_id: str, instance_id: str) -> None:
         """首次工具调用时固定可用的工作目录，缺失时允许下次调用重试。"""
@@ -249,9 +250,9 @@ class WorkspaceRuns:
                 other = Path(row["path"])
                 if root.is_relative_to(other) or other.is_relative_to(root):
                     raise SubjectError("ACCESS_DENIED", "Workspace 目录重叠，请先解除冲突挂载")
-            read_only = db.execute(
-                "SELECT read_only FROM mounts WHERE workspace_id = ?", (selected,)
-            ).fetchone()[0]
+            read_only, direct_create = db.execute(
+                "SELECT read_only, direct_create FROM mounts WHERE workspace_id = ?", (selected,)
+            ).fetchone()
             agent = db.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             read = self._effective(root, agent["read_roots"] if agent else "[]")
             write = tuple(
@@ -270,7 +271,15 @@ class WorkspaceRuns:
                 for path in excluded
             ):
                 raise SubjectError("ACCESS_DENIED", "授权范围与受保护路径重叠")
-            return Scope(cwd, read, write, excluded, current_revision(db), selected)
+            return Scope(
+                cwd,
+                read,
+                write,
+                excluded,
+                selected,
+                bool(read_only),
+                bool(direct_create),
+            )
 
     def _effective(self, root: Path, saved: str) -> tuple[Path, ...]:
         return tuple(

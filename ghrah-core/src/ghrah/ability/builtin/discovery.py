@@ -4,6 +4,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from ghrah.ability.records import JsonValue, ToolRef, encode_tool_json
+from ghrah.ability.requests import request_schema
 from ghrah.ability.system_entries import (
     DESCRIBE_TOOL,
     LOAD_SKILL,
@@ -50,6 +51,8 @@ class Discovery:
         ):
             raise CoreError("ABILITY_DENIED", "目标成员不可发现")
         data = self._library.member(ref)["data"]
+        if self._core.abilities.registry.request_kind(ref):
+            data = {**data, "input_schema": request_schema(data["input_schema"])}
         return {
             **self._summary(ref, policy, data, state),
             **{

@@ -10,7 +10,7 @@ from ghrah.ability.host import ComponentExecute, ComponentPlan, HostCall, HostOf
 from ghrah.ability.records import JsonValue, ToolRef
 from ghrah.ability.registry import AbilityRegistry, ComponentAbility, ExecutorInstance
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import DirectPlan, ExecutionPlan
 from ghrah.errors import CoreError
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
@@ -89,6 +89,9 @@ class ExecutorRegistry:
                 ):
                     raise CoreError("INVALID_ARGUMENT", "轮次完成成员必须使用名称列表")
                 approvals = pkg.pop("approvals", {})
+                requests = pkg.pop("requests", {})
+                if not isinstance(requests, dict):
+                    raise CoreError("INVALID_ARGUMENT", "申请成员必须使用配置表")
                 if not isinstance(approvals, dict):
                     raise CoreError("INVALID_ARGUMENT", "审批成员必须使用配置表")
                 fields(pkg, "package", "version", "digest", "definition", "readonly")
@@ -101,6 +104,7 @@ class ExecutorRegistry:
                     tuple(pkg["readonly"]),
                     tuple(approvals.items()),
                     turn_completion=tuple(completion),
+                    requests=tuple(requests.items()),
                 )
                 definition = Path(pkg["definition"])
                 self._registry.register_definition(
@@ -137,7 +141,7 @@ class ExecutorRegistry:
         if not isinstance(args["refs"], list):
             raise CoreError("INVALID_ARGUMENT", "执行器成员须为完整引用列表")
         refs = tuple(tool_ref(item) for item in args["refs"])
-        requires_plan = any(self._registry.approval_kind(ref) is not None for ref in refs)
+        requires_plan = any(self._registry.requires_plan(ref) for ref in refs)
         actions = [EXECUTE, PLAN] if requires_plan else [EXECUTE]
         if refs:
             await self._close(await self._open(instance, publisher, actions))
@@ -146,16 +150,20 @@ class ExecutorRegistry:
             ref: ToolRef,
             address: ManagedCallAddress,
             arguments: dict[str, JsonValue],
-            approval: ApprovedPlan | None,
+            approval: ExecutionPlan | None,
             authorize: Callable[[], None],
         ) -> JsonValue:
             payload = {"ref": asdict(ref), "address": address.wire(), "arguments": arguments}
-            if approval is not None:
+            if isinstance(approval, DirectPlan):
+                payload["direct_plan"] = approval.plan_id
+            elif approval is not None:
                 payload["approval"] = asdict(approval)
             handle = await self._open(instance, publisher, [EXECUTE])
             try:
                 authorize()
-                return await self._invoke(handle, EXECUTE, payload, effectful=approval is not None)
+                return await self._invoke(
+                    handle, EXECUTE, payload, effectful=self._registry.effectful(ref)
+                )
             finally:
                 await self._close(handle)
 
@@ -233,6 +241,13 @@ class ExecutorRegistry:
                 await self._close(invocation)
         no_effect = reply.effect_evidence in {"NOT_DISPATCHED", "PROVIDER_REPORTED_NO_EFFECT"}
         delivered = reply.delivery_status == "DELIVERED"
+        if (
+            action == PLAN
+            and delivered
+            and reply.error is None
+            and reply.effect_evidence != "PROVIDER_REPORTED_NO_EFFECT"
+        ):
+            raise CoreError("TOOL_EFFECT_UNKNOWN", "执行前裁定缺少无效果证据", effect_unknown=True)
         if effectful and (
             ((reply.error is not None or not delivered) and not no_effect)
             or (

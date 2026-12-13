@@ -24,8 +24,9 @@ from ghrah.ability.host import (
 )
 from ghrah.ability.package.sources import PackageVersion, capture_packages
 from ghrah.ability.records import JsonValue, ToolRef, encode_tool_json
+from ghrah.ability.requests import check_ruling
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import DirectPlan, ExecutionPlan
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
 
@@ -208,8 +209,8 @@ class AbilityRegistry:
                 offer.contract,
             ):
                 raise CoreError("ACCESS_DENIED", "执行器与能力定义核定的宿主不匹配")
-            if item.approval_kind is not None and plan is None:
-                raise CoreError("INVALID_ARGUMENT", "需审批的成员缺少计划入口")
+            if self.requires_plan(ref) and plan is None:
+                raise CoreError("INVALID_ARGUMENT", "受管成员缺少执行前计划入口")
 
     def revision(self, instance: ExecutorInstance) -> int:
         """读取接纳内的修订，失效实例不能借新实例的修订继续发布。"""
@@ -307,12 +308,26 @@ class AbilityRegistry:
         item = self._definitions.get(ref)
         return item.approval_kind if item else None
 
+    def request_kind(self, ref: ToolRef) -> str | None:
+        """返回受信装配为主动申请成员指定的等待类型。"""
+        item = self._definitions.get(ref)
+        return item.request_kind if item else None
+
+    def effectful(self, ref: ToolRef) -> bool:
+        """按登记契约判断派发后的效果风险，独立于是否取得人工答复。"""
+        item = self._definitions.get(ref)
+        return item is not None and (item.effectful or item.dispatch)
+
+    def requires_plan(self, ref: ToolRef) -> bool:
+        """旧审批与主动申请都需要宿主在执行前试算。"""
+        return self.approval_kind(ref) is not None or self.request_kind(ref) is not None
+
     async def plan(
         self, ref: ToolRef, address: ManagedCallAddress, arguments: dict[str, JsonValue]
     ) -> dict:
         """请求试算并核对计划回执，保持原逻辑调用地址。"""
         route = self._executors.get(ref)
-        if route is None or route.plan is None or self.approval_kind(ref) is None:
+        if route is None or route.plan is None or not self.requires_plan(ref):
             raise CoreError("TOOL_UNAVAILABLE", "组件工具当前没有计划入口")
         try:
             result = await route.plan(ref, address, arguments)
@@ -321,6 +336,8 @@ class AbilityRegistry:
         self._require_current(ref, route)
         if not isinstance(result, dict):
             raise CoreError("INVALID_TOOL_OUTPUT", "执行器计划必须是 JSON 对象")
+        if self.request_kind(ref) is not None:
+            return check_ruling(result)
         identifier(result.get("plan_id"), "工具计划标识")
         return result
 
@@ -330,14 +347,16 @@ class AbilityRegistry:
         address: ManagedCallAddress,
         arguments: dict[str, JsonValue],
         *,
-        approval: ApprovedPlan | None,
+        approval: ExecutionPlan | None,
         authorize: Callable[[], None],
         tool_call_id: str | None = None,
     ) -> JsonValue:
         """把受信调用地址和业务参数分别交给精确实例，核验结果及代次。"""
         route = self.resolve(ref)
         definition = self._definitions[ref]
-        if definition.approval_kind is not None and approval is None:
+        if isinstance(approval, DirectPlan) and definition.request_kind is None:
+            raise CoreError("ACCESS_DENIED", "当前成员不能按直接执行计划派发")
+        if self.requires_plan(ref) and approval is None:
             raise CoreError("APPROVAL_REQUIRED", "组件工具缺少原调用批准")
         payload = json.loads(encode_tool_json(arguments))
 
@@ -346,7 +365,7 @@ class AbilityRegistry:
             self._require_current(ref, route)
 
         check_dispatch()
-        effectful = approval is not None or definition.dispatch
+        effectful = self.effectful(ref)
         try:
             async with asyncio.timeout(definition.timeout):
                 result = await route.host.invoke(
@@ -359,7 +378,7 @@ class AbilityRegistry:
             if isinstance(exc, CoreError):
                 raise
             if isinstance(exc, TimeoutError):
-                code = "TOOL_TIMEOUT" if approval is None else "TOOL_EFFECT_UNKNOWN"
+                code = "TOOL_EFFECT_UNKNOWN" if definition.effectful else "TOOL_TIMEOUT"
                 raise CoreError(code, "组件工具执行超时", effect_unknown=effectful) from exc
             raise CoreError("TOOL_FAILED", "组件工具执行失败", effect_unknown=effectful) from exc
         self._require_current(ref, route, effectful=effectful)

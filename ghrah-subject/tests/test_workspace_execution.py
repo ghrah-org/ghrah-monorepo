@@ -70,7 +70,7 @@ async def test_workspace_sandbox_and_approved_execution(tmp_path):
             configure([private], 2)
         inherited = runs.get(**binding)
         assert inherited["next_start"] == str(source) and inherited["current"] is None
-        configure([], 2)
+        configured = configure([], 2)
         effects.prepare("trusted", **identity)
         assert runs.get(**binding)["current"] == str(cwd)
         with pytest.raises(SubjectError, match="运行绑定已失效"):
@@ -110,6 +110,7 @@ async def test_workspace_sandbox_and_approved_execution(tmp_path):
             pytest.skip("Bubblewrap 不可用")
         assert preview["decision"] == "allow" and preview["write_roots"] == []
         assert preview["cwd"] == str(cwd)
+        assert "revision" not in preview
         assert prepare("pwd", working_dir=str(private))["decision"] == "deny"
         try:
             readonly = await execute(
@@ -139,7 +140,7 @@ async def test_workspace_sandbox_and_approved_execution(tmp_path):
         assert not (cwd / "blocked").exists() and not (output / "forbidden").exists()
         assert (await execute("test ! -e /tmp/sandbox"))["exit_code"] == 0
 
-        updated = configure([output], preview["revision"])
+        updated = configure([output], configured["revision"])
         writable = prepare("pwd", working_dir="out")
         assert writable["write_roots"] == [str(output)]
         ok = await execute(
@@ -147,7 +148,7 @@ async def test_workspace_sandbox_and_approved_execution(tmp_path):
         )
         assert ok["receipt"]["actual"]["cwd"] == str(output)
         assert ok["receipt"]["actual"]["write_roots"] == [str(output)]
-        assert ok["receipt"]["revision"] == updated["revision"]
+        assert "revision" not in ok["receipt"]
         assert (output / "result").read_text() == "yes"
         assert not (cwd / "outside").exists() and not (source / "root").exists()
 
@@ -183,7 +184,14 @@ async def test_workspace_sandbox_and_approved_execution(tmp_path):
         nested.mkdir()
         plan = prepare("cat input")
         mount(foreign, nested, 1)
-        # 其他项目新增挂载不撤销本项目已核定的授权。
+        # 同项目其他挂载改名和其他项目新增挂载都不影响本次 Shell 的实际范围。
+        workspaces.update(
+            project_id=primary,
+            workspace_id=second["workspace_id"],
+            expected_revision=runs.get(**binding)["revision"],
+            name="备用工作区",
+        )
+        assert prepare("cat input")["plan_id"] == plan["plan_id"]
         assert (await execute("cat input", plan_id=plan["plan_id"]))["stdout"] == "visible"
         assert prepare("pwd", working_dir=str(alternate))["decision"] == "deny"
 

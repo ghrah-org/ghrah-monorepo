@@ -1,10 +1,11 @@
 """解析分支策略，并固定显式覆盖使用的受管工具别名。"""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.binding_policy import name_conflict
 from ghrah.ability.records import MAX_MODEL_TOOLS, BoundTool, ToolRef, valid_model_tool_name
+from ghrah.ability.requests import request_schema
 from ghrah.ability.system_entries import (
     EXECUTE_TOOL,
     LOAD_SKILL,
@@ -134,6 +135,10 @@ def resolve_branch_tools(
         if reason is None and len(managed) == MAX_MODEL_TOOLS:
             reason = "TOOL_LIMIT"
         if reason is None:
+            if abilities.registry.request_kind(tool.ref):
+                tool = replace(
+                    tool, spec=replace(tool.spec, parameters=request_schema(tool.spec.parameters))
+                )
             managed.append(tool)
         if reason in (None, "TOOL_NOT_MANAGED", "INVALID_TOOL_NAME") and tool is not None:
             if abilities.executable(tool.ref) and len(legacy) < MAX_MODEL_TOOLS:

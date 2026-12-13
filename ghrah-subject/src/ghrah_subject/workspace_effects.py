@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import time
 
+from ghrah.agents.tool_approval import DirectPlan
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .fs_tools import WorkspaceFileScope, read
@@ -135,7 +136,6 @@ class WorkspaceEffects:
         preview = {
             **base,
             "decision": "allow",
-            "revision": scope.revision,
             "cwd": str(mounts.directory),
             "read_roots": list(map(str, mounts.read)),
             "write_roots": list(map(str, mounts.write)),
@@ -149,7 +149,7 @@ class WorkspaceEffects:
             "command_sha256": hashlib.sha256(command.encode()).hexdigest(),
             "directory_ids": {str(path): identity for path, identity in directory_ids.items()},
             "runtime_mounts": mounts.runtime,
-            "version": 2,
+            "version": 3,
             "workspace_id": scope.workspace_id,
         }
         encoded = json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()
@@ -195,7 +195,7 @@ class WorkspaceEffects:
         arguments: dict,
         paged: bool,
     ) -> dict:
-        """在工作线程执行读取，在交付前再次确认授权修订。"""
+        """在工作线程执行读取，交付前重新核对运行绑定和有效授权。"""
         identity = owner, project_id, agent_id, instance_id
         scope = self._file_scope(*identity)
         value = await asyncio.to_thread(read, scope, member, arguments, paged=paged)
@@ -225,6 +225,28 @@ class WorkspaceEffects:
         """生成 Room 审批所用的写入计划。"""
         return file_write(self._file_scope(owner, project_id, agent_id, instance_id), arguments)
 
+    def file_write_ruling(
+        self, owner: str, *, project_id: str, agent_id: str, instance_id: str, arguments: dict
+    ) -> dict:
+        """在同一份运行范围内核对写入并返回无效果裁定。"""
+        scope = self._file_scope(owner, project_id, agent_id, instance_id)
+        return file_write(scope, arguments, ruling=True).value
+
+    def file_create_direct(
+        self,
+        owner: str,
+        *,
+        project_id: str,
+        agent_id: str,
+        instance_id: str,
+        arguments: dict,
+        plan: DirectPlan,
+    ) -> ProviderResult:
+        """只在当前写根已允许新建且目标仍未出现时发布。"""
+        return file_write(
+            self._file_scope(owner, project_id, agent_id, instance_id), arguments, approval=plan
+        )
+
     def file_write_execute(
         self,
         owner: str,
@@ -253,9 +275,10 @@ class WorkspaceEffects:
             scope.cwd,
             scope.read,
             scope.write,
-            scope.revision,
             (owner, project, agent, instance),
             (project, scope.workspace_id, agent),
+            scope.read_only,
+            scope.direct_create,
         )
 
     async def stop(
@@ -317,7 +340,6 @@ class WorkspaceEffects:
             "backend": "bubblewrap",
             "started": False,
             "actual": None,
-            "revision": view.get("revision"),
             "plan_id": view.get("plan_id"),
         }
         if not plan.mounts:

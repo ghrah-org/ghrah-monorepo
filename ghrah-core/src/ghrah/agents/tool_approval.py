@@ -16,6 +16,16 @@ class ApprovedPlan:
     expires_at: int
 
 
+@dataclass(frozen=True, slots=True)
+class DirectPlan:
+    """宿主允许直接执行的计划，仅用于执行前复核，不携带人工批准。"""
+
+    plan_id: str
+
+
+type ExecutionPlan = ApprovedPlan | DirectPlan
+
+
 def approval_answer(_prompt: dict, response: object) -> JsonValue:
     """核验来自 Room 操作者的结构化决定。"""
     if (

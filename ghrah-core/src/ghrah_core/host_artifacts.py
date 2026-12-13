@@ -25,7 +25,8 @@ def host_packages(root: Path, *, allowed: frozenset[str]) -> list[dict]:
         if not isinstance(item, dict):
             raise CoreError("INVALID_ARGUMENT", "宿主包声明必须是对象")
         item.setdefault("approvals", {})
-        fields(item, "package", "version", "definition", "readonly", "approvals")
+        item.setdefault("requests", {})
+        fields(item, "package", "version", "definition", "readonly", "approvals", "requests")
         if not all(isinstance(item[key], str) for key in ("package", "version", "definition")):
             raise CoreError("INVALID_ARGUMENT", "宿主能力包身份或路径无效")
         key = item["package"], item["version"]
@@ -33,6 +34,8 @@ def host_packages(root: Path, *, allowed: frozenset[str]) -> list[dict]:
             key in seen
             or not isinstance(item["readonly"], list)
             or not all(isinstance(name, str) for name in item["readonly"])
+            or not isinstance(item["requests"], dict)
+            or not all(isinstance(kind, str) for kind in item["requests"].values())
             or not isinstance(item["approvals"], dict)
             or not all(isinstance(kind, str) for kind in item["approvals"].values())
         ):

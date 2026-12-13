@@ -52,7 +52,7 @@ def open_workspace(
         if (owner, version) == (0, 0):
             _migrate(db, workspace, project_id, project["workspace_revision"])
             version = 1
-        elif owner != APPLICATION_ID or version not in (1, 2):
+        elif owner != APPLICATION_ID or version not in (1, 2, 3):
             raise SubjectError("STORAGE_UNAVAILABLE", "项目 Workspace 数据版本不兼容")
         if version == 1:
             with transaction(workspace):
@@ -67,6 +67,13 @@ def open_workspace(
                         (directory_id(Path(row["path"])), row["workspace_id"]),
                     )
                 workspace.execute("PRAGMA user_version = 2")
+        if version < 3:
+            with transaction(workspace):
+                workspace.execute(
+                    "ALTER TABLE mounts ADD COLUMN direct_create INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK (direct_create IN (0, 1))"
+                )
+                workspace.execute("PRAGMA user_version = 3")
         yield workspace
 
 

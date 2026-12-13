@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from ghrah.ability.host import HostCall
 from ghrah.agents.managed_effects import ManagedCallAddress
-from ghrah.agents.tool_approval import ApprovedPlan
+from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan
 from ghrah.errors import CoreError
 from ghrah_core.executor_registry import ACTION, EXECUTE, PLAN, fields, tool_ref
 from ghrah_kernel.context import ProviderContext
@@ -15,7 +15,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_access import ProjectAgentAccess
 from .storage import SubjectError
-from .workspace_ability import APPROVALS, CONTRACT, READS, SHELL, WRITE
+from .workspace_ability import APPROVALS, CONTRACT, READS, REQUEST_WRITE, SHELL, WRITE
 from .workspace_effects import WorkspaceEffects, shell_result
 from .workspace_host import WorkspaceHost
 
@@ -68,12 +68,22 @@ class WorkspaceTools:
             raise CoreError("INVALID_ARGUMENT", "Workspace 调用参数必须是对象")
         ref = tool_ref(args.get("ref"))
         if action not in (EXECUTE, PLAN) or (
-            ref not in APPROVALS and (action != EXECUTE or ref not in READS)
+            ref not in APPROVALS
+            and ref != REQUEST_WRITE
+            and (action != EXECUTE or ref not in READS)
         ):
             raise CoreError("ACCESS_DENIED", "Workspace 成员未获此动作许可")
         keys = ("ref", "address", "arguments")
-        approved = action == EXECUTE and ref in APPROVALS
-        fields(args, *keys, "approval") if approved else fields(args, *keys)
+        direct = action == EXECUTE and ref == REQUEST_WRITE and "direct_plan" in args
+        approved = action == EXECUTE and (ref in APPROVALS or ref == REQUEST_WRITE) and not direct
+        if direct:
+            fields(args, *keys, "direct_plan")
+            if not isinstance(args["direct_plan"], str):
+                raise CoreError("INVALID_ARGUMENT", "直接新建计划无效")
+        elif approved:
+            fields(args, *keys, "approval")
+        else:
+            fields(args, *keys)
         address = ManagedCallAddress.decode(args["address"])
         arguments = args["arguments"]
         if not isinstance(arguments, dict):
@@ -91,13 +101,19 @@ class WorkspaceTools:
                     address,
                     arguments,
                     authorize,
-                    ApprovedPlan(**approval) if approval else None,
+                    DirectPlan(args["direct_plan"])
+                    if direct
+                    else ApprovedPlan(**approval)
+                    if approval
+                    else None,
                     caller_domain_id=owner,
                 )
                 if action == PLAN:
                     return ProviderResult(self._host.plan(call), "NO_EFFECT")
                 value = await self._host.invoke(call)
-                return ProviderResult(value, "EFFECT_OCCURRED" if ref == WRITE else "NO_EFFECT")
+                return ProviderResult(
+                    value, "EFFECT_OCCURRED" if ref in (WRITE, REQUEST_WRITE) else "NO_EFFECT"
+                )
             if ref != SHELL:
                 raise CoreError("ACCESS_DENIED", "未知 Workspace 成员")
             identity = asdict(self._access.for_instance(address.agent_id, address.instance_id))
