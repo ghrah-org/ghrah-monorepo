@@ -83,6 +83,11 @@ class ExecutorRegistry:
                 if not isinstance(package, dict):
                     raise CoreError("INVALID_ARGUMENT", "执行器定义必须使用配置表")
                 pkg = package.copy()
+                completion = pkg.pop("turn_completion", [])
+                if not isinstance(completion, list) or not all(
+                    isinstance(x, str) for x in completion
+                ):
+                    raise CoreError("INVALID_ARGUMENT", "轮次完成成员必须使用名称列表")
                 approvals = pkg.pop("approvals", {})
                 if not isinstance(approvals, dict):
                     raise CoreError("INVALID_ARGUMENT", "审批成员必须使用配置表")
@@ -95,6 +100,7 @@ class ExecutorRegistry:
                     contract,
                     tuple(pkg["readonly"]),
                     tuple(approvals.items()),
+                    turn_completion=tuple(completion),
                 )
                 definition = Path(pkg["definition"])
                 self._registry.register_definition(

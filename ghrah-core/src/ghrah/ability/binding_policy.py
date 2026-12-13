@@ -15,7 +15,6 @@ _RESERVED = {
     name: _CORE
     for name in (
         "branch_info",
-        "end_task",
         "conversation",
     )
 } | {"ask": "ghrah.human_input"}
@@ -30,8 +29,14 @@ def name_conflict(name: str, requested: ToolRef, existing: ToolRef) -> CoreError
     )
 
 
-def validate_alias(name: str, ref: ToolRef) -> None:
-    """校验模型工具名，并保留内建入口的专用名称。"""
+def validate_alias(name: str, ref: ToolRef, *, turn_completion: bool = False) -> None:
+    """写入绑定前核验静态保留名与需要发行配置授权的完成入口。"""
+    _validate_name(name, ref)
+    if name == "end_task" and (ref.package, ref.member) != (_CORE, name) and not turn_completion:
+        raise CoreError("TOOL_NAME_CONFLICT", "end_task 仅供获准完成当前轮次的工具使用")
+
+
+def _validate_name(name: str, ref: ToolRef) -> None:
     if not valid_model_tool_name(name):
         raise CoreError(
             "INVALID_TOOL_NAME", "受管工具名仅支持 1 至 64 个字母、数字、下划线或连字符"
@@ -64,7 +69,8 @@ def indexed_bindings(
     desired = {}
     for name, ref in bindings:
         if not isinstance(name, str) or existing is None or existing.get(name) != ref:
-            validate_alias(name, ref)
+            # 模板索引只检查结构，完成动作的委派资格由 Core 写入绑定时核验。
+            _validate_name(name, ref)
         if name in desired:
             raise name_conflict(name, ref, desired[name])
         desired[name] = ref

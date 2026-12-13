@@ -7,6 +7,7 @@ from inspect import signature
 
 from ghrah.agents.action_chain import init_id
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.management import AgentManagement, turn_status
 from ghrah.agents.scheduler import RunExecution
 from ghrah.core import Core
@@ -33,6 +34,7 @@ ACTIONS = (
     "agent_branch_configure",
     "agent_start",
     "agent_stop",
+    "agent_turn_completion",
     "agent_retire",
 )
 CONTROL = ("admit", "withdraw")
@@ -55,7 +57,7 @@ def _history_page(view: dict, offset: int) -> dict:
 
 
 class AgentProvider:
-    """通用入口只管理当前主体创建的 Agent，模型由部署方提供。"""
+    """管理动作限定于创建者，轮次完成动作限定于受托的当前工具。"""
 
     def __init__(
         self,
@@ -85,11 +87,31 @@ class AgentProvider:
         }
 
     async def invoke(
-        self, principal: str, action: str, arguments: dict, *, permissions: set[str]
+        self,
+        principal: str,
+        action: str,
+        arguments: dict,
+        *,
+        permissions: set[str],
+        caller_domain_id: str | None = None,
     ) -> ProviderResult:
         """严格校验参数和归属，禁止从请求体指定主体。"""
         if not isinstance(arguments, dict):
             raise CoreError("INVALID_ARGUMENT", "Agent 请求参数无效")
+        if action == "agent_turn_completion":
+            if not caller_domain_id or action not in permissions:
+                raise CoreError("ACCESS_DENIED", "缺少轮次完成动作许可或调用域")
+            if arguments.keys() - {"address", "summary"} or not isinstance(
+                arguments.get("address"), dict
+            ):
+                raise CoreError("INVALID_ARGUMENT", "需要受管调用地址和可选摘要")
+            changed = self._core.agent_turn_completion(
+                principal,
+                caller_domain_id,
+                ManagedCallAddress.decode(arguments["address"]),
+                summary=arguments.get("summary"),
+            )
+            return ProviderResult({"accepted": True}, "EFFECT_OCCURRED" if changed else "NO_EFFECT")
         if action in HISTORY:
             arguments = arguments.copy()
             offset = arguments.pop("offset", 0)

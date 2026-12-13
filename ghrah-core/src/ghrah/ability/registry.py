@@ -297,6 +297,11 @@ class AbilityRegistry:
         """检查精确成员是否有活动执行器。"""
         return ref in self._executors
 
+    def permits_turn_completion(self, ref: ToolRef) -> bool:
+        """只允许发行配置明确核准的成员代表本次调用请求完成。"""
+        item = self._definitions.get(ref)
+        return item is not None and item.turn_completion
+
     def approval_kind(self, ref: ToolRef) -> str | None:
         """读取 Core 核定的审批类别，不依赖执行器在线状态。"""
         item = self._definitions.get(ref)

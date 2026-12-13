@@ -117,7 +117,11 @@ class AbilityAccess:
 
     def trusted_managed_effect(self, ref: ToolRef) -> bool:
         """检查当前是否装配有独立提交边界的受管效果入口。"""
-        return ref in self._effects or ref in self._actions
+        return (
+            ref in self._effects
+            or ref in self._actions
+            or self.registry.permits_turn_completion(ref)
+        )
 
     def _handler(self, ref: ToolRef) -> ToolHandler | None:
         if self.conversation_available(ref):
@@ -288,10 +292,11 @@ class AbilityAccess:
             raise CoreError("TOOL_UNAVAILABLE", "默认绑定需要受管工具声明")
         if (
             managed
+            or name == "end_task"
             or self.managed_declarable(ref)
             or any(entry == ref or entry.member == name for entry in SYSTEM_ENTRIES)
         ):
-            validate_alias(name, ref)
+            validate_alias(name, ref, turn_completion=self.registry.permits_turn_completion(ref))
         db.execute(
             """
             INSERT INTO tool_bindings

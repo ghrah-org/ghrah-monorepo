@@ -30,6 +30,7 @@ class ComponentAbility:
     contract: str
     readonly: tuple[str, ...]
     approvals: tuple[tuple[str, str], ...] = ()
+    turn_completion: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,7 @@ class OperationContract:
     approval_kind: str | None
     local: bool = False
     dispatch: bool = False
+    turn_completion: bool = False
 
 
 def prepare_component(
@@ -71,23 +73,27 @@ def prepare_component(
     specs.extend(ToolSpec(key, skill.description) for key, skill in definition.skills.items())
     definitions = {}
     approved = dict(source.approvals)
-    names = (*source.readonly, *(member for member, _ in source.approvals))
+    names = (*source.readonly, *(member for member, _ in source.approvals), *source.turn_completion)
     if not names or len(set(names)) != len(names):
         raise CoreError("INVALID_ARGUMENT", "受管成员为空或重复")
     for member in names:
         ref = ToolRef(source.package, source.version, member)
         operation = definition.operations.get(member)
         approval_kind = approved.get(member)
+        completion = member in source.turn_completion
         if member in approved:
             identifier(approval_kind, "审批类型")
         if (
             operation is None
             or not operation.expose
             or operation.mcp is not None
-            or bool(operation.effects) != (approval_kind is not None)
+            or (completion and operation.effects != ["agent:turn_completion"])
+            or (completion and operation.permissions.get("require_hitl"))
+            or (not completion and "agent:turn_completion" in operation.effects)
+            or bool(operation.effects) != (approval_kind is not None or completion)
             or (approval_kind is not None and operation.permissions.get("require_hitl") is not True)
         ):
-            raise CoreError("INVALID_ARGUMENT", "成员定义与核定的只读或审批执行方式不符")
+            raise CoreError("INVALID_ARGUMENT", "成员定义与核定的执行方式不符")
         try:
             Draft202012Validator.check_schema(operation.input_schema)
             Draft202012Validator.check_schema(operation.output_schema)
@@ -99,6 +105,7 @@ def prepare_component(
             Draft202012Validator(operation.output_schema, registry=Registry()),
             operation.execution.timeout_ms / 1000,
             approval_kind,
+            turn_completion=completion,
         )
     package = AbilityPackage(source.package, source.version, tuple(specs))
     # Pin 发版确认的原始定义与宿主，目录重开后仍拒绝同版本换内容或换来源。
@@ -109,6 +116,8 @@ def prepare_component(
             source.contract,
             sorted(source.readonly),
             sorted(source.approvals),
+            # 保留既有组件的目录指纹。
+            *([sorted(source.turn_completion)] if source.turn_completion else []),
         ]
     )
     fingerprint = f"sha256:{hashlib.sha256(binding.encode('utf-8')).hexdigest()}"

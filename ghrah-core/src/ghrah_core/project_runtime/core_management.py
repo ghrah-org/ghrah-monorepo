@@ -175,6 +175,7 @@ async def run() -> None:
                             action,
                             arguments,
                             permissions=permissions,
+                            caller_domain_id=context.caller_domain_id,
                         )
                     if action in CONTROL:
                         if context.principal != config["administrator"]:

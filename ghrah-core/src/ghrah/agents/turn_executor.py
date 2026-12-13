@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import BoundTool, JsonValue, ToolRef
+from ghrah.ability.records import BoundTool, JsonValue, ToolOutcome, ToolRef
 from ghrah.ability.system_entries import CONFIGURATION_ACTIONS, END_TASK
 from ghrah.agents.action_chain import StepKind
 from ghrah.agents.branch_compaction import BranchCompactions
@@ -28,6 +28,7 @@ from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
 from ghrah.agents.turn_actions import update_default_tools
 from ghrah.agents.turn_budget import TurnBudget
+from ghrah.agents.turn_completion import CompletionCall, TurnCompletions
 from ghrah.agents.turn_contracts import TurnToolPolicy
 from ghrah.agents.turn_signal import HardPauseError as _HardPauseError
 from ghrah.agents.turn_signal import TurnSignal as TurnSignal
@@ -89,6 +90,7 @@ class TurnExecutor:
     ) -> None:
         self._db = db
         self._ledger = ManagedToolLedger(db)
+        self.completions = TurnCompletions(abilities, messages)
         self._messages = messages
         self._chains = messages.action_chains
         self._abilities = abilities
@@ -354,10 +356,10 @@ class TurnExecutor:
         address = ManagedCallAddress.claimed(
             claim, item.step, item.position, invocation.declaration.binding_id
         )
-        token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
-        try:
-            result = await signal.work(
-                invocation.execute(
+
+        async def dispatch() -> tuple[ToolOutcome, CompletionCall | None]:
+            with self.completions.track(address, claim, invocation) as completion:
+                result = await invocation.execute(
                     self._abilities,
                     claim,
                     address,
@@ -365,7 +367,11 @@ class TurnExecutor:
                     call.call_id,
                     lambda: self._authorize(claim, invocation),
                 )
-            )
+                return result, completion
+
+        token = self._current.set(_ActiveCall(claim, call.visible_text, previous_text, address))
+        try:
+            result, completion = await signal.work(dispatch())
             if isinstance(result, TurnCompletion):
                 raise CoreError("INVALID_TOOL_OUTPUT", "受管工具返回了轮次终止指令")
             value = result
@@ -377,6 +383,10 @@ class TurnExecutor:
                 and isinstance(value.get("error"), str)
             ):
                 error = value["error"]
+            if error is None and completion is not None and completion.requested:
+                self._complete_from_tool(
+                    execution, item, invocation, previous_text, completion=completion, value=value
+                )
         except _HardPauseError:
             error = "TOOL_INTERRUPTED"
             self._settle_managed_tool(execution, item, {"error": error, "effect": "unknown"}, error)
@@ -409,17 +419,25 @@ class TurnExecutor:
         item: LogicalToolCall,
         invocation: ManagedInvocation,
         previous_text: str,
+        *,
+        completion: CompletionCall | None = None,
+        value: JsonValue = None,
     ) -> None:
         claim = execution.claim
-        summary = invocation.arguments.get("summary")
+        summary = completion.summary if completion else invocation.arguments.get("summary")
         assert summary is None or isinstance(summary, str)
         text = completion_text(item.call.visible_text, summary, previous_text)
         head = execution.head
 
         def record() -> None:
-            self._authorize(claim, invocation)
-            self._begin_managed_tool(execution, item)
-            self._record_tool_result(execution, item, {"response": text}, None)
+            if completion is None:
+                self._authorize(claim, invocation)
+                self._begin_managed_tool(execution, item)
+            else:
+                self.completions.authorize(completion)
+            result = {"response": text} if completion is None else value
+            self._ledger.finish(claim, item, result, None, ends_turn=True)
+            self._adopt_tool(execution, item)
 
         try:
             turn = self._messages.complete(

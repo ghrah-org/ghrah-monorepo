@@ -146,6 +146,17 @@ class Core:
         """读取当前受管工具的领取和逻辑地址。"""
         return self._executor.active_managed_call(run)
 
+    def agent_turn_completion(
+        self,
+        principal: str,
+        domain_id: str,
+        address: ManagedCallAddress,
+        *,
+        summary: str | None = None,
+    ) -> bool:
+        """受理宿主为当前工具所在轮次发起的完成请求，由原执行器结算。"""
+        return self._executor.completions.request(principal, domain_id, address, summary=summary)
+
     def active_tool_policy(self, run: AgentRun, entry: ToolRef) -> TurnToolPolicy | None:
         """读取指定系统入口持有的有效领取范围。"""
         return self._executor.active_tool_policy(run, entry)
