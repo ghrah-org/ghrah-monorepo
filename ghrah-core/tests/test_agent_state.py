@@ -135,12 +135,18 @@ async def test_fork_matches_historical_state_on_either_side_of_summary(tmp_path,
         assert states[after].context.entries == states[before].context.entries[-8:]
         assert states[before].context.summary is None
         assert len(states[before].context.entries) == 17
+        fixed = core.history.state(agent_id=agent, branch_id=scope[1])
+        assert fixed["state"]["context"]["summary"]["text"] == "摘要"
         if storage != "hot":
             assert core.archives.seal_branch(*scope, "archive")
             assert chains.nodes.archives.node(agent, first.node_id) == first
         core.agents.detach_run(run)
 
         def verify(runtime):
+            assert (
+                runtime.history.state(agent_id=agent, branch_id=scope[1], through=fixed["through"])
+                == fixed
+            )
             for index, node_id in enumerate(anchors):
                 child, created = runtime.contexts.fork(
                     *scope, node_id, f"旁支{index}", f"fork-{index}"

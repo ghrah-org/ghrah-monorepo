@@ -21,16 +21,17 @@ class ChainInspection:
         self._db = db
         self._nodes = nodes
 
-    def turn(
+    def scope(
         self,
         agent_id: str,
         branch_id: str,
         head_id: str,
         turn_id: str,
-        room: RoomAddress | None,
-        before: str | None,
-    ) -> tuple[TurnRecord, dict]:
-        """读取轮次状态及其可见步骤，派生分支仅返回分叉之前的结果。"""
+        room: RoomAddress | None = None,
+        *,
+        through: int = 2**63 - 1,
+    ) -> tuple[TurnRecord, int, bool]:
+        """固定原分支可见位置。派生点以后的回执和结算不能反向补入。"""
         turn = read_turn(self._db, agent_id, turn_id)
         delivery = turn.delivery
         if room is not None and turn.message.room != room:
@@ -38,8 +39,13 @@ class ChainInspection:
         anchor = self._nodes.prefix_heads(agent_id, head_id).get(delivery.branch_id)
         if anchor is None:
             raise CoreError("TURN_NOT_FOUND", "轮次不属于该分支的历史")
+        if not self._db.execute(
+            "SELECT 1 FROM agent_events WHERE turn_id=? AND kind='turn_started' AND position<=?",
+            (turn_id, through),
+        ).fetchone():
+            raise CoreError("TURN_NOT_FOUND", "该位置尚未创建轮次")
         clipped = False
-        cutoff = branch_cutoff(self._db, branch_id, delivery.branch_id)
+        cutoff = min(through, branch_cutoff(self._db, branch_id, delivery.branch_id))
         if delivery.branch_id != branch_id:
             end = self._db.execute(
                 "SELECT base_node_id FROM turn_ends WHERE turn_id=? AND position<=?",
@@ -53,6 +59,20 @@ class ChainInspection:
                 cutoff = self._db.execute(
                     "SELECT position FROM agent_events WHERE event_id=?", (anchor.event_id,)
                 ).fetchone()[0]
+        return turn, cutoff, clipped
+
+    def turn(
+        self,
+        agent_id: str,
+        branch_id: str,
+        head_id: str,
+        turn_id: str,
+        room: RoomAddress | None,
+        before: str | None,
+    ) -> tuple[TurnRecord, dict]:
+        """读取轮次状态及其可见步骤，派生分支仅返回分叉之前的结果。"""
+        turn, cutoff, clipped = self.scope(agent_id, branch_id, head_id, turn_id, room)
+        delivery = turn.delivery
         upper = cutoff
         if before is not None:
             cursor = self._db.execute(
@@ -76,18 +96,29 @@ class ChainInspection:
             "next_before": steps[_STEP_LIMIT - 1].event_id if len(steps) > _STEP_LIMIT else None,
             "steps": [self._step(event) for event in reversed(steps[:_STEP_LIMIT])],
             "calls": self._call_counts(turn_id, clipped, cutoff),
+            "received_count": self._db.execute(
+                """SELECT count(*) FROM agent_events r
+                WHERE r.turn_id=? AND r.kind='tool_received' AND r.position<=?
+                AND NOT EXISTS (SELECT 1 FROM agent_events a WHERE a.turn_id=r.turn_id
+                  AND a.call_id=r.call_id AND a.kind='tool_returned' AND a.position<=?)""",
+                (turn_id, cutoff, cutoff),
+            ).fetchone()[0]
+            if not clipped
+            else 0,
         }
 
     def _call_counts(self, turn_id: str, clipped: bool, cutoff: int) -> dict:
         if not clipped:
             row = self._db.execute(
-                """SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE state = 'returned'),
-                          COUNT(*) FILTER (WHERE state = 'running')
-                   FROM managed_tool_calls WHERE turn_id = ?""",
+                """SELECT count(*) FILTER (WHERE e.position IS NOT NULL),
+                    count(*) FILTER (WHERE c.state='running'),
+                    count(*) FILTER (WHERE c.state='pending')
+                FROM managed_tool_calls c LEFT JOIN agent_events e
+                ON e.turn_id=c.turn_id AND e.call_id=c.call_id AND e.kind='tool_returned'
+                WHERE c.turn_id=?""",
                 (turn_id,),
             ).fetchone()
-            if row[0]:
-                return {"completed": row[1], "running": row[2], "pending": row[0] - row[1] - row[2]}
+            return {"completed": row[0], "running": row[1], "pending": row[2]}
         requested, returned = self._db.execute(
             """SELECT count(*) FILTER (WHERE kind='tool_requested'),
                       count(*) FILTER (WHERE kind='tool_returned')
@@ -112,6 +143,10 @@ class ChainInspection:
             output = row[0] if row else None
         return {
             "event_id": node.event_id,
+            "position": str(node.position),
+            "cause_id": node.cause_id,
+            "call_id": node.call_id,
+            **self._origin(node),
             "node_id": node.node_id,
             "kind": node.kind,
             "recorded_at": node.recorded_at,
@@ -119,6 +154,35 @@ class ChainInspection:
             "error_code": node.error_code,
             "output": output[:360] + ("…" if len(output) > 360 else "") if output else None,
         }
+
+    def _origin(self, event: AgentEvent) -> dict:
+        if event.kind.startswith("model_"):
+            row = self._db.execute(
+                """SELECT i.iteration,i.request_id,
+                     (SELECT count(*) FROM model_attempts b JOIN agent_events q
+                       ON q.call_id=b.call_id AND q.turn_id=i.turn_id AND q.kind='model_requested'
+                       WHERE b.request_id=a.request_id AND q.position<=start.position) AS attempt
+                FROM model_attempts a JOIN model_iterations i USING(request_id)
+                JOIN agent_events start ON start.turn_id=i.turn_id AND start.call_id=a.call_id
+                    AND start.kind='model_requested'
+                WHERE i.turn_id=? AND a.call_id=?""",
+                (event.turn_id, event.call_id),
+            ).fetchone()
+        elif event.kind.startswith(("tool_", "input_")):
+            row = self._db.execute(
+                """SELECT model_step-1 AS iteration,position AS tool_position
+                FROM managed_tool_calls WHERE turn_id=? AND call_id=?""",
+                (event.turn_id, event.call_id),
+            ).fetchone()
+        elif event.kind == "message_adopted":
+            row = self._db.execute(
+                """SELECT iteration,position AS consumption,delivery_id
+                FROM delivery_consumptions WHERE turn_id=? AND delivery_id=?""",
+                (event.turn_id, event.delivery_id),
+            ).fetchone()
+        else:
+            return {}
+        return dict(row) if row else {}
 
     def failure(self, anchor: ActionNode, branch_id: str, offset: int) -> dict | None:
         """按结算事件的轮次、领取代次和实例分页读取该次异常。"""

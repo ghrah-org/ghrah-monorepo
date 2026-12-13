@@ -14,6 +14,7 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.history import AgentHistory
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort
 from ghrah.agents.model_usage import ModelUsage
@@ -39,6 +40,7 @@ class Core:
     messages: MessageService
     abilities: AbilityAccess
     usage: ModelUsage
+    history: AgentHistory
     contexts: ContextOperations
     branch_compactions: BranchCompactions
     _executor: TurnExecutor
@@ -182,6 +184,7 @@ def open_core(
                 messages,
                 abilities,
                 usage,
+                AgentHistory(db, messages.action_chains),
                 contexts,
                 compactions,
                 TurnExecutor(db, messages, abilities, usage, compactions),

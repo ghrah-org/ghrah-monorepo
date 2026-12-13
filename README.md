@@ -165,13 +165,25 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 默认发送请求，需要通知时加上 `"kind": "notification"`。也可用 `text` 代替 `blocks`。一次可提交 1 到 32 个不同的分支，所有目标一起受理。重复请求请保留原请求号、内容和目标顺序。Agent 可以在投递后再启动。
 
-向 `message_get` 传入返回的 `message_id` 查询投递进度。单个目标的回复在 `turn.reply` 中。批量投递时，再传一个 `deliveries` 中的 `delivery_id` 查看该轮正文和回复。只有原发送者可以读取这条消息。
+向 `message_get` 传入返回的 `message_id` 查询投递进度。单个目标尚未消费时，`turn_id` 为空，从 `delivery` 读取投递。消费后从 `turn` 读取归属，触发消息的回复在 `turn.reply` 中。批量投递时，再传一个 `deliveries` 中的 `delivery_id` 查看这条投递的正文和进度。只有原发送者可以读取这条消息。
+
+### 普通宿主怎样核对一次执行
+
+向宿主授予所需的只读动作，使用 `/scheme/agent/default` 查询自己创建的 Agent。先用 `agent_history_events` 传入 `agent_id`，保存返回的提交位置 `through`。翻页时把 `next_after` 作为 `after`，保持 `through` 不变。页末可能在一笔提交中间，不能用分页游标代替提交位置。
+
+以下查询都传入相同的 `agent_id`、`branch_id` 和 `through`。
+
+- `agent_history_state` 返回分支头与四项状态。传入 `node_id` 可读该分支历史上的指定节点。
+- `agent_history_turn` 还需 `turn_id`，按实际消费列出消息、迭代、工具和等待进度。
+- `agent_history_iteration` 还需 `turn_id` 和从零开始的 `iteration`，可以核对输入、当时的工具声明、每次尝试及结果。派生分支的 `clipped` 表示只能读取分叉前的部分。
+
+若任一动作返回 `json_fragment`，保持原查询参数和返回的 `through`，将 `next_offset` 作为下一次的 `offset`。直到 `next_offset` 为空，再拼接片段并解析 JSON。
 
 ### Subject 项目与数据库
 
 项目应用仍通过 Subject 的 `/scheme/project/default` 管理 Agent。Subject 保存项目归属、模板版本和显示名称，并通过 `/scheme/agent/default` 创建和配置 Agent。项目工作进程由 Init 启停。Core、Subject、服务管理器和发行清单需要配套使用。
 
-v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v38，Subject 项目库使用 v13。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
+v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v44，Subject 项目库使用 v14。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
 
 - 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。

@@ -243,9 +243,17 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
                 ("tool_returned", "call_b", 1),
             ]
             progress = await call(_AGENT + "chain-turn", {**scope, "turn_id": turn_id})
+            steps = progress["steps"]
+            while cursor := progress["next_before"]:
+                progress = await call(
+                    _AGENT + "chain-turn", {**scope, "turn_id": turn_id, "before_step": cursor}
+                )
+                steps = progress["steps"] + steps
+            assert len({s["event_id"] for s in steps}) == len(steps)
+            assert [int(s["position"]) for s in steps] == sorted(int(s["position"]) for s in steps)
             assert [
                 (s["kind"], s["tool_name"], bool(s["node_id"]))
-                for s in progress["steps"]
+                for s in steps
                 if s["kind"].startswith("tool_")
             ] == [
                 ("tool_requested", "branch_info", False),

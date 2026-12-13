@@ -7,7 +7,7 @@ import { agentManagerApi, chainNodeLabel, forkedBranch, nodeLabels } from "./age
 import { renderUsage } from "./agent-branch-compaction.ts";
 import type { ManagementApi } from "./api.ts";
 import { ChainTurnDetail, elapsed, timeLabel } from "./agent-chain-turn.ts";
-import { turnStateLabels, type TurnData } from "./room/turn-data.ts";
+import { deliveryLabel, type TurnData } from "./room/turn-data.ts";
 import { fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 
 const scopeProps = {
@@ -203,6 +203,9 @@ export const BranchHistory = defineComponent({
       selected.value = null;
     }
 
+    const triggerTime = computed(() => transcript.data.value.items.find((turn) =>
+      turn.turn_id !== null && turn.turn_id === selectedTurn.value && !turn.position)?.submitted_at);
+
     const visibleTurns = computed(() => {
       const turns = new Map(transcript.data.value.items.map((turn) => [turn.position ? turn.delivery_id : turn.turn_id ?? turn.delivery_id, turn]));
       const timeline = new Map<string, { id: string; node?: ChainNode; at: string | null; turn?: TurnData }>();
@@ -211,7 +214,7 @@ export const BranchHistory = defineComponent({
         if (node) timeline.set(id, { id, node, at: node.recorded_at, turn: turns.get(id) });
       }
       for (const [id, turn] of turns) timeline.set(id, {
-        id, node: timeline.get(id)?.node, at: turn.started_at ?? turn.submitted_at, turn,
+        id, node: timeline.get(id)?.node, at: turn.position ? turn.submitted_at : turn.started_at ?? turn.submitted_at, turn,
       });
       return [...timeline.values()].sort((a, b) =>
         (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));
@@ -273,7 +276,7 @@ export const BranchHistory = defineComponent({
             const isTurn = !!turn || !!node?.turn_id;
             const duration = turn ? elapsed(turn.started_at, turn.finished_at, now.value) : null;
             const active = turn && (turn.state === "processing" || turn.state === "pausing");
-            const state = turn ? turnStateLabels[turn.state] : node ? chainNodeLabel(node) : "";
+            const state = turn ? deliveryLabel(turn) : node ? chainNodeLabel(node) : "";
             return h("li", { key: id }, h("button", {
               type: "button", disabled: !node && !turn?.turn_id, "aria-pressed": isTurn ? selectedTurn.value === (turn?.turn_id ?? id) : selected.value === id,
               onClick: () => isTurn ? selectTurn(turn?.turn_id ?? id) : select(id),
@@ -299,8 +302,8 @@ export const BranchHistory = defineComponent({
       selected.value && h(ChainNodeDetail, {
         key: selected.value, api: props.api, scope: props.scope, nodeId: selected.value,
         branchId: props.branch.branch_id, headId: props.branch.head_node_id ?? undefined,
-        turnLabel: transcript.data.value.items.find((turn) => turn.turn_id === selectedTurn.value)?.submitted_at
-          ? "轮次始于 " + timeLabel(transcript.data.value.items.find((turn) => turn.turn_id === selectedTurn.value)?.submitted_at)
+        turnLabel: triggerTime.value
+          ? "轮次始于 " + timeLabel(triggerTime.value)
           : undefined,
         onLoaded: (node: ChainNode) => { detail.value = node; },
       }),

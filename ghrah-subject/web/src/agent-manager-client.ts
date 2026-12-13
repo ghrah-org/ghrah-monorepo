@@ -43,6 +43,9 @@ export interface RoomBranchDelivery {
 
 export const nodeLabels: Readonly<Record<string, string>> = {
   init: "Agent 起点", root: "分支历史起点", turn_started: "轮次开始", turn_resumed: "轮次继续", model_requested: "请求模型", model_replied: "模型回执",
+  model_dispatched: "已派发模型请求", model_received: "收到模型结果", model_interrupted: "模型尝试中断",
+  input_pending: "等待人工输入", input_responded: "已收到答复", input_cancelled: "人工输入已取消",
+  input_expired: "人工输入已过期", input_orphaned: "人工输入已失效",
   tool_requested: "请求工具", tool_received: "收到工具结果", tool_returned: "工具回执", turn_completed: "轮次完成",
   turn_failed: "轮次失败", turn_interrupted: "轮次中断", configuration_changed: "分支配置变更",
   message_adopted: "已采用消息", reply_adopted: "已采用回复", turn_paused: "轮次暂停", turn_resume_queued: "等待继续",
@@ -107,6 +110,10 @@ export interface ChainTopology {
 }
 
 export interface TurnStep {
+  iteration: number | null;
+  attempt: number | null;
+  tool_position: number | null;
+  consumption: number | null;
   event_id: string;
   node_id: string | null;
   kind: string;
@@ -131,6 +138,7 @@ export interface ChainTurn {
   reply: string | null;
   usage: BranchUsage | null;
   calls: { completed: number; running: number; pending: number };
+  received_count: number;
   steps: TurnStep[];
   next: string | null;
 }
@@ -270,9 +278,14 @@ function turnInspection(value: unknown, scope: BranchScope, turnId: string): Cha
     finished_at: nullable(data.finished_at),
     reply: data.reply === null ? null : text(record(data.reply).text), usage: branchUsage(data.usage),
     calls: { completed: count(calls.completed), running: count(calls.running), pending: count(calls.pending) },
+    received_count: count(data.received_count),
     steps: rows(data.steps, (value) => {
       const step = record(value);
       return { event_id: text(step.event_id), node_id: nullable(step.node_id), kind: text(step.kind), tool_name: nullable(step.tool_name),
+        iteration: step.iteration == null ? null : count(step.iteration),
+        attempt: step.attempt == null ? null : count(step.attempt),
+        tool_position: step.tool_position == null ? null : count(step.tool_position),
+        consumption: step.consumption == null ? null : count(step.consumption),
         error_code: nullable(step.error_code), recorded_at: text(step.recorded_at), output: nullable(step.output) };
     }),
     next: nullable(data.next_before),

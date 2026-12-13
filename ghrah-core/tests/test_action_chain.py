@@ -67,11 +67,15 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
             "turn_started",
             "message_adopted",
             "model_requested",
+            "model_dispatched",
+            "model_received",
             "model_replied",
             "tool_requested",
             "tool_received",
             "tool_returned",
             "model_requested",
+            "model_dispatched",
+            "model_received",
             "model_replied",
             "turn_completed",
         ]
@@ -86,11 +90,11 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
             (n.event_id, n.node_id) for n in nodes
         ]
         assert events[3].batch_id == events[4].batch_id
-        assert events[7].base_node_id == nodes[2].node_id
-        assert events[7].cause_id == events[6].event_id
-        assert events[8].cause_id == events[7].event_id
+        assert events[9].base_node_id == nodes[2].node_id
         assert events[9].cause_id == events[8].event_id
-        assert events[9].batch_id != events[8].batch_id
+        assert events[10].cause_id == events[9].event_id
+        assert events[11].cause_id == events[10].event_id
+        assert events[11].batch_id != events[10].batch_id
         assert events[-1].base_node_id == nodes[-1].node_id
         assert nodes[0].parent_node_id is None and nodes[0].turn_id is None
         assert nodes[-1].node_id == branch.head_node_id
@@ -99,7 +103,7 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
             node.turn_id == turn.turn_id and node.instance_id == run.instance_id
             for node in nodes[1:]
         )
-        assert [(node.call_id, node.tool_name) for node in events[7:10]] == [("echo-1", "echo")] * 3
+        assert [(node.call_id, node.tool_name) for node in events[9:12]] == [("echo-1", "echo")] * 3
         assert core.action_chains.node(agent_id, nodes[3].node_id) == nodes[3]
         assert core.action_chains.branches(other) == (core.action_chains.default_branch(other),)
         with pytest.raises(CoreError, match="分支不存在"):

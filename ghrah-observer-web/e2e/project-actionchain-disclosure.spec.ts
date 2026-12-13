@@ -123,6 +123,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await expect(turn.getByText(/已耗时/)).toBeVisible();
     await expect(turn.getByText("请求模型", { exact: true }).first()).toBeVisible();
     await expect(turn.getByRole("button", { name: "请求模型" })).toHaveCount(0);
+    await expect(turn.getByText("第 2 次迭代 · 第 1 次尝试").first()).toBeVisible();
+    await expect(turn.getByText("收到模型结果").first()).toBeVisible();
+    await expect(turn.getByRole("button", { name: "收到模型结果" })).toHaveCount(0);
     await expect(turn.getByRole("button", { name: "工具回执 · branch_info" })).toBeVisible();
     await expect(chain.getByRole("meter", { name: "估算上下文占用百分比" })).toBeVisible();
     await turn.scrollIntoViewIfNeeded();

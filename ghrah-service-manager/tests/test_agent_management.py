@@ -220,11 +220,14 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
             payload = {
                 "client_request_id": "request",
                 "targets": [branch],
-                "blocks": [{"type": "text", "text": "你好"}],
+                "blocks": [{"type": "text", "text": "你好" * 600}],
             }
             receipt = await caller.call(messages, "message_send", payload)
             assert receipt["created"] and receipt["deliveries"][0]["state"] == "pending"
             query = {"message_id": receipt["message_id"]}
+            for index in range(4):
+                extra = payload | {"purpose": "supplement", "client_request_id": f"extra-{index}"}
+                await caller.call(messages, "message_send", extra)
         async with _core_host(distribution) as (_, connect):
             caller = await connect("operator", "peer")
             handle = await caller.open(PATH)
@@ -239,11 +242,44 @@ async def test_managed_core_consumes_pending_turn_after_restart_without_subject(
             )
             async with asyncio.timeout(5):
                 while True:
-                    turn = (await caller.call(messages, "message_get", query))["turn"]
+                    response = await caller.call(messages, "message_get", query)
+                    turn = response.get("turn") or response["delivery"]
                     if turn["state"] == "completed":
                         break
                     await asyncio.sleep(0.01)
-            assert turn["turn_id"] == receipt["deliveries"][0]["turn_id"]
+            assert receipt["deliveries"][0]["turn_id"] is None and turn["turn_id"]
+            assert turn["delivery_id"] == receipt["deliveries"][0]["delivery_id"]
+            history = await caller.call(handle, "agent_history_events", {"agent_id": agent})
+            fixed = branch | {"through": history["through"]}
+
+            async def read_pages(action, query):
+                fragments = []
+                offset = 0
+                while offset is not None:
+                    page = await caller.call(handle, action, query | {"offset": offset})
+                    assert page["through"] == fixed["through"] and page["offset"] == offset
+                    fragments.append(page["json_fragment"])
+                    offset = page["next_offset"]
+                assert len(fragments) > 1
+                return json.loads("".join(fragments))
+
+            await _reject(
+                caller,
+                handle,
+                "agent_history_state",
+                branch | {"offset": 16000},
+                "INVALID_ARGUMENT",
+            )
+            snapshot = await read_pages("agent_history_state", fixed)
+            assert snapshot["state"]["assembly"]["system_prompt"] == "指定分支配置"
+            scope = fixed | {"turn_id": turn["turn_id"]}
+            progress = await caller.call(handle, "agent_history_turn", scope)
+            assert len(progress["consumptions"]) == 5
+            assert progress["consumptions"][0]["delivery_id"] == turn["delivery_id"]
+            request = await read_pages("agent_history_iteration", scope | {"iteration": 0})
+            assert request["inputs"][-1]["text"] == payload["blocks"][0]["text"]
+            assert request["inputs"][0]["text"] == "指定分支配置"
+            assert request["request_id"] == progress["iterations"][0]["request_id"]
             assert turn["blocks"] == payload["blocks"]
             assert turn["reply"]["text"] == "已完成"
             assert not {"room_id", "project_id"} & turn.keys()
@@ -314,7 +350,16 @@ async def test_external_message_batch_is_atomic_and_scoped_to_caller(tmp_path):
         single = await caller.call(
             messages, "message_get", lookup | {"delivery_id": delivery["delivery_id"]}
         )
-        assert single["turn"]["turn_id"] == delivery["turn_id"]
+        assert "turn" not in single
+        assert single["delivery"]["turn_id"] is delivery["turn_id"] is None
+        peer_agent = await peer.open(PATH)
+        await _reject(
+            peer,
+            peer_agent,
+            "agent_history_events",
+            {"agent_id": first["agent_id"]},
+            "AGENT_NOT_FOUND",
+        )
         await _reject(peer, other, "message_get", lookup, "MESSAGE_NOT_FOUND")
         own = await peer.call(other, "message_send", payload | {"targets": [foreign]})
         assert own["created"] and own["message_id"] != sent["message_id"]

@@ -24,6 +24,7 @@ export interface TurnControlTarget {
 
 export interface TurnData extends Omit<TurnControlTarget, "turn_id"> {
   readonly turn_id: string | null;
+  readonly iteration?: number | null;
   readonly position?: number | null;
   readonly sequence: string;
   readonly message_id: string;
@@ -37,6 +38,13 @@ export interface TurnData extends Omit<TurnControlTarget, "turn_id"> {
   readonly started_at: string | null;
   readonly finished_at: string | null;
   readonly reply: { readonly message_id: string; readonly text: string } | null;
+}
+
+export function deliveryLabel(turn: TurnData): string {
+  const state = turnStateLabels[turn.state];
+  if (turn.turn_id === null && turn.state === "pending") return state + " · 消息待消费";
+  if (turn.position && turn.iteration != null) return state + ` · 补充 · 第 ${turn.iteration + 1} 次迭代`;
+  return state;
 }
 
 interface RoomToolCall {
@@ -86,6 +94,8 @@ export function isTurnData(input: unknown): input is TurnData {
       || !optionalText(input.started_at) || !optionalText(input.finished_at)
       || !validAddress(input) || !optionalText(input.turn_id)
       || (input.turn_id === null && !["pending", "failed", "interrupted"].includes(String(input.state)))
+      || (input.iteration != null && (typeof input.iteration !== "number"
+        || !Number.isSafeInteger(input.iteration) || input.iteration < 0))
       || (input.position != null && (typeof input.position !== "number"
         || !Number.isSafeInteger(input.position) || input.position < 0))) return false;
   return input.reply === null || input.state === "completed" && object(input.reply)

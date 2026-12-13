@@ -134,6 +134,9 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         first = claim.turn
         parked = await core.run_claim(claim, Model(), TurnSignal(), human_input=available)
         assert parked.delivery.error == "WAITING_HUMAN_INPUT"
+        scope = {"agent_id": agent, "branch_id": branch_id, "turn_id": first.turn_id}
+        waiting = core.history.turn(**scope)
+        assert waiting["waits"][0]["status"] == "pending"
         request = pending(core)
         request_id = request["request_id"]
         control = (first.delivery.branch_id, first.turn_id, first.delivery.delivery_id, 1)
@@ -145,6 +148,9 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         assert next_claim.turn.delivery.delivery_id == independent.delivery.delivery_id
         assert (await core.run_claim(next_claim, Model(), TurnSignal())).reply.text == "已执行"
         assert core.claim_next(run, 1) is None
+        assert core.history.turn(**scope, through=waiting["through"]) == waiting
+        with pytest.raises(CoreError, match="轮次不属于该分支"):
+            core.history.turn(**{**scope, "branch_id": other_branch["branch_id"]})
         if held:
             core.messages.controls.request(
                 agent, TurnControlCommand(*control, "hold", run.instance_id), "soft"
@@ -195,6 +201,8 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
                 respond(room, branch_id, answers[:1])
         receipt, changed = respond(room, branch_id, payload)
         assert receipt["status"] == decision
+        assert core.history.turn(**scope, through=waiting["through"]) == waiting
+        assert core.history.turn(**scope)["waits"][0]["status"] == decision
         assert changed == (decision != "expired")
         assert respond(room, branch_id, payload) == (
             receipt,

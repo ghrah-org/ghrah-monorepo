@@ -65,6 +65,17 @@ def test_room_head_inspection_and_cold_lineage(tmp_path):
             claim, "tool_requested", expected_head=head, call_id="one", tool_name="read"
         )
         ledger.finish(claim, first, "第一步输出", None)
+        collecting = graph.invoke(
+            "project_agent_chain_turn", {**main, "turn_id": claim.turn.turn_id}
+        ).value
+        assert collecting["received_count"] == 1 and collecting["calls"]["completed"] == 0
+        assert collecting["steps"][-1]["tool_position"] == 0
+        assert collecting["steps"][-1]["node_id"] is None
+        with pytest.raises(CoreError, match="轮次不属于当前渠道"):
+            graph.invoke(
+                "project_agent_chain_turn",
+                {**main, "room_id": "d" * 32, "turn_id": claim.turn.turn_id},
+            )
         anchor = core.action_chains.step(
             claim, "tool_returned", expected_head=head, call_id="one", tool_name="read"
         )

@@ -13,7 +13,7 @@ import type { ManagementApi } from "./api.ts";
 import { errorText, fieldValue, notice, submit, useCommands, usePage } from "./controls.ts";
 import { AttachmentView } from "./room/attachment-view.ts";
 import type { TurnControlTarget, TurnData } from "./room/turn-data.ts";
-import { turnStateLabels } from "./room/turn-data.ts";
+import { deliveryLabel, turnStateLabels } from "./room/turn-data.ts";
 
 const branchProps = {
   host: { type: Object as PropType<ObserverHost>, required: true },
@@ -34,7 +34,7 @@ function turnRow(turn: TurnData, host: ObserverHost, projectId: string, roomId?:
   const scope = roomId ? { projectId, roomId } : null;
   return h("li", { key: turn.delivery_id, class: "project-agent-session-turn" }, [
     h("div", { class: "project-agent-session-meta" }, [
-      h("strong", turnStateLabels[turn.state]),
+      h("strong", deliveryLabel(turn)),
       at && Number.isFinite(at.getTime()) && h("time", { datetime: turn.submitted_at }, at.toLocaleString("zh-CN")),
     ]),
     turn.blocks?.length ? turn.blocks.map((block, key) => block.type === "text"

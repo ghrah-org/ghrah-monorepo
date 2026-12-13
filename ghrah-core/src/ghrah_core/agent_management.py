@@ -1,5 +1,6 @@
 """通过 Kernel 的可信调用身份管理普通 Agent。"""
 
+import json
 from collections.abc import Callable
 from dataclasses import asdict
 from inspect import signature
@@ -15,11 +16,18 @@ from ghrah_kernel.provider import ProviderResult
 
 from .model import ChatExecution, ChatModel
 
+HISTORY = (
+    "agent_history_events",
+    "agent_history_state",
+    "agent_history_turn",
+    "agent_history_iteration",
+)
 ACTIONS = (
     "agent_create",
     "agent_get",
     "agent_configure",
     "agent_execution_configure",
+    *HISTORY,
     "agent_branch_create",
     "agent_branch_configuration",
     "agent_branch_configure",
@@ -28,6 +36,22 @@ ACTIONS = (
     "agent_retire",
 )
 CONTROL = ("admit", "withdraw")
+
+
+def _history_page(view: dict, offset: int) -> dict:
+    # 长输入按 JSON 字符分页，避免隐式裁剪或超过 Kernel 单次载荷。
+    content = json.dumps(view, ensure_ascii=True, allow_nan=False, sort_keys=True)
+    if offset == 0 and len(content) <= 32000:
+        return view
+    if offset >= len(content) or offset % 16000:
+        raise CoreError("INVALID_ARGUMENT", "历史正文偏移无效")
+    end = offset + 16000
+    return {
+        "through": view["through"],
+        "offset": offset,
+        "json_fragment": content[offset:end],
+        "next_offset": end if end < len(content) else None,
+    }
 
 
 class AgentProvider:
@@ -46,6 +70,10 @@ class AgentProvider:
         self._model_name = model_name
         self._handlers = {
             "agent_get": self._get,
+            "agent_history_events": core.history.events,
+            "agent_history_state": core.history.state,
+            "agent_history_turn": core.history.turn,
+            "agent_history_iteration": core.history.iteration,
             "agent_configure": self._configure,
             "agent_execution_configure": management.configure_execution,
             "agent_branch_create": core.contexts.create_branch,
@@ -62,6 +90,9 @@ class AgentProvider:
         """严格校验参数和归属，禁止从请求体指定主体。"""
         if not isinstance(arguments, dict):
             raise CoreError("INVALID_ARGUMENT", "Agent 请求参数无效")
+        if action in HISTORY:
+            arguments = arguments.copy()
+            offset = arguments.pop("offset", 0)
         create = action == "agent_create"
         handler = self._management.create if create else self._handlers[action]
         positional = (principal,) if create else ()
@@ -83,6 +114,14 @@ class AgentProvider:
                 raise CoreError("ACCESS_DENIED", "初始别名需要能力绑定权限")
         if not create:
             self._core.agents.require_owner(principal, arguments["agent_id"])
+        if action in HISTORY:
+            if (
+                type(offset) is not int
+                or offset < 0
+                or (offset and arguments.get("through") is None)
+            ):
+                raise CoreError("INVALID_ARGUMENT", "历史续页必须指定原提交位置和有效偏移")
+            return ProviderResult(_history_page(handler(**arguments), offset), "NO_EFFECT")
         if action == "agent_stop":
             value, changed = await self._stop(**arguments)
         else:

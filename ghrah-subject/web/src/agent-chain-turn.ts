@@ -98,11 +98,18 @@ export const ChainTurnDetail = defineComponent({
         turn.steps.length === 0 && h("p", "暂无已记录的步骤。"),
         h("ol", turn.steps.map((step) => {
           const label = [nodeLabels[step.kind] ?? step.kind, step.tool_name && " · " + step.tool_name];
+          const origin = [
+            step.iteration !== null && `第 ${step.iteration + 1} 次迭代`,
+            step.attempt !== null && `第 ${step.attempt} 次尝试`,
+            step.tool_position !== null && `工具 ${step.tool_position + 1}`,
+            step.consumption !== null && `消息 ${step.consumption + 1}`,
+          ].filter(Boolean).join(" · ");
           const nodeId = step.node_id;
           return h("li", { key: step.event_id }, [
             nodeId ? h("button", {
               type: "button", class: "ac-step-link", onClick: () => emit("selectNode", nodeId),
             }, label) : h("span", label),
+            origin && h("span", { class: "ac-muted" }, origin),
             h("time", { datetime: step.recorded_at }, timeLabel(step.recorded_at)),
             step.error_code && h("span", { class: "ac-step-error" }, step.error_code),
             step.output && h("p", { class: "project-agent-session-text" }, step.output),
@@ -144,7 +151,7 @@ export const ChainTurnDetail = defineComponent({
         ]),
         turn.state === "clipped" && h("p", "仅显示分叉点之前已记录的步骤。"),
         !done && h("p", { role: "status" },
-          `工具调用 · 已完成 ${turn.calls.completed} · 进行中 ${turn.calls.running} · 等待 ${turn.calls.pending}`),
+          `工具调用 · 已完成 ${turn.calls.completed} · 进行中 ${turn.calls.running} · 等待 ${turn.calls.pending} · 已收待采用 ${turn.received_count}`),
         renderUsage("本轮", turn.usage),
         done
           ? h("details", { open: stepsOpen.value, onToggle: (event: Event) => {
