@@ -149,7 +149,8 @@ class WorkspaceEffects:
             "command_sha256": hashlib.sha256(command.encode()).hexdigest(),
             "directory_ids": {str(path): identity for path, identity in directory_ids.items()},
             "runtime_mounts": mounts.runtime,
-            "version": 1,
+            "version": 2,
+            "workspace_id": scope.workspace_id,
         }
         encoded = json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()
         if len(encoded) > 8000:
@@ -249,7 +250,12 @@ class WorkspaceEffects:
     ) -> WorkspaceFileScope:
         scope = self._runs.scope(owner, project, agent, instance)
         return WorkspaceFileScope(
-            scope.cwd, scope.read, scope.write, scope.revision, (owner, project, agent, instance)
+            scope.cwd,
+            scope.read,
+            scope.write,
+            scope.revision,
+            (owner, project, agent, instance),
+            (project, scope.workspace_id, agent),
         )
 
     async def stop(

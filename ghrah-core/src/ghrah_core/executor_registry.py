@@ -6,8 +6,9 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ghrah.ability.component_tools import ComponentAbility, ComponentTools, ExecutorInstance
+from ghrah.ability.host import ComponentExecute, ComponentPlan, HostCall, HostOffer
 from ghrah.ability.records import JsonValue, ToolRef
+from ghrah.ability.registry import AbilityRegistry, ComponentAbility, ExecutorInstance
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
@@ -41,12 +42,33 @@ class _Publisher:
     contract: str
 
 
+@dataclass(slots=True)
+class _KernelHost:
+    """同一受信域的远端代理，更新供给时保留未变成员的在途调用。"""
+
+    instance: ExecutorInstance
+    offer: HostOffer
+    execute: ComponentExecute
+    plan: ComponentPlan
+
+    def describe(self) -> HostOffer:
+        """读取当前登记的完整成员集合。"""
+        return self.offer
+
+    async def invoke(self, call: HostCall) -> JsonValue:
+        """由 Kernel 重新打开精确实例的执行端口。"""
+        return await self.execute(
+            call.ref, call.address, call.arguments, call.approval, call.authorize
+        )
+
+
 class ExecutorRegistry:
     """装载核定制品并把活动执行器限制为管理器接纳的提供者。"""
 
-    def __init__(self, caller: KernelClient, registry: ComponentTools, publishers: dict) -> None:
+    def __init__(self, caller: KernelClient, registry: AbilityRegistry, publishers: dict) -> None:
         self._caller = caller
         self._registry = registry
+        self._hosts: dict[str, _KernelHost] = {}
         self._allowed: dict[str, _Publisher] = {}
         for service, item in publishers.items():
             item = fields(item, "path", "contract", "packages")
@@ -87,12 +109,19 @@ class ExecutorRegistry:
             return False
         instance = ExecutorInstance(principal, args["domain_id"], args["generation"])
         if action == "admit_executor":
-            return self._registry.admit(instance)
-        return self._registry.withdraw(instance)
+            changed = self._registry.admit(instance)
+        else:
+            changed = self._registry.withdraw(instance)
+        if changed:
+            self._hosts.pop(principal, None)
+        return changed
 
-    async def register(self, context: ProviderContext, args: dict) -> bool:
+    async def register(self, context: ProviderContext, args: dict) -> dict:
         """从 Kernel 上下文识别登记者，并验证目标句柄来自同一实例和契约。"""
-        args = fields(args, "contract", "refs")
+        replace = isinstance(args, dict) and "expected_revision" in args
+        fields(args, "contract", "refs", "expected_revision") if replace else fields(
+            args, "contract", "refs"
+        )
         instance = self._registry.admitted(context.principal)
         if instance is None or instance.domain_id != context.caller_domain_id:
             raise CoreError("ACCESS_DENIED", "执行器调用域未获接纳")
@@ -104,7 +133,8 @@ class ExecutorRegistry:
         refs = tuple(tool_ref(item) for item in args["refs"])
         requires_plan = any(self._registry.approval_kind(ref) is not None for ref in refs)
         actions = [EXECUTE, PLAN] if requires_plan else [EXECUTE]
-        await self._close(await self._open(instance, publisher, actions))
+        if refs:
+            await self._close(await self._open(instance, publisher, actions))
 
         async def execute(
             ref: ToolRef,
@@ -139,9 +169,35 @@ class ExecutorRegistry:
                 finally:
                     await self._close(handle)
 
-        return self._registry.register(
-            instance, publisher.contract, refs, execute, plan if requires_plan else None
-        )
+        principal = instance.principal
+        host = self._hosts.get(principal)
+        current = self._registry.revision(instance)
+        if not replace:
+            if host is not None:
+                raise CoreError("ACCESS_DENIED", "完整发布后不能增量追加成员")
+            changed = self._registry.register(
+                instance, publisher.contract, refs, execute, plan if requires_plan else None
+            )
+            return {"changed": changed}
+
+        offer = HostOffer(publisher.contract, refs)
+        expected = args["expected_revision"]
+        if host is None:
+            host = _KernelHost(instance, offer, execute, plan)
+        elif type(expected) is int and expected == 0 and current == 1 and offer == host.offer:
+            # 初次发布回执丢失时可以原样重试，不能借重试恢复已撤回的成员。
+            return {"changed": False, "revision": current}
+        previous = host.offer
+        host.offer = offer
+        try:
+            result = self._registry.publish(
+                instance, host, plan=host.plan, expected_revision=expected
+            )
+        except CoreError:
+            host.offer = previous
+            raise
+        self._hosts[principal] = host
+        return asdict(result)
 
     async def _invoke(
         self, handle: str, action: str, payload: dict, *, effectful: bool = False

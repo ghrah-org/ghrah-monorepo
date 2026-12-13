@@ -226,7 +226,7 @@ async def test_workspace_roots_retirement_preserves_grants_but_rejects_old_appro
             ]
             assert not (revoked / "result.txt").exists()
 
-            mounted_parent = await call(
+            await call(
                 _WORKSPACE + "attach",
                 {
                     **project,
@@ -235,8 +235,19 @@ async def test_workspace_roots_retirement_preserves_grants_but_rejects_old_appro
                     "name": "原目录的父目录",
                     "path": str(parent),
                 },
+                expected_error="CONFLICT",
             )
-            assert not mounted_parent["is_default"]
+            mounted = await call(
+                _WORKSPACE + "attach",
+                {
+                    **project,
+                    "expected_revision": saved_mounts["revision"],
+                    "request_id": "mount-neighbor",
+                    "name": "相邻目录",
+                    "path": str(neighbor),
+                },
+            )
+            assert not mounted["is_default"]
             current = await call(_WORKSPACE + "agent-get", agent)
             assert current["selected"] == configured["selected"]
             assert current["current"] == str(work)

@@ -35,6 +35,7 @@ class WorkspaceFileScope:
     write: tuple[Path, ...]
     revision: int
     instance: tuple[str, ...] = ()
+    workspace: tuple[str, ...] = ()
 
     def select(
         self, arguments: Arguments, keys: tuple[str, ...], *, write: bool

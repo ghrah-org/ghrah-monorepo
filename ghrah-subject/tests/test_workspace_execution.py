@@ -183,9 +183,9 @@ async def test_workspace_sandbox_and_approved_execution(tmp_path):
         nested.mkdir()
         plan = prepare("cat input")
         mount(foreign, nested, 1)
-        with pytest.raises(ProviderFault) as rejected:
-            await execute("cat input", plan_id=plan["plan_id"])
-        assert (rejected.value.code, rejected.value.effect) == ("ACCESS_DENIED", "NO_EFFECT")
+        # 其他项目新增挂载不撤销本项目已核定的授权。
+        assert (await execute("cat input", plan_id=plan["plan_id"]))["stdout"] == "visible"
+        assert prepare("pwd", working_dir=str(alternate))["decision"] == "deny"
 
         current = runs.get(**binding)
         changed = configure([], current["revision"], second["workspace_id"])

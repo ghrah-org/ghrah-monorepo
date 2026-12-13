@@ -105,6 +105,7 @@ export interface Workspace {
   name: string;
   path: string;
   is_default: boolean;
+  read_only: boolean;
   available: boolean;
 }
 
@@ -224,6 +225,7 @@ function workspace(value: unknown): Workspace {
   const row = record(value);
   return {
     workspace_id: string(row.workspace_id), project_id: string(row.project_id), name: string(row.name),
+    read_only: row.read_only === undefined ? false : boolean(row.read_only),
     path: string(row.path), is_default: boolean(row.is_default), available: boolean(row.available),
   };
 }

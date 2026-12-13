@@ -51,9 +51,32 @@ def open_workspace(
         owner = workspace.execute("PRAGMA application_id").fetchone()[0]
         if (owner, version) == (0, 0):
             _migrate(db, workspace, project_id, project["workspace_revision"])
-        elif (owner, version) != (APPLICATION_ID, 1):
+            version = 1
+        elif owner != APPLICATION_ID or version not in (1, 2):
             raise SubjectError("STORAGE_UNAVAILABLE", "项目 Workspace 数据版本不兼容")
+        if version == 1:
+            with transaction(workspace):
+                workspace.execute(
+                    "ALTER TABLE mounts ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK (read_only IN (0, 1))"
+                )
+                workspace.execute("ALTER TABLE mounts ADD COLUMN directory_id TEXT")
+                for row in workspace.execute("SELECT workspace_id, path FROM mounts").fetchall():
+                    workspace.execute(
+                        "UPDATE mounts SET directory_id = ? WHERE workspace_id = ?",
+                        (directory_id(Path(row["path"])), row["workspace_id"]),
+                    )
+                workspace.execute("PRAGMA user_version = 2")
         yield workspace
+
+
+def directory_id(path: Path) -> str | None:
+    """记录本机目录设备与文件编号，避免同路径换目录继承旧授权。"""
+    try:
+        info = path.stat(follow_symlinks=False)
+    except OSError:
+        return None
+    return f"{info.st_dev}:{info.st_ino}"
 
 
 def _migrate(

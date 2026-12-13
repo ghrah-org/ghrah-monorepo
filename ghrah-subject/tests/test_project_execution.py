@@ -89,8 +89,10 @@ async def _edition(
         assert process.returncode == 0, (stdout, stderr)
 
 
-async def _create_agent(call, workspace: Path | None):
-    project = await call("project/project-create", {"name": "项目", "request_id": "project"})
+async def _create_agent(call, workspace: Path | None, *, prefix: str = ""):
+    project = await call(
+        "project/project-create", {"name": "项目", "request_id": prefix + "project"}
+    )
     project_id = project["project_id"]
     if workspace is not None:
         await call(
@@ -121,7 +123,7 @@ async def _create_agent(call, workspace: Path | None):
         {
             "project_id": project_id,
             "name": "受管 Agent",
-            "request_id": "agent",
+            "request_id": prefix + "agent",
             "template_id": template["template_id"],
             "template_revision": 1,
             "abilities": [CONVERSATION],
@@ -135,13 +137,13 @@ async def _create_agent(call, workspace: Path | None):
             {
                 "project_id": project_id,
                 "name": name,
-                "request_id": key,
+                "request_id": prefix + key,
             },
         )
         room_id = room["room_id"]
         branch = await call(
             "project/project-agent-branch-create",
-            {**scope, "name": name, "request_id": f"branch-{key}"},
+            {**scope, "name": name, "request_id": f"{prefix}branch-{key}"},
         )
         member = await call(
             "project/room-member-add",

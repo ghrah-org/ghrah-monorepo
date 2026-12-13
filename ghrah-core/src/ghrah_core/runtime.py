@@ -244,7 +244,7 @@ async def run() -> None:
                             )
                         if action == ACTION:
                             return ProviderResult(
-                                {"changed": await registry.register(context, args)}, "NO_EFFECT"
+                                await registry.register(context, args), "NO_EFFECT"
                             )
                         if action in ABILITY_SCHEME["actions"]:
                             return await abilities.invoke(context, action, args)

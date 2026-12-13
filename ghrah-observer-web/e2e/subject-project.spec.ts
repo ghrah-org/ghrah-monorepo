@@ -165,7 +165,9 @@ actions = ["read"]
     }
     const originalRow = workspaces.getByRole("listitem").filter({ hasText: "原目录" });
     await originalRow.getByRole("textbox", { name: "Workspace 名称", exact: true }).fill("开发目录");
+    await originalRow.getByLabel("限制为只读").check();
     await originalRow.getByRole("button", { name: "保存 Workspace" }).click();
+    await expect(workspaces.getByText("此 Workspace 只读", { exact: true })).toBeVisible();
     await expect(workspaces.getByRole("heading", { name: "开发目录" })).toBeVisible();
     const sharedRow = workspaces.getByRole("listitem").filter({ hasText: "共享目录" });
     await sharedRow.getByRole("button", { name: "设为默认" }).click();

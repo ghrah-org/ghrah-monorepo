@@ -156,7 +156,9 @@ def test_workspace_scope_default_and_atomic_detach(tmp_path):
             name="共享",
             path=str(one),
         ).value
-        assert shared["workspace_id"] == main["workspace_id"] and shared["is_default"]
+        assert shared["workspace_id"] != main["workspace_id"] and shared["is_default"]
+        with pytest.raises(SubjectError, match="没有该 Workspace"):
+            workspaces.get(project_id=second, workspace_id=main["workspace_id"])
 
         with closing(sqlite3.connect(path.parent / "projects" / first / FILE)) as writer:
             writer.execute("""
@@ -192,7 +194,7 @@ def test_workspace_scope_default_and_atomic_detach(tmp_path):
             expected_revision=3,
         )
         assert workspaces.list(project_id=first)["items"] == []
-        assert workspaces.get(project_id=second, workspace_id=main["workspace_id"])["available"]
+        assert workspaces.get(project_id=second, workspace_id=shared["workspace_id"])["available"]
 
 
 def test_legacy_workspace_import_preserves_identity_revision_and_replay(tmp_path):
@@ -227,7 +229,10 @@ def test_legacy_workspace_import_preserves_identity_revision_and_replay(tmp_path
         once(db, "caller", "workspace_attach", "old", args, lambda: old)
     with open_database(path) as db:
         workspaces = Workspaces(db)
-        assert workspaces.get(project_id=project_id, workspace_id=workspace_id) == old
+        assert workspaces.get(project_id=project_id, workspace_id=workspace_id) == {
+            **old,
+            "read_only": False,
+        }
         replay = workspaces.attach("caller", request_id="old", **args)
         assert replay.value == old and not replay.changed
         assert (path.parent / "projects" / project_id / FILE).is_file()

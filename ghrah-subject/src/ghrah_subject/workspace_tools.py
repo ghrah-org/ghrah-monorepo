@@ -3,8 +3,9 @@
 from dataclasses import asdict
 from hashlib import sha256
 
-from ghrah.ability.records import ToolRef
+from ghrah.ability.host import HostCall
 from ghrah.agents.managed_effects import ManagedCallAddress
+from ghrah.agents.tool_approval import ApprovedPlan
 from ghrah.errors import CoreError
 from ghrah_core.executor_registry import ACTION, EXECUTE, PLAN, fields, tool_ref
 from ghrah_kernel.context import ProviderContext
@@ -14,8 +15,9 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_access import ProjectAgentAccess
 from .storage import SubjectError
-from .workspace_ability import APPROVALS, CONTRACT, PAGED_READS, READS, WRITE
+from .workspace_ability import APPROVALS, CONTRACT, READS, SHELL, WRITE
 from .workspace_effects import WorkspaceEffects, shell_result
+from .workspace_host import WorkspaceHost
 
 REGISTRY = "/scheme/ability/default"
 PUBLISH = "publish_executor"
@@ -35,6 +37,7 @@ class WorkspaceTools:
         self._caller = caller
         self._effects = effects
         self._access = access
+        self._host = WorkspaceHost(effects, access)
         self._core = Subject("ghrah", core, "service").ref if core is not None else None
 
     def permits(self, principal: str) -> bool:
@@ -47,8 +50,11 @@ class WorkspaceTools:
             return ProviderResult({"changed": False}, "NO_EFFECT")
         handle = await self._caller.open(REGISTRY, actions=[ACTION])
         try:
-            refs = [asdict(ref) for ref in (*READS, *APPROVALS)]
-            result = await self._caller.call(handle, ACTION, {"contract": CONTRACT, "refs": refs})
+            offer = self._host.describe()
+            refs = [asdict(ref) for ref in (*offer.refs, SHELL)]
+            result = await self._caller.call(
+                handle, ACTION, {"contract": offer.contract, "refs": refs, "expected_revision": 0}
+            )
             return ProviderResult(result, "NO_EFFECT")
         finally:
             await self._caller.close(handle)
@@ -61,7 +67,9 @@ class WorkspaceTools:
         if not isinstance(args, dict):
             raise CoreError("INVALID_ARGUMENT", "Workspace 调用参数必须是对象")
         ref = tool_ref(args.get("ref"))
-        if ref not in APPROVALS and (action != EXECUTE or ref not in READS):
+        if action not in (EXECUTE, PLAN) or (
+            ref not in APPROVALS and (action != EXECUTE or ref not in READS)
+        ):
             raise CoreError("ACCESS_DENIED", "Workspace 成员未获此动作许可")
         keys = ("ref", "address", "arguments")
         approved = action == EXECUTE and ref in APPROVALS
@@ -71,10 +79,30 @@ class WorkspaceTools:
         if not isinstance(arguments, dict):
             raise CoreError("INVALID_ARGUMENT", "Workspace 工具参数必须是对象")
         approval = fields(args["approval"], "plan_id", "expires_at") if approved else None
-        identity = asdict(self._access.for_instance(address.agent_id, address.instance_id))
+
+        def authorize() -> None:
+            if not self.permits(context.principal) or context.caller_domain_id != owner:
+                raise CoreError("ACCESS_DENIED", "Workspace 调用域已失效")
+
         try:
+            if ref in self._host.describe().refs:
+                call = HostCall(
+                    ref,
+                    address,
+                    arguments,
+                    authorize,
+                    ApprovedPlan(**approval) if approval else None,
+                    caller_domain_id=owner,
+                )
+                if action == PLAN:
+                    return ProviderResult(self._host.plan(call), "NO_EFFECT")
+                value = await self._host.invoke(call)
+                return ProviderResult(value, "EFFECT_OCCURRED" if ref == WRITE else "NO_EFFECT")
+            if ref != SHELL:
+                raise CoreError("ACCESS_DENIED", "未知 Workspace 成员")
+            identity = asdict(self._access.for_instance(address.agent_id, address.instance_id))
             self._effects.prepare(owner, **identity)
-            return await self._dispatch(owner, identity, ref, address, arguments, approval)
+            return await self._shell(owner, identity, address, arguments, approval)
         except (SubjectError, ProviderFault) as exc:
             if exc.code in ("WORKSPACE_UNAVAILABLE", "STORAGE_UNAVAILABLE") and (
                 isinstance(exc, SubjectError) or exc.effect == "NO_EFFECT"
@@ -82,25 +110,15 @@ class WorkspaceTools:
                 raise ProviderFault("TOOL_UNAVAILABLE", str(exc), effect="NO_EFFECT") from exc
             raise
 
-    async def _dispatch(
+    async def _shell(
         self,
         owner: str,
         identity: dict,
-        ref: ToolRef,
         address: ManagedCallAddress,
         arguments: dict,
         approval: dict | None,
     ) -> ProviderResult:
-        if ref in READS:
-            result = await self._effects.read_file_page(
-                owner, **identity, member=ref.member, arguments=arguments, paged=ref in PAGED_READS
-            )
-            return ProviderResult(result, "NO_EFFECT")
         if approval is not None:
-            if ref == WRITE:
-                return self._effects.file_write_execute(
-                    owner, **identity, arguments=arguments, **approval
-                )
             call_id = sha256(
                 f"{address.turn_id}:{address.model_step}:{address.position}".encode()
             ).hexdigest()
@@ -115,8 +133,6 @@ class WorkspaceTools:
             return ProviderResult(
                 shell_result(arguments["command"], result.value), result.reported_effect
             )
-        if ref == WRITE:
-            return self._effects.file_write_plan(owner, **identity, arguments=arguments)
         preview = self._effects.preview(
             owner,
             **identity,

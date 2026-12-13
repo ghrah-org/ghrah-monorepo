@@ -40,6 +40,7 @@ class Scope:
     write: tuple[Path, ...]
     excluded: tuple[Path, ...]
     revision: int
+    workspace_id: str
 
 
 class WorkspaceRuns:
@@ -62,7 +63,7 @@ class WorkspaceRuns:
         return {
             row["workspace_id"]: Path(row["path"])
             for row in db.execute("SELECT * FROM mounts")
-            if self._workspaces.available(row["path"])
+            if self._workspaces.mounted(row)
         }
 
     def _roots(
@@ -110,6 +111,7 @@ class WorkspaceRuns:
             "next_start": next_start,
             "problem": problem,
             "current": running.cwd if running else None,
+            "current_workspace_id": running.location.workspace_id if running else None,
             "instance_id": running.instance_id if running else None,
             "read_roots": json.loads(row["read_roots"]) if row else [],
             "write_roots": json.loads(row["write_roots"]) if row else [],
@@ -131,7 +133,6 @@ class WorkspaceRuns:
             previous = self._view(db, project_id, agent_id)
             revision(expected_revision, previous["revision"])
             mounts = self._mounts(db)
-            cwd = None
             if override is not None:
                 if not isinstance(override, dict) or not {"workspace_id"} <= override.keys() <= {
                     "workspace_id",
@@ -153,22 +154,11 @@ class WorkspaceRuns:
                     "subpath": str(Path(subpath)),
                 }
                 if override != previous["override"]:
-                    cwd = Path(self._resolve(mounts, Location(**override)))
+                    self._resolve(mounts, Location(**override))
             reads = self._roots(read_roots, mounts, previous["read_roots"])
             writes = self._roots(write_roots, mounts, previous["write_roots"])
             if any(not any(write.is_relative_to(read) for read in reads) for write in writes):
                 raise SubjectError("ACCESS_DENIED", "写根必须位于同一 Agent 已获授的读根之内")
-            added = (set(reads) - set(map(Path, previous["read_roots"]))) | (
-                set(writes) - set(map(Path, previous["write_roots"]))
-            )
-            if added or cwd is not None:
-                private = self._workspaces.private_paths(project_id, set(mounts.values()))
-                if any(
-                    root.is_relative_to(path) or path.is_relative_to(root)
-                    for root in added
-                    for path in private
-                ) or (cwd is not None and any(cwd.is_relative_to(path) for path in private)):
-                    raise SubjectError("ACCESS_DENIED", "授权目录或工作目录涉及其他项目的独占路径")
             read, write = list(map(str, reads)), list(map(str, writes))
             if (override, read, write) == (
                 previous["override"],
@@ -252,17 +242,26 @@ class WorkspaceRuns:
             ):
                 raise SubjectError("INVALID_ARGUMENT", "单次工作目录无效")
             cwd = self._workspaces.location(str(Path(running.cwd) / (working_dir or ".")))
+            selected = running.location.workspace_id
+            root = mounts[selected]
+            # 旧库可能存在重叠挂载。绝对路径授权不能区分来源，禁止自动合并。
+            for row in db.execute("SELECT path FROM mounts WHERE workspace_id != ?", (selected,)):
+                other = Path(row["path"])
+                if root.is_relative_to(other) or other.is_relative_to(root):
+                    raise SubjectError("ACCESS_DENIED", "Workspace 目录重叠，请先解除冲突挂载")
+            read_only = db.execute(
+                "SELECT read_only FROM mounts WHERE workspace_id = ?", (selected,)
+            ).fetchone()[0]
             agent = db.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
-            read = self._effective(mounts, agent["read_roots"] if agent else "[]")
+            read = self._effective(root, agent["read_roots"] if agent else "[]")
             write = tuple(
                 root
-                for root in self._effective(mounts, agent["write_roots"] if agent else "[]")
+                for root in self._effective(
+                    root, agent["write_roots"] if agent and not read_only else "[]"
+                )
                 if any(root.is_relative_to(parent) for parent in read)
             )
-            excluded = (
-                *self._workspaces.protected,
-                *self._workspaces.private_paths(project_id, set(mounts.values())),
-            )
+            excluded = self._workspaces.protected
             if not any(cwd.is_relative_to(root) for root in read):
                 raise SubjectError("ACCESS_DENIED", "工作目录超出 Agent 有效读根")
             if any(
@@ -270,13 +269,12 @@ class WorkspaceRuns:
                 for root in read
                 for path in excluded
             ):
-                raise SubjectError("ACCESS_DENIED", "授权范围与其他项目或受保护路径重叠")
-            return Scope(cwd, read, write, excluded, current_revision(db))
+                raise SubjectError("ACCESS_DENIED", "授权范围与受保护路径重叠")
+            return Scope(cwd, read, write, excluded, current_revision(db), selected)
 
-    def _effective(self, mounts: dict[str, Path], saved: str) -> tuple[Path, ...]:
+    def _effective(self, root: Path, saved: str) -> tuple[Path, ...]:
         return tuple(
             Path(path)
             for path in json.loads(saved)
-            if any(Path(path).is_relative_to(root) for root in mounts.values())
-            and self._workspaces.available(path)
+            if Path(path).is_relative_to(root) and self._workspaces.available(path)
         )

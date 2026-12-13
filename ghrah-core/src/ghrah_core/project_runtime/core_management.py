@@ -152,7 +152,7 @@ async def run() -> None:
                 try:
                     if action == REGISTER_EXECUTOR:
                         return ProviderResult(
-                            {"changed": await registry.register(context, arguments)}, "NO_EFFECT"
+                            await registry.register(context, arguments), "NO_EFFECT"
                         )
                     if action in EXECUTOR_CONTROL:
                         if context.principal != config["administrator"]:

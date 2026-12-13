@@ -1,0 +1,20 @@
+# 装配方从已核验的组件制品读取。服务地址和发布主体由发行版指定。
+[[packages]]
+package = "ghrah.fs"
+version = "0.1.0"
+definition = "fs/ability.yaml"
+readonly = ["list_directory", "read_file", "search_files"]
+approvals = { write_file = "workspace_write" }
+
+[[packages]]
+package = "ghrah.fs"
+version = "0.2.0"
+definition = "fs/0.2.0/ability.yaml"
+readonly = ["read_file", "search_files"]
+
+[[packages]]
+package = "ghrah.shell"
+version = "0.1.0"
+definition = "shell/ability.yaml"
+readonly = []
+approvals = { execute_command = "workspace_shell" }

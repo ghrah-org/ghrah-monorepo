@@ -1,5 +1,6 @@
 """本地 Workspace 的位置解析与 Project 挂载管理。"""
 
+import json
 import sqlite3
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -17,9 +18,9 @@ from .validation import (
     text,
 )
 from .workspace_store import (
-    FILE,
     bump_revision,
     current_revision,
+    directory_id,
     open_workspace,
     project_data_base,
 )
@@ -101,12 +102,23 @@ class Workspaces:
         except SubjectError:
             return False
 
+    def mounted(self, row: sqlite3.Row) -> bool:
+        """核对挂载路径和首次登记时的本机目录身份。"""
+        return (
+            bool(row["directory_id"])
+            and self.available(row["path"])
+            and (directory_id(Path(row["path"])) == row["directory_id"])
+        )
+
     def _view(self, project_id: str, row: sqlite3.Row, number: int) -> dict:
         return {
-            **dict(row),
+            "workspace_id": row["workspace_id"],
+            "name": row["name"],
+            "path": row["path"],
+            "read_only": bool(row["read_only"]),
             "project_id": project_id,
             "is_default": bool(row["is_default"]),
-            "available": self.available(row["path"]),
+            "available": self.mounted(row),
             "revision": number,
         }
 
@@ -143,27 +155,19 @@ class Workspaces:
         with self.open(project_id) as db:
             return self._view(project_id, self._require(db, workspace_id), current_revision(db))
 
-    def private_paths(self, project_id: str, mounted: set[Path]) -> tuple[Path, ...]:
-        """收集其他项目独占的目录，防止宽挂载间接暴露其子目录。"""
-        private = set()
-        for project in self._db.execute(
-            "SELECT project_id FROM projects WHERE project_id != ?", (project_id,)
-        ):
-            other = project["project_id"]
-            if (self._project_data_root / other / FILE).exists():
-                with self.open(other) as db:
-                    private.update(
-                        Path(row["path"]) for row in db.execute("SELECT path FROM mounts")
-                    )
-            else:
-                rows = self._db.execute(
-                    """SELECT w.path FROM workspaces w
-                    JOIN project_workspaces m USING (workspace_id)
-                    WHERE m.project_id = ?""",
-                    (other,),
+    @staticmethod
+    def _forget_roots(db: sqlite3.Connection, root: Path) -> None:
+        # 授权旧格式仅记录绝对路径。解绑和重挂均须阻止旧路径恢复权限。
+        for row in db.execute("SELECT * FROM agents").fetchall():
+            roots = [json.loads(row[key]) for key in ("read_roots", "write_roots")]
+            retained = [
+                [path for path in paths if not Path(path).is_relative_to(root)] for paths in roots
+            ]
+            if retained != roots:
+                db.execute(
+                    "UPDATE agents SET read_roots = ?, write_roots = ? WHERE agent_id = ?",
+                    (json.dumps(retained[0]), json.dumps(retained[1]), row["agent_id"]),
                 )
-                private.update(Path(row["path"]) for row in rows)
-        return tuple(sorted(private - mounted))
 
     def attach(
         self,
@@ -175,30 +179,32 @@ class Workspaces:
         expected_revision: int,
         name: str,
         path: str,
+        read_only: bool = False,
     ) -> Write:
         """为已有目录加上项目挂载，首个挂载成为默认。"""
         name = text(name, 160)
         revision_number(expected_revision)
-        if not isinstance(path, str):
+        if not isinstance(path, str) or type(read_only) is not bool:
             raise SubjectError("INVALID_ARGUMENT", "Workspace 路径无效")
         with self.open(project_id, writable=True) as db:
 
             def insert() -> dict:
                 revision(expected_revision, current_revision(db))
-                canonical = str(self.location(path))
-                if db.execute("SELECT 1 FROM mounts WHERE path = ?", (canonical,)).fetchone():
-                    raise SubjectError("CONFLICT", "该目录已挂载到此项目")
-                # 全局登记只分配稳定目录 ID。挂载和幂等回执在项目库中一同提交。
-                self._db.execute(
-                    "INSERT INTO workspaces VALUES (?, ?) ON CONFLICT (path) DO NOTHING",
-                    (uuid4().hex, canonical),
-                )
-                workspace_id = self._db.execute(
-                    "SELECT workspace_id FROM workspaces WHERE path = ?", (canonical,)
-                ).fetchone()[0]
+                root = self.location(path)
+                for row in db.execute("SELECT path FROM mounts"):
+                    other = Path(row["path"])
+                    if root.is_relative_to(other) or other.is_relative_to(root):
+                        raise SubjectError("CONFLICT", "同一项目的 Workspace 目录不能重复或嵌套")
+                identity = directory_id(root)
+                if identity is None:
+                    raise SubjectError("WORKSPACE_UNAVAILABLE", "挂载目录不可用")
+                workspace_id = uuid4().hex
+                self._forget_roots(db, root)
                 db.execute(
-                    "INSERT INTO mounts VALUES (?, ?, ?, NOT EXISTS (SELECT 1 FROM mounts))",
-                    (workspace_id, canonical, name),
+                    """INSERT INTO mounts
+                    (workspace_id, path, name, is_default, read_only, directory_id)
+                    VALUES (?, ?, ?, NOT EXISTS (SELECT 1 FROM mounts), ?, ?)""",
+                    (workspace_id, str(root), name, read_only, identity),
                 )
                 return self._view(project_id, self._require(db, workspace_id), bump_revision(db))
 
@@ -212,22 +218,36 @@ class Workspaces:
                     "expected_revision": expected_revision,
                     "name": name,
                     "path": path,
+                    **({"read_only": True} if read_only else {}),
                 },
                 insert,
             )
 
     def update(
-        self, *, project_id: str, workspace_id: str, expected_revision: int, name: str
+        self,
+        *,
+        project_id: str,
+        workspace_id: str,
+        expected_revision: int,
+        name: str,
+        read_only: bool | None = None,
     ) -> Write:
-        """修改该项目内的 Workspace 名称。"""
+        """修改项目内的名称或只读上限，省略策略时保持原值。"""
         name = text(name, 160)
         with self.open(project_id, writable=True) as db, transaction(db):
             number = current_revision(db)
             revision(expected_revision, number)
             old = self._require(db, workspace_id)
-            if old["name"] == name:
+            if read_only is None:
+                read_only = bool(old["read_only"])
+            if type(read_only) is not bool:
+                raise SubjectError("INVALID_ARGUMENT", "Workspace 只读设置无效")
+            if old["name"] == name and old["read_only"] == read_only:
                 return Write(self._view(project_id, old, number), False)
-            db.execute("UPDATE mounts SET name = ? WHERE workspace_id = ?", (name, workspace_id))
+            db.execute(
+                "UPDATE mounts SET name = ?, read_only = ? WHERE workspace_id = ?",
+                (name, read_only, workspace_id),
+            )
             return Write(
                 self._view(project_id, self._require(db, workspace_id), bump_revision(db)), True
             )
@@ -235,7 +255,7 @@ class Workspaces:
     def _choose_default(self, db: sqlite3.Connection, workspace_id: str | None) -> bool:
         if workspace_id is not None:
             row = self._require(db, workspace_id)
-            if not self.available(row["path"]):
+            if not self.mounted(row):
                 raise SubjectError("WORKSPACE_UNAVAILABLE", "该挂载的目录不可用")
             if row["is_default"]:
                 return False
@@ -277,6 +297,7 @@ class Workspaces:
                 not old["is_default"] or replacement_id == workspace_id
             ):
                 raise SubjectError("INVALID_ARGUMENT", "请为被解除的默认项选择其他挂载")
+            self._forget_roots(db, Path(old["path"]))
             db.execute("DELETE FROM mounts WHERE workspace_id = ?", (workspace_id,))
             if replacement_id is not None:
                 self._choose_default(db, replacement_id)

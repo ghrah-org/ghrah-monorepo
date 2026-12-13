@@ -37,6 +37,7 @@ class HostCall:
     authorize: Callable[[], None]
     approval: ApprovedPlan | None = None
     tool_call_id: str | None = None
+    caller_domain_id: str | None = None
 
 
 class AbilityHost(Protocol):

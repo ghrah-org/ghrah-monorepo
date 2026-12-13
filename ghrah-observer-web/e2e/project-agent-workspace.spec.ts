@@ -9,7 +9,7 @@ test("Agent 详情按修订保存工作目录与路径授权，并拒绝越权",
   const directory = await mkdtemp(join(tmpdir(), "ghrah-agent-workspace-"));
   const root = join(directory, "workspace");
   const output = join(root, "output");
-  const privatePath = join(root, "private");
+  const privatePath = join(directory, "private");
   let runtime;
   try {
     await mkdir(output, { recursive: true });
@@ -98,7 +98,7 @@ test("Agent 详情按修订保存工作目录与路径授权，并拒绝越权",
     expect(current).toMatchObject({ read_roots: [], write_roots: [], current: null });
 
     const write = { ...scope, expected_revision: current.revision, override: null, write_roots: [] };
-    for (const path of [privatePath, root, join(directory, "subject")]) {
+    for (const path of [privatePath, directory, join(directory, "subject")]) {
       const denied = await request.post(route("workspace-agent-configure"), {
         data: { ...write, read_roots: [path] },
       });

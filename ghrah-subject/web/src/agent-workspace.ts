@@ -192,11 +192,14 @@ export const AgentWorkspace = defineComponent({
       const paths = [...new Set([...known.keys(), ...draft.keys()])].sort();
       if (!paths.length) return h("p", "暂无显式路径授权。");
       return h("ul", { class: "project-records", "aria-label": "路径授权列表" }, paths.map((path) => {
+        const readOnly = mounts.value.some((item) => item.read_only &&
+          (path === item.path || path.startsWith(item.path.replace(/\/$/, "") + "/")));
         const prior = known.get(path);
         const change = draft.get(path);
         const current = change ?? prior;
         return h("li", { key: path }, [
           h("code", { class: "project-path" }, path),
+          readOnly && h("span", "Workspace 只读，写入授权暂不生效"),
           prior && h("span", `已保存：${grantLabels[prior]}`),
           change && h("span", `待保存：${grantLabels[change]}`),
           props.editable && h("div", { class: "project-agent-actions" }, [
@@ -236,7 +239,7 @@ export const AgentWorkspace = defineComponent({
           h("h5", "显式路径授权"),
           grantList(current, disabled),
           editable && [
-            h("p", "上级目录的授权也覆盖子目录。保存后，新的文件和 Shell 操作会重新核对权限。"),
+            h("p", "每次运行只使用当前 Workspace 的授权。切换工作目录需重新启动 Agent，修改授权对后续调用立即生效。"),
             grantForm(disabled),
             h("button", { type: "button", disabled: disabled || !grantDraft.value.size,
               onClick: () => save("grants") }, "保存路径授权"),

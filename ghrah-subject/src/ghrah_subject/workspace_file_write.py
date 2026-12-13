@@ -15,7 +15,7 @@ from . import fs_paths
 from .fs_tools import WorkspaceFileScope
 
 # 目录关联策略变更后，旧计划的批准失效。
-_PLAN_VERSION = 2
+_PLAN_VERSION = 3
 
 
 def _file_identity(info: os.stat_result | None) -> tuple | None:
@@ -118,6 +118,7 @@ def _write(
     }
     fingerprint = (
         _PLAN_VERSION,
+        scope.workspace,
         plan,
         str(scope.cwd),
         str(root),
