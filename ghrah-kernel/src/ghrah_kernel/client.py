@@ -5,17 +5,23 @@
 """高层消息客户端；call 是 SDK 帮助函数，不代表完整 ABI。"""
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .endpoint import Endpoint
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .wire import MessageTooLarge
 
+if TYPE_CHECKING:
+    from .kernel_client import CallResult
+
 
 class RemoteError(RuntimeError):
-    def __init__(self, error: ErrorRecord):
+    """远端拒绝或调用失败。已取得调用回执时，保留派发与效果证据。"""
+
+    def __init__(self, error: ErrorRecord, *, receipt: CallResult | None = None):
         self.code = error.code
+        self.receipt = receipt
         super().__init__(error.message)
 
 

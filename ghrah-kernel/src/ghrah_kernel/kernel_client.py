@@ -378,9 +378,14 @@ class KernelClient:
             else:
                 result = await self.wait(invocation)
             if result.error is not None:
-                raise RemoteError(result.error)
+                raise RemoteError(result.error, receipt=result)
             if result.delivery_status != "DELIVERED":
-                raise RemoteError(ErrorRecord(result.delivery_status, "结果交付资格已失效"))
+                message = (
+                    "等待回执超出消息上限"
+                    if result.delivery_status == "MESSAGE_TOO_LARGE"
+                    else "结果交付资格已失效"
+                )
+                raise RemoteError(ErrorRecord(result.delivery_status, message), receipt=result)
             return result.value
         finally:
             await self.close(invocation)

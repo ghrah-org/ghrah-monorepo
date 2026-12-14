@@ -9,8 +9,37 @@ import math
 from dataclasses import asdict, replace
 
 from ..context import ProviderContext
-from ..protocol import ErrorRecord
+from ..protocol import Envelope, ErrorRecord, encode_envelope
+from ..wire import MessageTooLarge
 from .tables import Invocation, KernelFault
+
+
+def encode_wait(reply: Envelope, max_bytes: int) -> bytes:
+    """按最终信封计量，只缩减本次交付，不改动调用记录或下次等待。"""
+    data = encode_envelope(reply)
+    if len(data) <= max_bytes:
+        return data
+
+    meta = reply.meta.copy()
+    if meta["delivery_status"] == "DELIVERED":
+        meta["delivery_status"] = "MESSAGE_TOO_LARGE"
+    compact = replace(reply, meta=meta, opaque_payload=None)
+    data = encode_envelope(compact)
+    if len(data) <= max_bytes:
+        return data
+    # Provider 的错误文本或错误码本身也可能占满原帧。
+    if error := meta["call_error"]:
+        for code in (error["code"], "MESSAGE_TOO_LARGE"):
+            meta["call_error"] = {"code": code, "message": "错误详情超出消息上限"}
+            data = encode_envelope(compact)
+            if len(data) <= max_bytes:
+                return data
+
+    # 极小端点或异常长的请求编号可能连最小结算记录也容纳不下。
+    data = encode_envelope(reply.failure("MESSAGE_TOO_LARGE", "等待回执超出消息上限"))
+    if len(data) > max_bytes:
+        raise MessageTooLarge("端点无法容纳等待错误回执")
+    return data
 
 
 class Calls:

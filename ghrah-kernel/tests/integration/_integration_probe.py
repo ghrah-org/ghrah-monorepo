@@ -33,6 +33,7 @@ async def run(args):
     endpoint = AsyncEndpoint(MessageConnection(Connection(args.provider_fd)))
     objects = set()
     serial = 0
+    effects = 0
 
     def opened(context, path):
         nonlocal serial
@@ -53,8 +54,16 @@ async def run(args):
         }
 
     async def invoke(context, action, arguments):
+        nonlocal effects
         if context.provider_object_id not in objects and context.provider_object_id != "root":
             raise ValueError("未知对象")
+        if action == "effect":
+            effects += 1
+            if "result_bytes" in arguments:
+                # ASCII 字符串的 JSON 编码还包括两个引号。
+                return ProviderResult("x" * (arguments["result_bytes"] - 2), "EFFECT_OCCURRED")
+        if action == "context" and arguments.get("effect_count"):
+            return ProviderResult(effects, "NO_EFFECT")
         result = {
             **context.to_dict(),
             "pid": os.getpid(),

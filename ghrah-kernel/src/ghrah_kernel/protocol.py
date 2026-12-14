@@ -31,6 +31,10 @@ class Envelope:
     error: ErrorRecord | None = None
     profile: str = PROFILE
 
+    def failure(self, code: str, message: str) -> Envelope:
+        """构造只保留请求编号的错误回执。"""
+        return Envelope("response", self.req_id, error=ErrorRecord(code, message))
+
     def without_payload(self) -> Envelope:
         """仅裁切载荷；授权状态由内核引用表核定。"""
         return replace(self, opaque_payload=None)

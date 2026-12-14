@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { Caller, jsonPayloads, Provider } from "../src/index.mjs";
-import { envelope } from "../src/wire.mjs";
+import { decodeEnvelope, envelope } from "../src/wire.mjs";
 
 class TestEndpoint {
   incoming = new PassThrough({ objectMode: true });
@@ -41,6 +42,32 @@ test("Caller 按请求编号匹配响应，并在连接关闭后结束等待", {
   await disconnected;
   await caller.closed;
   await assert.rejects(caller.open("/gone"), { code: "DISCONNECTED" });
+});
+
+test("Caller 从内核超帧回执保留执行证据，直接关闭原调用", { timeout: 2000 }, async () => {
+  const path = new URL("../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json", import.meta.url);
+  const { frame } = JSON.parse(readFileSync(path))["wait result too large"];
+  const reply = decodeEnvelope(Buffer.from(frame, "hex").subarray(4));
+  const endpoint = new TestEndpoint();
+  const outgoing = endpoint.outgoing[Symbol.asyncIterator]();
+  const caller = new Caller(endpoint, jsonPayloads);
+  const pending = caller.call("handle", "increment", {});
+  const { value: invoke } = await outgoing.next();
+  assert.equal(invoke.meta.op, "invoke");
+  endpoint.incoming.write(envelope("response", invoke.req_id, { invocation_id: reply.meta.invocation_id }));
+  const { value: wait } = await outgoing.next();
+  assert.equal(wait.meta.op, "wait");
+  assert.equal(wait.req_id, reply.req_id);
+  endpoint.incoming.write(reply);
+  const { value: close } = await outgoing.next();
+  assert.equal(close.meta.op, "close");
+  assert.equal(close.meta.reference, reply.meta.invocation_id);
+  endpoint.incoming.write(envelope("response", close.req_id, { closed: true }));
+  await assert.rejects(pending, {
+    code: "MESSAGE_TOO_LARGE",
+    receipt: { ...reply.meta, value: undefined },
+  });
+  await caller.close();
 });
 
 test("Provider 核对凭证与目标，并可并发取消正在等待的调用", { timeout: 2000 }, async () => {

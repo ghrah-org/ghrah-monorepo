@@ -14,7 +14,7 @@ from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from ..wire import MessageTooLarge, message_wire
-from .calls import Calls
+from .calls import Calls, encode_wait
 from .events import Events
 from .mappings import Mappings
 from .processes import Processes
@@ -380,16 +380,12 @@ class Kernel:
             meta, payload = await self._dispatch(session, request)
             reply = Envelope("response", request.req_id, meta, payload)
         except KernelFault as exc:
-            reply = Envelope("response", request.req_id, error=ErrorRecord(exc.code, str(exc)))
+            reply = request.failure(exc.code, str(exc))
         except (KeyError, TypeError, ValueError) as exc:
-            reply = Envelope(
-                "response", request.req_id, error=ErrorRecord("INVALID_ARGUMENT", str(exc))
-            )
+            reply = request.failure("INVALID_ARGUMENT", str(exc))
         except Exception as exc:
             self.errors.append(repr(exc))
-            reply = Envelope(
-                "response", request.req_id, error=ErrorRecord("INTERNAL_ERROR", repr(exc))
-            )
+            reply = request.failure("INTERNAL_ERROR", repr(exc))
         operation = request.meta.get("op")
         if isinstance(operation, str):
             counts = self.abi_calls.setdefault(operation, {"accepted": 0, "rejected": 0})
@@ -403,12 +399,14 @@ class Kernel:
                     outgoing = self.streams.delivery(session, outgoing)
                     outgoing = self.mappings.delivery(session, request, outgoing)
                 except KernelFault as exc:
-                    outgoing = Envelope(
-                        "response", request.req_id, error=ErrorRecord(exc.code, str(exc))
-                    )
+                    outgoing = request.failure(exc.code, str(exc))
+                if operation == "wait" and "delivery_status" in outgoing.meta:
+                    return encode_wait(outgoing, endpoint.max_bytes)
                 return encode_envelope(outgoing)
 
             await endpoint.send(b"", prepare=prepare)
+        except MessageTooLarge:
+            await endpoint.aclose()
         except ConnectionError, OSError:
             if operation in ("map", "shared_mapping") and session is not None:
                 self.mappings.close((session.session_id, request.req_id))
