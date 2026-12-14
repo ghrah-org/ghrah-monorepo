@@ -62,6 +62,7 @@ scheme = "ability"
 
 [observer.web.routes]
 catalog-groups = { method = "POST", path = "/api/core/ability/catalog-groups", action = "catalog_groups" }
+catalog-list = { method = "POST", path = "/api/core/ability/catalog-list", action = "catalog_list" }
 catalog-member = { method = "POST", path = "/api/core/ability/catalog-member", action = "catalog_member" }
 catalog-profile = { method = "POST", path = "/api/core/ability/catalog-profile", action = "catalog_profile" }
 catalog-reload = { method = "POST", path = "/api/core/ability/catalog-reload", action = "catalog_reload" }
