@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, replace
 
 from ghrah.ability.access import AbilityAccess
 from ghrah.ability.binding_policy import name_conflict
-from ghrah.ability.records import MAX_MODEL_TOOLS, BoundTool, ToolRef, valid_model_tool_name
+from ghrah.ability.records import BoundTool, ToolRef, valid_model_tool_name
 from ghrah.ability.requests import request_schema
 from ghrah.ability.system_entries import (
     EXECUTE_TOOL,
@@ -132,8 +132,6 @@ def resolve_branch_tools(
         reason = _eligibility(abilities, config, binding, tool)
         if binding.name in entries:
             reason = "SYSTEM_NAME_RESERVED"
-        if reason is None and len(managed) == MAX_MODEL_TOOLS:
-            reason = "TOOL_LIMIT"
         if reason is None:
             if abilities.registry.request_kind(tool.ref):
                 tool = replace(
@@ -141,7 +139,7 @@ def resolve_branch_tools(
                 )
             managed.append(tool)
         if reason in (None, "TOOL_NOT_MANAGED", "INVALID_TOOL_NAME") and tool is not None:
-            if abilities.executable(tool.ref) and len(legacy) < MAX_MODEL_TOOLS:
+            if abilities.executable(tool.ref):
                 legacy.append(tool)
         rows.append(BranchTool(binding, tool if reason is None else None, reason, source))
         selected_names.add(binding.name)
@@ -296,7 +294,7 @@ def validate_tool_selection(
     for row in resolve_branch_tools(abilities, agent_id, after).rows:
         if (
             row.reason is not None
-            and row.reason not in ("TOOL_NOT_SELECTED", "TOOL_NOT_MANAGED", "TOOL_LIMIT")
+            and row.reason not in ("TOOL_NOT_SELECTED", "TOOL_NOT_MANAGED")
             and (row.binding, row.reason) not in previous
         ):
             raise CoreError("INVALID_TOOL_SELECTION", f"工具 {row.binding.name}：{row.reason}")

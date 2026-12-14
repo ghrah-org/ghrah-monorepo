@@ -10,8 +10,6 @@ from .validation import request_key, resource_id, revision
 from .workspace_store import bump_revision, current_revision
 from .workspaces import Workspaces
 
-MAX_ROOTS = 8
-
 
 @dataclass(frozen=True, slots=True)
 class Location:
@@ -44,6 +42,10 @@ class Scope:
     direct_create: bool
 
 
+def _covered(path: Path, roots: set[Path]) -> bool:
+    return path in roots or not roots.isdisjoint(path.parents)
+
+
 class WorkspaceRuns:
     """管理每个 Agent 的配置意图及当前有效运行目录。"""
 
@@ -70,11 +72,12 @@ class WorkspaceRuns:
     def _roots(
         self, paths: list[str], mounts: dict[str, Path], saved: list[str]
     ) -> tuple[Path, ...]:
-        if not isinstance(paths, list) or len(paths) > MAX_ROOTS:
-            raise SubjectError("INVALID_ARGUMENT", "Workspace 授权目录列表过长或无效")
+        if not isinstance(paths, list):
+            raise SubjectError("INVALID_ARGUMENT", "Workspace 授权目录列表无效")
+        retained = set(saved)
         resolved = set()
         for path in paths:
-            if isinstance(path, str) and path in saved:
+            if isinstance(path, str) and path in retained:
                 resolved.add(Path(path))
                 continue
             location = self._workspaces.location(path)
@@ -158,7 +161,8 @@ class WorkspaceRuns:
                     self._resolve(mounts, Location(**override))
             reads = self._roots(read_roots, mounts, previous["read_roots"])
             writes = self._roots(write_roots, mounts, previous["write_roots"])
-            if any(not any(write.is_relative_to(read) for read in reads) for write in writes):
+            readable = set(reads)
+            if any(not _covered(write, readable) for write in writes):
                 raise SubjectError("ACCESS_DENIED", "写根必须位于同一 Agent 已获授的读根之内")
             read, write = list(map(str, reads)), list(map(str, writes))
             if (override, read, write) == (
@@ -255,15 +259,16 @@ class WorkspaceRuns:
             ).fetchone()
             agent = db.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
             read = self._effective(root, agent["read_roots"] if agent else "[]")
+            readable = set(read)
             write = tuple(
                 root
                 for root in self._effective(
                     root, agent["write_roots"] if agent and not read_only else "[]"
                 )
-                if any(root.is_relative_to(parent) for parent in read)
+                if _covered(root, readable)
             )
             excluded = self._workspaces.protected
-            if not any(cwd.is_relative_to(root) for root in read):
+            if not _covered(cwd, readable):
                 raise SubjectError("ACCESS_DENIED", "工作目录超出 Agent 有效读根")
             if any(
                 root.is_relative_to(path) or path.is_relative_to(root)

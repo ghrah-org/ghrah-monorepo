@@ -5,7 +5,7 @@ from dataclasses import asdict
 from inspect import signature
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.ability.records import MAX_MODEL_TOOLS, ToolRef
+from ghrah.ability.records import ToolRef
 from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah.validation import identifier
@@ -233,7 +233,7 @@ class AbilityApi:
             r"[a-f0-9]{64}", expected_version
         ):
             raise CoreError("INVALID_ARGUMENT", "默认工具配置版本无效")
-        if not isinstance(bindings, list) or len(bindings) > MAX_MODEL_TOOLS:
+        if not isinstance(bindings, list):
             raise CoreError("INVALID_ARGUMENT", "默认工具绑定列表无效")
         desired = []
         for item in bindings:

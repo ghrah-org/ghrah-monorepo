@@ -11,6 +11,34 @@ from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.ability_management.ability_api import AbilityApi
+
+
+def test_batch_bindings_and_branch_selection_keep_all_aliases(tmp_path):
+    with (
+        open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core,
+        closing(AbilityLibrary(core, None, core_tools)) as library,
+    ):
+        agent = core.agents.create("助手", "worker").agent_id
+        ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
+        core.abilities.grant(agent, ref)
+        api = AbilityApi(core, library)
+        initial = api.binding_snapshot(agent_id=agent).value
+        names = [f"tool_{i:02}" for i in range(65)]
+        picks = [{"name": name, "ref": asdict(ref)} for name in names]
+        saved = api.replace_bindings(
+            agent_id=agent, expected_version=initial["version"], bindings=picks
+        ).value
+        assert sorted(item["name"] for item in saved["bindings"]) == names
+        branch, _ = core.contexts.create_branch(agent, "工作上下文", "create")
+        scope = (agent, branch["branch_id"])
+        before = core.contexts.configuration(*scope)
+        core.contexts.configure(
+            *scope, before["head_node_id"], before["configuration"], "save", tool_selection=picks
+        )
+        after = core.contexts.configuration(*scope)
+        assert after["configuration"]["tool_mode"] == "override"
+        assert [item["name"] for item in after["tools"] if item["declared"]] == names
 
 
 def test_branch_tool_configuration_rejects_new_conflicts_and_preserves_historical_reads(tmp_path):

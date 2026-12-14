@@ -7,6 +7,7 @@ from ghrah_core.message_management import MOUNT as CORE
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
 from .agent_store import AgentStore
 from .message_port import call_message_port
@@ -27,11 +28,16 @@ ACTIONS = (SEND, READ, SET_DEFAULT, ARCHIVE, RESPOND)
 
 def browser_routes(
     *, set_default: bool = False, archive: bool = False, human_input: bool = False
-) -> list[dict[str, str]]:
+) -> list[dict[str, str | int]]:
     """保留正式聊天的同源 HTTP 路径。"""
     routes = [
         {"method": "POST", "path": "/api/project-room/transcript", "action": READ},
-        {"method": "POST", "path": "/api/project-room/messages", "action": SEND},
+        {
+            "method": "POST",
+            "path": "/api/project-room/messages",
+            "action": SEND,
+            "request_body_bytes": 6 * MAX_MESSAGE_BYTES,
+        },
     ]
     if set_default:
         routes.append(

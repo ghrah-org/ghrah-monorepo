@@ -3,6 +3,7 @@
 from aiohttp import web
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.wire import MessageTooLarge
 
 INPUT_ERRORS = {
     "INVALID_ARGUMENT": 400,
@@ -87,7 +88,10 @@ async def invoke(
 ) -> object:
     """传递调用或抛出保留效果证据的异常。"""
     try:
-        invocation = await caller.invoke(handle, action, args, timeout_ms=timeout_ms)
+        try:
+            invocation = await caller.invoke(handle, action, args, timeout_ms=timeout_ms)
+        except MessageTooLarge as exc:
+            raise ForwardError("TOO_LARGE", "NOT_DISPATCHED") from exc
         try:
             wait_ms = min(timeout_ms + 500, 3000)
             while True:

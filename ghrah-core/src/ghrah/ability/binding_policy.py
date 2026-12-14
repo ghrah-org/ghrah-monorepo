@@ -5,7 +5,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict
 
-from ghrah.ability.records import MAX_MODEL_TOOLS, BoundTool, ToolRef, valid_model_tool_name
+from ghrah.ability.records import BoundTool, ToolRef, valid_model_tool_name
 from ghrah.ability.system_entries import SYSTEM_ENTRIES
 from ghrah.errors import CoreError
 
@@ -64,8 +64,6 @@ def indexed_bindings(
     bindings: tuple[tuple[str, ToolRef], ...], *, existing: Mapping[str, ToolRef] | None = None
 ) -> dict[str, ToolRef]:
     """核对整批绑定并建立按名称索引，重复别名定位到两个成员。"""
-    if len(bindings) > MAX_MODEL_TOOLS:
-        raise CoreError("INVALID_ARGUMENT", "默认工具绑定数超出上限")
     desired = {}
     for name, ref in bindings:
         if not isinstance(name, str) or existing is None or existing.get(name) != ref:

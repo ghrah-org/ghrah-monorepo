@@ -4,10 +4,8 @@ import json
 import logging
 import sqlite3
 from dataclasses import asdict
-from typing import Annotated
 
 from ghrah.ability.access import AbilityAccess
-from ghrah.ability.records import MAX_MODEL_TOOLS
 from ghrah.agents.agent_state import AgentState
 from ghrah.agents.branch_configuration import BranchConfiguration, BranchToolChoice
 from ghrah.agents.branch_tools import (
@@ -25,11 +23,11 @@ from ghrah.communication.service import MessageService
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 from ghrah.validation import identifier, text_value
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 _logger = logging.getLogger(__name__)
 
-_TOOL_SELECTION = TypeAdapter(Annotated[list[BranchToolChoice], Field(max_length=MAX_MODEL_TOOLS)])
+_TOOL_SELECTION = TypeAdapter(list[BranchToolChoice])
 
 
 class ContextOperations:

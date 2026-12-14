@@ -171,7 +171,7 @@ appearance-image-read = { method = "POST", path = "/api/subject/appearance/image
 appearance-upload-abort = { method = "POST", path = "/api/subject/appearance/discard", action = "appearance_upload_abort" }
 appearance-upload-begin = { method = "POST", path = "/api/subject/appearance/upload", action = "appearance_upload_begin", upload = { append = "appearance_upload_append", finish = "appearance_upload_finish", abort = "appearance_upload_abort", max_bytes = 8388608 } }
 room-chat-read = { method = "POST", path = "/api/project-room/transcript", action = "room_chat_read" }
-room-chat-send = { method = "POST", path = "/api/project-room/messages", action = "room_chat_send" }
+room-chat-send = { method = "POST", path = "/api/project-room/messages", action = "room_chat_send", request_body_bytes = 393216 }
 room-member-set-default-branch = { method = "POST", path = "/api/project-room/default-branch", action = "room_member_set_default_branch" }
 room-chat-archive-history = { method = "POST", path = "/api/project-room/transcript/archive", action = "room_chat_archive_history" }
 room-human-input-respond = { method = "POST", path = "/api/project-room/respond", action = "room_human_input_respond" }

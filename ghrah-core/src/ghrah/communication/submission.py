@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from ghrah.chat.content import ContentBlock, block_text, content_blocks
 from ghrah.errors import CoreError
-from ghrah.validation import MAX_TEXT_BYTES, encoded_size, identifier
+from ghrah.validation import identifier
 
 
 class InputError(CoreError):
@@ -44,12 +44,11 @@ class Submission:
             content_blocks([block.wire() for block in self.blocks])
             if self.text != block_text(self.blocks):
                 raise InputError("INVALID_ARGUMENT", "消息文本和内容块不一致")
-        try:
-            size = encoded_size(self.text)
-        except UnicodeError as exc:
-            raise InputError("INVALID_ARGUMENT", "消息编码无效") from exc
-        if size > MAX_TEXT_BYTES:
-            raise InputError("INVALID_ARGUMENT", "消息超过 4096 字节")
+        else:
+            try:
+                self.text.encode("utf-8")
+            except UnicodeError as exc:
+                raise InputError("INVALID_ARGUMENT", "消息编码无效") from exc
 
 
 @dataclass(frozen=True, slots=True)

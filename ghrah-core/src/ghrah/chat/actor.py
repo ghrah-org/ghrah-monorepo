@@ -5,7 +5,6 @@ from typing import Literal, Protocol
 
 from ghrah.chat.content import ContentBlock
 from ghrah.chat.runner import AgentRunner
-from ghrah.validation import MAX_TEXT_BYTES as MAX_TEXT_BYTES
 from ghrah.validation import encoded_size as encoded_size
 
 MAX_REPLY_BYTES = 16384

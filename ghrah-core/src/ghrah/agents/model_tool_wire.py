@@ -4,7 +4,6 @@ import json
 from typing import TypedDict
 
 from ghrah.ability.records import (
-    MAX_MODEL_TOOLS,
     MAX_TOOL_BYTES,
     BoundTool,
     JsonValue,
@@ -37,7 +36,7 @@ def tool_definition(tool: BoundTool) -> ToolDefinition:
 
 def read_tools(raw: object) -> tuple[ToolDefinition, ...]:
     """仅接受模型端口声明所用的结构。"""
-    if not isinstance(raw, list) or len(raw) > MAX_MODEL_TOOLS:
+    if not isinstance(raw, list):
         raise ModelError("MODEL_INVALID_INPUT")
     for item in raw:
         if (

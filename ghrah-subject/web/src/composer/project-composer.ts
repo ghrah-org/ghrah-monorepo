@@ -54,6 +54,7 @@ function restored(key: string) {
 
 const sendErrors: Readonly<Record<string, string>> = {
   INVALID_ARGUMENT: "消息无效或过长。",
+  TOO_LARGE: "消息超过传输上限，未投递。请缩短正文或改用附件。",
   IDEMPOTENCY_CONFLICT: "该请求已关联其他消息，请编辑后重新发送。",
   ROOM_READ_ONLY: "该 Room 或收件 Agent 当前无法接收新消息。",
   ACCESS_DENIED: "该 Agent 已不是此 Room 的成员。",

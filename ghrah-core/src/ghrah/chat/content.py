@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ghrah.errors import CoreError
-from ghrah.validation import MAX_TEXT_BYTES, encoded_size
 
 MAX_BLOCKS = 8
 
@@ -24,7 +23,7 @@ class ContentBlock:
 
 
 def content_blocks(raw: object) -> tuple[ContentBlock, ...]:
-    """校验有序块的数量、形状、附件标识及文本总大小。"""
+    """校验有序块的数量、形状、附件标识及文本编码。"""
     if not isinstance(raw, list) or len(raw) > MAX_BLOCKS:
         raise CoreError("INVALID_ARGUMENT", "消息内容块超出限制")
     blocks = []
@@ -35,6 +34,10 @@ def content_blocks(raw: object) -> tuple[ContentBlock, ...]:
         if kind == "text" and item.keys() == {"type", "text"}:
             value = item["text"]
             if isinstance(value, str) and value.strip():
+                try:
+                    value.encode("utf-8")
+                except UnicodeError as exc:
+                    raise CoreError("INVALID_ARGUMENT", "消息编码无效") from exc
                 blocks.append(ContentBlock("text", value))
                 continue
         if kind in ("image", "file") and item.keys() == {"type", "attachment_id"}:
@@ -43,12 +46,6 @@ def content_blocks(raw: object) -> tuple[ContentBlock, ...]:
                 blocks.append(ContentBlock(kind, value))
                 continue
         raise CoreError("INVALID_ARGUMENT", "消息内容块无效")
-    try:
-        size = encoded_size(block_text(tuple(blocks)))
-    except UnicodeError as exc:
-        raise CoreError("INVALID_ARGUMENT", "消息编码无效") from exc
-    if size > MAX_TEXT_BYTES:
-        raise CoreError("INVALID_ARGUMENT", "消息超过 4096 字节")
     return tuple(blocks)
 
 

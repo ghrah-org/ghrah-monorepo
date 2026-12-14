@@ -32,7 +32,6 @@ const reasons: Readonly<Record<string, string>> = {
   TOOL_NOT_MANAGED: "当前未发布为受管工具",
   INVALID_TOOL_NAME: "工具名不适用于模型",
   TEXT_ONLY_POLICY: "纯文本分支已关闭工具声明",
-  TOOL_LIMIT: "超过模型工具数量上限",
   SYSTEM_NAME_RESERVED: "工具名由 Core 保留",
 };
 

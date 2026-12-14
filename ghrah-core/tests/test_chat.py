@@ -85,8 +85,8 @@ def test_database_ownership_and_input_bounds(tmp_path):
     with pytest.raises(ValueError, match="版本不兼容"):
         with open_store(database):
             pytest.fail("旧数据库被错误识别为聊天库")
-    with pytest.raises(InputError, match="4096"):
-        Submission("one", "汉" * 2000)
+    for text in ("x" * 4095, "汉" * 1365, '"' * 2047 + "x"):
+        assert Submission("one", text).text == text
     with pytest.raises(InputError, match="编码"):
         Submission("one", chr(0xD800))
 

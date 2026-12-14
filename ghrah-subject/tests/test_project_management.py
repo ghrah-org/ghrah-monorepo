@@ -57,6 +57,54 @@ def test_project_room_archive_scope_revision_and_reopen(tmp_path):
         assert updated["room_id"] == room_id and updated["name"] == "会议"
 
 
+def test_workspace_normalizes_all_roots_and_rejects_invalid_tail_atomically(tmp_path):
+    workspace = tmp_path / "workspace"
+    roots = [workspace / str(i) for i in range(9)]
+    for path in roots:
+        path.mkdir(parents=True)
+    with open_database(tmp_path / "project.sqlite3") as db:
+        workspaces = Workspaces(db)
+        runs = WorkspaceRuns(workspaces)
+        project_id = Projects(db).create("admin", request_id="p", name="项目").value["project_id"]
+        mount = workspaces.attach(
+            "admin",
+            request_id="ws",
+            project_id=project_id,
+            expected_revision=0,
+            name="工作区",
+            path=str(workspace),
+        ).value
+        scope = {"project_id": project_id, "agent_id": "agent"}
+        override = {"workspace_id": mount["workspace_id"], "subpath": "8"}
+        paths = list(map(str, roots))
+
+        def configure(revision, read, write):
+            return runs.configure(
+                **scope,
+                expected_revision=revision,
+                override=override,
+                read_roots=read,
+                write_roots=write,
+            )
+
+        saved = configure(mount["revision"], paths, paths).value
+        revision = saved["revision"]
+        repeated = configure(revision, [*paths, paths[0]], [*paths, paths[8] + "/."])
+        assert not repeated.changed and repeated.value == saved
+        runs.prepare("owner", **scope, instance_id="run")
+        effective = runs.scope("owner", **scope, instance_id="run")
+        assert effective.read == effective.write == tuple(roots)
+        assert effective.cwd == roots[-1]
+        running = runs.get(**scope)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        for read, write in (([*paths, str(outside)], paths), (paths[:-1], paths)):
+            with pytest.raises(SubjectError) as denied:
+                configure(revision, read, write)
+            assert denied.value.code == "ACCESS_DENIED"
+            assert runs.get(**scope) == running
+
+
 def test_workspace_grant_removal_survives_an_unavailable_saved_directory(tmp_path):
     workspace = tmp_path / "workspace"
     missing, output = workspace / "missing", workspace / "out"
