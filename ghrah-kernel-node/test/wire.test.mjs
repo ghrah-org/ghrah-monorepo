@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { encode } from "cborg";
@@ -41,6 +42,18 @@ test("普通调用保持内联，引用格式和预算与共同契约一致", ()
       ? offer.directions.filter(item => actor.actions.probe[action]?.includes(item)) : [];
     assert.deepEqual(selected, directions);
   }
+});
+
+test("结果引用绑定同一版本，未协商的 Node 调用端拒绝领取", () => {
+  const sample = fixture(`${rpcPath}results.json`);
+  const message = decodeEnvelope(encodeFrame(envelope("response", 1, sample.wait)).subarray(4));
+  const ref = message.meta.rpc_payload_ref;
+  assert.equal(referenceError(message, "result"), "NOT_SUPPORTED");
+  assert.equal(referenceError(message, "result", true, "g2"), "STALE_REFERENCE");
+  assert.equal(referenceError(message, "request", true, "g1"), "INVALID_ARGUMENT");
+  assert.equal(ref.length, Buffer.byteLength(sample.body_utf8));
+  assert.equal(ref.reference, sample.claim.reference);
+  assert.equal(ref.reference.split(":")[1], createHash("sha256").update(sample.body_utf8).digest("hex"));
 });
 
 test("共享映射的窗口、额度和结算向量与契约一致", () => {

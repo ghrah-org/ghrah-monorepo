@@ -9,9 +9,10 @@ import math
 from dataclasses import asdict, replace
 
 from ..protocol import Envelope, ErrorRecord, encode_envelope
-from ..rpc_payload import MAX_SEQUENCE, RPC_PAYLOAD, reference_error
+from ..rpc_payload import MAX_SEQUENCE, REFERENCE, RESULT_FAULT, RPC_PAYLOAD, reference_error
 from ..wire import MessageTooLarge
 from .rpc_payload import STOP_MESSAGE, active, dispatch_meta
+from .rpc_results import Results
 from .tables import Invocation, KernelFault
 
 
@@ -22,6 +23,7 @@ def encode_wait(reply: Envelope, max_bytes: int) -> bytes:
         return data
 
     meta = reply.meta.copy()
+    meta.pop(REFERENCE, None)
     if meta["delivery_status"] == "DELIVERED":
         meta["delivery_status"] = "MESSAGE_TOO_LARGE"
     compact = replace(reply, meta=meta, opaque_payload=None)
@@ -49,11 +51,13 @@ class Calls:
     def __init__(self, kernel):
         self.kernel = kernel
         self.late_replies = 0
+        self.results = Results(kernel)
 
     def remove_record(self, reference: str) -> None:
         """仅在调用记录实际移除时释放会话名额，允许收尾路径重复清理。"""
         invocation = self.kernel.invocations.pop(reference, None)
         if invocation is not None:
+            self.results.drop(invocation)
             invocation.owner.invocation_records -= 1
 
     def invoke(self, session, request):
@@ -186,9 +190,10 @@ class Calls:
                 domain = self.kernel.processes.get(scheme.domain_id)
                 if domain.state not in ("ready", "draining") or domain.reaped:
                     raise KernelFault("STALE_REFERENCE", "派发前实例终结")
+                sent = dispatch_meta(self.kernel, invocation, obj, scheme, domain)
                 reply = await self.kernel._rpc(
                     domain,
-                    dispatch_meta(self.kernel, invocation, obj, scheme, domain),
+                    sent,
                     invocation.payload,
                     prepare=lambda request: self.commit(invocation, request),
                     reply_timeout=None,
@@ -197,7 +202,9 @@ class Calls:
                     "NO_EFFECT": "PROVIDER_REPORTED_NO_EFFECT",
                     "EFFECT_OCCURRED": "PROVIDER_REPORTED_EFFECT",
                 }.get(reply.meta.get("reported_effect"), "UNKNOWN")
-                if code := reference_error(reply, "result"):
+                if (REFERENCE in reply.meta or RESULT_FAULT in reply.meta) and (
+                    code := self.results.accept(invocation, domain, obj, sent, reply)
+                ):
                     return None, ErrorRecord(code, "结果正文引用无效或未协商"), effect
                 return reply.opaque_payload, reply.error, effect
         except KernelFault as exc:
@@ -265,6 +272,7 @@ class Calls:
                         payload, _error, effect = None, None, "UNKNOWN"
                     invocation.result, invocation.effect = payload, effect
                     invocation.error = ErrorRecord(invocation.stop_reason, STOP_MESSAGE)
+                self.results.drop(invocation)
                 invocation.state = invocation.stop_reason
             else:
                 invocation.result, invocation.error, invocation.effect = worker.result()
@@ -337,7 +345,10 @@ class Calls:
                 domain = self.kernel.processes.get(scheme.domain_id)
                 if domain.reaped or domain.state not in ("ready", "draining"):
                     raise KernelFault("STALE_REFERENCE", "结果目标实例已终结")
-            status = "DELIVERED"
+            status = invocation.result_fault or "DELIVERED"
+            if invocation.frozen is not None:
+                frozen = self.results.resolve(session, reference)
+                reply = replace(reply, meta={**reply.meta, REFERENCE: frozen.ref})
         except KernelFault as exc:
             status = exc.code
         return replace(

@@ -7,8 +7,15 @@
 import asyncio
 from dataclasses import dataclass
 
-from ..mapping_contract import MAPPING_VERSION, OPERATIONS
+from ..mapping_contract import (
+    MAPPING_VERSION,
+    OPERATIONS,
+    SHARED_MAPPING,
+    local_backend,
+    validate_offer,
+)
 from .mapping_policy import Admission
+from .rpc_results import Frozen
 from .tables import KernelFault
 
 
@@ -26,6 +33,7 @@ class Transfer:
     expires: float
     key: tuple[str, int] | None = None
     receipt: tuple[int, bool, str] | None = None
+    frozen: Frozen | None = None
 
 
 class MappingProtocol:
@@ -37,6 +45,8 @@ class MappingProtocol:
         meta = request.meta
         operation = meta.get("operation")
         fields = OPERATIONS.get(operation) if isinstance(operation, str) else None
+        if operation == "rpc_result":
+            fields = ({"invocation", "reference", "deadline"}, set())
         base = {"op", "operation", "protocol_version"}
         if fields is None or not base <= meta.keys() or type(meta["protocol_version"]) is not int:
             raise KernelFault("INVALID_ARGUMENT", "共享映射操作或版本字段无效")
@@ -67,6 +77,13 @@ class MappingProtocol:
             return await self.mappings.create(session, request, protocol_version=version)
         if request.opaque_payload is not None:
             raise KernelFault("INVALID_ARGUMENT", "映射控制操作不接收正文")
+        if operation == "rpc_result":
+            if not isinstance(meta["invocation"], str):
+                raise KernelFault("INVALID_ARGUMENT", "调用标识无效")
+            frozen = self.mappings.kernel.calls.results.resolve(session, meta["invocation"])
+            if meta["reference"] != frozen.ref["reference"]:
+                raise KernelFault("STALE_REFERENCE", "结果版本不匹配")
+            return await self.start(session, request, frozen)
         if operation in ("next", "close_transfer"):
             return await self.advance(session, request)
         if operation == "query":
@@ -78,13 +95,20 @@ class MappingProtocol:
         }[operation]
         return self.mappings.disposition(session, {field[0]: meta[field[1]]})
 
-    async def start(self, session, request):
+    async def start(self, session, request, frozen=None):
         admission = self.mappings.policy.start()
         self.prune()
         if len(self.transfers) >= self.mappings.budget.waiters:
             raise KernelFault("MAPPING_QUOTA_EXCEEDED", "连续传输名额已满")
         identifier = f"{admission.identifier}:{self.mappings.kernel.new_id('mapping-transfer')}"
         meta = request.meta
+        if frozen is not None:
+            meta = {
+                "handle": frozen.invocation.source,
+                "action": frozen.invocation.action,
+                "capacity": self.mappings.budget.window,
+                "version": frozen.ref["reference"],
+            }
         transfer = Transfer(
             identifier,
             admission,
@@ -96,6 +120,7 @@ class MappingProtocol:
             meta.get("offset", 0),
             meta.get("version"),
             expires=0,
+            frozen=frozen,
         )
         self.transfers[identifier] = transfer
         return await self.window(session, request, transfer)
@@ -118,7 +143,10 @@ class MappingProtocol:
             if transfer.key is not None:
                 self.mappings.cancel(transfer.key)
             return {"closed": True}
-        self.mappings.kernel._target(session, transfer.handle)
+        if transfer.frozen is None:
+            self.mappings.kernel._target(session, transfer.handle)
+        else:
+            transfer.frozen.check(self.mappings.kernel, session)
         if transfer.key is not None:
             raise KernelFault("MAPPING_WINDOW_BUSY", "本传输的上一窗尚未结算")
         return await self.window(session, request, transfer)
@@ -136,6 +164,10 @@ class MappingProtocol:
             "mapping_mode": "window",
             "mapping_transfer": transfer.identifier,
         }
+        if transfer.frozen is not None:
+            meta["capacity"] = min(
+                transfer.capacity, transfer.frozen.ref["length"] - transfer.offset
+            )
         try:
             return await self.mappings.create(
                 session,
@@ -144,6 +176,7 @@ class MappingProtocol:
                 admission=transfer.admission,
                 mapping_meta=meta,
                 mapping_payload=transfer.payload,
+                frozen=transfer.frozen,
             )
         except BaseException:
             self.transfers.pop(transfer.identifier, None)
@@ -177,3 +210,45 @@ class MappingProtocol:
             session = self.mappings.kernel.sessions[transfer.session]
             if not session.active or (transfer.expires and transfer.expires <= now):
                 self.transfers.pop(identifier)
+
+
+def reader_capabilities(mappings, session, offered: object) -> dict:
+    """仅向有兼容宿主后端的受管读端提供窗口协商。"""
+    if offered is ...:
+        return mappings.capabilities(session)
+    try:
+        offer = validate_offer(offered, "reader")
+    except ValueError as exc:
+        raise KernelFault("INVALID_ARGUMENT", str(exc)) from exc
+    backend = local_backend()
+    if not (
+        mappings.shared_enabled
+        and mappings.policy.state == "enabled"
+        and backend == "linux-memfd"
+        and session.domain_id is not None
+        and MAPPING_VERSION in offer["versions"]
+        and backend in offer["backends"]
+    ):
+        return mappings.capabilities(session)
+    budget = mappings.budget
+    return {
+        SHARED_MAPPING: {
+            "role": "reader",
+            "version": MAPPING_VERSION,
+            "admission_generation": mappings.policy.start().identifier,
+            "backend": backend,
+            "modes": ["snapshot", "window"],
+            "window_bytes": budget.window,
+            "snapshot_max_bytes": budget.snapshot,
+            "global_inflight_bytes": budget.bytes,
+            "session_inflight_bytes": budget.session_bytes,
+            "producer_inflight_bytes": budget.producer_bytes,
+            "receiver_inflight_bytes": budget.receiver_bytes,
+            "global_objects": budget.objects,
+            "session_objects": budget.session_objects,
+            "domain_objects": budget.domain_objects,
+            "max_waiters": budget.waiters,
+            "max_transfers": budget.waiters,
+            "establish_timeout_ms": budget.establish_ms,
+        }
+    }

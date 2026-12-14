@@ -22,13 +22,12 @@ from ..mapping_contract import (
     MAX_MAPPING_BYTES,
     MAX_MAPPING_OFFSET,
     SHARED_MAPPING,
-    local_backend,
-    validate_offer,
 )
 from .mapping_budget import MappingBudget
 from .mapping_policy import Admission, MappingPolicy
-from .mapping_protocol import MappingProtocol
+from .mapping_protocol import MappingProtocol, reader_capabilities
 from .mapping_settlement import Holding, MappingSettlement
+from .rpc_results import Frozen
 from .tables import Domain, Handle, KernelFault, Session
 
 
@@ -50,6 +49,7 @@ class Grant:
     expiry: asyncio.TimerHandle | None = None
     fault: KernelFault | None = None
     protocol_version: int | None = None
+    frozen: Frozen | None = None
 
 
 class Mappings:
@@ -93,54 +93,17 @@ class Mappings:
         )
 
     def negotiate(self, session, offered):
-        selection = self.reader_capabilities(session, offered)
+        selection = reader_capabilities(self, session, offered)
         if session.role == "bootstrap":
             selection["mapping_policy_version"] = MAPPING_VERSION
         return selection
 
-    def reader_capabilities(self, session, offered):
-        if offered is ...:
-            return self.capabilities(session)
-        try:
-            offer = validate_offer(offered, "reader")
-        except ValueError as exc:
-            raise KernelFault("INVALID_ARGUMENT", str(exc)) from exc
-        backend = local_backend()
-        if not (
-            self.shared_enabled
-            and self.policy.state == "enabled"
-            and backend == "linux-memfd"
-            and session.domain_id is not None
-            and MAPPING_VERSION in offer["versions"]
-            and backend in offer["backends"]
-        ):
-            return self.capabilities(session)
-        budget = self.budget
-        return {
-            SHARED_MAPPING: {
-                "role": "reader",
-                "version": MAPPING_VERSION,
-                "admission_generation": self.policy.start().identifier,
-                "backend": backend,
-                "modes": ["snapshot", "window"],
-                "window_bytes": budget.window,
-                "snapshot_max_bytes": budget.snapshot,
-                "global_inflight_bytes": budget.bytes,
-                "session_inflight_bytes": budget.session_bytes,
-                "producer_inflight_bytes": budget.producer_bytes,
-                "receiver_inflight_bytes": budget.receiver_bytes,
-                "global_objects": budget.objects,
-                "session_objects": budget.session_objects,
-                "domain_objects": budget.domain_objects,
-                "max_waiters": budget.waiters,
-                "max_transfers": budget.waiters,
-                "establish_timeout_ms": budget.establish_ms,
-            }
-        }
-
     def stats(self):
         reservations = tuple(self.budget.reservations.values())
         return {
+            "rpc_results": len(self.kernel.calls.results.items),
+            "rpc_result_bytes": self.kernel.calls.results.used,
+            "rpc_results_created": self.kernel.calls.results.created,
             "pending_mappings": len(self.pending),
             "mapping_waiters": len(self.budget.waiting),
             "mapping_reserved_bytes": sum(record.size for record in reservations),
@@ -159,16 +122,19 @@ class Mappings:
             ),
         }
 
-    def check_source(self, session, source, admission):
+    def check_source(self, session, source, admission, frozen=None):
         self.policy.check(admission)
         if self.kernel._closing:
             raise KernelFault("SHUTTING_DOWN", "内核已关闭映射接纳")
-        self.kernel.source_live(session, source)
+        if frozen is None:
+            self.kernel.source_live(session, source)
+        else:
+            frozen.check(self.kernel, session)
 
     def check(self, grant):
         if grant.fault is not None:
             raise grant.fault
-        self.check_source(grant.session, grant.source, grant.admission)
+        self.check_source(grant.session, grant.source, grant.admission, grant.frozen)
         if asyncio.get_running_loop().time() >= grant.deadline:
             raise KernelFault("TIMED_OUT", "映射建立超时")
 
@@ -200,6 +166,7 @@ class Mappings:
 
     def invalidate(self):
         self.protocol.prune()
+        self.kernel.calls.results.prune()
         for key, grant in list(self.pending.items()):
             try:
                 self.check(grant)
@@ -270,13 +237,20 @@ class Mappings:
         admission=None,
         mapping_meta=None,
         mapping_payload=None,
+        frozen=None,
     ):
         if admission is None:
             admission = self.policy.start()
         self.policy.check(admission)
         meta = request.meta if mapping_meta is None else mapping_meta
         payload = request.opaque_payload if mapping_meta is None else mapping_payload
-        source, obj, scheme = self.kernel._target(session, meta["handle"])
+        if frozen is None:
+            source, obj, scheme = self.kernel._target(session, meta["handle"])
+        else:
+            frozen.check(self.kernel, session)
+            source = self.kernel.references.nodes[frozen.invocation.source]
+            obj = frozen.obj
+            scheme = self.kernel.schemes[obj.scheme_id]
         action, capacity, offset = meta["action"], meta["capacity"], meta.get("offset", 0)
         mode, version = meta.get("mapping_mode"), meta.get("version")
         transfer = meta.get("mapping_transfer")
@@ -286,7 +260,7 @@ class Mappings:
             raise KernelFault("ACCESS_DENIED", "句柄不允许该映射动作")
         if scheme.domain_id is None:
             raise KernelFault("NOT_SUPPORTED", "内建方案不支持映射")
-        if protocol_version is not None:
+        if protocol_version is not None and frozen is None:
             if not scheme.mapping_actions:
                 raise KernelFault("NOT_SUPPORTED", "目标方案未协商共享映射生产能力")
             if action not in scheme.mapping_actions:
@@ -331,7 +305,7 @@ class Mappings:
             producer=domain.domain_id,
             wait=mode is not None,
             deadline=deadline,
-            authorize=lambda: self.check_source(session, source, admission),
+            authorize=lambda: self.check_source(session, source, admission, frozen),
         )
         try:
             fd = self.host.allocate(capacity)
@@ -359,6 +333,7 @@ class Mappings:
             deadline=deadline,
             transfer=transfer,
             protocol_version=protocol_version,
+            frozen=frozen,
         )
         self.pending[key] = grant
         loop = asyncio.get_running_loop()
@@ -388,6 +363,10 @@ class Mappings:
             length, eof = result.get("length"), result.get("eof")
             if type(length) is not int or not 0 <= length <= capacity or type(eof) is not bool:
                 raise KernelFault("PROTOCOL_ERROR", "Provider 返回无效的映射窗口")
+            if frozen is not None and (
+                length != capacity or eof != (offset + length == frozen.ref["length"])
+            ):
+                raise KernelFault("PROTOCOL_ERROR", "结果窗口长度或结束标志无效")
             if length == 0 and not eof:
                 raise KernelFault("PROTOCOL_ERROR", "映射窗口没有前进")
             if offset + length > MAX_MAPPING_OFFSET:
@@ -482,6 +461,11 @@ class Mappings:
             grant.transfer,
         ).to_dict()
         extension = {}
+        if grant.frozen is not None:
+            extension.update(
+                result_invocation=grant.frozen.invocation.invocation_id,
+                result_reference=grant.frozen.ref["reference"],
+            )
         if grant.protocol_version is not None:
             extension["protocol_version"] = grant.protocol_version
 

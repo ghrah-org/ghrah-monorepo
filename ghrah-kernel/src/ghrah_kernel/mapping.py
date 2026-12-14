@@ -41,6 +41,7 @@ class ReadOnlyMapping:
     version: str | None = None
     reference: str | None = None
     transfer: str | None = None
+    offset: int | None = None
 
 
 def _peer(connection: socket.socket) -> tuple[int, int]:
@@ -177,6 +178,8 @@ async def receive_mapping(
     meta: dict,
     payload: bytes | None,
     admission: asyncio.Semaphore,
+    *,
+    require_return: bool = False,
 ) -> AsyncIterator[ReadOnlyMapping]:
     """领取只读映射，在宿主视图解除后归还额度。"""
     explicit = meta["op"] == SHARED_MAPPING
@@ -246,6 +249,7 @@ async def receive_mapping(
                 reply.meta.get("version"),
                 reference,
                 reply.meta.get("transfer"),
+                reply.meta.get("offset"),
             )
     finally:
         if region is not None:
@@ -257,8 +261,13 @@ async def receive_mapping(
                 ) from exc
         if accounted and request_id is not None:
             if reference is not None and received:
-                with suppress(RemoteError, OSError, TimeoutError):
+                try:
                     await control("release", reference)
+                except (RemoteError, OSError, TimeoutError) as exc:
+                    if require_return:
+                        raise RemoteError(
+                            ErrorRecord("MAPPING_DELIVERY_UNKNOWN", "无法确认映射归还")
+                        ) from exc
             if region is None:
                 with suppress(RemoteError, OSError, TimeoutError):
                     await control("cancel", request_id)

@@ -24,6 +24,8 @@ from .mapping_contract import (
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .rpc_payload import (
+    REFERENCE,
+    RESULTS,
     RPC_PAYLOAD,
     VERSION,
     declaration,
@@ -31,6 +33,7 @@ from .rpc_payload import (
     provider_actions,
     reference_error,
 )
+from .rpc_results import FrozenResults
 from .wire import MessageTooLarge
 
 type Effect = Literal["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"]
@@ -92,6 +95,7 @@ class Provider:
         self.close_handler = close_handler
         self.map_handler = map_handler
         self.mapping_offer = None
+        self.results = FrozenResults()
         self.payload_offer = None
         if rpc_payload_actions is not None:
             self.payload_offer = declaration("provider", actions=rpc_payload_actions)
@@ -118,7 +122,7 @@ class Provider:
                 request = decode_envelope(await self.endpoint.receive())
                 if request.kind != "request":
                     raise ProtocolError("Provider 只接收 Kernel 请求")
-                if len(tasks) >= 64 and request.meta.get("op") != "cancel":
+                if len(tasks) >= 64 and request.meta.get("op") not in ("cancel", "release_result"):
                     await self.endpoint.send(
                         encode_envelope(
                             Envelope(
@@ -136,6 +140,7 @@ class Provider:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            self.results.clear()
             await self.endpoint.aclose()
 
     async def _answer(self, request: Envelope) -> None:
@@ -183,8 +188,11 @@ class Provider:
                     limit = None
                     if request.meta.get("op") == "invoke" and reply.error is None:
                         limit = request.meta.get(RPC_PAYLOAD, {}).get("result")
+                        reply = self.results.prepare(request, reply, self.endpoint.max_bytes)
                     data = encode_inline(reply, self.endpoint.max_bytes, limit)
                 except MessageTooLarge:
+                    if REFERENCE in reply.meta:
+                        self.results.drop(invocation)
                     reply = Envelope(
                         "response",
                         request.req_id,
@@ -210,6 +218,12 @@ class Provider:
             result = {"schemes": self.schemes}
             if self.payload_offer is not None:
                 result[RPC_PAYLOAD] = self.payload_offer
+                if any(
+                    "result" in dirs
+                    for actions in self.payload_offer["actions"].values()
+                    for dirs in actions.values()
+                ):
+                    result[RESULTS] = True
             if self.mapping_offer is not None:
                 result[SHARED_MAPPING] = self.mapping_offer
             return result, None
@@ -226,6 +240,9 @@ class Provider:
             self._mapping = dict(mapping)
             self.bound = {mapping[x["name"]]: x for x in self.schemes}
             return {"bound": True}, None
+        if op == "release_result":
+            self.results.drop(meta["invocation_id"])
+            return {"released": True}, None
         spec = self.bound.get(meta.get("scheme_id"))
         if spec is None:
             raise ProviderFault("NOT_FOUND", "未绑定的方案实例")
@@ -259,9 +276,16 @@ class Provider:
         if action not in spec["actions"]:
             raise ProviderFault("UNKNOWN_ACTION", "方案未声明该动作", effect="NO_EFFECT")
         if op == "map":
-            if self.map_handler is None:
+            frozen = "result_invocation" in meta
+            if frozen:
+                actions = (self.payload_offer or {}).get("actions", {}).get(spec["name"], {})
+                if meta.get("protocol_version") != MAPPING_VERSION or "result" not in actions.get(
+                    action, ()
+                ):
+                    raise ProviderFault("NOT_SUPPORTED", "此动作未协商结果映射")
+            elif self.map_handler is None:
                 raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现共享映射")
-            if "protocol_version" in meta:
+            elif "protocol_version" in meta:
                 version = meta["protocol_version"]
                 if (
                     type(version) is not int
@@ -271,7 +295,7 @@ class Provider:
                     raise ProviderFault("NOT_SUPPORTED", "此 Provider 未声明共享映射扩展")
                 if action not in self.mapping_offer["actions"].get(spec["name"], ()):
                     raise ProviderFault("ACCESS_DENIED", "此 Scheme 动作未声明可映射")
-            arguments = decode_payload(request.opaque_payload)
+            arguments = None if frozen else decode_payload(request.opaque_payload)
             try:
                 fd = await receive_descriptor(meta["data_offer"])
             except RemoteError as exc:
@@ -286,7 +310,13 @@ class Provider:
                 )
                 raise ProviderFault(code, "Provider 无法建立宿主写入视图") from exc
             with region, memoryview(region) as view:
-                window = self.map_handler(context, action, arguments, meta["offset"], view)
+                if frozen:
+                    try:
+                        window = self.results.read(meta, view)
+                    except RemoteError as exc:
+                        raise ProviderFault(exc.code, str(exc)) from exc
+                else:
+                    window = self.map_handler(context, action, arguments, meta["offset"], view)
                 if inspect.isawaitable(window):
                     window = await window
             if not isinstance(window, MappingWindow):
@@ -300,7 +330,9 @@ class Provider:
             if (
                 "result" not in actions.get(action, ())
                 or not isinstance(budget, dict)
-                or budget.keys() != {"version", "result"}
+                or budget.keys() - {"admission_generation"} != {"version", "result"}
+                or not isinstance(budget.get("admission_generation", "inline"), str)
+                or not budget.get("admission_generation", "inline")
                 or type(budget["version"]) is not int
                 or budget["version"] != VERSION
                 or type(budget["result"]) is not int

@@ -19,6 +19,7 @@ from ghrah_kernel.mapping import receive_descriptor
 from ghrah_kernel.payloads import encode_payload
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="共享映射原型依赖 Linux memfd")
+_LEGACY = {"GHRAH_SHARED_MAPPING": "0", "GHRAH_SHARED_MAPPING_LEGACY": "1"}
 _CAPACITY = WINDOW_BYTES
 _PATH = "/scheme/mapping/demo"
 
@@ -52,7 +53,7 @@ def _target(fd):
 
 def test_readonly_mapping_survives_revocation_with_only_its_original_bytes():
     async def scenario():
-        async with open_service_chain() as host:
+        async with open_service_chain(kernel_env=_LEGACY) as host:
             service = await mount_mapping(host)
             assert len({os.getpid(), host.process.pid, service["pid"]}) == 3
             caller = host.observer
@@ -98,7 +99,7 @@ def test_readonly_mapping_survives_revocation_with_only_its_original_bytes():
 
 def test_revoked_offer_cannot_be_collected_and_drops_kernel_fd():
     async def scenario():
-        async with open_service_chain() as host:
+        async with open_service_chain(kernel_env=_LEGACY) as host:
             await mount_mapping(host)
             caller = host.observer
             handle = await caller.open(_PATH)
@@ -126,7 +127,7 @@ def test_revoked_offer_cannot_be_collected_and_drops_kernel_fd():
 
 def test_host_seals_reject_write_and_duplicate_collection():
     async def scenario():
-        async with open_service_chain() as host:
+        async with open_service_chain(kernel_env=_LEGACY) as host:
             await mount_mapping(host)
             caller = host.observer
             handle = await caller.open(_PATH)
@@ -160,7 +161,7 @@ def test_host_seals_reject_write_and_duplicate_collection():
 @pytest.mark.parametrize("lost", ["provider", "caller"])
 def test_loss_during_publication_reclaims_pending_mapping(lost):
     async def scenario():
-        async with open_service_chain() as host:
+        async with open_service_chain(kernel_env=_LEGACY) as host:
             service = await mount_mapping(host)
             caller = host.observer
             handle = await caller.open(_PATH)
@@ -199,7 +200,7 @@ def test_loss_during_publication_reclaims_pending_mapping(lost):
 
 def test_unknown_length_transfer_holds_one_mapping_window_at_a_time():
     async def scenario():
-        async with open_service_chain() as host:
+        async with open_service_chain(kernel_env=_LEGACY) as host:
             await mount_mapping(host)
             caller = host.observer
             handle = await caller.open(_PATH + "/stream")

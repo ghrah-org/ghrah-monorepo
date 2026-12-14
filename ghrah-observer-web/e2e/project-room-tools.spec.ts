@@ -388,3 +388,89 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("分支配置完整展示 120 个领取别名并可保存和刷新", async ({ page, request }) => {
+  test.skip(process.platform !== "linux", "共享结果需要 Linux memfd");
+  test.setTimeout(60_000);
+  const directory = await mkdtemp(join(tmpdir(), "ghrah-large-configuration-"));
+  const database = join(directory, "agentconf.db");
+  const model = createServer((incoming, response) => {
+    incoming.resume();
+    response.writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ choices: [{ message: { content: "完成" } }] }));
+  });
+  let runtime: Awaited<ReturnType<typeof start>> | undefined;
+  const previous = process.env.GHRAH_SHARED_MAPPING;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      model.once("error", reject);
+      model.listen(0, "127.0.0.1", resolve);
+    });
+    const address = model.address();
+    if (!address || typeof address === "string") throw new Error("模型端点缺少端口");
+    await execute(join(root, ".venv/bin/python"), ["-c", `
+import sys
+from pathlib import Path
+from agentconf import AgentsConfig
+with AgentsConfig(Path(sys.argv[1])) as config:
+    config.create_provider("browser", "openai", sys.argv[2])
+    config.create_model_endpoint("browser", "tools", "test-tools", "openai.chat_completions")
+`, database, `http://127.0.0.1:${address.port}/v1`]);
+    const manifest = await writeAgentconfManifest(directory, database);
+    process.env.GHRAH_SHARED_MAPPING = "1";
+    runtime = await start(manifest, join(directory, "control.sock"));
+    async function call(path: string, data: object) {
+      const response = await request.post(`${runtime!.url}/api/${path}`, { data });
+      expect(response.ok(), path).toBe(true);
+      return response.json();
+    }
+    const project = (action: string, data: object) => call(`subject/project/${action}`, data);
+    const { project_id } = await project("project-create", { request_id: "project", name: "配置回读" });
+    const { template_id } = await call("subject/agent-templates/create", {
+      request_id: "template",
+      config: { namespace: "e2e", name: "large", endpoint_name: "tools", abilities: [conversation] },
+    });
+    const { agent_id } = await project("project-agent-create", {
+      project_id, request_id: "agent", name: "多工具助手", template_id, template_revision: 1,
+    });
+    const agent = { project_id, agent_id };
+    const { room_id } = await project("room-create", { project_id, request_id: "room", name: "领取" });
+    const { default_branch_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
+    const grant = { ...agent, ref: sessionInfo };
+    await project("project-agent-ability-grant", grant);
+    const names = Array.from({ length: 120 }, (_, i) => "alias" + String(i + 1).padStart(3, "0"));
+    for (const name of names) await project("project-agent-ability-bind", { ...grant, name });
+    await project("project-agent-start", agent);
+    await call("project-room/messages", { ...agent, room_id, client_request_id: "claim", text: "执行" });
+    await expect.poll(async () => (await call("project-room/transcript", { project_id, room_id }))
+      .turns[0]?.state).toBe("completed");
+    const scope = { ...agent, room_id, branch_id: default_branch_id };
+    const read = () => project("project-agent-branch-configuration", scope);
+    const initial = await read();
+    expect(initial.last_claim.declarations).toHaveLength(names.length);
+    async function open() {
+      await page.goto(runtime!.url);
+      await page.getByRole("button", { name: "配置回读", exact: true }).click();
+      await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
+      await page.getByRole("button", { name: "多工具助手", exact: true }).click();
+      await page.getByRole("combobox", { name: "分支", exact: true }).selectOption(default_branch_id);
+      await expect(form).toContainText(names.join("、"));
+    }
+    const form = page.getByRole("region", { name: "分支配置" });
+    const prompt = form.getByLabel("分支系统提示词");
+    await open();
+    await prompt.fill("保存后核对");
+    await form.getByRole("button", { name: "保存分支配置" }).click();
+    await expect.poll(async () => (await read()).configuration.system_prompt).toBe("保存后核对");
+    await open();
+    await expect(prompt).toHaveValue("保存后核对");
+    expect((await read()).last_claim).toEqual(initial.last_claim);
+  } finally {
+    if (previous === undefined) delete process.env.GHRAH_SHARED_MAPPING;
+    else process.env.GHRAH_SHARED_MAPPING = previous;
+    await runtime?.stop();
+    await new Promise<void>((resolve) => model.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

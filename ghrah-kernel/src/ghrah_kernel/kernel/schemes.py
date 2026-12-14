@@ -8,7 +8,7 @@ import asyncio
 
 from ..context import ProviderContext
 from ..mapping_contract import MAPPING_VERSION, SHARED_MAPPING, local_backend, validate_producer
-from ..rpc_payload import RPC_PAYLOAD, provider_actions
+from ..rpc_payload import RESULTS, RPC_PAYLOAD, provider_actions
 from .rpc_payload import handle_receipt
 from .tables import KernelFault, Scheme
 
@@ -65,6 +65,7 @@ class ProviderSchemes:
                 frozenset(spec["actions"]),
                 frozenset(actions.get(spec["name"], ())),
                 payloads.get(spec["name"], {}),
+                described.get(RESULTS) is True,
             )
             for spec in specs
         ]

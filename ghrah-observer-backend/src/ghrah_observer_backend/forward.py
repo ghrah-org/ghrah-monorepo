@@ -2,7 +2,7 @@
 
 from aiohttp import web
 from ghrah_kernel.client import RemoteError
-from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.kernel_client import KernelClient, closing_reference
 from ghrah_kernel.wire import MessageTooLarge
 
 INPUT_ERRORS = {
@@ -28,6 +28,7 @@ INPUT_ERRORS = {
     "SESSION_NAME_CONFLICT": 409,
     "BRANCH_NAME_CONFLICT": 409,
     "BRANCH_HEAD_CONFLICT": 409,
+    "BRANCH_CONFIGURATION_CONFLICT": 409,
     "BRANCH_CHANGED": 409,
     "BRANCH_ARCHIVED": 409,
     "BRANCH_DEFAULT": 409,
@@ -46,6 +47,16 @@ INPUT_ERRORS = {
     "PROJECT_ARCHIVED": 409,
     "TEMPLATE_ARCHIVED": 409,
     "TOO_LARGE": 413,
+    "MESSAGE_TOO_LARGE": 413,
+    "REVOKED": 403,
+    "EXPIRED": 403,
+    "RESULT_EXPIRED": 410,
+    "STALE_REFERENCE": 410,
+    "MAPPING_QUOTA_EXCEEDED": 429,
+    "MAPPING_RESOURCE_EXHAUSTED": 503,
+    "MAPPING_DELIVERY_UNKNOWN": 502,
+    "PROTOCOL_ERROR": 502,
+    "TIMED_OUT": 504,
     "UNSUPPORTED_ARCHIVE": 415,
     "INVALID_PACKAGE": 422,
     "ABILITY_UNAVAILABLE": 422,
@@ -92,7 +103,7 @@ async def invoke(
             invocation = await caller.invoke(handle, action, args, timeout_ms=timeout_ms)
         except MessageTooLarge as exc:
             raise ForwardError("TOO_LARGE", "NOT_DISPATCHED") from exc
-        try:
+        async with closing_reference(caller, invocation):
             wait_ms = min(timeout_ms + 500, 3000)
             while True:
                 try:
@@ -101,12 +112,12 @@ async def invoke(
                 except RemoteError as exc:
                     if exc.code != "WAIT_TIMEOUT" or timeout_ms < wait_ms:
                         raise
-        finally:
-            await caller.close(invocation)
+            if result.error is not None or result.delivery_status != "DELIVERED":
+                code = result.error.code if result.error else result.delivery_status
+                message = (
+                    result.error.message if result.error and code == "TOOL_NAME_CONFLICT" else None
+                )
+                raise ForwardError(code, result.effect_evidence, message)
+            return result.value
     except (RemoteError, OSError) as exc:
         raise ForwardError(getattr(exc, "code", "PROVIDER_UNAVAILABLE"), "UNKNOWN") from exc
-    if result.error is not None or result.delivery_status != "DELIVERED":
-        code = result.error.code if result.error else result.delivery_status
-        message = result.error.message if result.error and code == "TOOL_NAME_CONFLICT" else None
-        raise ForwardError(code, result.effect_evidence, message)
-    return result.value

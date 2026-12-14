@@ -14,6 +14,7 @@ from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.mapping import receive_mapping
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.wire import MessageConnection
 
@@ -24,6 +25,32 @@ SCHEMES = [
         "actions": ["context", "delay", "effect", "fail", "outbound"],
     }
 ]
+
+
+async def held_result(caller, handle, arguments):
+    """在持有首窗时关闭原调用，确认宿主视图和后续窗口分别结算。"""
+    key = await caller.invoke(handle, "context", arguments)
+    common = {"op": "shared_mapping", "protocol_version": 1}
+    reply = await caller.rpc.exchange({"op": "wait", "invocation": key, "timeout_ms": 2000})
+    ref = reply.meta["rpc_payload_ref"]
+    claim = {
+        **common,
+        "operation": "rpc_result",
+        "invocation": key,
+        "reference": ref["reference"],
+        "deadline": asyncio.get_running_loop().time() + 2,
+    }
+    async with receive_mapping(caller.rpc, claim, None, caller._mapping_requests) as window:
+        first = bytes(window.data)
+        await caller.close(key)
+        await asyncio.sleep(arguments["hold"])
+        failed = await caller.rpc.exchange(
+            {**common, "operation": "next", "transfer": window.transfer}
+        )
+        return ProviderResult(
+            {"denied": failed.error.code, "intact": window.data == first, "length": len(first)},
+            "NO_EFFECT",
+        )
 
 
 async def run(args):
@@ -63,6 +90,11 @@ async def run(args):
             if "result_bytes" in arguments:
                 # ASCII 字符串的 JSON 编码还包括两个引号。
                 return ProviderResult("x" * (arguments["result_bytes"] - 2), "EFFECT_OCCURRED")
+        if action == "context" and "result_bytes" in arguments:
+            effects += 1
+            return ProviderResult(
+                str(effects).ljust(arguments["result_bytes"] - 2, "x"), "EFFECT_OCCURRED"
+            )
         if action == "context" and arguments.get("effect_count"):
             return ProviderResult(effects, "NO_EFFECT")
         result = {
@@ -84,6 +116,37 @@ async def run(args):
                     result["budgets"] = [opened.get("rpc_payload"), child.get("rpc_payload")]
                     result["hello"] = caller.session.get("rpc_payload")
                     await caller.close(child["handle_id"])
+                if "hold" in arguments:
+                    return await held_result(caller, handle, arguments)
+                if "result_bytes" in arguments:
+                    invocation = await caller.invoke(handle, "context", arguments)
+                    try:
+                        target = {"kind": "invocation", "reference": invocation}
+                        first, multi = await asyncio.gather(
+                            caller.wait(invocation), caller.wait_any([target])
+                        )
+                        count = await caller.call(handle, "context", {"effect_count": True})
+                        await caller.call(handle, "context", {"result_bytes": 4})
+                        if arguments.get("revoke"):
+                            await caller.revoke({"type": "handle", "handle": handle})
+                        if delay := arguments.get("pause"):
+                            await asyncio.sleep(delay)
+                        again = await caller.wait(invocation)
+                        result.update(
+                            count=count,
+                            size=len(first.value or "") + 2,
+                            same=multi["value"] == first.value,
+                            stable=first.value == again.value,
+                            delivery=first.delivery_status,
+                            again=again.delivery_status,
+                            again_effect=again.effect_evidence,
+                            error=first.error.code if first.error else None,
+                            effect=first.effect_evidence,
+                            state=first.settlement_state,
+                        )
+                        return ProviderResult(result, "NO_EFFECT")
+                    finally:
+                        await caller.close(invocation)
                 result["downstream"] = await caller.call(
                     handle, "context", arguments.get("data", {})
                 )
@@ -104,6 +167,7 @@ async def run(args):
         await caller.hello(
             args.credential,
             requires_ns_root=False,
+            accept_shared_mapping=negotiate == "results",
             rpc_payload_directions=("request", "result") if negotiate else (),
         )
         await Provider(

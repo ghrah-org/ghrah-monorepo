@@ -28,7 +28,9 @@ SCHEMES = [
 
 async def run() -> None:
     """运行 Observer，内核连接结束时关闭 HTTP 和目录流。"""
-    async with connect_worker() as worker:
+    async with connect_worker(
+        accept_shared_mapping=True, rpc_payload_directions=("result",)
+    ) as worker:
         config = worker.configuration
         identities = StaticIdentityConfig.from_dict(config["identities"])
         shell = Path(config["web_root"]).resolve(strict=True)

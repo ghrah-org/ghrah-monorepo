@@ -14,6 +14,7 @@ from ..wire import MAX_MESSAGE_BYTES
 
 if TYPE_CHECKING:
     from ..windows_process import WindowsProcess
+    from .rpc_results import Frozen
 
 
 class KernelFault(Exception):  # noqa: N818
@@ -68,6 +69,7 @@ class Scheme:
     actions: frozenset[str]
     mapping_actions: frozenset[str] = frozenset()
     payload_actions: dict[str, list[str]] = field(default_factory=dict)
+    result_mapping: bool = False
 
 
 @dataclass
@@ -141,3 +143,5 @@ class Invocation:
     interrupted: asyncio.Event = field(default_factory=asyncio.Event)
     stop_reason: str | None = None
     policy_action_required: bool = False
+    frozen: Frozen | None = None
+    result_fault: str | None = None

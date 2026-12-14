@@ -35,7 +35,7 @@ from ghrah_core.model import ChatModel
 
 from . import room_model_assets
 from .contracts import SUBJECT_PRINCIPAL
-from .manager_contract import ABILITY_WRITES
+from .manager_contract import ABILITY_WRITES, BRANCH_CONFIGURATION
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
@@ -238,6 +238,7 @@ async def run() -> None:
                 invoke_handler=invoke,
                 map_handler=map_input,
                 mapping_actions={"agent": [INPUT_ACTION]},
+                rpc_payload_actions={"agent": {BRANCH_CONFIGURATION: ["result"]}},
             )
 
             async def maintain_human_inputs() -> None:

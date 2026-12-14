@@ -4,6 +4,9 @@
 
 """普通 RPC 的方向协商、正文表示和内联预算，与业务编解码无关。"""
 
+import os
+from dataclasses import dataclass
+
 from .mapping_contract import local_backend, offer, validate_offer
 from .protocol import Envelope, encode_envelope
 from .wire import MessageTooLarge
@@ -13,6 +16,46 @@ REFERENCE = "rpc_payload_ref"
 VERSION = 1
 DIRECTIONS = ("request", "result")
 MAX_SEQUENCE = (1 << 64) - 1
+RESULTS = "rpc_results_v1"
+RESULT_FAULT = "rpc_result_error"
+
+
+def valid_result(ref: dict) -> bool:
+    """结果版本由随机标识和完整正文的 SHA-256 摘要构成。"""
+    token = ref["reference"]
+    return (
+        ref["length"] > 0
+        and len(token) == 97
+        and token[32] == ":"
+        and all(c in "0123456789abcdef" for c in token[:32] + token[33:])
+    )
+
+
+def _positive(name: str, default: int) -> int:
+    value = int(os.environ.get(name, default))
+    if value <= 0:
+        raise ValueError(f"{name} 必须为正整数")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Limits:
+    """各进程独立约束冻结存储和接收工作集，窗口另按共享映射记账。"""
+
+    size: int
+    objects: int
+    lifetime: float
+    progress: float
+
+    @classmethod
+    def load(cls) -> Limits:
+        """读取本进程的结果资源策略。"""
+        return cls(
+            _positive("GHRAH_RPC_RESULT_BYTES", 128 << 20),
+            _positive("GHRAH_RPC_RESULT_OBJECTS", 64),
+            _positive("GHRAH_RPC_RESULT_TTL_MS", 60_000) / 1000,
+            _positive("GHRAH_RPC_RESULT_PROGRESS_MS", 10_000) / 1000,
+        )
 
 
 def directions(items: object) -> list[str]:
@@ -68,7 +111,9 @@ def inline_budget(envelope: Envelope, limit: int) -> int:
     return best
 
 
-def accepted_selection(selected: object, wanted: tuple[str, ...]) -> bool:
+def accepted_selection(
+    selected: object, wanted: tuple[str, ...], *, allow_results: bool = False
+) -> bool:
     """只保留调用端发起且能够识别的预算协商结果。"""
     if not isinstance(selected, dict) or not wanted:
         return False
@@ -85,7 +130,14 @@ def accepted_selection(selected: object, wanted: tuple[str, ...]) -> bool:
         and isinstance(selected.get("admission_generation"), str)
         and bool(selected["admission_generation"])
         and set(enabled) <= set(wanted)
-        and selected.get("mapped_directions") == []
+        and (
+            selected.get("mapped_directions") == []
+            or (
+                allow_results
+                and "result" in enabled
+                and selected.get("mapped_directions") == ["result"]
+            )
+        )
     )
 
 
@@ -98,7 +150,7 @@ def request_limits(selection: dict, receipt: dict) -> dict[str, int]:
         or type(spec.get("version")) is not int
         or spec["version"] != VERSION
         or spec.get("admission_generation") != selection["admission_generation"]
-        or spec.get("mapped_directions") != []
+        or spec.get("mapped_directions") not in ([], selection.get("mapped_directions", []))
         or not isinstance(spec.get("actions"), dict)
     ):
         return {}
@@ -122,7 +174,7 @@ def representation(size: int, first: int, second: int, *, mapped: bool) -> str:
 
 
 def encode_inline(message: Envelope, limit: int, downstream: int | None = None) -> bytes:
-    """在首次发送前检查本跳和下跳。当前未开放任何自动映射方向。"""
+    """在首次发送前检查本跳和下跳。"""
     # 正文单独就已超限时不再拼出同样巨大的控制帧。
     size = len(message.opaque_payload or b"")
     if size > limit:

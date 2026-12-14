@@ -14,7 +14,7 @@ from ghrah_core.project_runtime.manager_contract import (
     TURN_ADMISSION,
 )
 from ghrah_kernel.client import RemoteError
-from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.kernel_client import KernelClient, closing_reference
 from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_deletion import DELETE, AgentDeletions
@@ -149,11 +149,24 @@ class ProjectAgents:
     async def _core(self, action: str, arguments: dict) -> dict:
         try:
             handle = await self._caller.open(self._target, actions=[action])
-            try:
+            async with closing_reference(self._caller, handle):
                 result = await self._caller.call(handle, action, arguments)
-            finally:
-                await self._caller.close(handle)
         except RemoteError as exc:
+            if exc.code.startswith("MAPPING_") or exc.code in {
+                "MESSAGE_TOO_LARGE",
+                "RESULT_EXPIRED",
+                "STALE_REFERENCE",
+                "EXPIRED",
+                "REVOKED",
+                "PROTOCOL_ERROR",
+                "TIMED_OUT",
+            }:
+                evidence = exc.receipt.effect_evidence if exc.receipt else "UNKNOWN"
+                effect = {
+                    "PROVIDER_REPORTED_NO_EFFECT": "NO_EFFECT",
+                    "PROVIDER_REPORTED_EFFECT": "EFFECT_OCCURRED",
+                }.get(evidence, "UNKNOWN")
+                raise ProviderFault(exc.code, "Core 结果交付失败", effect=effect) from exc
             if exc.code in ("BRANCH_NOT_FOUND", "NODE_NOT_FOUND"):
                 raise SubjectError("NOT_FOUND", str(exc)) from exc
             if exc.code in {
@@ -176,6 +189,7 @@ class ProjectAgents:
                 "SESSION_NAME_CONFLICT",
                 "BRANCH_NAME_CONFLICT",
                 "BRANCH_HEAD_CONFLICT",
+                "BRANCH_CONFIGURATION_CONFLICT",
                 "BRANCH_CHANGED",
                 "BRANCH_SCOPE_CONFLICT",
                 "BRANCH_ARCHIVED",

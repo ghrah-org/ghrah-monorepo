@@ -23,6 +23,8 @@ from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
 from .rpc_payload import (
+    REFERENCE,
+    RESULTS,
     RPC_PAYLOAD,
     accepted_selection,
     declaration,
@@ -30,6 +32,7 @@ from .rpc_payload import (
     reference_error,
     request_limits,
 )
+from .rpc_results import ResultReader
 
 
 @dataclass(frozen=True)
@@ -50,11 +53,25 @@ class ReadResult:
     eof: bool
 
 
+@asynccontextmanager
+async def closing_reference(caller: KernelClient, reference: str) -> AsyncIterator[None]:
+    """归还引用。失联时保留原异常及其结算证据。"""
+    try:
+        yield
+    except BaseException:
+        with suppress(RemoteError, OSError):
+            await caller.close(reference)
+        raise
+    else:
+        await caller.close(reference)
+
+
 class KernelClient:
     def __init__(self, rpc: RpcClient):
         self.rpc = rpc
         self.session: dict = {}
         self.shutdown_report = None
+        self._results = ResultReader()
         self._mapping_requests = asyncio.Semaphore(8)
         self._budgets: dict[str, dict[str, int]] = {}
 
@@ -75,8 +92,25 @@ class KernelClient:
             ):
                 self._budgets.pop(parameters.get("handle"), None)
             raise RemoteError(reply.error)
-        if op == "wait" and (code := reference_error(reply, "result")):
-            raise RemoteError(ErrorRecord(code, "等待回执包含未获准的正文引用"))
+        if op == "wait" and REFERENCE in reply.meta:
+            selected = self.session.get(RPC_PAYLOAD, {})
+            code = reference_error(
+                reply,
+                "result",
+                allowed="result" in selected.get("mapped_directions", ()),
+                generation=selected.get("admission_generation"),
+            )
+            if code:
+                raise RemoteError(ErrorRecord(code, "等待回执包含未获准的正文引用"))
+            invocation = reply.meta.get("invocation_id")
+            if "targets" in parameters:
+                target = {"kind": "invocation", "reference": invocation}
+                valid = reply.meta.get("target") == target and target in parameters["targets"]
+            else:
+                valid = invocation == parameters.get("invocation")
+            if not valid:
+                raise RemoteError(ErrorRecord("PROTOCOL_ERROR", "结果与等待目标不一致"))
+            reply = await self._results.receive(self.rpc, self._mapping_requests, reply)
         if op == "close":
             self._budgets.pop(parameters["reference"], None)
         if RPC_PAYLOAD in self.session:
@@ -105,6 +139,8 @@ class KernelClient:
         rpc_payload_directions: tuple[str, ...] = (),
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
+        if accept_shared_mapping and "result" in rpc_payload_directions:
+            extension[RESULTS] = True
         if rpc_payload_directions:
             extension[RPC_PAYLOAD] = declaration(
                 "caller", directions=directions(list(rpc_payload_directions))
@@ -120,7 +156,20 @@ class KernelClient:
             )
         ).meta
         selected = self.session.get(RPC_PAYLOAD)
-        if not accepted_selection(selected, rpc_payload_directions):
+        reader = self.session.get(SHARED_MAPPING, {})
+        allow_results = (
+            RESULTS in extension
+            and isinstance(reader, dict)
+            and type(reader.get("version")) is int
+            and reader["version"] == MAPPING_VERSION
+            and isinstance(reader.get("modes"), list)
+            and "window" in reader["modes"]
+            and reader.get("role") == "reader"
+            and isinstance(selected, dict)
+            and reader.get("backend") == selected.get("backend")
+            and reader.get("admission_generation") == selected.get("admission_generation")
+        )
+        if not accepted_selection(selected, rpc_payload_directions, allow_results=allow_results):
             self.session.pop(RPC_PAYLOAD, None)
         self._budgets.clear()
         return self.session
@@ -162,14 +211,24 @@ class KernelClient:
             "handle_id"
         ]
 
+    @staticmethod
+    def _wait_value(reply):
+        if reply.opaque_payload is None:
+            return None
+        try:
+            return decode_payload(reply.opaque_payload)
+        except (ValueError, RecursionError, MemoryError) as exc:
+            if "invocation_id" not in reply.meta:
+                raise
+            reply.meta["delivery_status"] = (
+                "MAPPING_RESOURCE_EXHAUSTED" if isinstance(exc, MemoryError) else "PROTOCOL_ERROR"
+            )
+            return None
+
     async def wait_any(self, targets: list[dict], *, timeout_ms=2000) -> dict:
         reply = await self._request("wait", targets=targets, timeout_ms=timeout_ms)
-        return {
-            **reply.meta,
-            "value": decode_payload(reply.opaque_payload)
-            if reply.opaque_payload is not None
-            else None,
-        }
+        value = self._wait_value(reply)
+        return {**reply.meta, "value": value}
 
     async def wait_item(self, handle, *, kind="subscription", timeout_ms=2000) -> dict:
         return await self.wait_any([{"kind": kind, "reference": handle}], timeout_ms=timeout_ms)
@@ -400,7 +459,7 @@ class KernelClient:
             meta["settlement_state"],
             meta["dispatch_fact"],
             meta["effect_evidence"],
-            decode_payload(reply.opaque_payload) if reply.opaque_payload is not None else None,
+            self._wait_value(reply),
             error,
             meta["delivery_status"],
             meta["policy_action_required"],
@@ -412,7 +471,7 @@ class KernelClient:
     async def call(self, handle: str, action: str, arguments: Any) -> Any:
         """组合 invoke/wait/close，不增加基础入口。"""
         invocation = await self.invoke(handle, action, arguments)
-        try:
+        async with closing_reference(self, invocation):
             if os.name == "nt" and action == "spawn" and handle == self.session.get("proc_handle"):
                 # 较慢的受管操作沿用同一次调用。单个 wait 的 ABI 预算仍为 3 秒。
                 async with asyncio.timeout(11):
@@ -431,12 +490,10 @@ class KernelClient:
                 message = (
                     "等待回执超出消息上限"
                     if result.delivery_status == "MESSAGE_TOO_LARGE"
-                    else "结果交付资格已失效"
+                    else "调用结果交付失败"
                 )
                 raise RemoteError(ErrorRecord(result.delivery_status, message), receipt=result)
             return result.value
-        finally:
-            await self.close(invocation)
 
     async def spawn(
         self, service_key: str, kind: str, *, spawn_key: str, fixture="normal", entry_key=None

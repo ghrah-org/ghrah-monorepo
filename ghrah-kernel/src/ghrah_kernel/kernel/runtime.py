@@ -13,14 +13,14 @@ from ..context import CallerBinding
 from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
-from ..rpc_payload import MAX_SEQUENCE, RPC_PAYLOAD
-from ..wire import MessageTooLarge, message_wire
+from ..rpc_payload import MAX_SEQUENCE, RESULTS, RPC_PAYLOAD
+from ..wire import MAX_MESSAGE_BYTES, MessageTooLarge, message_wire
 from .calls import Calls, encode_wait
 from .events import Events
 from .mappings import Mappings
 from .processes import Processes
 from .references import References
-from .rpc_payload import negotiate
+from .rpc_payload import extensions
 from .schemes import ProviderSchemes
 from .shutdown import Shutdown
 from .streams import Streams
@@ -201,6 +201,7 @@ class Kernel:
                             diagnostics=binding.diagnostics,
                             mapping_offer=message.meta.get("shared_mapping", ...),
                             payload_offer=message.meta.get(RPC_PAYLOAD, ...),
+                            results=message.meta.get(RESULTS),
                             frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
@@ -251,7 +252,8 @@ class Kernel:
         diagnostics=False,
         mapping_offer=...,
         payload_offer=...,
-        frame_limit=None,
+        results=False,
+        frame_limit=MAX_MESSAGE_BYTES,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
         has_root = self.root_ns is not None and resolution_scope is not None
@@ -266,9 +268,8 @@ class Kernel:
             resolution_scope=resolution_scope,
             accept_transfers=accept_transfers,
             accept_channels=accept_channels,
+            frame_limit=frame_limit,
         )
-        if frame_limit is not None:
-            session.frame_limit = frame_limit
         try:
             session.hello = {
                 "session_id": session.session_id,
@@ -276,8 +277,7 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
-                **self.mappings.negotiate(session, mapping_offer),
-                **negotiate(self.mappings, session, payload_offer),
+                **extensions(self.mappings, session, mapping_offer, payload_offer, results),
                 "system_events": self.new_id("system_events"),
                 "resolution_scope": resolution_scope,
                 "ns_root_handle": self._install(

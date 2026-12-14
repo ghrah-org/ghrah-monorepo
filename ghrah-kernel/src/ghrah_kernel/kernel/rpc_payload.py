@@ -20,6 +20,23 @@ STOP_MESSAGE = "调用停止，效果以证据字段为准"
 _MAX_INVOCATION = f"invocation:{MAX_SEQUENCE}"
 
 
+def extensions(
+    mappings: Mappings, session: Session, reader: object, payload: object, results: object
+) -> dict:
+    """旧预算端点不会收到结果引用。只接受同一安装代的显式读取声明。"""
+    capabilities = mappings.negotiate(session, reader)
+    capabilities.update(negotiate(mappings, session, payload))
+    selected = capabilities.get(RPC_PAYLOAD)
+    if (
+        results is True
+        and selected
+        and "shared_mapping" in capabilities
+        and "result" in selected["directions"]
+    ):
+        selected["mapped_directions"] = ["result"]
+    return capabilities
+
+
 def negotiate(mappings: Mappings, session: Session, offered: object) -> dict:
     """预算能力只对本安装代中明确参与协商的受管端点可用。"""
     if offered is ...:
@@ -112,6 +129,7 @@ def handle_receipt(
     scheme = kernel.schemes[obj.scheme_id]
     if not selection or not scheme.payload_actions:
         return receipt
+    mapped = scheme.result_mapping and "result" in selection["mapped_directions"]
     actions = {}
     result_limit = result_budget(_MAX_INVOCATION, session.frame_limit)
     peer = kernel.processes.get(scheme.domain_id).peer
@@ -124,6 +142,8 @@ def handle_receipt(
             limits["result"] = result_limit
         if "request" in enabled:
             meta = provider_meta(session, obj, name, _MAX_INVOCATION, 0.0, limits.get("result"))
+            if mapped and "result" in limits:
+                meta[RPC_PAYLOAD]["admission_generation"] = selection["admission_generation"]
             limits["request"] = inline_budget(
                 Envelope("request", MAX_SEQUENCE, meta), peer.endpoint.max_bytes
             )
@@ -134,7 +154,9 @@ def handle_receipt(
         "version": VERSION,
         "admission_generation": selection["admission_generation"],
         "actions": actions,
-        "mapped_directions": [],
+        "mapped_directions": ["result"]
+        if mapped and any("result" in limits for limits in actions.values())
+        else [],
     }
     extended = {**receipt, RPC_PAYLOAD: extension}
     response = extended
@@ -162,6 +184,8 @@ def dispatch_meta(
     ):
         limit = result_budget(invocation.invocation_id, owner.frame_limit)
         meta[RPC_PAYLOAD] = {"version": VERSION, "result": limit}
+        if scheme.result_mapping and "result" in selected["mapped_directions"]:
+            meta[RPC_PAYLOAD]["admission_generation"] = selected["admission_generation"]
         budget = inline_budget(
             Envelope("request", MAX_SEQUENCE, meta), domain.peer.endpoint.max_bytes
         )

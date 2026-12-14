@@ -1,0 +1,53 @@
+{
+  "extension": "rpc_results_v1",
+  "required": [
+    "shared_mapping",
+    "rpc_payload"
+  ],
+  "mapped_directions": [
+    "result"
+  ],
+  "backend": "linux-memfd",
+  "provider_hint": {
+    "version": 1,
+    "result": 2,
+    "admission_generation": "g1"
+  },
+  "body_utf8": "123",
+  "wait": {
+    "invocation_id": "invocation:12",
+    "settlement_state": "COMPLETED",
+    "dispatch_fact": "DISPATCHED",
+    "effect_evidence": "PROVIDER_REPORTED_EFFECT",
+    "call_error": null,
+    "delivery_status": "DELIVERED",
+    "policy_action_required": false,
+    "rpc_payload_ref": {
+      "version": 1,
+      "direction": "result",
+      "admission_generation": "g1",
+      "reference": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+      "length": 3
+    }
+  },
+  "claim": {
+    "op": "shared_mapping",
+    "protocol_version": 1,
+    "operation": "rpc_result",
+    "invocation": "invocation:12",
+    "reference": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+    "deadline": 600
+  },
+  "version_format": "uuid4.hex:sha256.hex",
+  "next": "next",
+  "close": "close_transfer",
+  "discard": {
+    "op": "release_result",
+    "invocation_id": "invocation:12"
+  },
+  "provider_failure": {
+    "reported_effect": "EFFECT_OCCURRED",
+    "rpc_result_error": "MAPPING_QUOTA_EXCEEDED"
+  },
+  "automatic_replay": false
+}

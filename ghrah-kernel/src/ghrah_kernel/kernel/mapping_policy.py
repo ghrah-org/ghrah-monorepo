@@ -141,6 +141,7 @@ class MappingPolicy:
             self.timer.cancel()
             self.timer = None
         mappings.protocol.transfers.clear()
+        mappings.kernel.calls.results.prune()
         fault = KernelFault("MAPPING_DRAIN_TIMED_OUT", "本接纳代的映射排空期限已到")
         for key in grants:
             # 宿主交付成功后由结算账本保留占用。
