@@ -12,6 +12,7 @@ from test_references import active, denied, release, until
 from test_service_chain import assert_clean
 
 from ghrah_kernel.client import RemoteError
+from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.protocol import ErrorRecord
 from ghrah_kernel.supervisor import ServiceSpec
 
@@ -464,5 +465,42 @@ def test_lost_registration_result_replays_committed_bundle_before_cleanup():
             after = await host.control.stats()
             assert before["handles"] == after["handles"] and before["objects"] == after["objects"]
         assert_supervised_clean(host)
+
+    asyncio.run(scenario())
+
+
+def test_process_snapshot_retries_transient_wait_timeout(monkeypatch):
+    async def scenario():
+        client = KernelClient(None)
+        client.session = {"proc_handle": "proc:1"}
+        calls = []
+
+        async def flaky(handle, action, arguments):
+            calls.append(action)
+            if len(calls) == 1:
+                raise RemoteError(ErrorRecord("WAIT_TIMEOUT", "仅等待超时，调用未被取消"))
+            return {"domains": []}
+
+        monkeypatch.setattr(client, "call", flaky)
+        assert await client.process_snapshot() == {"domains": []}
+        assert calls == ["snapshot", "snapshot"]
+
+    asyncio.run(scenario())
+
+
+def test_process_snapshot_keeps_other_control_faults(monkeypatch):
+    async def scenario():
+        client = KernelClient(None)
+        client.session = {"proc_handle": "proc:1"}
+        calls = []
+
+        async def failing(handle, action, arguments):
+            calls.append(action)
+            raise RemoteError(ErrorRecord("CALL_FAILED", "调用失败"))
+
+        monkeypatch.setattr(client, "call", failing)
+        with pytest.raises(RemoteError) as caught:
+            await client.process_snapshot()
+        assert caught.value.code == "CALL_FAILED" and calls == ["snapshot"]
 
     asyncio.run(scenario())
