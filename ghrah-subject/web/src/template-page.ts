@@ -229,10 +229,7 @@ export default defineComponent({
 
     return () => h("section", { class: "templates", "aria-label": "Agent 模板管理" }, [
       h("style", templateStyles),
-      editing.value ? h(TemplateEditor, {
-        host: props.host, scope: props.scope, template: editing.value.template,
-        onClose: closeEditor, onSaved: saved,
-      }) : h("div", { class: "templates-list", inert: archiveTarget.value !== null }, [
+      h("div", { class: "templates-list", inert: editing.value !== null || archiveTarget.value !== null }, [
         h("header", { class: "templates-head" }, [
           h("div", { class: "templates-heading" }, [
             h("h2", "Agent 模板"),
@@ -269,6 +266,10 @@ export default defineComponent({
         cursor.value && h("button", { type: "button", disabled: loading.value, onClick: () => read(true) }, "加载更多模板"),
         selected.value && detail(selected.value),
       ]),
+      editing.value ? h(TemplateEditor, {
+        host: props.host, scope: props.scope, template: editing.value.template,
+        onClose: closeEditor, onSaved: saved,
+      }) : null,
       archiveTarget.value && h("div", { class: "instance-settings-scrim" }, [
         h("section", {
           role: "alertdialog", "aria-label": "归档模板", "aria-modal": "true",
