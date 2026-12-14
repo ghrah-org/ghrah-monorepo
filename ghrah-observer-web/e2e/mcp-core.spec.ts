@@ -173,6 +173,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
+from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah_core.ability_management.ability_api import AbilityApi
@@ -190,8 +191,8 @@ async def check():
         run = core.agents.attach_run(agent_id, "mcp-e2e")
         for entry in (EXECUTE_TOOL, ToolRef("ghrah.core", "0.1.0", "conversation")):
             core.abilities.grant(agent_id, entry)
-        session, _ = core.contexts.create(agent_id, "MCP 受管验证", "mcp-e2e")
-        target = core.messages.default_target(agent_id, session["session_id"])
+        branch, _ = core.contexts.create_branch(agent_id, "MCP 受管验证", "mcp-e2e")
+        target = BranchTarget(agent_id, branch["branch_id"])
 
         async def turn(key, expected):
             class Model:
