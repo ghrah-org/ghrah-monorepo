@@ -7,7 +7,8 @@ from dataclasses import replace
 from time import time
 from uuid import uuid4
 
-from ghrah.ability.records import JsonValue, encode_tool_json
+from ghrah.ability.records import JsonValue, encode_payload_json, encode_tool_json
+from ghrah.agents.ask import ASK_KIND
 from ghrah.agents.turn_state import ExecutionCheckpoint
 from ghrah.communication.queries import read_turn
 from ghrah.communication.records import DeliveryClaim, DeliveryState, RoomAddress, TurnRecord
@@ -19,6 +20,7 @@ from ghrah.communication.turn_control import (
 )
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
+from ghrah.persistence.payload_files import PayloadFiles, saved_limit
 from ghrah.validation import identifier
 
 DEFAULT_WAIT_SECONDS = 24 * 60 * 60
@@ -39,7 +41,7 @@ _SCOPE = "m.project_id IS ? AND m.room_id IS ? AND d.agent_id = ?"
 def _payload(value: JsonValue) -> str:
     encoded = encode_tool_json(value)
     if len(encoded.encode("utf-8")) > MAX_INPUT_BYTES:
-        raise CoreError("INVALID_ARGUMENT", "问题或答复超过大小限制")
+        raise CoreError("INVALID_ARGUMENT", "问题或审批决定超过大小限制")
     return encoded
 
 
@@ -210,11 +212,22 @@ class HumanInputs:
                 status = self._finish(row, "expired")
                 return {"request_id": request_id, "status": status}, True
             status = "cancelled" if response is None else "responded"
-            value = (
-                None
-                if response is None
-                else _payload(normalize(json.loads(row["prompt"]), response))
-            )
+            value = None
+            if response is not None:
+                normalized = normalize(json.loads(row["prompt"]), response)
+                if kind == ASK_KIND:
+                    value = encode_payload_json(normalized)
+                    raw = value.encode()
+                    limit = (
+                        saved_limit(self._db, row["turn_id"], row["model_step"]) or MAX_INPUT_BYTES
+                    )
+                    if len(raw) > limit and row["response"] != value:
+                        files = PayloadFiles(self._db, agent_id, row["branch_id"])
+                        value = encode_payload_json(
+                            files.reference(raw, persist=current == "pending")
+                        )
+                else:
+                    value = _payload(normalized)
             if current != "pending":
                 if (current, row["response"]) != (status, value):
                     raise CoreError("IDEMPOTENCY_CONFLICT", "该请求已有另一答复")

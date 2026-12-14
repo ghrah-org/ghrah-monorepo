@@ -1,0 +1,32 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity: {namespace: ghrah, name: core, version: '0.5.0'}
+title: 分支正文文件
+description: 对当前分支已折叠的工具内容和人工答复提供只读分页。
+members:
+- namespace: ghrah
+  name: core
+  member: ghrah.core.read_payload
+  type: operation
+  ability_type: kernel
+  data:
+    title: 读取折叠正文
+    description: 用 file_ref 读取当前分支的原始 JSON。首次从零开始，后续传入 next_offset，返回空游标时结束。
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        file_ref: {type: string, pattern: '^[a-f0-9]{64}\.json$'}
+        offset: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 1}
+      required: [file_ref]
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        text: {type: string}
+        next_offset: {type: [integer, 'null']}
+      required: [text, next_offset]
+    effects: []
+    execution: {mode: request, timeout_ms: 30000, cancellation: unsupported, on_revoke: drain, retry: never}
+    path: ghrah/core/operations/read_payload.py

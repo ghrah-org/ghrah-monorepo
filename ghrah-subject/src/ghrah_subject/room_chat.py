@@ -48,7 +48,14 @@ def browser_routes(
             {"method": "POST", "path": "/api/project-room/transcript/archive", "action": ARCHIVE}
         )
     if human_input:
-        routes.append({"method": "POST", "path": "/api/project-room/respond", "action": RESPOND})
+        routes.append(
+            {
+                "method": "POST",
+                "path": "/api/project-room/respond",
+                "action": RESPOND,
+                "request_body_bytes": "rpc",
+            }
+        )
     return routes
 
 

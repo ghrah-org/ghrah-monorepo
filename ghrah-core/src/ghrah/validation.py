@@ -17,7 +17,9 @@ def identifier(value: str, label: str) -> None:
         raise CoreError("INVALID_ARGUMENT", f"{label}无效")
 
 
-def text_value(value: str, label: str, *, max_length: int, allow_blank: bool = False) -> None:
+def text_value(
+    value: str, label: str, *, max_length: int | None, allow_blank: bool = False
+) -> None:
     """校验可持久化的文本，避免将编码错误带到事务内。"""
     if not isinstance(value, str) or (not allow_blank and not value.strip()):
         raise CoreError("INVALID_ARGUMENT", f"{label}无效")
@@ -25,5 +27,5 @@ def text_value(value: str, label: str, *, max_length: int, allow_blank: bool = F
         value.encode("utf-8")
     except UnicodeError as exc:
         raise CoreError("INVALID_ARGUMENT", f"{label}编码无效") from exc
-    if len(value) > max_length:
+    if max_length is not None and len(value) > max_length:
         raise CoreError("INVALID_ARGUMENT", f"{label}过长")

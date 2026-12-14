@@ -5,7 +5,9 @@ from dataclasses import asdict
 
 from ghrah.agents.action_chain import ActionChains
 from ghrah.agents.iteration_history import calls_at, iteration_at
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.errors import CoreError
+from ghrah.persistence.payload_files import PayloadFiles, saved_limit
 from ghrah.validation import identifier
 from pydantic_core import to_jsonable_python
 
@@ -16,6 +18,15 @@ class AgentHistory:
     def __init__(self, db: sqlite3.Connection, chains: ActionChains) -> None:
         self._db = db
         self._chains = chains
+
+    def payload_page(
+        self, address: ManagedCallAddress, *, file_ref: str, offset: int = 0, limit: int = 2048
+    ) -> dict:
+        """只使用已核定的调用身份解析当前分支文件。"""
+        budget = saved_limit(self._db, address.turn_id, address.model_step)
+        return PayloadFiles(self._db, address.agent_id, address.branch_id).page(
+            file_ref, offset, limit, budget=budget
+        )
 
     def _position(self, agent_id: str, through: int | None) -> int:
         identifier(agent_id, "Agent 标识")

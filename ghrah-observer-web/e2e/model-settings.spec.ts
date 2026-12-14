@@ -195,20 +195,21 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "模型接线 Agent", exact: true }).click();
     const defaults = page.locator("details").filter({ has: page.getByText("Agent 模型默认值", { exact: true }) });
-    await expect(defaults).toBeVisible();
-    if (!await defaults.getByLabel("模型端点", { exact: true }).isVisible()) {
-      await defaults.getByText("Agent 模型默认值", { exact: true }).click();
-    }
+    // 分支加载后才会收起默认设置，等待选中分支再展开。
+    await expect(page.getByRole("region", { name: "分支配置" }).getByLabel("分支模型端点")).toHaveValue(endpointName);
+    await defaults.getByText("Agent 模型默认值", { exact: true }).click();
+    await expect(defaults.getByLabel("模型端点", { exact: true })).toBeVisible();
     await expect(defaults.getByLabel("模型端点")).toHaveValue(endpointName);
     await expect(defaults.locator("datalist option")).toHaveAttribute("value", endpointName);
     await defaults.getByLabel("摘要模型", { exact: true }).fill(endpointName);
     await defaults.getByLabel("摘要输出上限（Token）").fill("8192");
     await defaults.getByLabel("自动压缩阈值（%）").fill("80");
+    await defaults.getByLabel("单项答复与工具内容折叠比例（%）").fill("12");
     await defaults.getByLabel("模型端点").fill(unsupported.name);
     await defaults.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect(defaults.getByText("当前端点不在可选目录中。", { exact: false })).toBeVisible();
     expect((await project("project-agent-get", scope)).core.model_options).toMatchObject({
-      compaction_model_endpoint: endpointName, compaction_max_output_tokens: 8192, compaction_threshold: 80,
+      compaction_model_endpoint: endpointName, compaction_max_output_tokens: 8192, compaction_threshold: 80, payload_fold_percent: 12,
     });
     await defaults.getByLabel("摘要模型", { exact: true }).fill("");
     await defaults.getByLabel("模型端点").fill(endpointName);

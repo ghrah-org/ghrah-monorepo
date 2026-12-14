@@ -185,7 +185,9 @@ def _has_answer_channel(identities: StaticIdentityConfig, service: str) -> bool:
 async def run() -> None:
     """启动只持有 Core 数据的组件，复用 Kernel 的静态入口许可。"""
     async with (
-        connect_worker() as worker,
+        connect_worker(
+            accept_shared_mapping=True, rpc_payload_directions=("request", "result")
+        ) as worker,
         httpx.AsyncClient(timeout=30, trust_env=False) as client,
     ):
         config = worker.configuration
@@ -264,6 +266,7 @@ async def run() -> None:
                     SCHEMES,
                     open_handler=open_resource,
                     invoke_handler=invoke,
+                    rpc_payload_actions={"message": {_RESPOND_INPUT: ["request"]}},
                 )
                 expiry = tasks.create_task(_maintain_input(core))
                 try:

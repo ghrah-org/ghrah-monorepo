@@ -10,6 +10,7 @@ const capacities = [
   ["max_output_tokens", "输出上限覆盖（Token）", 1, 2147483647, 1],
 ] as const;
 const compaction = [
+  ["payload_fold_percent", "单项答复与工具内容折叠比例（%）", 1, 100, 1],
   ["compaction_threshold", "自动压缩阈值（%）", 1, 100, 1],
   ["compaction_max_output_tokens", "摘要输出上限（Token）", 1, 2147483647, 1],
 ] as const;
@@ -65,7 +66,7 @@ export const ModelOptionFields = defineComponent({
         style: name === "compaction_threshold" && mode.value !== "auto" ? { display: "none" } : undefined,
       }, [label, h("input", {
         name, type: "number", min, max, step, readonly: !props.editable,
-        defaultValue: props.options?.[name] ?? "", placeholder: name === "compaction_threshold" ? "默认 85%" : "使用默认",
+        defaultValue: props.options?.[name] ?? "", placeholder: name === "compaction_threshold" ? "默认 85%" : name === "payload_fold_percent" ? "默认 10%" : "使用默认",
       })]));
     return () => {
       const profile = props.profile;
@@ -91,6 +92,7 @@ export const ModelOptionFields = defineComponent({
             : mode.value === "overflow" ? "仅在提交前发现模型窗口或传输预算不足时尝试压缩。"
             : "请求超限时会停止执行。可在分支面板手动压缩。"),
           ...inputs(compaction),
+          h("p", "折叠比例按扣除输出预留后的可用输入预算计算。超额答复转为文件引用，工具参数和结果另保留首尾。模型回读原文需授权并绑定 read_payload。"),
           h("label", ["摘要模型", h("input", {
             name: "compaction_model_endpoint", list: props.endpointList, maxlength: 256,
             defaultValue: options?.compaction_model_endpoint ?? "", placeholder: "跟随对话模型",

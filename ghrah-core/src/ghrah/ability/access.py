@@ -20,7 +20,7 @@ from ghrah.ability.records import (
     ToolOutcome,
     ToolRef,
     ToolSpec,
-    encode_tool_json,
+    encode_payload_json,
 )
 from ghrah.ability.registry import AbilityRegistry
 from ghrah.ability.system_entries import SYSTEM_ENTRIES, generic_target, is_system_binding
@@ -492,7 +492,7 @@ class AbilityAccess:
             raise CoreError("TOOL_UNAVAILABLE", "当前宿主没有该工具的执行入口")
         if not isinstance(arguments, dict):
             raise CoreError("INVALID_TOOL_JSON", "工具调用参数必须是 JSON 对象")
-        payload = json.loads(encode_tool_json(arguments))
+        payload = json.loads(encode_payload_json(arguments))
         try:
             result = await handler(run, payload)
         except CoreError:
@@ -501,4 +501,4 @@ class AbilityAccess:
             raise CoreError("TOOL_FAILED", "工具执行失败") from exc
         if isinstance(result, TurnCompletion):
             return result
-        return json.loads(encode_tool_json(result))
+        return json.loads(encode_payload_json(result))

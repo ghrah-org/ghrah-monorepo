@@ -66,7 +66,7 @@ class TemplateContent(BaseModel):
     tags: list[Label] = Field(default_factory=list, max_length=48)
     deprecated: bool = False
     endpoint_name: str | None = None
-    system_prompt: str = Field(default="", max_length=24000)
+    system_prompt: str = ""
     max_iterations: int = Field(default=-1, ge=-1)
     communication_timeout: float = Field(default=300, ge=-1, allow_inf_nan=False)
     abilities: list[AbilityReference] = Field(default_factory=list, max_length=300)
@@ -87,7 +87,7 @@ class TemplateContent(BaseModel):
 
     @model_validator(mode="after")
     def validate_snapshot(self) -> TemplateContent:
-        """限制快照体积，并校验每个成员只出现一次。"""
+        """校验每个成员只出现一次，且默认绑定不冲突。"""
         keys = {(item.package, item.version, item.member) for item in self.abilities}
         if len(keys) != len(self.abilities):
             raise ValueError("能力成员重复")
@@ -98,8 +98,6 @@ class TemplateContent(BaseModel):
                 if item.default_binding is not None
             )
         )
-        if len(self.model_dump_json().encode("utf-8")) > 36000:
-            raise ValueError("模板配置超过允许大小")
         return self
 
 

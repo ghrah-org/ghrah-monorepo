@@ -35,7 +35,7 @@ from ghrah_core.model import ChatModel
 
 from . import room_model_assets
 from .contracts import SUBJECT_PRINCIPAL
-from .manager_contract import ABILITY_WRITES, BRANCH_CONFIGURATION
+from .manager_contract import ABILITY_WRITES, BRANCH_CONFIGURATION, BRANCH_CONFIGURE
 from .model_contract import INPUT_ACTION
 from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
@@ -43,7 +43,7 @@ from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
 from .project_message_tool import DirectedMessageTool
 from .room_messages import ACTIONS as ROOM_ACTIONS
-from .room_messages import APPEND, RoomMessages
+from .room_messages import APPEND, RESPOND, RoomMessages
 from .workspace_publication import workspace_definitions
 
 _SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS) | {COMMIT}
@@ -70,7 +70,10 @@ SCHEMES = [
 async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
     async with (
-        connect_worker(accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1") as worker,
+        connect_worker(
+            accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1",
+            rpc_payload_directions=("request", "result"),
+        ) as worker,
         httpx.AsyncClient(timeout=30, trust_env=False) as client,
         asyncio.TaskGroup() as tasks,
     ):
@@ -239,8 +242,14 @@ async def run() -> None:
                 map_handler=map_input,
                 mapping_actions={"agent": [INPUT_ACTION]},
                 rpc_payload_actions={
-                    "agent": {BRANCH_CONFIGURATION: ["result"]},
-                    "message": {APPEND: ["request"]},
+                    "agent": {
+                        BRANCH_CONFIGURATION: ["result"],
+                        BRANCH_CONFIGURE: ["request", "result"],
+                        "agent_create": ["request"],
+                        "agent_configure": ["request", "result"],
+                        "agent_get": ["result"],
+                    },
+                    "message": {APPEND: ["request"], RESPOND: ["request"]},
                 },
             )
 

@@ -19,6 +19,7 @@ BIND_MEMBER, UNBIND_MEMBER = (
     ToolRef("ghrah.core", "0.4.0", name) for name in ("bind_member", "unbind_member")
 )
 END_TASK = ToolRef("ghrah.core", "0.1.0", "end_task")
+READ_PAYLOAD = ToolRef("ghrah.core", "0.5.0", "read_payload")
 RECALL_CONTEXT = ToolRef("ghrah.core", "0.1.0", "recall_context")
 CONFIGURATION_ACTIONS = (BIND_MEMBER, UNBIND_MEMBER)
 TRANSACTIONAL_ACTIONS = (*CONFIGURATION_ACTIONS, END_TASK)
@@ -28,6 +29,7 @@ _DEDICATED = {(ref.package, ref.member) for ref in SYSTEM_ENTRIES} | {
     ("ghrah.core", "branch_info"),
     ("ghrah.core", "end_task"),
     ("ghrah.core", "recall_context"),
+    (READ_PAYLOAD.package, READ_PAYLOAD.member),
     ("ghrah.human_input", "ask"),
     ("ghrah.project_message", "send"),
 }

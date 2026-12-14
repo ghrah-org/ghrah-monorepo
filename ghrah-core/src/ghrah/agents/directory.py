@@ -88,7 +88,7 @@ def _validate_limits(iterations: int, timeout: float) -> None:
 def _validate_config(model_endpoint: str | None, system_prompt: str) -> None:
     if model_endpoint is not None:
         text_value(model_endpoint, "模型端点", max_length=256)
-    text_value(system_prompt, "系统提示词", max_length=65536, allow_blank=True)
+    text_value(system_prompt, "系统提示词", max_length=None, allow_blank=True)
 
 
 def require_agent(db: sqlite3.Connection, agent_id: str) -> None:

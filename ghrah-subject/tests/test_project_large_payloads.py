@@ -1,0 +1,251 @@
+"""在真实管理 HTTP 上验证超帧模板与模型上下文。"""
+
+import json
+import sqlite3
+import sys
+from contextlib import closing
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp import web
+from ghrah.ability.records import encode_payload_json
+from ghrah.persistence.payload_files import saved_limit
+from ghrah_kernel.provider import ProviderFault
+from ghrah_kernel.rpc_requests import RequestError
+from ghrah_subject.project_agents import ProjectAgents
+from project_execution_fixture import model_edition
+from test_project_execution import _create_agent, _edition, _wait_delivery, _wait_state
+from test_project_input_limits import _AGENT, _READ, _SEND, _project, _reply
+from test_project_managed_tools import _function
+from test_project_workspace_write import _REF, _RESPOND, _WORKSPACE
+
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+
+
+async def test_template_create_update_get_and_apply(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+
+    async def model(request):
+        return _reply(text="OK")
+
+    async with _project(tmp_path, model) as (call, agent, _, _db):
+        path = "agent-templates/"
+        config = {"namespace": "test", "name": "large", "system_prompt": "a" * 17000}
+        first = await call(path + "create", {"request_id": "large", "config": config})
+        scope = {"template_id": first["template_id"]}
+        text = "长文本" * 30001
+        updated = await call(
+            path + "update", {**scope, "expected_revision": 1, "config": {"system_prompt": text}}
+        )
+        assert updated["revision"] == 2
+        assert (await call(path + "get", scope))["system_prompt"] == text
+        assert (await call(path + "get", {**scope, "revision": 1}))["system_prompt"] == config[
+            "system_prompt"
+        ]
+        created = await call(
+            _AGENT + "create",
+            {
+                **scope,
+                "project_id": agent["project_id"],
+                "name": "长模板",
+                "request_id": "long-agent",
+                "template_revision": 2,
+            },
+        )
+        detail = await call(
+            _AGENT + "get", {"project_id": agent["project_id"], "agent_id": created["agent_id"]}
+        )
+        assert detail["core"]["system_prompt"] == text
+
+
+async def _configure(call, agent, room, branch, refs, percent=10):
+    scope = {**agent, "room_id": room.room_id, "branch_id": branch.branch_id}
+    for ref in refs:
+        await call(_AGENT + "ability-grant", {**agent, "ref": ref})
+        await call(_AGENT + "ability-bind", {**agent, "ref": ref, "name": ref["member"]})
+    initial = await call(_AGENT + "branch-configuration", scope)
+    options = dict(
+        context_window_tokens=20000,
+        max_output_tokens=2000,
+        compaction_threshold=70,
+        payload_fold_percent=percent,
+    )
+    await call(
+        _AGENT + "branch-configure",
+        {
+            **scope,
+            "request_id": "fold",
+            "expected_head": initial["head_node_id"],
+            "configuration": {
+                **initial["configuration"],
+                "model_options": options,
+                "tool_mode": "override",
+                "abilities": refs,
+                "bindings": [{"name": ref["member"], "ref": ref} for ref in refs],
+            },
+        },
+    )
+    current = await call(_AGENT + "branch-configuration", scope)
+    assert current["configuration"]["model_options"]["payload_fold_percent"] == percent
+    return scope
+
+
+async def _start_and_wait(call, scope, database):
+    sent = await call(_SEND, {**scope, "client_request_id": "start", "text": "运行工具"})
+    turn = await _wait_delivery(database, sent["deliveries"][0]["delivery_id"])
+    await _wait_state(database, turn, "paused")
+    transcript = await call(_READ, {key: scope[key] for key in ("project_id", "room_id")})
+    request = transcript["turns"][0]["human_input"]
+    return turn, {
+        "project_id": scope["project_id"],
+        "room_id": scope["room_id"],
+        "agent_id": scope["agent_id"],
+        "request_id": request["request_id"],
+        "kind": request.get("kind", "ask"),
+    }
+
+
+@pytest.mark.parametrize(("size", "percent"), [(512, 10), (8000, 10), (512, 50), (100, 5)])
+async def test_ask_reference_and_authorized_read(tmp_path, monkeypatch, size, percent):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    questions = [{"id": str(i), "kind": "text", "prompt": "请补充"} for i in range(3)]
+    answers = [{"id": str(i), "text": "中" * size} for i in range(3)]
+    observed = []
+
+    async def model(request):
+        messages = (await request.json())["messages"]
+        last = messages[-1]
+        if last["role"] != "tool":
+            return _reply(calls=[_function("ask1", "ask", json.dumps({"questions": questions}))])
+        value = json.loads(last["content"])
+        observed.append(value)
+        if len(observed) == 1 and isinstance(value["answers"], dict):
+            return _reply(
+                calls=[
+                    _function(
+                        "read1",
+                        "read_payload",
+                        json.dumps({"file_ref": value["answers"]["file_ref"], "limit": 80}),
+                    )
+                ]
+            )
+        return _reply(text="收到")
+
+    async with _project(tmp_path, model) as (call, agent, rooms, database):
+        scope = await _configure(
+            call,
+            agent,
+            *rooms[0],
+            [
+                {"package": "ghrah.human_input", "version": "0.1.0", "member": "ask"},
+                {"package": "ghrah.core", "version": "0.5.0", "member": "read_payload"},
+            ],
+            percent,
+        )
+        turn, params = await _start_and_wait(call, scope, database)
+        for _ in range(2):
+            await call(_RESPOND, {**params, "answers": answers})
+        await call(
+            _RESPOND,
+            {**params, "answers": [{**v, "text": "变更"} for v in answers]},
+            expected_error="IDEMPOTENCY_CONFLICT",
+        )
+        await _wait_state(database, turn, "completed")
+        with closing(sqlite3.connect(database)) as db:
+            assert saved_limit(db, turn, 1) == 120 * percent
+        if percent == 50:
+            assert observed[0]["answers"] == answers
+            assert not list(database.parent.glob("core.sqlite3.payloads/*/*.json"))
+            return
+        ref = observed[0]["answers"]
+        assert ref["bytes"] == len(encode_payload_json(answers).encode())
+        assert observed[1] == {"text": encode_payload_json(answers)[:80], "next_offset": 80}
+        files = list(database.parent.glob("core.sqlite3.payloads/*/*.json"))
+        assert len(files) == 1 and files[0].name == ref["file_ref"]
+        assert json.loads(files[0].read_bytes()) == answers
+        with closing(sqlite3.connect(database)) as db:
+            assert (
+                json.loads(db.execute("SELECT response FROM human_input_requests").fetchone()[0])
+                == ref
+            )
+
+
+async def test_write_full_arguments_and_fold_tool_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    content = "开始" + "x" * 70000 + "末尾"
+    args = {"file_path": "large.txt", "content": content}
+    captured = []
+
+    async def model(request):
+        messages = (await request.json())["messages"]
+        if messages[-1]["role"] != "tool":
+            return _reply(calls=[_function("write1", "write_file", json.dumps(args))])
+        captured.append(messages)
+        if len(captured) == 1:
+            return _reply(
+                calls=[_function("read1", "read_file", json.dumps({"file_path": "large.txt"}))]
+            )
+        return _reply(text="已完成")
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", model)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        database = tmp_path / "core/core.sqlite3"
+        async with _edition(manifest, {}) as call:
+            agent, rooms = await _create_agent(call, workspace)
+            current = await call(_WORKSPACE + "get", agent)
+            await call(
+                _WORKSPACE + "configure",
+                {
+                    **agent,
+                    "expected_revision": current["revision"],
+                    "override": current["override"],
+                    "read_roots": [str(workspace)],
+                    "write_roots": [str(workspace)],
+                },
+            )
+            await call(_AGENT + "start", agent)
+            scope = await _configure(
+                call, agent, *rooms[0], [_REF, {**_REF, "member": "read_file"}]
+            )
+            turn, params = await _start_and_wait(call, scope, database)
+            assert not (workspace / "large.txt").exists()
+            await call(_RESPOND, {**params, "answers": {"approve": True}})
+            await _wait_state(database, turn, "completed")
+            assert (workspace / "large.txt").read_text() == content
+            projected = json.loads(captured[0][-2]["tool_calls"][0]["function"]["arguments"])
+            result = json.loads(captured[1][-1]["content"])
+            with closing(sqlite3.connect(database)) as db:
+                raw = db.execute(
+                    "SELECT result FROM managed_tool_calls WHERE call_id='read1'"
+                ).fetchone()[0]
+            assert "开始" in json.loads(raw)["content"]
+            for preview, original in ((projected, encode_payload_json(args)), (result, raw)):
+                assert original.startswith(preview["head"]) and original.endswith(preview["tail"])
+                assert len(encode_payload_json(preview).encode()) <= 1200
+                (file,) = database.parent.glob("core.sqlite3.payloads/*/" + preview["file_ref"])
+                assert file.read_text() == original
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize("invocation", [None, "submitted"])
+async def test_project_request_effect(invocation):
+    caller = AsyncMock()
+    caller.open.return_value = "handle"
+    caller.call.side_effect = RequestError("MAPPING_LIMIT", invocation)
+    agents = ProjectAgents(AsyncMock(), AsyncMock(), caller, "/agent", AsyncMock(), AsyncMock())
+    with pytest.raises(ProviderFault) as caught:
+        await agents._core("agent_configure", {})
+    assert caught.value.effect == ("UNKNOWN" if invocation else "NO_EFFECT")
+    caller.close.assert_awaited_once_with("handle")
+    if invocation:
+        caller.rpc.exchange.assert_awaited_once_with({"op": "close", "reference": invocation})
+    else:
+        caller.rpc.exchange.assert_not_awaited()

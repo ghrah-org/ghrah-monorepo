@@ -26,7 +26,7 @@ from ghrah.ability.host import (
 )
 from ghrah.ability.package.definition import AbilityDefinition
 from ghrah.ability.package.sources import PackageVersion, capture_packages
-from ghrah.ability.records import JsonValue, ToolRef, encode_tool_json
+from ghrah.ability.records import JsonValue, ToolRef, encode_payload_json
 from ghrah.ability.requests import OPERATION_REQUEST, check_ruling
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.tool_approval import DirectPlan, ExecutionPlan
@@ -495,7 +495,7 @@ class AbilityRegistry:
             raise CoreError("ACCESS_DENIED", "当前成员不能按直接执行计划派发")
         if self.requires_plan(ref) and approval is None:
             raise CoreError("APPROVAL_REQUIRED", "组件工具缺少原调用批准")
-        payload = json.loads(encode_tool_json(arguments))
+        payload = json.loads(encode_payload_json(arguments))
 
         def check_dispatch() -> None:
             authorize()
@@ -520,7 +520,7 @@ class AbilityRegistry:
             raise CoreError("TOOL_FAILED", "组件工具执行失败", effect_unknown=effectful) from exc
         self._require_current(ref, route, effectful=effectful)
         try:
-            result = json.loads(encode_tool_json(result))
+            result = json.loads(encode_payload_json(result))
             if not definition.output.is_valid(result):
                 raise CoreError("INVALID_TOOL_OUTPUT", "组件工具结果与登记契约不符")
         except CoreError as exc:

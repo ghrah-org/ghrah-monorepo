@@ -26,6 +26,7 @@ from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.termination import TurnCompletion, completion_text
 from ghrah.agents.tool_approval import ApprovedPlan, DirectPlan, ExecutionPlan
 from ghrah.agents.tool_invocation import ManagedInvocation, resolve_invocation
+from ghrah.agents.tool_projection import model_pair
 from ghrah.agents.turn_actions import update_default_tools
 from ghrah.agents.turn_budget import TurnBudget
 from ghrah.agents.turn_completion import CompletionCall, TurnCompletions
@@ -292,7 +293,7 @@ class TurnExecutor:
         if isinstance(result, TurnCompletion):
             execution.state.reply = result.text
         else:
-            execution.state.inputs.extend((answer, ToolResult(answer.call_id, result)))
+            execution.state.inputs.extend(model_pair(self._db, execution.claim, answer, result))
         return answer.visible_text if answer.visible_text.strip() else previous_text
 
     async def _resume_tool_batch(
@@ -303,6 +304,7 @@ class TurnExecutor:
         adopted = {item.call_id for item in state.inputs if isinstance(item, ToolCall)}
         if not batch or batch[0].call.call_id in adopted:
             return previous_text
+        calls: list[ToolCall] = []
         results: list[ToolResult] = []
         for item in batch:
             if self._messages.require_claim(claim).delivery.pause_mode:
@@ -312,10 +314,12 @@ class TurnExecutor:
                 self._adopt_tool(execution, item)
             else:
                 value = await self._run_logical_tool(execution, signal, item, previous_text)
-            results.append(ToolResult(item.call.call_id, value))
+            call, result = model_pair(self._db, claim, item.call, value)
+            calls.append(call)
+            results.append(result)
             if item.call.visible_text.strip():
                 previous_text = item.call.visible_text
-        state.inputs.extend(item.call for item in batch)
+        state.inputs.extend(calls)
         state.inputs.extend(results)
         return previous_text
 

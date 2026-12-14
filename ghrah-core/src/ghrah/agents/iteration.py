@@ -304,7 +304,7 @@ async def prepare_request(
         }
     )
     trial.claim = claim = replace(claim, tool_policy=policy)
-    await budget.prepare(
+    fold_bytes = await budget.prepare(
         trial,
         model,
         signal,
@@ -314,6 +314,9 @@ async def prepare_request(
         frozen=selection is None,
         changing=changing,
     )
+    if selection is not None:
+        policy = policy.model_copy(update={"payload_fold_bytes": fold_bytes})
+        trial.claim = claim = replace(claim, tool_policy=policy)
     # 文本自动压缩有独立的提交，后续暂停或失败也要使用压缩后的头。
     execution.head = trial.head
     head = trial.head

@@ -14,6 +14,7 @@ from ghrah.ability.execution.trust import ExecutablePin, ScriptPin
 from ghrah.ability.records import AbilityPackage, JsonValue, ToolHandler, ToolRef, ToolSpec
 from ghrah.ability.system_entries import (
     END_TASK,
+    READ_PAYLOAD,
     RECALL_CONTEXT,
     SYSTEM_ENTRIES,
     TRANSACTIONAL_ACTIONS,
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 type BuiltinHandlers = Callable[[Core, "AbilityLibrary"], Mapping[ToolRef, ToolHandler]]
 _MANAGED_BUILTINS = (
     BRANCH_INFO,
+    READ_PAYLOAD,
     ASK,
     *SYSTEM_ENTRIES,
     DIRECTED_SEND,

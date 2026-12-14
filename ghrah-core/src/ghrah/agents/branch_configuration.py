@@ -67,8 +67,8 @@ class BranchConfiguration(BaseModel):
     @field_validator("system_prompt")
     @classmethod
     def valid_prompt(cls, prompt: str) -> str:
-        """校验提示词长度和编码。"""
-        text_value(prompt, "系统提示词", max_length=65536, allow_blank=True)
+        """校验提示词编码。"""
+        text_value(prompt, "系统提示词", max_length=None, allow_blank=True)
         return prompt
 
     @field_validator("abilities")

@@ -16,6 +16,7 @@ from ghrah_core.project_runtime.manager_contract import (
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient, closing_reference
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from ghrah_kernel.rpc_requests import RequestError
 
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
@@ -151,6 +152,13 @@ class ProjectAgents:
             handle = await self._caller.open(self._target, actions=[action])
             async with closing_reference(self._caller, handle):
                 result = await self._caller.call(handle, action, arguments)
+        except RequestError as exc:
+            await exc.abandon(self._caller.rpc)
+            raise ProviderFault(
+                exc.code,
+                "Core 请求交付失败",
+                effect="UNKNOWN" if exc.invocation_id else "NO_EFFECT",
+            ) from exc
         except RemoteError as exc:
             if exc.code.startswith("MAPPING_") or exc.code in {
                 "MESSAGE_TOO_LARGE",

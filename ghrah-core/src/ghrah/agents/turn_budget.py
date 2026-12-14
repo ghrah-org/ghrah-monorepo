@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from ghrah.agents.branch_context_observations import COMPACTION_WATERMARK
 from ghrah.agents.managed_compaction import HistoryPrefix, compress_managed_history
+from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.turn_contracts import ModelInputBudget
 from ghrah.chat.actor import Message, ModelError
 from ghrah.errors import CoreError
@@ -18,6 +19,23 @@ if TYPE_CHECKING:
     from ghrah.agents.turn_executor import ToolModel, TurnSignal, _Execution
     from ghrah.agents.turn_state import ModelInput
     from ghrah.communication.service import MessageService
+
+
+def fold_budget(budget: ModelInputBudget, options: ModelOptions) -> int | None:
+    """沿用端点的 UTF-8 保守估算和实际输出预留，取最早触发的输入水位。"""
+    percent = (
+        (options.compaction_threshold or COMPACTION_WATERMARK)
+        if options.compaction_mode in (None, "auto")
+        else 100
+    )
+    limits = []
+    if budget.context_window_tokens is not None:
+        limits.append(budget.context_window_tokens * percent // 100 - budget.reserved_output_tokens)
+    if budget.ipc_limit_bytes is not None:
+        limits.append(budget.ipc_limit_bytes * percent // 100)
+    if not limits:
+        return None
+    return max(1, min(limits) * (options.payload_fold_percent or 10) // 100)
 
 
 class TurnBudget:
@@ -39,7 +57,7 @@ class TurnBudget:
         managed: bool,
         frozen: bool = False,
         changing: bool = False,
-    ) -> None:
+    ) -> int | None:
         """预检即将提交的真实输入，在适用时尝试压缩已完成的旧历史。"""
         claim, state = execution.claim, execution.state
         measure_input = getattr(model, "measure_input", None)
@@ -79,6 +97,7 @@ class TurnBudget:
         if self._messages.require_claim(claim).delivery.pause_mode:
             return
         self.check(budget)
+        return fold_budget(budget, options)
 
     @staticmethod
     def check(budget: ModelInputBudget) -> None:

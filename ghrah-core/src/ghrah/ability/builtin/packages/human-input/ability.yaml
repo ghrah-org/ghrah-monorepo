@@ -59,16 +59,23 @@ members:
         request_id: {type: string}
         status: {type: string, enum: [responded, cancelled, expired]}
         answers:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [id]
-            properties:
-              id: {type: string}
-              text: {type: string}
-              selected: {type: array, items: {type: string}}
-              other: {type: string}
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [file_ref, bytes]
+              properties:
+                file_ref: {type: string}
+                bytes: {type: integer}
+            - type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id]
+                properties:
+                  id: {type: string}
+                  text: {type: string}
+                  selected: {type: array, items: {type: string}}
+                  other: {type: string}
     tags: [communication]
     effects: []
     permissions: {}

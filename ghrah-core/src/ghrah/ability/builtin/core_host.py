@@ -8,6 +8,7 @@ from ghrah.ability.package.sources import PackageVersion
 from ghrah.ability.records import JsonValue, ToolHandler, ToolRef
 from ghrah.ability.registry import AbilityRegistry, ExecutorInstance
 from ghrah.ability.system_entries import (
+    READ_PAYLOAD,
     SCRIPT_RUNNERS,
     SEARCH_SKILLS,
     SKILL_LOADERS,
@@ -19,7 +20,7 @@ from ghrah.errors import CoreError
 
 CORE_PRINCIPAL = "local:core"
 BRANCH_INFO = ToolRef("ghrah.core", "0.1.0", "branch_info")
-_READS = (BRANCH_INFO, SEARCH_SKILLS, SKILL_SEARCH, *SKILL_LOADERS)
+_READS = (BRANCH_INFO, READ_PAYLOAD, SEARCH_SKILLS, SKILL_SEARCH, *SKILL_LOADERS)
 _ENTRIES = (*_READS, *SCRIPT_RUNNERS)
 _CONTRACT = "ghrah.core.local/v1"
 

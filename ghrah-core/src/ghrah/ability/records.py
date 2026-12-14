@@ -23,15 +23,20 @@ def valid_model_tool_name(value: object) -> bool:
 
 
 def encode_tool_json(value: JsonValue) -> str:
-    """按线上的 JSON 约束校验工具声明、入参或结果。"""
+    """为声明、目录和显式分页保留原有单项编码预算。"""
+    encoded = encode_payload_json(value)
+    if len(encoded.encode("utf-8")) > MAX_TOOL_BYTES:
+        raise CoreError("TOOL_PAYLOAD_TOO_LARGE", "工具 JSON 超过大小限制")
+    return encoded
+
+
+def encode_payload_json(value: JsonValue) -> str:
+    """规范化执行正文，完整参数和结果的大小由传输与领域分别核定。"""
     try:
         encoded = json.dumps(
             value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
         )
-        if len(encoded.encode("utf-8")) > MAX_TOOL_BYTES:
-            raise CoreError("TOOL_PAYLOAD_TOO_LARGE", "工具 JSON 超过大小限制")
-    except CoreError:
-        raise
+        encoded.encode("utf-8")
     except (TypeError, ValueError, RecursionError) as exc:
         raise CoreError("INVALID_TOOL_JSON", "工具参数或结果必须是有效 JSON") from exc
     return encoded

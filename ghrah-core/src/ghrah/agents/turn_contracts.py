@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 from ghrah.ability.records import BoundTool, ToolRef
 from ghrah.agents.branch_configuration import ToolMode
 from ghrah.agents.turn_state import ModelInput
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TurnAdmission(StrEnum):
@@ -68,6 +68,7 @@ class TurnToolPolicy(BaseModel):
     endpoint_revision: str | None = None
     supports_tool_calls: bool | None = None
     supports_large_reply: bool = False
+    payload_fold_bytes: int | None = Field(default=None, ge=1, exclude_if=lambda x: x is None)
     exclusive: bool
     reason: str
     conversation: tuple[ToolRef, ...] = ()

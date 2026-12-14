@@ -8,6 +8,7 @@ from ghrah.ability.records import (
     BoundTool,
     JsonValue,
     ToolRef,
+    encode_payload_json,
     encode_tool_json,
 )
 from ghrah.ability.system_entries import (
@@ -90,7 +91,7 @@ class ManagedToolLedger:
                         position,
                         call.call_id,
                         call.name,
-                        encode_tool_json(call.arguments),
+                        encode_payload_json(call.arguments),
                         call.visible_text,
                         tool.binding_id if tool else None,
                         encode_tool_json([tool.ref.package, tool.ref.version, tool.ref.member])
@@ -210,7 +211,7 @@ class ManagedToolLedger:
         *,
         ends_turn: bool = False,
     ) -> None:
-        encoded = encode_tool_json(value)
+        encoded = encode_payload_json(value)
         if row["state"] == "returned":
             if (row["result"], row["error_code"], row["ends_turn"]) != (encoded, error, ends_turn):
                 raise CoreError("IDEMPOTENCY_CONFLICT", "同一次工具调用返回了不同内容")

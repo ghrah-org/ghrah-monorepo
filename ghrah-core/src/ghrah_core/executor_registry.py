@@ -17,6 +17,7 @@ from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.rpc_requests import RequestError
 
 ACTION = "register_executor"
 DECLARE = "declare_ability"
@@ -264,9 +265,20 @@ class ExecutorRegistry:
                         raise
         except asyncio.CancelledError:
             with suppress(RemoteError, OSError, TimeoutError):
-                invocation = invocation or await pending
-                await self._caller.cancel(invocation)
+                try:
+                    invocation = invocation or await pending
+                except RequestError as exc:
+                    invocation = exc.invocation_id
+                if invocation is not None:
+                    await self._caller.cancel(invocation)
             raise
+        except RequestError as exc:
+            invocation = exc.invocation_id
+            if effectful and invocation is not None:
+                raise CoreError(
+                    "TOOL_EFFECT_UNKNOWN", "无法确认组件执行效果", effect_unknown=True
+                ) from exc
+            raise CoreError(exc.code, "组件请求交付失败") from exc
         except (RemoteError, OSError, TimeoutError) as exc:
             if effectful:
                 raise CoreError("TOOL_EFFECT_UNKNOWN", "无法确认组件执行效果") from exc

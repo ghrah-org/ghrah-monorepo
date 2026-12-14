@@ -61,7 +61,7 @@ export const HumanInputForm = defineComponent({
           h("legend", question.prompt),
           question.kind === "text"
             ? h("textarea", {
-                "aria-label": question.prompt, rows: 2, maxlength: 512, value: text.get(id) ?? "",
+                "aria-label": question.prompt, rows: 2, value: text.get(id) ?? "",
                 onInput: (event: Event) => updateText(id, event),
               })
             : [
@@ -85,7 +85,7 @@ export const HumanInputForm = defineComponent({
                 ])),
                 question.allow_other && h("label", [
                   "其他答案", h("input", {
-                    type: "text", maxlength: 512, value: text.get(id) ?? "",
+                    type: "text", value: text.get(id) ?? "",
                     onInput: (event: Event) => updateText(id, event, !question.multiple),
                   }),
                 ]),

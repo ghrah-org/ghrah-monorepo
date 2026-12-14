@@ -15,6 +15,9 @@ class ModelOptions(BaseModel):
     context_window_tokens: int | None = Field(default=None, ge=256, le=2**31 - 1)
     max_output_tokens: int | None = Field(default=None, ge=1, le=2**31 - 1)
     compaction_threshold: int | None = Field(default=None, ge=1, le=100)
+    payload_fold_percent: int | None = Field(
+        default=None, ge=1, le=100, exclude_if=lambda value: value is None
+    )
     compaction_mode: Literal["auto", "overflow", "manual"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

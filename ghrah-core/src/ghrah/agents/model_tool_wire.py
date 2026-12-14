@@ -4,10 +4,9 @@ import json
 from typing import TypedDict
 
 from ghrah.ability.records import (
-    MAX_TOOL_BYTES,
     BoundTool,
     JsonValue,
-    encode_tool_json,
+    encode_payload_json,
     valid_model_tool_name,
 )
 from ghrah.agents.turn_state import ModelInput, ToolCall, ToolResult
@@ -83,7 +82,7 @@ def _read_input(item: object) -> ModelInput:
         if not isinstance(result, dict) or result.keys() != {"call_id", "value"}:
             raise ModelError("MODEL_INVALID_INPUT")
         identifier(result["call_id"], "工具调用标识")
-        encode_tool_json(result["value"])
+        encode_payload_json(result["value"])
         return ToolResult(result["call_id"], result["value"])
     if (
         not {"role", "text"} <= item.keys()
@@ -125,7 +124,7 @@ def read_calls(raw: object) -> tuple[ToolCall, ...]:
                 raise ModelError("INVALID_MODEL_OUTPUT")
             identifier(item["call_id"], "工具调用标识")
             item["visible_text"].encode("utf-8")
-            encode_tool_json(item["arguments"])
+            encode_payload_json(item["arguments"])
             calls.append(ToolCall(**item))
     except (CoreError, UnicodeError, RecursionError) as exc:
         raise ModelError("INVALID_MODEL_OUTPUT") from exc
@@ -144,7 +143,7 @@ def read_chat_calls(message: dict) -> tuple[ToolCall, ...]:
                 raise ValueError
             function = item["function"]
             arguments = function["arguments"]
-            if not isinstance(arguments, str) or len(arguments.encode()) > MAX_TOOL_BYTES:
+            if not isinstance(arguments, str):
                 raise ValueError
             calls.append(
                 {
@@ -176,7 +175,10 @@ def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
                 {
                     "id": item.call_id,
                     "type": "function",
-                    "function": {"name": item.name, "arguments": encode_tool_json(item.arguments)},
+                    "function": {
+                        "name": item.name,
+                        "arguments": encode_payload_json(item.arguments),
+                    },
                 }
             )
             continue
@@ -186,7 +188,7 @@ def chat_dialogue(inputs: tuple[ModelInput, ...]) -> list[dict]:
                 {
                     "role": "tool",
                     "tool_call_id": item.call_id,
-                    "content": encode_tool_json(item.value),
+                    "content": encode_payload_json(item.value),
                 }
             )
         else:

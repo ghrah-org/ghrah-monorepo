@@ -14,12 +14,12 @@ _AGENT = "project/project-agent-"
 _WORKSPACE = "project/workspace-agent-"
 
 
-@pytest.mark.parametrize("scenario", ["continue", "changed-file", "context-full"])
+@pytest.mark.parametrize("scenario", ["continue", "changed-file", "folded-page"])
 async def test_managed_room_continues_workspace_pages(tmp_path, scenario):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     note = workspace / "large.txt"
-    first_line = b"HIT one" + (b"x" * 20000 if scenario == "context-full" else b"")
+    first_line = b"HIT one" + (b"x" * 20000 if scenario == "folded-page" else b"")
     note.write_bytes(first_line + b"\nHIT two\n" + b"x" * (1 << 20))
     queries = {
         "read_file": {"file_path": "large.txt", "limit": 1},
@@ -102,23 +102,6 @@ async def test_managed_room_continues_workspace_pages(tmp_path, scenario):
             )
             database = tmp_path / "core/core.sqlite3"
             turn_id = await _wait_delivery(database, response["deliveries"][0]["delivery_id"])
-            if scenario == "context-full":
-                await _wait_state(database, turn_id, "failed")
-                with closing(sqlite3.connect(database)) as db:
-                    (error,) = db.execute(
-                        "SELECT error FROM deliveries JOIN turns USING(delivery_id) "
-                        "WHERE turn_id = ?",
-                        (turn_id,),
-                    ).fetchone()
-                    returned = db.execute(
-                        "SELECT result FROM managed_tool_calls WHERE turn_id = ?", (turn_id,)
-                    ).fetchall()
-                assert len(returned) == 2 and all(
-                    "next_cursor" in json.loads(v) for (v,) in returned
-                )
-                assert error == "MODEL_CONTEXT_BUDGET_EXCEEDED"
-                assert requests == ["user"]
-                return
             await _wait_state(database, turn_id, "completed")
             transcript = await call("/api/project-room/transcript", address)
             turn = next(item for item in transcript["turns"] if item["turn_id"] == turn_id)
@@ -129,6 +112,21 @@ async def test_managed_room_continues_workspace_pages(tmp_path, scenario):
                     {"error": "WORKSPACE_CURSOR_STALE"},
                     {"error": "WORKSPACE_CURSOR_STALE"},
                 ]
+                return
+            if scenario == "folded-page":
+                assert requests == ["user", "tool", "tool"]
+                preview = pages[0]["read_file"]
+                assert "1: HIT one" in preview["head"]
+                with closing(sqlite3.connect(database)) as db:
+                    (raw,) = db.execute(
+                        "SELECT result FROM managed_tool_calls WHERE turn_id = ? AND call_id = ?",
+                        (turn_id, "read_file-0"),
+                    ).fetchone()
+                assert json.loads(raw)["next_cursor"] == preview["next_cursor"]
+                assert json.loads(raw)["content"] == "1: " + first_line.decode()
+                (file,) = database.parent.glob("core.sqlite3.payloads/*/" + preview["file_ref"])
+                assert file.read_text() == raw
+                assert pages[1]["read_file"]["content"] == "2: HIT two"
                 return
             assert [page["read_file"]["content"] for page in pages] == ["1: HIT one", "2: HIT two"]
             assert [page["search_files"]["matches"][0]["line"] for page in pages] == [1, 2]

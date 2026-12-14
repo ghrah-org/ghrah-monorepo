@@ -41,7 +41,7 @@ def _answer(question: dict, answer: dict) -> dict[str, JsonValue]:
     if question["kind"] == "text":
         if answer.keys() != {"id", "text"}:
             raise CoreError("INVALID_ARGUMENT", "该问题需要文本答复")
-        text_value(answer["text"], "答复", max_length=512)
+        text_value(answer["text"], "答复", max_length=None)
         return answer
     if answer.keys() - {"id", "selected", "other"}:
         raise CoreError("INVALID_ARGUMENT", "该问题需要选项答复")
@@ -56,7 +56,7 @@ def _answer(question: dict, answer: dict) -> dict[str, JsonValue]:
     if has_other:
         if not question.get("allow_other"):
             raise CoreError("INVALID_ARGUMENT", "该问题不接受自由填写")
-        text_value(answer["other"], "自由填写", max_length=512)
+        text_value(answer["other"], "自由填写", max_length=None)
     count = len(selected) + has_other
     if not count or (count > 1 and not question.get("multiple")):
         raise CoreError("INVALID_ARGUMENT", "请选择有效数量的答案")

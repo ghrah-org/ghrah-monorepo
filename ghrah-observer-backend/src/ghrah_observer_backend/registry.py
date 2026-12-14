@@ -15,6 +15,7 @@ from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault
+from ghrah_kernel.rpc_requests import request_capacity
 from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
 DEFAULT_REQUEST_BODY_BYTES = 16 * 1024
@@ -409,6 +410,10 @@ def _route(item: dict) -> Route:
     )
     timeout_ms = item.get("timeout_ms", 1500)
     request_body_bytes = item.get("request_body_bytes", DEFAULT_REQUEST_BODY_BYTES)
+    # 显式声明大正文的管理路由使用 SDK 快照额度，普通路由继续按原声明校验。
+    snapshot = request_body_bytes == "rpc"
+    if snapshot:
+        request_body_bytes = request_capacity()
     if (
         item["method"] not in ("GET", "POST")
         or not isinstance(item["path"], str)
@@ -418,7 +423,7 @@ def _route(item: dict) -> Route:
         or type(timeout_ms) is not int
         or not 0 < timeout_ms <= 12000
         or type(request_body_bytes) is not int
-        or not 0 < request_body_bytes <= MAX_REQUEST_BODY_BYTES
+        or (not snapshot and not 0 < request_body_bytes <= MAX_REQUEST_BODY_BYTES)
         or ("request_body_bytes" in item and (item["method"] != "POST" or "upload" in item))
     ):
         raise ProviderFault("INVALID_ARGUMENT", "路由格式无效", effect="NO_EFFECT")

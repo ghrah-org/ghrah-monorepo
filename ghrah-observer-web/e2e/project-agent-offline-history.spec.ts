@@ -197,6 +197,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
     await expect(threshold).toHaveValue("");
     await configuration.getByLabel("摘要触发时机").selectOption("auto");
     await threshold.fill("77");
+    await configuration.getByLabel("单项答复与工具内容折叠比例（%）").fill("7");
     await configuration.getByLabel("摘要触发时机").selectOption("manual");
     await expect(configuration.getByLabel("自动压缩阈值（%）")).toBeHidden();
     await configuration.getByLabel("摘要触发时机").selectOption("overflow");
@@ -213,7 +214,7 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       model_options: {
         context_window_tokens: 1_050_000, max_output_tokens: 128_000, temperature: 0.4,
         compaction_model_endpoint: "summary-model", compaction_max_output_tokens: 4096,
-        compaction_mode: "overflow", compaction_threshold: 77,
+        compaction_mode: "overflow", compaction_threshold: 77, payload_fold_percent: 7,
       },
     });
 

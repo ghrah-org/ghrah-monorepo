@@ -8,6 +8,7 @@ from ghrah.ability.system_entries import (
     DESCRIBE_TOOL,
     EXECUTE_TOOL,
     LOAD_SKILL,
+    READ_PAYLOAD,
     SEARCH_SKILLS,
     SEARCH_TOOLS,
     SKILL_LOAD,
@@ -121,11 +122,18 @@ def core_tools(core: Core, library: AbilityLibrary) -> Mapping[ToolRef, ToolHand
         current, previous = replies
         return TurnCompletion(completion_text(current, summary, previous))
 
+    async def read_payload(run: AgentRun, arguments: dict[str, JsonValue]) -> JsonValue:
+        address = core.active_managed_call(run)
+        if address is None:
+            raise CoreError("ACCESS_DENIED", "读取正文需要当前受管工具的领取")
+        return core.history.payload_page(address, **arguments)
+
     async def ask(_run: AgentRun, _arguments: dict[str, JsonValue]) -> JsonValue:
         raise CoreError("HUMAN_INPUT_UNAVAILABLE", "Ask 需要受管轮次和可用的人类输入渠道")
 
     return {
         ASK: ask,
+        READ_PAYLOAD: read_payload,
         SEARCH_TOOLS: discovery.search_tools,
         DESCRIBE_TOOL: discovery.describe_tool,
         SEARCH_SKILLS: discovery.search_skills,

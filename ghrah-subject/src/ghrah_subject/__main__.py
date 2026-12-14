@@ -17,7 +17,6 @@ from ghrah_core.project_runtime.provider_calls import call_provider
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
-from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 from ghrah_kernel.worker import connect_worker
 
 from . import agent_messages, appearance, room_attachments, room_chat, storage_settings
@@ -85,6 +84,12 @@ SCHEMES = [
 ]
 NODE = "project.management"
 HTTP_ROOT = "/api/subject/project"
+LARGE_WRITES = ("project_agent_create", "project_agent_configure", BRANCH_CONFIGURE)
+TEMPLATE_WRITES = ("template_create", "template_update")
+TEMPLATE_PAYLOADS = {
+    **{name: ["request", "result"] for name in TEMPLATE_WRITES},
+    "template_get": ["result"],
+}
 OBSERVER = Subject("ghrah", "observer", "service").ref
 
 
@@ -386,8 +391,8 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                                             else {}
                                         ),
                                         **(
-                                            {"request_body_bytes": 6 * MAX_MESSAGE_BYTES}
-                                            if name == BRANCH_CONFIGURE
+                                            {"request_body_bytes": "rpc"}
+                                            if name in LARGE_WRITES
                                             else {}
                                         ),
                                     }
@@ -400,6 +405,11 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                                         + "/"
                                         + name.removeprefix("template_"),
                                         "action": name,
+                                        **(
+                                            {"request_body_bytes": "rpc"}
+                                            if name in TEMPLATE_WRITES
+                                            else {}
+                                        ),
                                     }
                                     for name in template_routes
                                 ]
@@ -510,7 +520,18 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 open_handler=open_resource,
                 invoke_handler=invoke,
                 rpc_payload_actions={
-                    "project": {BRANCH_CONFIGURATION: ["result"], room_chat.SEND: ["request"]}
+                    "project": {
+                        **TEMPLATE_PAYLOADS,
+                        **{name: ["request", "result"] for name in LARGE_WRITES},
+                        "project_agent_get": ["result"],
+                        BRANCH_CONFIGURATION: ["result"],
+                        room_chat.SEND: ["request"],
+                        room_chat.RESPOND: ["request"],
+                    },
+                    "agent-templates": TEMPLATE_PAYLOADS,
+                    HOST_SCHEME["name"]: {
+                        name: ["request", "result"] for name in HOST_SCHEME["actions"]
+                    },
                 },
             )
             async with asyncio.TaskGroup() as tasks:
