@@ -1,4 +1,4 @@
-import { envelope, ProtocolError } from "./wire.mjs";
+import { envelope, ProtocolError, referenceError } from "./wire.mjs";
 
 export class KernelError extends Error {
   constructor(code, message, receipt) {
@@ -81,6 +81,8 @@ export class Caller {
 
   async wait(invocation, timeoutMs = 2000) {
     const reply = await this.#request("wait", { invocation, timeout_ms: timeoutMs }, null, timeoutMs + 2000);
+    const error = referenceError(reply, "result");
+    if (error) throw new KernelError(error, "结果正文引用无效或未协商", reply.meta);
     return {
       ...reply.meta,
       value: reply.opaque_payload === null ? undefined : this.#payloads.decode(reply.opaque_payload),

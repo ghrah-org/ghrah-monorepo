@@ -8,9 +8,10 @@ import asyncio
 import math
 from dataclasses import asdict, replace
 
-from ..context import ProviderContext
 from ..protocol import Envelope, ErrorRecord, encode_envelope
+from ..rpc_payload import MAX_SEQUENCE, RPC_PAYLOAD, reference_error
 from ..wire import MessageTooLarge
+from .rpc_payload import STOP_MESSAGE, active, dispatch_meta
 from .tables import Invocation, KernelFault
 
 
@@ -60,7 +61,17 @@ class Calls:
         handle, obj, scheme = self.kernel._target(session, meta["handle"])
         if meta["action"] not in handle.actions:
             raise KernelFault("ACCESS_DENIED", "句柄不允许该动作")
+        if code := reference_error(request, "request"):
+            raise KernelFault(code, "请求正文引用无效或未协商")
+        if RPC_PAYLOAD in meta:
+            raise KernelFault("INVALID_ARGUMENT", "调用方不能指定下游预算")
         deadline = meta.get("deadline")
+        if (
+            RPC_PAYLOAD in session.hello
+            and type(deadline) is int
+            and not -MAX_SEQUENCE - 1 <= deadline <= MAX_SEQUENCE
+        ):
+            raise KernelFault("INVALID_ARGUMENT", "已协商的截止时间超出 CBOR 基本整数范围")
         if deadline is not None and (
             type(deadline) not in (int, float) or not math.isfinite(deadline)
         ):
@@ -135,6 +146,12 @@ class Calls:
         handle = self.kernel.references.nodes[invocation.source]
         self.kernel.references.check(handle)
         scheme = self.kernel.schemes[handle.basis[0]]
+        if (
+            request is not None
+            and RPC_PAYLOAD in request.meta
+            and not active(self.kernel, invocation.owner)
+        ):
+            raise KernelFault("STALE_REFERENCE", "派发前正文协商代次已失效")
         if scheme.domain_id is not None:
             domain = self.kernel.processes.get(scheme.domain_id)
             if domain.reaped or domain.state not in ("ready", "draining"):
@@ -171,23 +188,7 @@ class Calls:
                     raise KernelFault("STALE_REFERENCE", "派发前实例终结")
                 reply = await self.kernel._rpc(
                     domain,
-                    {
-                        "op": "invoke",
-                        "scheme_id": scheme.scheme_id,
-                        "provider_object_id": obj.provider_object_id,
-                        "action": invocation.action,
-                        "invocation_id": invocation.invocation_id,
-                        "context": ProviderContext(
-                            invocation.owner.principal,
-                            invocation.owner.session_id,
-                            invocation.owner.domain_id,
-                            invocation.owner.resolution_scope,
-                            scheme.scheme_id,
-                            obj.provider_object_id,
-                            invocation.invocation_id,
-                            invocation.deadline,
-                        ).to_dict(),
-                    },
+                    dispatch_meta(self.kernel, invocation, obj, scheme, domain),
                     invocation.payload,
                     prepare=lambda request: self.commit(invocation, request),
                     reply_timeout=None,
@@ -196,6 +197,8 @@ class Calls:
                     "NO_EFFECT": "PROVIDER_REPORTED_NO_EFFECT",
                     "EFFECT_OCCURRED": "PROVIDER_REPORTED_EFFECT",
                 }.get(reply.meta.get("reported_effect"), "UNKNOWN")
+                if code := reference_error(reply, "result"):
+                    return None, ErrorRecord(code, "结果正文引用无效或未协商"), effect
                 return reply.opaque_payload, reply.error, effect
         except KernelFault as exc:
             return (
@@ -261,9 +264,7 @@ class Calls:
                     except TimeoutError:
                         payload, _error, effect = None, None, "UNKNOWN"
                     invocation.result, invocation.effect = payload, effect
-                    invocation.error = ErrorRecord(
-                        invocation.stop_reason, "调用停止，效果以证据字段为准"
-                    )
+                    invocation.error = ErrorRecord(invocation.stop_reason, STOP_MESSAGE)
                 invocation.state = invocation.stop_reason
             else:
                 invocation.result, invocation.error, invocation.effect = worker.result()

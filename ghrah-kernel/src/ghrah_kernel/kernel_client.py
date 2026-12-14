@@ -22,6 +22,14 @@ from .mapping import (
 from .mapping_contract import MAPPING_VERSION, SHARED_MAPPING, offer
 from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
+from .rpc_payload import (
+    RPC_PAYLOAD,
+    accepted_selection,
+    declaration,
+    directions,
+    reference_error,
+    request_limits,
+)
 
 
 @dataclass(frozen=True)
@@ -48,11 +56,42 @@ class KernelClient:
         self.session: dict = {}
         self.shutdown_report = None
         self._mapping_requests = asyncio.Semaphore(8)
+        self._budgets: dict[str, dict[str, int]] = {}
 
     async def _request(self, op: str, *, payload: bytes | None = None, **parameters):
-        reply = await self.rpc.exchange({"op": op, **parameters}, payload, timeout=4)
+        options = {}
+        if op == "invoke" and self._budgets:
+            actions = self._budgets.get(parameters.get("handle"), {})
+            limit = actions.get(parameters.get("action"))
+            if limit is not None:
+                options["downstream"] = limit
+        reply = await self.rpc.exchange({"op": op, **parameters}, payload, timeout=4, **options)
         if reply.error is not None:
+            if op == "invoke" and reply.error.code in (
+                "INVALID_HANDLE",
+                "REVOKED",
+                "STALE_REFERENCE",
+                "EXPIRED",
+            ):
+                self._budgets.pop(parameters.get("handle"), None)
             raise RemoteError(reply.error)
+        if op == "wait" and (code := reference_error(reply, "result")):
+            raise RemoteError(ErrorRecord(code, "等待回执包含未获准的正文引用"))
+        if op == "close":
+            self._budgets.pop(parameters["reference"], None)
+        if RPC_PAYLOAD in self.session:
+            receipt = None
+            if op in ("open", "dup"):
+                receipt = reply.meta
+            elif op == "wait" and (
+                parameters.get("system_events")
+                or reply.meta.get("target", {}).get("kind") == "system"
+            ):
+                receipt = reply.meta.get("event")
+            if isinstance(receipt, dict) and isinstance(receipt.get("handle_id"), str):
+                limits = request_limits(self.session[RPC_PAYLOAD], receipt)
+                if limits:
+                    self._budgets[receipt["handle_id"]] = limits
         return reply
 
     async def hello(
@@ -63,8 +102,13 @@ class KernelClient:
         accept_transfers: bool = False,
         accept_channels: bool = False,
         accept_shared_mapping: bool = False,
+        rpc_payload_directions: tuple[str, ...] = (),
     ) -> dict:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
+        if rpc_payload_directions:
+            extension[RPC_PAYLOAD] = declaration(
+                "caller", directions=directions(list(rpc_payload_directions))
+            )
         self.session = (
             await self._request(
                 "hello",
@@ -75,6 +119,10 @@ class KernelClient:
                 **extension,
             )
         ).meta
+        selected = self.session.get(RPC_PAYLOAD)
+        if not accepted_selection(selected, rpc_payload_directions):
+            self.session.pop(RPC_PAYLOAD, None)
+        self._budgets.clear()
         return self.session
 
     async def register(self, domain: str, schemes: list[dict], key: str) -> dict:

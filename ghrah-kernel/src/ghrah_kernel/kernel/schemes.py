@@ -8,6 +8,8 @@ import asyncio
 
 from ..context import ProviderContext
 from ..mapping_contract import MAPPING_VERSION, SHARED_MAPPING, local_backend, validate_producer
+from ..rpc_payload import RPC_PAYLOAD, provider_actions
+from .rpc_payload import handle_receipt
 from .tables import KernelFault, Scheme
 
 
@@ -48,6 +50,12 @@ class ProviderSchemes:
         ):
             raise KernelFault("CONTRACT_MISMATCH", "方案包与提供者声明不一致")
         actions = self._mapping_actions(described, specs)
+        try:
+            payloads = (
+                provider_actions(described[RPC_PAYLOAD], specs) if RPC_PAYLOAD in described else {}
+            )
+        except ValueError as exc:
+            raise KernelFault("CONTRACT_MISMATCH", str(exc)) from exc
         records = [
             Scheme(
                 self.kernel.new_id("scheme"),
@@ -56,6 +64,7 @@ class ProviderSchemes:
                 spec["contract"],
                 frozenset(spec["actions"]),
                 frozenset(actions.get(spec["name"], ())),
+                payloads.get(spec["name"], {}),
             )
             for spec in specs
         ]
@@ -200,7 +209,7 @@ class ProviderSchemes:
                         },
                     )
                 raise
-            return {
+            receipt = {
                 "handle_id": handle,
                 "scheme_id": scheme.scheme_id,
                 "domain_id": domain.domain_id,
@@ -208,4 +217,8 @@ class ProviderSchemes:
                 "basis": list(grant["basis"]),
                 "expiry": session.handles[handle].expiry,
             }
+            node = session.handles[handle]
+            return handle_receipt(
+                self.kernel, session, node, self.kernel.objects[node.object_id], receipt
+            )
         raise KernelFault("PROTOCOL_ERROR", "命名转交次数超限")

@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from .endpoint import Endpoint
 from .payloads import decode_payload, encode_payload
-from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
-from .wire import MessageTooLarge
+from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope
+from .rpc_payload import encode_inline
 
 if TYPE_CHECKING:
     from .kernel_client import CallResult
@@ -49,6 +49,7 @@ class RpcClient:
         *,
         timeout: float | None = 2,
         prepare=None,
+        downstream: int | None = None,
     ) -> Envelope:
         """通用控制信封往返；此层不解读业务 bytes。"""
         async with self._slots:
@@ -62,9 +63,7 @@ class RpcClient:
             response = asyncio.get_running_loop().create_future()
             self._pending[req_id] = response
             try:
-                data = encode_envelope(request)
-                if len(data) > self.endpoint.max_bytes:
-                    raise MessageTooLarge("消息超过端点上限")
+                data = encode_inline(request, self.endpoint.max_bytes, downstream)
 
                 def commit():
                     if prepare is not None:

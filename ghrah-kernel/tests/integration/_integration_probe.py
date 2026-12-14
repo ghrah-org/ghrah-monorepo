@@ -34,6 +34,7 @@ async def run(args):
     objects = set()
     serial = 0
     effects = 0
+    negotiate = configuration.get("rpc_payload", False)
 
     def opened(context, path):
         nonlocal serial
@@ -75,9 +76,17 @@ async def run(args):
             "launch_environment": os.environ.get("GHRAH_RUNTIME_PROBE"),
         }
         if action == "outbound":
-            handle = await caller.open("/service")
+            opened = await caller.open_receipt("/service")
+            handle = opened["handle_id"]
             try:
-                result["downstream"] = await caller.call(handle, "context", {})
+                if negotiate:
+                    child = await caller.dup(handle, actions=["context"])
+                    result["budgets"] = [opened.get("rpc_payload"), child.get("rpc_payload")]
+                    result["hello"] = caller.session.get("rpc_payload")
+                    await caller.close(child["handle_id"])
+                result["downstream"] = await caller.call(
+                    handle, "context", arguments.get("data", {})
+                )
             finally:
                 await caller.close(handle)
         if action == "fail":
@@ -92,7 +101,11 @@ async def run(args):
         objects.discard(object_id)
 
     try:
-        await caller.hello(args.credential, requires_ns_root=False)
+        await caller.hello(
+            args.credential,
+            requires_ns_root=False,
+            rpc_payload_directions=("request", "result") if negotiate else (),
+        )
         await Provider(
             endpoint,
             args.enrollment,
@@ -100,6 +113,9 @@ async def run(args):
             open_handler=opened,
             invoke_handler=invoke,
             close_handler=close,
+            rpc_payload_actions={"probe": {"context": ["request", "result"], "effect": ["result"]}}
+            if negotiate
+            else None,
         ).serve()
     finally:
         await caller.aclose()

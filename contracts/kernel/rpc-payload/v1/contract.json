@@ -1,0 +1,102 @@
+{
+  "profile": "mechanism-e1",
+  "extension": "rpc_payload",
+  "version": 1,
+  "frame_bytes": 65536,
+  "max_sequence": "18446744073709551615",
+  "backend": "linux-memfd",
+  "directions": [
+    "request",
+    "result"
+  ],
+  "mapped_directions": [],
+  "caller": {
+    "role": "caller",
+    "versions": [
+      1
+    ],
+    "backends": [
+      "linux-memfd"
+    ],
+    "directions": [
+      "request",
+      "result"
+    ]
+  },
+  "provider": {
+    "role": "provider",
+    "versions": [
+      1
+    ],
+    "backends": [
+      "linux-memfd"
+    ],
+    "actions": {
+      "probe": {
+        "context": [
+          "request",
+          "result"
+        ],
+        "effect": [
+          "result"
+        ]
+      }
+    }
+  },
+  "selection": {
+    "version": 1,
+    "backend": "linux-memfd",
+    "directions": [
+      "request",
+      "result"
+    ],
+    "admission_generation": "g1",
+    "mapped_directions": []
+  },
+  "handle": {
+    "version": 1,
+    "admission_generation": "g1",
+    "actions": {
+      "context": {
+        "request": 65000,
+        "result": 65100
+      }
+    },
+    "mapped_directions": []
+  },
+  "provider_hint": {
+    "version": 1,
+    "result": 65100
+  },
+  "reference": {
+    "field": "rpc_payload_ref",
+    "required": [
+      "version",
+      "direction",
+      "admission_generation",
+      "reference",
+      "length"
+    ],
+    "inline_exclusive": true,
+    "authority": false
+  },
+  "compatibility": {
+    "missing_offer": "inline",
+    "unknown_version": "inline",
+    "unknown_backend": "inline",
+    "unimplemented_reference": "NOT_SUPPORTED",
+    "uncertain_inline": "check_next",
+    "pre_dispatch_failure": "NOT_DISPATCHED",
+    "wait_overflow": "MESSAGE_TOO_LARGE",
+    "automatic_replay": false
+  },
+  "bound": {
+    "encoding": "CBOR",
+    "max_invocation_id": "invocation:18446744073709551615",
+    "deadline": "float64",
+    "request": "trusted_provider_envelope",
+    "result": "wait_any_invocation_with_stop_error",
+    "empty_bytes_overhead": 1,
+    "metadata_overflow": -1
+  }
+}

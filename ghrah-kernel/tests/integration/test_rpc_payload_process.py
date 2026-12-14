@@ -5,6 +5,7 @@
 """独立 Kernel 在最终等待信封超限时仍能交付执行证据。"""
 
 import asyncio
+import sys
 
 import pytest
 from _runtime_host import open_runtime
@@ -67,4 +68,37 @@ async def test_call_exception_retains_receipt_after_close():
                 await client.wait(receipt.invocation_id)
             assert closed.value.code == "INVALID_INVOCATION"
         assert await client.call(handle, "context", {"effect_count": True}) == 2
+        await client.close(handle)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="受管普通调用的首个预算后端为 Linux")
+async def test_managed_negotiation_attenuation_and_generation_change(monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    async with open_runtime(rpc_payload=True) as host:
+        client = host.observer
+        opened = await client.open_receipt("/agent")
+        assert "rpc_payload" not in opened
+        handle = opened["handle_id"]
+        data = {"rpc_payload_ref": "普通 JSON 字段"}
+
+        async def probe():
+            result = await client.call(handle, "outbound", {"data": data})
+            assert result["downstream"]["payload"] == data
+            return result
+
+        result = await probe()
+        generation = (await host.control.mapping_policy_status())["admission_generation"]
+        assert result["hello"]["admission_generation"] == generation
+        assert result["hello"]["mapped_directions"] == []
+        for budget in result["budgets"]:
+            assert budget["admission_generation"] == generation
+            assert set(budget["actions"]) == {"context"}
+            assert set(budget["actions"]["context"]) == {"request", "result"}
+            assert all(0 < limit < 65536 for limit in budget["actions"]["context"].values())
+        await host.control.configure_mapping("disable")
+        assert (await probe())["budgets"] == [None, None]
+        await host.control.configure_mapping("enable")
+        assert (await host.control.mapping_policy_status())["admission_generation"] != generation
+        assert (await probe())["budgets"] == [None, None]
         await client.close(handle)

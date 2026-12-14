@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ..client import RpcClient
 from ..protocol import ErrorRecord
+from ..wire import MAX_MESSAGE_BYTES
 
 if TYPE_CHECKING:
     from ..windows_process import WindowsProcess
@@ -66,6 +67,7 @@ class Scheme:
     contract: str
     actions: frozenset[str]
     mapping_actions: frozenset[str] = frozenset()
+    payload_actions: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -116,6 +118,7 @@ class Session:
     waiting_supervision: bool = False
     resolution_scope: str | None = None
     invocation_records: int = 0
+    frame_limit: int = MAX_MESSAGE_BYTES
 
 
 @dataclass

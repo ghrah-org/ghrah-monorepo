@@ -13,12 +13,14 @@ from ..context import CallerBinding
 from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
+from ..rpc_payload import MAX_SEQUENCE, RPC_PAYLOAD
 from ..wire import MessageTooLarge, message_wire
 from .calls import Calls, encode_wait
 from .events import Events
 from .mappings import Mappings
 from .processes import Processes
 from .references import References
+from .rpc_payload import negotiate
 from .schemes import ProviderSchemes
 from .shutdown import Shutdown
 from .streams import Streams
@@ -198,6 +200,8 @@ class Kernel:
                             resolution_scope=binding.resolution_scope,
                             diagnostics=binding.diagnostics,
                             mapping_offer=message.meta.get("shared_mapping", ...),
+                            payload_offer=message.meta.get(RPC_PAYLOAD, ...),
+                            frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
                         await endpoint.send(
@@ -246,6 +250,8 @@ class Kernel:
         resolution_scope=None,
         diagnostics=False,
         mapping_offer=...,
+        payload_offer=...,
+        frame_limit=None,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
         has_root = self.root_ns is not None and resolution_scope is not None
@@ -261,6 +267,8 @@ class Kernel:
             accept_transfers=accept_transfers,
             accept_channels=accept_channels,
         )
+        if frame_limit is not None:
+            session.frame_limit = frame_limit
         try:
             session.hello = {
                 "session_id": session.session_id,
@@ -269,6 +277,7 @@ class Kernel:
                 "principal": session.principal,
                 "domain_id": session.domain_id,
                 **self.mappings.negotiate(session, mapping_offer),
+                **negotiate(self.mappings, session, payload_offer),
                 "system_events": self.new_id("system_events"),
                 "resolution_scope": resolution_scope,
                 "ns_root_handle": self._install(
@@ -416,6 +425,8 @@ class Kernel:
 
     async def _dispatch(self, session, request):
         meta, op = request.meta, request.meta.get("op")
+        if RPC_PAYLOAD in session.hello and request.req_id > MAX_SEQUENCE:
+            raise KernelFault("INVALID_ARGUMENT", "已协商的正文预算仅支持 uint64 请求编号")
         if op == "hello":
             return session.hello, None
         if op == "shutdown":
@@ -495,18 +506,7 @@ class Kernel:
         scheme = self.schemes[obj.scheme_id]
         if not obj.root and scheme.domain_id is not None:
             domain = self.processes.get(scheme.domain_id)
-            if domain.state in ("ready", "draining") and not domain.reaped:
-                try:
-                    await self._rpc(
-                        domain,
-                        {
-                            "op": "close",
-                            "scheme_id": scheme.scheme_id,
-                            "provider_object_id": obj.provider_object_id,
-                        },
-                    )
-                except KernelFault:
-                    pass
+            await self.close_provider(domain, scheme.scheme_id, obj.provider_object_id)
 
     async def _close(self, session, reference):
         handle = session.handles.pop(reference, None)

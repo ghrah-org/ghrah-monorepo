@@ -98,7 +98,13 @@ class RuntimeHost:
 
 @asynccontextmanager
 async def open_runtime(
-    *, hello=True, lifetime=None, directory=None, extra_launches=(), assemble=True
+    *,
+    hello=True,
+    lifetime=None,
+    directory=None,
+    extra_launches=(),
+    assemble=True,
+    rpc_payload=False,
 ):
     directory = directory or identities()
     if lifetime is not None:
@@ -132,6 +138,7 @@ async def open_runtime(
                         "namespace": namespace,
                         "resource": resource,
                         "label": key,
+                        "rpc_payload": rpc_payload,
                     }
                 ),
             )

@@ -1,0 +1,400 @@
+{
+  "old hello": {
+    "frame": "00000064a6646b696e646772657175657374667265715f696401646d657461a2626f706568656c6c6f6a63726564656e7469616c67666978747572656e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 1,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "budget hello": {
+    "frame": "000000b9a6646b696e646772657175657374667265715f696402646d657461a3626f706568656c6c6f6a63726564656e7469616c67666978747572656b7270635f7061796c6f6164a464726f6c656663616c6c65726876657273696f6e738101686261636b656e6473816b6c696e75782d6d656d66646a646972656374696f6e7382677265717565737466726573756c746e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 2,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture",
+        "rpc_payload": {
+          "role": "caller",
+          "versions": [
+            1
+          ],
+          "backends": [
+            "linux-memfd"
+          ],
+          "directions": [
+            "request",
+            "result"
+          ]
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "unknown version": {
+    "frame": "000000b9a6646b696e646772657175657374667265715f696403646d657461a3626f706568656c6c6f6a63726564656e7469616c67666978747572656b7270635f7061796c6f6164a464726f6c656663616c6c65726876657273696f6e738102686261636b656e6473816b6c696e75782d6d656d66646a646972656374696f6e7382677265717565737466726573756c746e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 3,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture",
+        "rpc_payload": {
+          "role": "caller",
+          "versions": [
+            2
+          ],
+          "backends": [
+            "linux-memfd"
+          ],
+          "directions": [
+            "request",
+            "result"
+          ]
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "unknown extension": {
+    "frame": "0000007fa6646b696e646772657175657374667265715f696404646d657461a3626f706568656c6c6f6a63726564656e7469616c6766697874757265706e65775f7061796c6f61645f74797065a16776657273696f6e086e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 4,
+      "meta": {
+        "op": "hello",
+        "credential": "fixture",
+        "new_payload_type": {
+          "version": 8
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "provider actions": {
+    "frame": "000000e9a6646b696e6468726573706f6e7365667265715f696405646d657461a267736368656d657381a2646e616d656570726f626567616374696f6e738267636f6e74657874666566666563746b7270635f7061796c6f6164a464726f6c656870726f76696465726876657273696f6e738101686261636b656e6473816b6c696e75782d6d656d666467616374696f6e73a16570726f6265a267636f6e7465787482677265717565737466726573756c74666566666563748166726573756c746e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 5,
+      "meta": {
+        "schemes": [
+          {
+            "name": "probe",
+            "actions": [
+              "context",
+              "effect"
+            ]
+          }
+        ],
+        "rpc_payload": {
+          "role": "provider",
+          "versions": [
+            1
+          ],
+          "backends": [
+            "linux-memfd"
+          ],
+          "actions": {
+            "probe": {
+              "context": [
+                "request",
+                "result"
+              ],
+              "effect": [
+                "result"
+              ]
+            }
+          }
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "hello selection": {
+    "frame": "000000b9a6646b696e6468726573706f6e7365667265715f696406646d657461a16b7270635f7061796c6f6164a56776657273696f6e01676261636b656e646b6c696e75782d6d656d66646a646972656374696f6e7382677265717565737466726573756c747461646d697373696f6e5f67656e65726174696f6e626731716d61707065645f646972656374696f6e73806e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 6,
+      "meta": {
+        "rpc_payload": {
+          "version": 1,
+          "backend": "linux-memfd",
+          "directions": [
+            "request",
+            "result"
+          ],
+          "admission_generation": "g1",
+          "mapped_directions": []
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "handle budgets": {
+    "frame": "000000c4a6646b696e6468726573706f6e7365667265715f696407646d657461a26968616e646c655f69646868616e646c653a316b7270635f7061796c6f6164a46776657273696f6e017461646d697373696f6e5f67656e65726174696f6e62673167616374696f6e73a167636f6e74657874a2677265717565737419fde866726573756c7419fe4c716d61707065645f646972656374696f6e73806e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 7,
+      "meta": {
+        "handle_id": "handle:1",
+        "rpc_payload": {
+          "version": 1,
+          "admission_generation": "g1",
+          "actions": {
+            "context": {
+              "request": 65000,
+              "result": 65100
+            }
+          },
+          "mapped_directions": []
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "inline": {
+    "frame": "00000094a6646b696e646772657175657374667265715f696408646d657461a3626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746e6f70617175655f7061796c6f616458227b227270635f7061796c6f61645f726566223a22e699aee9809ae6ada3e69687227d656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 8,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context"
+      },
+      "opaque_payload": "7b227270635f7061796c6f61645f726566223a22e699aee9809ae6ada3e69687227d",
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "result hint": {
+    "frame": "00000083a6646b696e646772657175657374667265715f696409646d657461a3626f7066696e766f6b6566616374696f6e67636f6e746578746b7270635f7061796c6f6164a26776657273696f6e0166726573756c7419fe4c6e6f70617175655f7061796c6f6164427b7d656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 9,
+      "meta": {
+        "op": "invoke",
+        "action": "context",
+        "rpc_payload": {
+          "version": 1,
+          "result": 65100
+        }
+      },
+      "opaque_payload": "7b7d",
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "reference": {
+    "frame": "000000d4a6646b696e646772657175657374667265715f69640a646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e67726571756573747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 10,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "request",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "result reference": {
+    "frame": "000000c5a6646b696e6468726573706f6e7365667265715f69640b646d657461a26f7265706f727465645f656666656374694e4f5f4546464543546f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e66726573756c747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 11,
+      "meta": {
+        "reported_effect": "NO_EFFECT",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "result",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "dual": {
+    "frame": "000000d6a6646b696e646772657175657374667265715f69640c646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e67726571756573747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164427b7d656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 12,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "request",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": "7b7d",
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "wrong direction": {
+    "frame": "000000d3a6646b696e646772657175657374667265715f69640d646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e66726573756c747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 13,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "result",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "missing permission": {
+    "frame": "000000d3a6646b696e646772657175657374667265715f69640e646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e666566666563746f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e67726571756573747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 14,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "effect",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "request",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "stale": {
+    "frame": "000000d4a6646b696e646772657175657374667265715f69640f646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e67726571756573747461646d697373696f6e5f67656e65726174696f6e626730697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 15,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "request",
+          "admission_generation": "g0",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "unsupported version": {
+    "frame": "000000d4a6646b696e646772657175657374667265715f696410646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746f7270635f7061796c6f61645f726566a56776657273696f6e0269646972656374696f6e67726571756573747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e6774681a000111706e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 16,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context",
+        "rpc_payload_ref": {
+          "version": 2,
+          "direction": "request",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": 70000
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "bad length": {
+    "frame": "000000d0a6646b696e646772657175657374667265715f696411646d657461a4626f7066696e766f6b656668616e646c656868616e646c653a3166616374696f6e67636f6e746578746f7270635f7061796c6f61645f726566a56776657273696f6e0169646972656374696f6e67726571756573747461646d697373696f6e5f67656e65726174696f6e626731697265666572656e6365686f70617175653a37666c656e677468206e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "request",
+      "req_id": 17,
+      "meta": {
+        "op": "invoke",
+        "handle": "handle:1",
+        "action": "context",
+        "rpc_payload_ref": {
+          "version": 1,
+          "direction": "request",
+          "admission_generation": "g1",
+          "reference": "opaque:7",
+          "length": -1
+        }
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  },
+  "delivery failed": {
+    "frame": "00000108a6646b696e6468726573706f6e7365667265715f696412646d657461a76d696e766f636174696f6e5f69646c696e766f636174696f6e3a3770736574746c656d656e745f737461746569434f4d504c455445446d64697370617463685f666163746a444953504154434845446f6566666563745f65766964656e6365781850524f56494445525f5245504f525445445f4546464543546a63616c6c5f6572726f72f676706f6c6963795f616374696f6e5f7265717569726564f46f64656c69766572795f737461747573714d4553534147455f544f4f5f4c415247456e6f70617175655f7061796c6f6164f6656572726f72f66770726f66696c656c6d656368616e69736d2d6531",
+    "envelope": {
+      "kind": "response",
+      "req_id": 18,
+      "meta": {
+        "invocation_id": "invocation:7",
+        "settlement_state": "COMPLETED",
+        "dispatch_fact": "DISPATCHED",
+        "effect_evidence": "PROVIDER_REPORTED_EFFECT",
+        "call_error": null,
+        "policy_action_required": false,
+        "delivery_status": "MESSAGE_TOO_LARGE"
+      },
+      "opaque_payload": null,
+      "error": null,
+      "profile": "mechanism-e1"
+    }
+  }
+}

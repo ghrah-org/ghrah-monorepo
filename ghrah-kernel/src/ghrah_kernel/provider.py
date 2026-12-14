@@ -23,6 +23,14 @@ from .mapping_contract import (
 )
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
+from .rpc_payload import (
+    RPC_PAYLOAD,
+    VERSION,
+    declaration,
+    encode_inline,
+    provider_actions,
+    reference_error,
+)
 from .wire import MessageTooLarge
 
 type Effect = Literal["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"]
@@ -72,6 +80,7 @@ class Provider:
         close_handler: Callable[[str, str], Any] | None = None,
         map_handler: MapHandler | None = None,
         mapping_actions: dict[str, list[str]] | None = None,
+        rpc_payload_actions: dict[str, dict[str, list[str]]] | None = None,
     ) -> None:
         if not schemes or len({x["name"] for x in schemes}) != len(schemes):
             raise ValueError("Provider 必须声明不重名的方案")
@@ -83,6 +92,10 @@ class Provider:
         self.close_handler = close_handler
         self.map_handler = map_handler
         self.mapping_offer = None
+        self.payload_offer = None
+        if rpc_payload_actions is not None:
+            self.payload_offer = declaration("provider", actions=rpc_payload_actions)
+            provider_actions(self.payload_offer, schemes)
         if mapping_actions is not None:
             if map_handler is None:
                 raise ValueError("声明共享映射生产动作需要映射处理器")
@@ -166,8 +179,12 @@ class Provider:
                     error=ErrorRecord("PROVIDER_ERROR", str(exc)),
                 )
             try:
-                data = encode_envelope(reply)
-                if len(data) > self.endpoint.max_bytes:
+                try:
+                    limit = None
+                    if request.meta.get("op") == "invoke" and reply.error is None:
+                        limit = request.meta.get(RPC_PAYLOAD, {}).get("result")
+                    data = encode_inline(reply, self.endpoint.max_bytes, limit)
+                except MessageTooLarge:
                     reply = Envelope(
                         "response",
                         request.req_id,
@@ -191,6 +208,8 @@ class Provider:
             if meta.get("enrollment") != self.enrollment:
                 raise ProviderFault("ACCESS_DENIED", "启动注册凭证不匹配")
             result = {"schemes": self.schemes}
+            if self.payload_offer is not None:
+                result[RPC_PAYLOAD] = self.payload_offer
             if self.mapping_offer is not None:
                 result[SHARED_MAPPING] = self.mapping_offer
             return result, None
@@ -273,6 +292,21 @@ class Provider:
             if not isinstance(window, MappingWindow):
                 raise TypeError("映射 handler 必须返回 MappingWindow")
             return {"length": window.length, "eof": window.eof, "version": window.version}, None
+        if code := reference_error(request, "request"):
+            raise ProviderFault(code, "请求正文引用无效或未协商", effect="NO_EFFECT")
+        if RPC_PAYLOAD in meta:
+            budget = meta[RPC_PAYLOAD]
+            actions = (self.payload_offer or {}).get("actions", {}).get(spec["name"], {})
+            if (
+                "result" not in actions.get(action, ())
+                or not isinstance(budget, dict)
+                or budget.keys() != {"version", "result"}
+                or type(budget["version"]) is not int
+                or budget["version"] != VERSION
+                or type(budget["result"]) is not int
+                or budget["result"] < -1
+            ):
+                raise ProviderFault("INVALID_ARGUMENT", "结果预算无效", effect="NO_EFFECT")
         result = self.invoke_handler(context, action, decode_payload(request.opaque_payload))
         if inspect.isawaitable(result):
             result = await result

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { encode } from "cborg";
-import { decodeEnvelope, encodeFrame, envelope, MAX_FRAME, readFrames } from "../src/wire.mjs";
+import { decodeEnvelope, encodeFrame, envelope, MAX_FRAME, readFrames, referenceError } from "../src/wire.mjs";
 
 function fixture(path) {
   return JSON.parse(readFileSync(new URL(path, import.meta.url)));
@@ -10,7 +10,38 @@ function fixture(path) {
 
 const mappingPath = "../../contracts/kernel/shared-mapping/v1/";
 const mappingVectors = fixture(`${mappingPath}e1-vectors.json`);
-const vectors = { ...fixture("../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json"), ...mappingVectors };
+const rpcPath = "../../contracts/kernel/rpc-payload/v1/";
+const rpc = fixture(`${rpcPath}contract.json`);
+const cases = fixture(`${rpcPath}cases.json`);
+const vectors = {
+  ...fixture("../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json"),
+  ...mappingVectors, ...fixture(`${rpcPath}e1-vectors.json`),
+};
+
+test("普通调用保持内联，引用格式和预算与共同契约一致", () => {
+  assert.equal(rpc.frame_bytes, MAX_FRAME);
+  assert.deepEqual(rpc.mapped_directions, []);
+  for (const [name, { direction, allowed, error }] of Object.entries(cases.references)) {
+    const message = decodeEnvelope(Buffer.from(vectors[name].frame, "hex").subarray(4));
+    assert.equal(referenceError(message, direction, allowed, rpc.selection.admission_generation), error);
+    if (message.meta.rpc_payload_ref) assert.ok(referenceError(message, direction));
+  }
+  for (const { length, bytes } of cases.sizes) {
+    assert.equal(encode(new Uint8Array(length)).length, bytes);
+  }
+  for (const { size, first, second, mapped, expected } of cases.choices) {
+    const result = size <= Math.min(first, second) ? "inline" :
+      mapped ? "reference" : size > first ? "MESSAGE_TOO_LARGE" : "check_next";
+    assert.equal(result, expected);
+  }
+  for (const { caller, provider, action, directions } of cases.negotiation) {
+    const offer = vectors[caller].envelope.meta.rpc_payload;
+    const actor = vectors[provider]?.envelope.meta.rpc_payload;
+    const selected = offer?.versions.includes(rpc.version) && actor?.versions.includes(rpc.version)
+      ? offer.directions.filter(item => actor.actions.probe[action]?.includes(item)) : [];
+    assert.deepEqual(selected, directions);
+  }
+});
 
 test("共享映射的窗口、额度和结算向量与契约一致", () => {
   const contract = fixture(`${mappingPath}contract.json`);

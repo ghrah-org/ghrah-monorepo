@@ -32,6 +32,21 @@ export function envelope(kind, reqId, meta = {}, payload = null, error = null) {
   return { profile: PROFILE, kind, req_id: reqId, meta, opaque_payload: payload, error };
 }
 
+// 只核对引用格式与协商前提。当前 Node 端没有宿主交接能力。
+export function referenceError(message, direction, allowed = false, generation = null) {
+  if (!Object.hasOwn(message.meta, "rpc_payload_ref")) return null;
+  const ref = message.meta.rpc_payload_ref;
+  if (message.opaque_payload !== null || message.error !== null || !isRecord(ref) ||
+      Object.keys(ref).length !== 5 || !Number.isSafeInteger(ref.version) ||
+      ref.direction !== direction || !Number.isSafeInteger(ref.length) || ref.length < 0 ||
+      typeof ref.reference !== "string" || !ref.reference ||
+      typeof ref.admission_generation !== "string" || !ref.admission_generation) {
+    return "INVALID_ARGUMENT";
+  }
+  if (ref.version !== 1 || !allowed) return "NOT_SUPPORTED";
+  return ref.admission_generation === generation ? null : "STALE_REFERENCE";
+}
+
 export function encodeFrame(message) {
   const data = encode(checkEnvelope(message));
   if (data.length > MAX_FRAME) {

@@ -1,0 +1,191 @@
+{
+  "references": {
+    "reference": {
+      "direction": "request",
+      "allowed": true,
+      "error": null
+    },
+    "result reference": {
+      "direction": "result",
+      "allowed": true,
+      "error": null
+    },
+    "dual": {
+      "direction": "request",
+      "allowed": true,
+      "error": "INVALID_ARGUMENT"
+    },
+    "wrong direction": {
+      "direction": "request",
+      "allowed": true,
+      "error": "INVALID_ARGUMENT"
+    },
+    "missing permission": {
+      "direction": "request",
+      "allowed": false,
+      "error": "NOT_SUPPORTED"
+    },
+    "stale": {
+      "direction": "request",
+      "allowed": true,
+      "error": "STALE_REFERENCE"
+    },
+    "unsupported version": {
+      "direction": "request",
+      "allowed": true,
+      "error": "NOT_SUPPORTED"
+    },
+    "bad length": {
+      "direction": "request",
+      "allowed": true,
+      "error": "INVALID_ARGUMENT"
+    },
+    "inline": {
+      "direction": "request",
+      "allowed": true,
+      "error": null
+    }
+  },
+  "sizes": [
+    {
+      "length": 0,
+      "bytes": 1
+    },
+    {
+      "length": 1,
+      "bytes": 2
+    },
+    {
+      "length": 23,
+      "bytes": 24
+    },
+    {
+      "length": 24,
+      "bytes": 26
+    },
+    {
+      "length": 25,
+      "bytes": 27
+    },
+    {
+      "length": 255,
+      "bytes": 257
+    },
+    {
+      "length": 256,
+      "bytes": 259
+    },
+    {
+      "length": 257,
+      "bytes": 260
+    },
+    {
+      "length": 65535,
+      "bytes": 65538
+    },
+    {
+      "length": 65536,
+      "bytes": 65541
+    }
+  ],
+  "choices": [
+    {
+      "size": 20,
+      "first": 21,
+      "second": 22,
+      "mapped": false,
+      "expected": "inline"
+    },
+    {
+      "size": 21,
+      "first": 21,
+      "second": 22,
+      "mapped": true,
+      "expected": "inline"
+    },
+    {
+      "size": 22,
+      "first": 21,
+      "second": 22,
+      "mapped": true,
+      "expected": "reference"
+    },
+    {
+      "size": 22,
+      "first": 22,
+      "second": 21,
+      "mapped": true,
+      "expected": "reference"
+    },
+    {
+      "size": 22,
+      "first": 21,
+      "second": 22,
+      "mapped": false,
+      "expected": "MESSAGE_TOO_LARGE"
+    },
+    {
+      "size": 22,
+      "first": 22,
+      "second": 21,
+      "mapped": false,
+      "expected": "check_next"
+    },
+    {
+      "size": 0,
+      "first": -1,
+      "second": 2,
+      "mapped": false,
+      "expected": "MESSAGE_TOO_LARGE"
+    }
+  ],
+  "negotiation": [
+    {
+      "caller": "old hello",
+      "provider": "provider actions",
+      "action": "context",
+      "directions": []
+    },
+    {
+      "caller": "unknown version",
+      "provider": "provider actions",
+      "action": "context",
+      "directions": []
+    },
+    {
+      "caller": "unknown extension",
+      "provider": "provider actions",
+      "action": "context",
+      "directions": []
+    },
+    {
+      "caller": "budget hello",
+      "provider": null,
+      "action": "context",
+      "directions": []
+    },
+    {
+      "caller": "budget hello",
+      "provider": "provider actions",
+      "action": "context",
+      "directions": [
+        "request",
+        "result"
+      ]
+    },
+    {
+      "caller": "budget hello",
+      "provider": "provider actions",
+      "action": "effect",
+      "directions": [
+        "result"
+      ]
+    },
+    {
+      "caller": "budget hello",
+      "provider": "provider actions",
+      "action": "forbidden",
+      "directions": []
+    }
+  ]
+}

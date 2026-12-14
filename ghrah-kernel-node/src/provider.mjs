@@ -1,4 +1,4 @@
-import { envelope, isRecord, ProtocolError } from "./wire.mjs";
+import { envelope, isRecord, ProtocolError, referenceError } from "./wire.mjs";
 
 const EFFECTS = ["NO_EFFECT", "EFFECT_OCCURRED", "UNKNOWN"];
 
@@ -128,6 +128,8 @@ export class Provider {
     if (!scheme.actions.includes(meta.action)) {
       throw new ProviderFault("UNKNOWN_ACTION", "方案未声明该动作", "NO_EFFECT");
     }
+    const error = referenceError(request, "request");
+    if (error) throw new ProviderFault(error, "请求正文引用无效或未协商", "NO_EFFECT");
     const controller = new AbortController();
     this.#pending.set(meta.invocation_id, controller);
     try {

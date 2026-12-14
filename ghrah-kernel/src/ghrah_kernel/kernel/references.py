@@ -9,6 +9,7 @@ import math
 from collections import Counter
 from contextlib import contextmanager
 
+from .rpc_payload import handle_receipt
 from .tables import Handle, KernelFault
 
 
@@ -209,9 +210,11 @@ class References:
             "depth_left": child.depth_left,
         }
         if crossing:
-            target.events.put_nowait({"type": "handle_installed", **receipt})
+            event = {"type": "handle_installed", **receipt}
+            target.events.put_nowait(handle_receipt(self.kernel, target, child, obj, event))
             self.kernel.changed.set()
-        return receipt
+            return receipt
+        return handle_receipt(self.kernel, target, child, obj, receipt)
 
     def descendant(self, node, ancestors):
         while node is not None:
