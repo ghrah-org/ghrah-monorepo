@@ -13,15 +13,11 @@ MESSAGE_SCHEMA = (
         blocks TEXT NOT NULL DEFAULT '[]',
         kind TEXT NOT NULL CHECK (kind IN ('request', 'notification', 'response')),
         reply_to TEXT REFERENCES messages(message_id),
-        project_id TEXT,
-        room_id TEXT,
-        room_explicit_target INTEGER NOT NULL DEFAULT 0 CHECK (room_explicit_target IN (0, 1)),
         FOREIGN KEY (sender_id, sender_branch_id)
             REFERENCES action_chain_branches(agent_id, branch_id),
         CHECK ((kind = 'response') = (reply_to IS NOT NULL)),
         CHECK (sender_is_agent = (sender_branch_id IS NOT NULL)),
         CHECK (sender_is_agent OR sender_turn_id IS NULL),
-        CHECK ((project_id IS NULL) = (room_id IS NULL)),
         UNIQUE (sender_is_agent, sender_id, client_request_id),
         UNIQUE (message_id, reply_to, sender_id, sender_branch_id)
     )
@@ -59,7 +55,6 @@ MESSAGE_SCHEMA = (
         delivery_id TEXT NOT NULL UNIQUE REFERENCES deliveries(delivery_id)
     )
     """,
-    "CREATE INDEX room_message_scope ON messages(project_id, room_id)",
     "CREATE INDEX agent_delivery_queue ON deliveries(agent_id, state, sequence)",
     "CREATE INDEX branch_delivery_order ON deliveries(branch_id, sequence)",
     """CREATE UNIQUE INDEX processing_delivery ON deliveries(agent_id, branch_id)

@@ -28,6 +28,8 @@ from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
 from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
 from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
+from ghrah_core.message_management import ACTIONS as MESSAGE_ACTIONS
+from ghrah_core.message_management import COMMIT, MessageProvider
 from ghrah_core.model import ChatModel
 
 from . import room_model_assets
@@ -40,18 +42,16 @@ from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
 from .project_message_tool import DirectedMessageTool
 from .room_messages import ACTIONS as ROOM_ACTIONS
-from .room_messages import CONTRACT as ROOM_CONTRACT
-from .room_messages import SCHEME as ROOM_SCHEME
 from .room_messages import RoomMessages
 from .workspace_publication import workspace_definitions
 
-_SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS)
+_SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS) | {COMMIT}
 SCHEMES = [
     ABILITY_SCHEME,
     {
-        "name": ROOM_SCHEME,
-        "contract": ROOM_CONTRACT,
-        "actions": [*ROOM_ACTIONS, room_model_assets.ACTION],
+        "name": "message",
+        "contract": "ghrah.core.message/v1",
+        "actions": [*MESSAGE_ACTIONS, *ROOM_ACTIONS, room_model_assets.ACTION],
     },
     {
         "name": "agent",
@@ -95,6 +95,7 @@ async def run() -> None:
                 return {**core_tools(runtime, library), DIRECTED_SEND: directed.send}
 
             abilities = AbilityManagement(core, config, builtin_handlers)
+            messages = MessageProvider(core)
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
             model_inputs = ProjectModelInputs(core)
@@ -185,6 +186,8 @@ async def run() -> None:
                         )(arguments)
                     if action == room_model_assets.ACTION:
                         return await assets.read(context.caller_domain_id, arguments)
+                    if action in MESSAGE_ACTIONS:
+                        return messages.invoke(context.principal, action, arguments)
                     if action in ROOM_ACTIONS:
                         return room_messages.invoke(action, arguments)
                     if action in AGENT_ACTIONS:

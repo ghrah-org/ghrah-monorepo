@@ -9,8 +9,8 @@ from ghrah.agents.management import AgentManagement
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.message_management import MessageProvider
 from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
-from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
@@ -26,17 +26,17 @@ from ghrah_subject.template_store import Templates
 class LocalCoreCaller:
     """测试使用同一个 Core Provider 的业务分发，并模拟传输回执。"""
 
-    def __init__(self, agents):
-        self._agents = agents
+    def __init__(self, messages):
+        self._messages = messages
 
     async def open(self, path, *, actions):
-        assert path == "/scheme/agent/default"
+        assert path == "/scheme/message/default"
         return actions[0]
 
     async def invoke(self, handle, action, arguments, *, deadline):
         assert handle == action
         try:
-            result = self._agents.invoke(action, arguments)
+            result = self._messages.invoke(SUBJECT_PRINCIPAL, action, arguments)
         except CoreError as exc:
             return CallResult(
                 "call",
@@ -68,7 +68,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         open_core(tmp_path / "core.db") as core,
         closing(AbilityLibrary(core, None, core_tools)) as abilities,
     ):
-        caller = LocalCoreCaller(ProjectAgents(core, abilities))
+        caller = LocalCoreCaller(MessageProvider(core))
         protocol = ProjectProtocol(
             db,
             data_dir=tmp_path,

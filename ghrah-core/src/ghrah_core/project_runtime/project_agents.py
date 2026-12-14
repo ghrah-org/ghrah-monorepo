@@ -15,9 +15,8 @@ from ghrah_kernel.provider import ProviderResult
 from ghrah_core.ability_management.ability_api import AbilityApi
 
 from .agent_manager import AgentManager
-from .agent_messages import AgentMessages
 from .branch_graph import branch_cursor
-from .contracts import CORE_GET, CORE_MANAGED_SEND, CORE_SEND, SUBJECT_PRINCIPAL
+from .contracts import SUBJECT_PRINCIPAL
 from .manager_contract import (
     BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
@@ -33,9 +32,6 @@ ACTIONS = (
     *MANAGER_ACTIONS,
     BRANCH_DEFAULT,
     BRANCH_DIRECTORY,
-    CORE_SEND,
-    CORE_GET,
-    CORE_MANAGED_SEND,
 )
 
 
@@ -57,7 +53,6 @@ class ProjectAgents:
         scheduler: AgentScheduler | None = None,
     ) -> None:
         self._core = core
-        messages = AgentMessages(core)
         self._handlers = {
             "project_agent_model": self.model,
             "project_agent_usage": self.usage,
@@ -65,13 +60,6 @@ class ProjectAgents:
         }
         self._handlers.update(
             AgentManager(core, abilities or AbilityApi(core, library), scheduler).handlers()
-        )
-        self._handlers.update(
-            {
-                CORE_SEND: messages.send,
-                CORE_GET: messages.get,
-                CORE_MANAGED_SEND: messages.send_managed,
-            }
         )
         self._handlers[BRANCH_DIRECTORY] = self.branch_directory
 

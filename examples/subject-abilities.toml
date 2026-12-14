@@ -198,8 +198,8 @@ actions = ["catalog_list", "agent_create", "agent_get", "agent_configure", "agen
     "agent_execution_configure",
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "agent_branch_create", "project_agent_branch_transcript",
-    "project_agent_message_send", "project_agent_message_get",
-    "project_agent_managed_message_commit",
+    "message_send_from", "message_get_sent",
+    "message_commit_managed",
 ]
 
 [[access]]

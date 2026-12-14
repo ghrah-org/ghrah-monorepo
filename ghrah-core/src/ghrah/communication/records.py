@@ -53,15 +53,6 @@ class BranchTarget:
 
 
 @dataclass(frozen=True, slots=True)
-class RoomTarget:
-    """Room 成员本次解析出的分支，区分默认路由与显式选择。"""
-
-    agent_id: str
-    branch_id: str
-    explicit: bool = False
-
-
-@dataclass(frozen=True, slots=True)
 class MessageRecord:
     """消息的来源、原始文本和可选的回复引用。"""
 

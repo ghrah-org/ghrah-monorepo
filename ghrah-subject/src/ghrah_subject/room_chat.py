@@ -3,6 +3,7 @@
 import sqlite3
 
 from ghrah.agents.ask import ASK_KIND
+from ghrah_core.message_management import MOUNT as CORE
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
@@ -22,7 +23,6 @@ RESPOND = "room_human_input_respond"
 SET_DEFAULT = "room_member_set_default_branch"
 ARCHIVE = "room_chat_archive_history"
 ACTIONS = (SEND, READ, SET_DEFAULT, ARCHIVE, RESPOND)
-CORE = "/scheme/message/project-room"
 
 
 def browser_routes(
@@ -102,23 +102,37 @@ class RoomChat:
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         allow_new = active and not (project["archived"] or room["archived"])
-        result = await call_message_port(
-            self._caller,
-            context,
-            CORE,
-            "room_message_append",
-            {
-                "project_id": project_id,
-                "room_id": room_id,
-                "agent_id": agent_id,
-                "branch_id": selected,
-                "explicit": branch_id is not None,
-                "client_request_id": client_request_id,
-                "text": text,
-                **({"blocks": blocks} if blocks is not None else {}),
-                "allow_new": allow_new,
-            },
+        selected, reserved = self._rooms.prepare_turn(
+            client_request_id,
+            room_id,
+            agent_id,
+            selected,
+            explicit=branch_id is not None,
+            allow_new=allow_new,
         )
+        try:
+            result = await call_message_port(
+                self._caller,
+                context,
+                CORE,
+                "room_message_append",
+                {
+                    "project_id": project_id,
+                    "room_id": room_id,
+                    "agent_id": agent_id,
+                    "branch_id": selected,
+                    "client_request_id": client_request_id,
+                    "text": text,
+                    **({"blocks": blocks} if blocks is not None else {}),
+                    "allow_new": allow_new,
+                },
+            )
+        except ProviderFault as exc:
+            if reserved and exc.effect == "NO_EFFECT":
+                self._rooms.discard_turn(client_request_id)
+            if exc.code == "TARGET_READ_ONLY":
+                raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收新消息") from exc
+            raise
 
         deliveries = result.value.get("deliveries") if isinstance(result.value, dict) else None
         if (
@@ -128,7 +142,9 @@ class RoomChat:
         ):
             raise ProviderFault("CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试")
         try:
-            self._rooms.record_turn(room_id, agent_id, deliveries[0])
+            self._rooms.record_turn(
+                client_request_id, result.value.get("message_id"), deliveries[0]
+            )
         except SubjectError as exc:
             raise ProviderFault(
                 "CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试"

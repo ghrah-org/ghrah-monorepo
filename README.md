@@ -149,11 +149,29 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 1. 调用 `agent_create`，例如提交 `{"request_id":"one","name":"助手"}`。同一调用者重试原请求会得到原 `agent_id`。纯文本对话需要给 Agent 授予 `ghrah.core@0.1.0/conversation`。创建时附带能力需要 `ability_grant` 权限，指定默认工具别名还需要 `ability_bind`。
 2. 调用 `agent_get` 读取配置版本和主分支。`agent_configure` 修改新分支的默认值，已有分支用 `agent_branch_configuration` 读取当前头，再用 `agent_branch_configure` 显式更新。
-3. 调用 `agent_start`，传入 `agent_id`、新的 `instance_id` 和以 `config_revision` 为值的 `expected_revision`。Core 开始处理待办。停止时将同一对身份传给 `agent_stop`。普通消息的外部投递还未接入这项服务。
+3. 调用 `agent_start`，传入 `agent_id`、新的 `instance_id` 和以 `config_revision` 为值的 `expected_revision`。Core 开始处理待办。停止时将同一对身份传给 `agent_stop`。
+
+### 普通宿主怎样投递消息
+
+给宿主授予 `message_send` 和 `message_get`，打开 `/scheme/message/default`。从 `agent_get` 取出自己的 Agent ID 和默认分支 ID，替换下例中的两个占位值，再调用 `message_send`。
+
+```json
+{
+  "client_request_id": "morning-1",
+  "targets": [{"agent_id": "<agent_id>", "branch_id": "<default_branch_id>"}],
+  "blocks": [{"type": "text", "text": "整理今日待办"}]
+}
+```
+
+默认发送请求，需要通知时加上 `"kind": "notification"`。也可用 `text` 代替 `blocks`。一次可提交 1 到 32 个不同的分支，所有目标一起受理。重复请求请保留原请求号、内容和目标顺序。Agent 可以在投递后再启动。
+
+向 `message_get` 传入返回的 `message_id` 查询投递进度。单个目标的回复在 `turn.reply` 中。批量投递时，再传一个 `deliveries` 中的 `delivery_id` 查看该轮正文和回复。只有原发送者可以读取这条消息。
+
+### Subject 项目与数据库
 
 项目应用仍通过 Subject 的 `/scheme/project/default` 管理 Agent。Subject 保存项目归属、模板版本和显示名称，并通过 `/scheme/agent/default` 创建和配置 Agent。项目工作进程由 Init 启停。Core、Subject、服务管理器和发行清单需要配套使用。
 
-v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v37，Subject 项目库使用 v12。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
+v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v38，Subject 项目库使用 v13。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
 
 - 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
@@ -161,7 +179,7 @@ v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v37，Subject 项�
 
 `examples/core-minimal/distribution.toml` 目前仍使用待退役的单 Agent 入口 `ghrah_core.runtime`。它和项目中的 Agent 共用调度器，单 Agent 串行运行仅使用一个执行槽。目标是让普通宿主和 Subject 使用同一个通用运行时入口。
 
-现有单 Agent 调用方可按以下方式访问。通过 `/scheme/agent/default` 打开分支和查询轮次，通过 `/scheme/ability/default` 登记执行器、授权和绑定工具，通过 `/scheme/message/default` 提交消息和答复。调用 `run_turn` 时提供 `branch_id`、`request_id`，以及 `text` 或 `blocks` 其中之一。例如 `"blocks": [{"type":"text","text":"检查进度"}]`。重试时保持原有内容和分支不变。
+以下动作仅用于待退役的单 Agent 入口。通过 `/scheme/agent/default` 打开分支和查询轮次，通过 `/scheme/ability/default` 登记执行器、授权和绑定工具，通过 `/scheme/message/default` 提交消息和答复。调用 `run_turn` 时提供 `branch_id`、`request_id`，以及 `text` 或 `blocks` 其中之一。例如 `"blocks": [{"type":"text","text":"检查进度"}]`。重试时保持原有内容和分支不变。
 
 在没有 Subject、Room 和 Observer 的环境中也能使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/message/default` 按分支和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
 

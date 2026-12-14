@@ -15,7 +15,6 @@ from ghrah.agents.turn_tool_policies import TurnToolPolicies
 from ghrah.chat.actor import MAX_REPLY_BYTES, Message
 from ghrah.communication.acceptance import (
     MessageAcceptance,
-    MessageTarget,
     Sender,
     require_branch,
 )
@@ -42,8 +41,8 @@ from ghrah.communication.records import (
     RoomAddress,
     TurnRecord,
 )
-from ghrah.communication.room_history import archive_history, history_bounds
-from ghrah.communication.submission import Submission
+from ghrah.communication.room_history import archive_history, history_bounds, link_message
+from ghrah.communication.submission import InputError, Submission
 from ghrah.communication.turn_control import TurnControl, interrupt, require_claim, require_head
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
@@ -76,23 +75,36 @@ class MessageService:
     def accept_external_many(
         self,
         sender_id: str,
-        targets: Sequence[MessageTarget],
+        targets: Sequence[BranchTarget],
         submission: Submission,
         *,
+        kind: MessageKind = MessageKind.REQUEST,
         room: RoomAddress | None = None,
         allow_new: bool = True,
     ) -> MessageBatchReceipt:
-        """原子受理一个外部请求及宿主核定的全部接收目标。"""
+        """只向明确的 Agent 分支投递。已有 Room 读端所需的关联随投递一起提交。"""
         identifier(sender_id, "外部发送者标识")
+        if room is None and any(block.type != "text" for block in submission.blocks):
+            raise InputError("INVALID_ARGUMENT", "附件引用需要已验证的来源")
         with transaction(self._db):
-            return self._acceptance.accept(
-                Sender(sender_id),
-                tuple(targets),
-                submission,
-                MessageKind.REQUEST,
-                room,
-                allow_new=allow_new,
+            receipt = self._acceptance.accept(
+                Sender(sender_id), tuple(targets), submission, kind, allow_new=allow_new
             )
+            return link_message(self._db, receipt, room)
+
+    def external_message(self, sender_id: str, message_id: str) -> tuple[TurnRecord, ...]:
+        """仅向原外部发送者返回该条消息的投递与回复。"""
+        identifier(sender_id, "外部发送者标识")
+        identifier(message_id, "消息标识")
+        rows = self._db.execute(
+            TURN_VIEW
+            + """ WHERE m.sender_is_agent = 0 AND m.sender_id = ?
+                         AND m.message_id = ? ORDER BY d.sequence""",
+            (sender_id, message_id),
+        ).fetchall()
+        if not rows:
+            raise CoreError("MESSAGE_NOT_FOUND", "没有该调用者发出的消息")
+        return tuple(turn_record(row) for row in rows)
 
     def send_from(
         self,
@@ -104,6 +116,8 @@ class MessageService:
         allow_new: bool = True,
     ) -> MessageBatchReceipt:
         """从已领取轮次确定发信的分支与轮次，并向确切分支投递。"""
+        if any(block.type != "text" for block in submission.blocks):
+            raise InputError("INVALID_ARGUMENT", "附件引用需要已验证的来源")
         with transaction(self._db):
             turn = self.require_claim(claim)
             delivery = turn.delivery

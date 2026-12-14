@@ -28,7 +28,7 @@ _REQUESTS = """SELECT h.*, d.agent_id, d.delivery_id, d.state,
                FROM human_input_requests h
                JOIN turns t ON t.turn_id = h.turn_id
                JOIN deliveries d USING (delivery_id)
-               JOIN messages m ON m.message_id = d.message_id
+               LEFT JOIN room_message_links m ON m.message_id = d.message_id
                JOIN managed_tool_calls c
                    ON c.turn_id = h.turn_id AND c.model_step = h.model_step
                                             AND c.position = h.position"""

@@ -26,20 +26,22 @@ from ghrah.persistence.database import read_snapshot
 _TURN_FIELDS = """
 d.*, t.turn_id, m.sender_id, m.sender_is_agent,
        m.sender_branch_id, m.sender_turn_id,
-       m.client_request_id, m.text, m.kind, m.project_id, m.room_id, m.blocks,
-       m.room_explicit_target, p.mode AS pause_mode,
+       m.client_request_id, m.text, m.kind, link.project_id, link.room_id, m.blocks,
+       p.mode AS pause_mode,
        r.message_id AS reply_id, r.text AS reply_text, r.sender_turn_id AS reply_turn_id
 """
 _TURN_JOINS = """
 FROM deliveries d
 JOIN turns t ON t.delivery_id = d.delivery_id
 JOIN messages m ON m.message_id = d.message_id
+LEFT JOIN room_message_links link ON link.message_id = d.message_id
 LEFT JOIN messages r ON r.message_id = d.reply_message_id
 LEFT JOIN turn_pauses p ON p.delivery_id = d.delivery_id AND p.generation = d.execution_generation
 """
 TURN_VIEW = "SELECT " + _TURN_FIELDS + _TURN_JOINS
 _HISTORY_FROM = """
     FROM deliveries d JOIN messages m ON m.message_id = d.message_id
+    LEFT JOIN room_message_links link ON link.message_id = d.message_id
     JOIN messages r ON r.message_id = d.reply_message_id
     WHERE d.branch_id = ? AND d.sequence > ? AND d.sequence <= ? AND d.state = 'completed'
 """
@@ -140,7 +142,7 @@ def _branch_dialogue(
     db: sqlite3.Connection, branch_id: str, covered: int, upper: int
 ) -> Iterator[tuple[int, tuple[Message, Message]]]:
     query = (
-        "SELECT d.sequence, m.text, m.blocks, m.project_id, m.room_id, r.text AS reply "
+        "SELECT d.sequence, m.text, m.blocks, link.project_id, link.room_id, r.text AS reply "
         + _HISTORY_FROM
         + " ORDER BY d.sequence"
     )
@@ -283,7 +285,7 @@ def recent_turns(
     query = TURN_VIEW + " WHERE (? IS NULL OR d.sequence < ?) AND d.sequence > ?"
     arguments = (before, before, after)
     if room is not None:
-        query += " AND m.project_id = ? AND m.room_id = ?"
+        query += " AND link.project_id = ? AND link.room_id = ?"
         arguments += (room.project_id, room.room_id)
     if target is not None:
         query += " AND d.agent_id = ?"
@@ -342,10 +344,10 @@ def room_tool_statuses(
            JOIN managed_tool_calls c ON c.turn_id = page.value
            JOIN turns t ON t.turn_id = c.turn_id
            JOIN deliveries d USING (delivery_id)
-           JOIN messages m ON m.message_id = d.message_id
+           JOIN room_message_links link ON link.message_id = d.message_id
            LEFT JOIN managed_message_effects effect ON effect.turn_id = c.turn_id
                 AND effect.model_step = c.model_step AND effect.position = c.position
-           WHERE m.project_id = ? AND m.room_id = ?
+           WHERE link.project_id = ? AND link.room_id = ?
            ORDER BY c.turn_id, c.model_step, c.position""",
         (json.dumps(turn_ids), room.project_id, room.room_id),
     )
