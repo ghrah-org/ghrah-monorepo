@@ -92,7 +92,7 @@ class Processes:
             finally:
                 await endpoint.aclose()
                 if os.name == "nt":
-                    process.close()
+                    await asyncio.to_thread(process.close)
             raise
         self.domains[domain.domain_id] = domain
         domain.peer.event_handler = lambda message: self.kernel.events.receive(
@@ -161,7 +161,8 @@ class Processes:
     async def _monitor(self, domain: Domain) -> None:
         domain.exit_code = await domain.process.wait()
         if os.name == "nt":
-            domain.process.close()
+            # Job 回收会同步等待进程句柄，放到线程里避免阻塞内核事件循环。
+            await asyncio.to_thread(domain.process.close)
         domain.reaped = True
         self.kernel.events.domain_closed(domain.domain_id)
         self.kernel.streams.domain_closed(domain.domain_id)
