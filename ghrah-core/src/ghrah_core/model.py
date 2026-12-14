@@ -121,6 +121,7 @@ class ChatExecution(RunExecution[ChatModel]):
     async def compact(self, lease: BranchCompactionLease) -> None:
         """压缩同样遵循领取时的端点和超时。"""
         model = self._model.configured(
-            lease.model_endpoint, lease.model_options, lease.communication_timeout
+            *lease.model_options.compaction_target(lease.model_endpoint),
+            lease.communication_timeout,
         )
         await self._core.branch_compactions.compact(lease, model)

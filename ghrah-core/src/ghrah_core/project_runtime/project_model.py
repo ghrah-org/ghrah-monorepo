@@ -102,14 +102,10 @@ class ProjectTextModel:
         *,
         step_timeout: float | None = None,
     ) -> ProjectTextModel:
-        """以同一端点修订运行独立摘要请求。"""
+        """按分支摘要配置创建独立请求，保留当前项目的模型访问路径。"""
         selected = options or self._options or ModelOptions()
         return self._with_options(
-            endpoint,
-            ModelOptions(
-                context_window_tokens=selected.context_window_tokens,
-                max_output_tokens=selected.max_output_tokens,
-            ),
+            *selected.compaction_target(endpoint),
             step_timeout=self._step_timeout if step_timeout is None else step_timeout,
         )
 
@@ -249,7 +245,7 @@ class ProjectTextModel:
         diagnostic = result.get("diagnostic")
         return MeteredReply(
             call_id,
-            endpoint if isinstance(endpoint, str) and len(endpoint) <= 128 else None,
+            endpoint if isinstance(endpoint, str) and len(endpoint) <= 256 else None,
             model_name if isinstance(model_name, str) and len(model_name) <= 256 else None,
             text,
             error

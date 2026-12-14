@@ -90,6 +90,7 @@ const AgentDefaultConfiguration = defineComponent({
           core.model_endpoint && modelNames && !modelNames.includes(core.model_endpoint) &&
             h("p", "当前端点不在可选目录中。请核对端点名称与接口格式。"),
           h(ModelOptionFields, {
+            endpointList: listId,
             options: core.model_options, profile: core.endpoint_profile, editable: props.editable,
             source: "新建空白分支时采用这些默认值。",
           }),

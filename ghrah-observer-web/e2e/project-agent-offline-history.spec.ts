@@ -189,6 +189,17 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
 
     await configuration.getByLabel("上下文窗口覆盖（Token）").fill("1050000");
     await configuration.getByLabel("输出上限覆盖（Token）").fill("128000");
+    await configuration.getByLabel("摘要模型", { exact: true }).fill("summary-model");
+    await configuration.getByLabel("摘要输出上限（Token）").fill("4096");
+    const threshold = configuration.getByLabel("自动压缩阈值（%）");
+    await threshold.fill("101");
+    await configuration.getByLabel("摘要触发时机").selectOption("manual");
+    await expect(threshold).toHaveValue("");
+    await configuration.getByLabel("摘要触发时机").selectOption("auto");
+    await threshold.fill("77");
+    await configuration.getByLabel("摘要触发时机").selectOption("manual");
+    await expect(configuration.getByLabel("自动压缩阈值（%）")).toBeHidden();
+    await configuration.getByLabel("摘要触发时机").selectOption("overflow");
     await configuration.getByLabel("模型步骤超时（秒，-1 为不限时）").fill("75");
     const advanced = configuration.getByText("高级采样设置", { exact: true });
     await expect(configuration.getByLabel("温度", { exact: true })).toBeHidden();
@@ -199,7 +210,11 @@ test("AgentManager 浏览离线 ActionChain 并管理 Room 分支", async ({ pag
       await project("project-agent-branch-configuration", branch)
     ).configuration).toMatchObject({
       communication_timeout: 75,
-      model_options: { context_window_tokens: 1_050_000, max_output_tokens: 128_000, temperature: 0.4 },
+      model_options: {
+        context_window_tokens: 1_050_000, max_output_tokens: 128_000, temperature: 0.4,
+        compaction_model_endpoint: "summary-model", compaction_max_output_tokens: 4096,
+        compaction_mode: "overflow", compaction_threshold: 77,
+      },
     });
 
     await expect(canvas.getByRole("button", { name: "请求模型", exact: true })).toHaveCount(0);

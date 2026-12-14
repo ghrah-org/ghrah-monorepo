@@ -54,12 +54,14 @@ class TurnBudget:
         observations = self._compactions.observations
         observations.record_budget(claim, budget)
         factory = getattr(model, "for_compaction", None)
-        threshold = claim.configuration.configuration.model_options.compaction_threshold
-        if (
-            not frozen
-            and callable(factory)
-            and budget.near_limit(threshold or COMPACTION_WATERMARK)
-        ):
+        options = claim.configuration.configuration.model_options
+        if options.compaction_mode == "overflow":
+            triggered = not budget.fits_ipc or budget.fits_model_context is False
+        else:
+            triggered = options.compaction_mode != "manual" and budget.near_limit(
+                options.compaction_threshold or COMPACTION_WATERMARK
+            )
+        if not frozen and callable(factory) and triggered:
             texts = tuple(item for item in state.inputs if isinstance(item, Message))
             structured = bool(tools) or len(texts) != len(state.inputs)
             if (structured or changing) and managed and state.uncompressed_history is not None:
@@ -86,6 +88,22 @@ class TurnBudget:
         if budget.fits_model_context is False:
             raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
 
+    @staticmethod
+    async def _summary_model(
+        execution: _Execution, signal: TurnSignal, factory: Callable[[str | None], ToolModel]
+    ) -> tuple[ToolModel, str | None]:
+        config = execution.claim.configuration.configuration
+        model = factory(config.model_endpoint)
+        prepare = getattr(model, "prepare", None)
+        if not callable(prepare):
+            return model, None
+        # 同一轮的多批摘要共用一次端点探测。独立端点不能借用对话修订。
+        endpoint = config.model_options.compaction_model_endpoint
+        expected = (
+            execution.state.endpoint_revision if endpoint in (None, config.model_endpoint) else None
+        )
+        return model, await signal.work(prepare(expected))
+
     async def _compact_text(
         self,
         execution: _Execution,
@@ -99,6 +117,7 @@ class TurnBudget:
         observations = self._compactions.observations
         observations.record_automatic(claim, "running")
         try:
+            model, revision = await self._summary_model(execution, signal, factory)
             preview = None
             previous = budget
             while True:
@@ -106,9 +125,9 @@ class TurnBudget:
                     self._compactions.preview_for_turn(
                         claim,
                         execution.head,
-                        factory(claim.configuration.configuration.model_endpoint),
+                        model,
                         inputs,
-                        state.endpoint_revision,
+                        revision,
                         preview,
                     )
                 )
@@ -156,14 +175,14 @@ class TurnBudget:
         previous = budget
         replacements = []
         try:
+            model, _ = await self._summary_model(execution, signal, factory)
             while True:
                 result = await signal.work(
                     compress_managed_history(
                         claim,
                         prefix,
                         inputs,
-                        factory(claim.configuration.configuration.model_endpoint),
-                        state.endpoint_revision,
+                        model,
                         self._usage,
                     )
                 )

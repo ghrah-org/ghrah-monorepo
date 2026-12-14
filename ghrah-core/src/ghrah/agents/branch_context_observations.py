@@ -27,6 +27,8 @@ class BranchContextObservations:
 
     def record_budget(self, claim: DeliveryClaim, budget: ModelInputBudget) -> None:
         """保存有效领取最近一次实际组装的预算。"""
+        config = claim.configuration.configuration
+        options = config.model_options
         self._db.execute(
             """INSERT INTO branch_context_observations (
                    branch_id, encoded_bytes, ipc_limit_bytes, estimated_input_tokens,
@@ -45,9 +47,10 @@ class BranchContextObservations:
             (
                 claim.turn.delivery.branch_id,
                 *(getattr(budget, field) for field in _BUDGET_FIELDS),
-                claim.configuration.configuration.model_endpoint,
-                claim.configuration.configuration.model_options.compaction_threshold
-                or COMPACTION_WATERMARK,
+                config.model_endpoint,
+                (options.compaction_threshold or COMPACTION_WATERMARK)
+                if options.compaction_mode in (None, "auto")
+                else None,
             ),
         )
 

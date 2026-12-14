@@ -28,6 +28,9 @@ const automaticStates = {
 
 const reasons: Readonly<Record<string, string>> = {
   NO_COMPRESSIBLE_HISTORY: "没有可压缩的历史",
+  SUMMARY_INPUT_TOO_LARGE: "最早的待压缩内容超过摘要模型窗口或传输预算",
+  MODEL_INCOMPLETE: "摘要未生成完整，请检查摘要输出上限",
+  MODEL_CONFIGURATION_UNAVAILABLE: "无法使用当前摘要模型配置",
   SUMMARY_OVER_BUDGET: "摘要仍超出输入预算",
   SUMMARY_NOT_SHORTER: "摘要未缩短输入",
   CONTEXT_INTERRUPTED: "原轮次已暂停或结束",
@@ -137,7 +140,7 @@ export const BranchCompaction = defineComponent({
         current?.budget ? budgetView(current.budget) : h("p", { class: "ac-muted" }, "暂无上下文占用估算"),
         renderUsage("本分支实际对话", current?.usage.dialogue),
         renderUsage("本分支实际压缩", current?.usage.compaction),
-        current?.request?.state === "failed" && notice(`分支压缩未完成（${current.request.error}）。`),
+        current?.request?.state === "failed" && notice(`分支压缩未完成（${reasons[current.request.error ?? ""] ?? current.request.error}）。`),
         notice(command.error.value),
         notice(readError.value),
         readError.value && h("button", { type: "button", onClick: read }, "重新读取压缩进度"),

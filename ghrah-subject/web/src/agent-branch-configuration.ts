@@ -158,6 +158,7 @@ export const BranchConfigurationEditor = defineComponent({
             readonly: !props.editable, defaultValue: snapshot.configuration.communication_timeout,
           })]),
           h(ModelOptionFields, {
+            endpointList: listId,
             options: snapshot.configuration.model_options, profile: snapshot.endpointProfile,
             editable: props.editable, source: snapshot.source,
           }),

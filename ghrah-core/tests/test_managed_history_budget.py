@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import input_wire
 from ghrah.agents.turn_budget import TurnBudget
 from ghrah.agents.turn_signal import TurnSignal
@@ -31,7 +32,7 @@ async def test_remaining_history_can_be_compacted_again_after_a_large_tool_resul
     messages.require_claim.return_value.delivery.pause_mode = None
     service = TurnBudget(messages, Mock(), Mock())
     claim = Mock()
-    claim.configuration.configuration.model_options.compaction_threshold = 85
+    claim.configuration.configuration.model_options = ModelOptions(compaction_threshold=85)
     history = [
         message
         for n in range(28)

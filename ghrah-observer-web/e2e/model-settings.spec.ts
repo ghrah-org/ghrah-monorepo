@@ -128,6 +128,7 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
 
     await settings.getByRole("tab", { name: "能力表" }).click();
     const { items: [profile] } = await post("agentconf/capability-list", { model_type: "llm" });
+    const { capabilities: limits } = await post("agentconf/capability-get", { model_key: profile.model_key });
     await settings.getByLabel("搜索能力档案").fill(profile.model_key);
     await settings.getByRole("button", { name: profile.model_key, exact: true }).click();
     const capabilities = settings.getByRole("dialog", { name: "能力表详情" });
@@ -193,14 +194,27 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await page.getByRole("button", { name: "模型接线项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "模型接线 Agent", exact: true }).click();
-    await expect(page.getByLabel("模型端点")).toHaveValue(endpointName);
-    await expect(page.locator("datalist option")).toHaveAttribute("value", endpointName);
-    await page.getByLabel("模型端点").fill(unsupported.name);
-    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
-    await expect(page.getByText("当前端点不在可选目录中。", { exact: false })).toBeVisible();
-    await page.getByLabel("模型端点").fill(endpointName);
-    await page.getByRole("button", { name: "保存新分支默认配置" }).click();
-    await expect(page.getByText("当前端点不在可选目录中。", { exact: false })).toBeHidden();
+    const defaults = page.locator("details").filter({ has: page.getByText("Agent 模型默认值", { exact: true }) });
+    await expect(defaults).toBeVisible();
+    if (!await defaults.getByLabel("模型端点", { exact: true }).isVisible()) {
+      await defaults.getByText("Agent 模型默认值", { exact: true }).click();
+    }
+    await expect(defaults.getByLabel("模型端点")).toHaveValue(endpointName);
+    await expect(defaults.locator("datalist option")).toHaveAttribute("value", endpointName);
+    await defaults.getByLabel("摘要模型", { exact: true }).fill(endpointName);
+    await defaults.getByLabel("摘要输出上限（Token）").fill("8192");
+    await defaults.getByLabel("自动压缩阈值（%）").fill("80");
+    await defaults.getByLabel("模型端点").fill(unsupported.name);
+    await defaults.getByRole("button", { name: "保存新分支默认配置" }).click();
+    await expect(defaults.getByText("当前端点不在可选目录中。", { exact: false })).toBeVisible();
+    expect((await project("project-agent-get", scope)).core.model_options).toMatchObject({
+      compaction_model_endpoint: endpointName, compaction_max_output_tokens: 8192, compaction_threshold: 80,
+    });
+    await defaults.getByLabel("摘要模型", { exact: true }).fill("");
+    await defaults.getByLabel("模型端点").fill(endpointName);
+    await defaults.getByRole("button", { name: "保存新分支默认配置" }).click();
+    await expect(defaults.getByText("当前端点不在可选目录中。", { exact: false })).toBeHidden();
+    expect((await project("project-agent-get", scope)).core.model_options).not.toHaveProperty("compaction_model_endpoint");
     await entry.click();
     await page.getByRole("menuitem", { name: "模型与 MCP 管理" }).click();
 
@@ -235,7 +249,10 @@ test("模型设置、Project Agent 启动与受管对话共用 Agentconf 端点"
     await expect(page.getByRole("log", { name: "对话记录" }).getByText("本地模型回复")).toBeVisible();
     expect(calls).toEqual([{
       url: "/v1/chat/completions", authorization: "Bearer " + secret,
-      payload: { model: "fixture-model", messages: [{ role: "user", content: "接线校验" }] },
+      payload: {
+        model: "fixture-model", messages: [{ role: "user", content: "接线校验" }],
+        max_completion_tokens: Math.min(Math.floor(limits.max_context_length / 4), limits.max_output_length ?? 2048),
+      },
     }]);
   } finally {
     try {
