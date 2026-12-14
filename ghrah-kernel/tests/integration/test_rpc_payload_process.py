@@ -117,7 +117,7 @@ async def test_managed_mapped_results(monkeypatch, mode):
         created = 0
         for i, size in enumerate((64000, 65300, 70003, 42)):
             result = await client.call(handle, "outbound", {"result_bytes": size})
-            assert result["hello"]["mapped_directions"] == ["result"]
+            assert result["hello"]["mapped_directions"] == ["request", "result"]
             assert result["delivery"] == result["again"] == "DELIVERED", result
             assert result["same"] and result["stable"] and result["size"] == size
             assert result["count"] == 2 * i + 1
@@ -195,4 +195,121 @@ async def test_close_stops_next_window_without_reusing_a_held_view(monkeypatch):
         await client.close(live)
         assert (await host.control.stats())["mapping_reserved_bytes"] == 0
         assert (await client.call(handle, "outbound", {"result_bytes": 70003}))["stable"]
+        await client.close(handle)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@pytest.mark.parametrize("mode", ["threaded", "nonblocking"])
+async def test_alternate_request_and_result_representations(monkeypatch, mode):
+    monkeypatch.setenv("GHRAH_KERNEL_IPC", mode)
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    monkeypatch.setenv("GHRAH_MAPPING_WINDOW_BYTES", "8192")
+    monkeypatch.setenv("GHRAH_MAPPING_OBJECTS", "1")
+    async with open_runtime(rpc_payload="results") as host:
+        client = host.observer
+        handle = await client.open("/agent")
+        requests = results = 0
+        for n, (size, response) in enumerate(
+            ((10, 42), (10, 70003), (70001, 42), (70001, 70003), (10, 42)), 1
+        ):
+            value = await client.call(
+                handle, "outbound", {"input_size": size, "result_bytes": response}
+            )
+            assert value["count"] == n and value["size"] == response
+            requests += int(size > 65536)
+            results += int(response > 65536)
+            stats = await host.control.stats()
+            assert stats["rpc_requests_created"] == requests
+            assert stats["rpc_results_created"] == results
+            assert (
+                stats["rpc_requests"]
+                == stats["rpc_results"]
+                == stats["mapping_reserved_bytes"]
+                == 0
+            )
+        await client.close(handle)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+@pytest.mark.parametrize("fault", ["cancel", "revoke", "corrupt", "repeat", "quota"])
+async def test_request_commit_and_execution_evidence(monkeypatch, fault):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_MAPPING_OBJECTS", "1")
+    if fault == "quota":
+        monkeypatch.setenv("GHRAH_RPC_RESULT_BYTES", "70002")
+    async with open_runtime(rpc_payload="results") as host:
+        client = host.observer
+        handle = await client.open("/agent")
+        result = await client.call(handle, "outbound", {"stage": fault})
+        assert result["busy"] == "MAPPING_WINDOW_BUSY"
+        assert result["blocked"] == "MAPPING_QUOTA_EXCEEDED"
+        assert result["stale"] == result["forged"] == "STALE_REFERENCE"
+        assert result["denied"] == "ACCESS_DENIED"
+        assert not result["initial"] and result["committed"] == (fault not in ("cancel", "revoke"))
+        assert result["count"] == int(fault in ("repeat", "quota"))
+        if fault in ("cancel", "revoke"):
+            assert result["dispatch"] == result["effect"] == "NOT_DISPATCHED"
+            assert result["error"] == ("CANCELLED" if fault == "cancel" else "REVOKED")
+        elif fault == "corrupt":
+            assert result["dispatch"] == "DISPATCHED"
+            assert result["effect"] == "PROVIDER_REPORTED_NO_EFFECT"
+            assert result["error"] == "PROTOCOL_ERROR"
+        else:
+            assert result["dispatch"] == "DISPATCHED" and result["error"] is None
+            assert result["effect"] == "PROVIDER_REPORTED_EFFECT"
+            assert result["delivery"] == (
+                "MAPPING_QUOTA_EXCEEDED" if fault == "quota" else "DELIVERED"
+            )
+        stats = await host.control.stats()
+        assert stats["rpc_requests_created"] == 1
+        async with asyncio.timeout(2):
+            while stats["mapping_reserved_bytes"]:
+                await asyncio.sleep(0.01)
+                stats = await host.control.stats()
+        assert (
+            stats["rpc_requests"]
+            == stats["mapping_reserved_bytes"]
+            == stats["mapping_waiters"]
+            == 0
+        )
+        await client.close(handle)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+async def test_request_uses_negotiated_boundary(monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    async with open_runtime(rpc_payload="results") as host:
+        client = host.observer
+        handle = await client.open("/agent")
+        for offset in (-1, 0, 1):
+            result = await client.call(handle, "outbound", {"boundary": offset})
+            assert result["length"] == result["budget"] + offset
+            assert result["count"] == offset + 2
+            assert (await host.control.stats())["rpc_requests_created"] == int(offset > 0)
+        await client.close(handle)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+async def test_disable_during_request_keeps_live_writer_charged(monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_MAPPING_OBJECTS", "1")
+    async with open_runtime(rpc_payload="results") as host:
+        client = host.observer
+        handle = await client.open("/agent")
+        key = await client.invoke(handle, "outbound", {"stage": "disable"})
+        async with asyncio.timeout(2):
+            while (await host.control.stats())["rpc_request_writers"] == 0:
+                await asyncio.sleep(0.005)
+        await host.control.configure_mapping("disable", drain_timeout_ms=0)
+        stats = await host.control.stats()
+        assert stats["rpc_requests"] == 0 and stats["mapping_reserved_bytes"] > 70000
+        result = (await client.wait(key)).value
+        assert result["dispatch"] == "NOT_DISPATCHED" and result["count"] == 0
+        assert result["error"] == "MAPPING_DRAIN_TIMED_OUT"
+        await client.close(key)
+        async with asyncio.timeout(2):
+            while (await host.control.stats())["mapping_reserved_bytes"]:
+                await asyncio.sleep(0.01)
+        await host.control.configure_mapping("enable")
         await client.close(handle)

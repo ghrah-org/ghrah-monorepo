@@ -99,6 +99,10 @@ class MappingSettlement:
         holding.lease.close()
         if record.delivered:
             record.reason = "returned" if record.returned else "host_release_without_return"
+        if record.request:
+            # 请求仅由目标实例归还，通过原调用查状态，不进入通用领取账本。
+            self.budget.release(reference)
+            return True
         loop = asyncio.get_running_loop()
         self.finished[reference] = (
             loop.time() + 60,

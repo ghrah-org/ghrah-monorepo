@@ -6,6 +6,7 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 from multiprocessing.connection import Connection
@@ -14,7 +15,8 @@ from ghrah_kernel.client import RpcClient
 from ghrah_kernel.endpoint import AsyncEndpoint
 from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.mapping import receive_mapping
+from ghrah_kernel.mapping import map_descriptor, receive_descriptor, receive_mapping
+from ghrah_kernel.payloads import encode_payload
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.wire import MessageConnection
 
@@ -25,6 +27,77 @@ SCHEMES = [
         "actions": ["context", "delay", "effect", "fail", "outbound"],
     }
 ]
+
+
+async def staged_request(caller, handle, fault):
+    """在原服务会话上分步提交，直接观测写端、确认和等待回执。"""
+    body = encode_payload(
+        {"result_bytes": 70003 if fault == "quota" else 42, "padding": "x" * 70001}
+    )
+
+    async def control(operation, **fields):
+        return await caller.rpc.exchange(
+            {"op": "shared_mapping", "protocol_version": 1, "operation": operation, **fields}
+        )
+
+    params = dict(
+        handle=handle,
+        action="context",
+        length=len(body),
+        deadline=None,
+        sha256=hashlib.sha256(body).hexdigest(),
+        admission_generation=caller.session["rpc_payload"]["admission_generation"],
+    )
+    stale = await control("rpc_reserve", **{**params, "admission_generation": "old"})
+    denied = await control("rpc_reserve", **{**params, "action": "effect"})
+    reserved = await control("rpc_reserve", **params)
+    meta = reserved.meta
+    key = meta["invocation_id"]
+    proof = {"invocation": key, "reference": meta["reference"]}
+    try:
+        with map_descriptor(
+            await receive_descriptor(meta["data_offer"]), len(body), write=True
+        ) as view:
+            view[:] = body if fault != "corrupt" else body.replace(b"x", b"y", 1)
+            busy = await control("rpc_commit", **proof)
+            blocked = await control("rpc_reserve", **params)
+            if fault == "disable":
+                await asyncio.sleep(0.45)
+            if fault == "revoke":
+                await caller.revoke({"type": "handle", "handle": handle})
+            if fault == "cancel":
+                await caller.cancel(key)
+        initial = await control("rpc_query", **proof)
+        forged = await control("rpc_commit", invocation=key, reference="other")
+        if fault not in ("cancel", "revoke", "disable"):
+            await control("rpc_commit", **proof)
+            await control("rpc_commit", **proof)
+        settled = await caller.wait(key)
+        final = await control("rpc_query", **proof)
+        check = await caller.open("/service")
+        try:
+            count = await caller.call(check, "context", {"effect_count": True})
+        finally:
+            await caller.close(check)
+        return ProviderResult(
+            dict(
+                stale=stale.error.code,
+                denied=denied.error.code,
+                busy=busy.error.code,
+                blocked=blocked.error.code,
+                forged=forged.error.code,
+                initial=initial.meta["committed"],
+                committed=final.meta["committed"],
+                dispatch=settled.dispatch_fact,
+                effect=settled.effect_evidence,
+                error=settled.error.code if settled.error else None,
+                delivery=settled.delivery_status,
+                count=count,
+            ),
+            "NO_EFFECT",
+        )
+    finally:
+        await caller.close(key)
 
 
 async def held_result(caller, handle, arguments):
@@ -91,6 +164,8 @@ async def run(args):
                 # ASCII 字符串的 JSON 编码还包括两个引号。
                 return ProviderResult("x" * (arguments["result_bytes"] - 2), "EFFECT_OCCURRED")
         if action == "context" and "result_bytes" in arguments:
+            if "padding" in arguments and arguments["padding"].strip("x"):
+                raise ValueError("请求内容损坏")
             effects += 1
             return ProviderResult(
                 str(effects).ljust(arguments["result_bytes"] - 2, "x"), "EFFECT_OCCURRED"
@@ -116,6 +191,34 @@ async def run(args):
                     result["budgets"] = [opened.get("rpc_payload"), child.get("rpc_payload")]
                     result["hello"] = caller.session.get("rpc_payload")
                     await caller.close(child["handle_id"])
+                if "stage" in arguments:
+                    return await staged_request(caller, handle, arguments["stage"])
+                if "boundary" in arguments:
+                    budget = caller._budgets[handle][1]["context"]
+                    data = {"result_bytes": 42, "padding": "", "name": "中文"}
+                    data["padding"] = "x" * (
+                        budget + arguments["boundary"] - len(encode_payload(data))
+                    )
+                    value = await caller.call(handle, "context", data)
+                    return ProviderResult(
+                        dict(
+                            length=len(encode_payload(data)),
+                            budget=budget,
+                            count=int(value.rstrip("x")),
+                        ),
+                        "NO_EFFECT",
+                    )
+                if "input_size" in arguments:
+                    data = {
+                        "result_bytes": arguments["result_bytes"],
+                        "padding": "x" * arguments["input_size"],
+                    }
+                    value = await caller.call(handle, "context", data)
+                    result.update(
+                        size=len(value) + 2,
+                        count=await caller.call(handle, "context", {"effect_count": True}),
+                    )
+                    return ProviderResult(result, "NO_EFFECT")
                 if "hold" in arguments:
                     return await held_result(caller, handle, arguments)
                 if "result_bytes" in arguments:

@@ -29,6 +29,7 @@ class Reservation:
     generation: str
     delivered: bool = False
     claimed: bool = False
+    request: bool = False
     producer: str | None = None
     producing: bool = True
     returned: bool = False

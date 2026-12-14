@@ -24,6 +24,7 @@ from .payloads import decode_payload, encode_payload
 from .protocol import ErrorRecord
 from .rpc_payload import (
     REFERENCE,
+    REQUESTS,
     RESULTS,
     RPC_PAYLOAD,
     accepted_selection,
@@ -32,6 +33,7 @@ from .rpc_payload import (
     reference_error,
     request_limits,
 )
+from .rpc_requests import mapped_limits, submit
 from .rpc_results import ResultReader
 
 
@@ -73,13 +75,16 @@ class KernelClient:
         self.shutdown_report = None
         self._results = ResultReader()
         self._mapping_requests = asyncio.Semaphore(8)
-        self._budgets: dict[str, dict[str, int]] = {}
+        self._budgets: dict[str, tuple[dict, dict]] = {}
 
     async def _request(self, op: str, *, payload: bytes | None = None, **parameters):
         options = {}
         if op == "invoke" and self._budgets:
-            actions = self._budgets.get(parameters.get("handle"), {})
-            limit = actions.get(parameters.get("action"))
+            actions, mapped = self._budgets.get(parameters.get("handle"), ({}, {}))
+            action = parameters.get("action")
+            if action in mapped and payload is not None and len(payload) > mapped[action]:
+                return await submit(self.rpc, self.session[RPC_PAYLOAD], parameters, payload)
+            limit = actions.get(action)
             if limit is not None:
                 options["downstream"] = limit
         reply = await self.rpc.exchange({"op": op, **parameters}, payload, timeout=4, **options)
@@ -125,7 +130,10 @@ class KernelClient:
             if isinstance(receipt, dict) and isinstance(receipt.get("handle_id"), str):
                 limits = request_limits(self.session[RPC_PAYLOAD], receipt)
                 if limits:
-                    self._budgets[receipt["handle_id"]] = limits
+                    self._budgets[receipt["handle_id"]] = (
+                        limits,
+                        mapped_limits(self.rpc, receipt, limits),
+                    )
         return reply
 
     async def hello(
@@ -141,6 +149,8 @@ class KernelClient:
         extension = {SHARED_MAPPING: offer("reader")} if accept_shared_mapping else {}
         if accept_shared_mapping and "result" in rpc_payload_directions:
             extension[RESULTS] = True
+        if accept_shared_mapping and "request" in rpc_payload_directions:
+            extension[REQUESTS] = True
         if rpc_payload_directions:
             extension[RPC_PAYLOAD] = declaration(
                 "caller", directions=directions(list(rpc_payload_directions))
@@ -156,20 +166,13 @@ class KernelClient:
             )
         ).meta
         selected = self.session.get(RPC_PAYLOAD)
-        reader = self.session.get(SHARED_MAPPING, {})
-        allow_results = (
-            RESULTS in extension
-            and isinstance(reader, dict)
-            and type(reader.get("version")) is int
-            and reader["version"] == MAPPING_VERSION
-            and isinstance(reader.get("modes"), list)
-            and "window" in reader["modes"]
-            and reader.get("role") == "reader"
-            and isinstance(selected, dict)
-            and reader.get("backend") == selected.get("backend")
-            and reader.get("admission_generation") == selected.get("admission_generation")
-        )
-        if not accepted_selection(selected, rpc_payload_directions, allow_results=allow_results):
+        if not accepted_selection(
+            selected,
+            rpc_payload_directions,
+            reader=self.session.get(SHARED_MAPPING),
+            allow_results=RESULTS in extension,
+            allow_requests=REQUESTS in extension,
+        ):
             self.session.pop(RPC_PAYLOAD, None)
         self._budgets.clear()
         return self.session

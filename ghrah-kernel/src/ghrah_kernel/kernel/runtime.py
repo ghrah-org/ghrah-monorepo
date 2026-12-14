@@ -13,7 +13,7 @@ from ..context import CallerBinding
 from ..endpoint import AsyncEndpoint, Endpoint, EndpointFactory
 from ..launch import LaunchCatalog
 from ..protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
-from ..rpc_payload import MAX_SEQUENCE, RESULTS, RPC_PAYLOAD
+from ..rpc_payload import MAX_SEQUENCE, REQUESTS, RESULTS, RPC_PAYLOAD
 from ..wire import MAX_MESSAGE_BYTES, MessageTooLarge, message_wire
 from .calls import Calls, encode_wait
 from .events import Events
@@ -202,6 +202,7 @@ class Kernel:
                             mapping_offer=message.meta.get("shared_mapping", ...),
                             payload_offer=message.meta.get(RPC_PAYLOAD, ...),
                             results=message.meta.get(RESULTS),
+                            requests_enabled=message.meta.get(REQUESTS),
                             frame_limit=endpoint.max_bytes,
                         )
                     except KernelFault as exc:
@@ -235,9 +236,7 @@ class Kernel:
                     await self._close(session, handle)
                 for invocation in list(self.invocations.values()):
                     if invocation.owner is session:
-                        invocation.observed = False
-                        if invocation.task.done():
-                            self.calls.remove_record(invocation.invocation_id)
+                        self.calls.unobserve(invocation)
             await endpoint.aclose()
 
     def _new_session(
@@ -253,6 +252,7 @@ class Kernel:
         mapping_offer=...,
         payload_offer=...,
         results=False,
+        requests_enabled=False,
         frame_limit=MAX_MESSAGE_BYTES,
     ) -> Session:
         CallerBinding(principal, resolution_scope, diagnostics)
@@ -277,7 +277,9 @@ class Kernel:
                 "kernel_pid": os.getpid(),
                 "principal": session.principal,
                 "domain_id": session.domain_id,
-                **extensions(self.mappings, session, mapping_offer, payload_offer, results),
+                **extensions(
+                    self.mappings, session, mapping_offer, payload_offer, results, requests_enabled
+                ),
                 "system_events": self.new_id("system_events"),
                 "resolution_scope": resolution_scope,
                 "ns_root_handle": self._install(
@@ -523,9 +525,7 @@ class Kernel:
             return {"closed": True}
         invocation = self.invocations.get(reference)
         if invocation is not None and invocation.owner is session and invocation.observed:
-            invocation.observed = False
-            if invocation.task.done():
-                self.calls.remove_record(reference)
+            self.calls.unobserve(invocation)
             return {"closed": True}
         raise KernelFault("INVALID_HANDLE", "引用不属于当前会话或已经关闭")
 

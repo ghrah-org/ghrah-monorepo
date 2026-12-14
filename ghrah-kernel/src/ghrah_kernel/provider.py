@@ -25,6 +25,7 @@ from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .rpc_payload import (
     REFERENCE,
+    REQUESTS,
     RESULTS,
     RPC_PAYLOAD,
     VERSION,
@@ -33,6 +34,7 @@ from .rpc_payload import (
     provider_actions,
     reference_error,
 )
+from .rpc_requests import receive_request, request_capacity
 from .rpc_results import FrozenResults
 from .wire import MessageTooLarge
 
@@ -96,6 +98,7 @@ class Provider:
         self.map_handler = map_handler
         self.mapping_offer = None
         self.results = FrozenResults()
+        self.request_bytes = request_capacity()
         self.payload_offer = None
         if rpc_payload_actions is not None:
             self.payload_offer = declaration("provider", actions=rpc_payload_actions)
@@ -224,6 +227,12 @@ class Provider:
                     for dirs in actions.values()
                 ):
                     result[RESULTS] = True
+                if any(
+                    "request" in dirs
+                    for actions in self.payload_offer["actions"].values()
+                    for dirs in actions.values()
+                ):
+                    result[REQUESTS] = True
             if self.mapping_offer is not None:
                 result[SHARED_MAPPING] = self.mapping_offer
             return result, None
@@ -322,7 +331,8 @@ class Provider:
             if not isinstance(window, MappingWindow):
                 raise TypeError("映射 handler 必须返回 MappingWindow")
             return {"length": window.length, "eof": window.eof, "version": window.version}, None
-        if code := reference_error(request, "request"):
+        if REFERENCE in meta and REQUESTS not in meta:
+            code = reference_error(request, "request")
             raise ProviderFault(code, "请求正文引用无效或未协商", effect="NO_EFFECT")
         if RPC_PAYLOAD in meta:
             budget = meta[RPC_PAYLOAD]
@@ -339,7 +349,28 @@ class Provider:
                 or budget["result"] < -1
             ):
                 raise ProviderFault("INVALID_ARGUMENT", "结果预算无效", effect="NO_EFFECT")
-        result = self.invoke_handler(context, action, decode_payload(request.opaque_payload))
+        if REQUESTS in meta:
+            actions = (self.payload_offer or {}).get("actions", {}).get(spec["name"], {})
+            try:
+                arguments = await receive_request(
+                    request, self.endpoint, "request" in actions.get(action, ()), self.request_bytes
+                )
+            except RemoteError as exc:
+                raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+            except (OSError, MemoryError) as exc:
+                raise ProviderFault(
+                    "MAPPING_RESOURCE_EXHAUSTED", "请求映射不可用", effect="NO_EFFECT"
+                ) from exc
+            except (ValueError, TypeError, KeyError, RecursionError) as exc:
+                raise ProviderFault("INVALID_ARGUMENT", "请求解码失败", effect="NO_EFFECT") from exc
+            if (
+                context.deadline is not None
+                and asyncio.get_running_loop().time() >= context.deadline
+            ):
+                raise ProviderFault("TIMED_OUT", "请求解码已超时", effect="NO_EFFECT")
+        else:
+            arguments = decode_payload(request.opaque_payload)
+        result = self.invoke_handler(context, action, arguments)
         if inspect.isawaitable(result):
             result = await result
         if not isinstance(result, ProviderResult):

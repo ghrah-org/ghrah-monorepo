@@ -44,6 +44,21 @@ test("普通调用保持内联，引用格式和预算与共同契约一致", ()
   }
 });
 
+test("大请求的提交与查询仅指向原调用，旧端不能领取", () => {
+  const sample = fixture(`${rpcPath}requests.json`);
+  const message = decodeEnvelope(encodeFrame(envelope("request", 1, sample.dispatch)).subarray(4));
+  const ref = message.meta.rpc_payload_ref;
+  assert.equal(referenceError(message, "request"), "NOT_SUPPORTED");
+  assert.equal(referenceError(message, "request", true, "g1"), null);
+  assert.equal(referenceError(message, "result", true, "g1"), "INVALID_ARGUMENT");
+  assert.equal(ref.length, Buffer.byteLength(sample.body_utf8));
+  assert.equal(ref.reference.split(":")[1], createHash("sha256").update(sample.body_utf8).digest("hex"));
+  for (const entry of [sample.commit, sample.query]) {
+    assert.equal(entry.invocation, message.meta.invocation_id);
+    assert.equal(entry.reference, ref.reference);
+  }
+});
+
 test("结果引用绑定同一版本，未协商的 Node 调用端拒绝领取", () => {
   const sample = fixture(`${rpcPath}results.json`);
   const message = decodeEnvelope(encodeFrame(envelope("response", 1, sample.wait)).subarray(4));

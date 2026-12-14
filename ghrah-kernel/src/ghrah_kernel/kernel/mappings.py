@@ -101,6 +101,12 @@ class Mappings:
     def stats(self):
         reservations = tuple(self.budget.reservations.values())
         return {
+            "rpc_requests": len(self.kernel.calls.requests.pending),
+            "rpc_request_writers": sum(
+                call.upload.wrote and not call.upload.ready.is_set()
+                for call in self.kernel.calls.requests.pending.values()
+            ),
+            "rpc_requests_created": self.kernel.calls.requests.created,
             "rpc_results": len(self.kernel.calls.results.items),
             "rpc_result_bytes": self.kernel.calls.results.used,
             "rpc_results_created": self.kernel.calls.results.created,
@@ -167,6 +173,7 @@ class Mappings:
     def invalidate(self):
         self.protocol.prune()
         self.kernel.calls.results.prune()
+        self.kernel.calls.requests.prune()
         for key, grant in list(self.pending.items()):
             try:
                 self.check(grant)
@@ -197,7 +204,7 @@ class Mappings:
             if claiming:
                 raise KernelFault("MAPPING_DELIVERY_UNKNOWN", "未能确认映射领取")
             return {"released": self.settlement.return_finished(session.session_id, reference)}
-        if record.session != session.session_id or not record.delivered:
+        if record.request or record.session != session.session_id or not record.delivered:
             raise KernelFault("ACCESS_DENIED", "映射未交付给本会话")
         if claiming:
             record.claimed = True
@@ -522,6 +529,10 @@ class Mappings:
             or reply.error is not None
             or "data_offer" not in reply.meta
         ):
+            return reply
+        if request.meta.get("operation") == "rpc_reserve":
+            call = self.kernel.calls.owned(session, reply.meta["invocation_id"])
+            self.kernel.calls.requests.arm(call, write=True)
             return reply
         key = (session.session_id, request.req_id)
         grant = self.pending.get(key)

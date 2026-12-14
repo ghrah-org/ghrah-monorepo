@@ -1,7 +1,10 @@
 import json
+import sqlite3
+import sys
 from base64 import b64decode
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 
+import pytest
 from aiohttp import web
 from ghrah_subject.template_models import TemplateContent
 from project_execution_fixture import model_edition
@@ -39,7 +42,11 @@ async def _project(tmp_path, model):
         await runner.cleanup()
 
 
-async def test_room_long_text_and_blocks_round_trip_without_duplicate_delivery(tmp_path):
+async def test_room_long_text_and_blocks_round_trip_without_duplicate_delivery(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "0")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "1")
     prompts = []
 
     async def model(request):
@@ -143,3 +150,101 @@ async def test_all_default_aliases_reach_model_alongside_discovery(tmp_path):
         (turn,) = (await call(_READ, address))["turns"]
         assert turn["error"] == "MODEL_CONTEXT_BUDGET_EXCEEDED"
         assert len(declarations) == 3
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+async def test_large_room_request_reaches_core_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    monkeypatch.setenv("GHRAH_MAPPING_WINDOW_BYTES", "8192")
+    monkeypatch.setenv("GHRAH_MAPPING_OBJECTS", "1")
+    prompts = []
+
+    async def model(request):
+        prompts.append((await request.json())["messages"][-1]["content"])
+        return _reply(text="收到")
+
+    async with _project(tmp_path, model) as (call, agent, rooms, database):
+        room, branch = rooms[0]
+        address = {"project_id": room.project_id, "room_id": room.room_id}
+        args = {**agent, **address, "branch_id": branch.branch_id, "client_request_id": "large"}
+        text = "x" * 70000
+        await call(_SEND, {**args, "text": "a" * 400000}, expected_error="INVALID_ARGUMENT")
+        denied = await call(
+            _SEND,
+            {**args, "blocks": [{"type": "text", "text": "y" * 8000}] * 9},
+            expected_error="INVALID_ARGUMENT",
+        )
+        assert denied["effect"] == "PROVIDER_REPORTED_NO_EFFECT"
+        first = await call(_SEND, {**args, "text": text})
+        assert first["created"]
+        delivery = first["deliveries"][0]["delivery_id"]
+        turn = await _wait_delivery(database, delivery)
+        await _wait_state(database, turn, "completed")
+        repeated = await call(_SEND, {**args, "text": text})
+        assert not repeated["created"] and repeated["message_id"] == first["message_id"]
+        assert repeated["deliveries"][0]["delivery_id"] == delivery
+        await call(_SEND, {**args, "text": text + "!"}, expected_error="IDEMPOTENCY_CONFLICT")
+        assert prompts == [text]
+        with closing(sqlite3.connect(database)) as db:
+            rows = db.execute(
+                "SELECT message_id, delivery_id, text FROM messages "
+                "JOIN deliveries USING(message_id) WHERE client_request_id='large'"
+            ).fetchall()
+            assert rows == [(first["message_id"], delivery, text)]
+        (item,) = (await call(_READ, address))["turns"]
+        assert item["detail_pending"]
+        detail = {"agent_id": agent["agent_id"], "delivery_id": delivery, "offset": 0}
+        payload = bytearray()
+        while True:
+            chunk = await call(_READ, {**address, "detail": detail})
+            payload.extend(b64decode(chunk["data"]))
+            if chunk["next_offset"] is None:
+                break
+            detail.update(offset=chunk["next_offset"], version=chunk["version"])
+        assert json.loads(payload)["text"] == text
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux memfd")
+async def test_inner_request_quota_releases_unused_room_turn(tmp_path, monkeypatch):
+    from ghrah_kernel.payloads import encode_payload
+
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING", "1")
+    monkeypatch.setenv("GHRAH_SHARED_MAPPING_LEGACY", "0")
+    quota = 71000
+    monkeypatch.setenv("GHRAH_MAPPING_SNAPSHOT_BYTES", str(quota))
+    prompts = []
+
+    async def model(request):
+        prompts.append((await request.json())["messages"][-1]["content"])
+        return _reply(text="已收到")
+
+    async with _project(tmp_path, model) as (call, agent, rooms, database):
+        room, branch = rooms[0]
+        args = {
+            **agent,
+            "room_id": room.room_id,
+            "branch_id": branch.branch_id,
+            "client_request_id": "inner-quota",
+            "text": "",
+        }
+        args["text"] = "x" * (quota - len(encode_payload(args)))
+        assert len(encode_payload(args)) == quota
+        outer = await call(
+            _SEND, {**args, "text": args["text"] + "x"}, expected_error="MAPPING_QUOTA_EXCEEDED"
+        )
+        assert outer["effect"] == "NOT_DISPATCHED"
+        inner = await call(_SEND, args, expected_error="MAPPING_QUOTA_EXCEEDED")
+        assert inner["effect"] == "PROVIDER_REPORTED_NO_EFFECT"
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute(
+                "SELECT count(*) FROM messages WHERE client_request_id='inner-quota'"
+            ).fetchone() == (0,)
+        room, branch = rooms[1]
+        retry = await call(
+            _SEND,
+            {**args, "room_id": room.room_id, "branch_id": branch.branch_id, "text": "小请求"},
+        )
+        turn = await _wait_delivery(database, retry["deliveries"][0]["delivery_id"])
+        await _wait_state(database, turn, "completed")
+        assert prompts == ["小请求"]

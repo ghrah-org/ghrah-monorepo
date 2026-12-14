@@ -12,6 +12,7 @@ from ..protocol import Envelope, ErrorRecord, encode_envelope
 from ..rpc_payload import MAX_SEQUENCE, REFERENCE, RESULT_FAULT, RPC_PAYLOAD, reference_error
 from ..wire import MessageTooLarge
 from .rpc_payload import STOP_MESSAGE, active, dispatch_meta
+from .rpc_requests import Requests
 from .rpc_results import Results
 from .tables import Invocation, KernelFault
 
@@ -52,6 +53,16 @@ class Calls:
         self.kernel = kernel
         self.late_replies = 0
         self.results = Results(kernel)
+        self.requests = Requests(kernel)
+
+    def unobserve(self, invocation: Invocation) -> None:
+        """关闭尚未提交的暂存。已经提交的调用继续按执行事实结算。"""
+        invocation.observed = False
+        if invocation.upload and not invocation.upload.ready.is_set():
+            self.interrupt(invocation, "CANCELLED")
+            invocation.upload.expiry.cancel()
+        if invocation.task.done():
+            self.remove_record(invocation.invocation_id)
 
     def remove_record(self, reference: str) -> None:
         """仅在调用记录实际移除时释放会话名额，允许收尾路径重复清理。"""
@@ -60,7 +71,7 @@ class Calls:
             self.results.drop(invocation)
             invocation.owner.invocation_records -= 1
 
-    def invoke(self, session, request):
+    def invoke(self, session, request, *, upload=None):
         meta = request.meta
         handle, obj, scheme = self.kernel._target(session, meta["handle"])
         if meta["action"] not in handle.actions:
@@ -89,6 +100,7 @@ class Calls:
             meta["action"],
             request.opaque_payload,
             source=handle.handle_id,
+            upload=upload,
             deadline=deadline,
         )
         if deadline is not None and scheme.domain_id is not None:
@@ -168,11 +180,15 @@ class Calls:
         ):
             self.interrupt(invocation, "TIMED_OUT")
             raise KernelFault("TIMED_OUT", "派发前截止时间已到")
+        if invocation.upload:
+            self.requests.arm(invocation, write=False)
         invocation.dispatched, invocation.effect, invocation.state = True, "UNKNOWN", "DISPATCHED"
         return request
 
     async def execute(self, invocation, obj, scheme):
         try:
+            if invocation.upload:
+                await invocation.upload.ready.wait()
             async with obj.invoke_lock:
                 if scheme.domain_id is None:
                     from .builtins import invoke_builtin
@@ -191,6 +207,8 @@ class Calls:
                 if domain.state not in ("ready", "draining") or domain.reaped:
                     raise KernelFault("STALE_REFERENCE", "派发前实例终结")
                 sent = dispatch_meta(self.kernel, invocation, obj, scheme, domain)
+                if invocation.upload:
+                    self.requests.attach(invocation, sent)
                 reply = await self.kernel._rpc(
                     domain,
                     sent,
@@ -291,6 +309,8 @@ class Calls:
                 await worker
                 self.late_replies += 1
         finally:
+            if invocation.upload:
+                self.requests.close(invocation)
             for timer in timers:
                 timer.cancel()
             interrupted.cancel()

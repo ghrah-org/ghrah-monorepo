@@ -43,7 +43,7 @@ from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
 from .project_message_tool import DirectedMessageTool
 from .room_messages import ACTIONS as ROOM_ACTIONS
-from .room_messages import RoomMessages
+from .room_messages import APPEND, RoomMessages
 from .workspace_publication import workspace_definitions
 
 _SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS) | {COMMIT}
@@ -238,7 +238,10 @@ async def run() -> None:
                 invoke_handler=invoke,
                 map_handler=map_input,
                 mapping_actions={"agent": [INPUT_ACTION]},
-                rpc_payload_actions={"agent": {BRANCH_CONFIGURATION: ["result"]}},
+                rpc_payload_actions={
+                    "agent": {BRANCH_CONFIGURATION: ["result"]},
+                    "message": {APPEND: ["request"]},
+                },
             )
 
             async def maintain_human_inputs() -> None:

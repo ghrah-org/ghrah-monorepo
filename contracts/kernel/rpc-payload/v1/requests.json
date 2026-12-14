@@ -1,0 +1,58 @@
+{
+  "extension": "rpc_requests_v1",
+  "required": [
+    "shared_mapping",
+    "rpc_payload"
+  ],
+  "mapped_directions": [
+    "request"
+  ],
+  "backend": "linux-memfd",
+  "body_utf8": "123",
+  "reserve": {
+    "op": "shared_mapping",
+    "protocol_version": 1,
+    "operation": "rpc_reserve",
+    "handle": "handle:7",
+    "action": "context",
+    "deadline": null,
+    "length": 3,
+    "sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+    "admission_generation": "g1"
+  },
+  "commit": {
+    "op": "shared_mapping",
+    "protocol_version": 1,
+    "operation": "rpc_commit",
+    "invocation": "invocation:12",
+    "reference": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3"
+  },
+  "query": {
+    "op": "shared_mapping",
+    "protocol_version": 1,
+    "operation": "rpc_query",
+    "invocation": "invocation:12",
+    "reference": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3"
+  },
+  "dispatch": {
+    "op": "invoke",
+    "invocation_id": "invocation:12",
+    "rpc_payload_ref": {
+      "version": 1,
+      "direction": "request",
+      "reference": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3",
+      "length": 3,
+      "admission_generation": "g1"
+    },
+    "rpc_requests_v1": {
+      "admission_generation": "g1",
+      "window_bytes": 2,
+      "data_offer": {}
+    }
+  },
+  "returned": {
+    "op": "rpc_return",
+    "invocation_id": "invocation:12",
+    "reference": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3"
+  }
+}

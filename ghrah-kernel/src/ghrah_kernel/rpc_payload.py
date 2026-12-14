@@ -7,7 +7,7 @@
 import os
 from dataclasses import dataclass
 
-from .mapping_contract import local_backend, offer, validate_offer
+from .mapping_contract import MAPPING_VERSION, local_backend, offer, validate_offer
 from .protocol import Envelope, encode_envelope
 from .wire import MessageTooLarge
 
@@ -17,11 +17,12 @@ VERSION = 1
 DIRECTIONS = ("request", "result")
 MAX_SEQUENCE = (1 << 64) - 1
 RESULTS = "rpc_results_v1"
+REQUESTS = "rpc_requests_v1"
 RESULT_FAULT = "rpc_result_error"
 
 
-def valid_result(ref: dict) -> bool:
-    """结果版本由随机标识和完整正文的 SHA-256 摘要构成。"""
+def valid_versioned_ref(ref: dict) -> bool:
+    """快照版本由随机标识和完整正文的 SHA-256 摘要构成。"""
     token = ref["reference"]
     return (
         ref["length"] > 0
@@ -112,7 +113,12 @@ def inline_budget(envelope: Envelope, limit: int) -> int:
 
 
 def accepted_selection(
-    selected: object, wanted: tuple[str, ...], *, allow_results: bool = False
+    selected: object,
+    wanted: tuple[str, ...],
+    *,
+    allow_results: bool = False,
+    allow_requests: bool = False,
+    reader: dict | None = None,
 ) -> bool:
     """只保留调用端发起且能够识别的预算协商结果。"""
     if not isinstance(selected, dict) or not wanted:
@@ -122,6 +128,17 @@ def accepted_selection(
     except ValueError:
         return False
     backend = local_backend()
+    if selected.get("mapped_directions") and not (
+        isinstance(reader, dict)
+        and type(reader.get("version")) is int
+        and reader["version"] == MAPPING_VERSION
+        and isinstance(reader.get("modes"), list)
+        and "window" in reader["modes"]
+        and reader.get("role") == "reader"
+        and reader.get("backend") == backend
+        and reader.get("admission_generation") == selected.get("admission_generation")
+    ):
+        return False
     return (
         type(selected.get("version")) is int
         and selected["version"] == VERSION
@@ -130,14 +147,23 @@ def accepted_selection(
         and isinstance(selected.get("admission_generation"), str)
         and bool(selected["admission_generation"])
         and set(enabled) <= set(wanted)
-        and (
-            selected.get("mapped_directions") == []
-            or (
-                allow_results
-                and "result" in enabled
-                and selected.get("mapped_directions") == ["result"]
-            )
+        and valid_mapped(
+            selected.get("mapped_directions"),
+            [
+                name
+                for name, allowed in (("result", allow_results), ("request", allow_requests))
+                if allowed and name in enabled
+            ],
         )
+    )
+
+
+def valid_mapped(mapped: object, available: list[str]) -> bool:
+    """同时接受旧端的空集合和本次协商方向的无重复子集。"""
+    return (
+        isinstance(mapped, list)
+        and all(item in available for item in mapped)
+        and len(set(mapped)) == len(mapped)
     )
 
 
@@ -150,7 +176,7 @@ def request_limits(selection: dict, receipt: dict) -> dict[str, int]:
         or type(spec.get("version")) is not int
         or spec["version"] != VERSION
         or spec.get("admission_generation") != selection["admission_generation"]
-        or spec.get("mapped_directions") not in ([], selection.get("mapped_directions", []))
+        or not valid_mapped(spec.get("mapped_directions"), selection.get("mapped_directions", []))
         or not isinstance(spec.get("actions"), dict)
     ):
         return {}

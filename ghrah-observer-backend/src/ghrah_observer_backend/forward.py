@@ -3,6 +3,7 @@
 from aiohttp import web
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.kernel_client import KernelClient, closing_reference
+from ghrah_kernel.rpc_requests import RequestError
 from ghrah_kernel.wire import MessageTooLarge
 
 INPUT_ERRORS = {
@@ -101,6 +102,11 @@ async def invoke(
     try:
         try:
             invocation = await caller.invoke(handle, action, args, timeout_ms=timeout_ms)
+        except RequestError as exc:
+            await exc.abandon(caller.rpc)
+            raise ForwardError(
+                exc.code, "UNKNOWN" if exc.invocation_id else "NOT_DISPATCHED"
+            ) from exc
         except MessageTooLarge as exc:
             raise ForwardError("TOO_LARGE", "NOT_DISPATCHED") from exc
         async with closing_reference(caller, invocation):

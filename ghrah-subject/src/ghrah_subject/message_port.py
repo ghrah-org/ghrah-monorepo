@@ -4,6 +4,7 @@ from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault, ProviderResult
+from ghrah_kernel.rpc_requests import RequestError
 from ghrah_kernel.wire import MessageTooLarge
 
 EFFECTS = {
@@ -24,6 +25,13 @@ async def call_message_port(
                 invocation = await caller.invoke(
                     handle, action, arguments, deadline=context.deadline
                 )
+            except RequestError as exc:
+                await exc.abandon(caller.rpc)
+                raise ProviderFault(
+                    exc.code,
+                    "Core 请求交付失败",
+                    effect="UNKNOWN" if exc.invocation_id else "NO_EFFECT",
+                ) from exc
             except MessageTooLarge as exc:
                 raise ProviderFault("TOO_LARGE", "消息超过传输上限", effect="NO_EFFECT") from exc
             try:

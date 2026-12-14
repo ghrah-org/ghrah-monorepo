@@ -38,6 +38,9 @@ class Events:
 
     def receive(self, domain, message):
         meta = message.meta
+        if meta.get("op") == "rpc_return" and isinstance(meta.get("invocation_id"), str):
+            self.kernel.calls.requests.returned(domain, meta)
+            return
         record = self.routes.get((domain, meta.get("tag")))
         if record is None or record.terminal:
             return

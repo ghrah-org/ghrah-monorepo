@@ -15,7 +15,7 @@ from ..rpc_payload import (
     RPC_PAYLOAD,
     Limits,
     reference_error,
-    valid_result,
+    valid_versioned_ref,
 )
 from .rpc_payload import active
 from .tables import Domain, Invocation, KernelFault, ObjectRecord, Session
@@ -80,7 +80,7 @@ class Results:
         if code:
             return code
         ref = reply.meta[REFERENCE]
-        if not valid_result(ref):
+        if not valid_versioned_ref(ref):
             return "PROTOCOL_ERROR"
         fault = None
         if not call.observed or not call.owner.active or call.terminal.is_set() or call.stop_reason:

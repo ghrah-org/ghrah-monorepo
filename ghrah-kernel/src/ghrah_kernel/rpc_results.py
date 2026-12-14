@@ -23,7 +23,7 @@ from .rpc_payload import (
     Limits,
     inline_budget,
     representation,
-    valid_result,
+    valid_versioned_ref,
 )
 
 
@@ -133,7 +133,7 @@ class ResultReader:
         if (
             meta.get("delivery_status") != "DELIVERED"
             or not meta.get("invocation_id")
-            or not valid_result(ref)
+            or not valid_versioned_ref(ref)
         ):
             meta["delivery_status"] = "PROTOCOL_ERROR"
         elif self.used + length > self.limits.size or self.count >= self.limits.objects:

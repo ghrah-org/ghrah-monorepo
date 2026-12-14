@@ -91,7 +91,7 @@ OBSERVER = Subject("ghrah", "observer", "service").ref
 async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None = None) -> None:
     """在 Kernel 受管生命周期内开放 Project 与浏览器管理入口。"""
     async with connect_worker(
-        accept_shared_mapping=True, rpc_payload_directions=("result",)
+        accept_shared_mapping=True, rpc_payload_directions=("request", "result")
     ) as worker:
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
@@ -509,7 +509,9 @@ async def run(*, manage_hosts: Callable[[SubjectHosts], Awaitable[None]] | None 
                 ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
-                rpc_payload_actions={"project": {BRANCH_CONFIGURATION: ["result"]}},
+                rpc_payload_actions={
+                    "project": {BRANCH_CONFIGURATION: ["result"], room_chat.SEND: ["request"]}
+                },
             )
             async with asyncio.TaskGroup() as tasks:
                 recovery = tasks.create_task(protocol.recover())

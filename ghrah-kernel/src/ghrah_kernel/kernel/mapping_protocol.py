@@ -45,6 +45,13 @@ class MappingProtocol:
         meta = request.meta
         operation = meta.get("operation")
         fields = OPERATIONS.get(operation) if isinstance(operation, str) else None
+        if operation == "rpc_reserve":
+            fields = (
+                {"handle", "action", "length", "deadline", "sha256", "admission_generation"},
+                set(),
+            )
+        if operation in ("rpc_commit", "rpc_query"):
+            fields = ({"invocation", "reference"}, set())
         if operation == "rpc_result":
             fields = ({"invocation", "reference", "deadline"}, set())
         base = {"op", "operation", "protocol_version"}
@@ -77,6 +84,10 @@ class MappingProtocol:
             return await self.mappings.create(session, request, protocol_version=version)
         if request.opaque_payload is not None:
             raise KernelFault("INVALID_ARGUMENT", "映射控制操作不接收正文")
+        if operation == "rpc_reserve":
+            return await self.mappings.kernel.calls.requests.reserve(session, request)
+        if operation in ("rpc_commit", "rpc_query"):
+            return await self.mappings.kernel.calls.requests.commit(session, meta)
         if operation == "rpc_result":
             if not isinstance(meta["invocation"], str):
                 raise KernelFault("INVALID_ARGUMENT", "调用标识无效")
