@@ -11,10 +11,13 @@ from urllib.parse import urlsplit
 from agentconf.models.resolved import ResolvedModelEndpoint
 from aiohttp import ClientError, ClientSession, ClientTimeout
 from ghrah.agents.model_options import ModelOptions
-from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, read_chat_calls
+from ghrah.agents.model_tool_wire import ToolDefinition, chat_dialogue, input_wire, read_chat_calls
 from ghrah.agents.turn_state import ModelInput
 from ghrah.chat.actor import Message, ModelError, TextModel
-from ghrah_core.project_runtime.endpoint_token_budget import EndpointTokenLimits
+from ghrah_core.project_runtime.endpoint_token_budget import (
+    FALLBACK_OUTPUT_TOKENS,
+    EndpointTokenLimits,
+)
 
 from .endpoint_options import CHAT, MESSAGES, RESPONSES, model_parameters
 from .model_assets import MAX_MODEL_ASSET_BYTES, ReadBlock, model_content
@@ -32,6 +35,49 @@ def _texts(items: list[dict], kind: str) -> str:
     return "\n".join(item["text"] for item in items if item.get("type") == kind)
 
 
+def _text_history(
+    messages: tuple[Message, ...], limits: EndpointTokenLimits
+) -> tuple[Message, ...]:
+    """固定文本 Agent 先保留系统提示与当前输入，再倒序按预算纳入完整问答。"""
+    if not messages or limits.window is None:
+        return messages
+    start = int(messages[0].role == "system")
+    turns = (len(messages) - start - 1) // 2
+
+    def suffix(count: int) -> tuple[Message, ...]:
+        return (*messages[:start], *messages[-(2 * count + 1) :])
+
+    def fits(parts: tuple[Message, ...]) -> bool:
+        request = {"messages": [input_wire(item) for item in parts]}
+        return limits.measure(request, None).fits_model_context is not False
+
+    if (
+        turns < 1
+        or messages[-1].role != "user"
+        or any(
+            messages[i].role != ("user" if (i - start) % 2 == 0 else "assistant")
+            for i in range(start, len(messages))
+        )
+    ):
+        if fits(messages):
+            return messages
+        raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
+    if not fits(suffix(0)):
+        raise ModelError("MODEL_CONTEXT_BUDGET_EXCEEDED")
+    low, high = 0, 1
+    while fits(suffix(high)):
+        if high == turns:
+            return messages
+        low, high = high, min(high * 2, turns)
+    while high - low > 1:
+        count = (low + high) // 2
+        if fits(suffix(count)):
+            low = count
+        else:
+            high = count
+    return suffix(low)
+
+
 class EndpointModel:
     """使用已解析的受信配置发送有限的文本请求。"""
 
@@ -46,11 +92,11 @@ class EndpointModel:
         self.session = session
         self.model = endpoint.model.model_name
         overrides = model_options or ModelOptions()
-        self.token_limits = (
-            EndpointTokenLimits.resolve(endpoint, overrides.context_window_tokens)
-            if managed
-            else None
+        self.token_limits = EndpointTokenLimits.resolve(
+            endpoint, overrides.context_window_tokens, overrides.max_output_tokens
         )
+        if overrides.max_output_tokens is not None and self.token_limits is None:
+            raise ConfigurationError("输出 Token 上限与模型端点预算不兼容")
         caps = endpoint.capabilities
         self.supports_vision = (
             caps.supports_vision if overrides.vision is None else overrides.vision
@@ -87,9 +133,14 @@ class EndpointModel:
             for key in ("default_headers", "default_query")
         ):
             raise ConfigurationError("Agentconf 端点连接选项无效")
-        seconds = options.get("timeout") if options.get("timeout") is not None else 60
-        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+        seconds = options.get("timeout")
+        if seconds is not None and (
+            type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+        ):
             raise ConfigurationError("Agentconf 端点超时配置无效")
+        # 受管调用使用 Kernel 签发的步骤截止时间，端点可显式设置更短的 HTTP 超时。
+        if seconds is None and not managed:
+            seconds = 60
         self.timeout = ClientTimeout(total=seconds)
         self.headers = {"anthropic-version": "2023-06-01"} if self.format == MESSAGES else {}
         if connection.api_key:
@@ -114,7 +165,7 @@ class EndpointModel:
             if system:
                 body["instructions"] = system
             return body
-        body = {"model": self.model, "messages": dialogue, "max_tokens": 2048}
+        body = {"model": self.model, "messages": dialogue, "max_tokens": FALLBACK_OUTPUT_TOKENS}
         if system:
             body["system"] = system
         return body
@@ -135,6 +186,8 @@ class EndpointModel:
 
     async def generate(self, messages: tuple[Message, ...]) -> str:
         """提交一轮文本推理，保留对端错误类别。"""
+        if self.token_limits is not None and self.token_limits.window is not None:
+            messages = _text_history(messages, self.token_limits)
         return (await self.generate_measured(messages)).require_text()
 
     async def generate_with_assets(

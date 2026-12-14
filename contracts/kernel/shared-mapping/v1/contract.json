@@ -1,0 +1,263 @@
+{
+  "extension": "shared_mapping",
+  "version": 1,
+  "profile": "mechanism-e1",
+  "roles": [
+    "reader",
+    "producer"
+  ],
+  "backends": [
+    "linux-memfd",
+    "windows-section"
+  ],
+  "modes": [
+    "snapshot",
+    "window"
+  ],
+  "hello_offer": [
+    "role",
+    "versions",
+    "backends"
+  ],
+  "hello_selection": [
+    "role",
+    "version",
+    "admission_generation",
+    "backend",
+    "modes",
+    "window_bytes",
+    "snapshot_max_bytes",
+    "global_inflight_bytes",
+    "session_inflight_bytes",
+    "producer_inflight_bytes",
+    "receiver_inflight_bytes",
+    "global_objects",
+    "session_objects",
+    "domain_objects",
+    "max_waiters",
+    "max_transfers",
+    "establish_timeout_ms"
+  ],
+  "provider_declaration": [
+    "role",
+    "versions",
+    "backends",
+    "actions"
+  ],
+  "operations": {
+    "policy_status": {
+      "required": [
+        "admin_cap"
+      ],
+      "optional": [],
+      "response": [
+        "state",
+        "admission_generation",
+        "drain_deadline",
+        "drain_limit_ms",
+        "drain_timed_out",
+        "revoked_establishments",
+        "pending_establishments",
+        "live_transfers",
+        "reserved_bytes"
+      ]
+    },
+    "policy_configure": {
+      "required": [
+        "admin_cap",
+        "mode"
+      ],
+      "optional": [
+        "drain_timeout_ms"
+      ],
+      "response": [
+        "state",
+        "admission_generation",
+        "drain_deadline",
+        "drain_limit_ms",
+        "drain_timed_out",
+        "revoked_establishments",
+        "pending_establishments",
+        "live_transfers",
+        "reserved_bytes"
+      ]
+    },
+    "create": {
+      "required": [
+        "handle",
+        "action",
+        "capacity",
+        "mapping_mode"
+      ],
+      "optional": [
+        "offset",
+        "deadline",
+        "version"
+      ],
+      "response": [
+        "reference",
+        "version",
+        "length",
+        "eof",
+        "data_offer"
+      ],
+      "response_optional": [
+        "transfer",
+        "offset"
+      ]
+    },
+    "cancel": {
+      "required": [
+        "request_id"
+      ],
+      "optional": [],
+      "response": [
+        "cancelled"
+      ]
+    },
+    "confirm": {
+      "required": [
+        "reference"
+      ],
+      "optional": [],
+      "response": [
+        "claimed"
+      ]
+    },
+    "release": {
+      "required": [
+        "reference"
+      ],
+      "optional": [],
+      "response": [
+        "released"
+      ]
+    },
+    "query": {
+      "required": [
+        "reference"
+      ],
+      "optional": [],
+      "response": [
+        "reserved_bytes",
+        "host_delivered",
+        "sdk_confirmed",
+        "sdk_returned",
+        "host_released",
+        "release_evidence",
+        "end_reason"
+      ]
+    },
+    "next": {
+      "required": [
+        "transfer"
+      ],
+      "optional": [
+        "deadline"
+      ],
+      "response": [
+        "reference",
+        "version",
+        "length",
+        "eof",
+        "data_offer",
+        "transfer",
+        "offset"
+      ]
+    },
+    "close_transfer": {
+      "required": [
+        "transfer"
+      ],
+      "optional": [],
+      "response": [
+        "closed"
+      ]
+    }
+  },
+  "authorization": [
+    "installation_policy",
+    "negotiated_reader_and_provider_backend",
+    "provider_scheme_mapping_action",
+    "live_handle_action"
+  ],
+  "semantics": {
+    "negotiation": "hello advertises reader preferences; an absent selection grants no extension capability",
+    "producer": "the enrollment-authenticated describe reply may declare a subset of registered Scheme actions",
+    "identities": "a create is bound to the current managed caller session, its live handle and the registered Provider instance",
+    "limits": "All advertised limits are positive. Capacity and budgets are bytes. Object, waiter and transfer limits count records. Producer and receiver reservations are checked separately before allocation; the producer charge ends when its lease closes and the object freezes. Global capacity is charged once and receiver capacity is reserved before production.",
+    "deadline": "Optional absolute host monotonic time in seconds. The establishment interval for each create and next ends at the earliest of the request deadline, authorization expiry and the installation establishment limit. Waiting for quota, writing, freezing and host handoff run within that interval. Handed-off views remain valid independently.",
+    "control": "all requests use op=shared_mapping, operation and protocol_version; only create accepts an opaque payload",
+    "receipt": "A snapshot must have a nonempty resource version and eof=true. A window has a nonempty resource version, offset and kernel-issued transfer. data_offer is a single-use host handoff; reference identifies one reservation owned by the session.",
+    "query": "Observes a reservation or recent terminal record owned by the session. reserved_bytes is zero only after settlement. host_delivered, sdk_confirmed, sdk_returned, host_released and release_evidence are separate observations. end_reason is null while establishing, awaiting_return after handoff, returned after SDK return and host settlement, host_release_without_return for unreported return, or the error code on failed establishment. Keep at most 256 terminal records for up to 60 seconds.",
+    "closure": "cancel takes the original E1 request id for a pending create or next. close_transfer closes further admissions and cancels any pending establishment, preserving already delivered views. release records the first SDK return request; released=false on repetition. A return report, E1 disconnect and root process exit cannot release charged bytes while the delivered host lease remains live.",
+    "coverage": "Managed Linux snapshots and windows, with installation policy and bounded drain. Explicitly enabled compatibility routes use the same admission policy. Host attachment on other backends is a separate release gate.",
+    "window": "A window create binds the handle, action, producer instance, payload, capacity, initial offset and optional expected version. next supplies only the transfer and an optional deadline. The kernel derives the next offset and version and admits one outstanding window per transfer. Advancement requires SDK return and host lease release. EOF, failed establishment and close_transfer terminate the transfer. Idle transfers and transfers awaiting a return after host release expire after 60 seconds.",
+    "host_evidence": "host_lease_closed for the Linux backend means the lock on the exact delivered open file description is gone. The lease covers normal mmap, dup and inherited or transferred aliases of that description. Supported peers cooperate with the SDK ownership contract; deliberately unlocking the lease or reopening a separate description is outside this evidence. A live lease is charged after timeout, cancellation and endpoint or root process loss.",
+    "admission": "Enable is idempotent while enabled. Disable immediately rejects create and legacy map establishment, and withdraws the mapping offer from new sessions. Established work and next on existing formal transfers may continue until the deadline while authorized. Cancel, confirm, return, close_transfer and owner query remain usable independently of admission.",
+    "drain": "disable sets an absolute monotonic deadline using the smaller of the request and the installation drain cap. No timeout means the installation cap. A subsequent disable may shorten the active deadline. Whole kernel shutdown uses the same stop-admission sequence and may shorten it. Early completion means the current generation has no transfer or charged resource.",
+    "drain_expiry": "Expiry retires that generation's transfers, aborts queued, producing or unclaimed work, and records MAPPING_DRAIN_TIMED_OUT. Existing host-delivered views keep their original contents and remain charged until host lease evidence. The status reserved_bytes counts all generations. revoked_establishments counts requests cut off at the deadline and pending_establishments is the current outstanding count.",
+    "reenable": "Enable conflicts during an active drain. After disable, enable allocates a new boot-unique admission generation. Previously negotiated sessions may make new requests. Old transfer identifiers remain stale, and old receipts remain owner-queryable and returnable. Sessions which received no selection require a new handshake on a new session to opt in.",
+    "policy_discovery": "The bootstrap hello reply advertises mapping_policy_version independently of data admission. Service managers negotiate this capability before sending installation policy operations."
+  },
+  "errors": {
+    "invalid_shape": "INVALID_ARGUMENT",
+    "extension_or_mode_unavailable": "NOT_SUPPORTED",
+    "provider_declaration_outside_scheme": "CONTRACT_MISMATCH",
+    "action_or_reference_not_authorized": "ACCESS_DENIED",
+    "invalid_provider_receipt": "PROTOCOL_ERROR",
+    "delivery_record_unknown": "MAPPING_DELIVERY_UNKNOWN",
+    "quota_exceeded": "MAPPING_QUOTA_EXCEEDED",
+    "establishment_timeout": "TIMED_OUT",
+    "previous_window_unsettled": "MAPPING_WINDOW_BUSY",
+    "cancelled": "CANCELLED",
+    "transfer_ended": "STALE_REFERENCE",
+    "admission_closed": "MAPPING_ADMISSION_CLOSED",
+    "drain_expired": "MAPPING_DRAIN_TIMED_OUT",
+    "drain_still_active": "MAPPING_POLICY_CONFLICT"
+  },
+  "compatibility": {
+    "base_abi_unchanged": true,
+    "legacy_operation": "map",
+    "legacy_capability": "mapping_v2",
+    "legacy_snapshot_field": "mapping_max_bytes",
+    "formal_enabled_by_default": false,
+    "legacy_default_when_formal_enabled": false,
+    "fallback": "before_creation_on_explicit_capability_absence_only"
+  },
+  "accepted_backends": [
+    "linux-memfd"
+  ],
+  "defaults_linux": {
+    "window_bytes": 4194304,
+    "snapshot_max_bytes": 67108864,
+    "global_inflight_bytes": 268435456,
+    "session_inflight_bytes": 134217728,
+    "producer_inflight_bytes": 134217728,
+    "receiver_inflight_bytes": 134217728,
+    "global_objects": 16,
+    "session_objects": 8,
+    "domain_objects": 8,
+    "max_waiters": 64,
+    "max_transfers": 64,
+    "establish_timeout_ms": 5000
+  },
+  "installation_policy": {
+    "authority": "bootstrap session with a live kernel.proc management capability",
+    "modes": [
+      "enable",
+      "disable"
+    ],
+    "states": [
+      "enabled",
+      "draining",
+      "disabled"
+    ],
+    "default_drain_ms": 1000,
+    "request_max_drain_ms": 5000,
+    "startup_admission": "GHRAH_MAPPING_ADMISSION=enabled|disabled",
+    "startup_drain_limit": "GHRAH_MAPPING_DRAIN_MS",
+    "default_admission": "enabled when a host mapping profile is configured",
+    "bootstrap_hello_field": "mapping_policy_version"
+  }
+}

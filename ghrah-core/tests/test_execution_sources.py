@@ -21,6 +21,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
+from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -59,8 +60,8 @@ def _claim(core, grants, name="执行验证"):
     agent = core.agents.create(name, "worker").agent_id
     for ref in (CONVERSATION, *grants):
         core.abilities.grant(agent, ref)
-    session, _ = core.contexts.create(agent, "工具验证", "create")
-    target = core.messages.default_target(agent, session["session_id"])
+    session, _ = core.contexts.create_branch(agent, "工具验证", "create")
+    target = BranchTarget(agent, session["branch_id"])
     run = core.agents.attach_run(agent, f"fixture-{agent}")
     core.messages.accept_external(
         "viewer", target, Submission(f"execute-{agent}", "执行已授权工具")
@@ -213,7 +214,7 @@ async def test_cancellation_reaps_skill_process(monkeypatch):
 
     monkeypatch.setattr(skill_process.asyncio, "create_subprocess_exec", tracked)
     address = ManagedCallAddress(
-        "agent", "instance", "session", "branch", "delivery", "turn", 1, 1, 0, "binding"
+        "agent", "instance", None, "branch", "delivery", "turn", 1, 1, 0, "binding"
     )
     invocation = HostInvocation("script", address, lambda: None)
     task = asyncio.create_task(

@@ -1,9 +1,10 @@
-"""Project Agent 创建时核定的模板授权和默认工具策略。"""
+"""Agent 创建时核定的初始授权和默认工具策略。"""
 
 import hashlib
 import json
 from dataclasses import asdict, dataclass
 
+from ghrah.ability.access import AbilityAccess
 from ghrah.ability.binding_policy import indexed_bindings
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
@@ -28,6 +29,8 @@ class CreationPolicy:
     @classmethod
     def parse(cls, entries: list) -> CreationPolicy:
         """校验成员引用结构和每个默认工具别名的唯一性。"""
+        if not isinstance(entries, list) or len(entries) > 300:
+            raise CoreError("INVALID_ARGUMENT", "能力快照无效")
         members = {}
         for item in entries:
             if not isinstance(item, dict) or item.keys() - {"default_binding"} != {
@@ -81,8 +84,13 @@ class CreationPolicy:
             refs.append((ref.package, ref.version, ref.member))
         return tuple(refs)
 
+    def bind(self, access: AbilityAccess, agent_id: str) -> None:
+        """把已核定的别名写入创建事务。"""
+        for name, ref in self.bindings():
+            access.bind_in_transaction(agent_id, name, ref, managed=True)
+
     def fingerprint(self, identity: list) -> str:
-        """按模板修订与标准化能力策略生成幂等依据。"""
+        """按创建参数与标准化能力策略生成幂等依据。"""
         return request_fingerprint([*identity, [asdict(item) for item in self.members]])
 
 

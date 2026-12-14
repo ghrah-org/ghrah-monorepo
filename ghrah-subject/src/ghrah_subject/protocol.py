@@ -12,10 +12,10 @@ from ghrah_core.project_runtime.manager_contract import (
     ABILITY_WRITES,
     BRANCH_COMPACT,
     BRANCH_CONFIGURE,
+    BRANCH_DIRECTORY,
+    BRANCH_TRANSCRIPT,
     BRANCH_UPDATE,
-    CONTEXT_WRITES,
-    EXECUTION_CONFIGURE,
-    MANAGER_ACTIONS,
+    CHAIN_FORK,
     TURN_ACTIONS,
     TURN_ADMISSION,
 )
@@ -26,9 +26,10 @@ from ghrah_kernel.provider import ProviderResult
 from . import agent_messages, appearance, room_attachments
 from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
+from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE, MANAGER_ACTIONS
 from .agent_store import AgentStore
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import COLLECTION, MEMBER, SESSION_READS, USAGE, AgentControl, ProjectAgents
+from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
 from .room_chat import ACTIONS as CHAT_ACTIONS
 from .room_chat import ARCHIVE, READ, RESPOND, SEND, SET_DEFAULT, RoomChat
@@ -47,7 +48,7 @@ PROJECT = rf"/projects/(?P<project_id>{PATH_ID})"
 BINDING = PROJECT + r"/agents/(?P<agent_id>[A-Za-z0-9_-]{1,128})/workspace"
 WORKSPACE_CONFIG = ("workspace_agent_get", "workspace_agent_configure")
 SCOPES = (
-    (r"/", ("project_list", "project_create")),
+    (r"/", ("project_list", "project_create", agent_messages.MANAGED_SEND, TURN_ADMISSION)),
     (
         PROJECT,
         (
@@ -55,7 +56,8 @@ SCOPES = (
             "project_update",
             "project_archive",
             "project_restore",
-            *agent_messages.ACTIONS,
+            agent_messages.SEND,
+            agent_messages.GET,
         ),
     ),
     (PROJECT + r"/rooms", ("room_list", "room_create")),
@@ -82,14 +84,28 @@ ACTIONS = tuple(
     for _, group in SCOPES
     for action in group
     if action
-    not in (*ROOM_MEMBER_ACTIONS, *CHAT_ACTIONS, *agent_messages.ACTIONS, room_attachments.READ)
+    not in (
+        TURN_ADMISSION,
+        *ROOM_MEMBER_ACTIONS,
+        *CHAT_ACTIONS,
+        *agent_messages.ACTIONS,
+        room_attachments.READ,
+    )
 )
 SCOPES += (
     (BINDING, WORKSPACE_CONFIG),
     (PROJECT + r"/agents", COLLECTION),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
-        (*MEMBER, DELETE, USAGE, *SESSION_READS, *MANAGER_ACTIONS, TURN_ADMISSION),
+        (
+            *MEMBER,
+            DELETE,
+            USAGE,
+            *MANAGER_ACTIONS,
+            BRANCH_CREATE,
+            BRANCH_DIRECTORY,
+            BRANCH_TRANSCRIPT,
+        ),
     ),
 )
 REQUEST_ACTIONS = frozenset(
@@ -116,7 +132,8 @@ ADMISSION_WRITES = frozenset(
         DELETE,
         "workspace_agent_configure",
         *ABILITY_WRITES,
-        *CONTEXT_WRITES,
+        CHAIN_FORK,
+        BRANCH_CREATE,
         BRANCH_CONFIGURE,
         BRANCH_UPDATE,
         *TURN_ACTIONS,
@@ -209,7 +226,7 @@ class ProjectProtocol:
             candidates.update(agents.handlers())
             self.agent_deletions = agents.deletions(db, self.workspaces)
             candidates[DELETE] = self.agent_deletions.delete
-            members = RoomMembers(db, self._rooms, self._agents, agents.room_session)
+            members = RoomMembers(db, self._rooms, self._agents, agents.read_branch)
             candidates.update(members.handlers())
             chat = RoomChat(
                 caller,
@@ -272,6 +289,15 @@ class ProjectProtocol:
         ):
             raise SubjectError("INVALID_ARGUMENT", "请求与资源句柄的归属不一致")
         parameters = {**arguments, **scope}
+        if action == TURN_ADMISSION:
+            if context.principal != agent_messages.CORE_PRINCIPAL:
+                raise SubjectError("ACCESS_DENIED", "轮次准入仅供 Core 查询")
+            if parameters.keys() != {"agent_id", "instance_id", "branch_id", "room_id"}:
+                raise SubjectError("INVALID_ARGUMENT", "轮次准入需指定精确的 Agent 实例和分支")
+            instance = self.agent_access.for_instance(
+                parameters["agent_id"], parameters.pop("instance_id")
+            )
+            parameters["project_id"] = instance.project_id
         positional = (
             (context.principal,)
             if action in REQUEST_ACTIONS
@@ -296,13 +322,14 @@ class ProjectProtocol:
                 return await self._dispatch(handler, positional, parameters)
         return await self._dispatch(handler, positional, parameters)
 
-    async def recover_agent_deletions(self) -> None:
-        """与正常写动作串行恢复尚未完成的 Agent 删除。"""
-        if self.agent_deletions is not None:
-            while True:
-                await asyncio.sleep(1)
-                async with self._admission:
-                    await self.agent_deletions.recover_next()
+    async def recover(self) -> None:
+        """与正常写动作串行恢复 Agent 删除。"""
+        if self.agent_deletions is None:
+            return
+        while True:
+            await asyncio.sleep(1)
+            async with self._admission:
+                await self.agent_deletions.recover_next()
 
     @staticmethod
     async def _dispatch(

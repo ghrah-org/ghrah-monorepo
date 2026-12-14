@@ -19,26 +19,27 @@ from .uploads import upload
 def application(registry: Registry, shell: Path, theme_css: Path | None = None) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
     app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
+    revalidate = {"Cache-Control": "no-cache"}
 
     async def index(_request: web.Request) -> web.FileResponse:
-        return web.FileResponse(shell / "index.html")
+        return web.FileResponse(shell / "index.html", headers=revalidate)
 
     async def theme(_request: web.Request) -> web.StreamResponse:
         if theme_css is None:
             return web.Response(text="", content_type="text/css")
-        return web.FileResponse(theme_css, headers={"Content-Type": "text/css"})
+        return web.FileResponse(theme_css, headers={**revalidate, "Content-Type": "text/css"})
 
     async def static(request: web.Request) -> web.FileResponse:
         asset = request.match_info["asset"]
         if asset not in {"app.js", "style.css", "vue.js"}:
             raise web.HTTPNotFound()
-        return web.FileResponse(shell / asset)
+        return web.FileResponse(shell / asset, headers=revalidate)
 
     async def module(request: web.Request) -> web.FileResponse:
         item = registry.visible(request.match_info["component"])
-        if item is None or item.module.name != request.match_info["asset"]:
+        if item is None or request.match_info["asset"] not in (item.module_asset, item.module.name):
             raise web.HTTPNotFound()
-        return web.FileResponse(item.module)
+        return web.FileResponse(item.module, headers=revalidate)
 
     async def directory(_request: web.Request) -> web.Response:
         return web.json_response(registry.snapshot(), headers={"Cache-Control": "no-store"})

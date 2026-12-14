@@ -5,15 +5,17 @@ from contextlib import closing
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.management import AgentManagement
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
 from ghrah_core.project_runtime.project_agents import ProjectAgents
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import CallResult
 from ghrah_kernel.protocol import ErrorRecord
 from ghrah_kernel.provider import ProviderFault
+from ghrah_subject.agent_messages import CORE_PRINCIPAL, MANAGED_SEND
 from ghrah_subject.agent_store import AgentStore
 from ghrah_subject.projects import Projects
 from ghrah_subject.protocol import ProjectProtocol
@@ -28,7 +30,7 @@ class LocalCoreCaller:
         self._agents = agents
 
     async def open(self, path, *, actions):
-        assert path == "/scheme/agent/project"
+        assert path == "/scheme/agent/default"
         return actions[0]
 
     async def invoke(self, handle, action, arguments, *, deadline):
@@ -72,7 +74,7 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
             data_dir=tmp_path,
             agent_management=(
                 caller,
-                "/scheme/agent/project",
+                "/scheme/agent/default",
                 {"path": "unused", "token": "unused"},
             ),
         )
@@ -90,10 +92,10 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
             .value["template_id"]
         )
 
-        def create_agent(name):
-            pending, _ = store.prepare("admin", name, project, template, 1, name, "", [])
-            source = ProjectAgentSource(project, pending["request_id"], name, 1, 3, 10.0)
-            agent, _ = core.agents.create_project_agent(source, AgentTemplate("sample"), tuple)
+        def create_agent(name, owner=project):
+            pending, _ = store.prepare("admin", name, owner, template, 1, name, "", [])
+            receipt, _ = AgentManagement(core, abilities).create(SUBJECT_PRINCIPAL, **pending)
+            agent = receipt["agent_id"]
             store.finish(pending["request_id"], agent)
             return agent
 
@@ -120,25 +122,66 @@ async def test_project_agent_message_uses_live_source_and_exact_recipient_branch
         ]
         with pytest.raises(SubjectError, match="没有此资源的动作许可"):
             protocol.open(path, [])
-        (sender_session,) = core.agents.sessions(sender)
-        target_session, _ = core.contexts.create(receiver, "收信任务", "new-context")
-        (main,) = core.action_chains.branches(receiver, target_session["session_id"])
-        branch, _ = core.contexts.fork(
-            receiver, main.session_id, main.branch_id, main.head_node_id, "委派", "fork"
+        target_session, _ = core.contexts.create_branch(receiver, "收信任务", "new-context")
+        main = next(
+            branch
+            for branch in core.action_chains.branches(receiver)
+            if branch.branch_id == target_session["branch_id"]
         )
+        branch, _ = core.contexts.fork(receiver, main.branch_id, main.head_node_id, "委派", "fork")
         payload = {
             "target_agent_id": receiver,
             "branch_id": branch["branch_id"],
             "request_id": "message",
             "text": "检查任务",
         }
+        foreign = Projects(db).create("admin", request_id="other", name="其他").value["project_id"]
+        outsider = create_agent("outsider", foreign)
+        foreign_target = {
+            "target_agent_id": outsider,
+            "branch_id": core.messages.default_target(outsider).branch_id,
+            "text": "跨项目",
+        }
+        with pytest.raises(SubjectError) as wrong_project:
+            await protocol.invoke(
+                path, context, "message_send", {**foreign_target, "request_id": "cross"}
+            )
+        assert wrong_project.value.code == "NOT_FOUND"
+        trusted = ProviderContext(CORE_PRINCIPAL, "session", "core", None, "project", "/")
+        address = {
+            "agent_id": sender,
+            "instance_id": run.instance_id,
+            "branch_id": core.messages.default_target(sender).branch_id,
+        }
+        assert protocol.open("/", [MANAGED_SEND]) == [MANAGED_SEND]
+        with pytest.raises(SubjectError) as managed:
+            await protocol.invoke(
+                "/", trusted, MANAGED_SEND, {"address": address, "arguments": foreign_target}
+            )
+        assert managed.value.code == "NOT_FOUND"
+        with pytest.raises(SubjectError) as stale:
+            await protocol.invoke(
+                "/",
+                trusted,
+                MANAGED_SEND,
+                {"address": {**address, "instance_id": "f" * 32}, "arguments": foreign_target},
+            )
+        assert stale.value.code == "ACCESS_DENIED"
+        with pytest.raises(SubjectError) as forged:
+            await protocol.invoke(
+                "/",
+                trusted,
+                MANAGED_SEND,
+                {"project_id": foreign, "address": address, "arguments": foreign_target},
+            )
+        assert forged.value.code == "INVALID_ARGUMENT"
         with pytest.raises(ProviderFault) as idle:
             await protocol.invoke(path, context, "message_send", payload)
         assert idle.value.code == "STALE_DELIVERY"
 
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(sender, sender_session.session_id),
+            core.messages.default_target(sender),
             Submission("work", "开始"),
         )
         source_claim = core.messages.claim(run)

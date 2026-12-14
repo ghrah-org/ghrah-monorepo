@@ -43,9 +43,9 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     });
     const converse = { package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation" };
     const end = { ...converse, member: "end_task" };
-    const sessionInfo = { ...converse, member: "session_info" };
+    const sessionInfo = { ...converse, member: "branch_info" };
     const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [
-      converse, end, { ...sessionInfo, default_binding: "session_info" },
+      converse, end, { ...sessionInfo, default_binding: "branch_info" },
     ] };
     const template = await post("subject/agent-templates/create", {
       request_id: "base", config: { namespace: "test", name: "assistant", ...config },
@@ -65,10 +65,10 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
     await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
-    await page.getByLabel("默认工具名 session_info").fill("session_details");
+    await page.getByLabel("默认工具名 branch_info").fill("session_details");
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
-    await expect(page.getByLabel("系统提示词")).toHaveValue("历史提示词");
+    await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("历史提示词");
     await expect(page.getByText("模板修订 v1")).toBeVisible();
     const rows = await project("project-agent-list", { project_id });
     expect(rows.items).toHaveLength(1);
@@ -224,7 +224,14 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     await expect(page.getByRole("status").filter({ hasText: "已停止" })).toBeVisible();
     await expect(page.getByText("期望状态 · 保持停止")).toBeVisible();
     expect((await detail()).workspace.current).toBeNull();
-    await page.getByLabel("系统提示词").fill("下次启动使用");
+    const defaultPrompt = page.getByRole("textbox", { name: "系统提示词", exact: true });
+    const showDefaultConfiguration = async () => {
+      if (!await defaultPrompt.isVisible()) {
+        await page.getByText("Agent 模型默认值", { exact: true }).click();
+      }
+    };
+    await showDefaultConfiguration();
+    await defaultPrompt.fill("下次启动使用");
     await page.getByRole("button", { name: "保存新分支默认配置" }).click();
     await expect.poll(async () => (await detail()).core.system_prompt).toBe("下次启动使用");
     await page.getByRole("button", { name: "归档 Agent" }).click();
@@ -239,10 +246,11 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     const restarted = await project("project-agent-start", scope);
     expect(restarted.instance_id).not.toBe(first.core.instance_id);
     await expect(page.getByRole("status").filter({ hasText: "运行中" })).toBeVisible();
-    await page.getByLabel("系统提示词").fill("尚未保存的草稿");
+    await showDefaultConfiguration();
+    await defaultPrompt.fill("尚未保存的草稿");
     process.kill(restarted.pid, "SIGKILL");
     await expect(page.getByRole("status").filter({ hasText: "启动或运行失败" })).toBeVisible();
-    await expect(page.getByLabel("系统提示词")).toHaveValue("尚未保存的草稿");
+    await expect(defaultPrompt).toHaveValue("尚未保存的草稿");
     await expect.poll(async () => (await detail()).runtime.phase).toBe("failed");
     expect((await detail()).runtime.desired_state).toBe("running");
     expect((await detail()).workspace.instance_id).toBeNull();
@@ -376,20 +384,20 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     });
     const scope = { project_id, agent_id };
     expect(await call("project/project-get", { project_id })).toMatchObject({
-      agent_sessions: true, agent_action_chain: false, agent_context_write: false, agent_abilities: "read",
+      agent_branch_read: true, agent_action_chain: false, agent_context_write: false, agent_abilities: "read",
       agent_execution_write: false,
       agent_branch_compaction_read: false, agent_branch_compaction_write: false,
     });
-    const { items: [session] } = await call("project/project-agent-sessions", scope);
-    expect((await post("project/project-agent-chain-branches", { ...scope, session_id: session.session_id })).status()).toBe(404);
+    const { items: [branch] } = await call("project/project-agent-branch-directory", scope);
+    expect((await post("project/project-agent-chain-branches", { ...scope, branch_id: branch.branch_id })).status()).toBe(404);
     expect((await post("project/project-agent-branch-compaction-status", {
-      ...scope, session_id: session.session_id, branch_id: "unavailable",
+      ...scope, branch_id: "unavailable",
     })).status()).toBe(404);
     expect((await post("project/project-agent-ability-grant", { ...scope })).status()).toBe(404);
     expect((await post("project/project-agent-execution-configure", {
       ...scope, configured_slots: 4, expected_revision: 0,
     })).status()).toBe(404);
-    expect((await post("project/project-agent-context-create", {
+    expect((await post("project/project-agent-branch-create", {
       ...scope, name: "不应创建", request_id: "missing-permission",
     })).status()).toBe(404);
     await page.goto(runtime.url);
@@ -400,9 +408,9 @@ test("Observer 缺少完整授权时，AgentManager 隐藏 ActionChain 并保留
     const abilities = page.getByRole("region", { name: "Agent 能力管理" });
     await expect(abilities.getByRole("heading").first()).toBeVisible();
     await expect(abilities.getByRole("button", { name: /授予|绑定/ })).toHaveCount(0);
-    const sessions = page.getByRole("region", { name: "Session 浏览" });
-    await sessions.getByLabel("查看会话").selectOption(session.session_id);
-    await expect(sessions.getByRole("region", { name: "会话历史" })).toBeVisible();
+    const sessions = page.getByRole("region", { name: "分支浏览" });
+    await expect(sessions.getByRole("combobox", { name: "分支", exact: true })).toHaveValue(branch.branch_id);
+    await expect(sessions.getByRole("region", { name: "分支对话" })).toBeVisible();
     await expect(sessions.getByText("ActionChain", { exact: true })).toHaveCount(0);
     await expect(sessions.getByRole("button", { name: "新建上下文" })).toHaveCount(0);
     await expect(sessions.getByRole("button", { name: "压缩上下文" })).toHaveCount(0);

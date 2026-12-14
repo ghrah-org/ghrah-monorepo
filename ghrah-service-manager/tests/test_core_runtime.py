@@ -132,8 +132,10 @@ actions = ["execute"]
 subject = "operator"
 resource = "core-runtime"
 actions = [
-  "open_session", "grant_tool", "bind_tool", "run_turn", "read_turn",
+  "agent_list", "ability_revoke", "open_branch", "grant_tool", "bind_tool", "run_turn", "read_turn",
   "tool_configuration", "register_executor", "read_human_input",
+  # 即使误配了控制权限，命名入口也不能发放 Init 专用动作。
+  "admit_executor", "withdraw_executor",
   "catalog_list", "catalog_member", "catalog_reload", "catalog_import_status",
   "import_begin", "import_append", "import_finish", "import_abort",
 ]
@@ -166,8 +168,8 @@ async def test_core_runs_without_ui_and_routes_to_restarted_process(tmp_path, mo
             if prompt.startswith("文本"):
                 message = {"content": f"收到：{prompt}"}
             else:
-                alias = "session_info" if prompt == "会话信息" else "echo"
-                arguments = {} if alias == "session_info" else {"text": prompt}
+                alias = "branch_info" if prompt == "会话信息" else "send"
+                arguments = {} if alias == "branch_info" else {"text": prompt}
                 message = {
                     "tool_calls": [
                         {
@@ -279,6 +281,24 @@ async def test_core_publishes_headless_ability_management_and_installs_skill(tmp
         assert await operator.call(reopened, "catalog_member", {"ref": ref}) == member
 
 
+async def _operator_calls(manager, operator):
+    assert set(manager._running["core-runtime"].handles) == {"agent", "ability", "message"}
+    agent = await operator.open("/scheme/agent/default")
+    ability = await operator.open("/scheme/ability/default")
+    message = await operator.open("/scheme/message/default")
+
+    async def call(action, **args):
+        if action in {"agent_list", "open_branch", "read_turn"}:
+            handle = agent
+        elif action in {"run_turn", "read_human_input"}:
+            handle = message
+        else:
+            handle = ability
+        return await operator.call(handle, action, args)
+
+    return call
+
+
 async def _exercise(distribution, tmp_path, requests, replies):
     async with _core_host(distribution) as (manager, connect):
         original_core = manager.runtime_status()["core-runtime"]
@@ -286,29 +306,31 @@ async def _exercise(distribution, tmp_path, requests, replies):
             name for name, item in manager.runtime_status().items() if item["phase"] == "ready"
         } == {"names", "core-runtime"}
         operator = await connect("operator", "peer")
-        handle = await operator.open("/scheme/core/runtime")
-        registry = await operator.open("/scheme/core/executors")
+        call = await _operator_calls(manager, operator)
+        for path in ("/scheme/core/runtime", "/scheme/core/executors"):
+            with pytest.raises(RemoteError):
+                await operator.open(path)
+        for action in ("admit_executor", "withdraw_executor", "run_turn"):
+            with pytest.raises(RemoteError):
+                await operator.open("/scheme/ability/default", actions=[action])
         with pytest.raises(RemoteError) as denied:
-            await operator.call(
-                registry, "register_executor", {"contract": CONTRACT, "refs": [asdict(REF)]}
-            )
+            await call("register_executor", contract=CONTRACT, refs=[asdict(REF)])
         assert denied.value.code == "ACCESS_DENIED"
 
-        async def call(action, **args):
-            return await operator.call(handle, action, args)
+        async def branch(name):
+            return (await call("open_branch", name=name, request_id=name))["branch_id"]
 
-        async def session(name):
-            return (await call("open_session", name=name, request_id=name))["session_id"]
-
-        async def turn(session_id, request_id, text):
-            args = dict(session_id=session_id, request_id=request_id, text=text)
+        async def turn(branch_id, request_id, text):
+            args = dict(branch_id=branch_id, request_id=request_id, text=text)
             result = await call("run_turn", **args)
             assert result["delivery"]["state"] == "completed", result
             assert result["message"]["room"] is None
+            assert result["delivery"]["branch_id"] == branch_id
+            assert "session_id" not in result["delivery"]
             assert await call("read_turn", turn_id=result["turn_id"]) == result
             return result
 
-        plain = await session("plain")
+        plain = await branch("plain")
         assert (await turn(plain, "plain-1", "文本一"))["reply"]["text"] == "收到：文本一"
         assert requests["文本一"] == []
         with pytest.raises(RemoteError) as missing:
@@ -316,21 +338,33 @@ async def _exercise(distribution, tmp_path, requests, replies):
                 "grant_tool", ref={"package": "ghrah.fs", "version": "0.1.0", "member": "read_file"}
             )
         assert missing.value.code == "ABILITY_MEMBER_NOT_FOUND"
-        for ref in (
-            asdict(REF),
-            {"package": "ghrah.core", "version": "0.1.0", "member": "session_info"},
-        ):
+        info = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
+        for name, ref in (("send", asdict(REF)), ("branch_info", info)):
             await call("grant_tool", ref=ref)
-            await call("bind_tool", ref=ref, name=ref["member"])
-        tools = await session("tools")
+            await call("bind_tool", ref=ref, name=name)
+        with pytest.raises(RemoteError) as conflict:
+            await call("bind_tool", ref=info, name="send")
+        assert conflict.value.code == "TOOL_NAME_CONFLICT"
+        tools = await branch("tools")
         await turn(tools, "session-info", "会话信息")
-        assert replies["会话信息"]["agent"]["session_id"] == tools
+        assert replies["会话信息"]["agent"]["name"]
         await turn(tools, "before-start", "启动前")
         assert replies["启动前"] == {"error": "TOOL_UNAVAILABLE"}
 
         first = await manager.start("echo-executor")
         assert first["pid"] not in (original_core["pid"], os.getpid())
-        online = await turn(tools, "online", "在线")
+        payload = dict(
+            branch_id=tools, request_id="online", blocks=[{"type": "text", "text": "在线"}]
+        )
+        with pytest.raises(RemoteError) as invalid:
+            await call("run_turn", **payload, text="另一条消息")
+        assert invalid.value.code == "INVALID_ARGUMENT"
+        online = await call("run_turn", **payload)
+        assert online["message"]["room"] is None
+        assert online["message"]["text"] == "在线"
+        assert online["delivery"]["state"] == "completed"
+        assert await call("run_turn", **payload) == online
+        assert await call("read_turn", turn_id=online["turn_id"]) == online
         assert replies["在线"] == {
             "text": "在线",
             "pid": first["pid"],
@@ -345,8 +379,8 @@ async def _exercise(distribution, tmp_path, requests, replies):
             await manager.stop("echo-executor")
         assert not next(
             row
-            for row in (await call("tool_configuration", session_id=tools))["tools"]
-            if row["name"] == "echo"
+            for row in (await call("tool_configuration", branch_id=tools))["tools"]
+            if row["name"] == "send"
         )["executor_registered"]
         await turn(tools, "offline", "掉线后")
         assert replies["掉线后"] == {"error": "TOOL_UNAVAILABLE"}
@@ -370,6 +404,13 @@ async def _exercise(distribution, tmp_path, requests, replies):
                 "SELECT result FROM managed_tool_calls WHERE turn_id = ?", (rejoined["turn_id"],)
             ).fetchall()
         assert [json.loads(row[0]) for row in rows] == [replies["重连后"]]
+        assert set(manager._running["core-runtime"].handles) == {"agent", "ability", "message"}
+        (agent,) = (await call("agent_list"))["items"]
+        assert await call("ability_revoke", agent_id=agent["agent_id"], ref=asdict(REF)) == {
+            "allowed": False
+        }
+        await turn(tools, "revoked", "文本撤权后")
+        assert [tool["function"]["name"] for tool in requests["文本撤权后"]] == ["branch_info"]
 
 
 @pytest.mark.parametrize("answer_channel", [True, False], ids=["independent-reply", "no-channel"])
@@ -431,23 +472,19 @@ actions = ["read_human_input", "respond_human_input"]
                 if state["phase"] == "ready"
             } == {"names", "core-runtime"}
             operator = await connect("operator", "peer")
-            path = "/scheme/core/runtime"
-            handle = await operator.open(path)
-
-            async def call(action, **args):
-                return await operator.call(handle, action, args)
-
+            path = "/scheme/message/default"
+            call = await _operator_calls(manager, operator)
             await call("grant_tool", ref=asdict(ASK))
             await call("bind_tool", ref=asdict(ASK), name="ask")
-            session = (await call("open_session", name="ask", request_id="ask"))["session_id"]
-            other = (await call("open_session", name="other", request_id="other"))["session_id"]
+            branch = (await call("open_branch", name="ask", request_id="ask"))["branch_id"]
+            other = (await call("open_branch", name="other", request_id="other"))["branch_id"]
             turn = await call(
-                "run_turn", session_id=session, request_id="question", text="询问目的地"
+                "run_turn", branch_id=branch, request_id="question", text="询问目的地"
             )
             assert turn["message"]["room"] is None
             assert functions == [["ask"]]
             turn_id = turn["turn_id"]
-            target = {"session_id": session, "turn_id": turn_id}
+            target = {"branch_id": branch, "turn_id": turn_id}
             if not answer_channel:
                 assert turn["delivery"]["state"] == "completed"
                 assert received == [("original-ask", {"error": "HUMAN_INPUT_UNAVAILABLE"})]
@@ -463,7 +500,7 @@ actions = ["read_human_input", "respond_human_input"]
             assert request["call_id"] == "original-ask" and request["turn_id"] == turn_id
             assert request["prompt"] == {"questions": questions}
             assert not received
-            plain = await call("run_turn", session_id=other, request_id="plain", text="纯文本")
+            plain = await call("run_turn", branch_id=other, request_id="plain", text="纯文本")
             assert plain["reply"]["text"] == "文本照常完成"
             with pytest.raises(RemoteError) as denied:
                 await operator.open(path, actions=["respond_human_input"])
@@ -471,13 +508,13 @@ actions = ["read_human_input", "respond_human_input"]
 
             await manager.stop("core-runtime")
             await manager.start("core-runtime")
-            handle = await operator.open(path)
+            call = await _operator_calls(manager, operator)
             assert await call("read_human_input", **target) == request
             responder = await connect("responder", "peer")
             answer_handle = await responder.open(path, actions=["respond_human_input"])
             payload = {**target, "request_id": request["request_id"], "answers": answers}
             for change, expected in (
-                ({"session_id": other}, "NOT_FOUND"),
+                ({"branch_id": other}, "NOT_FOUND"),
                 ({"turn_id": plain["turn_id"]}, "NOT_FOUND"),
                 ({"answers": []}, "INVALID_ARGUMENT"),
             ):

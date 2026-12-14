@@ -1,4 +1,4 @@
-"""ActionChain v1 节点块与独立 Zstandard 帧。"""
+"""ActionChain 归档节点块与独立 Zstandard 帧。"""
 
 from bisect import bisect_left
 from collections.abc import Iterator, Sequence
@@ -25,6 +25,7 @@ MAX_FRAME_BYTES = 2 * 1024 * 1024
 MAX_DECODED_FRAME = 2 * 1024 * 1024
 MAX_RECORD_BYTES = 256 * 1024
 _MAGIC = b"GHACBLK\0"
+_BLOCK_VERSION = 2
 _BLOCK = Struct("<QQHH")
 _FRAME = Struct("<QQHIII32s")
 _RECORD = Struct("<IQQ")
@@ -32,17 +33,16 @@ _RECORD = Struct("<IQQ")
 
 @dataclass(frozen=True, slots=True)
 class ArchiveScope:
-    """节点的 Agent、原 Session 及创建分支。"""
+    """节点的 Agent 与创建分支。"""
 
     agent_id: str
-    session_id: str
     branch_id: str
 
     def encode(self) -> bytes:
-        """编码发布者按 Session 归属核定的作用域。"""
-        if not all((self.agent_id, self.session_id, self.branch_id)):
+        """用 Agent 和创建分支编码已核定的作用域。"""
+        if not all((self.agent_id, self.branch_id)):
             raise ArchiveError("归档作用域不完整")
-        return text(self.agent_id) + text(self.session_id) + text(self.branch_id)
+        return text(self.agent_id) + text(self.branch_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +71,7 @@ class _Frame:
 
 def _valid_node(node: ActionNode, scope: ArchiveScope) -> bool:
     return (
-        (node.session_id, node.branch_id) == (scope.session_id, scope.branch_id)
+        (node.agent_id, node.branch_id) == (scope.agent_id, scope.branch_id)
         and bool(node.node_id and node.kind and node.recorded_at)
         and (node.parent_node_id is None) == (node.kind == "root")
         and (node.parent_node_id is None or bool(node.parent_node_id))
@@ -165,7 +165,7 @@ def encode_block(
         + text(parent)
         + b"".join(frames)
     )
-    prefix = header(_MAGIC, directory)
+    prefix = header(_MAGIC, directory, version=_BLOCK_VERSION)
     if len(prefix) + offset > MAX_BLOCK_BYTES:
         raise ArchiveError("归档块超过字节上限")
     return prefix + b"".join(payloads)
@@ -182,7 +182,7 @@ def _decode_node(fields: Decoder, scope: ArchiveScope) -> ActionNode:
     return ActionNode(
         sequence,
         node_id,
-        scope.session_id,
+        scope.agent_id,
         scope.branch_id,
         parent,
         turn,
@@ -199,13 +199,15 @@ def _decode_node(fields: Decoder, scope: ArchiveScope) -> ActionNode:
 class BlockReader:
     """打开有界归档块，按序号只解压需要的帧。"""
 
-    def __init__(self, region: Region, *, agent_id: str) -> None:
+    def __init__(self, region: Region, *, scope: ArchiveScope) -> None:
         if not 0 < region.length <= MAX_BLOCK_BYTES:
             raise ArchiveError("归档块长度无效")
-        directory, self._data_start = read_directory(region, _MAGIC)
-        scope = ArchiveScope(directory.text(), directory.text(), directory.text())
-        if scope.agent_id != agent_id or not all(
-            (scope.agent_id, scope.session_id, scope.branch_id)
+        directory, self._data_start, _ = read_directory(region, _MAGIC, versions=(_BLOCK_VERSION,))
+        agent_id = directory.text()
+        branch_id = directory.text()
+        if not all((agent_id, branch_id)) or (agent_id, branch_id) != (
+            scope.agent_id,
+            scope.branch_id,
         ):
             raise ArchiveError("归档块作用域不符")
         first, last, count, frame_count = directory.unpack(_BLOCK)

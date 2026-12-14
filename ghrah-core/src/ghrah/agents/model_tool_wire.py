@@ -12,10 +12,10 @@ from ghrah.ability.records import (
     valid_model_tool_name,
 )
 from ghrah.agents.turn_state import ModelInput, ToolCall, ToolResult
-from ghrah.chat.actor import MAX_REPLY_BYTES, Message, ModelError
+from ghrah.chat.actor import Message, ModelError
 from ghrah.chat.content import content_blocks
 from ghrah.errors import CoreError
-from ghrah.validation import encoded_size, identifier
+from ghrah.validation import identifier
 
 
 class ToolDefinition(TypedDict):
@@ -122,10 +122,10 @@ def read_calls(raw: object) -> tuple[ToolCall, ...]:
                 or not valid_model_tool_name(item["name"])
                 or not isinstance(item["arguments"], dict)
                 or not isinstance(item["visible_text"], str)
-                or encoded_size(item["visible_text"]) > MAX_REPLY_BYTES
             ):
                 raise ModelError("INVALID_MODEL_OUTPUT")
             identifier(item["call_id"], "工具调用标识")
+            item["visible_text"].encode("utf-8")
             encode_tool_json(item["arguments"])
             calls.append(ToolCall(**item))
     except (CoreError, UnicodeError, RecursionError) as exc:

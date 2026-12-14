@@ -3,6 +3,7 @@ from contextlib import closing
 
 import pytest
 from ghrah.agents.directory import AgentTemplate
+from ghrah.chat.content import ContentBlock
 from ghrah.communication.records import BranchTarget, DeliveryState, MessageKind, RoomAddress
 from ghrah.communication.submission import Submission
 from ghrah.core import Core, open_core
@@ -11,8 +12,7 @@ from ghrah.errors import CoreError
 
 def _target(core: Core, name: str) -> BranchTarget:
     agent = core.agents.create(name, "worker")
-    (session,) = core.agents.sessions(agent.agent_id)
-    return core.messages.default_target(agent.agent_id, session.session_id)
+    return core.messages.default_target(agent.agent_id)
 
 
 def test_shared_input_keeps_independent_reply_and_context_after_restart(tmp_path):
@@ -117,6 +117,33 @@ def test_agent_batch_notifications_appear_in_sent_order_without_replies(tmp_path
             completed = core.messages.complete(core.messages.claim(active))
             assert completed.delivery.state == DeliveryState.COMPLETED
             assert completed.reply is None
-        sent = core.messages.sent(source.agent_id, claim.turn.delivery.session_id)
+        sent = core.messages.sent(source)
         assert [turn.delivery.agent_id for turn in sent] == [a.agent_id, b.agent_id]
         assert len({turn.message.message_id for turn in sent}) == 1
+
+
+def test_text_blocks_without_room_keep_original_shape_and_replay_after_restart(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    blocks = (ContentBlock("text", "第一行"), ContentBlock("text", "第二行"))
+    submission = Submission("scheduled", "第一行\n第二行", blocks)
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        targets = (_target(core, "甲"), _target(core, "乙"))
+        for kind in ("image", "file"):
+            mixed = Submission(
+                "scheduled", submission.text, (*blocks, ContentBlock(kind, "a" * 32))
+            )
+            with pytest.raises(CoreError) as denied:
+                core.messages.accept_external_many("timer", targets, mixed)
+            assert denied.value.code == "INVALID_ARGUMENT"
+        first = core.messages.accept_external_many("timer", targets, submission)
+        assert first.created and len(first.turns) == 2
+        assert all(
+            turn.message.blocks == blocks and turn.message.room is None for turn in first.turns
+        )
+    with open_core(database) as core:
+        replay = core.messages.accept_external_many("timer", targets, submission)
+        assert not replay.created and replay.turns == first.turns
+        other = Submission("scheduled", submission.text, (ContentBlock("text", submission.text),))
+        with pytest.raises(CoreError) as conflict:
+            core.messages.accept_external_many("timer", targets, other)
+        assert conflict.value.code == "IDEMPOTENCY_CONFLICT"

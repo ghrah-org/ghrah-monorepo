@@ -1,22 +1,15 @@
-"""全热节点表的稳定序号与独立轮次起点。"""
+"""轮次起点和结算记录跨冷热节点保留。"""
 
-import sqlite3
+from .action_chain_schema import ACTION_CHAIN_SCHEMA
 
-from .action_chain_schema import (
-    CONTROLLED_ACTION_CHAIN_TRIGGERS,
-    SUMMARIZED_ACTION_CHAIN_SCHEMA,
-    action_node_table,
-)
-
-_HOT_NODES = dict(configurable=True, controlled=True, summarized=True, durable_sequence=True)
 _TURN_ORIGINS = """
 CREATE TABLE action_chain_turn_origins (
     turn_id TEXT PRIMARY KEY REFERENCES turns(turn_id),
-    session_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
     branch_id TEXT NOT NULL,
     start_node_id TEXT NOT NULL UNIQUE,
     parent_node_id TEXT NOT NULL,
-    FOREIGN KEY (session_id, branch_id) REFERENCES action_chain_branches(session_id, branch_id)
+    FOREIGN KEY (agent_id, branch_id) REFERENCES action_chain_branches(agent_id, branch_id)
 )
 """
 _SAVE_ORIGIN = """
@@ -24,54 +17,39 @@ CREATE TRIGGER action_chain_save_origin AFTER INSERT ON action_chain_nodes
 WHEN NEW.kind = 'turn_started'
 BEGIN
     INSERT INTO action_chain_turn_origins
-    VALUES (NEW.turn_id, NEW.session_id, NEW.branch_id, NEW.node_id, NEW.parent_node_id);
+    VALUES (NEW.turn_id, NEW.agent_id, NEW.branch_id, NEW.node_id, NEW.parent_node_id);
 END
 """
-_SETTLE_TURN = CONTROLLED_ACTION_CHAIN_TRIGGERS[1].replace(
-    "JOIN action_chain_nodes n ON n.turn_id = t.turn_id AND n.kind = 'turn_started'",
-    "JOIN action_chain_turn_origins n USING (turn_id)",
-)
-HOT_ACTION_CHAIN_SCHEMA = (
-    SUMMARIZED_ACTION_CHAIN_SCHEMA[0],
-    action_node_table("action_chain_nodes", **_HOT_NODES),
-    *SUMMARIZED_ACTION_CHAIN_SCHEMA[2:],
+ACTION_CHAIN_STORAGE_SCHEMA = (
+    *ACTION_CHAIN_SCHEMA,
     _TURN_ORIGINS,
     _SAVE_ORIGIN,
-    CONTROLLED_ACTION_CHAIN_TRIGGERS[0],
-    _SETTLE_TURN,
-)
-
-_COLUMNS = (
-    "sequence, node_id, session_id, branch_id, parent_node_id, turn_id, instance_id, "
-    "kind, recorded_at, call_id, tool_name, error_code, execution_generation"
-)
-
-
-def upgrade_action_chain_storage(db: sqlite3.Connection) -> None:
-    """保留原节点与业务引用，建立高水位并回填已有轮次起点。"""
-    invalid = db.execute("""
-        SELECT node.node_id FROM action_chain_nodes node
-        LEFT JOIN action_chain_nodes parent
-            ON (parent.session_id, parent.node_id) = (node.session_id, node.parent_node_id)
-        WHERE node.parent_node_id IS NOT NULL
-            AND (parent.node_id IS NULL OR parent.sequence >= node.sequence)
-        LIMIT 1
-    """).fetchone()
-    if invalid is not None:
-        raise sqlite3.IntegrityError(f"ActionChain 节点 {invalid[0]} 的父边无效")
-    for name in ("action_chain_settle_turn", "action_chain_save_origin"):
-        db.execute(f"DROP TRIGGER IF EXISTS {name}")
-    db.execute(action_node_table("action_chain_nodes_new", **_HOT_NODES))
-    db.execute(
-        f"INSERT INTO action_chain_nodes_new ({_COLUMNS}) SELECT {_COLUMNS} FROM action_chain_nodes"
+    """
+    CREATE TRIGGER action_chain_check_turn BEFORE INSERT ON action_chain_nodes
+    WHEN NEW.turn_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM turns t JOIN deliveries d USING (delivery_id)
+        WHERE t.turn_id = NEW.turn_id AND d.agent_id = NEW.agent_id
+            AND d.branch_id = NEW.branch_id AND d.instance_id = NEW.instance_id
+            AND d.execution_generation = NEW.execution_generation
     )
-    db.execute("DROP TABLE action_chain_nodes")
-    db.execute("ALTER TABLE action_chain_nodes_new RENAME TO action_chain_nodes")
-    db.execute("DROP TABLE IF EXISTS action_chain_turn_origins")
-    for statement in HOT_ACTION_CHAIN_SCHEMA[2:]:
-        db.execute(statement)
-    db.execute("""
-        INSERT INTO action_chain_turn_origins
-        SELECT turn_id, session_id, branch_id, node_id, parent_node_id
-        FROM action_chain_nodes WHERE kind = 'turn_started'
-    """)
+    BEGIN
+        SELECT RAISE(ABORT, 'action chain node must belong to its turn branch and instance');
+    END
+    """,
+    """
+    CREATE TRIGGER action_chain_settle_turn AFTER UPDATE OF state ON deliveries
+    WHEN OLD.state IN ('processing', 'paused', 'resume_queued')
+        AND NEW.state IN ('completed', 'failed', 'interrupted')
+    BEGIN
+        INSERT INTO action_chain_nodes (
+            node_id, agent_id, branch_id, parent_node_id, turn_id, instance_id, kind, error_code,
+            execution_generation
+        )
+        SELECT 'end-' || NEW.delivery_id, n.agent_id, n.branch_id, b.head_node_id,
+               t.turn_id, OLD.instance_id, 'turn_' || NEW.state, NEW.error, OLD.execution_generation
+        FROM turns t JOIN action_chain_turn_origins n USING (turn_id)
+        JOIN action_chain_branches b ON b.branch_id = n.branch_id
+        WHERE t.delivery_id = NEW.delivery_id;
+    END
+    """,
+)

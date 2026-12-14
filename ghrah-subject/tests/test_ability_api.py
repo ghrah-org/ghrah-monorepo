@@ -16,7 +16,7 @@ from ghrah_subject import __file__ as subject_file
 
 
 def test_default_binding_batch_checks_version_and_rolls_back(tmp_path):
-    info = ToolRef("ghrah.core", "0.1.0", "session_info")
+    info = ToolRef("ghrah.core", "0.1.0", "branch_info")
     ask = ToolRef("ghrah.human_input", "0.1.0", "ask")
     with (
         open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core,
@@ -41,7 +41,7 @@ def test_default_binding_batch_checks_version_and_rolls_back(tmp_path):
             )
 
         renamed = {"ref": asdict(info), "name": "same"}
-        with pytest.raises(CoreError, match="0.1.0/session_info.*0.1.0/ask"):
+        with pytest.raises(CoreError, match="0.1.0/branch_info.*0.1.0/ask"):
             replace([renamed, {"ref": asdict(ask), "name": "same"}])
         with pytest.raises(CoreError, match="保留"):
             replace([{**renamed, "name": "execute_tool"}])
@@ -50,17 +50,29 @@ def test_default_binding_batch_checks_version_and_rolls_back(tmp_path):
         assert api.binding_snapshot(agent_id=agent).value == saved
         core.abilities.grant(agent, ask)
         updated = replace([{"ref": asdict(info)}, {"ref": asdict(ask)}]).value
-        assert {item["name"]: item for item in updated["bindings"]}["session_info"] == saved[
+        assert {item["name"]: item for item in updated["bindings"]}["branch_info"] == saved[
             "bindings"
         ][0]
 
 
 def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
+    # 先用已发布的成员组合创建旧目录，再验证发行版可在同一数据库上登记两个版本。
+    definitions = workspace_definitions("subject", Path(subject_file).parent / "ability_packages")
+    old = dict(definitions["subject"])
+    old["packages"] = [p for p in old["packages"] if p["version"] == "0.1.0"]
+    legacy_fs = next(p for p in old["packages"] if p["package"] == "ghrah.fs")
+    assert legacy_fs["digest"] == (
+        "sha256:57beea2683d7bc25ca0ced88205ad66a4479bfacf172f20120668e72282321ba"
+    )
+    assert legacy_fs["readonly"] == ["list_directory", "read_file", "search_files"]
+    assert legacy_fs["approvals"] == {"write_file": "workspace_write"}
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
+        ExecutorRegistry(None, core.abilities.component_tools, {"subject": old})
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("local"),)) as core:
         ExecutorRegistry(
             None,
             core.abilities.component_tools,
-            workspace_definitions("subject", Path(subject_file).parent / "ability_packages"),
+            definitions,
         )
         library = AbilityLibrary(core, None, core_tools)
         try:
@@ -77,11 +89,13 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
                 if cursor is None:
                     break
             read = members["ghrah.fs", "0.1.0", "read_file"]
+            assert ("ghrah.fs", "0.2.0", "read_file") in members
+            assert ("ghrah.fs", "0.2.0", "search_files") in members
             write = members["ghrah.fs", "0.1.0", "write_file"]
             assert read["kind"] == write["kind"] == "operation"
             assert ("ghrah.fs", "0.1.0", "delete_file") not in members
             assert not read["executable"] and not write["executable"]
-            assert members["ghrah.core", "0.1.0", "session_info"]["executable"]
+            assert members["ghrah.core", "0.1.0", "branch_info"]["executable"]
             discovery = members["ghrah.core", "0.2.0", "search_skills"]
             assert discovery["declarable"] and not discovery["bindable"]
             assert not members["ghrah.shell", "0.1.0", "execute_command"]["executable"]
@@ -126,7 +140,7 @@ def test_template_catalog_provides_explicit_conversation_and_end_task(tmp_path):
 
 async def test_management_grants_change_the_real_runtime_tools(tmp_path):
     database = tmp_path / "core.sqlite3"
-    ref = ToolRef("ghrah.core", "0.1.0", "session_info")
+    ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
     with open_core(database, templates=(AgentTemplate("local"),)) as core:
         library = AbilityLibrary(core, None, core_tools)
         try:
@@ -154,7 +168,7 @@ async def test_management_grants_change_the_real_runtime_tools(tmp_path):
             assert first.value == retry.value
             (tool,) = core.abilities.tools(run)
             result = await core.abilities.execute(run, tool, {})
-            assert result["agent"] == {"name": "甲", "session_id": None}
+            assert result["agent"] == {"name": "甲", "branch_id": None}
             assert api.invoke("ability_revoke", target).reported_effect == "EFFECT_OCCURRED"
             assert api.invoke("ability_revoke", target).reported_effect == "NO_EFFECT"
             with pytest.raises(CoreError, match="工具绑定已失效"):

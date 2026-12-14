@@ -4,7 +4,7 @@ from ghrah_core.agent_directory import AgentRun, AgentTemplate
 from ghrah_core.errors import CoreError
 
 
-def test_agent_identity_config_sessions_and_runtime_receipts(tmp_path):
+def test_agent_identity_config_branches_and_runtime_receipts(tmp_path):
     database = tmp_path / "core.sqlite3"
     template = AgentTemplate("worker", "chat-test", "简洁回答")
     with open_core(database, templates=(template,)) as core:
@@ -22,9 +22,13 @@ def test_agent_identity_config_sessions_and_runtime_receipts(tmp_path):
             )
         assert conflict.value.code == "AGENT_CONFIG_CONFLICT"
 
-        a_private = core.agents.create_session(a.agent_id, "私有")
-        assert a_private in core.agents.sessions(a.agent_id)
-        assert a_private not in core.agents.sessions(b.agent_id)
+        a_private, _ = core.contexts.create_branch(a.agent_id, "私有", "private")
+        assert a_private["branch_id"] in {
+            branch.branch_id for branch in core.action_chains.branches(a.agent_id)
+        }
+        assert core.action_chains.branches(b.agent_id) == (
+            core.action_chains.default_branch(b.agent_id),
+        )
         with pytest.raises(CoreError, match="模板不存在"):
             core.agents.create("未配置", "unknown")
         with pytest.raises(CoreError, match="名称已存在"):
@@ -46,4 +50,6 @@ def test_agent_identity_config_sessions_and_runtime_receipts(tmp_path):
         restored = core.agents.get(a.agent_id)
         assert restored.config_revision == 1 and restored.model_endpoint == "next"
         assert restored.instance_id is None
-        assert a_private in core.agents.sessions(a.agent_id)
+        assert a_private["branch_id"] in {
+            branch.branch_id for branch in core.action_chains.branches(a.agent_id)
+        }

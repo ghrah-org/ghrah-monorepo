@@ -5,6 +5,7 @@
 import json
 import platform
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -217,3 +218,44 @@ def test_manifest_rejects_invalid_exec(manifests, entry, error):
     executable_component(manifests, entry)
     with pytest.raises(ValueError, match=error):
         load_manifest(manifests)
+
+
+@pytest.mark.parametrize(
+    ("key", "component", "definition", "distributions"),
+    [
+        (
+            "core-runtime",
+            "component.toml",
+            "examples/core-minimal/services/core-runtime.toml",
+            ("core-minimal",),
+        ),
+        (
+            "core-abilities",
+            "core-management.toml",
+            "ghrah-core/core-abilities.toml",
+            ("ghrah", "subject-abilities-v2"),
+        ),
+    ],
+)
+def test_core_release_matches_registered_schemes_and_bindings(
+    key, component, definition, distributions
+):
+    def load(path):
+        return tomllib.loads((WORKSPACE / path).read_text(encoding="utf-8"))
+
+    provider = load(f"ghrah-core/{component}")["providers"][key]
+    schemes = provider["schemes"]
+    if key == "core-runtime":
+        assert set(schemes) == {"agent", "ability", "message"}
+    else:
+        actions = schemes["lifecycle"]["actions"]
+        actions[actions.index("publish")] = "publish_ui"
+    assert schemes == load(definition)["schemes"]
+    for action in ("register_executor", "admit_executor", "withdraw_executor"):
+        assert [name for name, spec in schemes.items() if action in spec["actions"]] == ["ability"]
+    for distribution in distributions:
+        release = load(f"examples/{distribution}/distribution.toml")
+        assert release["services"][key]["bindings"] == {
+            name: {"path": binding["path"], "scheme": binding["scheme"]}
+            for name, binding in provider["bindings"].items()
+        }

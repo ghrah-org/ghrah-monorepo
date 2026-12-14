@@ -23,11 +23,11 @@ from test_project_execution import _create_agent, _edition, _wait_state
 _AGENT = "project/project-agent-"
 _SEND = "/api/project-room/messages"
 _READ = "/api/project-room/transcript"
-_READ_REF = {"package": "ghrah.core", "version": "0.1.0", "member": "session_info"}
+_READ_REF = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
 _EFFECT_REF = {**_READ_REF, "member": "end_task"}
 
 
-def _function(call_id, name="session_info", arguments="{}"):
+def _function(call_id, name="branch_info", arguments="{}"):
     return {
         "id": call_id,
         "type": "function",
@@ -69,7 +69,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             if prompt in ("未选择", "已禁用工具调用"):
                 assert "tools" not in body
                 return _reply(text="纯文本")
-            assert [item["function"]["name"] for item in body["tools"]] == ["session_info"]
+            assert [item["function"]["name"] for item in body["tools"]] == ["branch_info"]
             assert body["tools"][0]["function"]["parameters"]["type"] == "object"
             if prompt == "撤销测试":
                 revoke_waiting.set()
@@ -95,7 +95,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             assert ids == ["call_a", "call_b"]
             assert [item["id"] for item in messages[-3]["tool_calls"]] == ids
             assert messages[-3]["content"] == "查询会话"
-            assert all(json.loads(item["content"])["agent"]["session_id"] for item in messages[-2:])
+            assert all(json.loads(item["content"])["agent"]["branch_id"] for item in messages[-2:])
             if not following.is_set():
                 following.set()
                 try:
@@ -143,8 +143,8 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             transcript = await call(_READ, {"project_id": room.project_id, "room_id": room.room_id})
             return next(turn for turn in transcript["turns"] if turn["turn_id"] == turn_id)
 
-        async def branch(call, session):
-            scope = {**agent, "session_id": session.session_id}
+        async def branch(call, room, session):
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (item,) = (await call(_AGENT + "chain-branches", scope))["items"]
             return {**scope, "branch_id": item["branch_id"]}
 
@@ -165,8 +165,8 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             for ref in (_READ_REF, _EFFECT_REF):
                 await call(_AGENT + "ability-grant", {**agent, "ref": ref})
                 await call(_AGENT + "ability-bind", {**agent, "ref": ref, "name": ref["member"]})
-            scope = await branch(call, session)
-            other_scope = await branch(call, other_session)
+            scope = await branch(call, room, session)
+            other_scope = await branch(call, other, other_session)
             selection = {
                 "abilities": [_READ_REF, _EFFECT_REF],
                 "tool_mode": "override",
@@ -199,7 +199,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             await asyncio.wait_for(following.wait(), 5)
             turn = await read_turn(call, room, turn_id)
             completed_tools = [
-                {"call_id": call_id, "name": "session_info", "state": "completed", "error": None}
+                {"call_id": call_id, "name": "branch_info", "state": "completed", "error": None}
                 for call_id in ("call_a", "call_b")
             ]
             assert turn["tool_calls"] == completed_tools
@@ -250,7 +250,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             assert (await read_turn(call, room, invalid))["tool_calls"] == [
                 {
                     "call_id": "bad",
-                    "name": "session_info",
+                    "name": "branch_info",
                     "state": "failed",
                     "error": "INVALID_TOOL_ARGUMENTS",
                 },
@@ -265,7 +265,7 @@ async def test_real_managed_tool_batch_survives_pause_restart_and_keeps_live_sco
             await asyncio.wait_for(revoke_waiting.wait(), 5)
             await call(_AGENT + "ability-revoke", {**agent, "ref": _READ_REF})
             await call(_AGENT + "ability-grant", {**agent, "ref": _READ_REF})
-            await call(_AGENT + "ability-bind", {**agent, "ref": _READ_REF, "name": "session_info"})
+            await call(_AGENT + "ability-bind", {**agent, "ref": _READ_REF, "name": "branch_info"})
             revoke_release.set()
             await _wait_state(database, revoked, "completed")
             with closing(sqlite3.connect(database)) as db:
@@ -328,8 +328,8 @@ async def test_real_managed_tool_counts_do_not_limit_a_model_step_or_turn(tmp_pa
         async with _edition(manifest, {}) as call:
             agent, ((room, session), _) = await _create_agent(call, workspace)
             await call(_AGENT + "ability-grant", {**agent, "ref": _READ_REF})
-            await call(_AGENT + "ability-bind", {**agent, "ref": _READ_REF, "name": "session_info"})
-            scope = {**agent, "session_id": session.session_id}
+            await call(_AGENT + "ability-bind", {**agent, "ref": _READ_REF, "name": "branch_info"})
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             await call(_AGENT + "start", agent)
@@ -349,7 +349,7 @@ async def test_real_managed_tool_counts_do_not_limit_a_model_step_or_turn(tmp_pa
             result = await send("multi-batch", "多批调用", "completed")
             assert result["reply"]["text"] == "全部工具已完成"
             assert result["tool_calls"] == [
-                {"call_id": key, "name": "session_info", "state": "completed", "error": None}
+                {"call_id": key, "name": "branch_info", "state": "completed", "error": None}
                 for key in [*first, *second]
             ]
             assert observations["多批调用"] == [[], first, [*first, *second]]
@@ -414,15 +414,15 @@ async def test_model_input_budget_measures_the_actual_utf8_ipc_envelope(monkeypa
     monkeypatch.setattr(model, "_infer", infer)
     inputs = (
         Message("user", "中文", (ContentBlock("image", "attachment"),), ("p", "r")),
-        ToolCall("call", "session_info", {"文字": "值"}),
+        ToolCall("call", "branch_info", {"文字": "值"}),
         ToolResult("call", {"内容": "结果"}),
     )
     tools = (
         BoundTool(
             "binding",
-            "session_info",
+            "branch_info",
             ToolRef(**_READ_REF),
-            ToolSpec("session_info", "读取会话", {"type": "object"}),
+            ToolSpec("branch_info", "读取会话", {"type": "object"}),
         ),
     )
     measured = model.measure_input(inputs, tools, "call_id")

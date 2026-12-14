@@ -66,7 +66,7 @@ export const RoomCard = defineComponent({
       return turn &&
         detail?.turn.turn_id === turn.turn_id &&
         detail.turn.agent_name === turn.agent_name &&
-        detail.turn.session_id === turn.session_id
+        detail.turn.branch_id === turn.branch_id
         ? detail
         : undefined;
     });

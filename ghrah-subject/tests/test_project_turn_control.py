@@ -38,7 +38,8 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
             a, _ = await _create_agent(call, workspace)
             before_start = await call(_AGENT + "get", a)
             assert before_start["runtime"]["wait_reason"] == "agent_offline"
-            source = before_start["core"]
+            assert "template_id" not in before_start["core"]
+            assert "template_revision" not in before_start["core"]
             other = await call(
                 "project/project-create", {"name": "其他项目", "request_id": "other"}
             )
@@ -63,8 +64,8 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
                     "project_id": a["project_id"],
                     "name": "另一个 Agent",
                     "request_id": "agent-b",
-                    "template_id": source["template_id"],
-                    "template_revision": 1,
+                    "template_id": before_start["template_id"],
+                    "template_revision": before_start["template_revision"],
                     "abilities": [CONVERSATION],
                 },
             )
@@ -80,7 +81,14 @@ async def test_agent_slots_hot_resize_with_independent_agents_and_real_model(tmp
                     },
                 )
                 address = {**scope, "room_id": room["room_id"]}
-                await call("project/room-member-add", {**address, "expected_revision": 0})
+                branch = await call(
+                    _AGENT + "branch-create",
+                    {**scope, "name": label, "request_id": f"branch-{label}"},
+                )
+                await call(
+                    "project/room-member-add",
+                    {**address, "branch_id": branch["branch_id"], "expected_revision": 0},
+                )
                 return address
 
             destinations = {
@@ -223,7 +231,7 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
                 **{
                     key: turn[key]
                     for key in (
-                        "session_id",
+                        "room_id",
                         "turn_id",
                         "delivery_id",
                         "branch_id",
@@ -236,7 +244,7 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
 
         async with _edition(manifest, {}) as call:
             agent, ((room_a, _), (room_b, session_b)) = await _create_agent(call, workspace)
-            scope_b = {**agent, "session_id": session_b.session_id}
+            scope_b = {**agent, "room_id": room_b.room_id, "branch_id": session_b.branch_id}
             (main_b,) = (await call(_AGENT + "chain-branches", scope_b))["items"]
             branch_b = {**scope_b, "branch_id": main_b["branch_id"]}
             initial = await call(_AGENT + "branch-configuration", branch_b)
@@ -309,7 +317,10 @@ async def test_project_turn_control_uses_branch_endpoint_and_resumes_after_resta
 
         async with _edition(manifest, {}) as call:
             assert (await read_turn(call, room_a, a))["state"] == "paused"
-            if (await call(_AGENT + "get", agent))["runtime"]["phase"] == "disabled":
+            runtime = (await call(_AGENT + "get", agent))["runtime"]
+            suspended = next(t for t in runtime["suspended_turns"] if t["turn_id"] == a)
+            assert suspended["room_id"] == room_a.room_id
+            if runtime["phase"] == "disabled":
                 await call(_AGENT + "start", agent)
             resume = _target(paused, "resume")
             resumed = await call(_AGENT + "turn-resume", resume)

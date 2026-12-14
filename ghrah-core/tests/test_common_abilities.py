@@ -44,7 +44,6 @@ async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_
     ):
         agent = core.agents.create("甲", "test")
         run = core.agents.attach_run(agent.agent_id, "run-1")
-        (session,) = core.agents.sessions(agent.agent_id)
         for index, (granted, capable) in enumerate(
             [(False, True), (True, False), (True, True), (False, True)]
         ):
@@ -54,7 +53,7 @@ async def test_plain_conversation_requires_model_support_and_explicit_grant(tmp_
                     core.abilities.bind(agent.agent_id, "conversation", conversation)
             core.messages.accept_external(
                 "room",
-                core.messages.default_target(agent.agent_id, session.session_id),
+                core.messages.default_target(agent.agent_id),
                 Submission(f"message-{index}", "开始"),
             )
             turn = await core.run_next(run, Model(supports_conversation=capable))
@@ -80,7 +79,7 @@ async def test_explicit_end_task_tool_and_alternative_completion_settle_once(tmp
         return TurnCompletion("后处理已接收")
 
     end = ToolRef("ghrah.core", "0.1.0", "end_task")
-    info = ToolRef("ghrah.core", "0.1.0", "session_info")
+    info = ToolRef("ghrah.core", "0.1.0", "branch_info")
     custom = ToolRef("example.handoff", "1.0.0", "complete")
     with (
         open_core(
@@ -90,12 +89,11 @@ async def test_explicit_end_task_tool_and_alternative_completion_settle_once(tmp
     ):
         agent = core.agents.create("甲", "test")
         run = core.agents.attach_run(agent.agent_id, "run-1")
-        (session,) = core.agents.sessions(agent.agent_id)
 
         def submit(request_id):
             core.messages.accept_external(
                 "room",
-                core.messages.default_target(agent.agent_id, session.session_id),
+                core.messages.default_target(agent.agent_id),
                 Submission(request_id, "开始"),
             )
 
@@ -264,8 +262,7 @@ async def test_mcp_snapshot_calls_fixed_server_and_reconnects(tmp_path, unused_t
                 core.abilities.grant(agent.agent_id, ref)
                 core.abilities.grant(agent.agent_id, EXECUTE_TOOL)
                 core.abilities.grant(agent.agent_id, ToolRef("ghrah.core", "0.1.0", "conversation"))
-                (session,) = core.agents.sessions(agent.agent_id)
-                target = core.messages.default_target(agent.agent_id, session.session_id)
+                target = core.messages.default_target(agent.agent_id)
 
                 class Forward:
                     managed_tool_calls = supports_tool_calls = supports_conversation = True

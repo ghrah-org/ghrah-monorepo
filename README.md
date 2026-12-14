@@ -34,7 +34,7 @@ ghrah distro status ghrah --json
 
 再次构建 `ghrah` 时可继续使用 `./dist/ghrah`，工具链会复用有效的组件缓存，并在校验通过后替换交付。重复安装相同产物会复用当前安装代。构建生成新产物时，先停止原实例，再将新产物安装到原实例名，以保留实例数据。
 
-如果旧候选已安装为 `full` 实例，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例并读取原有数据。`full` 在这里是本地实例名。
+如果已安装为 `full` 实例且数据库版本匹配，可停机后运行 `ghrah distro update full --release ./dist/ghrah`，继续用 `ghrah start full` 启动原实例。`full` 在这里是本地实例名。
 
 旧版主发行版的固定聊天记录仍保存在原实例数据根的 `agent-room/chat.sqlite3`。需要读取这份历史时，停机后切回原安装代，或将数据库副本放入独立 `agent-room` 实例数据根下的同一相对路径。
 
@@ -141,14 +141,28 @@ Agent 详情中的「Token 用量」可按最近 24 小时、最近 7 天或全�
 
 服务详情的「静态解析」显示连接来源与认证绑定。保存 Streamable HTTP 服务后，可在「能力管理」导入引用该服务名的 MCP 能力包，再按成员授予 Agent。服务、共享认证或凭据更新后，在「能力管理」点击「重新加载能力包」，或重启 Core，使新的配置修订生效。stdio、自定义传输和外部凭据支持保存和静态预览。协议版本提示随配置保存，Core 当前通过 MCP SDK 的初始化握手协商版本。
 
-### 独立 Core Ability 装配
+### Core 的能力管理与运行入口
 
-独立发行版可以使用 `ghrah-core/core-management.toml` 只启动 Core Ability 和命名服务。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
+使用 `ghrah-core/core-management.toml` 和命名服务即可管理 Agent 和能力。启用管理构件时设置 `publish_web = true`，并通过发行版的 `ready_dependencies` 为 Core Ability 声明 Observer 依赖。
+
+普通宿主可直接打开 `/scheme/agent/default`。在发行版中向宿主授予所需动作，并在 `settings.core-abilities` 配置 `data_dir`。使用静态模型时还要配置 `model_url` 和 `model_name`。以下操作不需要启动 Subject。
+
+1. 调用 `agent_create`，例如提交 `{"request_id":"one","name":"助手"}`。同一调用者重试原请求会得到原 `agent_id`。纯文本对话需要给 Agent 授予 `ghrah.core@0.1.0/conversation`。创建时附带能力需要 `ability_grant` 权限，指定默认工具别名还需要 `ability_bind`。
+2. 调用 `agent_get` 读取配置版本和主分支。`agent_configure` 修改新分支的默认值，已有分支用 `agent_branch_configuration` 读取当前头，再用 `agent_branch_configure` 显式更新。
+3. 调用 `agent_start`，传入 `agent_id`、新的 `instance_id` 和以 `config_revision` 为值的 `expected_revision`。Core 开始处理待办。停止时将同一对身份传给 `agent_stop`。普通消息的外部投递还未接入这项服务。
+
+项目应用仍通过 Subject 的 `/scheme/project/default` 管理 Agent。Subject 保存项目归属、模板版本和显示名称，并通过 `/scheme/agent/default` 创建和配置 Agent。项目工作进程由 Init 启停。Core、Subject、服务管理器和发行清单需要配套使用。
+
+v0.3.0 开发期间不迁移旧数据库。当前 Core 使用 v37，Subject 项目库使用 v12。同版本可以直接重启。遇到旧版本时，请为新实例使用空数据目录，原目录可以保留。
 
 - 正式发行版通过 `settings.core-abilities.workspace_tool_host` 纳入 Subject 交付的 FS 和 Shell 工具定义。Subject 在工具调用时准备目录并检查读写范围。Workspace 缺失或不可用时，已配置的工具仍出现在模型请求中，并在调用时返回 `TOOL_UNAVAILABLE`。纯文本及 Core 的 `session_info` 可继续执行。
 - `settings.core-abilities.mcp_servers` 按安装快照中的服务器名称配置。每项设置 Streamable HTTP 的 `url`，可用 `bearer_env` 指定凭证所在的环境变量。
 - `settings.core-abilities.agentconf_mcp = true` 启用 Agentconf MCP，只读打开配置库。也可通过 `agentconf_db_path` 指定路径并启用。显式声明在 `mcp_servers` 中的同名服务优先，其余按 Agentconf 服务名称查找。
 
-`examples/core-minimal/distribution.toml` 可以在无 Subject、Room 和 Observer 的服务图中使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/core/runtime` 按会话和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
+`examples/core-minimal/distribution.toml` 目前仍使用待退役的单 Agent 入口 `ghrah_core.runtime`。它和项目中的 Agent 共用调度器，单 Agent 串行运行仅使用一个执行槽。目标是让普通宿主和 Subject 使用同一个通用运行时入口。
+
+现有单 Agent 调用方可按以下方式访问。通过 `/scheme/agent/default` 打开分支和查询轮次，通过 `/scheme/ability/default` 登记执行器、授权和绑定工具，通过 `/scheme/message/default` 提交消息和答复。调用 `run_turn` 时提供 `branch_id`、`request_id`，以及 `text` 或 `blocks` 其中之一。例如 `"blocks": [{"type":"text","text":"检查进度"}]`。重试时保持原有内容和分支不变。
+
+在没有 Subject、Room 和 Observer 的环境中也能使用 ASK。在发行版的访问规则中，将 `read_human_input` 和 `respond_human_input` 授给受信答复服务。答复服务通过 `/scheme/message/default` 按分支和轮次读取原问题，用原请求标识提交答案。Core 持久保存答复并继续原轮次。没有获准答复的渠道时，ASK 调用返回 `HUMAN_INPUT_UNAVAILABLE`。
 
 Python 使用 `from ghrah.core import open_core`，领域模块位于 `ghrah.agents`、`ghrah.communication`、`ghrah.ability`、`ghrah.mcp`、`ghrah.chat` 和 `ghrah.persistence`。此前 v0.3.0 使用的 `ghrah_core` 导入仍兼容。

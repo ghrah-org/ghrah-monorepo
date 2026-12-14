@@ -8,6 +8,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from hashlib import file_digest
 from pathlib import Path
 
 from ghrah_kernel.context import ProviderContext
@@ -67,6 +68,7 @@ class Publication:
     handle: str | None
     node_id: str
     module: Path
+    module_asset: str
     routes: tuple[Route, ...]
     slots: frozenset[str] = frozenset()
     inflight: int = 0
@@ -149,7 +151,7 @@ class Registry:
                 "id": item.node_id,
                 "owner": item.domain_id,
                 "slot": "main",
-                "module": f"/components/{item.component}/{item.module.name}",
+                "module": f"/components/{item.component}/{item.module_asset}",
             }
             if (placement := self.placements.get(component)) is not None:
                 parent = self.publications[placement.parent]
@@ -319,6 +321,11 @@ class Registry:
         keys = {(item.method, item.path) for item in routes}
         if len(keys) != len(routes):
             raise ProviderFault("CONFLICT", "注册包内路由重复", effect="NO_EFFECT")
+        try:
+            with module.open("rb") as stream:
+                digest = file_digest(stream, "sha256").hexdigest()
+        except OSError as exc:
+            raise ProviderFault("NOT_FOUND", "构件产物不可读", effect="NO_EFFECT") from exc
         handle = None
         target_domain = None
         if routes:
@@ -358,6 +365,7 @@ class Registry:
                 handle,
                 data["node"],
                 module,
+                f"{module.stem}-{digest}{module.suffix}",
                 routes,
                 frozenset(slots),
             )

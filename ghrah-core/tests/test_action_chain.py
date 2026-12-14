@@ -38,9 +38,6 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
     ):
         agent = core.agents.create("甲", "test")
         agent_id = agent.agent_id
-        (session,) = core.agents.sessions(agent_id)
-        session_id = session.session_id
-        empty_session = core.agents.create_session(agent_id, "第二个会话").session_id
         other = core.agents.create("乙", "test").agent_id
         core.abilities.catalog.install(PACKAGE)
         core.abilities.grant(agent_id, TOOL)
@@ -48,19 +45,19 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
         core.abilities.grant(agent_id, ToolRef("ghrah.core", "0.1.0", "conversation"))
         run = core.agents.attach_run(agent_id, "first-run")
         accepted = core.messages.accept_external(
-            "viewer", core.messages.default_target(agent_id, session_id), Submission("1", "运行")
+            "viewer", core.messages.default_target(agent_id), Submission("1", "运行")
         )
-        assert core.action_chains.branches(agent_id, session_id) == ()
+        assert core.action_chains.branches(agent_id) == (
+            core.action_chains.default_branch(agent_id),
+        )
 
         turn = await core.run_next(run, Model())
         assert turn.reply.text == "已完成"
         assert turn.turn_id == accepted.turn.turn_id
-        (branch,) = core.action_chains.branches(agent_id, session_id)
+        (branch,) = core.action_chains.branches(agent_id)
         assert branch.name == "main"
-        newest = core.action_chains.history(agent_id, session_id, branch.branch_id, limit=3)
-        older = core.action_chains.history(
-            agent_id, session_id, branch.branch_id, before=newest[-1].sequence
-        )
+        newest = core.action_chains.history(agent_id, branch.branch_id, limit=3)
+        older = core.action_chains.history(agent_id, branch.branch_id, before=newest[-1].sequence)
         nodes = tuple(reversed(newest + older))
         assert [node.kind for node in nodes] == [
             "root",
@@ -81,22 +78,20 @@ async def test_real_tool_turn_writes_linked_nodes_and_continues_after_reopen(tmp
             for node in nodes[1:]
         )
         assert [(node.call_id, node.tool_name) for node in nodes[4:6]] == [("echo-1", "echo")] * 2
-        assert core.action_chains.node(agent_id, session_id, nodes[5].node_id) == nodes[5]
-        assert core.action_chains.branches(agent_id, empty_session) == ()
+        assert core.action_chains.node(agent_id, nodes[5].node_id) == nodes[5]
+        assert core.action_chains.branches(other) == (core.action_chains.default_branch(other),)
         with pytest.raises(CoreError, match="分支不存在"):
-            core.action_chains.history(agent_id, empty_session, branch.branch_id)
-        with pytest.raises(CoreError, match="会话不存在"):
-            core.action_chains.branches(other, session_id)
+            core.action_chains.history(other, branch.branch_id)
 
     with open_core(database, tools={TOOL: echo}) as core:
-        assert core.action_chains.branches(agent_id, session_id) == (branch,)
-        assert core.action_chains.history(agent_id, session_id, branch.branch_id) == nodes[::-1]
+        assert core.action_chains.branches(agent_id) == (branch,)
+        assert core.action_chains.history(agent_id, branch.branch_id) == nodes[::-1]
         run = core.agents.attach_run(agent_id, "second-run")
         core.messages.accept_external(
-            "viewer", core.messages.default_target(agent_id, session_id), Submission("2", "继续")
+            "viewer", core.messages.default_target(agent_id), Submission("2", "继续")
         )
         second = await core.run_next(run, Model())
-        following = core.action_chains.history(agent_id, session_id, branch.branch_id)
+        following = core.action_chains.history(agent_id, branch.branch_id)
         start = next(
             node
             for node in following
@@ -120,14 +115,13 @@ async def test_retired_instance_cannot_append_late_tool_return(tmp_path):
 
     with open_core(database, templates=(AgentTemplate("test"),), tools={TOOL: echo}) as core:
         agent = core.agents.create("甲", "test")
-        (session,) = core.agents.sessions(agent.agent_id)
         run = core.agents.attach_run(agent.agent_id, "instance")
         core.abilities.catalog.install(PACKAGE)
         core.abilities.grant(agent.agent_id, TOOL)
         core.abilities.bind(agent.agent_id, "echo", TOOL)
         accepted = core.messages.accept_external(
             "viewer",
-            core.messages.default_target(agent.agent_id, session.session_id),
+            core.messages.default_target(agent.agent_id),
             Submission("1", "等待工具"),
         )
         pending = asyncio.create_task(core.run_next(run, Model()))
@@ -141,15 +135,12 @@ async def test_retired_instance_cannot_append_late_tool_return(tmp_path):
         assert stale.value.code == "STALE_AGENT_RUN"
 
     with open_core(database) as core:
-        (branch,) = core.action_chains.branches(agent.agent_id, session.session_id)
+        (branch,) = core.action_chains.branches(agent.agent_id)
         result = core.messages.turn(agent.agent_id, accepted.turn.turn_id)
         assert result.delivery.state == DeliveryState.INTERRUPTED
-        nodes = core.action_chains.history(agent.agent_id, session.session_id, branch.branch_id)
+        nodes = core.action_chains.history(agent.agent_id, branch.branch_id)
         assert [node.kind for node in nodes[:2]] == ["turn_interrupted", "tool_requested"]
         assert nodes[0].error_code == "TURN_INTERRUPTED"
         assert all(node.kind != "tool_returned" for node in nodes)
         assert core.messages.abort(agent.agent_id, result.turn_id) == result
-        assert (
-            core.action_chains.history(agent.agent_id, session.session_id, branch.branch_id)
-            == nodes
-        )
+        assert core.action_chains.history(agent.agent_id, branch.branch_id) == nodes

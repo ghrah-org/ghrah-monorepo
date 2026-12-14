@@ -6,7 +6,7 @@ from ghrah.core import Core
 from ghrah.errors import CoreError
 from ghrah_kernel.kernel_client import KernelClient
 
-from .contracts import MANAGED_SEND, PROJECT_MOUNT
+from .contracts import MANAGED_SEND, PROJECT_MOUNT, SUBJECT_PRINCIPAL
 from .provider_calls import call_provider
 
 
@@ -21,11 +21,11 @@ class DirectedMessageTool:
         address = self._core.active_managed_call(run)
         if address is None:
             raise CoreError("ABILITY_DENIED", "定向发信需要受管轮次的逻辑调用")
-        project = self._core.agents.source_project(run.agent_id)
+        self._core.agents.require_owner(SUBJECT_PRINCIPAL, run.agent_id)
         try:
             return await call_provider(
                 self._caller,
-                f"{PROJECT_MOUNT}/projects/{project}",
+                PROJECT_MOUNT,
                 MANAGED_SEND,
                 {"address": address.wire(), "arguments": arguments},
                 timeout_ms=5000,

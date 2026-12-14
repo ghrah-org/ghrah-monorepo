@@ -16,7 +16,7 @@ class ManagedCallAddress:
 
     agent_id: str
     instance_id: str
-    session_id: str
+    room_id: str | None
     branch_id: str
     delivery_id: str
     turn_id: str
@@ -35,7 +35,7 @@ class ManagedCallAddress:
         return cls(
             claim.run.agent_id,
             claim.run.instance_id,
-            delivery.session_id,
+            turn.message.room.room_id if turn.message.room else None,
             delivery.branch_id,
             delivery.delivery_id,
             turn.turn_id,
@@ -56,7 +56,7 @@ class ManagedCallAddress:
             if key in ("generation", "model_step", "position"):
                 if type(item) is not int or not (0 if key == "position" else 1) <= item < 2**63:
                     raise CoreError("INVALID_ARGUMENT", "受管工具调用位置无效")
-            else:
+            elif key != "room_id" or item is not None:
                 identifier(item, "受管工具领取地址")
         return address
 

@@ -1,30 +1,40 @@
 """通过受管进程发布 Core Ability Scheme 和管理构件。"""
 
 import asyncio
+import os
 import sqlite3
 from pathlib import Path
 
+import httpx2 as httpx
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolHandler, ToolRef
-from ghrah.agents.execution_policy import MAX_TURN_SLOTS
+from ghrah.agents.execution_policy import MAX_TURN_SLOTS, SlotLimits
 from ghrah.agents.managed_effects import DIRECTED_SEND
+from ghrah.agents.management import AgentManagement
+from ghrah.agents.scheduler import AgentScheduler
 from ghrah.core import Core, open_core
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_archive_maintenance import archive_maintenance
 from ghrah_kernel.context import ProviderContext
-from ghrah_kernel.integration.identity import StaticIdentityConfig, Subject
+from ghrah_kernel.integration.identity import StaticIdentityConfig
+from ghrah_kernel.mapping import MappingWindow
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
 from ghrah_core.ability_management.service import SCHEME as ABILITY_SCHEME
 from ghrah_core.ability_management.service import AbilityManagement
+from ghrah_core.agent_management import ACTIONS as MANAGEMENT_ACTIONS
+from ghrah_core.agent_management import CONTROL, AgentAdmissions, AgentProvider
 from ghrah_core.executor_registry import ACTION as REGISTER_EXECUTOR
-from ghrah_core.executor_registry import ExecutorRegistry
+from ghrah_core.executor_registry import EXECUTOR_CONTROL, ExecutorRegistry
+from ghrah_core.model import ChatModel
 
 from . import room_model_assets
-from .contracts import CORE_MANAGED_SEND, CORE_RETIRE
-from .manager_contract import BRANCH_UPDATE
+from .contracts import SUBJECT_PRINCIPAL
+from .manager_contract import ABILITY_WRITES
+from .model_contract import INPUT_ACTION
+from .model_inputs import ProjectModelInputs
 from .project_agents import ACTIONS as AGENT_ACTIONS
 from .project_agents import ProjectAgents
 from .project_execution import ProjectExecution
@@ -35,32 +45,34 @@ from .room_messages import SCHEME as ROOM_SCHEME
 from .room_messages import RoomMessages
 from .workspace_publication import workspace_definitions
 
-_SUBJECT = Subject("ghrah", "subject", "service").ref
-_SUBJECT_ACTIONS = {"project_agent_create", CORE_MANAGED_SEND, CORE_RETIRE, BRANCH_UPDATE}
+_SUBJECT_ACTIONS = (set(AGENT_ACTIONS) - {"project_agent_model"}) | set(ROOM_ACTIONS)
 SCHEMES = [
     ABILITY_SCHEME,
-    {"name": "executors", "contract": "ghrah.core.executors/v1", "actions": [REGISTER_EXECUTOR]},
     {
         "name": ROOM_SCHEME,
         "contract": ROOM_CONTRACT,
         "actions": [*ROOM_ACTIONS, room_model_assets.ACTION],
     },
     {
-        "name": "project-agents",
-        "contract": "ghrah.project-core-agents/v1",
-        "actions": list(AGENT_ACTIONS),
+        "name": "agent",
+        "contract": "ghrah.core.agent/v1",
+        "actions": [*MANAGEMENT_ACTIONS, *CONTROL, *AGENT_ACTIONS, INPUT_ACTION],
     },
     {
         "name": "lifecycle",
         "contract": "ghrah.service-lifecycle/v1",
-        "actions": ["publish", "admit", "withdraw", "admit_executor", "withdraw_executor"],
+        "actions": ["publish"],
     },
 ]
 
 
 async def run() -> None:
     """启动 Core 管理宿主，独占打开全部 Core 领域使用的数据库。"""
-    async with connect_worker() as worker, asyncio.TaskGroup() as tasks:
+    async with (
+        connect_worker(accept_shared_mapping=os.getenv("GHRAH_SHARED_MAPPING") == "1") as worker,
+        httpx.AsyncClient(timeout=30, trust_env=False) as client,
+        asyncio.TaskGroup() as tasks,
+    ):
         config = worker.configuration
         publish_action = "publish_ui" if "observer_publication" in config else "publish"
         service = config["service_id"]
@@ -85,31 +97,43 @@ async def run() -> None:
             abilities = AbilityManagement(core, config, builtin_handlers)
             room_messages = RoomMessages(core)
             assets = room_model_assets.RoomModelAssets(core, worker.caller)
-            execution = ProjectExecution(
-                core,
-                worker.caller,
-                tasks,
-                assets,
-                slots=config.get("turn_slots", 1),
-                max_slots=config.get("max_turn_slots", MAX_TURN_SLOTS),
+            model_inputs = ProjectModelInputs(core)
+            limits = SlotLimits(
+                default=config.get("turn_slots", 1),
+                maximum=config.get("max_turn_slots", MAX_TURN_SLOTS),
             )
-            agents = ProjectAgents(core, abilities.library, execution, abilities=abilities.api)
+            scheduler = AgentScheduler(core, tasks, limits)
+            management = AgentManagement(core, abilities.library, scheduler)
+            agents = ProjectAgents(
+                core, abilities.library, abilities=abilities.api, scheduler=scheduler
+            )
+            execution = ProjectExecution(core, worker.caller, assets, model_inputs)
+            admissions = AgentAdmissions(core, management, SUBJECT_PRINCIPAL, execution.project_run)
+            model_name = config.get("model_name")
+            model = (
+                ChatModel(client, config["model_url"], model_name)
+                if config.get("model_url")
+                else None
+            )
+            agent_provider = AgentProvider(core, management, model, model_name)
 
             def open_resource(context: ProviderContext, path: str) -> dict:
                 scheme = provider.bound[context.scheme_id]
                 if path != "/" or scheme["name"] == "lifecycle":
-                    raise ProviderFault("NOT_FOUND", "Ability 资源不存在", effect="NO_EFFECT")
+                    raise ProviderFault("NOT_FOUND", "Core 资源不存在", effect="NO_EFFECT")
                 try:
                     grant = identities.grant(context.principal, "system", service)
                 except ValueError as exc:
                     raise ProviderFault("ACCESS_DENIED", str(exc), effect="NO_EFFECT") from exc
-                actions = sorted(set(scheme["actions"]) & set(grant["allowed_actions"]))
-                if context.principal != _SUBJECT:
+                actions = sorted(
+                    (set(scheme["actions"]) & set(grant["allowed_actions"])).difference(
+                        EXECUTOR_CONTROL, CONTROL
+                    )
+                )
+                if context.principal != SUBJECT_PRINCIPAL:
                     actions = [action for action in actions if action not in _SUBJECT_ACTIONS]
                 if not actions:
-                    raise ProviderFault(
-                        "ACCESS_DENIED", "缺少 Ability 动作许可", effect="NO_EFFECT"
-                    )
+                    raise ProviderFault("ACCESS_DENIED", "缺少 Core 动作许可", effect="NO_EFFECT")
                 return {
                     "result": "opened",
                     "provider_object_id": scheme["name"],
@@ -129,20 +153,36 @@ async def run() -> None:
                         return ProviderResult(
                             {"changed": await registry.register(context, arguments)}, "NO_EFFECT"
                         )
-                    if action in ("admit_executor", "withdraw_executor"):
+                    if action in EXECUTOR_CONTROL:
                         if context.principal != config["administrator"]:
                             raise CoreError("ACCESS_DENIED", "需要系统管理权限")
                         return ProviderResult(
                             {"changed": registry.lifecycle(action, arguments)}, "NO_EFFECT"
                         )
-                    if action in ("admit", "withdraw"):
+                    if action in MANAGEMENT_ACTIONS:
+                        grant = identities.grant(context.principal, "system", service)
+                        permissions = set(grant["allowed_actions"])
+                        if context.principal == SUBJECT_PRINCIPAL:
+                            # 创建时沿用已授予的成员管理权限，不额外开放全局 Ability 写入。
+                            permissions.update(
+                                mapped
+                                for key, mapped in ABILITY_WRITES.items()
+                                if key in permissions
+                            )
+                        return await agent_provider.invoke(
+                            context.principal,
+                            action,
+                            arguments,
+                            permissions=permissions,
+                        )
+                    if action in CONTROL:
                         if context.principal != config["administrator"]:
                             raise ProviderFault(
                                 "ACCESS_DENIED", "需要系统管理权限", effect="NO_EFFECT"
                             )
-                        return await (agents.admit if action == "admit" else agents.withdraw)(
-                            arguments
-                        )
+                        return await (
+                            admissions.admit if action == "admit" else admissions.withdraw
+                        )(arguments)
                     if action == room_model_assets.ACTION:
                         return await assets.read(context.caller_domain_id, arguments)
                     if action in ROOM_ACTIONS:
@@ -154,6 +194,22 @@ async def run() -> None:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
                 except sqlite3.Error as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "能力数据暂不可用") from exc
+
+            def map_input(
+                context: ProviderContext,
+                action: str,
+                arguments: object,
+                offset: int,
+                target: memoryview,
+            ) -> MappingWindow:
+                if action != INPUT_ACTION or context.provider_object_id != "agent":
+                    raise ProviderFault(
+                        "NOT_SUPPORTED", "该 Core 资源不提供映射", effect="NO_EFFECT"
+                    )
+                try:
+                    return model_inputs.publish(context, arguments, offset, target)
+                except CoreError as exc:
+                    raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
 
             provider = Provider(
                 worker.endpoint,
@@ -170,6 +226,8 @@ async def run() -> None:
                 ],
                 open_handler=open_resource,
                 invoke_handler=invoke,
+                map_handler=map_input,
+                mapping_actions={"agent": [INPUT_ACTION]},
             )
 
             async def maintain_human_inputs() -> None:
@@ -184,7 +242,7 @@ async def run() -> None:
             finally:
                 expiry.cancel()
                 await asyncio.gather(expiry, return_exceptions=True)
-                await execution.close()
+                await scheduler.close()
                 abilities.close()
 
 

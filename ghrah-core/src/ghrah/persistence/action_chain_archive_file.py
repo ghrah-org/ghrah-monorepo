@@ -22,7 +22,7 @@ from .action_chain_archive_wire import ArchiveError, Region
 from .action_chain_record import ActionNode
 from .file_lock import file_lock
 
-PACK_FILE = "nodes-v1.pack"
+PACK_FILE = "nodes-v2.pack"
 MAX_BATCH_BYTES = 64 * 1024 * 1024
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 
@@ -82,7 +82,7 @@ def prepare_archive(
             sequences.add(node.sequence)
         first, last = nodes[0], nodes[-1]
         if previous := last_by_branch.get(scope.branch_id):
-            if previous.session_id != scope.session_id or previous.sequence >= first.sequence:
+            if previous.agent_id != scope.agent_id or previous.sequence >= first.sequence:
                 raise ArchiveError("同一创建分支的新块必须按原序号顺序追加")
         last_by_branch[scope.branch_id] = last
         size += len(data)
@@ -157,7 +157,7 @@ class AgentArchive:
                     raise ArchiveError("追加文件短于已发布末尾")
                 reader = BlockReader(
                     Region(stream, extent.offset, extent.length),
-                    agent_id=self.agent_id,
+                    scope=extent.info.scope,
                 )
                 if reader.info != extent.info:
                     raise ArchiveError("实际归档块与发布目录不符")

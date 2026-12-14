@@ -32,7 +32,7 @@ from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
 from .config import SubjectConfig
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
-from .project_agents import BASE_BROWSER_ACTIONS, SESSION_READS
+from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
@@ -108,7 +108,7 @@ async def run() -> None:
             raise ValueError("ability_catalog 必须是绝对 Scheme 路径")
         browser_actions = [*ACTIONS, ABILITY_CHOICES] if ability_catalog else list(ACTIONS)
         agent_routes = config.get("agent_control")
-        agent_catalog = config.get("core_agent_catalog", "/scheme/agent/project")
+        agent_catalog = config.get("core_agent_catalog", "/scheme/agent/default")
         if agent_routes is not None:
             if (
                 not isinstance(agent_routes, dict)
@@ -146,11 +146,8 @@ async def run() -> None:
         usage_enabled = bool(agent_routes) and AGENT_USAGE in observer_actions
         if usage_enabled:
             browser_actions.append(AGENT_USAGE)
-        sessions_enabled = bool(agent_routes) and set(SESSION_READS) <= set(observer_actions)
-        if sessions_enabled:
-            browser_actions.extend(SESSION_READS)
         manager_actions, manager_flags = manager_browser_grants(
-            bool(agent_routes), set(observer_actions), sessions_enabled
+            bool(agent_routes), set(observer_actions)
         )
         browser_actions.extend(manager_actions)
         workspace_read, workspace_write = WORKSPACE_CONFIG
@@ -300,7 +297,7 @@ async def run() -> None:
                         allowed = [
                             action
                             for action in grant["allowed_actions"]
-                            if action != agent_messages.MANAGED_SEND
+                            if action not in (agent_messages.MANAGED_SEND, TURN_ADMISSION)
                             or context.principal == agent_messages.CORE_PRINCIPAL
                         ]
                         actions = protocol.open(path, allowed)
@@ -479,7 +476,6 @@ async def run() -> None:
                         "agent_delete": DELETE in observer_actions,
                         "agent_workspace": workspace_access,
                         "agent_usage": usage_enabled,
-                        "agent_sessions": sessions_enabled,
                         **manager_flags,
                         "room_chat": room_chat_enabled,
                         "room_default_branch_write": room_chat_enabled and set_default,
@@ -503,7 +499,7 @@ async def run() -> None:
                 open_handler=open_resource,
                 invoke_handler=invoke,
             )
-            recovery = asyncio.create_task(protocol.recover_agent_deletions())
+            recovery = asyncio.create_task(protocol.recover())
             try:
                 await provider.serve()
             finally:

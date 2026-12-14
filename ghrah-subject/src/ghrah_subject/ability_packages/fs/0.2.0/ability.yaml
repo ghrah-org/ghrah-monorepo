@@ -1,0 +1,225 @@
+format: ghrah.ability-definition
+schema_version: '2'
+identity:
+  namespace: ghrah
+  name: fs
+  version: 0.2.0
+title: Filesystem
+description: Paged reads and searches inside the delegated workspace.
+members:
+- namespace: ghrah
+  name: fs
+  member: ghrah.fs.read_file
+  type: operation
+  version: 0.2.0
+  ability_type: external
+  data:
+    title: Read File
+    description: Read a text page. To continue a file or long line, repeat the query with cursor set to next_cursor.
+    input_schema:
+      additionalProperties: false
+      properties:
+        file_path:
+          description: Path to the file to read
+          type: string
+        encoding:
+          default: utf-8
+          description: Text encoding for the file
+          type: string
+        offset:
+          default: 0
+          description: 0-based line number to start from
+          minimum: 0
+          type: integer
+        limit:
+          default: 0
+          description: Max lines per page; 0 requests the remaining content within the page budget.
+          minimum: 0
+          type: integer
+        cursor:
+          type: string
+          description: Opaque continuation from the previous page; repeat the original query options.
+      required:
+      - file_path
+      type: object
+    output_schema:
+      additionalProperties: false
+      properties:
+        content:
+          description: Decoded text. Nonzero offset or limit adds line numbers. With both zero, concatenating pages restores the original text.
+          type: string
+        file_path:
+          description: Path of the file that was read
+          type: string
+        starts_mid_line:
+          type: boolean
+          description: The page begins inside a line continued from the previous page.
+        total_lines:
+          description: Exact line count at end of file, otherwise null
+          type: [integer, 'null']
+        offset:
+          default: 0
+          description: Pagination offset (when paginated)
+          type: integer
+        limit:
+          default: 0
+          description: Pagination limit (when paginated)
+          type: integer
+        next_cursor:
+          type: [string, 'null']
+          description: Continue from this position; null on completion or a terminal stop.
+        stop_reason:
+          type: [string, 'null']
+          enum: [line_limit, scan_budget, time_budget, output_budget, null]
+          description: Page boundary or processing limit encountered; null on completion.
+        truncated:
+          type: boolean
+          description: More source data remains or scanning stopped before completion.
+      required:
+      - content
+      - file_path
+      - total_lines
+      - starts_mid_line
+      - truncated
+      - next_cursor
+      - stop_reason
+      type: object
+    tags:
+    - filesystem
+    - read
+    effects: []
+    permissions:
+      fs_read_only: true
+    resources: {}
+    execution:
+      mode: request
+      timeout_ms: 60000
+      cancellation: unsupported
+      on_revoke: drain
+      retry: never
+    expose: true
+    path: ghrah/fs/0.2.0/operations/read_file.py
+- namespace: ghrah
+  name: fs
+  member: ghrah.fs.search_files
+  type: operation
+  version: 0.2.0
+  ability_type: external
+  data:
+    title: Search Files
+    description: Search text lines by regex. To continue, pass next_cursor as cursor with the same query, even after an empty page.
+    input_schema:
+      additionalProperties: false
+      properties:
+        pattern:
+          description: Regular expression to search for
+          type: string
+        path:
+          description: Directory or file to search in
+          type: string
+        include:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+          description: Optional glob filter for file names (e.g. '*.py')
+        context_lines:
+          default: 0
+          description: Lines of context around each match
+          maximum: 5
+          minimum: 0
+          type: integer
+        max_results:
+          default: 50
+          description: Maximum number of matching lines to return
+          maximum: 200
+          minimum: 1
+          type: integer
+        ignore_case:
+          default: false
+          description: Case-insensitive search
+          type: boolean
+        cursor:
+          type: string
+          description: Opaque continuation from the previous page; repeat the original query options.
+      required:
+      - pattern
+      - path
+      type: object
+    output_schema:
+      $defs:
+        SearchMatchOutput:
+          additionalProperties: false
+          description: 一行匹配。
+          properties:
+            file:
+              description: File path of the match
+              type: string
+            line:
+              description: 1-based line number
+              type: integer
+            text:
+              description: Preview of the matching line and requested context, up to 2048 characters
+              type: string
+          required:
+          - file
+          - line
+          - text
+          type: object
+      additionalProperties: false
+      properties:
+        matches:
+          description: Matching lines in this window
+          items:
+            $ref: '#/$defs/SearchMatchOutput'
+          type: array
+        total:
+          description: Exact total on completion, otherwise null
+          type: [integer, 'null']
+        pattern:
+          description: Search pattern
+          type: string
+        path:
+          description: File or directory that was searched
+          type: string
+        exit_code:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          default: null
+          description: Process exit code when search ran through the command runner
+        next_cursor:
+          type: [string, 'null']
+          description: Continue from this position; null on completion or a terminal stop.
+        stop_reason:
+          type: [string, 'null']
+          enum: [result_limit, scan_budget, time_budget, output_budget, directory_entry_limit, regex_line_limit, regex_timeout, null]
+          description: Page boundary or processing limit encountered; null on completion.
+        truncated:
+          type: boolean
+          description: More source data remains or scanning stopped before completion.
+      required:
+      - matches
+      - next_cursor
+      - stop_reason
+      - total
+      - truncated
+      - pattern
+      - path
+      type: object
+    tags:
+    - filesystem
+    - read
+    - search
+    effects: []
+    permissions:
+      fs_read_only: true
+    resources: {}
+    execution:
+      mode: request
+      timeout_ms: 60000
+      cancellation: unsupported
+      on_revoke: drain
+      retry: never
+    expose: true
+    path: ghrah/fs/0.2.0/operations/search_files.py

@@ -16,6 +16,8 @@ from ghrah.ability.records import JsonValue
 from ghrah.errors import CoreError
 
 from . import fs_paths
+from .fs_read_page import read_page
+from .fs_search_page import search_page
 from .workspace_ability import READONLY
 
 type Arguments = dict[str, JsonValue]
@@ -32,6 +34,7 @@ class WorkspaceFileScope:
     read: tuple[Path, ...]
     write: tuple[Path, ...]
     revision: int
+    instance: tuple[str, ...] = ()
 
     def select(
         self, arguments: Arguments, keys: tuple[str, ...], *, write: bool
@@ -242,14 +245,22 @@ OPERATIONS = {
 }
 
 
-def read(scope: WorkspaceFileScope, member: str, arguments: Arguments) -> JsonValue:
+def read(
+    scope: WorkspaceFileScope, member: str, arguments: Arguments, *, paged: bool = False
+) -> JsonValue:
     """用本次调用的 Workspace 授权执行只读 Operation。"""
     if member not in READONLY:
         raise CoreError("ACCESS_DENIED", "文件成员未获只读发布")
     operation, keys, _ = OPERATIONS[member]
     try:
         root, paths = scope.select(arguments, keys, write=False)
-        return operation(root, arguments | dict(zip(keys, paths, strict=True)))
+        resolved = arguments | dict(zip(keys, paths, strict=True))
+        if paged:
+            options = {key: value for key, value in resolved.items() if key != "cursor"}
+            query = (scope, member, json.dumps(options, sort_keys=True))
+            fn = {"read_file": read_page, "search_files": search_page}[member]
+            return fn(root, resolved, query)
+        return operation(root, resolved)
     except CoreError:
         raise
     except (KeyError, LookupError, ValueError, regex.error) as exc:
@@ -257,6 +268,8 @@ def read(scope: WorkspaceFileScope, member: str, arguments: Arguments) -> JsonVa
     except TimeoutError as exc:
         raise CoreError("TOOL_TIMEOUT", "文件匹配超时") from exc
     except OSError as exc:
+        if paged and "cursor" in arguments and exc.errno == errno.ENOENT:
+            raise CoreError("WORKSPACE_CURSOR_STALE", "续查路径已改变") from exc
         if exc.errno in {errno.ELOOP, errno.ENOTDIR}:
             raise CoreError("ACCESS_DENIED", "文件路径包含链接或非目录") from exc
         raise CoreError("TOOL_FAILED", "文件不可访问或操作失败") from exc

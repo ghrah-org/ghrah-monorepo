@@ -6,7 +6,10 @@ import sqlite3
 from dataclasses import asdict
 from pathlib import Path
 
-from .persistence.action_chain_archive_disk import compact_archive_disk, verify_archive_backup
+from .persistence.action_chain_archive_disk import (
+    compact_archive_disk,
+    verify_archive_backup,
+)
 
 
 def main() -> None:

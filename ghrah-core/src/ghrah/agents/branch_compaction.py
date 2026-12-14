@@ -9,11 +9,12 @@ import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from ghrah.agents.action_chain import ActionChains
-from ghrah.agents.branch_compaction_queue import BranchCompactionLease, compaction_scope
+from ghrah.agents.branch_compaction_queue import BranchCompactionLease
 from ghrah.agents.branch_context_observations import BranchContextObservations
-from ghrah.agents.directory import require_run, require_session
+from ghrah.agents.directory import require_run
 from ghrah.agents.model_usage import MeteredReply, ModelUsage
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.turn_contracts import ModelInputBudget
@@ -75,44 +76,43 @@ class BranchCompactions:
         self.observations = BranchContextObservations(db)
 
     def submit(
-        self, agent_id: str, session_id: str, branch_id: str, expected_head: str, request_id: str
+        self, agent_id: str, branch_id: str, expected_head: str, request_id: str
     ) -> tuple[dict, bool]:
         """按预期头幂等受理队列请求，接受时固定此前已经受理的投递范围。"""
         identifier(request_id, "请求标识")
         identifier(expected_head, "预期分支头")
         with transaction(self._db) as db:
-            head = self._head(agent_id, session_id, branch_id)
+            head = self._head(agent_id, branch_id)
             previous = db.execute(
                 "SELECT * FROM branch_compaction_requests WHERE agent_id = ? AND request_id = ?",
                 (agent_id, request_id),
             ).fetchone()
             if previous is not None:
-                if (previous["session_id"], previous["branch_id"], previous["expected_head"]) != (
-                    session_id,
+                if (previous["branch_id"], previous["expected_head"]) != (
                     branch_id,
                     expected_head,
                 ):
                     raise CoreError("IDEMPOTENCY_CONFLICT", "请求标识已经用于另一项分支压缩")
                 return _receipt(previous), False
             require_live_agent(db, agent_id)
-            self._chains.require_writable(session_id, branch_id)
+            self._chains.require_writable(agent_id, branch_id)
             if head != expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "分支头已经变化，请刷新分支")
             row = db.execute(
                 """INSERT INTO branch_compaction_requests (
-                       agent_id, session_id, branch_id, request_id,
+                       agent_id, branch_id, request_id,
                        expected_head, after_delivery, state
-                   ) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sequence), 0) FROM deliveries),
+                   ) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sequence), 0) FROM deliveries),
                              'queued') RETURNING *""",
-                (agent_id, session_id, branch_id, request_id, expected_head),
+                (agent_id, branch_id, request_id, expected_head),
             ).fetchone()
             return _receipt(row), True
 
-    def status(
-        self, agent_id: str, session_id: str, branch_id: str, request_id: str | None = None
-    ) -> dict:
+    def status(self, agent_id: str, branch_id: str, request_id: str | None = None) -> dict:
         """读取指定或最新请求，并投影当前分支已经采用的摘要。"""
-        head = self._head(agent_id, session_id, branch_id)
+        identifier(branch_id, "分支标识")
+        snapshot = self._chains.configuration(agent_id, branch_id)
+        head = snapshot.head_node_id
         if request_id is not None:
             identifier(request_id, "请求标识")
         row = self._db.execute(
@@ -122,11 +122,10 @@ class BranchCompactions:
         ).fetchone()
         if request_id is not None and row is None:
             raise CoreError("NOT_FOUND", "分支的压缩请求不存在")
-        scope = compaction_scope(self._db, agent_id, session_id)
-        summary = adopted_summary(self._db, session_id, head, scope)
+        summary = adopted_summary(self._db, agent_id, head)
         return {
-            "session_id": session_id,
             "branch_id": branch_id,
+            "model_endpoint": snapshot.configuration.model_endpoint,
             "request": _receipt(row) if row else None,
             "summary": {
                 "node_id": summary["node_id"],
@@ -137,35 +136,50 @@ class BranchCompactions:
             if summary
             else None,
             **self.observations.read(branch_id),
-            "usage": self._usage.for_branch(branch_id, scope[1] if scope else None),
+            "usage": self._usage.for_branch(branch_id),
         }
 
-    def _head(self, agent: str, session: str, branch: str) -> str:
-        require_session(self._db, agent, session)
+    def _head(self, agent: str, branch: str) -> str:
         identifier(branch, "分支标识")
-        return self._chains.configuration(session, branch).head_node_id
+        return self._chains.configuration(agent, branch).head_node_id
 
-    def _history(self, lease: BranchCompactionLease) -> _History | None:
-        summary = adopted_summary(self._db, lease.session_id, lease.expected_head, lease.room_scope)
-        covered = summary["through_sequence"] if summary else 0
+    def _history(
+        self,
+        lease: BranchCompactionLease,
+        pending: _Draft | None = None,
+        fits: Callable[[tuple[Message, ...]], bool] | None = None,
+    ) -> _History | None:
+        if pending is None:
+            summary = adopted_summary(self._db, lease.run.agent_id, lease.expected_head)
+            covered = summary["through_sequence"] if summary else 0
+            previous = summary["summary"] if summary else None
+            first_turn = summary["first_turn_id"] if summary else None
+            previous_node = summary["node_id"] if summary else None
+        else:
+            covered = pending.history.last.delivery.sequence
+            previous = pending.text
+            first_turn = pending.history.first_turn_id
+            previous_node = pending.history.previous_node_id
         rows = summary_history(
             self._db,
-            lease.session_id,
+            lease.run.agent_id,
             lease.expected_head,
-            lease.room_scope,
             covered,
             _KEEP_RECENT,
             _BATCH_SIZE,
         )
-        payload = {"previous_summary": summary["summary"] if summary else "", "turns": []}
-        replaced = [Message("user", "此前对话摘要：\n" + summary["summary"])] if summary else []
+        payload = {"previous_summary": previous or "", "turns": []}
+        replaced = [Message("user", "此前对话摘要：\n" + previous)] if previous is not None else []
         first, last = None, None
         for row in rows:
             turn = turn_record(row)
             if any(block.type != "text" for block in turn.message.blocks):
                 break
             payload["turns"].append({"input": turn.message.text, "reply": row["reply_text"]})
-            if encoded_size(json.dumps(payload, ensure_ascii=False)) > _MAX_INPUT:
+            data = json.dumps(payload, ensure_ascii=False)
+            if encoded_size(data) > _MAX_INPUT or (
+                fits is not None and not fits((Message("system", _PROMPT), Message("user", data)))
+            ):
                 payload["turns"].pop()
                 break
             first = first or turn
@@ -178,9 +192,9 @@ class BranchCompactions:
             encoded_size(row["input"]) + encoded_size(row["reply"]) for row in payload["turns"]
         )
         return _History(
-            summary["first_turn_id"] if summary else first.turn_id,
+            first_turn or first.turn_id,
             last,
-            summary["node_id"] if summary else None,
+            previous_node,
             (Message("system", _PROMPT), Message("user", data)),
             tuple(replaced),
             size,
@@ -191,10 +205,8 @@ class BranchCompactions:
         lease: BranchCompactionLease,
         history: _History,
         model: ToolModel,
-        expected_revision: str | None,
+        revision: str | None,
     ) -> _Draft:
-        prepare = getattr(model, "prepare", None)
-        revision = await prepare(expected_revision) if callable(prepare) else None
         output = await model.step(history.inputs, ())
         endpoint = lease.model_endpoint
         call_id = None
@@ -213,27 +225,39 @@ class BranchCompactions:
         model: ToolModel,
         inputs: tuple[Message, ...],
         expected_revision: str | None,
+        pending: CompactionPreview | None = None,
     ) -> CompactionPreview | None:
         """只生成能逐项匹配当前真实历史前缀的候选，保留系统提示和当前输入。"""
         turn = claim.turn
-        delivery, room = turn.delivery, turn.message.room
+        delivery = turn.delivery
         lease = BranchCompactionLease(
             claim.run,
             turn.turn_id,
-            delivery.session_id,
             delivery.branch_id,
             head,
             claim.configuration.configuration.model_endpoint,
-            (room.project_id, room.room_id) if room else None,
+            claim.configuration.configuration.model_options,
+            claim.configuration.configuration.communication_timeout,
         )
-        history = self._history(lease)
+        prepare = getattr(model, "prepare", None)
+        revision = await prepare(expected_revision) if callable(prepare) else None
+        measure = getattr(model, "measure_input", None)
+        call_id = uuid4().hex
+
+        def fits(prompt: tuple[Message, ...]) -> bool:
+            budget = measure(prompt, (), call_id)
+            return budget.fits_ipc and budget.fits_model_context is not False
+
+        history = self._history(
+            lease, pending.draft if pending else None, fits if callable(measure) else None
+        )
         if history is None:
             return None
         offset = int(bool(inputs) and inputs[0].role == "system")
         end = offset + len(history.replaced)
         if end >= len(inputs) or inputs[offset:end] != history.replaced:
             return None
-        draft = await self._draft(lease, history, model, expected_revision)
+        draft = await self._draft(lease, history, model, revision)
         context = (
             *inputs[:offset],
             Message("user", "此前对话摘要：\n" + draft.text),
@@ -247,10 +271,9 @@ class BranchCompactions:
         """使用原轮次的分支写权结算预览，分支暂停后保留原始输入。"""
         lease = preview.lease
         delivery = claim.turn.delivery
-        if (lease.run, lease.request_id, lease.session_id, lease.branch_id) != (
+        if (lease.run, lease.request_id, lease.branch_id) != (
             claim.run,
             claim.turn.turn_id,
-            delivery.session_id,
             delivery.branch_id,
         ):
             raise CoreError("STALE_DELIVERY", "摘要预览不属于本次轮次领取")
@@ -277,7 +300,9 @@ class BranchCompactions:
             if history is None:
                 self._settle(lease, state="done")
                 return
-            draft = await self._draft(lease, history, model, None)
+            prepare = getattr(model, "prepare", None)
+            revision = await prepare(None) if callable(prepare) else None
+            draft = await self._draft(lease, history, model, revision)
             if admit is not None:
                 await admit()
             self._adopt(lease, draft)
@@ -297,10 +322,7 @@ class BranchCompactions:
     def _adopt(self, lease: BranchCompactionLease, draft: _Draft) -> None:
         with transaction(self._db) as db:
             require_run(db, lease.run)
-            if (
-                self._head(lease.run.agent_id, lease.session_id, lease.branch_id)
-                != lease.expected_head
-            ):
+            if self._head(lease.run.agent_id, lease.branch_id) != lease.expected_head:
                 raise CoreError("BRANCH_HEAD_CONFLICT", "压缩生成期间分支头已经变化")
             if encoded_size(draft.text) >= draft.history.source_size:
                 self._settle(lease, state="done")
@@ -312,7 +334,7 @@ class BranchCompactions:
     def _insert_version(self, lease: BranchCompactionLease, draft: _Draft) -> str:
         history = draft.history
         node_id = self._chains.nodes.append(
-            lease.session_id,
+            lease.run.agent_id,
             lease.branch_id,
             lease.expected_head,
             "summary_adopted",
@@ -320,14 +342,14 @@ class BranchCompactions:
         )
         self._db.execute(
             """INSERT INTO branch_summary_versions (
-                   node_id, session_id, project_id, room_id, previous_node_id,
+                   node_id, agent_id, branch_id, previous_node_id,
                    first_turn_id, last_turn_id, through_sequence, summary,
                    model_endpoint, endpoint_revision
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 node_id,
-                lease.session_id,
-                *(lease.room_scope or (None, None)),
+                lease.run.agent_id,
+                lease.branch_id,
                 history.previous_node_id,
                 history.first_turn_id,
                 history.last.turn_id,
@@ -365,9 +387,7 @@ class BranchCompactions:
 
 
 def _receipt(row: sqlite3.Row) -> dict:
-    value = {
-        key: row[key] for key in ("session_id", "branch_id", "request_id", "expected_head", "state")
-    }
+    value = {key: row[key] for key in ("branch_id", "request_id", "expected_head", "state")}
     if row["state"] == "done":
         node = row["summary_node_id"]
         value["outcome"] = "compacted" if node else "unchanged"

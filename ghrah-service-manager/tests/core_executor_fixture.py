@@ -42,7 +42,7 @@ async def run() -> None:
             if action == "publish":
                 if context.principal != config["administrator"]:
                     raise ProviderFault("ACCESS_DENIED", "需要 Manager Caller", effect="NO_EFFECT")
-                handle = await worker.caller.open("/scheme/core/executors", actions=[ACTION])
+                handle = await worker.caller.open("/scheme/ability/default", actions=[ACTION])
                 try:
                     try:
                         await worker.caller.call(

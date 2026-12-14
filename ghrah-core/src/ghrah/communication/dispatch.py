@@ -25,7 +25,6 @@ from ghrah.persistence.database import transaction
 
 _ACTIVE = """SELECT delivery_id, execution_generation, branch_id, exclusive
              FROM deliveries WHERE agent_id = ? AND state = 'processing'"""
-_COMPACTION = "SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'"
 _HEAD = """
     SELECT t.turn_id, d.sequence FROM deliveries d JOIN turns t USING (delivery_id)
     WHERE d.agent_id = ? AND d.state IN ('pending', 'resume_queued')
@@ -74,7 +73,7 @@ def claim_next(
         active, exclusive, branches = _occupancy(
             db, run, local_branches, local_deliveries, local_compactions
         )
-        if active >= capacity or exclusive or db.execute(_COMPACTION, (run.agent_id,)).fetchone():
+        if active >= capacity or exclusive:
             return None
         candidates = (run.agent_id, json.dumps(branches))
         while True:
@@ -122,9 +121,6 @@ def scheduling_status(
     """从领取状态投影有效占用数与当前队列的阻塞原因。"""
     require_run(db, run)
     active, exclusive, branches = _occupancy(db, run, (), local_deliveries, local_compactions)
-    compaction = db.execute(_COMPACTION, (run.agent_id,)).fetchone() is not None
-    if compaction:
-        return max(active, 1), "compaction"
     row, job = _heads(db, (run.agent_id, json.dumps(branches)), branch_jobs=True)
     capacity = _capacity(db, run, slots)
     if job is not None and _job_precedes(row, job):
@@ -172,7 +168,7 @@ def model_candidate(
     require_run(db, run)
     capacity = _capacity(db, run, slots)
     active, exclusive, branches = _occupancy(db, run, (), local_deliveries, local_compactions)
-    if active >= capacity or exclusive or db.execute(_COMPACTION, (run.agent_id,)).fetchone():
+    if active >= capacity or exclusive:
         return None
     row, job = _heads(db, (run.agent_id, json.dumps(branches)), branch_jobs=True)
     if row is None or (job is not None and _job_precedes(row, job)):

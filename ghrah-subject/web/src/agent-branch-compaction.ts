@@ -40,13 +40,24 @@ export function renderUsage(label: string, row: BranchUsage | null | undefined) 
   return h("p", `${label}用量 · ${tokens}（${row.measuredCalls}/${row.calls} 次调用有计量）`);
 }
 
-function budgetLine(budget: NonNullable<BranchCompactionStatus["budget"]>) {
-  const inputLimit = budget.windowTokens === null ? 0 : budget.windowTokens - budget.reservedOutputTokens;
-  const tokenBudget = budget.inputTokens !== null && inputLimit > 0
-    ? `占用 ${(100 * budget.inputTokens / inputLimit).toFixed(1)}% · 估算输入 ${budget.inputTokens}/${inputLimit} Token · 总窗口 ${budget.windowTokens}，输出预留 ${budget.reservedOutputTokens}`
-    : "模型窗口占用未知";
-  const endpoint = budget.modelEndpoint ? `（${budget.modelEndpoint}）` : "";
-  return `最近一次预算预检${endpoint} · ${tokenBudget} · IPC ${budget.encodedBytes}/${budget.ipcLimitBytes} 字节`;
+function budgetView(budget: NonNullable<BranchCompactionStatus["budget"]>) {
+  const limit = budget.windowTokens === null ? 0 : budget.windowTokens - budget.reservedOutputTokens;
+  const percent = budget.inputTokens !== null && limit > 0 ? 100 * budget.inputTokens / limit : null;
+  const estimate = percent === null ? "模型窗口占用未知" :
+    `${percent.toFixed(1)}% · ${budget.inputTokens} / ${limit} Token`;
+  return h("div", { class: "ac-budget", "aria-label": "分支上下文占用" }, [
+    h("p", [h("strong", "估算占用"), " · " + estimate]),
+    percent !== null && h("div", { class: "ac-budget-track" }, [
+      h("meter", { min: 0, max: 100, value: Math.min(100, percent), "aria-label": "估算上下文占用百分比" }),
+      budget.threshold !== null && h("i", { class: "ac-budget-threshold", "aria-hidden": "true",
+        style: { insetInlineStart: budget.threshold + "%" } }),
+    ]),
+    h("p", { class: "ac-muted" }, [
+      budget.windowTokens !== null ? `总窗口 ${budget.windowTokens} · 输出预留 ${budget.reservedOutputTokens}` : "总窗口暂无数据",
+      budget.threshold !== null && " · 自动压缩阈值 " + budget.threshold + "%",
+      budget.observedAt && " · 估算于 " + new Date(budget.observedAt).toLocaleString("zh-CN"),
+    ]),
+  ]);
 }
 
 export const BranchCompaction = defineComponent({
@@ -122,7 +133,8 @@ export const BranchCompaction = defineComponent({
         summary?.modelEndpoint && h("p", `摘要模型端点 · ${summary.modelEndpoint}`),
         automatic && h("p", { "aria-live": "polite" },
           `${automaticStates[automatic.state]}${automatic.reason ? `（${reasons[automatic.reason] ?? automatic.reason}）` : ""}。`),
-        current?.budget && h("p", budgetLine(current.budget)),
+        current && h("p", { class: "ac-muted" }, "当前模型端点 · " + (current.modelEndpoint ?? "未配置")),
+        current?.budget ? budgetView(current.budget) : h("p", { class: "ac-muted" }, "暂无上下文占用估算"),
         renderUsage("本分支实际对话", current?.usage.dialogue),
         renderUsage("本分支实际压缩", current?.usage.compaction),
         current?.request?.state === "failed" && notice(`分支压缩未完成（${current.request.error}）。`),

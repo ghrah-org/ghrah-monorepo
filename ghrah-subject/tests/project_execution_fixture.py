@@ -9,7 +9,7 @@ from agentconf import AgentsConfig
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def model_edition(root: Path, port: int, *, slots: int = 1) -> Path:
+def model_edition(root: Path, port: int, *, slots: int = 1, mapping_grant: bool = True) -> Path:
     assets = root / "assets"
     assets.mkdir()
     for name in (
@@ -44,6 +44,8 @@ def model_edition(root: Path, port: int, *, slots: int = 1) -> Path:
         )
     sample = (ROOT / "examples/subject-abilities.toml").read_text()
     source = sample.replace("../ghrah-", f"{ROOT}/ghrah-")
+    if not mapping_grant:
+        source = source.replace(', "project_model_input"', "")
     source = re.sub(r'"ghrah-[^"]+/dist"', lambda _: json.dumps(str(assets)), source)
     for original, path in (
         (".ghrah-data/subject-project", root / "subject"),

@@ -10,8 +10,17 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .client import RemoteError
 from .context import ProviderContext
 from .endpoint import Endpoint
+from .mapping import map_descriptor, mapping_resource_error, receive_descriptor
+from .mapping_contract import (
+    MAPPING_VERSION,
+    SHARED_MAPPING,
+    MappingWindow,
+    offer,
+    validate_producer,
+)
 from .payloads import decode_payload, encode_payload
 from .protocol import Envelope, ErrorRecord, ProtocolError, decode_envelope, encode_envelope
 from .wire import MessageTooLarge
@@ -44,6 +53,9 @@ class ProviderFault(Exception):  # noqa: N818
 type InvokeHandler = Callable[
     [ProviderContext, str, Any], ProviderResult | Awaitable[ProviderResult]
 ]
+type MapHandler = Callable[
+    [ProviderContext, str, Any, int, memoryview], MappingWindow | Awaitable[MappingWindow]
+]
 
 
 class Provider:
@@ -58,6 +70,8 @@ class Provider:
         open_handler: OpenHandler,
         invoke_handler: InvokeHandler,
         close_handler: Callable[[str, str], Any] | None = None,
+        map_handler: MapHandler | None = None,
+        mapping_actions: dict[str, list[str]] | None = None,
     ) -> None:
         if not schemes or len({x["name"] for x in schemes}) != len(schemes):
             raise ValueError("Provider 必须声明不重名的方案")
@@ -67,6 +81,18 @@ class Provider:
         self.open_handler = open_handler
         self.invoke_handler = invoke_handler
         self.close_handler = close_handler
+        self.map_handler = map_handler
+        self.mapping_offer = None
+        if mapping_actions is not None:
+            if map_handler is None:
+                raise ValueError("声明共享映射生产动作需要映射处理器")
+            self.mapping_offer = validate_producer(
+                {
+                    **offer("producer"),
+                    "actions": {name: list(items) for name, items in mapping_actions.items()},
+                },
+                schemes,
+            )
         self.bound: dict[str, dict] = {}
         self._mapping: dict[str, str] | None = None
         self.pending: dict[str, asyncio.Task] = {}
@@ -101,7 +127,9 @@ class Provider:
 
     async def _answer(self, request: Envelope) -> None:
         invocation = (
-            request.meta.get("invocation_id") if request.meta.get("op") == "invoke" else None
+            request.meta.get("invocation_id")
+            if request.meta.get("op") in ("invoke", "map")
+            else None
         )
         if invocation is not None:
             self.pending[invocation] = asyncio.current_task()
@@ -162,7 +190,10 @@ class Provider:
         if op == "describe":
             if meta.get("enrollment") != self.enrollment:
                 raise ProviderFault("ACCESS_DENIED", "启动注册凭证不匹配")
-            return {"schemes": self.schemes}, None
+            result = {"schemes": self.schemes}
+            if self.mapping_offer is not None:
+                result[SHARED_MAPPING] = self.mapping_offer
+            return result, None
         if op == "bind_schemes":
             mapping = meta["schemes"]
             if set(mapping) != {x["name"] for x in self.schemes} or (
@@ -190,7 +221,7 @@ class Provider:
                 if inspect.isawaitable(result):
                     await result
             return {"closed": True}, None
-        if op not in ("open", "invoke"):
+        if op not in ("open", "invoke", "map"):
             raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现该端口")
         context = ProviderContext(**meta["context"])
         if (
@@ -208,6 +239,40 @@ class Provider:
         action = meta["action"]
         if action not in spec["actions"]:
             raise ProviderFault("UNKNOWN_ACTION", "方案未声明该动作", effect="NO_EFFECT")
+        if op == "map":
+            if self.map_handler is None:
+                raise ProviderFault("NOT_SUPPORTED", "此 Provider 未实现共享映射")
+            if "protocol_version" in meta:
+                version = meta["protocol_version"]
+                if (
+                    type(version) is not int
+                    or version != MAPPING_VERSION
+                    or self.mapping_offer is None
+                ):
+                    raise ProviderFault("NOT_SUPPORTED", "此 Provider 未声明共享映射扩展")
+                if action not in self.mapping_offer["actions"].get(spec["name"], ()):
+                    raise ProviderFault("ACCESS_DENIED", "此 Scheme 动作未声明可映射")
+            arguments = decode_payload(request.opaque_payload)
+            try:
+                fd = await receive_descriptor(meta["data_offer"])
+            except RemoteError as exc:
+                raise ProviderFault(exc.code, str(exc)) from exc
+            try:
+                region = map_descriptor(fd, meta["capacity"], write=True)
+            except OSError as exc:
+                code = (
+                    "MAPPING_RESOURCE_EXHAUSTED"
+                    if mapping_resource_error(exc)
+                    else "MAPPING_UNAVAILABLE"
+                )
+                raise ProviderFault(code, "Provider 无法建立宿主写入视图") from exc
+            with region, memoryview(region) as view:
+                window = self.map_handler(context, action, arguments, meta["offset"], view)
+                if inspect.isawaitable(window):
+                    window = await window
+            if not isinstance(window, MappingWindow):
+                raise TypeError("映射 handler 必须返回 MappingWindow")
+            return {"length": window.length, "eof": window.eof, "version": window.version}, None
         result = self.invoke_handler(context, action, decode_payload(request.opaque_payload))
         if inspect.isawaitable(result):
             result = await result

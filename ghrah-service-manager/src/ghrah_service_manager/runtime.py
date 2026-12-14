@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ghrah_kernel.kernel_client import KernelClient
+from ghrah_kernel.mapping_contract import MAPPING_VERSION
 
 from .agent_control import configure, serve_agents
 from .agent_intents import open_agent_intents
@@ -73,6 +74,7 @@ async def _close_system(
 ) -> tuple[list[str], int]:
     try:
         async with asyncio.timeout(4):
+            await _drain_mapping(client)
             stopped = await manager.shutdown()
     finally:
         # 服务级收尾失败时，仍由内核核对并回收剩余域。
@@ -82,6 +84,15 @@ async def _close_system(
         if exit_code != 0 or report["clean"] is not True:
             raise RuntimeError("内核退出结果未确认服务图已关闭")
     return stopped, exit_code
+
+
+async def _drain_mapping(client: KernelClient) -> None:
+    if client.session.get("mapping_policy_version") != MAPPING_VERSION:
+        return
+    state = await client.configure_mapping("disable", drain_timeout_ms=500)
+    while state["state"] == "draining":
+        await asyncio.sleep(0.025)
+        state = await client.mapping_policy_status()
 
 
 async def _reap_kernel(process: KernelProcess) -> None:

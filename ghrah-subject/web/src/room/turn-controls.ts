@@ -30,9 +30,10 @@ export const TurnControls = defineComponent({
     let abortButton: HTMLButtonElement | undefined;
 
     function run(target: TurnControlTarget, action: "pause" | "resume" | "abort", mode?: "soft" | "hard") {
-      const { agent_id, session_id, branch_id, turn_id, delivery_id, instance_id, generation } = target;
+      const { agent_id, room_id, branch_id, turn_id, delivery_id, instance_id, generation } = target;
+      const address: Record<string, string> = room_id ? { room_id } : {};
       void command.run("project-agent-turn-" + action, {
-        project_id: props.projectId, agent_id, session_id, branch_id, turn_id, delivery_id,
+        project_id: props.projectId, agent_id, ...address, branch_id, turn_id, delivery_id,
         instance_id, generation, ...(mode ? { mode } : {}),
       }, props.receipt, true);
     }

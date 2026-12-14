@@ -2,7 +2,7 @@ kind = "distribution"
 schema = 3
 id = "core-minimal"
 version = "0.3.0-alpha.1"
-description = "由独立 Core 提供受管 Agent 轮次和工具登记。"
+description = "在没有 Subject 的环境中验证轮次和工具登记，当前使用待退役的单 Agent 入口。"
 
 [components.ghrah-core]
 manifest = "../subject-project-v2/components/ghrah-core.toml"
@@ -35,13 +35,13 @@ definition = "core-runtime"
 [services.core-runtime.dependencies]
 names = "names"
 
-[services.core-runtime.bindings.runtime]
-path = "/scheme/core/runtime"
-scheme = "runtime"
+[services.core-runtime.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
 
-[services.core-runtime.bindings.registry]
-path = "/scheme/core/executors"
-scheme = "registry"
+[services.core-runtime.bindings.message]
+path = "/scheme/message/default"
+scheme = "message"
 
 [services.core-runtime.bindings.ability]
 path = "/scheme/ability/default"

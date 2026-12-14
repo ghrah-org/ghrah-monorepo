@@ -13,8 +13,8 @@ export interface TurnControlTarget {
   readonly turn_id: string;
   readonly delivery_id: string;
   readonly agent_id: string;
-  readonly session_id: string;
   readonly branch_id: string;
+  readonly room_id?: string | null;
   readonly instance_id: string | null;
   readonly generation: number;
   readonly state: keyof typeof turnStateLabels;
@@ -28,6 +28,7 @@ export interface TurnData extends TurnControlTarget {
   readonly client_request_id: string | null;
   readonly text: string;
   readonly blocks?: readonly RoomBlock[];
+  readonly detail_pending?: boolean;
   readonly tool_calls?: readonly RoomToolCall[];
   readonly human_input?: HumanInput;
   readonly submitted_at: string | null;
@@ -59,7 +60,8 @@ export function turnSequence(input: unknown): input is string {
 export function isTurnControlTarget(input: unknown): input is TurnControlTarget {
   return object(input)
     && typeof input.turn_id === "string" && typeof input.delivery_id === "string"
-    && typeof input.agent_id === "string" && typeof input.session_id === "string"
+    && typeof input.agent_id === "string"
+    && (input.room_id === undefined || optionalText(input.room_id))
     && typeof input.branch_id === "string" && optionalText(input.instance_id)
     && typeof input.generation === "number" && Number.isSafeInteger(input.generation)
     && input.generation >= 0 && (input.pause_mode === null || input.pause_mode === "soft" || input.pause_mode === "hard")
@@ -70,6 +72,7 @@ export function isTurnData(input: unknown): input is TurnData {
   if (!object(input) || !turnSequence(input.sequence)
       || typeof input.message_id !== "string"
       || (input.blocks !== undefined && (!Array.isArray(input.blocks) || !input.blocks.every(isRoomBlock)))
+      || (input.detail_pending !== undefined && typeof input.detail_pending !== "boolean")
       || (input.tool_calls !== undefined && (!Array.isArray(input.tool_calls) || !input.tool_calls.every(isRoomToolCall)))
       || (input.human_input !== undefined && !isHumanInput(input.human_input))
       || typeof input.text !== "string" || !optionalText(input.client_request_id)

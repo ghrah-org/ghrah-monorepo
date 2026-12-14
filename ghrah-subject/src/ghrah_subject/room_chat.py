@@ -1,9 +1,11 @@
 """校验 Project Room 聊天的归属并转发到 Core。"""
 
+import sqlite3
+
 from ghrah.agents.ask import ASK_KIND
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderResult
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .message_port import call_message_port
@@ -84,9 +86,7 @@ class RoomChat:
         """只允许当前有效的 Room 成员接收新消息，保留历史请求的回执。"""
         project = self._projects.get(project_id=project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, default_branch, active = self._members.chat_target(
-            project_id, room_id, agent_id
-        )
+        default_branch, active = self._members.chat_target(project_id, room_id, agent_id)
         selected = resource_id(branch_id) if branch_id is not None else default_branch
         if blocks is not None:
             if not isinstance(blocks, list) or not 1 <= len(blocks) <= 8 or text:
@@ -102,11 +102,7 @@ class RoomChat:
                     if block["type"] != kind:
                         raise SubjectError("INVALID_ARGUMENT", "附件类型不符")
         allow_new = active and not (project["archived"] or room["archived"])
-        if selected is None:
-            selected = await self._members.backfill_default_branch(
-                project_id, room_id, agent_id, session_id
-            )
-        return await call_message_port(
+        result = await call_message_port(
             self._caller,
             context,
             CORE,
@@ -115,7 +111,6 @@ class RoomChat:
                 "project_id": project_id,
                 "room_id": room_id,
                 "agent_id": agent_id,
-                "session_id": session_id,
                 "branch_id": selected,
                 "explicit": branch_id is not None,
                 "client_request_id": client_request_id,
@@ -124,6 +119,25 @@ class RoomChat:
                 "allow_new": allow_new,
             },
         )
+
+        deliveries = result.value.get("deliveries") if isinstance(result.value, dict) else None
+        if (
+            not isinstance(deliveries, list)
+            or len(deliveries) != 1
+            or not isinstance(deliveries[0], dict)
+        ):
+            raise ProviderFault("CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试")
+        try:
+            self._rooms.record_turn(room_id, agent_id, deliveries[0])
+        except SubjectError as exc:
+            raise ProviderFault(
+                "CORE_UNAVAILABLE", "无法核对 Room 投递回执，请用原请求重试"
+            ) from exc
+        except sqlite3.Error as exc:
+            raise ProviderFault(
+                "STORAGE_UNAVAILABLE", "Room 投递已受理，回执保存失败，请用原请求重试"
+            ) from exc
+        return result
 
     async def set_default_branch(
         self,
@@ -139,22 +153,19 @@ class RoomChat:
         """验证分支归属后更新成员的默认投递入口。"""
         branch_id = resource_id(branch_id)
         self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active:
             raise SubjectError("ROOM_READ_ONLY", "该成员当前无法接收 Room 消息")
-        await call_message_port(
+        branch = await call_message_port(
             self._caller,
             context,
             CORE,
             "room_branch_check",
-            {
-                "project_id": project_id,
-                "room_id": room_id,
-                "agent_id": agent_id,
-                "session_id": session_id,
-                "branch_id": branch_id,
-            },
+            {"agent_id": agent_id, "branch_id": branch_id},
         )
+        target = branch.value
+        if target.get("branch_id") != branch_id or not isinstance(target.get("head_node_id"), str):
+            raise SubjectError("BRANCH_NOT_FOUND", "无法核对 Core 返回的默认分支链头")
         return self._members.set_default_branch(
             project_id, room_id, agent_id, branch_id, expected_revision
         )
@@ -167,6 +178,8 @@ class RoomChat:
         project_id: str,
         room_id: str,
         before: str | None = None,
+        summary: bool = False,
+        detail: dict | None = None,
     ) -> ProviderResult:
         """补充 Room 标题、写入状态和历史收件人名称。"""
         project = self._projects.get(project_id=project_id)
@@ -176,8 +189,16 @@ class RoomChat:
             context,
             CORE,
             "room_transcript_read",
-            {"project_id": project_id, "room_id": room_id, "before": before},
+            {
+                "project_id": project_id,
+                "room_id": room_id,
+                "before": before,
+                **({"summary": summary} if summary is not False else {}),
+                **({"detail": detail} if detail is not None else {}),
+            },
         )
+        if detail is not None:
+            return response
         data = response.value
         names = {
             agent_id: self._agents.get(project_id=project_id, agent_id=agent_id)["name"]
@@ -232,7 +253,7 @@ class RoomChat:
             raise SubjectError("ACCESS_DENIED", "此发行版未开放人类输入答复")
         project = self._projects.get(project_id=project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
-        session_id, _, active = self._members.chat_target(project_id, room_id, agent_id)
+        _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active or project["archived"] or room["archived"]:
             raise SubjectError("ROOM_READ_ONLY", "原 Room 或成员已停用")
         return await call_message_port(
@@ -243,7 +264,6 @@ class RoomChat:
             {
                 "project_id": project_id,
                 "room_id": room_id,
-                "session_id": session_id,
                 "agent_id": agent_id,
                 "request_id": request_id,
                 "answers": answers,

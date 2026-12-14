@@ -8,6 +8,7 @@ import asyncio
 import os
 
 from ..abi import ABI_ENTRIES
+from ..mapping_contract import MAX_MAPPING_BYTES
 from ..payloads import decode_payload, encode_payload
 from .tables import KernelFault
 
@@ -21,6 +22,10 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
             else {"kernel_pid": os.getpid(), "version": kernel.version}
         )
         result["implemented_abi"] = list(ABI_ENTRIES)
+        mappings = kernel.mappings.capabilities(session)
+        if mappings:
+            result["mapping_max_bytes"] = MAX_MAPPING_BYTES
+            result.update(mappings)
     elif scheme == "kernel.time":
         if action == "now":
             result = {"monotonic": asyncio.get_running_loop().time()}
@@ -66,6 +71,7 @@ async def invoke_builtin(kernel, session, scheme, action, payload, source):
             domain.state = "stopped"
             kernel.events.domain_closed(domain.domain_id)
             kernel.streams.domain_closed(domain.domain_id)
+            kernel.mappings.invalidate()
             result = domain.snapshot()
         else:
             raise KernelFault("NOT_SUPPORTED", "未知系统动作")

@@ -3,7 +3,10 @@ from contextlib import closing
 
 import pytest
 from ghrah.core import open_core
-from ghrah.persistence.action_chain_archive_disk import compact_archive_disk, verify_archive_backup
+from ghrah.persistence.action_chain_archive_disk import (
+    compact_archive_disk,
+    verify_archive_backup,
+)
 from ghrah.persistence.action_chain_archive_file import PACK_FILE, AgentArchive
 from ghrah.persistence.action_chain_archive_maintenance import ArchiveMaintenance, ArchivePolicy
 from ghrah.persistence.action_chain_archive_wire import ArchiveError
@@ -12,15 +15,13 @@ from test_action_chain_archive import hot_history as hot_history
 
 
 def _seal(core, data):
-    main = (data.agent, data.session, data.main)
-    peer = next(
-        scope for scope in data.paths if scope[0] == data.agent and scope[1] != data.session
-    )
+    main = (data.agent, data.main)
+    peer = (data.agent, data.side)
     requests = [
         (main, "first", 10),
         (main, "second", 6),
         (main, "third", 0),
-        (peer, "other-session", 0),
+        (peer, "other-branch", 0),
     ]
     receipts = [
         core.archives.seal_branch(*scope, request, keep_recent=keep)
@@ -41,7 +42,7 @@ def _check_history(core, data, requests, receipts):
         assert core.action_chains.history(*scope, limit=100) == path
 
 
-def test_index_merge_preserves_snapshots_receipts_and_sessions(hot_history):
+def test_index_merge_preserves_snapshots_receipts_and_branches(hot_history):
     data = hot_history
     with open_core(data.database) as core, closing(sqlite3.connect(data.database)) as old:
         main, peer, requests, receipts = _seal(core, data)
@@ -51,15 +52,15 @@ def test_index_merge_preserves_snapshots_receipts_and_sessions(hot_history):
         old_catalog = ActionArchives(old)
         old_ids = set(old_catalog.indexes.ids(data.agent))
         assert len(old_ids) == 4
-        assert old_catalog.node(data.session, main_head.node_id) == main_head
+        assert old_catalog.node(data.agent, main_head.node_id) == main_head
         assert core.archives.compact_indexes(data.agent)
         assert not core.archives.compact_indexes(data.agent)
         new_ids = set(core.archives.indexes.ids(data.agent))
         assert len(new_ids) == 1 and not new_ids & old_ids
-        assert old_catalog.node(data.session, main_head.node_id) == main_head
-        assert old_catalog.node(peer[1], peer_head.node_id) == peer_head
-        assert core.archives.node(data.session, peer_head.node_id) is None
-        assert core.archives.node(peer[1], main_head.node_id) is None
+        assert old_catalog.node(data.agent, main_head.node_id) == main_head
+        assert old_catalog.node(data.agent, peer_head.node_id) == peer_head
+        assert core.archives.node(data.agent, peer_head.node_id) == peer_head
+        assert core.archives.node(data.other, main_head.node_id) is None
         assert core.archives.capacity().reclaimable_archive_bytes > 0
         _check_history(core, data, requests, receipts)
         assert {p.stem for p in _files(data).directory.glob("*.idx")} == new_ids | old_ids
@@ -69,13 +70,10 @@ def test_index_merge_preserves_snapshots_receipts_and_sessions(hot_history):
         _check_history(core, data, requests, receipts)
 
 
-def test_v26_upgrade_and_failed_index_publication(hot_history, monkeypatch):
+def test_failed_index_publication(hot_history, monkeypatch):
     data = hot_history
     with open_core(data.database) as core:
         _, _, requests, receipts = _seal(core, data)
-    with closing(sqlite3.connect(data.database)) as db, db:
-        db.execute("DROP TABLE action_archive_indexes")
-        db.execute("PRAGMA user_version = 26")
     with (
         open_core(data.database) as core,
         closing(sqlite3.connect(data.database, isolation_level=None)) as writer,

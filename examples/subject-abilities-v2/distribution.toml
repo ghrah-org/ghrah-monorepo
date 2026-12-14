@@ -100,9 +100,9 @@ definition = "core-abilities"
 path = "/scheme/message/project-room"
 scheme = "project-room-messages"
 
-[services.core-abilities.bindings.project-agents]
-path = "/scheme/agent/project"
-scheme = "project-agents"
+[services.core-abilities.bindings.agent]
+path = "/scheme/agent/default"
+scheme = "agent"
 
 [services.core-abilities.bindings.ability]
 path = "/scheme/ability/default"
@@ -195,18 +195,20 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 subject = "subject"
 resource = "core-abilities"
 actions = [
-    "catalog_list", "project_agent_create", "project_agent_get", "project_agent_configure",
-    "project_agent_retire", "project_room_session", "room_message_append", "room_transcript_read",
+    "catalog_list", "agent_create", "agent_get", "agent_configure",
+    "agent_retire", "project_agent_branch_default", "room_message_append", "room_transcript_read",
     "room_history_archive", "room_branch_check", "room_input_respond", "project_agent_usage",
-    "project_agent_sessions", "project_agent_session_history", "project_agent_chain_branches",
-    "project_agent_chain_history", "project_agent_chain_node", "project_agent_ability_list",
+    "project_agent_branch_directory", "project_agent_chain_branches",
+    "project_agent_chain_history", "project_agent_chain_node",
+    "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list",
     "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
-    "project_agent_ability_unbind", "project_agent_context_create", "project_agent_context_compact",
-    "project_agent_chain_fork", "project_agent_context_status",
+    "project_agent_ability_unbind",
+    "project_agent_chain_fork",
     "project_agent_branch_configuration", "project_agent_branch_configure", "project_agent_branch_update",
     "project_agent_turn_pause", "project_agent_turn_resume", "project_agent_turn_abort",
-    "project_agent_execution_configure", "project_agent_branch_compact",
-    "project_agent_branch_compaction_status", "project_agent_message_send",
+    "agent_execution_configure", "project_agent_branch_compact",
+    "project_agent_branch_compaction_status", "agent_branch_create", "project_agent_branch_transcript",
+    "project_agent_message_send",
     "project_agent_message_get", "project_agent_managed_message_commit",
 ]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
@@ -214,7 +216,7 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 [[access]]
 subject = "project-agent-runtime"
 resource = "core-abilities"
-actions = ["project_agent_model", "room_model_attachment"]
+actions = ["project_agent_model", "room_model_attachment", "project_model_input"]
 reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 
 [[access]]
@@ -303,10 +305,6 @@ placement = { parent = "subject-instance-settings", slot = "settings" }
 [services.subject.bindings.workspace-tools]
 path = "/scheme/subject/workspace-tools"
 scheme = "workspace-tools"
-
-[services.core-abilities.bindings.executors]
-path = "/scheme/core/executors"
-scheme = "executors"
 
 [[access]]
 subject = "subject"

@@ -11,7 +11,7 @@ from project_execution_fixture import model_edition
 from test_project_execution import _create_agent, _edition, _wait_state
 
 _AGENT = "project/project-agent-"
-_READ = {"package": "ghrah.core", "version": "0.1.0", "member": "session_info"}
+_READ = {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"}
 _TOOL_IDS = ["first", "second"]
 _TRIGGER = "查看会话"
 _SUMMARY = "旧对话的已确认决策"
@@ -48,9 +48,9 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
             continued.append(body)
             assert [m["tool_call_id"] for m in messages[-2:]] == _TOOL_IDS
             assert [item["id"] for item in messages[-3]["tool_calls"]] == _TOOL_IDS
-            assert all(json.loads(m["content"])["agent"]["session_id"] for m in messages[-2:])
+            assert all(json.loads(m["content"])["agent"]["branch_id"] for m in messages[-2:])
             assert [definition["function"]["name"] for definition in body["tools"]] == [
-                "session_info"
+                "branch_info"
             ]
             assert messages[-4]["content"] == _TRIGGER
             assert messages[1]["content"] == f"此前对话摘要：\n{_SUMMARY}"
@@ -69,7 +69,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
                     {
                         "id": key,
                         "type": "function",
-                        "function": {"name": "session_info", "arguments": "{}"},
+                        "function": {"name": "branch_info", "arguments": "{}"},
                     }
                     for key in _TOOL_IDS
                 ],
@@ -84,7 +84,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        manifest = model_edition(tmp_path, runner.addresses[0][1], mapping_grant=endpoint_budget)
         if endpoint_budget:
             with AgentsConfig(tmp_path / "agentconf.db") as config:
                 profile = config.catalog_create(
@@ -107,7 +107,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room, session), _) = await _create_agent(call, workspace)
-            branch_scope = {**agent, "session_id": session.session_id}
+            branch_scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", branch_scope))["items"]
             branch_scope["branch_id"] = branch["branch_id"]
 
@@ -128,7 +128,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
                 turn = await send(f"input-{index}", text)
                 await _wait_state(database, turn, "completed")
             await call(_AGENT + "ability-grant", {**agent, "ref": _READ})
-            await call(_AGENT + "ability-bind", {**agent, "ref": _READ, "name": "session_info"})
+            await call(_AGENT + "ability-bind", {**agent, "ref": _READ, "name": "branch_info"})
             baseline = await call(_AGENT + "branch-configuration", branch_scope)
             await call(
                 _AGENT + "branch-configure",
@@ -141,7 +141,7 @@ async def test_managed_tool_compaction_keeps_pairs_and_history_after_restart(
                         **({"model_endpoint": "structured-budget"} if endpoint_budget else {}),
                         "abilities": [_READ],
                         "tool_mode": "override",
-                        "bindings": [{"name": "session_info", "ref": _READ}],
+                        "bindings": [{"name": "branch_info", "ref": _READ}],
                     },
                 },
             )

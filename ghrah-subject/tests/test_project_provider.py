@@ -109,3 +109,67 @@ async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp
     finally:
         await kernel.aclose()
         await asyncio.gather(*(client.aclose() for client in clients))
+
+
+def test_project_and_agent_contracts_match_components_and_distributions():
+    import tomllib
+
+    from ghrah_core.project_runtime.core_management import SCHEMES as CORE_SCHEMES
+    from ghrah_subject.__main__ import SCHEMES as SUBJECT_SCHEMES
+
+    def load(path):
+        return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
+
+    def scheme(specs, name):
+        entry = next(item for item in specs if item["name"] == name)
+        return {"contract": entry["contract"], "actions": entry["actions"]}
+
+    project = scheme(SUBJECT_SCHEMES, "project")
+    agent = scheme(CORE_SCHEMES, "agent")
+    assert (
+        project
+        == load("ghrah-subject/component.toml")["providers"]["subject"]["schemes"]["project"]
+    )
+    assert (
+        project == load("examples/subject-project-v2/services/subject.toml")["schemes"]["project"]
+    )
+    assert (
+        agent
+        == load("ghrah-core/core-management.toml")["providers"]["core-abilities"]["schemes"][
+            "agent"
+        ]
+    )
+    assert agent == load("ghrah-core/core-abilities.toml")["schemes"]["agent"]
+    shared = {
+        "agent_create",
+        "agent_get",
+        "agent_configure",
+        "agent_retire",
+        "agent_branch_create",
+        "agent_execution_configure",
+    }
+    old = {"project_" + name for name in shared}
+    assert shared <= set(agent["actions"])
+    assert old.isdisjoint(agent["actions"])
+    assert old - {"project_agent_retire"} <= set(project["actions"])
+    for path in (
+        "examples/subject-abilities.toml",
+        "examples/ghrah/distribution.toml",
+        "examples/subject-abilities-v2/distribution.toml",
+    ):
+        grants = set().union(
+            *(
+                rule["actions"]
+                for rule in load(path)["access"]
+                if rule.get("subject") == "subject" and rule["resource"] == "core-abilities"
+            )
+        )
+        assert shared <= grants and grants.isdisjoint(old)
+        assert {
+            "agent_start",
+            "agent_stop",
+            "admit",
+            "withdraw",
+            "ability_grant",
+            "ability_bind",
+        }.isdisjoint(grants)

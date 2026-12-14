@@ -38,7 +38,7 @@ async def test_branch_compaction_shares_agent_slots_and_pins_fork_visibility(tmp
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room, session), _) = await _create_agent(call, workspace)
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             await call(_AGENT + "start", agent)
 
             async def send(text, request, branch_id=None):

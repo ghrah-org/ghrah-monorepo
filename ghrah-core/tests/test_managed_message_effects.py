@@ -5,13 +5,13 @@ from dataclasses import asdict
 
 import pytest
 from ghrah.ability.records import AbilityPackage, ToolRef, ToolSpec
-from ghrah.agents.directory import AgentTemplate, ProjectAgentSource
+from ghrah.agents.directory import AgentTemplate
 from ghrah.agents.managed_effects import DIRECTED_SEND
 from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.chat.actor import Message
-from ghrah.communication.records import TurnControlCommand
+from ghrah.communication.records import BranchTarget, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -25,10 +25,10 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
     proceed = asyncio.Event()
     committed = None
     source = None
-    project = "b" * 32
+    principal = "host"
 
     def commit(address, payload):
-        return core.messages.send_managed(core.abilities, project, address, payload)
+        return core.messages.send_managed(core.abilities, principal, address, payload)
 
     async def send(run, payload):
         nonlocal source, committed
@@ -88,30 +88,31 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
         core.abilities.replace_package_members(
             {DIRECTED_SEND: send}, (), conversations=(_DIALOGUE,), managed_effects=(DIRECTED_SEND,)
         )
-        sender, _ = core.agents.create_project_agent(
-            ProjectAgentSource(project, "sender", "s", 1, 5, 10),
-            AgentTemplate("worker"),
-            tuple,
-        )
-        receiver, _ = core.agents.create_project_agent(
-            ProjectAgentSource(project, "receiver", "r", 1, 5, 10),
-            AgentTemplate("worker"),
-            tuple,
-        )
-        source_context, _ = core.contexts.create(sender, "发送分支", "source")
-        source_session = source_context["session_id"]
-        recipient_context, _ = core.contexts.create(receiver, "接收分支", "target")
-        target = core.messages.default_target(receiver, recipient_context["session_id"])
-        address = core.messages.default_target(sender, source_session)
+
+        def create(name, owner=principal):
+            return core.agents.create_once(
+                principal=owner,
+                request_id=name,
+                name=name,
+                fingerprint=name,
+                template=AgentTemplate("worker", max_iterations=5, communication_timeout=10),
+            )[0]
+
+        sender = create("sender")
+        receiver = create("receiver")
+        source_context, _ = core.contexts.create_branch(sender, "发送分支", "source")
+        source_session = source_context["branch_id"]
+        recipient_context, _ = core.contexts.create_branch(receiver, "接收分支", "target")
+        target = BranchTarget(receiver, recipient_context["branch_id"])
+        address = BranchTarget(sender, source_session)
         arguments = {"target_agent_id": receiver, "branch_id": target.branch_id, "text": "内容"}
         for ref in (_DIALOGUE, DIRECTED_SEND):
             core.abilities.grant(sender, ref)
         binding = core.abilities.bind(sender, "send", DIRECTED_SEND)
-        snapshot = core.contexts.configuration(sender, source_session, address.branch_id)
+        snapshot = core.contexts.configuration(sender, address.branch_id)
         ref = asdict(DIRECTED_SEND)
         core.contexts.configure(
             sender,
-            source_session,
             address.branch_id,
             snapshot["head_node_id"],
             {
@@ -125,7 +126,7 @@ async def test_message_effect_uses_logical_identity_and_live_generation(tmp_path
         run = core.agents.attach_run(sender, "instance")
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(sender, source_session),
+            BranchTarget(sender, source_session),
             Submission("request", "发"),
         )
         claim = core.claim_next(run, 1)

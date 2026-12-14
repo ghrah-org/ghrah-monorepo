@@ -17,6 +17,7 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 
 ACTION = "register_executor"
+EXECUTOR_CONTROL = ("admit_executor", "withdraw_executor")
 EXECUTE = "execute"
 PLAN = "plan"
 _UNAVAILABLE = {"STALE_REFERENCE", "INVALID_HANDLE", "PROVIDER_UNAVAILABLE", "REVOKED"}

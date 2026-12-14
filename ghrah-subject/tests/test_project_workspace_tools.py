@@ -135,7 +135,7 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
             for member in _TOOLS:
                 await call(_AGENT + "ability-grant", {**agent, "ref": _ref(member)})
                 await call(_AGENT + "ability-bind", {**agent, "ref": _ref(member), "name": member})
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             baseline = await call(_AGENT + "branch-configuration", scope)
@@ -257,7 +257,7 @@ async def test_managed_room_workspace_reads_return_by_call_and_recheck_current_p
 
 
 @pytest.mark.parametrize("executor_enabled", [True, False], ids=["workspace", "no-executor"])
-async def test_project_text_and_session_info_survive_unavailable_workspace(
+async def test_project_text_and_branch_info_survive_unavailable_workspace(
     tmp_path, executor_enabled
 ):
     workspace = tmp_path / "workspace"
@@ -272,7 +272,7 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
         "execute_command": {"command": "pwd"},
     }
     refs = {
-        "session_info": {"package": "ghrah.core", "version": "0.1.0", "member": "session_info"},
+        "branch_info": {"package": "ghrah.core", "version": "0.1.0", "member": "branch_info"},
         **{name: _ref(name) for name in effect_calls if name != "execute_command"},
         "execute_command": {**_ref("execute_command"), "package": "ghrah.shell"},
     }
@@ -297,7 +297,7 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
         selected = (
             {"read_file": effect_calls["read_file"]} if prompt.endswith("读取") else effect_calls
         )
-        calls = {"session_info": {}, **selected}
+        calls = {"branch_info": {}, **selected}
         if messages[-1]["role"] != "tool":
             return _reply(
                 calls=[
@@ -331,7 +331,7 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
             for name, ref in refs.items():
                 await call(_AGENT + "ability-grant", {**agent, "ref": ref})
                 await call(_AGENT + "ability-bind", {**agent, "ref": ref, "name": name})
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
             (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
             scope["branch_id"] = branch["branch_id"]
             baseline = await call(_AGENT + "branch-configuration", scope)
@@ -350,7 +350,11 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
                 },
             )
             configured = await call(_AGENT + "branch-configuration", scope)
-            text_scope = {**agent, "session_id": text_session.session_id}
+            text_scope = {
+                **agent,
+                "room_id": text_room.room_id,
+                "branch_id": text_session.branch_id,
+            }
             (text_branch,) = (await call(_AGENT + "chain-branches", text_scope))["items"]
             text_scope["branch_id"] = text_branch["branch_id"]
             baseline = await call(_AGENT + "branch-configuration", text_scope)
@@ -367,7 +371,7 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
                 item["name"]: item["executor_registered"]
                 for item in configured["tools"]
                 if item["declared"]
-            } == {"session_info": True, **dict.fromkeys(effect_calls, executor_enabled)}
+            } == {"branch_info": True, **dict.fromkeys(effect_calls, executor_enabled)}
 
             async def send(target, prompt, key):
                 address = {"project_id": target.project_id, "room_id": target.room_id}
@@ -391,12 +395,10 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
                 assert "tool_calls" not in await send(text_room, f"{stage}文本", f"{key}-text")
                 prompt = f"{stage}查询"
                 turn = await send(room, prompt, key)
-                assert (
-                    results[prompt].pop("session_info")["agent"]["session_id"] == session.session_id
-                )
+                assert results[prompt].pop("branch_info")["agent"]["name"]
                 assert results[prompt] == dict.fromkeys(effect_calls, {"error": "TOOL_UNAVAILABLE"})
                 assert {item["name"]: item["error"] for item in turn["tool_calls"]} == {
-                    "session_info": None,
+                    "branch_info": None,
                     **dict.fromkeys(effect_calls, "TOOL_UNAVAILABLE"),
                 }
                 return turn["instance_id"]
@@ -404,7 +406,7 @@ async def test_project_text_and_session_info_survive_unavailable_workspace(
             async def available(key, stage):
                 prompt = f"{stage}读取"
                 turn = await send(room, prompt, key)
-                assert results[prompt]["session_info"]["agent"]["session_id"] == session.session_id
+                assert results[prompt]["branch_info"]["agent"]["name"]
                 assert results[prompt]["read_file"]["content"] == "Workspace 已恢复"
                 return turn["instance_id"]
 
@@ -459,8 +461,8 @@ async def test_branch_tool_batch_requires_separate_agent_binding_permission(tmp_
     assert document.count(binding) == 2
     manifest.write_text(document.replace(binding, "", 1))
     async with _edition(manifest, {}) as call:
-        agent, ((_, session), _) = await _create_agent(call, None)
-        scope = {**agent, "session_id": session.session_id}
+        agent, ((room, session), _) = await _create_agent(call, None)
+        scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
         (branch,) = (await call(_AGENT + "chain-branches", scope))["items"]
         scope["branch_id"] = branch["branch_id"]
         initial = await call(_AGENT + "branch-configuration", scope)

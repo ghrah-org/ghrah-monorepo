@@ -1,170 +1,191 @@
-import json
-import sqlite3
-from contextlib import closing
-
 import pytest
+from ghrah.ability.builtin.core_tools import core_tools
+from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.directory import AgentTemplate
-from ghrah.agents.model_usage import MeteredReply, TokenUsage
-from ghrah.chat.actor import ModelError
 from ghrah.communication.records import BranchTarget
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from ghrah_core.project_runtime.contracts import SUBJECT_PRINCIPAL
+from ghrah_core.project_runtime.project_agents import ProjectAgents
+from ghrah_core.project_runtime.room_messages import RoomMessages
 
 
-def _send(core, run, session_id, request_id, text):
+def _send(core, run, branch_id, request_id, text):
     return core.messages.accept_external(
         "viewer",
-        core.messages.default_target(run.agent_id, session_id),
+        BranchTarget(run.agent_id, branch_id),
         Submission(request_id, text),
     )
 
 
-def _history(core, run, session_id, count=6):
+def _history(core, run, branch_id, count=6):
     for index in range(count):
-        _send(core, run, session_id, f"history-{index}", f"第{index}条原始消息" * 12)
+        _send(core, run, branch_id, f"history-{index}", f"第{index}条原始消息" * 12)
         core.messages.complete(core.messages.claim(run), f"第{index}条原始回复" * 12)
+
+
+def test_create_branch_reuses_init_and_pins_current_agent_defaults(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
+        agent = core.agents.create("协作者", "worker").agent_id
+        default = core.action_chains.default_branch(agent)
+
+        first, created = core.contexts.create_branch(agent, "分支一", "first")
+        assert created
+        core.agents.update_config(
+            agent, expected_revision=0, model_endpoint="next", system_prompt="新的默认配置"
+        )
+        second, created = core.contexts.create_branch(agent, "分支二", "second")
+        assert created
+        assert first["branch_id"] != second["branch_id"]
+        assert first["base_node_id"] == second["base_node_id"] == default.head_node_id
+        for branch, endpoint in ((first, None), (second, "next")):
+            nodes = core.action_chains.history(agent, branch["branch_id"])
+            assert [node.kind for node in nodes] == ["configuration_changed", "root"]
+            assert nodes[0].parent_node_id == default.head_node_id
+            config = core.contexts.configuration(agent, branch["branch_id"])
+            assert config["configuration"]["model_endpoint"] == endpoint
+        assert core.contexts.create_branch(agent, "分支一", "first") == (first, False)
+        with pytest.raises(CoreError) as conflict:
+            core.contexts.create_branch(agent, "分支二", "first")
+        assert conflict.value.code == "IDEMPOTENCY_CONFLICT"
+        with pytest.raises(CoreError) as duplicate:
+            core.contexts.create_branch(agent, "分支一", "new-request")
+        assert duplicate.value.code == "BRANCH_NAME_CONFLICT"
+
+    with open_core(database) as core:
+        assert core.contexts.create_branch(agent, "分支二", "second") == (second, False)
+        assert core.action_chains.default_branch(agent) == default
+
+
+def test_room_deliveries_share_agent_head_and_keep_room_receipts_separate(tmp_path):
+    with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
+        agent, _ = core.agents.create_once(
+            principal=SUBJECT_PRINCIPAL,
+            request_id="first",
+            name="协作者",
+            fingerprint="first",
+            template=AgentTemplate("worker"),
+        )
+        other_agent = core.agents.create("另一 Agent", "worker").agent_id
+        api = ProjectAgents(core, AbilityLibrary(core, None, core_tools))
+        portal = RoomMessages(core)
+        scope = {"agent_id": agent}
+        default = api.invoke("project_agent_branch_default", scope)
+        assert default.reported_effect == "NO_EFFECT"
+        assert len(core.action_chains.branches(agent)) == 1
+        create = {**scope, "name": "新分支", "request_id": "create"}
+        branch, created = core.contexts.create_branch(**create)
+        assert created
+        assert branch["base_node_id"] == default.value["head_node_id"]
+        assert core.contexts.create_branch(**create) == (branch, False)
+
+        target = {**scope, "branch_id": branch["branch_id"]}
+        initial_head = branch["head_node_id"]
+        assert portal.check_branch(**target).value["head_node_id"] == initial_head
+        assert (
+            api.invoke("project_agent_branch_default", target).value["head_node_id"] == initial_head
+        )
+        listing = api.invoke("project_agent_branch_directory", scope).value
+        assert listing["init_node_id"] == default.value["init_node_id"]
+        assert {item["branch_id"] for item in listing["items"]} == {
+            branch["branch_id"],
+            default.value["branch_id"],
+        }
+        assert all(
+            "room_id" not in entry and "project_id" not in entry for entry in listing["items"]
+        )
+
+        page = api.invoke("project_agent_chain_history", {**target, "limit": 2}).value
+        configuration, root = page["items"]
+        assert configuration["parent_node_id"] == root["node_id"]
+        assert root["parent_node_id"] == listing["init_node_id"]
+        start = api.invoke("project_agent_chain_history", {**target, "before": page["next_cursor"]})
+        assert start.value["items"][0]["node_id"] == listing["init_node_id"]
+        fork = api.invoke(
+            "project_agent_chain_fork",
+            {
+                **target,
+                "node_id": listing["init_node_id"],
+                "request_id": "from-init",
+                "name": "派生",
+            },
+        )
+        assert fork.value["base_node_id"] == root["node_id"]
+
+        room_a = {"project_id": "a" * 32, "room_id": "b" * 32}
+        room_b = {"project_id": "a" * 32, "room_id": "c" * 32}
+        request = {
+            **target,
+            **room_a,
+            "client_request_id": "first",
+            "text": "第一轮",
+            "allow_new": True,
+        }
+        first = portal.append(**request).value
+        assert first["branch_head"] == {
+            "branch_id": branch["branch_id"],
+            "head_node_id": initial_head,
+        }
+        run = core.agents.attach_run(agent, "runner")
+        core.messages.complete(core.messages.claim(run), "第一轮回复")
+        subsequent_head = portal.check_branch(**target).value["head_node_id"]
+        assert subsequent_head != initial_head
+        second = portal.append(
+            **{**request, **room_b, "client_request_id": "second", "text": "第二轮"}
+        ).value
+        assert second["branch_head"]["head_node_id"] == subsequent_head
+        claim = core.messages.claim(run)
+        assert [message.text for message in core.messages.context(claim)] == [
+            "第一轮",
+            "第一轮回复",
+        ]
+        core.messages.complete(claim, "第二轮回复")
+
+        assert [row["text"] for row in api.branch_transcript(**target).value["turns"]] == [
+            "第一轮",
+            "第二轮",
+        ]
+        assert [row["text"] for row in portal.read(**room_a).value["turns"]] == ["第一轮"]
+        assert [row["text"] for row in portal.read(**room_b).value["turns"]] == ["第二轮"]
+        assert (
+            portal.append(**request).value["deliveries"][0]["turn_id"]
+            == first["deliveries"][0]["turn_id"]
+        )
+        with pytest.raises(CoreError, match="分支不存在"):
+            portal.append(
+                **{**request, "agent_id": other_agent, "client_request_id": "wrong-agent"}
+            )
 
 
 def test_create_context_and_fork_with_inherited_history(tmp_path):
     with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("协作者", "worker").agent_id
-        (original,) = core.agents.sessions(agent)
+        other = core.agents.create("另一 Agent", "worker").agent_id
         run = core.agents.attach_run(agent, "instance")
-        result, changed = core.contexts.create(agent, "新上下文", "create")
-        new = result["session_id"]
-        assert changed and new != original.session_id
-        assert core.contexts.create(agent, "新上下文", "create") == (result, False)
+        result, changed = core.contexts.create_branch(agent, "新上下文", "create")
+        new = result["branch_id"]
+        assert changed and result["base_node_id"] != result["head_node_id"]
+        assert core.contexts.create_branch(agent, "新上下文", "create") == (result, False)
         with pytest.raises(CoreError, match="请求标识"):
-            core.contexts.create(agent, "其他上下文", "create")
-        (main,) = core.action_chains.branches(agent, new)
-        root = core.action_chains.node(agent, new, main.head_node_id)
+            core.contexts.create_branch(agent, "其他上下文", "create")
+        root = core.action_chains.node(agent, result["base_node_id"])
         assert root.kind == "root"
         _history(core, run, new, 2)
-        previous = core.action_chains.history(agent, new, main.branch_id)
+        previous = core.action_chains.history(agent, new)
         selected = previous[2]
-        args = (agent, new, main.branch_id, selected.node_id, "回看", "fork")
+        args = (agent, new, selected.node_id, "回看", "fork")
         fork, changed = core.contexts.fork(*args)
         assert changed and fork["head_node_id"] == selected.node_id
         assert core.contexts.fork(*args) == (fork, False)
         with pytest.raises(CoreError, match="同名分支"):
             core.contexts.fork(*args[:-1], "duplicate-name")
-        first = core.action_chains.history(agent, new, fork["branch_id"], limit=1)
-        older = core.action_chains.history(agent, new, fork["branch_id"], before=selected.sequence)
+        first = core.action_chains.history(agent, fork["branch_id"], limit=1)
+        older = core.action_chains.history(agent, fork["branch_id"], before=selected.sequence)
         assert first + older == previous[2:]
-        assert core.action_chains.history(agent, new, main.branch_id) == previous
+        assert core.action_chains.history(agent, new) == previous
         with pytest.raises(CoreError, match="节点不属于"):
-            core.contexts.fork(
-                agent, new, fork["branch_id"], previous[0].node_id, "错分支", "wrong"
-            )
+            core.contexts.fork(agent, fork["branch_id"], previous[0].node_id, "错分支", "wrong")
         with pytest.raises(CoreError, match="分支不存在"):
-            core.contexts.fork(
-                agent, original.session_id, main.branch_id, root.node_id, "错会话", "foreign"
-            )
-        with pytest.raises(CoreError, match="保留前缀"):
-            core.contexts.create(agent, "room/reserved", "reserved")
-
-
-async def test_compaction_reserves_agent_and_replaces_only_covered_model_history(tmp_path):
-    database = tmp_path / "core.db"
-    with open_core(database, templates=(AgentTemplate("worker"),)) as core:
-        agent = core.agents.create("协作者", "worker").agent_id
-        (session,) = core.agents.sessions(agent)
-        session_id = session.session_id
-        run = core.agents.attach_run(agent, "instance")
-        _history(core, run, session_id)
-        before = core.messages.mailbox(agent, session_id)
-        _send(core, run, session_id, "next", "新一轮")
-        job, accepted, changed = core.contexts.prepare(run, session_id, None, "compact")
-        assert changed and accepted["state"] == "running"
-        assert core.messages.claim(run) is None
-        assert core.contexts.prepare(run, session_id, None, "compact") == (None, accepted, False)
-        with pytest.raises(CoreError, match="正在执行"):
-            core.contexts.prepare(run, session_id, None, "concurrent")
-
-        class Model:
-            async def step(self, inputs, tools):
-                assert not tools
-                assert inputs[0].role == "system"
-                assert len(json.loads(inputs[1].text)["turns"]) == 2
-                return MeteredReply(
-                    "summary", "test", "mock", "旧对话摘要", None, TokenUsage(20, 4)
-                )
-
-        await core.contexts.compact(job, Model())
-        done = core.contexts.status(agent, session_id, "compact")
-        assert done["outcome"] == "compacted"
-        assert done["through_sequence"] == str(before[1].delivery.sequence)
-        assert core.messages.mailbox(agent, session_id)[:6] == before
-        claim = core.messages.claim(run)
-        assert claim.turn.message.text == "新一轮"
-        context = core.messages.context(claim)
-        assert context[0].text == "此前对话摘要：\n旧对话摘要"
-        assert [message.text for message in context[1::2]] == [
-            turn.message.text for turn in before[2:]
-        ]
-        with pytest.raises(CoreError, match="正在执行"):
-            core.contexts.prepare(run, session_id, None, "processing")
-        core.messages.complete(claim, "新回复")
-        job, _, _ = core.contexts.prepare(run, session_id, None, "failed")
-        assert job is not None
-
-        class FailingModel:
-            async def step(self, inputs, tools):
-                raise ModelError("MODEL_TIMEOUT")
-
-        await core.contexts.compact(job, FailingModel())
-        assert core.contexts.status(agent, session_id, "failed")["error"] == "MODEL_TIMEOUT"
-        stopped, _, _ = core.contexts.prepare(run, session_id, None, "stopped")
-        core.contexts.fail(stopped, "CONTEXT_INTERRUPTED")
-
-        class LateModel:
-            async def step(self, inputs, tools):
-                return "晚到的摘要"
-
-        await core.contexts.compact(stopped, LateModel())
-        assert core.contexts.status(agent, session_id, "stopped")["state"] == "failed"
-        assert core.contexts.prepare(run, session_id, None, "interrupted")[0] is not None
-    with open_core(database) as core:
-        assert core.contexts.status(agent, session_id, "compact") == done
-        assert (
-            core.contexts.status(agent, session_id, "interrupted")["error"] == "CONTEXT_INTERRUPTED"
-        )
-        run = core.agents.attach_run(agent, "new-instance")
-        _send(core, run, session_id, "after-restart", "重启后")
-        assert (
-            core.messages.context(core.messages.claim(run))[0].text == "此前对话摘要：\n旧对话摘要"
-        )
-    with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT purpose FROM model_usage").fetchone() == ("compaction",)
-
-
-async def test_fork_inherits_only_checkpoints_covered_by_its_ancestors(tmp_path):
-    class Model:
-        async def step(self, _inputs, _tools):
-            return "摘要含第二条"
-
-    with open_core(tmp_path / "core.db", templates=(AgentTemplate("worker"),)) as core:
-        agent = core.agents.create("协作者", "worker").agent_id
-        (session,) = core.agents.sessions(agent)
-        run = core.agents.attach_run(agent, "instance")
-        _history(core, run, session.session_id)
-        (main,) = core.action_chains.branches(agent, session.session_id)
-        nodes = core.action_chains.history(agent, session.session_id, main.branch_id)
-        first, second, *_ = [node for node in reversed(nodes) if node.kind == "turn_completed"]
-        job, _, _ = core.contexts.prepare(run, session.session_id, None, "compress")
-        assert job is not None
-        await core.contexts.compact(job, Model())
-        for key, base, expected in (
-            ("early", first, ["第0条原始消息" * 12, "第0条原始回复" * 12]),
-            ("late", second, ["此前对话摘要：\n摘要含第二条"]),
-        ):
-            fork, _ = core.contexts.fork(
-                agent, session.session_id, main.branch_id, base.node_id, key, key
-            )
-            core.messages.accept_external_many(
-                "viewer", (BranchTarget(agent, fork["branch_id"]),), Submission(key, "派生")
-            )
-            claim = core.messages.claim(run)
-            assert [message.text for message in core.messages.context(claim)] == expected
-            core.messages.complete(claim, "分支回复")
+            core.contexts.fork(other, new, root.node_id, "错归属", "foreign")

@@ -77,7 +77,9 @@ class ExperimentHost:
 
 
 @asynccontextmanager
-async def open_service_chain(*, observer_accepts=False, peer_accepts=False, assemble=True):
+async def open_service_chain(
+    *, observer_accepts=False, peer_accepts=False, assemble=True, kernel_env=None
+):
     control, kernel_control = Pipe(duplex=True)
     observer, kernel_observer = Pipe(duplex=True)
     peer, kernel_peer = Pipe(duplex=True)
@@ -131,7 +133,7 @@ async def open_service_chain(*, observer_accepts=False, peer_accepts=False, asse
                 "--config",
                 str(config_path),
                 pass_fds=(kernel_control.fileno(), kernel_observer.fileno(), kernel_peer.fileno()),
-                env=ENTRY_ENV,
+                env={**ENTRY_ENV, **(kernel_env or {})},
             )
             kernel_control.close()
             kernel_observer.close()

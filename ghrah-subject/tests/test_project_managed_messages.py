@@ -80,12 +80,11 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
                     },
                 )
                 identity = {"project_id": project, "agent_id": made["agent_id"]}
-                context = await call(
-                    _AGENT + "context-create",
-                    {**identity, "name": "独立收件分支", "request_id": "context-" + request},
+                branch = await call(
+                    _AGENT + "branch-create",
+                    {**identity, "name": "独立收件分支", "request_id": "branch-" + request},
                 )
-                context_scope = {**identity, "session_id": context["session_id"]}
-                (branch,) = (await call(_AGENT + "chain-branches", context_scope))["items"]
+                assert "session_id" not in branch
                 return made["agent_id"], branch["branch_id"]
 
             targets["定向发信"] = await target(sender["project_id"], "recipient")
@@ -95,7 +94,7 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
             targets["跨项目"] = await target(foreign["project_id"], "foreign-recipient")
             await call(_AGENT + "ability-grant", {**sender, "ref": _EFFECT})
             await call(_AGENT + "ability-bind", {**sender, "ref": _EFFECT, "name": "send"})
-            scope = {**sender, "session_id": session.session_id}
+            scope = {**sender, "room_id": room.room_id, "branch_id": session.branch_id}
             (main,) = (await call(_AGENT + "chain-branches", scope))["items"]
             fork = await call(
                 _AGENT + "chain-fork",
@@ -167,7 +166,7 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
             assert receipts["跨项目"] == {"error": "NOT_FOUND"}
             with closing(sqlite3.connect(database)) as db:
                 assert db.execute(
-                    """SELECT m.message_id, m.sender_id, m.sender_session_id, m.sender_branch_id,
+                    """SELECT m.message_id, m.sender_id, m.sender_branch_id,
                               m.sender_turn_id, d.agent_id, d.branch_id, d.state
                        FROM messages m JOIN deliveries d USING(message_id)
                        WHERE m.sender_turn_id IS NOT NULL AND m.kind = 'request'"""
@@ -175,7 +174,6 @@ async def test_managed_message_uses_original_branch_and_survives_pause_restart(t
                     (
                         receipts["定向发信"]["message_id"],
                         sender["agent_id"],
-                        session.session_id,
                         fork["branch_id"],
                         source_turn,
                         *targets["定向发信"],
@@ -199,11 +197,11 @@ async def test_internal_managed_send_rejects_noncore_even_with_well_formed_paylo
         with pytest.raises(SubjectError) as exception:
             await manager.send_managed(
                 context,
-                project_id="a" * 32,
                 address={
                     "agent_id": "b" * 32,
                     "instance_id": "c" * 32,
-                    "session_id": "d" * 32,
+                    "branch_id": "d" * 32,
+                    "room_id": None,
                 },
                 arguments={"target_agent_id": "e" * 32, "branch_id": "f" * 32, "text": "内容"},
             )

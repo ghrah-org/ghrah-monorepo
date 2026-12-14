@@ -10,14 +10,14 @@ from ghrah_core.project_runtime.manager_contract import (
     BRANCH_COMPACTION_STATUS,
     BRANCH_CONFIGURATION,
     BRANCH_CONFIGURE,
+    BRANCH_DIRECTORY,
+    BRANCH_TRANSCRIPT,
     BRANCH_UPDATE,
     CHAIN_BRANCHES,
     CHAIN_FORK,
     CHAIN_READS,
-    CONTEXT_COMPACT,
-    CONTEXT_CREATE,
-    CONTEXT_STATUS,
-    EXECUTION_CONFIGURE,
+    CHAIN_TOPOLOGY,
+    CHAIN_TURN,
     TURN_ABORT,
     TURN_ACTIONS,
     TURN_ADMISSION,
@@ -25,6 +25,7 @@ from ghrah_core.project_runtime.manager_contract import (
 )
 from ghrah_kernel.provider import ProviderResult
 
+from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE
 from .agent_store import AgentStore
 from .rooms import Rooms
 from .storage import SubjectError
@@ -51,21 +52,21 @@ class AgentManager:
         """返回 AgentManager 专用的链读取和能力动作。"""
         return {
             **{
-                action: partial(self.session_read, action)
-                for action in (*CHAIN_READS, BRANCH_CONFIGURATION)
-                if action != CHAIN_BRANCHES
+                action: partial(self.branch_read, action)
+                for action in (*CHAIN_READS, BRANCH_CONFIGURATION, BRANCH_TRANSCRIPT)
+                if action not in (CHAIN_BRANCHES, CHAIN_TOPOLOGY)
             },
             CHAIN_BRANCHES: self.branches,
-            BRANCH_UPDATE: partial(self.session_write, BRANCH_UPDATE),
-            CONTEXT_CREATE: partial(self.agent_write, CONTEXT_CREATE),
+            CHAIN_TOPOLOGY: self.topology,
+            BRANCH_DIRECTORY: self.directory,
+            BRANCH_CREATE: self.create_branch,
+            BRANCH_UPDATE: partial(self.branch_write, BRANCH_UPDATE),
             EXECUTION_CONFIGURE: partial(self.agent_write, EXECUTION_CONFIGURE),
-            CONTEXT_STATUS: partial(self.session_read, CONTEXT_STATUS),
-            BRANCH_COMPACTION_STATUS: partial(self.session_read, BRANCH_COMPACTION_STATUS),
+            BRANCH_COMPACTION_STATUS: partial(self.branch_read, BRANCH_COMPACTION_STATUS),
             TURN_ADMISSION: self.turn_admission,
             **{
-                action: partial(self.session_write, action)
+                action: partial(self.branch_write, action)
                 for action in (
-                    CONTEXT_COMPACT,
                     BRANCH_COMPACT,
                     CHAIN_FORK,
                     BRANCH_CONFIGURE,
@@ -81,114 +82,169 @@ class AgentManager:
         *,
         project_id: str,
         agent_id: str,
-        session_id: str | None = None,
+        room_id: str | None = None,
         cursor: str | None = None,
+        branch_id: str | None = None,
+        order: str = "id",
     ) -> dict:
-        """在 Agent 分支目录中补充每个分支可用的 Room 收件设置。"""
-        if session_id is not None:
-            return await self.session_read(
-                CHAIN_BRANCHES,
-                project_id=project_id,
-                agent_id=agent_id,
-                session_id=session_id,
-                cursor=cursor,
-            )
-        self._store.get(project_id=project_id, agent_id=agent_id)
-        result = await self._core(
-            CHAIN_BRANCHES, {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
+        """读取可见的分支目录。"""
+        return await self.directory(
+            project_id=project_id,
+            agent_id=agent_id,
+            room_id=room_id,
+            cursor=cursor,
+            branch_id=branch_id,
+            order=order,
         )
-        rooms = {
-            session: self._rooms.agent_session_room(
-                project_id, agent_id, session, include_delivery=True
-            )
-            for session in dict.fromkeys(row["session_id"] for row in result["items"])
-        }
+
+    async def directory(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        room_id: str | None = None,
+        cursor: str | None = None,
+        branch_id: str | None = None,
+        order: str = "id",
+        join_room_id: str | None = None,
+    ) -> dict:
+        """读取已授权的分支目录并附上 Room 成员状态。"""
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        arguments = {"agent_id": agent_id, "cursor": cursor, "order": order}
+        if branch_id is not None:
+            arguments["branch_id"] = resource_id(branch_id)
+        if join_room_id is not None:
+            self._store.writable(project_id, agent_id)
+            self._rooms.get(project_id=project_id, room_id=resource_id(join_room_id))
+            if room_id is not None or branch_id is not None:
+                raise SubjectError("INVALID_ARGUMENT", "入会只使用一个 Room 范围")
+            return await self._core(BRANCH_DIRECTORY, arguments)
+        if room_id is not None:
+            delivery = self._rooms.agent_room_delivery(project_id, agent_id, resource_id(room_id))
+            if delivery is None:
+                raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
+            result = await self._core(BRANCH_DIRECTORY, arguments)
+            return {**result, "room_delivery": delivery}
+        result = await self._core(BRANCH_DIRECTORY, arguments)
         return {
             **result,
-            "items": [
-                {**row, "room_delivery": rooms[row["session_id"]]} for row in result["items"]
-            ],
+            "room_deliveries": self._rooms.agent_room_deliveries(project_id, agent_id),
         }
 
-    async def session_read(
-        self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
+    async def topology(self, *, project_id: str, agent_id: str, branches: list) -> dict:
+        """核对 Agent 项目归属，再按 Agent 与 Branch 读取拓扑。"""
+        self._store.get(project_id=project_id, agent_id=agent_id)
+        if not isinstance(branches, list) or not 1 <= len(branches) <= 6:
+            raise SubjectError("INVALID_ARGUMENT", "请选择一至六条分支")
+        for address in branches:
+            if not isinstance(address, dict) or set(address) != {"branch_id"}:
+                raise SubjectError("INVALID_ARGUMENT", "分支轨迹地址无效")
+            resource_id(address["branch_id"])
+        return await self._core(CHAIN_TOPOLOGY, {"agent_id": agent_id, "branches": branches})
+
+    async def branch_read(
+        self,
+        action: str,
+        /,
+        *,
+        project_id: str,
+        agent_id: str,
+        room_id: str | None = None,
+        **arguments,
     ) -> dict:
-        """复用持久 Room 绑定转发 Session 和 ActionChain 的只读动作。"""
-        scope = self._session_scope(project_id, agent_id, session_id, arguments)
-        result = await self._core(action, {**arguments, **scope})
+        """核对 Project 和 Room 成员关系后读取指定分支。"""
+        self._branch_scope(project_id, agent_id, room_id)
+        scope = (
+            {"project_id": project_id, "room_id": room_id}
+            if (room_id is not None and action in (CHAIN_TURN, BRANCH_TRANSCRIPT))
+            else {}
+        )
+        result = await self._core(action, {**arguments, **scope, "agent_id": agent_id})
         if action == BRANCH_CONFIGURATION and self._lookup_endpoint is not None:
             if endpoint := result["configuration"]["model_endpoint"]:
                 result["endpoint_profile"] = await self._lookup_endpoint(endpoint)
-        if action == CHAIN_BRANCHES and scope["room_id"]:
-            room = self._rooms.agent_session_room(
-                project_id, agent_id, session_id, include_delivery=True
-            )
-            if room is not None:
-                return {**result, "room_delivery": room}
         return result
 
-    def _session_scope(
+    def _branch_scope(
         self,
         project_id: str,
         agent_id: str,
-        session_id: str,
-        arguments: dict,
+        room_id: str | None,
         *,
         write: bool = False,
-    ) -> dict:
-        if "room_id" in arguments:
-            raise SubjectError("INVALID_ARGUMENT", "会话 Room 归属由服务端核定")
-        self._store.get(project_id=project_id, agent_id=agent_id)
-        room = self._rooms.agent_session_room(project_id, agent_id, resource_id(session_id))
-        if write and room and room["archived"]:
-            raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
-        return {
-            "project_id": project_id,
-            "agent_id": agent_id,
-            "session_id": session_id,
-            "room_id": room["room_id"] if room else None,
-        }
-
-    async def session_write(
-        self, action: str, /, *, project_id: str, agent_id: str, session_id: str, **arguments
-    ) -> ProviderResult:
-        """校验可写的 Agent 和 Room 后写入指定会话。"""
-        if action in (TURN_RESUME, BRANCH_COMPACT):
-            if "room_id" in arguments:
-                raise SubjectError("INVALID_ARGUMENT", "轮次 Room 归属由服务端核定")
-            scope = self._turn_scope(project_id, agent_id, session_id)
+        require_active: bool = False,
+    ) -> None:
+        if write:
+            self._store.writable(project_id, agent_id)
         else:
-            if action != TURN_ABORT:
-                self._store.writable(project_id, agent_id)
-            scope = self._session_scope(
-                project_id, agent_id, session_id, arguments, write=action != TURN_ABORT
-            )
-        if action == BRANCH_UPDATE:
-            room = self._rooms.agent_session_room(
-                project_id, agent_id, session_id, include_delivery=True
-            )
-            arguments["default_branch_id"] = room["default_branch_id"] if room else None
-        result = await self._core(action, {**arguments, **scope})
+            self._store.get(project_id=project_id, agent_id=agent_id)
+        if room_id is not None:
+            room_id = resource_id(room_id)
+            delivery = self._rooms.agent_room_delivery(project_id, agent_id, room_id)
+            if delivery is None:
+                raise SubjectError("NOT_FOUND", "该 Agent 不是此 Room 的成员")
+            if write and delivery["archived"]:
+                raise SubjectError("ROOM_ARCHIVED", "请先恢复已归档的 Room")
+            if require_active and not delivery["active"]:
+                raise SubjectError("ROOM_READ_ONLY", "该 Agent 已退出原 Room")
+
+    async def create_branch(
+        self,
+        *,
+        project_id: str,
+        agent_id: str,
+        name: str,
+        request_id: str,
+    ) -> ProviderResult:
+        """核对写权限后，由 Core 从逻辑起点创建分支。"""
+        self._store.writable(project_id, agent_id)
+        result = await self._core(
+            "agent_branch_create", {"agent_id": agent_id, "name": name, "request_id": request_id}
+        )
+        result.pop("agent_id", None)
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
-    def _turn_scope(self, project_id: str, agent_id: str, session_id: str) -> dict:
-        self._store.writable(project_id, agent_id)
-        scope = self._session_scope(project_id, agent_id, session_id, {}, write=True)
+    async def branch_write(
+        self,
+        action: str,
+        /,
+        *,
+        project_id: str,
+        agent_id: str,
+        room_id: str | None = None,
+        **arguments,
+    ) -> ProviderResult:
+        """核对可写的 Agent 与 Room 后提交分支操作。"""
+        self._branch_scope(
+            project_id,
+            agent_id,
+            room_id,
+            write=action != TURN_ABORT,
+            require_active=action == TURN_RESUME,
+        )
         if (
-            scope["room_id"]
-            and self._rooms.agent_session_room(project_id, agent_id, session_id, active=True)
-            is None
+            action == BRANCH_UPDATE
+            and arguments.get("archive") is True
+            and any(
+                room["default_branch_id"] == arguments.get("branch_id")
+                for room in self._rooms.agent_room_deliveries(project_id, agent_id)
+            )
         ):
-            raise SubjectError("ROOM_READ_ONLY", "该 Agent 已退出原 Room，无法继续该轮次")
-        return scope
+            raise SubjectError("BRANCH_DEFAULT", "请先切换 Room 默认分支")
+        scope = (
+            {"project_id": project_id, "room_id": room_id}
+            if (room_id is not None and action in TURN_ACTIONS)
+            else {}
+        )
+        result = await self._core(action, {**arguments, **scope, "agent_id": agent_id})
+        return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")
 
     def turn_admission(
-        self, *, project_id: str, agent_id: str, session_id: str, room_id: str | None
+        self, *, project_id: str, agent_id: str, branch_id: str, room_id: str | None
     ) -> dict:
-        """供 Core 在恢复已预约的轮次前重新核对当前归属。"""
-        scope = self._turn_scope(project_id, agent_id, session_id)
-        if scope["room_id"] != room_id:
-            raise SubjectError("ROOM_READ_ONLY", "该轮次的原 Room 已失效")
+        """供 Core 在继续原分支前重新核对当前成员归属。"""
+        resource_id(branch_id)
+        self._branch_scope(project_id, agent_id, room_id, write=True, require_active=True)
         return {"admitted": True, "human_input": room_id is not None and self._human_input_enabled}
 
     async def abilities(
@@ -196,16 +252,13 @@ class AgentManager:
     ) -> dict:
         """读取项目内 Agent 的能力、授权和工具绑定。"""
         self._store.get(project_id=project_id, agent_id=agent_id)
-        return await self._core(
-            ABILITY_LIST, {"project_id": project_id, "agent_id": agent_id, "cursor": cursor}
-        )
+        return await self._core(ABILITY_LIST, {"agent_id": agent_id, "cursor": cursor})
 
     async def agent_write(
         self, action: str, /, *, project_id: str, agent_id: str, **arguments
     ) -> ProviderResult:
         """在可写项目与 Agent 上转发现有 Core 管理动作。"""
         self._store.writable(project_id, agent_id)
-        result = await self._core(
-            action, {**arguments, "project_id": project_id, "agent_id": agent_id}
-        )
+        core_action = "agent_execution_configure" if action == EXECUTION_CONFIGURE else action
+        result = await self._core(core_action, {**arguments, "agent_id": agent_id})
         return ProviderResult(result, "EFFECT_OCCURRED" if result["changed"] else "NO_EFFECT")

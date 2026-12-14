@@ -16,6 +16,7 @@ actions = [
     "agent_list", "ability_inspect", "ability_grant", "ability_revoke", "ability_bind",
     "ability_unbind", "ability_bindings", "ability_bindings_replace", "catalog_import_status", "import_begin", "import_append", "import_finish",
     "import_abort",
+    "register_executor", "admit_executor", "withdraw_executor",
 ]
 
 [schemes.project-room-messages]
@@ -27,22 +28,31 @@ actions = [
 
 [schemes.lifecycle]
 contract = "ghrah.service-lifecycle/v1"
-actions = ["publish_ui", "admit", "withdraw", "admit_executor", "withdraw_executor"]
+actions = ["publish_ui"]
 
-[schemes.project-agents]
-contract = "ghrah.project-core-agents/v1"
+[schemes.agent]
+contract = "ghrah.core.agent/v1"
 actions = [
-    "project_agent_create", "project_agent_get", "project_agent_configure", "project_agent_model",
-    "project_room_session", "project_agent_usage", "project_agent_sessions",
-    "project_agent_session_history", "project_agent_chain_branches", "project_agent_chain_history",
-    "project_agent_chain_node", "project_agent_ability_list", "project_agent_ability_grant",
+    "agent_create", "agent_get", "agent_configure", "agent_execution_configure",
+    "agent_branch_create", "agent_branch_configuration", "agent_branch_configure",
+    "agent_start", "agent_stop", "agent_retire", "admit", "withdraw",
+    "project_agent_model",
+    "project_agent_usage",
+    "project_agent_branch_transcript",
+    "project_agent_chain_branches", "project_agent_chain_history",
+    "project_agent_chain_node",
+    "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list", "project_agent_ability_grant",
     "project_agent_ability_revoke", "project_agent_ability_bind", "project_agent_ability_unbind",
-    "project_agent_context_create", "project_agent_context_compact", "project_agent_chain_fork",
-    "project_agent_context_status", "project_agent_branch_configuration",
-    "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
-    "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
-    "project_agent_branch_compaction_status", "project_agent_message_send",
-    "project_agent_message_get", "project_agent_managed_message_commit", "project_agent_retire",
+    "project_agent_chain_fork",
+    "project_agent_branch_configuration",
+    "project_agent_branch_configure",
+    "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
+    "project_agent_turn_abort", "project_agent_branch_compact",
+    "project_agent_branch_compaction_status",
+    "project_agent_branch_default", "project_agent_branch_directory",
+    "project_agent_message_send",
+    "project_agent_message_get", "project_agent_managed_message_commit",
+    "project_model_input",
 ]
 
 [observer.web]
@@ -65,7 +75,3 @@ ability-bindings = { method = "POST", path = "/api/core/ability/ability-bindings
 ability-bindings-replace = { method = "POST", path = "/api/core/ability/ability-bindings-replace", action = "ability_bindings_replace" }
 catalog-import-status = { method = "POST", path = "/api/core/ability/catalog-import-status", action = "catalog_import_status" }
 import-begin = { method = "POST", path = "/api/core/ability/catalog-import", action = "import_begin", upload = { append = "import_append", finish = "import_finish", abort = "import_abort", max_bytes = 268435456 } }
-
-[schemes.executors]
-contract = "ghrah.core.executors/v1"
-actions = ["register_executor"]

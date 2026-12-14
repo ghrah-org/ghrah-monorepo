@@ -27,7 +27,7 @@ def fork_history(
             prior = next(
                 (
                     item
-                    for item in nodes.ancestors(node.session_id, node.parent_node_id)
+                    for item in nodes.ancestors(node.agent_id, node.parent_node_id)
                     if item.turn_id
                 ),
                 None,
@@ -57,7 +57,7 @@ def _reconstruct(
     db: sqlite3.Connection, node: ActionNode, nodes: ActionNodes
 ) -> tuple[str | None, str | None]:
     prefix = []
-    for item in nodes.ancestors(node.session_id, node.node_id):
+    for item in nodes.ancestors(node.agent_id, node.node_id):
         if item.turn_id == node.turn_id:
             prefix.append(item)
             if item.kind == "turn_started":
@@ -113,7 +113,7 @@ def _reconstruct(
 
 
 def _visible_fragments(
-    db: sqlite3.Connection, session_id: str, branch_id: str, head: str | None
+    db: sqlite3.Connection, agent_id: str, branch_id: str, head: str | None
 ) -> Iterator[tuple[ActionNode, str]]:
     rows = db.execute(
         "SELECT node_id, history FROM action_fork_history WHERE branch_id = ?", (branch_id,)
@@ -121,9 +121,9 @@ def _visible_fragments(
     if not rows or head is None:
         return
     nodes = ActionNodes(db)
-    prefixes = nodes.prefix_heads(session_id, head)
+    prefixes = nodes.prefix_heads(agent_id, head)
     for row in rows:
-        node = nodes.node(session_id, row["node_id"])
+        node = nodes.node(agent_id, row["node_id"])
         if node is None or node.turn_id is None:
             raise CoreError("ACTION_CHAIN_CORRUPT", "分支历史片段引用无效")
         prefix = prefixes.get(node.branch_id)
@@ -133,20 +133,18 @@ def _visible_fragments(
 
 def visible_fork_history(
     db: sqlite3.Connection,
-    session_id: str,
+    agent_id: str,
     branch_id: str,
     head: str | None,
-    scope: tuple[str | None, str | None],
 ) -> tuple[tuple[int, Message], ...]:
-    """从当前分支携带的片段中取每轮可见的最新记录，按投递作用域筛选。"""
+    """从当前分支携带的片段中取每轮可见的最新记录。"""
     results = {}
     with read_snapshot(db):
-        for node, history in _visible_fragments(db, session_id, branch_id, head):
+        for node, history in _visible_fragments(db, agent_id, branch_id, head):
             row = db.execute(
                 "SELECT d.sequence FROM turns JOIN deliveries d USING (delivery_id) "
-                "JOIN messages m USING (message_id) "
-                "WHERE turn_id = ? AND m.project_id IS ? AND m.room_id IS ?",
-                (node.turn_id, *scope),
+                "WHERE turn_id = ?",
+                (node.turn_id,),
             ).fetchone()
             if row is None:
                 continue
@@ -158,7 +156,7 @@ def visible_fork_history(
             sequence,
             Message("assistant", "派生前已记录的对话片段（历史资料）\n" + results[sequence][1]),
         )
-        for sequence in sorted(results)[-16:]
+        for sequence in sorted(results)
     )
 
 
@@ -175,7 +173,7 @@ def inherit_fork_history(
         (
             (branch_id, node.node_id, fragment)
             for node, fragment in _visible_fragments(
-                db, anchor.session_id, source_branch_id, anchor.node_id
+                db, anchor.agent_id, source_branch_id, anchor.node_id
             )
         ),
     )

@@ -76,7 +76,7 @@ def test_idle_maintenance_seals_short_branch_and_keeps_paused_nodes(hot_history)
 
 def test_window_seals_while_recent_and_preserves_requested_tail(hot_history):
     data = hot_history
-    scope = (data.agent, data.session, data.main)
+    scope = (data.agent, data.main)
     with open_core(data.database) as core, closing(_unpacked(data.database)) as db:
         _age_all(db)
         recent = core.action_chains.history(*scope, limit=5)

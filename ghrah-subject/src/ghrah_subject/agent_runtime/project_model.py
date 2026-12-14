@@ -22,10 +22,10 @@ async def generate_step(
     endpoint: str | None,
     arguments: dict,
     read_asset: ReadBlock,
+    *,
+    mapped: bool = False,
 ) -> ProviderResult:
     """在已验证的领取范围内执行单次模型调用。"""
-    if len(encode_payload(arguments)) > MAX_INPUT_BYTES:
-        raise ProviderFault("INVALID_ARGUMENT", "模型步骤输入超出范围", effect="NO_EFFECT")
     try:
         inputs = read_inputs(arguments["messages"])
         tools = read_tools(arguments.get("tools", []))
@@ -71,7 +71,7 @@ async def generate_step(
         )
         raise ProviderFault(exc.code, "模型执行失败", effect="NO_EFFECT") from exc
     if error is None and not calls:
-        error = _reply_error(result)
+        error = _reply_error(result, mapped=mapped)
     reply = {
         "text": result if error is None else None,
         "error": error,
@@ -81,10 +81,14 @@ async def generate_step(
     }
     if calls:
         reply["tool_calls"] = [call_wire(call) for call in calls]
-        if len(encode_payload(reply)) > MAX_INPUT_BYTES:
+        if not mapped and (
+            len(encode_payload(reply)) > MAX_INPUT_BYTES
+            or any(encoded_size(call.visible_text) > MAX_REPLY_BYTES for call in calls)
+        ):
             del reply["tool_calls"]
             reply["error"] = "REPLY_TOO_LARGE"
     if reply["error"] is not None:
+        reply["diagnostic"] = diagnostic or "stage=model_port"
         LOGGER.warning(
             "模型响应无法用于执行 call_id=%s error=%s %s",
             arguments.get("call_id"),
@@ -94,11 +98,11 @@ async def generate_step(
     return ProviderResult(reply, "NO_EFFECT")
 
 
-def _reply_error(result: object) -> str | None:
+def _reply_error(result: object, *, mapped: bool) -> str | None:
     if not isinstance(result, str):
         return "INVALID_MODEL_OUTPUT"
     try:
         size = encoded_size(result)
     except UnicodeError:
         return "INVALID_REPLY"
-    return "REPLY_TOO_LARGE" if size > MAX_REPLY_BYTES else None
+    return "REPLY_TOO_LARGE" if not mapped and size > MAX_REPLY_BYTES else None

@@ -7,26 +7,35 @@
 import argparse
 import asyncio
 import signal
-from multiprocessing.connection import Connection
+import sys
 
-from ghrah_kernel.client import RpcClient
-from ghrah_kernel.endpoint import AsyncEndpoint
-from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.wire import MessageConnection
+from ghrah_kernel.worker import connect_worker
 
 from .contracts import SERVICE_SCHEMES
 from .permission_fixtures import PermissionFixtures
 from .provider import ServiceProvider
 
 
-async def run_service(kind, provider_fd, caller_fd, credential, enrollment, fixture="normal"):
+async def run_service(kind, fixture):
     if fixture in ("ignore_term", "spin"):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    caller = KernelClient(RpcClient(AsyncEndpoint(MessageConnection(Connection(caller_fd)))))
-    provider = AsyncEndpoint(MessageConnection(Connection(provider_fd)))
+    async with connect_worker(
+        requires_ns_root=False,
+        accept_channels=kind == "ability",
+        accept_shared_mapping=kind == "mapping",
+    ) as worker:
+        await serve(kind, fixture, worker)
+
+
+async def serve(kind, fixture, worker):
+    caller, provider, enrollment = worker.caller, worker.endpoint, worker.enrollment
     stream_task = None
     try:
-        await caller.hello(credential, requires_ns_root=False, accept_channels=kind == "ability")
+        if kind == "mapping":
+            from .mocks.mapping import mapping_provider
+
+            await mapping_provider(provider, enrollment, caller).serve()
+            return
         resolver = None
         fixtures = PermissionFixtures()
         if kind == "namespace":
@@ -82,30 +91,15 @@ async def run_service(kind, provider_fd, caller_fd, credential, enrollment, fixt
         if stream_task is not None:
             stream_task.cancel()
             await asyncio.gather(stream_task, return_exceptions=True)
-        await caller.aclose()
-        await provider.aclose()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--kind", required=True)
     parser.add_argument("--fixture", default="normal")
-    parser.add_argument("--config-json", default="{}")
-    for name in ("provider-fd", "caller-fd"):
-        parser.add_argument(f"--{name}", type=int, required=True)
-    for name in ("credential", "enrollment"):
-        parser.add_argument(f"--{name}", required=True)
-    args = parser.parse_args()
-    asyncio.run(
-        run_service(
-            args.kind,
-            args.provider_fd,
-            args.caller_fd,
-            args.credential,
-            args.enrollment,
-            args.fixture,
-        )
-    )
+    args, remaining = parser.parse_known_args()
+    sys.argv[1:] = remaining
+    asyncio.run(run_service(args.kind, args.fixture))
     return 0
 
 

@@ -42,13 +42,13 @@ class HotHistory:
     database: Path
     agent: str
     other: str
-    session: str
     main: str
+    side: str
     fork: str
     nested: str
     paused: TurnRecord
-    paths: dict[tuple[str, str, str], tuple[ActionBranch, tuple[ActionNode, ...]]]
-    nodes: dict[tuple[str, str, str], list[ActionNode]]
+    paths: dict[tuple[str, str], tuple[ActionBranch, tuple[ActionNode, ...]]]
+    nodes: dict[tuple[str, str], list[ActionNode]]
 
 
 async def _echo(_run, arguments):
@@ -90,21 +90,16 @@ def _control(turn: TurnRecord, request_id: str) -> TurnControlCommand:
     )
 
 
-def _read_hot(database: Path) -> dict[tuple[str, str, str], list[ActionNode]]:
+def _read_hot(database: Path) -> dict[tuple[str, str], list[ActionNode]]:
     grouped = defaultdict(list)
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        for row in db.execute("""
-            SELECT s.agent_id, n.* FROM action_chain_nodes n
-            JOIN sessions s USING (session_id) ORDER BY n.sequence
-        """):
-            fields = dict(row)
-            agent = fields.pop("agent_id")
-            node = ActionNode(**fields)
-            grouped[agent, node.session_id, node.branch_id].append(node)
+        for row in db.execute("SELECT * FROM action_chain_nodes ORDER BY sequence"):
+            node = ActionNode(**row)
+            grouped[node.agent_id, node.branch_id].append(node)
     return dict(grouped)
 
 
@@ -124,52 +119,44 @@ async def hot_history(tmp_path):
         core.abilities.grant(agent, ECHO)
         core.abilities.bind(agent, "echo", ECHO)
         core.abilities.grant(agent, CONVERSATION)
-        contexts = {}
-        for owner, name in ((agent, "主"), (agent, "副"), (other, "外部")):
-            item, _ = core.contexts.create(owner, name, name.encode().hex())
-            (branch,) = core.action_chains.branches(owner, item["session_id"])
-            contexts[name] = branch
-        main = contexts["主"]
+        main = core.action_chains.default_branch(agent)
+        external = core.action_chains.default_branch(other)
+        side, _ = core.contexts.create_branch(agent, "副", "side")
         run = core.agents.attach_run(agent, "run-a")
         peer = core.agents.attach_run(other, "run-b")
         first = _send(core, agent, main.branch_id, "工具")
         assert (await core.run_next(run, EchoModel())).reply.text == "工具完成"
-        first_end = core.action_chains.history(agent, main.session_id, main.branch_id)[0]
+        first_end = core.action_chains.history(agent, main.branch_id)[0]
         assert first_end.node_id == f"end-{first.delivery.delivery_id}"
-        fork, _ = core.contexts.fork(
-            agent, main.session_id, main.branch_id, first_end.node_id, "派生", "fork"
-        )
+        fork, _ = core.contexts.fork(agent, main.branch_id, first_end.node_id, "派生", "fork")
         for index in range(6):
-            for owner, branch, actor in ((agent, main, run), (other, contexts["外部"], peer)):
+            for owner, branch, actor in ((agent, main, run), (other, external, peer)):
                 _send(core, owner, branch.branch_id, f"{owner}-{index}")
                 core.messages.complete(core.messages.claim(actor), "回复" * 40)
-        _send(core, agent, contexts["副"].branch_id, "第二会话")
-        core.messages.complete(core.messages.claim(run), "副会话回复")
+        _send(core, agent, side["branch_id"], "第二分支")
+        core.messages.complete(core.messages.claim(run), "副分支回复")
         (current,) = [
-            b for b in core.action_chains.branches(agent, main.session_id) if b.name == "main"
+            b for b in core.action_chains.branches(agent) if b.branch_id == main.branch_id
         ]
-        core.branch_compactions.submit(
-            agent, main.session_id, main.branch_id, current.head_node_id, "compaction"
-        )
+        core.branch_compactions.submit(agent, main.branch_id, current.head_node_id, "compaction")
         job = core.claim_work(run, SlotLimits())
         assert isinstance(job, BranchCompactionLease)
         await core.branch_compactions.compact(job, SummaryModel())
-        assert core.branch_compactions.status(agent, main.session_id, main.branch_id)["summary"]
+        assert core.branch_compactions.status(agent, main.branch_id)["summary"]
         _send(core, agent, main.branch_id, "压缩后")
         claim = core.messages.claim(run)
         assert "测试摘要" in core.messages.context(claim)[0].text
         core.messages.complete(claim, "压缩后回复")
-        snapshot = core.contexts.configuration(agent, main.session_id, fork["branch_id"])
+        snapshot = core.contexts.configuration(agent, fork["branch_id"])
         changed, _ = core.contexts.configure(
             agent,
-            main.session_id,
             fork["branch_id"],
             snapshot["head_node_id"],
             {**snapshot["configuration"], "system_prompt": "派生提示"},
             "change-config",
         )
         nested, _ = core.contexts.fork(
-            agent, main.session_id, fork["branch_id"], changed["head_node_id"], "再派生", "nested"
+            agent, fork["branch_id"], changed["head_node_id"], "再派生", "nested"
         )
         _send(core, agent, nested["branch_id"], "留待恢复")
         claim = core.messages.claim(run)
@@ -182,16 +169,15 @@ async def hot_history(tmp_path):
         )
         assert paused.delivery.state == "paused"
         for owner in (agent, other):
-            for session in core.agents.sessions(owner):
-                for branch in core.action_chains.branches(owner, session.session_id):
-                    args = (owner, session.session_id, branch.branch_id)
-                    paths[args] = branch, core.action_chains.history(*args, limit=100)
+            for branch in core.action_chains.branches(owner):
+                args = (owner, branch.branch_id)
+                paths[args] = branch, core.action_chains.history(*args, limit=100)
     return HotHistory(
         database,
         agent,
         other,
-        main.session_id,
         main.branch_id,
+        side["branch_id"],
         fork["branch_id"],
         nested["branch_id"],
         paused,
@@ -214,13 +200,13 @@ def test_real_hot_paths_and_resume(hot_history):
                 == expected
             )
             for index, row in enumerate(expected):
-                assert core.action_chains.node(*scope[:2], row.node_id) == by_id[row.node_id] == row
+                assert core.action_chains.node(scope[0], row.node_id) == by_id[row.node_id] == row
                 assert row.parent_node_id == (
                     expected[index + 1].node_id if index + 1 < len(expected) else None
                 )
             assert branch.head_node_id == expected[0].node_id
-        with pytest.raises(CoreError, match="会话不存在"):
-            core.action_chains.history(baseline.other, baseline.session, baseline.main)
+        with pytest.raises(CoreError, match="分支不存在"):
+            core.action_chains.history(baseline.other, baseline.main)
         core.messages.controls.request(
             baseline.agent, _control(baseline.paused, "resume"), "resume"
         )
@@ -247,15 +233,19 @@ def _region(data: bytes) -> Region:
 
 
 def _main(history: HotHistory):
-    scope = (history.agent, history.session, history.main)
+    scope = (history.agent, history.main)
     return ArchiveScope(*scope), history.nodes[scope]
 
 
 def test_block_and_index_preserve_fields_and_read_only_one_frame_or_page(hot_history):
     scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes, frame_nodes=2)
+    from ghrah.persistence.action_chain_archive_wire import HEADER
+
+    assert HEADER.unpack_from(block)[1] == 2
+    assert scope.agent_id.encode() in block and scope.branch_id.encode() in block
     source = MeasuredFile(block)
-    reader = BlockReader(Region(source, 0, len(block)), agent_id=scope.agent_id)
+    reader = BlockReader(Region(source, 0, len(block)), scope=scope)
     source.read_sizes.clear()
     assert reader.node(nodes[6].sequence) == nodes[6]
     assert len(source.read_sizes) == 1
@@ -281,22 +271,24 @@ def test_format_rejects_bad_input_and_damage(hot_history):
     scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes[:4], frame_nodes=2)
     with pytest.raises(ArchiveError, match="作用域"):
-        BlockReader(_region(block), agent_id="other")
+        BlockReader(_region(block), scope=replace(scope, agent_id="other"))
+    with pytest.raises(ArchiveError, match="作用域"):
+        BlockReader(_region(block), scope=replace(scope, branch_id="other"))
     for bad in (block[:20], block[:-1], block[:8] + b"\xff\xff" + block[10:]):
         with pytest.raises(ArchiveError):
-            BlockReader(_region(bad), agent_id=scope.agent_id)
+            BlockReader(_region(bad), scope=scope)
     directory_damage = bytearray(block)
     directory_damage[50] ^= 1
     with pytest.raises(ArchiveError, match="目录校验"):
-        BlockReader(_region(directory_damage), agent_id=scope.agent_id)
+        BlockReader(_region(directory_damage), scope=scope)
     damaged = block[:-1] + bytes([block[-1] ^ 1])
-    reader = BlockReader(_region(damaged), agent_id=scope.agent_id)
+    reader = BlockReader(_region(damaged), scope=scope)
     assert reader.node(nodes[0].sequence) == nodes[0]
     with pytest.raises(ArchiveError, match="帧校验"):
         reader.node(nodes[3].sequence)
     for changed in (
         replace(nodes[1], branch_id="other"),
-        replace(nodes[1], session_id="other"),
+        replace(nodes[1], agent_id="other"),
         replace(nodes[1], node_id=nodes[0].node_id),
         replace(nodes[1], sequence=nodes[0].sequence),
         replace(nodes[1], parent_node_id="wrong"),
@@ -327,8 +319,8 @@ def test_atomic_visibility_and_real_mixed_history(catalog, hot_history):
     with closing(ArchiveCatalog(catalog.root)) as old:
         old.db.execute("BEGIN")
         assert old.end(baseline.agent) == 0
-        fork_scope = ArchiveScope(baseline.agent, baseline.session, baseline.fork)
-        fork_nodes = baseline.nodes[baseline.agent, baseline.session, baseline.fork]
+        fork_scope = ArchiveScope(baseline.agent, baseline.fork)
+        fork_nodes = baseline.nodes[baseline.agent, baseline.fork]
         groups = [(scope, nodes[:3]), (scope, nodes[3:10]), (fork_scope, fork_nodes)]
         receipt = catalog.publish(baseline.agent, "first", groups)
         assert len(receipt.blocks) == 3
@@ -341,11 +333,10 @@ def test_atomic_visibility_and_real_mixed_history(catalog, hot_history):
         )
         assert old.node(baseline.agent, nodes[0].node_id) == nodes[0]
         assert catalog.node(baseline.other, nodes[0].node_id) is None
-        assert catalog.node(baseline.agent, nodes[0].node_id, session="other") is None
-        for (agent, session, _), (branch, history) in baseline.paths.items():
-            first = catalog.history(agent, session, branch.head_node_id, limit=4)
+        for (agent, _), (branch, history) in baseline.paths.items():
+            first = catalog.history(agent, branch.head_node_id, limit=4)
             older = catalog.history(
-                agent, session, branch.head_node_id, before=first[-1].sequence, limit=100
+                agent, branch.head_node_id, before=first[-1].sequence, limit=100
             )
             assert first + older == history
     pack = AgentArchive(catalog.files, baseline.agent).directory / PACK_FILE
@@ -467,7 +458,7 @@ def test_disk_full_cannot_publish_and_short_files_cannot_be_recovered(
     pack.unlink()
     with pytest.raises(ArchiveError, match="缺失"):
         catalog.recover(agent)
-    with pytest.raises(ArchiveError, match="nodes-v1"):
+    with pytest.raises(ArchiveError, match=PACK_FILE):
         catalog.node(agent, nodes[0].node_id)
 
 
@@ -508,7 +499,7 @@ def test_short_writes_are_retried():
     assert stream.getvalue() == b"archive-write"
 
 
-def test_v1_fixed_sample_is_read_without_the_encoder():
+def test_v1_fixed_sample_block_is_rejected():
     block = b64decode(
         "R0hBQ0JMSwABAH4AAAD1LvvLzKh64NdZirv5GkQWPDpTQWNKVS61debkrD9YIQEAAABhAQAAAHMBAAAA"
         "YgcAAAAAAAAABwAAAAAAAAABAAEABgAAAHBhcmVudAcAAAAAAAAABwAAAAAAAAABAAAAAABmAAAAagAAAI"
@@ -523,21 +514,9 @@ def test_v1_fixed_sample_is_read_without_the_encoder():
     )
     position = IndexReader(_region(index), agent_id="a").find("end-d")
     assert position == NodePosition("b", 7)
-    assert BlockReader(_region(block), agent_id="a").node(position.sequence) == ActionNode(
-        7,
-        "end-d",
-        "s",
-        "b",
-        "parent",
-        "t",
-        "i",
-        "turn_failed",
-        "2026-12-11T00:00:00Z",
-        None,
-        "",
-        "失败",
-        2,
-    )
+    scope = ArchiveScope("a", "b")
+    with pytest.raises(ArchiveError, match="版本不受支持"):
+        BlockReader(_region(block), scope=scope)
 
 
 def test_bounded_frame_counts_and_decoded_sizes(hot_history, monkeypatch):
@@ -546,7 +525,7 @@ def test_bounded_frame_counts_and_decoded_sizes(hot_history, monkeypatch):
 
     scope, nodes = _main(hot_history)
     block = encode_block(scope, nodes[:5], frame_nodes=2)
-    magic, _, length, _ = wire.HEADER.unpack_from(block)
+    magic, version, length, _ = wire.HEADER.unpack_from(block)
     directory = bytearray(block[wire.HEADER.size : wire.HEADER.size + length])
     # 定位第一帧声明的解压长度，保持其余字节和目录摘要正确。
     position = len(scope.encode()) + block_format._BLOCK.size + len(wire.text(None))
@@ -554,15 +533,15 @@ def test_bounded_frame_counts_and_decoded_sizes(hot_history, monkeypatch):
     original_size = int.from_bytes(directory[decoded_size : decoded_size + 4], "little")
     payload = block[wire.HEADER.size + length :]
     directory[decoded_size : decoded_size + 4] = (original_size - 2).to_bytes(4, "little")
-    corrupt = wire.header(magic, directory) + payload
+    corrupt = wire.header(magic, directory, version=version) + payload
     with pytest.raises(ArchiveError, match="解压长度"):
-        BlockReader(_region(corrupt), agent_id=scope.agent_id).node(nodes[0].sequence)
+        BlockReader(_region(corrupt), scope=scope).node(nodes[0].sequence)
     directory[decoded_size : decoded_size + 4] = (block_format.MAX_DECODED_FRAME + 1).to_bytes(
         4, "little"
     )
     with pytest.raises(ArchiveError, match="目录范围"):
-        BlockReader(_region(wire.header(magic, directory) + payload), agent_id=scope.agent_id)
+        BlockReader(_region(wire.header(magic, directory, version=version) + payload), scope=scope)
     frame_max = max(len(block_format._encode_node(node)) for node in nodes[:4])
     monkeypatch.setattr(block_format, "MAX_DECODED_FRAME", frame_max)
     block = encode_block(scope, nodes[:4])
-    assert BlockReader(_region(block), agent_id=scope.agent_id).history() == tuple(nodes[:4][::-1])
+    assert BlockReader(_region(block), scope=scope).history() == tuple(nodes[:4][::-1])

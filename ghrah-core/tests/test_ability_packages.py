@@ -214,7 +214,7 @@ def test_core_catalog_recovers_previously_omitted_members_without_resetting_gran
         if operation.expose and key != "end_task"
     )
     database = tmp_path / "core.sqlite3"
-    info = ToolRef(builtin.full_name, builtin.version, "session_info")
+    info = ToolRef(builtin.full_name, builtin.version, "branch_info")
     with open_core(database, templates=(AgentTemplate("local"),)) as core:
         core.abilities.catalog.install(
             AbilityPackage(builtin.full_name, builtin.version, old_members), digest=builtin.digest
@@ -281,7 +281,7 @@ def test_installed_identity_cannot_replace_builtin_on_first_load(tmp_path, insta
         open_core(tmp_path / "core.sqlite3") as core,
         closing(AbilityLibrary(core, root, core_tools)) as library,
     ):
-        info = ToolRef("ghrah.core", "0.1.0", "session_info")
+        info = ToolRef("ghrah.core", "0.1.0", "branch_info")
         assert library.member(info)["member_source"] == "builtin"
         assert core.abilities.managed_declarable(info)
         assert not core.abilities.catalog.has_member(ToolRef("ghrah.core", "0.1.0", "render"))

@@ -1,4 +1,5 @@
 import json
+import sys
 
 import pytest
 from agentconf import AgentsConfig
@@ -48,7 +49,7 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0).start()
-        manifest = model_edition(tmp_path, runner.addresses[0][1])
+        manifest = model_edition(tmp_path, runner.addresses[0][1], mapping_grant=token_window)
         if token_window:
             with AgentsConfig(tmp_path / "agentconf.db") as config:
                 profile = config.catalog_create(
@@ -71,7 +72,7 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
         database = tmp_path / "core/core.sqlite3"
         async with _edition(manifest, {}) as call:
             agent, ((room, session), _) = await _create_agent(call, workspace)
-            scope = {**agent, "session_id": session.session_id}
+            scope = {**agent, "room_id": room.room_id, "branch_id": session.branch_id}
 
             async def send(text, key, branch_id, *, expected="completed"):
                 receipt = await call(
@@ -150,7 +151,8 @@ async def test_automatic_plain_text_compaction_rechecks_the_real_input_budget(tm
                 "reason": None if success else "MODEL_REQUEST_FAILED",
             }
             budget = status["budget"]
-            assert budget["ipc_limit_bytes"] == 56 * 1024
+            expected_limit = None if token_window and sys.platform == "linux" else 56 * 1024
+            assert budget["ipc_limit_bytes"] == expected_limit
             assert budget["encoded_bytes"] > 0
             assert status["usage"]["dialogue"]["input_tokens"] == 34 * (
                 7 if mode == "hard-failure" else 8

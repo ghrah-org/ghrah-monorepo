@@ -29,7 +29,6 @@ SELECT 1 FROM deliveries WHERE branch_id = ?
     AND state IN ('pending', 'processing', 'paused', 'resume_queued')
 UNION ALL SELECT 1 FROM branch_compaction_requests WHERE branch_id = ?
     AND state IN ('queued', 'running')
-UNION ALL SELECT 1 FROM context_requests WHERE agent_id = ? AND state = 'running'
 LIMIT 1
 """
 
@@ -39,7 +38,7 @@ ARCHIVABLE_NODE = """n.kind NOT IN ('root','configuration_changed','summary_adop
 
 
 def _extent(row: sqlite3.Row) -> BlockExtent:
-    scope = ArchiveScope(row["agent_id"], row["session_id"], row["branch_id"])
+    scope = ArchiveScope(row["agent_id"], row["branch_id"])
     info = BlockInfo(
         scope, row["first_sequence"], row["last_sequence"], row["node_count"], row["parent_node_id"]
     )
@@ -64,25 +63,20 @@ class ActionArchives:
         database = Path(filename)
         return database.with_name(database.name + ".archive")
 
-    def has_session(self, session_id: str) -> bool:
-        """判断该会话是否已有发布的冷节点。"""
+    def has_agent(self, agent_id: str) -> bool:
+        """判断该 Agent是否已有发布的冷节点。"""
         return (
             self._db.execute(
-                "SELECT 1 FROM action_archive_blocks WHERE session_id=? LIMIT 1", (session_id,)
+                "SELECT 1 FROM action_archive_blocks WHERE agent_id=? LIMIT 1", (agent_id,)
             ).fetchone()
             is not None
         )
 
     def _location(
-        self, session_id: str, node_id: str
+        self, agent_id: str, node_id: str
     ) -> tuple[AgentArchive, int, BlockExtent, NodePosition] | None:
-        session = self._db.execute(
-            "SELECT agent_id FROM sessions WHERE session_id=?",
-            (session_id,),
-        ).fetchone()
-        if session is None or not self.has_session(session_id):
+        if not self.has_agent(agent_id):
             return None
-        agent_id = session[0]
         archive = AgentArchive(self._root(), agent_id)
         for index_id in self.indexes.ids(agent_id):
             with archive.open_index(index_id) as index:
@@ -99,22 +93,20 @@ class ActionArchives:
             ).fetchone()
             if row is None or row["last_sequence"] < position.sequence:
                 raise ArchiveError(f"{agent_id} 的归档索引 {index_id} 缺少节点 {node_id} 的区间")
-            if row["session_id"] != session_id:
-                return None
             return archive, self._end(agent_id), _extent(row), position
         return None
 
-    def node(self, session_id: str, node_id: str) -> ActionNode | None:
-        """在该会话的已发布目录中精确查找原节点。"""
-        location = self._location(session_id, node_id)
+    def node(self, agent_id: str, node_id: str) -> ActionNode | None:
+        """在该 Agent的已发布目录中精确查找原节点。"""
+        location = self._location(agent_id, node_id)
         if location is None:
             return None
         archive, end, extent, position = location
         return archive.read_node(extent, position, node_id, published_end=end)
 
-    def path(self, session_id: str, head: str, limit: int) -> tuple[ActionNode, ...]:
+    def path(self, agent_id: str, head: str, limit: int) -> tuple[ActionNode, ...]:
         """读一个冷块内从指定节点向前的可见前缀。"""
-        location = self._location(session_id, head)
+        location = self._location(agent_id, head)
         if location is None:
             return ()
         archive, end, extent, position = location
@@ -129,20 +121,6 @@ class ActionArchives:
             "SELECT COALESCE(MAX(published_end),0) FROM action_archive_batches WHERE agent_id=?",
             (agent_id,),
         ).fetchone()[0]
-
-    def backfill_model_receipts(self) -> None:
-        """升级时从已发布冷块还原模型回执索引，保留已整并的归档索引。"""
-        for row in self._db.execute(
-            """SELECT blocks.*, batches.published_end FROM action_archive_blocks blocks
-               JOIN action_archive_batches batches USING (agent_id, request_id)
-               ORDER BY blocks.agent_id, blocks.byte_offset"""
-        ):
-            extent = _extent(row)
-            archive = AgentArchive(self._root(), row["agent_id"])
-            with archive.open_block(extent, published_end=row["published_end"]) as block:
-                publish_model_receipts(
-                    self._db, block.history(before=extent.info.last + 1, limit=extent.info.count)
-                )
 
     def compact_indexes(self, agent_id: str) -> bool:
         """整并一个 Agent 的一组已发布索引。"""
@@ -184,8 +162,7 @@ class ActionArchives:
         ).fetchone()
         if row is None:
             return None
-        if (row["session_id"], row["branch_id"], row["keep_recent"]) != (
-            scope.session_id,
+        if (row["branch_id"], row["keep_recent"]) != (
             scope.branch_id,
             keep_recent,
         ):
@@ -206,10 +183,9 @@ class ActionArchives:
     def _head(self, scope: ArchiveScope) -> str | None:
         branch = self._db.execute(
             """
-            SELECT b.head_node_id FROM action_chain_branches b JOIN sessions s USING (session_id)
-            WHERE s.agent_id=? AND s.session_id=? AND b.branch_id=?
+            SELECT head_node_id FROM action_chain_branches WHERE agent_id=? AND branch_id=?
         """,
-            (scope.agent_id, scope.session_id, scope.branch_id),
+            (scope.agent_id, scope.branch_id),
         ).fetchone()
         if branch is None:
             raise CoreError("BRANCH_NOT_FOUND", "归档分支不存在")
@@ -221,9 +197,7 @@ class ActionArchives:
         head = self._head(scope)
         if (
             head is None
-            or self._db.execute(
-                _ACTIVE_BRANCH, (scope.branch_id, scope.branch_id, scope.agent_id)
-            ).fetchone()
+            or self._db.execute(_ACTIVE_BRANCH, (scope.branch_id, scope.branch_id)).fetchone()
         ):
             return head, []
         ceiling = 2**63 - 1
@@ -260,7 +234,6 @@ class ActionArchives:
     def seal_branch(
         self,
         agent_id: str,
-        session_id: str,
         branch_id: str,
         request_id: str,
         *,
@@ -272,7 +245,7 @@ class ActionArchives:
             raise RuntimeError("ActionChain 封存必须在现有 SQL 事务之外")
         if type(keep_recent) is not int or not 0 <= keep_recent <= 2**31 - 1:
             raise CoreError("INVALID_ARGUMENT", "保留的热节点数无效")
-        scope = ArchiveScope(agent_id, session_id, branch_id)
+        scope = ArchiveScope(agent_id, branch_id)
         with read_snapshot(self._db):
             replay = self._request(scope, request_id, keep_recent)
             if replay is not None:
@@ -320,11 +293,10 @@ class ActionArchives:
         groups: list[tuple[ArchiveScope, list[ActionNode]]],
     ) -> None:
         self._db.execute(
-            "INSERT INTO action_archive_batches VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO action_archive_batches VALUES (?,?,?,?,?,?,?)",
             (
                 scope.agent_id,
                 request_id,
-                scope.session_id,
                 scope.branch_id,
                 keep_recent,
                 receipt.previous_end,
@@ -346,11 +318,10 @@ class ActionArchives:
             ).fetchone():
                 raise CoreError("ARCHIVE_STALE", "已发布归档区间与当前候选重叠")
             self._db.execute(
-                "INSERT INTO action_archive_blocks VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO action_archive_blocks VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     scope.agent_id,
                     request_id,
-                    scope.session_id,
                     scope.branch_id,
                     info.first,
                     info.last,
@@ -368,8 +339,8 @@ class ActionArchives:
             ((node.turn_id, node.node_id) for node in nodes if node.kind == "turn_completed"),
         )
         deleted = self._db.executemany(
-            "DELETE FROM action_chain_nodes WHERE session_id=? AND branch_id=? AND node_id=?",
-            ((node.session_id, node.branch_id, node.node_id) for node in nodes),
+            "DELETE FROM action_chain_nodes WHERE agent_id=? AND branch_id=? AND node_id=?",
+            ((node.agent_id, node.branch_id, node.node_id) for node in nodes),
         )
         if deleted.rowcount != len(nodes):
             raise CoreError("ARCHIVE_STALE", "归档候选已发生变化")

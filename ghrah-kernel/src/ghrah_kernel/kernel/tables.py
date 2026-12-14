@@ -65,6 +65,7 @@ class Scheme:
     name: str
     contract: str
     actions: frozenset[str]
+    mapping_actions: frozenset[str] = frozenset()
 
 
 @dataclass

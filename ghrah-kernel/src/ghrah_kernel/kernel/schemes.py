@@ -7,6 +7,7 @@
 import asyncio
 
 from ..context import ProviderContext
+from ..mapping_contract import MAPPING_VERSION, SHARED_MAPPING, local_backend, validate_producer
 from .tables import KernelFault, Scheme
 
 
@@ -46,6 +47,7 @@ class ProviderSchemes:
             described["schemes"], key=lambda x: x["name"]
         ):
             raise KernelFault("CONTRACT_MISMATCH", "方案包与提供者声明不一致")
+        actions = self._mapping_actions(described, specs)
         records = [
             Scheme(
                 self.kernel.new_id("scheme"),
@@ -53,6 +55,7 @@ class ProviderSchemes:
                 spec["name"],
                 spec["contract"],
                 frozenset(spec["actions"]),
+                frozenset(actions.get(spec["name"], ())),
             )
             for spec in specs
         ]
@@ -91,6 +94,18 @@ class ProviderSchemes:
         }
         domain.registration = (key, specs, result)
         return result
+
+    @staticmethod
+    def _mapping_actions(described, specs):
+        if SHARED_MAPPING not in described:
+            return {}
+        try:
+            offer = validate_producer(described[SHARED_MAPPING], specs)
+        except ValueError as exc:
+            raise KernelFault("CONTRACT_MISMATCH", str(exc)) from exc
+        if MAPPING_VERSION in offer["versions"] and local_backend() in offer["backends"]:
+            return offer["actions"]
+        return {}
 
     async def open(self, session, meta):
         parent, base, scheme = self.kernel._target(session, meta["base"])

@@ -86,23 +86,52 @@ class Rooms:
             self._add_member_summaries(project_id, [room])
         return room
 
-    def agent_session_room(
-        self,
-        project_id: str,
-        agent_id: str,
-        session_id: str,
-        *,
-        active: bool = False,
-        include_delivery: bool = False,
-    ) -> dict | None:
-        """解析 Agent 会话的持久 Room 绑定，包括已移除成员保留的历史。"""
+    def record_turn(self, room_id: str, agent_id: str, delivery: dict) -> None:
+        """按实际投递回执保存来源，重试只能补录同一关联。"""
+        turn = resource_id(delivery.get("turn_id"))
+        delivery_id = resource_id(delivery.get("delivery_id"))
+        if delivery.get("agent_id") != agent_id:
+            raise SubjectError("INVALID_ARGUMENT", "投递回执与收件 Agent 不一致")
+        with transaction(self._db):
+            inserted = self._db.execute(
+                "INSERT INTO room_turns (turn_id, room_id, agent_id, delivery_id) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (turn, room_id, agent_id, delivery_id),
+            )
+            if not inserted.rowcount and self.turn_room(agent_id, delivery) != room_id:
+                raise SubjectError("IDEMPOTENCY_CONFLICT", "轮次已有其他 Room 投递记录")
+
+    def turn_room(self, agent_id: str, turn: dict) -> str | None:
+        """从原轮次与投递身份查找来源，分支可被多个 Room 共同使用。"""
+        row = self._db.execute(
+            "SELECT room_id FROM room_turns WHERE agent_id = ? AND turn_id = ? AND delivery_id = ?",
+            (agent_id, turn["turn_id"], turn["delivery_id"]),
+        ).fetchone()
+        return row["room_id"] if row else None
+
+    def agent_room_delivery(self, project_id: str, agent_id: str, room_id: str) -> dict | None:
+        """按 Room 成员关系读取投递状态和默认分支。"""
         row = self._db.execute(
             """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
                FROM room_members m JOIN rooms r USING (room_id)
-               WHERE r.project_id = ? AND m.agent_id = ? AND m.session_id = ?
-                 AND (NOT ? OR m.active)""",
-            (project_id, agent_id, session_id, active),
+               WHERE r.project_id = ? AND m.agent_id = ? AND m.room_id = ?""",
+            (project_id, agent_id, room_id),
         ).fetchone()
+        return self._member_room(row, True)
+
+    def agent_room_deliveries(self, project_id: str, agent_id: str) -> list[dict]:
+        """返回当前 Agent 在各 Room 的成员关系及默认投递引用。"""
+        rows = self._db.execute(
+            """SELECT r.room_id, r.name, r.archived, r.revision, m.active, m.default_branch_id
+               FROM room_members m JOIN rooms r USING (room_id)
+               WHERE r.project_id = ? AND m.agent_id = ? AND m.active = 1
+               ORDER BY r.name, r.room_id""",
+            (project_id, agent_id),
+        )
+        return [self._member_room(row, True) for row in rows]
+
+    @staticmethod
+    def _member_room(row: sqlite3.Row | None, include_delivery: bool) -> dict | None:
         if row is None:
             return None
         room = {"room_id": row["room_id"], "name": row["name"], "archived": bool(row["archived"])}

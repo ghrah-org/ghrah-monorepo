@@ -17,14 +17,14 @@ def require_live_agent(db: sqlite3.Connection, agent_id: str) -> None:
         raise CoreError("AGENT_RETIRED", "Agent 已进入删除流程")
 
 
-def retire(db: sqlite3.Connection, project_id: str, agent_id: str, *, finish: bool) -> bool:
+def retire(db: sqlite3.Connection, agent_id: str, *, finish: bool) -> bool:
     """原子关闭全部分支的写入，确认离线后清理活跃配置。"""
     with transaction(db):
         if not db.execute(
-            "SELECT 1 FROM project_agent_sources WHERE project_id = ? AND agent_id = ?",
-            (project_id, agent_id),
+            "SELECT 1 FROM agents WHERE agent_id = ?",
+            (agent_id,),
         ).fetchone():
-            raise CoreError("AGENT_NOT_FOUND", "该 Project 下没有此 Agent")
+            raise CoreError("AGENT_NOT_FOUND", "Agent 不存在")
         state = db.execute(
             "SELECT finished FROM retired_agents WHERE agent_id = ?", (agent_id,)
         ).fetchone()
@@ -35,10 +35,8 @@ def retire(db: sqlite3.Connection, project_id: str, agent_id: str, *, finish: bo
                 """SELECT 1 FROM deliveries WHERE agent_id = ?
                      AND state IN ('pending', 'processing', 'paused', 'resume_queued')
                    UNION ALL SELECT 1 FROM branch_compaction_requests WHERE agent_id = ?
-                     AND state IN ('queued', 'running')
-                   UNION ALL SELECT 1 FROM context_requests WHERE agent_id = ?
-                     AND state = 'running' LIMIT 1""",
-                (agent_id, agent_id, agent_id),
+                     AND state IN ('queued', 'running') LIMIT 1""",
+                (agent_id, agent_id),
             ).fetchone():
                 raise CoreError("AGENT_BUSY", "Agent 仍有待处理轮次或压缩请求")
             db.execute("INSERT INTO retired_agents (agent_id) VALUES (?)", (agent_id,))

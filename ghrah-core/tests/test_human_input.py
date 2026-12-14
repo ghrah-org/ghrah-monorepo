@@ -10,7 +10,7 @@ from ghrah.agents.model_usage import MeteredReply
 from ghrah.agents.turn_executor import TurnSignal
 from ghrah.agents.turn_state import ToolCall, ToolResult
 from ghrah.communication import human_input
-from ghrah.communication.records import RoomAddress, TurnControlCommand
+from ghrah.communication.records import BranchTarget, RoomAddress, TurnControlCommand
 from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -79,7 +79,7 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
     def pending(core):
         requests = core.messages.human_inputs
         if room is None:
-            return requests.latest(agent, session_id, first.turn_id, kind=ASK_KIND)
+            return requests.latest(agent, branch_id, first.turn_id, kind=ASK_KIND)
         return requests.pending(room, (first.turn_id,), kind=ASK_KIND)[first.turn_id]
 
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
@@ -89,18 +89,17 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
             )
         _publish(core)
         agent = core.agents.create("助手", "worker").agent_id
-        session, _ = core.contexts.create(agent, "测试对话", "context")
-        session_id = session["session_id"]
-        other_session = core.agents.create_session(agent, "other")
+        branch, _ = core.contexts.create_branch(agent, "测试对话", "context")
+        branch_id = branch["branch_id"]
+        other_branch, _ = core.contexts.create_branch(agent, "other", "other")
         for ref in (ASK, _DIALOGUE):
             core.abilities.grant(agent, ref)
         core.abilities.bind(agent, "ask", ASK)
-        address = core.messages.default_target(agent, session_id)
-        snapshot = core.contexts.configuration(agent, session_id, address.branch_id)
+        address = BranchTarget(agent, branch_id)
+        snapshot = core.contexts.configuration(agent, address.branch_id)
         ref = asdict(ASK)
         core.contexts.configure(
             agent,
-            session_id,
             address.branch_id,
             snapshot["head_node_id"],
             {
@@ -114,14 +113,14 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         first, queued, independent = (
             core.messages.accept_external_many(
                 "viewer",
-                (core.messages.default_target(agent, target_session),),
+                (BranchTarget(agent, target_branch),),
                 Submission(key, content),
                 room=scope,
             ).turns[0]
-            for key, content, scope, target_session in (
-                ("first", "询问", room, session_id),
-                ("queued", "线内排队", room, session_id),
-                ("other", "另一分支", other, other_session.session_id),
+            for key, content, scope, target_branch in (
+                ("first", "询问", room, branch_id),
+                ("queued", "线内排队", room, branch_id),
+                ("other", "另一分支", other, other_branch["branch_id"]),
             )
         )
         run = core.agents.attach_run(agent, "first-instance")
@@ -155,11 +154,11 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         _publish(core)
         inputs = core.messages.human_inputs
 
-        def respond(scope, target_session, value):
+        def respond(scope, target_branch, value):
             return inputs.respond(
                 scope,
                 agent,
-                target_session,
+                target_branch,
                 request_id,
                 value,
                 kind=ASK_KIND,
@@ -179,20 +178,20 @@ async def test_durable_input_releases_slot_and_reloads_original_call(
         answers = [{"id": "choice", "selected": ["b", "a"]}, {"id": "text", "text": "说明"}]
         payload = answers if decision == "responded" else None
         with pytest.raises(CoreError, match="没有此人类输入请求"):
-            respond(other, other_session.session_id, payload)
+            respond(other, other_branch["branch_id"], payload)
         if decision == "responded":
             with pytest.raises(CoreError):
-                respond(room, session_id, answers[:1])
-        receipt, changed = respond(room, session_id, payload)
+                respond(room, branch_id, answers[:1])
+        receipt, changed = respond(room, branch_id, payload)
         assert receipt["status"] == decision
         assert changed == (decision != "expired")
-        assert respond(room, session_id, payload) == (
+        assert respond(room, branch_id, payload) == (
             receipt,
             False,
         )
         if decision == "responded":
             with pytest.raises(CoreError) as failure:
-                respond(room, session_id, None)
+                respond(room, branch_id, None)
             assert failure.value.code == "IDEMPOTENCY_CONFLICT"
 
     with open_core(database) as core:

@@ -1,5 +1,6 @@
 import type { PropType } from "vue";
-import { computed, defineComponent, h } from "vue";
+import { computed, defineComponent, h, ref } from "vue";
+import { agentManagerApi } from "./agent-manager-client.ts";
 import type { ManagementApi, Room } from "./api.ts";
 import {
   fieldValue,
@@ -28,6 +29,12 @@ export const RoomMembersEditor = defineComponent({
     const agents = usePage((cursor, signal) =>
       props.api.agents(props.room.project_id, cursor, signal),
     );
+    const candidate = ref("");
+    const joinChoice = ref("");
+    const join = usePage((cursor, signal) => agentManagerApi(props.api).joinBranches(
+      { project_id: props.room.project_id, agent_id: candidate.value },
+      props.room.room_id, cursor, signal,
+    ));
     const command = useCommands(props.api, async () => {
       await Promise.all([members.read(), props.refreshRoom()]);
     });
@@ -44,14 +51,24 @@ export const RoomMembersEditor = defineComponent({
     function change(
       action: "room-member-add" | "room-member-remove",
       agentId: string,
+      branchId = "",
     ) {
       const { project_id, room_id, revision } = props.room;
       return command.run(action, {
-        project_id,
-        room_id,
-        agent_id: agentId,
-        expected_revision: revision,
+        project_id, room_id, agent_id: agentId, expected_revision: revision,
+        ...(branchId ? { branch_id: branchId } : {}),
+      }, () => {
+        if (action === "room-member-add") {
+          candidate.value = "";
+          joinChoice.value = "";
+        }
       });
+    }
+
+    function selectAgent(event: Event) {
+      candidate.value = (event.target as HTMLSelectElement).value;
+      joinChoice.value = "";
+      if (candidate.value) void join.read();
     }
 
     function open(event: Event) {
@@ -105,19 +122,34 @@ export const RoomMembersEditor = defineComponent({
             {
               onSubmit: (event: Event) =>
                 submit(event, (data) =>
-                  change("room-member-add", fieldValue(data, "agent")),
+                  change("room-member-add", fieldValue(data, "agent"), joinChoice.value),
                 ),
             },
             [
               h("label", [
                 "项目内 Agent",
-                h("select", { name: "agent", required: true }, [
+                h("select", { name: "agent", required: true, value: candidate.value, onChange: selectAgent }, [
                   h("option", { value: "" }, "选择 Agent"),
                   ...candidates.value.map(({ agent_id, name }) =>
                     h("option", { key: agent_id, value: agent_id }, name),
                   ),
                 ]),
               ]),
+              candidate.value && h("label", ["加入时使用分支", h("select", {
+                value: joinChoice.value,
+                onChange: (event: Event) => { joinChoice.value = (event.target as HTMLSelectElement).value; },
+              }, [
+                h("option", { value: "" }, "使用 Agent 默认分支"),
+                ...(!join.loading.value ? join.data.value.items : []).map((branch) => h("option", {
+                  key: branch.branch_id, value: branch.branch_id,
+                }, branch.name)),
+              ])]),
+              candidate.value && join.data.value.next !== null && h("button", {
+                type: "button", disabled: join.loading.value, onClick: () => join.read(true),
+              }, "加载更多候选分支"),
+              candidate.value && join.error.value && h("button", {
+                type: "button", disabled: join.loading.value, onClick: () => join.read(),
+              }, "重试读取候选分支"),
               h(
                 "button",
                 {

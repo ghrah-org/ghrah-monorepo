@@ -284,6 +284,7 @@ class References:
             self.revision += 1
         for node in fresh:
             node.revoked_at = self.revision
+        self.kernel.mappings.invalidate()
         # 从这里起，所有资格检查已按新状态运行；异步清理不控制撤权生效。
         for invocation in list(self.kernel.invocations.values()):
             if invocation.source and not invocation.terminal.is_set():

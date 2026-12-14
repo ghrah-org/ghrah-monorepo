@@ -14,10 +14,10 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_access import ProjectAgentAccess
 from .storage import SubjectError
-from .workspace_ability import APPROVALS, CONTRACT, READS, WRITE
+from .workspace_ability import APPROVALS, CONTRACT, PAGED_READS, READS, WRITE
 from .workspace_effects import WorkspaceEffects, shell_result
 
-REGISTRY = "/scheme/core/executors"
+REGISTRY = "/scheme/ability/default"
 PUBLISH = "publish_executor"
 SCHEME = {"name": "workspace-tools", "contract": CONTRACT, "actions": [EXECUTE, PLAN]}
 
@@ -92,8 +92,8 @@ class WorkspaceTools:
         approval: dict | None,
     ) -> ProviderResult:
         if ref in READS:
-            result = self._effects.read_file_tool(
-                owner, **identity, member=ref.member, arguments=arguments
+            result = await self._effects.read_file_page(
+                owner, **identity, member=ref.member, arguments=arguments, paged=ref in PAGED_READS
             )
             return ProviderResult(result, "NO_EFFECT")
         if approval is not None:

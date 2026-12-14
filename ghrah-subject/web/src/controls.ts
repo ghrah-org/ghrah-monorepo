@@ -27,6 +27,7 @@ const ERRORS: Record<string, string> = {
   SESSION_NAME_CONFLICT: "该 Agent 已有同名上下文。",
   BRANCH_NAME_CONFLICT: "该历史范围已有同名分支。",
   BRANCH_CHANGED: "分支名称已变化，已尝试刷新。",
+  BRANCH_SCOPE_CONFLICT: "只有空白且无待处理工作的独立分支可以接入 Room。",
   BRANCH_ARCHIVED: "此分支已归档，历史仍可浏览。",
   BRANCH_DEFAULT: "请先切换 Room 默认分支。",
   BRANCH_FORK_UNAVAILABLE: "该节点的状态暂时无法重建，请重新选择派生点。",

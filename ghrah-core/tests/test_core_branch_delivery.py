@@ -15,7 +15,6 @@ from ghrah.chat.content import ContentBlock
 from ghrah.communication.records import (
     BranchTarget,
     DeliveryState,
-    DeliveryTarget,
     RoomAddress,
     TurnControlCommand,
 )
@@ -26,16 +25,16 @@ from ghrah.errors import CoreError
 
 def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
     database = tmp_path / "core.sqlite3"
-    request = Submission("to-two-branches", "同一会话的两个收件分支")
+    request = Submission("to-two-branches", "同一 Agent 的两个收件分支")
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("工作 Agent", "worker").agent_id
-        session, _ = core.contexts.create(agent, "执行上下文", "create")
-        session_id = session["session_id"]
-        main = core.messages.default_target(agent, session_id)
-        (base,) = core.action_chains.branches(agent, session_id)
-        fork, _ = core.contexts.fork(
-            agent, session_id, main.branch_id, base.head_node_id, "派生", "fork"
+        session, _ = core.contexts.create_branch(agent, "执行上下文", "create")
+        branch_id = session["branch_id"]
+        main = BranchTarget(agent, branch_id)
+        base = next(
+            branch for branch in core.action_chains.branches(agent) if branch.branch_id == branch_id
         )
+        fork, _ = core.contexts.fork(agent, main.branch_id, base.head_node_id, "派生", "fork")
         derived = BranchTarget(agent, fork["branch_id"])
         first = core.messages.accept_external_many("viewer", (derived, main), request)
         queued, runnable = first.turns
@@ -51,9 +50,7 @@ def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
             )
         assert foreign.value.code == "BRANCH_NOT_FOUND"
         with pytest.raises(CoreError) as duplicate:
-            core.messages.accept_external_many(
-                "viewer", (main, DeliveryTarget(agent, session_id)), Submission("double", "重复")
-            )
+            core.messages.accept_external_many("viewer", (main, main), Submission("double", "重复"))
         assert duplicate.value.code == "INVALID_ARGUMENT"
 
         run = core.agents.attach_run(agent, "first-run")
@@ -68,13 +65,18 @@ def test_branch_addresses_are_frozen_and_claimed_serially(tmp_path):
         assert completed.reply.sender_turn_id == completed.turn_id
         assert core.messages.claim(run) is None
         assert core.messages.branch_mailbox(derived) == (settled_fork,)
-        history = core.action_chains.history(agent, session_id, derived.branch_id)
-        assert [node.kind for node in history] == ["turn_completed", "turn_started", "root"]
+        history = core.action_chains.history(agent, derived.branch_id)
+        assert [node.kind for node in history] == [
+            "turn_completed",
+            "turn_started",
+            "configuration_changed",
+            "root",
+        ]
         assert history[0].branch_id == derived.branch_id
 
     with open_core(database) as core:
         replay = core.messages.accept_external_many(
-            "viewer", (derived, DeliveryTarget(agent, session_id)), request, allow_new=False
+            "viewer", (derived, main), request, allow_new=False
         )
         assert not replay.created and replay.turns == (settled_fork, completed)
         with pytest.raises(CoreError) as conflict:
@@ -88,13 +90,11 @@ def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         source = core.agents.create("发送者", "worker").agent_id
         receiver = core.agents.create("接收者", "worker").agent_id
-        (source_session,) = core.agents.sessions(source)
-        (receiver_session,) = core.agents.sessions(receiver)
-        recipient = core.messages.default_target(receiver, receiver_session.session_id)
+        recipient = core.messages.default_target(receiver)
         run = core.agents.attach_run(source, "sender")
         core.messages.accept_external(
             "viewer",
-            core.messages.default_target(source, source_session.session_id),
+            core.messages.default_target(source),
             Submission("work", "派发工作"),
         )
         claim = core.messages.claim(run)
@@ -112,16 +112,16 @@ def test_agent_branch_source_is_derived_from_live_turn_and_persisted(tmp_path):
         assert stale.value.code == "STALE_DELIVERY"
     with open_core(database) as core:
         assert core.messages.branch_mailbox(recipient) == (turn,)
-        assert core.messages.sent(source, source_session.session_id) == (turn,)
+        assert core.messages.sent(BranchTarget(source, claim.turn.delivery.branch_id)) == (turn,)
 
 
-def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
+def test_inherited_attachment_retains_original_room_in_shared_branch(tmp_path):
     room = RoomAddress("project", "room")
     with open_core(tmp_path / "core.sqlite3", templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("工作 Agent", "worker").agent_id
-        session, _ = core.contexts.create(agent, "执行上下文", "create")
-        session_id = session["session_id"]
-        main = core.messages.default_target(agent, session_id)
+        session, _ = core.contexts.create_branch(agent, "执行上下文", "create")
+        branch_id = session["branch_id"]
+        main = BranchTarget(agent, branch_id)
         run = core.agents.attach_run(agent, "first-run")
         slots = SlotLimits(default=2)
         reference = ContentBlock("file", "a" * 32)
@@ -132,10 +132,10 @@ def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
         assert original is not None and original.turn.delivery.exclusive
         core.messages.complete(original, "收到文件")
 
-        (base,) = core.action_chains.branches(agent, session_id)
-        fork, _ = core.contexts.fork(
-            agent, session_id, main.branch_id, base.head_node_id, "派生", "fork"
+        base = next(
+            branch for branch in core.action_chains.branches(agent) if branch.branch_id == branch_id
         )
+        fork, _ = core.contexts.fork(agent, main.branch_id, base.head_node_id, "派生", "fork")
         derived = BranchTarget(agent, fork["branch_id"])
         core.messages.accept_external_many(
             "viewer",
@@ -146,12 +146,13 @@ def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
         core.messages.accept_external_many(
             "viewer", (derived,), Submission("same-room", "继续文件话题"), room=room
         )
-        unrelated = core.claim_next(run, slots)
-        assert unrelated is not None and not unrelated.turn.delivery.exclusive
-        assert core.messages.context(unrelated) == ()
-        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_wait")
+        continued = core.claim_next(run, slots)
+        assert continued is not None and continued.turn.delivery.exclusive
+        assert core.messages.context(continued)[0].blocks == (reference,)
+        assert core.messages.context(continued)[0].room == (room.project_id, room.room_id)
+        assert core.scheduling_status(run, slots, ()) == (1, "exclusive_running")
         assert core.claim_next(run, slots) is None
-        core.messages.complete(unrelated, "已回复另一个 Room")
+        core.messages.complete(continued, "已回复另一个 Room")
 
         inherits = core.claim_next(run, slots)
         assert inherits is not None and inherits.turn.delivery.exclusive
@@ -159,7 +160,7 @@ def test_inherited_attachment_serializes_only_the_visible_room(tmp_path):
 
 
 async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_turn(tmp_path):
-    ref = ToolRef("ghrah.core", "0.1.0", "session_info")
+    ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
     conversation = ToolRef("ghrah.core", "0.1.0", "conversation")
     slots = SlotLimits(default=2)
     with (
@@ -169,24 +170,24 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         agent = core.agents.create("执行器", "test").agent_id
 
         def new_branch(name):
-            session = core.contexts.create(agent, name, name)[0]["session_id"]
-            return session, core.messages.default_target(agent, session)
+            session = core.contexts.create_branch(agent, name, name)[0]["branch_id"]
+            return session, BranchTarget(agent, session)
 
-        (session_a, plain_a), (session_b, plain_b), (tool_session, tools) = (
+        (branch_a, plain_a), (branch_b, plain_b), (tool_branch, tools) = (
             new_branch(name) for name in ("plain-a", "plain-b", "tools")
         )
-        for session_id, target in ((session_a, plain_a), (session_b, plain_b)):
-            plain_scope = (agent, session_id, target.branch_id)
+        for branch_id, target in ((branch_a, plain_a), (branch_b, plain_b)):
+            plain_scope = (agent, target.branch_id)
             before = core.contexts.configuration(*plain_scope)
             core.contexts.configure(
                 *plain_scope,
                 before["head_node_id"],
                 {**before["configuration"], "tool_mode": "text_only"},
-                f"plain-{session_id}",
+                f"plain-{branch_id}",
             )
         for tool in (ref, conversation):
             core.abilities.grant(agent, tool)
-        scope = (agent, tool_session, tools.branch_id)
+        scope = (agent, tools.branch_id)
         initial = core.contexts.configuration(*scope)
         selected, _ = core.contexts.configure(
             *scope,
@@ -266,7 +267,7 @@ async def test_admission_uses_candidate_tools_and_preserves_original_exclusive_t
         assert not shared_without_grant.turn.delivery.exclusive
 
         core.abilities.grant(agent, ref)
-        core.abilities.bind(agent, "session_info", ref)
+        core.abilities.bind(agent, "branch_info", ref)
 
         class ToolCapableModel:
             managed_tool_calls = supports_conversation = supports_tool_calls = True

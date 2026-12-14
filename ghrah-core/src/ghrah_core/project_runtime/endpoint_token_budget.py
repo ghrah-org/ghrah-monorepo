@@ -14,7 +14,7 @@ _OUTPUT_FIELDS = {
     "openai.responses": "max_output_tokens",
     "anthropic.messages": "max_tokens",
 }
-_DEFAULT_OUTPUT_RESERVE = 2048
+FALLBACK_OUTPUT_TOKENS = 2048
 _RESPONSES_MINIMUM = 16
 
 
@@ -22,34 +22,41 @@ _RESPONSES_MINIMUM = 16
 class EndpointTokenLimits:
     """与端点修订绑定的显式窗口及输出预留。"""
 
-    window: int
+    window: int | None
     output: int
 
     @classmethod
     def resolve(
-        cls, endpoint: ResolvedModelEndpoint, window_override: int | None = None
+        cls,
+        endpoint: ResolvedModelEndpoint,
+        window_override: int | None = None,
+        output_override: int | None = None,
     ) -> EndpointTokenLimits | None:
         """只以未失效档案显式声明的容量限制推理。"""
         stale = endpoint.metadata is not None and endpoint.metadata.stale
-        if stale and window_override is None:
-            return None
         caps = endpoint.capabilities
         sources = endpoint.capability_sources
-        window = window_override or _declared(
-            getattr(caps, "max_context_length", None), sources.get("max_context_length")
-        )
-        if window is None or window < 2:
-            return None
-        cap = (
-            None
-            if stale
-            else _declared(
+        window, cap = window_override, None
+        if not stale:
+            window = window or _declared(
+                getattr(caps, "max_context_length", None), sources.get("max_context_length")
+            )
+            cap = _declared(
                 getattr(caps, "max_output_length", None), sources.get("max_output_length")
             )
-        )
         minimum = _RESPONSES_MINIMUM if endpoint.connection.api_format == "openai.responses" else 1
-        output = min(max(minimum, window // 4), _DEFAULT_OUTPUT_RESERVE, cap or window - 1)
-        return cls(window, output) if minimum <= output < window else None
+        output = output_override
+        if output is None:
+            output = cap if window is None else max(minimum, window // 4)
+            if output is not None and cap is None:
+                output = min(output, FALLBACK_OUTPUT_TOKENS)
+        if output is None:
+            return None
+        if cap is not None:
+            output = min(output, cap)
+        if window is not None:
+            output = min(output, window - 1)
+        return cls(window, output) if output >= minimum else None
 
     @classmethod
     def from_wire(cls, value: object) -> EndpointTokenLimits | None:
@@ -57,11 +64,16 @@ class EndpointTokenLimits:
         if not isinstance(value, dict):
             return None
         window, output = value.get("window"), value.get("output")
-        if type(window) is int and type(output) is int and 0 < output < window:
+        if (
+            "window" in value
+            and type(output) is int
+            and output > 0
+            and (window is None or (type(window) is int and output < window))
+        ):
             return cls(window, output)
         return None
 
-    def wire(self) -> dict[str, int]:
+    def wire(self) -> dict[str, int | None]:
         """返回不含凭证的有效 Token 预算。"""
         return {"window": self.window, "output": self.output}
 
@@ -69,7 +81,7 @@ class EndpointTokenLimits:
         """将预留输出上限传给实际模型接口。"""
         body[_OUTPUT_FIELDS[api_format]] = self.output
 
-    def measure(self, request: dict, ipc_limit: int) -> ModelInputBudget:
+    def measure(self, request: dict, ipc_limit: int | None) -> ModelInputBudget:
         """以模型可见文本的 UTF-8 JSON 体积作保守估算。"""
         encoded_bytes = len(encode_payload(request))
         # 附件在模型进程解析，引用体积无法代表视觉或文件 Token。

@@ -186,11 +186,11 @@ class AgentStore:
                 return json.loads(old["payload"]), old["agent_id"]
             if snapshot["archived_at"] is not None:
                 raise SubjectError("TEMPLATE_ARCHIVED", "请先启用模板再创建 Agent")
+            core_request = uuid4().hex
+            # 项目展示名可重名、可修改，Core 内使用本次创建的稳定名称。
             payload = {
-                "project_id": project_id,
-                "request_id": uuid4().hex,
-                "template_id": template_id,
-                "template_revision": template_revision,
+                "request_id": core_request,
+                "name": f"agent-{core_request}",
                 "model_endpoint": snapshot["endpoint_name"],
                 "system_prompt": snapshot["system_prompt"],
                 "max_iterations": snapshot["max_iterations"],

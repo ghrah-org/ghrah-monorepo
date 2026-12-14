@@ -11,7 +11,7 @@ const execute = promisify(execFile);
 const conversation = {
   package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation",
 };
-const sessionInfo = { package: "ghrah.core", version: "0.1.0", member: "session_info" };
+const sessionInfo = { package: "ghrah.core", version: "0.1.0", member: "branch_info" };
 
 test("正式 Room 轮次卡按调用顺序显示工具回执，重启后保留状态", async ({ page, request }) => {
   const directory = await mkdtemp(join(tmpdir(), "ghrah-room-tools-"));
@@ -32,8 +32,8 @@ test("正式 Room 轮次卡按调用顺序显示工具回执，重启后保留�
         message = {
           content: null,
           tool_calls: [
-            { id: "allowed", type: "function", function: { name: "session_info", arguments: "{}" } },
-            { id: "invalid", type: "function", function: { name: "session_info", arguments: '{"session_id":"invalid"}' } },
+            { id: "allowed", type: "function", function: { name: "branch_info", arguments: "{}" } },
+            { id: "invalid", type: "function", function: { name: "branch_info", arguments: '{"session_id":"invalid"}' } },
           ],
         };
       }
@@ -86,10 +86,10 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     });
     const agent = { project_id, agent_id };
     const { room_id } = await project("room-create", { project_id, request_id: "room", name: "调用记录" });
-    const { session_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
+    const { default_branch_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
     await project("project-agent-ability-grant", { ...agent, ref: sessionInfo });
-    await project("project-agent-ability-bind", { ...agent, ref: sessionInfo, name: "session_info" });
-    const scope = { ...agent, session_id };
+    await project("project-agent-ability-bind", { ...agent, ref: sessionInfo, name: "branch_info" });
+    const scope = { ...agent, room_id, branch_id: default_branch_id };
     const { items: [branch] } = await project("project-agent-chain-branches", scope);
     const branchScope = { ...scope, branch_id: branch.branch_id };
     const baseline = await project("project-agent-branch-configuration", branchScope);
@@ -99,7 +99,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       expected_head: baseline.head_node_id,
       configuration: {
         ...baseline.configuration, tool_mode: "override", abilities: [sessionInfo],
-        bindings: [{ name: "session_info", ref: sessionInfo }],
+        bindings: [{ name: "branch_info", ref: sessionInfo }],
       },
     });
     await project("project-agent-start", agent);
@@ -115,7 +115,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await card.getByRole("button", { name: "展开 工具协作者 的轮次步骤" }).click();
     await expect(card).toHaveAttribute("data-status", "open");
     const tools = card.locator("[data-turn-node]");
-    await expect(tools.locator(".node-title")).toHaveText(["session_info", "session_info"]);
+    await expect(tools.locator(".node-title")).toHaveText(["branch_info", "branch_info"]);
     await expect(tools.nth(0)).toHaveAttribute("data-status", "completed");
     await expect(tools.nth(1)).toHaveAttribute("data-status", "failed");
     await expect(tools.nth(1)).toContainText("工具参数无效");
@@ -239,8 +239,13 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     const agent = { project_id, agent_id };
     async function room(name: string, key: string) {
       const { room_id } = await project("room-create", { project_id, request_id: key, name });
-      const { session_id } = await project("room-member-add", { ...agent, room_id, expected_revision: 0 });
-      return { room_id, session_id };
+      const { branch_id } = await project("project-agent-branch-create", {
+        ...agent, name, request_id: `branch-${key}`,
+      });
+      const { default_branch_id } = await project("room-member-add", {
+        ...agent, room_id, expected_revision: 0, branch_id,
+      });
+      return { room_id, default_branch_id };
     }
     const configured = await room("配置房间", "target");
     const untouched = await room("独立房间", "other");
@@ -249,7 +254,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
       ...agent, expected_revision: workspaceConfig.revision, override: null,
       read_roots: [workspace], write_roots: [],
     });
-    const plainSession = { ...agent, session_id: untouched.session_id };
+    const plainSession = { ...agent, room_id: untouched.room_id, branch_id: untouched.default_branch_id };
     const { items: [plainBranch] } = await project("project-agent-chain-branches", plainSession);
     const plainScope = { ...plainSession, branch_id: plainBranch.branch_id };
     const plain = await project("project-agent-branch-configuration", plainScope);
@@ -276,7 +281,7 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     expect(declarations.get("首轮使用模板默认工具")?.map((item) => item.function.name)).toEqual(names);
     expect(declarations.get("首轮使用模板默认工具")?.[1]?.function.parameters)
       .toMatchObject({ required: ["file_path"], properties: { file_path: { type: "string" } } });
-    const session = { ...agent, session_id: configured.session_id };
+    const session = { ...agent, room_id: configured.room_id, branch_id: configured.default_branch_id };
     const initial = await project("project-agent-chain-branches", session);
     const [main] = initial.items;
     const branch = await project("project-agent-chain-fork", {

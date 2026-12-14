@@ -33,6 +33,7 @@ _NAMESPACE_SCHEME = NAMESPACE_SCHEMES[0]
 _NAMESPACE_ENTRY = "ghrah_kernel.integration.entry"
 NAMESPACE_CONTRACT = _NAMESPACE_SCHEME["contract"]
 LIFECYCLE_CONTRACT = "ghrah.service-lifecycle/v1"
+AGENT_CONTRACT = "ghrah.core.agent/v1"
 SCOPE = "system"
 
 
@@ -50,15 +51,20 @@ class Service:
     executor_target: str | None = None
 
     def lifecycle_scheme(self, action: str) -> str | None:
-        """返回声明了某生命周期动作的方案名。"""
-        return next(
-            (
-                spec["name"]
-                for spec in self.schemes
-                if spec["contract"] == LIFECYCLE_CONTRACT and action in spec["actions"]
-            ),
-            None,
-        )
+        """按契约寻找 Init 控制动作，兼容独立生命周期方案。"""
+        contracts = {LIFECYCLE_CONTRACT}
+        if action in ("admit_executor", "withdraw_executor"):
+            contracts.add("ghrah.abilities/v1")
+        if action in ("admit", "withdraw"):
+            contracts.add(AGENT_CONTRACT)
+        matches = [
+            spec["name"]
+            for spec in self.schemes
+            if spec["contract"] in contracts and action in spec["actions"]
+        ]
+        if len(matches) > 1:
+            raise ValueError(f"管理动作重复声明：{action}")
+        return matches[0] if matches else None
 
 
 @dataclass(frozen=True, slots=True)

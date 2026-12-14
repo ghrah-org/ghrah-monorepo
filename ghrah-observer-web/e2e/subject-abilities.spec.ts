@@ -48,11 +48,12 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
       catalog.nodes.filter((node: { id: string }) => node.id !== "subject.agent-manager");
     expect(catalog.nodes).toHaveLength(8);
     expect(project).toMatchObject({
-      id: "project.management", slot: "main", module: "/components/subject/project.js",
+      id: "project.management", slot: "main",
+      module: expect.stringMatching(/^\/components\/subject\/project-[0-9a-f]{64}\.js$/),
     });
     expect(manager).toMatchObject({
       slot: "agent-manager", parent: { id: project.id, owner: project.owner },
-      module: "/components/subject-agent-manager/agent-manager.js",
+      module: expect.stringMatching(/^\/components\/subject-agent-manager\/agent-manager-[0-9a-f]{64}\.js$/),
     });
     expect(navigation).toMatchObject({
       id: "subject.navigation", slot: "navigation", parent: { id: project.id, owner: project.owner },
@@ -92,7 +93,7 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
     expect(initialChoices).toEqual(expect.arrayContaining([
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "render", kind: "operation", declarable: true }),
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "report-guide", kind: "skill" }),
-      expect.objectContaining({ package: "ghrah.core", member: "session_info", kind: "operation" }),
+      expect.objectContaining({ package: "ghrah.core", member: "branch_info", kind: "operation" }),
       expect.objectContaining({ package: "ghrah.core", member: "conversation", requirement: "conversation_model", executable: false }),
       expect.objectContaining({ package: "ghrah.core", member: "end_task", executable: true }),
       expect.objectContaining({ package: "ghrah.fs", member: "read_file", executable: true }),
@@ -194,11 +195,11 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
       await expect(memberDetail.getByText("未授权", { exact: true })).toBeVisible();
       await expect(memberDetail.getByRole("button", { name: "授予能力" })).toBeEnabled();
     }
-    await coreCard.getByRole("button", { name: "session_info", exact: true }).click();
+    await coreCard.getByRole("button", { name: "branch_info", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Agent" }).selectOption({ label: "示例 Agent" });
     await dialog.getByRole("button", { name: "授予能力" }).click();
     await dialog.getByRole("button", { name: "绑定工具" }).click();
-    await expect(dialog.locator("code").filter({ hasText: "session_info" })).toBeVisible();
+    await expect(dialog.locator("code").filter({ hasText: "branch_info" })).toBeVisible();
     await reportCard.getByRole("button", { name: /example\.report/ }).click();
     await reportCard.getByRole("tab", { name: /Skill/ }).click();
     await reportCard.getByRole("button", { name: "review-guide", exact: true }).click();
@@ -275,7 +276,7 @@ description: Test notes
       await expect(checkbox).not.toBeChecked();
       await checkbox.check();
     }
-    await editor.getByRole("checkbox", { name: "session_info Operation" }).check();
+    await editor.getByRole("checkbox", { name: "branch_info Operation" }).check();
     await editor.getByText("ghrah.fs · 0.1.0", { exact: true }).click();
     await editor.getByRole("checkbox", { name: "read_file Operation" }).check();
     await editor.getByRole("checkbox", { name: "默认绑定 read_file" }).check();
@@ -295,7 +296,7 @@ description: Test notes
     await templatePage.getByRole("button", { name: "编辑", exact: true }).click();
     editor = dialog.getByRole("dialog", { name: "编辑 Agent 模板" });
     const selected = editor.getByRole("list", { name: "已选成员" });
-    await expect(selected.getByText("ghrah.core · 0.1.0 · session_info")).toBeVisible();
+    await expect(selected.getByText("ghrah.core · 0.1.0 · branch_info")).toBeVisible();
     await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toBeVisible();
     await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
     await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
@@ -353,7 +354,7 @@ description: Test notes
     await abilityNav.click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
     await coreCard.getByRole("button", { name: /^0\.1\.0/ }).click();
-    await coreCard.getByRole("button", { name: "session_info", exact: true }).click();
+    await coreCard.getByRole("button", { name: "branch_info", exact: true }).click();
     await expect(dialog.getByRole("button", { name: "解除绑定" })).toBeVisible();
     await dialog.getByRole("button", { name: "撤销授权" }).click();
     await expect(dialog.getByText("未授权", { exact: true })).toBeVisible();

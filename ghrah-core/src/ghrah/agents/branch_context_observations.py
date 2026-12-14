@@ -8,6 +8,8 @@ from ghrah.communication.records import DeliveryClaim
 
 type AutomaticState = Literal["running", "compacted", "unchanged", "failed"]
 
+COMPACTION_WATERMARK = 85
+
 _BUDGET_FIELDS = (
     "encoded_bytes",
     "ipc_limit_bytes",
@@ -28,19 +30,24 @@ class BranchContextObservations:
         self._db.execute(
             """INSERT INTO branch_context_observations (
                    branch_id, encoded_bytes, ipc_limit_bytes, estimated_input_tokens,
-                   context_window_tokens, reserved_output_tokens, budget_model_endpoint
-               ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                   context_window_tokens, reserved_output_tokens, budget_model_endpoint,
+                   budget_compaction_threshold, budget_observed_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                ON CONFLICT(branch_id) DO UPDATE SET
                    encoded_bytes = excluded.encoded_bytes,
                    ipc_limit_bytes = excluded.ipc_limit_bytes,
                    estimated_input_tokens = excluded.estimated_input_tokens,
                    context_window_tokens = excluded.context_window_tokens,
                    reserved_output_tokens = excluded.reserved_output_tokens,
-                   budget_model_endpoint = excluded.budget_model_endpoint""",
+                   budget_model_endpoint = excluded.budget_model_endpoint,
+                   budget_compaction_threshold = excluded.budget_compaction_threshold,
+                   budget_observed_at = excluded.budget_observed_at""",
             (
                 claim.turn.delivery.branch_id,
                 *(getattr(budget, field) for field in _BUDGET_FIELDS),
                 claim.configuration.configuration.model_endpoint,
+                claim.configuration.configuration.model_options.compaction_threshold
+                or COMPACTION_WATERMARK,
             ),
         )
 
@@ -81,9 +88,11 @@ class BranchContextObservations:
         if row is None:
             return {"budget": None, "automatic": None}
         budget = None
-        if row["ipc_limit_bytes"] is not None:
+        if row["encoded_bytes"] is not None:
             budget = {field: row[field] for field in _BUDGET_FIELDS}
             budget["model_endpoint"] = row["budget_model_endpoint"]
+            budget["observed_at"] = row["budget_observed_at"]
+            budget["compaction_threshold"] = row["budget_compaction_threshold"]
         state, reason = row["automatic_state"], row["automatic_reason"]
         if state == "running" and (
             row["delivery_state"] != "processing"

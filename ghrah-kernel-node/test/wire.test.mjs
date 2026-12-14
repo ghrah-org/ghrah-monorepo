@@ -4,9 +4,35 @@ import test from "node:test";
 import { encode } from "cborg";
 import { decodeEnvelope, encodeFrame, envelope, MAX_FRAME, readFrames } from "../src/wire.mjs";
 
-const vectors = JSON.parse(readFileSync(new URL(
-  "../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json", import.meta.url,
-)));
+function fixture(path) {
+  return JSON.parse(readFileSync(new URL(path, import.meta.url)));
+}
+
+const mappingPath = "../../contracts/kernel/shared-mapping/v1/";
+const mappingVectors = fixture(`${mappingPath}e1-vectors.json`);
+const vectors = { ...fixture("../../ghrah-kernel/tests/fixtures/mechanism-e1-interop.json"), ...mappingVectors };
+
+test("共享映射的窗口、额度和结算向量与契约一致", () => {
+  const contract = fixture(`${mappingPath}contract.json`);
+  const selection = mappingVectors.reader_selection.envelope.meta.shared_mapping;
+  assert.deepEqual(selection.modes, contract.modes);
+  for (const [field, limit] of Object.entries(contract.defaults_linux)) {
+    assert.equal(selection[field], limit);
+  }
+  assert.equal(mappingVectors.window_busy.envelope.error.code, contract.errors.previous_window_unsettled);
+  assert.deepEqual(Object.keys(mappingVectors.window_settled.envelope.meta), contract.operations.query.response);
+});
+
+test("共享映射排空策略和接纳代切换与契约一致", () => {
+  const contract = fixture(`${mappingPath}contract.json`);
+  const draining = mappingVectors.policy_draining.envelope.meta;
+  const expired = mappingVectors.policy_drain_expired.envelope.meta;
+  const enabled = mappingVectors.policy_new_generation.envelope.meta;
+  assert.deepEqual(Object.keys(draining), contract.operations.policy_status.response);
+  assert.equal(expired.admission_generation, draining.admission_generation);
+  assert.notEqual(enabled.admission_generation, expired.admission_generation);
+  assert.equal(mappingVectors.drain_establishment_expired.envelope.error.code, contract.errors.drain_expired);
+});
 
 async function collect(chunks) {
   const frames = [];

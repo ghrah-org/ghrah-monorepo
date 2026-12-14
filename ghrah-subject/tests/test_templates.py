@@ -5,7 +5,6 @@ import pytest
 from agentconf import AgentsConfig
 from ghrah_subject.storage import (
     APPLICATION_ID,
-    SCHEMA,
     SCHEMA_VERSION,
     SubjectError,
     open_database,
@@ -14,11 +13,10 @@ from ghrah_subject.template_protocol import TemplateProtocol
 from ghrah_subject.template_store import Templates
 
 
-def test_v1_upgrade_preserves_resources_and_template_revisions(tmp_path):
+def test_current_database_persists_resources_and_template_revisions(tmp_path):
     path = tmp_path / "project.sqlite3"
-    with closing(connect(path)) as db, db:
-        db.executescript(f"{SCHEMA} PRAGMA application_id={APPLICATION_ID}; PRAGMA user_version=1;")
-        db.execute("INSERT INTO projects VALUES ('p', '项目', '', 0, 0, 0)")
+    with open_database(path) as db:
+        db.execute("INSERT INTO projects (project_id, name, description) VALUES ('p', '项目', '')")
         db.execute("INSERT INTO rooms VALUES ('r', 'p', '房间', 0, 0)")
         db.execute("INSERT INTO workspaces VALUES ('w', '/tmp/example')")
         db.execute("INSERT INTO project_workspaces VALUES ('p', 'w', '工作区', 1)")
@@ -115,3 +113,16 @@ def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
             config={"namespace": "example", "name": "alias", "endpoint_name": alias},
         ).value
         assert store.get(template_id=saved["template_id"])["endpoint_name"] == alias
+
+
+def test_previous_subject_schema_requires_fresh_directory(tmp_path):
+    path = tmp_path / "previous.sqlite3"
+    with closing(connect(path)) as db, db:
+        db.execute("CREATE TABLE marker (value TEXT)")
+        db.execute("INSERT INTO marker VALUES ('原数据')")
+        db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+    with pytest.raises(ValueError, match="新的数据目录"), open_database(path):
+        pytest.fail("旧库应被拒绝")
+    with closing(connect(path)) as db:
+        assert db.execute("SELECT value FROM marker").fetchone() == ("原数据",)

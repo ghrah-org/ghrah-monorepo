@@ -40,12 +40,11 @@ async def test_core_ability_distribution_starts_without_observer_or_subject(
     database = tmp_path / "core.sqlite3"
     with open_core(database, templates=(AgentTemplate("worker"),)) as core:
         agent = core.agents.create("archive", "worker").agent_id
-        (session,) = core.agents.sessions(agent)
-        target = core.messages.default_target(agent, session.session_id)
+        target = core.messages.default_target(agent)
         run = core.agents.attach_run(agent, "initial-run")
         core.messages.accept_external("viewer", target, Submission("archive-msg", "回读历史"))
         core.messages.complete(core.messages.claim(run), "历史回复")
-        path_scope = (agent, session.session_id, target.branch_id)
+        path_scope = (agent, target.branch_id)
         expected_ids = [node.node_id for node in core.action_chains.history(*path_scope)]
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE action_chain_nodes SET recorded_at='2023-11-14T22:13:20Z'")

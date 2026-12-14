@@ -1,0 +1,179 @@
+# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Shared Mapping v1 的操作分派与连续窗口状态。"""
+
+import asyncio
+from dataclasses import dataclass
+
+from ..mapping_contract import MAPPING_VERSION, OPERATIONS
+from .mapping_policy import Admission
+from .tables import KernelFault
+
+
+@dataclass(slots=True)
+class Transfer:
+    identifier: str
+    admission: Admission
+    session: str
+    handle: str
+    action: str
+    capacity: int
+    payload: bytes | None
+    offset: int
+    version: str | None
+    expires: float
+    key: tuple[str, int] | None = None
+    receipt: tuple[int, bool, str] | None = None
+
+
+class MappingProtocol:
+    def __init__(self, mappings):
+        self.mappings = mappings
+        self.transfers: dict[str, Transfer] = {}
+
+    async def dispatch(self, session, request):
+        meta = request.meta
+        operation = meta.get("operation")
+        fields = OPERATIONS.get(operation) if isinstance(operation, str) else None
+        base = {"op", "operation", "protocol_version"}
+        if fields is None or not base <= meta.keys() or type(meta["protocol_version"]) is not int:
+            raise KernelFault("INVALID_ARGUMENT", "共享映射操作或版本字段无效")
+        required, optional = fields
+        if not (base | required) <= meta.keys() <= (base | required | optional):
+            raise KernelFault("INVALID_ARGUMENT", "共享映射操作参数不匹配")
+        selection = session.hello.get("shared_mapping")
+        version = meta["protocol_version"]
+        if operation in ("policy_status", "policy_configure"):
+            if version != MAPPING_VERSION:
+                raise KernelFault("NOT_SUPPORTED", "不支持此映射策略版本")
+            if request.opaque_payload is not None:
+                raise KernelFault("INVALID_ARGUMENT", "映射策略不接收正文")
+            policy = self.mappings.policy
+            policy.authorize(session, meta["admin_cap"])
+            if operation == "policy_status":
+                return policy.status()
+            if "drain_timeout_ms" in meta and type(meta["drain_timeout_ms"]) is not int:
+                raise KernelFault("INVALID_ARGUMENT", "映射排空预算必须为整数")
+            return policy.configure(meta["mode"], meta.get("drain_timeout_ms"))
+        if selection is None or selection["version"] != version:
+            raise KernelFault("NOT_SUPPORTED", "会话未协商此共享映射扩展版本")
+        if operation == "create":
+            if meta["mapping_mode"] not in selection["modes"]:
+                raise KernelFault("NOT_SUPPORTED", "会话未协商此映射类型")
+            if meta["mapping_mode"] == "window":
+                return await self.start(session, request)
+            return await self.mappings.create(session, request, protocol_version=version)
+        if request.opaque_payload is not None:
+            raise KernelFault("INVALID_ARGUMENT", "映射控制操作不接收正文")
+        if operation in ("next", "close_transfer"):
+            return await self.advance(session, request)
+        if operation == "query":
+            return self.mappings.settlement.query(session.session_id, meta["reference"])
+        field = {
+            "cancel": ("cancel_mapping", "request_id"),
+            "confirm": ("claim_mapping", "reference"),
+            "release": ("release_mapping", "reference"),
+        }[operation]
+        return self.mappings.disposition(session, {field[0]: meta[field[1]]})
+
+    async def start(self, session, request):
+        admission = self.mappings.policy.start()
+        self.prune()
+        if len(self.transfers) >= self.mappings.budget.waiters:
+            raise KernelFault("MAPPING_QUOTA_EXCEEDED", "连续传输名额已满")
+        identifier = f"{admission.identifier}:{self.mappings.kernel.new_id('mapping-transfer')}"
+        meta = request.meta
+        transfer = Transfer(
+            identifier,
+            admission,
+            session.session_id,
+            meta["handle"],
+            meta["action"],
+            meta["capacity"],
+            request.opaque_payload,
+            meta.get("offset", 0),
+            meta.get("version"),
+            expires=0,
+        )
+        self.transfers[identifier] = transfer
+        return await self.window(session, request, transfer)
+
+    async def advance(self, session, request):
+        identifier = request.meta["transfer"]
+        if not isinstance(identifier, str):
+            raise KernelFault("INVALID_ARGUMENT", "映射传输标识无效")
+        self.mappings.policy.refresh()
+        self.prune()
+        transfer = self.transfers.get(identifier)
+        if transfer is None:
+            if request.meta["operation"] == "close_transfer":
+                return {"closed": False}
+            raise KernelFault("STALE_REFERENCE", "连续传输已结束")
+        if transfer.session != session.session_id:
+            raise KernelFault("ACCESS_DENIED", "映射传输不属于本会话")
+        if request.meta["operation"] == "close_transfer":
+            self.transfers.pop(identifier)
+            if transfer.key is not None:
+                self.mappings.cancel(transfer.key)
+            return {"closed": True}
+        self.mappings.kernel._target(session, transfer.handle)
+        if transfer.key is not None:
+            raise KernelFault("MAPPING_WINDOW_BUSY", "本传输的上一窗尚未结算")
+        return await self.window(session, request, transfer)
+
+    async def window(self, session, request, transfer):
+        transfer.key = (session.session_id, request.req_id)
+        transfer.expires = 0
+        meta = {
+            **request.meta,
+            "handle": transfer.handle,
+            "action": transfer.action,
+            "capacity": transfer.capacity,
+            "offset": transfer.offset,
+            "version": transfer.version,
+            "mapping_mode": "window",
+            "mapping_transfer": transfer.identifier,
+        }
+        try:
+            return await self.mappings.create(
+                session,
+                request,
+                protocol_version=request.meta["protocol_version"],
+                admission=transfer.admission,
+                mapping_meta=meta,
+                mapping_payload=transfer.payload,
+            )
+        except BaseException:
+            self.transfers.pop(transfer.identifier, None)
+            raise
+
+    def issued(self, identifier, length, eof, version):
+        self.transfers[identifier].receipt = (length, eof, version)
+
+    def settled(self, identifier, delivered, returned):
+        transfer = self.transfers.get(identifier)
+        if transfer is None:
+            return
+        session = self.mappings.kernel.sessions[transfer.session]
+        if not delivered or not session.active or transfer.receipt is None:
+            self.transfers.pop(identifier)
+            return
+        transfer.expires = asyncio.get_running_loop().time() + 60
+        if not returned:
+            return
+        if transfer.receipt[1]:
+            self.transfers.pop(identifier)
+            return
+        length, _, transfer.version = transfer.receipt
+        transfer.offset += length
+        transfer.key = None
+        transfer.receipt = None
+
+    def prune(self):
+        now = asyncio.get_running_loop().time()
+        for identifier, transfer in list(self.transfers.items()):
+            session = self.mappings.kernel.sessions[transfer.session]
+            if not session.active or (transfer.expires and transfer.expires <= now):
+                self.transfers.pop(identifier)

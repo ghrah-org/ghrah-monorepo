@@ -6,7 +6,7 @@ import type { ProjectComposerScope } from "../room/composer-slot.ts";
 import type { PropType } from "vue";
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, useId, vModelSelect, watch, withDirectives } from "vue";
 import { agentManagerApi } from "../agent-manager-client.ts";
-import type { ChainBranch } from "../agent-manager-client.ts";
+import type { BranchSummary } from "../agent-manager-client.ts";
 import { managementApi } from "../api.ts";
 import { usePage } from "../controls.ts";
 import type { Attempt } from "./draft.ts";
@@ -26,7 +26,6 @@ interface SendAttempt extends Attempt {
 interface Member {
   readonly agent_id: string;
   readonly name: string;
-  readonly session_id: string;
 }
 
 function record(input: unknown): input is Record<string, unknown> {
@@ -91,18 +90,18 @@ export default defineComponent({
     const member = computed(() => members.value.find((item) => item.agent_id === recipient.value));
     const defaultBranchId = ref<string | null>(null);
     const agentApi = agentManagerApi(managementApi(props.host));
-    const branches = usePage<ChainBranch>(async (_cursor, signal) => {
+    const branches = usePage<BranchSummary>(async (_cursor, signal) => {
       const target = member.value;
       if (!props.branchSelectionEnabled || !target) return { items: [], next: null, revision: null };
-      const result = await agentApi.branches({
-        project_id: projectId, agent_id: target.agent_id, session_id: target.session_id,
+      const result = await agentApi.roomBranches({
+        project_id: projectId, agent_id: target.agent_id, room_id: roomId,
       }, signal);
-      if (result.delivery?.roomId !== roomId) throw new TypeError("分支的 Room 归属不匹配");
+      if (result.delivery?.roomId !== roomId) throw new TypeError("Room 投递配置不匹配");
       if (!signal.aborted) defaultBranchId.value = result.delivery.defaultBranchId;
       return { items: result.items.filter((item) => !item.archived), next: null, revision: null };
     });
 
-    watch([() => props.branchSelectionEnabled, () => member.value?.session_id], () => {
+    watch([() => props.branchSelectionEnabled, () => member.value?.agent_id], () => {
       defaultBranchId.value = null;
       branches.data.value = { items: [], next: null, revision: null };
       void branches.read();
@@ -156,13 +155,12 @@ export default defineComponent({
           }
           for (const member of input.items as unknown[]) {
             if (!record(member) || typeof member.agent_id !== "string" || typeof member.name !== "string"
-                || typeof member.session_id !== "string"
                 || typeof member.active !== "boolean" || typeof member.archived !== "boolean") {
               throw new TypeError("无法读取 Room 成员");
             }
             if (member.active && !member.archived) {
               current.set(member.agent_id, {
-                agent_id: member.agent_id, name: member.name, session_id: member.session_id,
+                agent_id: member.agent_id, name: member.name,
               });
             }
           }
@@ -223,6 +221,18 @@ export default defineComponent({
               && typeof delivery.turn_id === "string")) {
           throw new TypeError("无法确认 Room 投递回执");
         }
+        const target = receipt.branch_head;
+        if (!record(target) || typeof target.branch_id !== "string"
+            || typeof target.head_node_id !== "string" || !target.head_node_id
+            || !receipt.deliveries.some((delivery: unknown) => record(delivery)
+              && delivery.branch_id === target.branch_id)) {
+          throw new TypeError("无法核对 Core 返回的投递链头");
+        }
+        if (recipient.value === agent_id) {
+          const directory = branches.data.value;
+          branches.data.value = { ...directory, items: directory.items.map((item) =>
+            item.branch_id === target.branch_id ? { ...item, head_node_id: target.head_node_id as string } : item) };
+        }
         confirm(id);
       } catch (error) {
         if (lifetime.signal.aborted || attempt.value?.id !== id) return;
@@ -245,9 +255,7 @@ export default defineComponent({
 
     const defaultTarget = computed(() => {
       const targets = branches.data.value.items;
-      return defaultBranchId.value
-        ? targets.find((item) => item.branch_id === defaultBranchId.value)
-        : targets.find((item) => item.is_main);
+      return targets.find((item) => item.branch_id === defaultBranchId.value);
     });
     const explicitTarget = computed(() =>
       branches.data.value.items.find((item) => item.branch_id === branch.value));
