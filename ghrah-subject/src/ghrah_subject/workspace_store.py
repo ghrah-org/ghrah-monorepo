@@ -38,7 +38,7 @@ def open_workspace(
     db: sqlite3.Connection, project_id: str, *, base: Path, writable: bool = False
 ) -> Iterator[sqlite3.Connection]:
     """打开项目自己的 Workspace 数据库，提交后才切换到项目级记录。"""
-    project = require_project(db, project_id, writable=writable)
+    require_project(db, project_id, writable=writable)
     root = base / project_id
     path = root / FILE
     if any(item.is_symlink() for item in (base, root, path)):
@@ -50,15 +50,18 @@ def open_workspace(
         version = workspace.execute("PRAGMA user_version").fetchone()[0]
         owner = workspace.execute("PRAGMA application_id").fetchone()[0]
         if (owner, version) == (0, 0):
-            _migrate(db, workspace, project_id, project["workspace_revision"])
+            _migrate(db, workspace, project_id)
         elif (owner, version) != (APPLICATION_ID, 1):
             raise SubjectError("STORAGE_UNAVAILABLE", "项目 Workspace 数据版本不兼容")
         yield workspace
 
 
-def _migrate(
-    db: sqlite3.Connection, workspace: sqlite3.Connection, project_id: str, number: int
-) -> None:
+def _migrate(db: sqlite3.Connection, workspace: sqlite3.Connection, project_id: str) -> None:
+    legacy = db.execute(
+        "SELECT workspace_revision FROM projects WHERE project_id = ?", (project_id,)
+    ).fetchone()
+    if legacy is None:
+        raise SubjectError("NOT_FOUND", "项目不存在")
     mounts = db.execute(
         """
         SELECT m.workspace_id, w.path, m.name, m.is_default FROM project_workspaces m
@@ -74,7 +77,7 @@ def _migrate(
     with transaction(workspace):
         for statement in SCHEMA:
             workspace.execute(statement)
-        workspace.execute("INSERT INTO meta VALUES (?)", (number,))
+        workspace.execute("INSERT INTO meta VALUES (?)", (legacy["workspace_revision"],))
         workspace.executemany("INSERT INTO mounts VALUES (?, ?, ?, ?)", mounts)
         workspace.executemany("INSERT INTO requests VALUES (?, ?, ?, ?, ?)", requests)
         workspace.execute(f"PRAGMA application_id = {APPLICATION_ID}")

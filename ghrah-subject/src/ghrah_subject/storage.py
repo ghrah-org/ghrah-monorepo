@@ -4,10 +4,11 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
 from ghrah.persistence.file_lock import file_lock
+
+from .results import SubjectError, Write
 
 APPLICATION_ID = 0x4748504A
 SCHEMA_VERSION = 13
@@ -157,22 +158,6 @@ CREATE TABLE instance_appearance (
 );
 INSERT INTO instance_appearance (singleton) VALUES (1);
 """
-
-
-class SubjectError(ValueError):
-    """可投影到 Scheme 和 Web 接口的领域错误。"""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-@dataclass(frozen=True, slots=True)
-class Write:
-    """应用服务的写入结果与提交事实。"""
-
-    value: dict
-    changed: bool
 
 
 @contextmanager

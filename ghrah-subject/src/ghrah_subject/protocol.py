@@ -190,12 +190,7 @@ class ProjectProtocol:
         candidates = {
             **self.attachments.handlers(),
             **self.appearance.handlers(),
-            "project_list": self._projects.list,
-            "project_create": self._projects.create,
-            "project_get": self._projects.get,
-            "project_update": self._projects.update,
-            "project_archive": self._projects.archive,
-            "project_restore": self._projects.restore,
+            **self._projects.handlers(),
             "room_list": self._rooms.list,
             "room_create": self._rooms.create,
             "room_get": self._rooms.get,
@@ -230,7 +225,7 @@ class ProjectProtocol:
             candidates.update(members.handlers())
             chat = RoomChat(
                 caller,
-                self._projects,
+                self._projects.queries,
                 self._rooms,
                 members,
                 self._agents,
@@ -273,7 +268,7 @@ class ProjectProtocol:
         elif "agent_id" in scope and path.endswith(scope["agent_id"]):
             self._agents.get(**scope)
         elif "project_id" in scope:
-            self._projects.get(project_id=scope["project_id"])
+            self._projects.queries.status(scope["project_id"])
         return allowed
 
     async def invoke(

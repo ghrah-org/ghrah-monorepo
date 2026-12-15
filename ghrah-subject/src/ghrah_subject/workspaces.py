@@ -5,6 +5,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from uuid import uuid4
 
+from .projects import project_queries
 from .storage import SubjectError, Write, once, transaction
 from .validation import (
     PAGE_SIZE,
@@ -47,6 +48,7 @@ class Workspaces:
         if not isinstance(protected, list) or any(not isinstance(root, str) for root in protected):
             raise ValueError("workspace_protected_roots 必须是目录列表")
         self._db = db
+        self._projects = project_queries(db)
         self._project_data_root = project_data_root or project_data_base(db)
         database = Path(db.execute("PRAGMA database_list").fetchone()["file"])
         self.protected = (
@@ -146,10 +148,7 @@ class Workspaces:
     def private_paths(self, project_id: str, mounted: set[Path]) -> tuple[Path, ...]:
         """收集其他项目独占的目录，防止宽挂载间接暴露其子目录。"""
         private = set()
-        for project in self._db.execute(
-            "SELECT project_id FROM projects WHERE project_id != ?", (project_id,)
-        ):
-            other = project["project_id"]
+        for other in self._projects.other_ids(project_id):
             if (self._project_data_root / other / FILE).exists():
                 with self.open(other) as db:
                     private.update(

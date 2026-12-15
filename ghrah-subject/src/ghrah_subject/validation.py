@@ -3,7 +3,7 @@
 import json
 import re
 
-from .storage import SubjectError
+from .results import SubjectError
 
 PAGE_SIZE = 20
 PAGE_BYTES = 38000

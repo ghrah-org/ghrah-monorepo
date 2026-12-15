@@ -10,7 +10,7 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .message_port import call_message_port
-from .projects import Projects
+from .projects import ProjectQueries
 from .room_attachments import RoomAttachments
 from .room_members import RoomMembers
 from .rooms import Rooms
@@ -52,7 +52,7 @@ class RoomChat:
     def __init__(
         self,
         caller: KernelClient,
-        projects: Projects,
+        projects: ProjectQueries,
         rooms: Rooms,
         members: RoomMembers,
         agents: AgentStore,
@@ -84,7 +84,7 @@ class RoomChat:
         blocks: list | None = None,
     ) -> ProviderResult:
         """只允许当前有效的 Room 成员接收新消息，保留历史请求的回执。"""
-        project = self._projects.get(project_id=project_id)
+        project = self._projects.status(project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
         default_branch, active = self._members.chat_target(project_id, room_id, agent_id)
         selected = resource_id(branch_id) if branch_id is not None else default_branch
@@ -198,7 +198,7 @@ class RoomChat:
         detail: dict | None = None,
     ) -> ProviderResult:
         """补充 Room 标题、写入状态和历史收件人名称。"""
-        project = self._projects.get(project_id=project_id)
+        project = self._projects.status(project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
         response = await call_message_port(
             self._caller,
@@ -240,7 +240,7 @@ class RoomChat:
         self, context: ProviderContext, /, *, project_id: str, room_id: str
     ) -> ProviderResult:
         """校验 Room 可写，再归档较早的聊天记录。"""
-        project = self._projects.get(project_id=project_id)
+        project = self._projects.status(project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
         if project["archived"] or room["archived"]:
             raise SubjectError("ROOM_READ_ONLY", "此 Room 只读")
@@ -267,7 +267,7 @@ class RoomChat:
         """核对项目、Room 与有效成员后，向 Core 提交原请求的答复。"""
         if not self._human_input_enabled:
             raise SubjectError("ACCESS_DENIED", "此发行版未开放人类输入答复")
-        project = self._projects.get(project_id=project_id)
+        project = self._projects.status(project_id)
         room = self._rooms.get(project_id=project_id, room_id=room_id)
         _, active = self._members.chat_target(project_id, room_id, agent_id)
         if not active or project["archived"] or room["archived"]:

@@ -8,7 +8,8 @@ from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 from .agent_store import AgentStore
 from .projects import require_project
-from .storage import SubjectError, transaction
+from .results import StorageError, SubjectError
+from .storage import transaction
 from .validation import revision
 from .workspaces import Workspaces
 
@@ -98,5 +99,5 @@ class AgentDeletions:
         self._after = row["agent_id"]
         try:
             await self._continue(row["project_id"], row["agent_id"])
-        except (ProviderFault, SubjectError, sqlite3.Error) as exc:
+        except (ProviderFault, SubjectError, StorageError, sqlite3.Error) as exc:
             _LOG.debug("Agent 删除等待重试：%s", exc)

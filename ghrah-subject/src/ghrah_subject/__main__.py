@@ -35,9 +35,10 @@ from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
 from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
+from .results import StorageError, SubjectError, Write
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
-from .storage import SubjectError, Write, open_database
+from .storage import open_database
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
@@ -305,6 +306,10 @@ async def run() -> None:
                         raise SubjectError("ACCESS_DENIED", "调用者没有此资源的动作许可")
                 except SubjectError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
+                except StorageError as exc:
+                    raise ProviderFault(
+                        "STORAGE_UNAVAILABLE", str(exc), effect="NO_EFFECT"
+                    ) from exc
                 return {
                     "result": "opened",
                     "provider_object_id": resource,
@@ -459,7 +464,7 @@ async def run() -> None:
                     raise ProviderFault(code, str(exc), effect="NO_EFFECT") from exc
                 except SubjectError as exc:
                     raise ProviderFault(exc.code, str(exc), effect="NO_EFFECT") from exc
-                except sqlite3.Error as exc:
+                except (StorageError, sqlite3.Error) as exc:
                     raise ProviderFault("STORAGE_UNAVAILABLE", "项目数据操作失败") from exc
                 if action == BRANCH_CONFIGURATION:
                     result = {**result, "tool_selection_editable": can_bind_tools(context)}
