@@ -4,21 +4,19 @@ import base64
 import re
 from contextlib import suppress
 
-from aiohttp import BodyPartReader, web
+from aiohttp import BodyPartReader, MultipartReader, web
 
 from .forward import ForwardError, invoke
-from .registration import Route
+from .registration import Route, UploadRoute
 from .registry import Publication, Registry
 
 CHUNK_BYTES = 32 << 10
 
 
-async def upload(
-    request: web.Request, registry: Registry, publication: Publication, route: Route
-) -> object:
-    """转交文件名、块与提交动作，上传失败时取消会话。"""
-    config, handle = route.upload, publication.handle
-    assert config is not None and handle is not None
+async def _read_file(
+    request: web.Request, config: UploadRoute
+) -> tuple[MultipartReader, BodyPartReader, dict[str, str]]:
+    """先校验请求和单文件元数据，再允许创建组件上传会话。"""
     if request.content_type != "multipart/form-data":
         raise ForwardError("UNSUPPORTED_ARCHIVE")
     if request.content_length is not None and request.content_length > config.max_bytes + 8192:
@@ -31,17 +29,28 @@ async def upload(
     if not isinstance(part, BodyPartReader) or part.name != "file" or not part.filename:
         raise ForwardError("INVALID_ARGUMENT")
 
-    def ensure_live() -> None:
-        current = registry.route(request.method, request.path)
-        if current is None or current[0] is not publication or current[1] is not route:
-            raise ForwardError("ROUTE_UNAVAILABLE")
-
     arguments = {"filename": part.filename}
     if config.requires_upload_token:
         tokens = request.query.getall("upload_token", [])
         if len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{32}", tokens[0]):
             raise ForwardError("INVALID_ARGUMENT")
         arguments["upload_token"] = tokens[0]
+    return parts, part, arguments
+
+
+async def upload(
+    request: web.Request, registry: Registry, publication: Publication, route: Route
+) -> object:
+    """转交文件名、块与提交动作，上传失败时取消会话。"""
+    config, handle = route.upload, publication.handle
+    assert config is not None and handle is not None
+    parts, part, arguments = await _read_file(request, config)
+
+    def ensure_live() -> None:
+        current = registry.route(request.method, request.path)
+        if current is None or current[0] is not publication or current[1] is not route:
+            raise ForwardError("ROUTE_UNAVAILABLE")
+
     ensure_live()
     receipt = await invoke(registry.caller, handle, route.action, arguments)
     if not isinstance(receipt, dict) or not isinstance(receipt.get("upload_id"), str):
