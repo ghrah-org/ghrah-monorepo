@@ -10,7 +10,7 @@ from pathlib import Path
 from ghrah.persistence.file_lock import file_lock
 
 APPLICATION_ID = 0x4748504A
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 13
 SCHEMA = """
 CREATE TABLE projects (
     project_id TEXT PRIMARY KEY,
@@ -72,13 +72,12 @@ AGENT_SCHEMA = """
 CREATE TABLE project_agents (
     agent_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(project_id),
-    template_id TEXT,
-    template_revision INTEGER,
+    template_id TEXT NOT NULL,
+    template_revision INTEGER NOT NULL,
     name TEXT NOT NULL,
     description TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 0,
     archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
-    CHECK ((template_id IS NULL) = (template_revision IS NULL)),
     FOREIGN KEY (template_id, template_revision)
         REFERENCES agent_template_revisions(template_id, revision)
 );

@@ -7,7 +7,7 @@ type AbilityKey = {
   member: string;
 };
 export type AbilityRef = AbilityKey & { kind: AbilityKind; default_binding?: string | null };
-export type AbilityRequirement = "conversation_model" | "branch_context";
+export type AbilityRequirement = "conversation_model";
 export type AbilityChoice = AbilityRef & {
   description: string;
   requirement: AbilityRequirement | null;
@@ -104,7 +104,7 @@ function abilityChoice(value: unknown): AbilityChoice {
   const item = record(value);
   const ref = ability(item);
   const requirement = item.requirement ?? null;
-  if (requirement !== null && (ref.kind !== "operation" || (requirement !== "conversation_model" && requirement !== "branch_context"))) {
+  if (requirement !== null && (ref.kind !== "operation" || requirement !== "conversation_model")) {
     throw new TypeError("能力前置条件无效");
   }
   const declarable = item.declarable === true;
@@ -167,7 +167,7 @@ export function templatesApi(host: ObserverHost) {
     endpoints: (signal: AbortSignal) => allPages<string, string>(async (next) =>
       page(await call("endpoints", { cursor: next }, signal), string, string)),
     choices: (signal: AbortSignal) => allPages<AbilityChoice, AbilityKey>(async (next) =>
-      page(await host.request("/api/subject/project/ability-choices", "POST", {
+      page(await host.request("/api/core/ability/catalog-list", "POST", {
         body: { cursor: next }, signal,
       }), abilityChoice, (value) => {
         const data = record(value);

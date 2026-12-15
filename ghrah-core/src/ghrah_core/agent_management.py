@@ -17,9 +17,7 @@ from .model import ChatExecution, ChatModel
 
 ACTIONS = (
     "agent_create",
-    "agent_assembly_create",
     "agent_get",
-    "agent_members",
     "agent_configure",
     "agent_execution_configure",
     "agent_branch_create",
@@ -48,7 +46,6 @@ class AgentProvider:
         self._model_name = model_name
         self._handlers = {
             "agent_get": self._get,
-            "agent_members": management.members,
             "agent_configure": self._configure,
             "agent_execution_configure": management.configure_execution,
             "agent_branch_create": core.contexts.create_branch,
@@ -66,15 +63,8 @@ class AgentProvider:
         if not isinstance(arguments, dict):
             raise CoreError("INVALID_ARGUMENT", "Agent 请求参数无效")
         create = action == "agent_create"
-        assemble = action == "agent_assembly_create"
-        handler = (
-            self._management.create
-            if create
-            else self._management.create_assembly
-            if assemble
-            else self._handlers[action]
-        )
-        positional = (principal,) if create or assemble else ()
+        handler = self._management.create if create else self._handlers[action]
+        positional = (principal,) if create else ()
         try:
             signature(handler).bind(*positional, **arguments)
         except TypeError as exc:
@@ -91,9 +81,7 @@ class AgentProvider:
                 and "ability_bind" not in permissions
             ):
                 raise CoreError("ACCESS_DENIED", "初始别名需要能力绑定权限")
-        if assemble and arguments.get("members") and "ability_grant" not in permissions:
-            raise CoreError("ACCESS_DENIED", "装配授权需要能力授予权限")
-        if not create and not assemble:
+        if not create:
             self._core.agents.require_owner(principal, arguments["agent_id"])
         if action == "agent_stop":
             value, changed = await self._stop(**arguments)

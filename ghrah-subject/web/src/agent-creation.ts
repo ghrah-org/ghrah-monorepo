@@ -1,16 +1,10 @@
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
+import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import type { Arguments } from "./api.ts";
-import { assemblyRequest } from "./agent-assembly.ts";
 import { fieldValue, notice, submit } from "./controls.ts";
-import type { AbilityChoice } from "./template-client.ts";
-import { memberKey, templatesApi } from "./template-client.ts";
-
-const requirementLabels = {
-  conversation_model: "需要对话模型",
-  branch_context: "需要分支上下文",
-} as const;
+import type { AbilityRef, Template, TemplateCursor, TemplateSummary } from "./template-client.ts";
+import { identity, memberKey, templatesApi } from "./template-client.ts";
 
 export const AgentCreation = defineComponent({
   props: {
@@ -21,52 +15,122 @@ export const AgentCreation = defineComponent({
   setup(props) {
     const api = templatesApi(props.host);
     const lifetime = new AbortController();
-    const available = shallowRef<AbilityChoice[] | null>(null);
+    let selection: AbortController | undefined;
+    const templates = shallowRef<TemplateSummary[]>([]);
+    const revisions = shallowRef<TemplateSummary[]>([]);
+    const selected = ref("");
+    const version = ref("");
+    const snapshot = shallowRef<Template | null>(null);
+    const available = shallowRef<Set<string> | null>(null);
     const chosen = shallowRef(new Set<string>());
+    const aliases = shallowRef(new Map<string, string>());
     const name = ref("");
     const description = ref("");
     const error = ref("");
     const loading = ref(true);
 
-    async function loadCatalog() {
-      loading.value = true;
-      error.value = "";
+    onMounted(async () => {
+      try {
+        const records = [];
+        let cursor: TemplateCursor | null = null;
+        do {
+          const page = await api.list("", false, false, cursor, lifetime.signal);
+          records.push(...page.items);
+          cursor = page.next;
+        } while (cursor !== null);
+        templates.value = records;
+      } catch {
+        if (!lifetime.signal.aborted) error.value = "无法读取 Agent 模板。";
+      } finally {
+        loading.value = false;
+      }
       try {
         const result = await api.choices(lifetime.signal);
-        if (!lifetime.signal.aborted) available.value = result;
+        if (!lifetime.signal.aborted) available.value = new Set(result.map(memberKey));
       } catch {
-        if (!lifetime.signal.aborted) {
-          available.value = null;
-          error.value = "无法读取能力目录，请重试。";
-        }
-      } finally {
-        if (!lifetime.signal.aborted) loading.value = false;
+        // 目录读取失败时保留原行为：由创建请求返回权威校验结果。
       }
+    });
+    onUnmounted(() => { lifetime.abort(); selection?.abort(); });
+
+    function stale(item: AbilityRef) {
+      return available.value !== null && !available.value.has(memberKey(item));
     }
 
-    onMounted(() => { void loadCatalog(); });
-    onUnmounted(() => { lifetime.abort(); });
-
-    function capabilityLabel(item: AbilityChoice) {
-      const kind = item.kind === "skill" ? "技能" : "操作";
-      const requirement = item.requirement === null ? "" : ` · ${requirementLabels[item.requirement]}`;
-      return `${item.version} · ${kind}${requirement}`;
-    }
+    watch(selected, async (template_id) => {
+      selection?.abort();
+      revisions.value = [];
+      snapshot.value = null;
+      version.value = "";
+      if (!template_id) return;
+      const request = new AbortController();
+      selection = request;
+      error.value = "";
+      try {
+        const records = await api.revisions(template_id, request.signal);
+        if (request.signal.aborted) return;
+        revisions.value = records;
+        version.value = String(records.find((item) => item.is_latest)?.revision ?? "");
+      } catch {
+        if (!request.signal.aborted) error.value = "无法读取模板修订。";
+      }
+    });
+    watch(version, async (revision) => {
+      snapshot.value = null;
+      chosen.value = new Set();
+      aliases.value = new Map();
+      if (!revision) return;
+      selection?.abort();
+      const request = new AbortController();
+      selection = request;
+      try {
+        const record = await api.get({ template_id: selected.value, revision: Number(revision) }, request.signal);
+        if (!request.signal.aborted) {
+          name.value = record.title || record.name;
+          description.value = record.description;
+          chosen.value = new Set(record.abilities.filter((item) => !stale(item)).map(memberKey));
+          aliases.value = new Map(record.abilities.flatMap((item) =>
+            item.default_binding != null && !stale(item) ? [[memberKey(item), item.default_binding]] : [],
+          ));
+          snapshot.value = record;
+        }
+      } catch {
+        if (!request.signal.aborted) error.value = "无法读取指定模板修订。";
+      }
+    });
 
     return () => {
-      const catalog = available.value;
+      const config = snapshot.value;
+      const missing = config ? config.abilities.filter(stale) : [];
       return h("div", { class: "project-agent-create" }, [
         notice(error.value),
-        loading.value && h("p", { class: "project-agent-create-status", role: "status" }, "正在读取能力目录…"),
-        !loading.value && catalog === null && h("button", {
-          type: "button", class: "project-agent-create-retry", disabled: loading.value,
-          onClick: () => { void loadCatalog(); },
-        }, "重新读取能力目录"),
-        catalog && h("form", {
-          onSubmit: (event: Event) => submit(event, (data) => props.create(
-            assemblyRequest(fieldValue(data, "name"), fieldValue(data, "description"), catalog, chosen.value),
-          )),
+        h("label", ["Agent 模板", h("select", {
+          value: selected.value, disabled: loading.value || props.busy,
+          onChange: (event: Event) => { selected.value = (event.target as HTMLSelectElement).value; },
         }, [
+          h("option", { value: "" }, loading.value ? "正在读取模板" : "选择模板"),
+          ...templates.value.map((item) => h("option", { value: item.template_id }, item.title || identity(item))),
+        ])]),
+        h("label", ["模板修订", h("select", {
+          value: version.value, disabled: !revisions.value.length || props.busy,
+          onChange: (event: Event) => { version.value = (event.target as HTMLSelectElement).value; },
+        }, revisions.value.map((item) => h("option", { value: String(item.revision) }, "v" + item.revision)))]),
+        config && h("form", { key: config.template_id + ":" + config.revision,
+          onSubmit: (event: Event) => submit(event, (data) => props.create({
+            template_id: config.template_id, template_revision: config.revision,
+            name: fieldValue(data, "name"), description: fieldValue(data, "description"),
+            abilities: config.abilities
+              .filter((item) => chosen.value.has(memberKey(item)) && !stale(item))
+              .map((item) => {
+                const alias = aliases.value.get(memberKey(item));
+                return alias === undefined ? item : { ...item, default_binding: alias };
+              }),
+          })),
+        }, [
+          missing.length > 0 && notice(
+            "模板修订引用了当前目录中已不存在的成员，创建时会跳过：" +
+              missing.map((item) => `${item.package}.${item.member}（${item.version}）`).join("、"),
+          ),
           h("label", ["Agent 名称", h("input", {
             name: "name", required: true, value: name.value,
             onInput: (event: Event) => { name.value = (event.currentTarget as HTMLInputElement).value; },
@@ -76,33 +140,36 @@ export const AgentCreation = defineComponent({
             onInput: (event: Event) => { description.value = (event.currentTarget as HTMLInputElement).value; },
           })]),
           h("fieldset", { disabled: props.busy }, [
-            h("legend", `选择能力（已选 ${chosen.value.size} 项）`),
-            h("p", catalog.length
-              ? "选择此 Agent 可使用的能力。所选版本与成员配置将原样记入装配快照。"
-              : "当前目录没有可用于装配的能力。"),
-            ...catalog.map((item) => {
+            h("legend", "启用能力"),
+            !!config.abilities.length && h("p", "已选用模板的能力和默认工具，可按需减少能力或调整工具名。"),
+            !config.abilities.length && h("span", "此修订未配置能力。"),
+            ...config.abilities.map((item) => {
               const key = memberKey(item);
-              const checked = chosen.value.has(key);
-              return h("div", { key, class: checked ? "is-selected" : undefined }, [
-                h("label", { title: item.description }, [
-                  h("input", {
-                    type: "checkbox", checked, disabled: props.busy,
-                    onChange: (event: Event) => {
-                      const next = new Set(chosen.value);
-                      if ((event.target as HTMLInputElement).checked) next.add(key);
-                      else next.delete(key);
-                      chosen.value = next;
-                    },
-                  }),
-                  h("span", { class: "project-agent-create-member" }, [
-                    h("strong", `${item.package}.${item.member} (${item.version})`),
-                    h("small", capabilityLabel(item)),
-                  ]),
-                ]),
-              ]);
+              return h("div", { key }, [h("label", [
+                h("input", {
+                  type: "checkbox", checked: chosen.value.has(key) && !stale(item),
+                  disabled: stale(item) || props.busy,
+                  onChange: (event: Event) => {
+                    const next = new Set(chosen.value);
+                    if ((event.target as HTMLInputElement).checked) next.add(key);
+                    else next.delete(key);
+                    chosen.value = next;
+                  },
+                }),
+                `${item.package}.${item.member} (${item.version})` + (stale(item) ? " · 当前目录不可用" : ""),
+              ]),
+              chosen.value.has(key) && aliases.value.has(key) && !stale(item) && h("label", [
+                "默认工具名 " + item.member,
+                h("input", {
+                  value: aliases.value.get(key), required: true, pattern: "[A-Za-z0-9_\\-]{1,64}",
+                  onInput: (event: Event) => {
+                    aliases.value = new Map(aliases.value).set(key, (event.currentTarget as HTMLInputElement).value);
+                  },
+                }),
+              ])]);
             }),
           ]),
-          h("button", { type: "submit", disabled: props.busy || chosen.value.size === 0 }, "创建 Agent"),
+          h("button", { type: "submit", disabled: props.busy }, "创建 Agent"),
         ]),
       ]);
     };

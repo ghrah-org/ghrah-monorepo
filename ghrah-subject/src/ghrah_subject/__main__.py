@@ -31,7 +31,6 @@ from .agent_deletion import DELETE
 from .agent_manager_contract import manager_browser_grants
 from .agent_runtime.endpoint_options import endpoint_profile
 from .config import SubjectConfig
-from .project_agent_assembly import ASSEMBLY_ACTIONS
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import BASE_BROWSER_ACTIONS, TURN_ADMISSION
 from .project_agents import USAGE as AGENT_USAGE
@@ -117,7 +116,7 @@ async def run() -> None:
                 or not agent_catalog.startswith("/")
             ):
                 raise ValueError("Project Agent 控制通道或 Core Scheme 配置无效")
-            browser_actions.extend((*BASE_BROWSER_ACTIONS, *ROOM_MEMBER_ACTIONS, *ASSEMBLY_ACTIONS))
+            browser_actions.extend((*BASE_BROWSER_ACTIONS, *ROOM_MEMBER_ACTIONS))
         template_management = config.get("template_management", False)
         if type(template_management) is not bool:
             raise ValueError("template_management 必须是布尔值")

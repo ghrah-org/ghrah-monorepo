@@ -196,11 +196,9 @@ class TurnExecutor:
         if claim.checkpoint is not None:
             return ExecutionCheckpoint.decode(claim.checkpoint)
         config = claim.configuration.configuration
-        system = config.system_prompt
-        skills = self._abilities.assembly_skill_context(claim.run.agent_id)
-        if skills:
-            system = f"{system}\n\n# 装配技能\n\n{skills}" if system else f"# 装配技能\n\n{skills}"
-        inputs: list[ModelInput] = [Message("system", system)] if system else []
+        inputs: list[ModelInput] = (
+            [Message("system", config.system_prompt)] if config.system_prompt else []
+        )
         start = len(inputs)
         inputs.extend(self._messages.context(claim))
         history = (start, len(inputs))

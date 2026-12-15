@@ -33,7 +33,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 40
+SCHEMA_VERSION = 38
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -108,8 +108,7 @@ SCHEMA = (
         config_revision INTEGER NOT NULL DEFAULT 0,
         {_MODEL_OPTIONS},
         {ITERATIONS},
-        {TIMEOUT},
-        members TEXT CHECK (members IS NULL OR json_valid(members))
+        {TIMEOUT}
     )
     """,
     """

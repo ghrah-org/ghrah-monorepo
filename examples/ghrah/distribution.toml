@@ -197,8 +197,7 @@ reason = "保留 v0.3.0 既有服务和 Observer 发布许可"
 subject = "subject"
 resource = "core-abilities"
 actions = [
-    "catalog_list", "agent_create", "agent_assembly_create", "agent_get", "agent_members",
-    "agent_configure",
+    "catalog_list", "agent_create", "agent_get", "agent_configure",
     "agent_retire", "project_agent_branch_default", "room_message_append", "room_transcript_read",
     "room_history_archive", "room_branch_check", "room_input_respond", "project_agent_usage",
     "project_agent_branch_directory", "project_agent_chain_branches",

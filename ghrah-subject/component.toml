@@ -40,7 +40,6 @@ actions = [
     "project_agent_branch_compact", "project_agent_branch_compaction_status",
     "project_agent_branch_create", "project_agent_branch_directory", "project_agent_branch_transcript",
     "project_agent_turn_admission",
-    "project_agent_assembly_create", "project_agent_members",
     "room_member_list", "room_member_add", "room_member_remove",
     "room_chat_send", "room_chat_read", "room_member_set_default_branch", "room_chat_archive_history",
     "room_human_input_respond",

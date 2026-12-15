@@ -163,7 +163,7 @@ actions = [
     "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
     "workspace_update", "workspace_detach", "ability_choices",
     "workspace_agent_get", "workspace_agent_configure",
-    "project_agent_list", "project_agent_create", "project_agent_assembly_create", "project_agent_members", "project_agent_get", "project_agent_update",
+    "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
     "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
     "project_agent_delete",
     "project_agent_usage",
@@ -184,7 +184,7 @@ actions = [
 [[access]]
 subject = "subject"
 resource = "core-abilities"
-actions = ["catalog_list", "agent_create", "agent_assembly_create", "agent_get", "agent_members", "agent_configure", "agent_retire",
+actions = ["catalog_list", "agent_create", "agent_get", "agent_configure", "agent_retire",
     "project_agent_branch_default", "room_message_append", "room_transcript_read", "room_history_archive",
     "room_branch_check", "room_input_respond", "project_agent_usage",
     "project_agent_branch_directory",
