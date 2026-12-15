@@ -89,7 +89,10 @@ async def test_real_scheme_targets_scope_actions_and_survive_service_restart(tmp
         template = await observer.call(
             template_handle,
             "template_create",
-            {"request_id": "template", "config": {"namespace": "demo", "name": "template"}},
+            {
+                "request_id": "template",
+                "config": {"metadata": {"namespace": "demo", "name": "template"}},
+            },
         )
         await manager.disable("subject")
         with pytest.raises(RemoteError):

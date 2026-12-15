@@ -34,12 +34,26 @@ def test_template_defaults_can_be_narrowed_renamed_and_replayed(tmp_path):
                 "creator",
                 request_id="t",
                 config={
-                    "namespace": "demo",
-                    "name": "agent",
-                    "abilities": [
-                        {**info, "default_binding": "branch_info"},
-                        {**ask, "default_binding": "ask"},
+                    "metadata": {"namespace": "demo", "name": "agent"},
+                    "available_members": [
+                        {
+                            "namespace": "ghrah",
+                            "name": "core",
+                            "member": "ghrah.core.branch_info",
+                            "type": "operation",
+                            "version": "0.1.0",
+                            "ability_type": "external",
+                        },
+                        {
+                            "namespace": "ghrah",
+                            "name": "human_input",
+                            "member": "ghrah.human_input.ask",
+                            "type": "operation",
+                            "version": "0.1.0",
+                            "ability_type": "external",
+                        },
                     ],
+                    "permission_request": {"auto_approve": ["branch_info"]},
                 },
             )
             .value
@@ -125,10 +139,18 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             "creator",
             request_id="t",
             config={
-                "namespace": "demo",
-                "name": "agent",
-                "system_prompt": "旧修订",
-                "abilities": [selected],
+                "metadata": {"namespace": "demo", "name": "agent"},
+                "prompt": {"system_prompt": "旧修订"},
+                "available_members": [
+                    {
+                        "namespace": "ghrah",
+                        "name": "core",
+                        "member": "ghrah.core.end_task",
+                        "type": "operation",
+                        "version": "0.1.0",
+                        "ability_type": "external",
+                    }
+                ],
             },
         ).value
         args = "creator", "one", project_id, version["template_id"], 1, "项目 Agent", "", [selected]

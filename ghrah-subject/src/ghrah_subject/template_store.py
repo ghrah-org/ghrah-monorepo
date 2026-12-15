@@ -1,4 +1,4 @@
-"""实例级 Agent 模板的修订、归档及分页读面。"""
+"""实例级 Agent 模板的单表快照、归档及分页读面。"""
 
 import json
 import sqlite3
@@ -8,49 +8,83 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from .storage import SubjectError, Write, once, transaction
-from .template_models import AbilityReference, TemplateContent, TemplateCreate
+from .template_models import (
+    TEMPLATE_FORMAT,
+    AgentTemplateConfig,
+    AgentTemplateCreateRequest,
+    AgentTemplateUpdateRequest,
+)
 from .validation import PAGE_SIZE, page, request_key, resource_id, revision, revision_number, text
 
+_COLUMNS = (
+    "metadata",
+    "model",
+    "prompt",
+    "context_policy",
+    "available_members",
+    "permission_request",
+    "path_request",
+)
+_REPLACE_GROUPS = _COLUMNS[1:]
 _SELECT = """
-SELECT t.template_id, t.namespace, t.name, t.latest_revision, t.archived_at,
-       r.revision, r.config, r.created_at
-FROM agent_templates AS t JOIN agent_template_revisions AS r USING (template_id)
+SELECT template_id, revision, is_latest, format, metadata, model, prompt,
+       context_policy, available_members, permission_request, path_request,
+       reference_count, created_at, updated_at, archived_at
+FROM agent_templates
 """
 
 
-def _view(row: sqlite3.Row, *, summary: bool = False) -> dict:
-    config = json.loads(row["config"])
-    if summary:
-        config = {key: config[key] for key in ("title", "tags", "deprecated")}
-    else:
-        config["abilities"] = [
-            AbilityReference.model_validate(item).model_dump() for item in config["abilities"]
-        ]
-    return {
-        "template_id": row["template_id"],
-        "namespace": row["namespace"],
-        "name": row["name"],
-        "revision": row["revision"],
-        "is_latest": row["revision"] == row["latest_revision"],
-        "created_at": row["created_at"],
-        "archived_at": row["archived_at"],
-        **config,
-    }
-
-
-def _validated(model: type[TemplateContent], source: dict) -> TemplateContent:
-    try:
-        return model.model_validate(source)
-    except (ValidationError, UnicodeError) as exc:
-        raise SubjectError("INVALID_ARGUMENT", "模板身份或配置无效") from exc
+def _encoded(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _view(row: sqlite3.Row, *, summary: bool = False) -> dict:
+    config = AgentTemplateConfig.model_validate(
+        {column: json.loads(row[column]) for column in _COLUMNS}
+    )
+    document = config.document()
+    if summary:
+        document["metadata"] = {
+            key: document["metadata"][key] for key in ("title", "tags", "deprecated")
+        }
+    return {
+        "format": row["format"],
+        "template_id": row["template_id"],
+        "revision": row["revision"],
+        "is_latest": bool(row["is_latest"]),
+        **document,
+        "reference_count": row["reference_count"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "archived_at": row["archived_at"],
+    }
+
+
+def _validated[
+    Model: (AgentTemplateConfig, AgentTemplateCreateRequest, AgentTemplateUpdateRequest)
+](model: type[Model], source: dict) -> Model:
+    try:
+        return model.model_validate(source)
+    except (ValidationError, UnicodeError, TypeError, ValueError) as exc:
+        raise SubjectError("INVALID_ARGUMENT", "模板身份或配置无效") from exc
+
+
+def _create_config(request: AgentTemplateCreateRequest) -> AgentTemplateConfig:
+    source: dict = {"metadata": request.metadata}
+    for group in _REPLACE_GROUPS:
+        value = getattr(request, group)
+        if value is None:
+            value = [] if group in {"available_members", "path_request"} else {}
+        source[group] = value
+    return _validated(AgentTemplateConfig, source)
 
 
 class Templates:
-    """使用 Subject 现有连接和写事务管理模板。"""
+    """使用 Subject 现有连接管理模板修订与归档。"""
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
@@ -63,8 +97,14 @@ class Templates:
             if revision > 2**53 - 1:
                 raise SubjectError("INVALID_ARGUMENT", "修订无效")
         row = self._db.execute(
-            _SELECT + " WHERE t.template_id = ? AND r.revision = coalesce(?, t.latest_revision)",
-            (template_id, revision),
+            _SELECT
+            + """
+            WHERE template_id = ?
+              AND revision = coalesce(?, (
+                  SELECT max(revision) FROM agent_templates WHERE template_id = ?
+              ))
+            """,
+            (template_id, revision, template_id),
         ).fetchone()
         if row is None:
             raise SubjectError("NOT_FOUND", "模板或修订不存在")
@@ -87,7 +127,11 @@ class Templates:
             if not isinstance(cursor, dict) or cursor.keys() != {"template_id", "revision"}:
                 raise SubjectError("INVALID_ARGUMENT", "模板游标无效")
             identity = self._db.execute(
-                "SELECT namespace, name FROM agent_templates WHERE template_id = ?",
+                """
+                SELECT json_extract(metadata, '$.namespace'),
+                       json_extract(metadata, '$.name')
+                FROM agent_templates WHERE template_id = ? ORDER BY revision DESC LIMIT 1
+                """,
                 (resource_id(cursor["template_id"]),),
             ).fetchone()
             if identity is None:
@@ -103,16 +147,21 @@ class Templates:
         rows = self._db.execute(
             _SELECT
             + """
-            WHERE ((t.namespace, t.name) > (?, ?)
-                   OR ((t.namespace, t.name) = (?, ?) AND r.revision < ?))
-              AND (? IS NULL OR t.template_id = ?)
-              AND (? OR t.archived_at IS NULL)
-              AND (? OR r.revision = t.latest_revision)
-              AND (? = '' OR instr(lower(t.namespace || '.' || t.name), ?) > 0
-                   OR instr(lower(json_extract(r.config, '$.title')), ?) > 0
-                   OR EXISTS (SELECT 1 FROM json_each(r.config, '$.tags')
+            WHERE ((json_extract(metadata, '$.namespace'), json_extract(metadata, '$.name'))
+                       > (?, ?)
+                   OR ((json_extract(metadata, '$.namespace'), json_extract(metadata, '$.name'))
+                       = (?, ?) AND revision < ?))
+              AND (? IS NULL OR template_id = ?)
+              AND (? OR archived_at IS NULL)
+              AND (? OR is_latest = 1)
+              AND (? = ''
+                   OR instr(lower(json_extract(metadata, '$.namespace') || '.'
+                                  || json_extract(metadata, '$.name')), ?) > 0
+                   OR instr(lower(coalesce(json_extract(metadata, '$.title'), '')), ?) > 0
+                   OR EXISTS (SELECT 1 FROM json_each(metadata, '$.tags')
                               WHERE instr(lower(value), ?) > 0))
-            ORDER BY t.namespace, t.name, r.revision DESC LIMIT ?
+            ORDER BY json_extract(metadata, '$.namespace'),
+                     json_extract(metadata, '$.name'), revision DESC LIMIT ?
             """,
             (
                 namespace,
@@ -148,61 +197,128 @@ class Templates:
         )
 
     def create(self, principal: str, *, request_id: str, config: dict) -> Write:
-        """新建模板及首个修订，重试返回同一次创建的结果。"""
+        """校验七组配置并新建模板修订 1，重试返回首次创建结果。"""
         request_key(request_id)
-        validated = _validated(TemplateCreate, config)
-        assert isinstance(validated, TemplateCreate)
-        payload = validated.model_dump(exclude={"namespace", "name"})
+        if not isinstance(config, dict):
+            raise SubjectError("INVALID_ARGUMENT", "模板配置无效")
+        request = _validated(AgentTemplateCreateRequest, config)
+        snapshot = _create_config(request)
 
         def create() -> dict:
+            metadata = snapshot.metadata
+            existing = self._db.execute(
+                """
+                SELECT 1 FROM agent_templates
+                WHERE json_extract(metadata, '$.namespace') = ?
+                  AND json_extract(metadata, '$.name') = ? LIMIT 1
+                """,
+                (metadata.namespace, metadata.name),
+            ).fetchone()
+            if existing is not None:
+                raise SubjectError("CONFLICT", "同一命名空间下已有此模板名称")
             template_id = uuid4().hex
             try:
-                self._db.execute(
-                    "INSERT INTO agent_templates VALUES (?, ?, ?, 1, NULL)",
-                    (template_id, validated.namespace, validated.name),
-                )
+                return self._insert(template_id, 1, snapshot)
             except sqlite3.IntegrityError as exc:
                 raise SubjectError("CONFLICT", "同一命名空间下已有此模板名称") from exc
-            return self._insert(template_id, 1, payload)
 
         return once(
-            self._db, principal, "template_create", request_id, validated.model_dump(), create
+            self._db,
+            principal,
+            "template_create",
+            request_id,
+            request.model_dump(mode="json"),
+            create,
         )
 
-    def _insert(self, template_id: str, number: int, config: dict) -> dict:
+    def _insert(
+        self,
+        template_id: str,
+        number: int,
+        config: AgentTemplateConfig,
+        *,
+        created_at: str | None = None,
+        updated_at: str | None = None,
+    ) -> dict:
+        document = config.document()
+        now = _now()
+        created = created_at or now
+        updated = updated_at or now
         self._db.execute(
-            "INSERT INTO agent_template_revisions VALUES (?, ?, ?, ?)",
-            (template_id, number, json.dumps(config, ensure_ascii=False), _now()),
+            """
+            INSERT INTO agent_templates
+                (template_id, revision, is_latest, format, metadata, model, prompt,
+                 context_policy, available_members, permission_request, path_request,
+                 reference_count, created_at, updated_at, archived_at)
+            VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL)
+            """,
+            (
+                template_id,
+                number,
+                TEMPLATE_FORMAT,
+                *(_encoded(document[column]) for column in _COLUMNS),
+                created,
+                updated,
+            ),
         )
         return self.get(template_id=template_id)
 
     def update(self, *, template_id: str, expected_revision: int, config: dict) -> Write:
-        """核对最新修订后写入新快照，身份与历史保持可读。"""
+        """核对最新修订后写入新快照，旧行降为历史并保留原有引用计数。"""
         with transaction(self._db):
             latest = self.get(template_id=template_id)
             revision(expected_revision, latest["revision"])
             if latest["archived_at"]:
                 raise SubjectError("CONFLICT", "模板已归档")
-            content = {key: latest[key] for key in TemplateContent.model_fields}
             if not isinstance(config, dict):
                 raise SubjectError("INVALID_ARGUMENT", "模板配置无效")
-            snapshot = _validated(TemplateContent, {**content, **config})
+            patch = _validated(AgentTemplateUpdateRequest, config)
+            document = {column: latest[column] for column in _COLUMNS}
+            metadata = dict(document["metadata"])
+            for name in ("title", "description", "tags", "icon", "deprecated"):
+                value = getattr(patch, name)
+                if value is not None:
+                    metadata[name] = value
+            document["metadata"] = metadata
+            for group in _REPLACE_GROUPS:
+                value = getattr(patch, group)
+                if value is not None:
+                    document[group] = (
+                        [item.model_dump(mode="json") for item in value]
+                        if isinstance(value, list)
+                        else value.model_dump(mode="json")
+                    )
+            snapshot = _validated(AgentTemplateConfig, document)
             number = expected_revision + 1
+            now = _now()
             self._db.execute(
-                "UPDATE agent_templates SET latest_revision = ? WHERE template_id = ?",
-                (number, template_id),
+                """
+                UPDATE agent_templates SET is_latest = 0, updated_at = ?
+                WHERE template_id = ? AND revision = ?
+                """,
+                (now, template_id, expected_revision),
             )
-            return Write(self._insert(template_id, number, snapshot.model_dump()), True)
+            return Write(
+                self._insert(
+                    template_id,
+                    number,
+                    snapshot,
+                    created_at=latest["created_at"],
+                    updated_at=now,
+                ),
+                True,
+            )
 
     def archive(self, *, template_id: str, expected_revision: int) -> Write:
-        """归档整份模板并保留所有快照。"""
+        """归档整份模板，所有历史修订保持可读。"""
         with transaction(self._db):
             latest = self.get(template_id=template_id)
             revision(expected_revision, latest["revision"])
             if latest["archived_at"]:
                 return Write(latest, False)
+            now = _now()
             self._db.execute(
-                "UPDATE agent_templates SET archived_at = ? WHERE template_id = ?",
-                (_now(), template_id),
+                "UPDATE agent_templates SET archived_at = ?, updated_at = ? WHERE template_id = ?",
+                (now, now, template_id),
             )
             return Write(self.get(template_id=template_id), True)
