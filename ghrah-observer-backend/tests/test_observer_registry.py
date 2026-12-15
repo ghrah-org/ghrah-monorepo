@@ -194,3 +194,22 @@ def test_reject_cyclic_node_placements(setup):
                 "second": {"parent": "first", "slot": "body"},
             },
         )
+
+
+async def test_catalog_is_immutable_and_subscription_ends_with_scope(setup):
+    _, registry, context, payload = setup
+    empty = registry.catalog()
+    with registry.changes() as changed:
+        await registry.publish(context, payload)
+        assert changed.is_set()
+        changed.clear()
+        first = registry.catalog()
+        assert first.revision == empty.revision + 1
+        assert not empty.nodes
+        assert first.directory() == registry.snapshot()
+        assert first.nodes[0].component == "first"
+        first.directory()["nodes"].clear()
+        assert registry.catalog() == first
+    await registry.withdraw("domain:1")
+    assert not changed.is_set()
+    assert first.nodes and not registry.catalog().nodes

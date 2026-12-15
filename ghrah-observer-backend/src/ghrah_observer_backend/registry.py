@@ -6,7 +6,8 @@
 
 import asyncio
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import file_digest
 from pathlib import Path
@@ -17,6 +18,7 @@ from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault
 
+from .catalog import Catalog, Node, Parent
 from .registration import Route, check_fields, parse_placements, parse_route, valid_slot
 
 
@@ -65,31 +67,38 @@ class Registry:
         self.descriptions = descriptions or {}
         self.admissions: dict[str, tuple[int, str, bool]] = {}
         self.publications: dict[str, Publication] = {}
-        self.revision = 0
-        self.listeners: set[asyncio.Event] = set()
+        self._revision = 0
+        self._listeners: set[asyncio.Event] = set()
 
-    def snapshot(self, *, publications: bool = False) -> dict:
-        """生成当前可渲染节点，并返回父节点的精确实例身份。"""
+    def catalog(self) -> Catalog:
+        """在一次同步读取中取得可见发布及其精确父链。"""
         nodes = []
         for component in self.publications:
             item = self.visible(component)
             if item is None:
                 continue
-            node = {
-                "id": item.node_id,
-                "owner": item.domain_id,
-                "slot": "main",
-                "module": f"/components/{item.component}/{item.module_asset}",
-            }
-            if (placement := self.placements.get(component)) is not None:
-                parent = self.publications[placement.parent]
-                node.update(
-                    slot=placement.slot, parent={"id": parent.node_id, "owner": parent.domain_id}
+            parent = None
+            slot = "main"
+            if placement := self.placements.get(component):
+                source = self.publications[placement.parent]
+                parent = Parent(source.node_id, source.domain_id)
+                slot = placement.slot
+            nodes.append(
+                Node(
+                    item.node_id,
+                    item.domain_id,
+                    component,
+                    item.publication_id,
+                    f"/components/{component}/{item.module_asset}",
+                    slot,
+                    parent,
                 )
-            if publications:
-                node["publication"] = item.publication_id
-            nodes.append(node)
-        return {"schema": 1, "nodes": nodes}
+            )
+        return Catalog(self._revision, tuple(nodes))
+
+    def snapshot(self) -> dict[str, object]:
+        """提供固定挂载目录，保持原有事件流与 HTTP 接口。"""
+        return self.catalog().directory()
 
     def visible(self, component: str) -> Publication | None:
         """返回发布仍能挂到完整父链上的构件。"""
@@ -104,15 +113,23 @@ class Registry:
         return item
 
     def _notify(self) -> None:
-        self.revision += 1
-        for listener in self.listeners:
+        self._revision += 1
+        for listener in self._listeners:
             listener.set()
 
-    async def snapshots(self) -> AsyncIterator[dict | None]:
-        """先交付当前目录，后续交付变更与保活。"""
+    @contextmanager
+    def changes(self) -> Iterator[asyncio.Event]:
+        """订阅登记变化，允许合并通知，消费者醒来后读取完整目录。"""
         event = asyncio.Event()
-        self.listeners.add(event)
+        self._listeners.add(event)
         try:
+            yield event
+        finally:
+            self._listeners.discard(event)
+
+    async def snapshots(self) -> AsyncIterator[dict[str, object] | None]:
+        """先交付当前目录，后续交付变更与保活。"""
+        with self.changes() as event:
             while True:
                 event.clear()
                 yield self.snapshot()
@@ -121,8 +138,6 @@ class Registry:
                         await asyncio.wait_for(event.wait(), timeout=5)
                     except TimeoutError:
                         yield None
-        finally:
-            self.listeners.discard(event)
 
     def route(self, method: str, path: str) -> tuple[Publication, Route] | None:
         """定位当前可用的精确路由。"""
