@@ -313,9 +313,26 @@ export const templateStyles = `
 
 .template-form-check {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ghrah-ui-space-2, 0.5rem);
   font-size: var(--font-ui-note);
+}
+
+.template-ability-group {
+  display: grid;
+  gap: var(--ghrah-ui-space-2, 0.5rem);
+  padding: var(--ghrah-ui-space-3, 0.75rem);
+  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.template-ability-group h4 {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-ui-note);
+  font-weight: 600;
 }
 
 .template-form-hint {

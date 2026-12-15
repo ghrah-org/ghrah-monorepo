@@ -1,9 +1,9 @@
-import type { ObserverHost, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
+import type { ObserverHost, ObserverJson, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import TemplateAbilities from "./template-abilities.ts";
-import type { AbilityChoice, AbilityRef, Template, TemplateContent } from "./template-client.ts";
-import { errorMessage, memberKey, templatesApi } from "./template-client.ts";
+import type { AbilityChoice, Template, TemplateContent, TemplateMember } from "./template-client.ts";
+import { choiceMember, errorMessage, memberKey, templatesApi } from "./template-client.ts";
 
 const manual = "manual";
 const catalogPrefix = "endpoint:";
@@ -25,12 +25,15 @@ function draft(template: Template | null) {
   return {
     namespace: template?.namespace ?? "", name: template?.name ?? "",
     title: template?.title ?? "", description: template?.description ?? "",
-    tags: template?.tags.join(", ") ?? "", deprecated: template?.deprecated ?? false,
+    icon: template?.icon ?? "", tags: template?.tags.join(", ") ?? "", deprecated: template?.deprecated ?? false,
     endpoint_name: template?.endpoint_name ?? "",
     system_prompt: template?.system_prompt ?? defaultSystemPrompt,
     max_iterations: String(template?.max_iterations ?? -1),
     communication_timeout: String(template?.communication_timeout ?? 300),
-    abilities: template?.abilities.slice() ?? [],
+    available_members: template?.available_members.slice() ?? [],
+    model_overrides: (template?.model_overrides ?? null) as unknown,
+    window: (template?.window ?? null) as unknown,
+    overrides: (template?.overrides ?? null) as unknown,
   };
 }
 
@@ -51,7 +54,6 @@ export default defineComponent({
     const dirty = computed(() => JSON.stringify(form) !== baseline.value);
     const pending = ref(false);
     const ask = ref(false);
-    const rowsValid = ref(true);
     const editor = ref<HTMLElement | null>(null);
     const continueButton = ref<HTMLButtonElement | null>(null);
     const failure = ref("");
@@ -68,7 +70,7 @@ export default defineComponent({
     const canSubmit = computed(() => {
       if (!props.template && (form.namespace.trim() === "" || form.name.trim() === "")) return false;
       if (form.endpoint_name.trim() === "") return false;
-      return rowsValid.value;
+      return true;
     });
 
     watch(dirty, (value) => props.scope.setDirty(value), { flush: "sync" });
@@ -119,20 +121,18 @@ export default defineComponent({
       }
     }
 
-    function choose(ref: AbilityRef, checked: boolean) {
-      const key = memberKey(ref);
-      const next = form.abilities.filter((item) => memberKey(item) !== key);
-      if (checked) {
-        const { package: packageName, version, member, kind } = ref;
-        next.push({ package: packageName, version, member, kind });
+    function choose(choice: AbilityChoice | null, checked: boolean, target: TemplateMember) {
+      const key = memberKey(target);
+      // 同一成员同时只保留一个版本；勾选另一版本会替换旧版本。
+      const next = form.available_members.filter((item) => memberKey(item) !== key && item.member !== target.member);
+      if (checked && choice) {
+        const member = choiceMember(choice);
+        if (member === null) return;
+        next.push(member);
+      } else if (checked) {
+        next.push(target);
       }
-      form.abilities = next;
-    }
-
-    function defaultBinding(ref: AbilityRef, name: string | null) {
-      form.abilities = form.abilities.map((item) =>
-        memberKey(item) === memberKey(ref) ? { ...item, default_binding: name } : item,
-      );
+      form.available_members = next;
     }
 
     onMounted(() => {
@@ -158,11 +158,13 @@ export default defineComponent({
       event.preventDefault();
       if (pending.value || ask.value || !canSubmit.value) return;
       const config: TemplateContent = {
-        title: form.title.trim(), description: form.description, deprecated: form.deprecated,
+        title: form.title.trim(), description: form.description, icon: form.icon.trim(), deprecated: form.deprecated,
         tags: form.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
         endpoint_name: form.endpoint_name || null, system_prompt: form.system_prompt,
         max_iterations: Number(form.max_iterations), communication_timeout: Number(form.communication_timeout),
-        abilities: form.abilities,
+        available_members: form.available_members,
+        model_overrides: form.model_overrides as ObserverJson | null, window: form.window as ObserverJson | null,
+        overrides: form.overrides as ObserverJson | null,
       };
       pending.value = true;
       failure.value = "";
@@ -187,7 +189,7 @@ export default defineComponent({
       }
     }
 
-    type Field = Exclude<keyof typeof form, "abilities" | "deprecated">;
+    type Field = Exclude<keyof typeof form, "available_members" | "deprecated" | "model_overrides" | "window" | "overrides">;
     function field(name: Field, label: string, attrs: Record<string, unknown> = {}, hint?: string, multiline = false) {
       return h("label", { class: "template-form-field" }, [
         h("span", label),
@@ -222,7 +224,7 @@ export default defineComponent({
           ]),
           h("form", { class: "template-form", onSubmit: save, inert: ask.value || pending.value }, [
             h("p", { class: "template-form-intro" },
-              "模板是 Agent 的一次性配方：选一个模型端点、写清它要做什么，再勾上它可以用的能力包。"),
+              "模板是 Agent 的一次性配方：选一个模型端点、写清它要做什么，再勾上它可以用的成员。"),
             failure.value && h("p", { class: "templates-alert", role: "alert" }, failure.value),
             h("fieldset", { class: "template-form-group" }, [
               h("legend", "身份"),
@@ -235,6 +237,7 @@ export default defineComponent({
               }, "小写模板名，创建后不可修改。"),
               field("title", "显示标题", { placeholder: "周报助手" }),
               field("description", "说明", { placeholder: "按周汇总进展、生成周报草稿。", rows: 2 }, undefined, true),
+              field("icon", "图标", { placeholder: "例如 📝" }),
               field("tags", "标签", { placeholder: "writing, weekly" }),
               h("label", { class: "template-form-check" }, [
                 h("input", {
@@ -278,13 +281,12 @@ export default defineComponent({
               }, "单次模型调用最长等待多久，超过即中止。"),
             ]),
             h(TemplateAbilities, {
-              choices: choices.value, selected: form.abilities, loading: choicesLoading.value,
-              failure: choiceFailure.value, retry: readChoices, choose, defaultBinding,
-              onValid: (valid: boolean) => { rowsValid.value = valid; },
+              choices: choices.value, selected: form.available_members, loading: choicesLoading.value,
+              failure: choiceFailure.value, retry: readChoices, choose,
             }),
             h("footer", { class: "template-form-actions" }, [
               !canSubmit.value && h("p", { class: "template-form-hint template-form-need" },
-                "保存条件：填好命名空间与名称、选择模型端点，且每个能力包要么勾「整包」，要么至少勾一个 operation 或 skill。"),
+                "保存条件：填好命名空间与名称，并选择模型端点。"),
               h("button", { type: "button", onClick: requestClose }, "取消"),
               h("button", { type: "submit", class: "template-primary", disabled: pending.value || !canSubmit.value },
                 pending.value ? "保存中…" : "保存模板"),

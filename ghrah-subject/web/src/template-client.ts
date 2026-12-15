@@ -15,6 +15,14 @@ export type AbilityChoice = AbilityRef & {
   bindable: boolean;
 };
 export type TemplateCursor = { template_id: string; revision: number };
+export type TemplateMember = {
+  namespace: string;
+  name: string;
+  member: string;
+  type: "operation" | "skill" | "mcp";
+  version: string | null;
+  ability_type: "kernel" | "external";
+};
 export type TemplateSummary = TemplateCursor & {
   namespace: string;
   name: string;
@@ -28,22 +36,32 @@ export type TemplateSummary = TemplateCursor & {
 export type TemplateContent = {
   title: string;
   description: string;
+  icon: string;
   tags: string[];
   deprecated: boolean;
   endpoint_name: string | null;
+  model_overrides: ObserverJson | null;
   system_prompt: string;
   max_iterations: number;
   communication_timeout: number;
-  abilities: AbilityRef[];
+  window: ObserverJson | null;
+  overrides: ObserverJson | null;
+  available_members: TemplateMember[];
 };
 export type Template = TemplateSummary & TemplateContent;
+export type MemberSnapshot = {
+  template_id: string;
+  revision: number;
+  is_latest: boolean;
+  available_members: TemplateMember[];
+};
 
 export function identity(item: TemplateSummary) {
   return item.namespace + "." + item.name;
 }
 
-export function memberKey(ref: AbilityRef) {
-  return JSON.stringify([ref.package, ref.version, ref.member]);
+export function memberKey(item: TemplateMember) {
+  return JSON.stringify([item.member, item.ability_type, item.version]);
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -70,6 +88,11 @@ function nullableString(value: unknown): string | null {
   return value === null ? null : string(value);
 }
 
+function nullableJson(value: unknown): ObserverJson | null {
+  if (value === undefined || value === null) return null;
+  return value as ObserverJson;
+}
+
 function array<T>(value: unknown, decode: (item: unknown) => T): T[] {
   if (!Array.isArray(value)) throw new TypeError("模板列表字段无效");
   return value.map(decode);
@@ -80,11 +103,26 @@ function cursor(value: unknown): TemplateCursor {
   return { template_id: string(item.template_id), revision: number(item.revision) };
 }
 
+function member(value: unknown): TemplateMember {
+  const item = record(value);
+  const type = string(item.type);
+  const abilityType = string(item.ability_type);
+  if (type !== "operation" && type !== "skill" && type !== "mcp") throw new TypeError("模板成员类型无效");
+  if (abilityType !== "kernel" && abilityType !== "external") throw new TypeError("模板成员来源无效");
+  const version = nullableString(item.version);
+  if (abilityType === "kernel" && version !== null) throw new TypeError("内核成员不应携带版本");
+  return {
+    namespace: string(item.namespace), name: string(item.name), member: string(item.member), type,
+    version, ability_type: abilityType,
+  };
+}
+
 function summary(value: unknown): TemplateSummary {
   const item = record(value);
+  const metadata = record(item.metadata);
   return {
-    ...cursor(item), namespace: string(item.namespace), name: string(item.name),
-    title: string(item.title), tags: array(item.tags, string), deprecated: boolean(item.deprecated),
+    ...cursor(item), namespace: string(metadata.namespace), name: string(metadata.name),
+    title: string(metadata.title), tags: array(metadata.tags, string), deprecated: boolean(metadata.deprecated),
     is_latest: boolean(item.is_latest), created_at: string(item.created_at),
     archived_at: nullableString(item.archived_at),
   };
@@ -114,12 +152,39 @@ function abilityChoice(value: unknown): AbilityChoice {
   };
 }
 
+/** 将 Core 目录里的能力成员转换为模板持久化的成员引用；不支持的包名返回 null。 */
+export function choiceMember(choice: AbilityChoice): TemplateMember | null {
+  const full = choice.member.startsWith(choice.package + ".") ? choice.member : choice.package + "." + choice.member;
+  const parts = full.split(".");
+  if (parts.length !== 3 || parts[0] + "." + parts[1] !== choice.package) return null;
+  const namespace = parts[0];
+  const name = parts[1];
+  if (!namespace || !name) return null;
+  if (!/^[a-z][a-z0-9_.]*[a-z0-9]$/.test(namespace) || !/^[a-z][a-z0-9_]*$/.test(name)) return null;
+  return {
+    namespace, name, member: full, type: choice.kind, version: choice.version, ability_type: "external",
+  };
+}
+
 function template(value: unknown): Template {
   const item = record(value);
+  const metadata = record(item.metadata);
+  const model = record(item.model);
+  const prompt = record(item.prompt);
+  const policy = record(item.context_policy);
   return {
-    ...summary(item), description: string(item.description), endpoint_name: nullableString(item.endpoint_name),
-    system_prompt: string(item.system_prompt), max_iterations: number(item.max_iterations),
-    communication_timeout: number(item.communication_timeout), abilities: array(item.abilities, ability),
+    ...summary(item), description: string(metadata.description), icon: string(metadata.icon),
+    endpoint_name: nullableString(model.endpoint_name), model_overrides: nullableJson(model.model_overrides),
+    system_prompt: string(prompt.system_prompt), max_iterations: number(policy.max_iterations),
+    communication_timeout: number(policy.communication_timeout), window: nullableJson(policy.window),
+    overrides: nullableJson(policy.overrides), available_members: array(item.available_members, member),
+  };
+}
+
+function memberSnapshot(value: unknown): MemberSnapshot {
+  const item = record(value);
+  return {
+    ...cursor(item), is_latest: boolean(item.is_latest), available_members: array(item.available_members, member),
   };
 }
 
@@ -155,13 +220,43 @@ export function templatesApi(host: ObserverHost) {
       page(await call("list", { query, include_archived, include_history, cursor: next }, signal), summary, cursor),
     get: async (ref: TemplateCursor, signal: AbortSignal) =>
       template(await call("get", ref, signal)),
+    members: async (ref: TemplateCursor, signal: AbortSignal) =>
+      memberSnapshot(await call("members", ref, signal)),
     revisions: (template_id: string, signal: AbortSignal) =>
       allPages<TemplateSummary, TemplateCursor>(async (next) =>
         page(await call("revisions", { template_id, cursor: next }, signal), summary, cursor)),
     create: async (request_id: string, config: TemplateContent & { namespace: string; name: string }, signal: AbortSignal) =>
-      template(await call("create", { request_id, config }, signal)),
+      template(await call("create", {
+        request_id,
+        config: {
+          metadata: {
+            namespace: config.namespace, name: config.name, title: config.title,
+            description: config.description, tags: config.tags, deprecated: config.deprecated, icon: config.icon,
+          },
+          model: { endpoint_name: config.endpoint_name, model_overrides: config.model_overrides },
+          prompt: { system_prompt: config.system_prompt },
+          context_policy: {
+            max_iterations: config.max_iterations, communication_timeout: config.communication_timeout,
+            window: config.window, overrides: config.overrides,
+          },
+          available_members: config.available_members,
+        },
+      }, signal)),
     update: async (ref: TemplateCursor, config: TemplateContent, signal: AbortSignal) =>
-      template(await call("update", { template_id: ref.template_id, expected_revision: ref.revision, config }, signal)),
+      template(await call("update", {
+        template_id: ref.template_id, expected_revision: ref.revision,
+        config: {
+          title: config.title, description: config.description, tags: config.tags, icon: config.icon,
+          deprecated: config.deprecated,
+          model: { endpoint_name: config.endpoint_name, model_overrides: config.model_overrides },
+          prompt: { system_prompt: config.system_prompt },
+          context_policy: {
+            max_iterations: config.max_iterations, communication_timeout: config.communication_timeout,
+            window: config.window, overrides: config.overrides,
+          },
+          available_members: config.available_members,
+        },
+      }, signal)),
     archive: async (ref: TemplateCursor, signal: AbortSignal) =>
       template(await call("archive", { template_id: ref.template_id, expected_revision: ref.revision }, signal)),
     endpoints: (signal: AbortSignal) => allPages<string, string>(async (next) =>

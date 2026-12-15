@@ -83,7 +83,12 @@ def test_current_database_persists_resources_and_template_revisions(tmp_path):
         with pytest.raises(SubjectError) as stale:
             store.update(template_id=template_id, expected_revision=1, config={"title": "过期"})
         assert stale.value.code == "REVISION_CONFLICT"
-        assert [item["revision"] for item in store.list(query="doc")["items"]] == [2]
+        listed = store.list(query="doc")["items"]
+        assert [item["revision"] for item in listed] == [2]
+        assert {key: listed[0]["metadata"][key] for key in ("namespace", "name")} == {
+            "namespace": "example",
+            "name": "writer",
+        }
         assert store.archive(template_id=template_id, expected_revision=2).changed
         assert not store.archive(template_id=template_id, expected_revision=2).changed
         assert store.list()["items"] == []

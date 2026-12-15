@@ -3,8 +3,12 @@ import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import type { Arguments } from "./api.ts";
 import { fieldValue, notice, submit } from "./controls.ts";
-import type { AbilityRef, Template, TemplateCursor, TemplateSummary } from "./template-client.ts";
-import { identity, memberKey, templatesApi } from "./template-client.ts";
+import type { Template, TemplateCursor, TemplateMember, TemplateSummary } from "./template-client.ts";
+import { choiceMember, identity, memberKey, templatesApi } from "./template-client.ts";
+
+function toolName(member: TemplateMember) {
+  return member.member.split(".").slice(2).join(".");
+}
 
 export const AgentCreation = defineComponent({
   props: {
@@ -46,15 +50,25 @@ export const AgentCreation = defineComponent({
       }
       try {
         const result = await api.choices(lifetime.signal);
-        if (!lifetime.signal.aborted) available.value = new Set(result.map(memberKey));
+        const members = result.flatMap((choice) => {
+          const member = choiceMember(choice);
+          return member ? [memberKey(member)] : [];
+        });
+        if (!lifetime.signal.aborted) available.value = new Set(members);
       } catch {
         // 目录读取失败时保留原行为：由创建请求返回权威校验结果。
       }
     });
     onUnmounted(() => { lifetime.abort(); selection?.abort(); });
 
-    function stale(item: AbilityRef) {
-      return available.value !== null && !available.value.has(memberKey(item));
+    function stale(item: TemplateMember) {
+      return item.ability_type === "external" && available.value !== null && !available.value.has(memberKey(item));
+    }
+    function defaultAliases(members: TemplateMember[]) {
+      return new Map<string, string>(members.flatMap((item) =>
+        item.type !== "skill" && (item.type === "operation" || item.type === "mcp")
+          ? [[memberKey(item), toolName(item)]] : [],
+      ));
     }
 
     watch(selected, async (template_id) => {
@@ -86,12 +100,11 @@ export const AgentCreation = defineComponent({
       try {
         const record = await api.get({ template_id: selected.value, revision: Number(revision) }, request.signal);
         if (!request.signal.aborted) {
+          const members = record.available_members;
           name.value = record.title || record.name;
           description.value = record.description;
-          chosen.value = new Set(record.abilities.filter((item) => !stale(item)).map(memberKey));
-          aliases.value = new Map(record.abilities.flatMap((item) =>
-            item.default_binding != null && !stale(item) ? [[memberKey(item), item.default_binding]] : [],
-          ));
+          chosen.value = new Set(members.filter((item) => !stale(item)).map(memberKey));
+          aliases.value = defaultAliases(members);
           snapshot.value = record;
         }
       } catch {
@@ -101,7 +114,7 @@ export const AgentCreation = defineComponent({
 
     return () => {
       const config = snapshot.value;
-      const missing = config ? config.abilities.filter(stale) : [];
+      const missing = config ? config.available_members.filter(stale) : [];
       return h("div", { class: "project-agent-create" }, [
         notice(error.value),
         h("label", ["Agent 模板", h("select", {
@@ -119,7 +132,7 @@ export const AgentCreation = defineComponent({
           onSubmit: (event: Event) => submit(event, (data) => props.create({
             template_id: config.template_id, template_revision: config.revision,
             name: fieldValue(data, "name"), description: fieldValue(data, "description"),
-            abilities: config.abilities
+            abilities: config.available_members
               .filter((item) => chosen.value.has(memberKey(item)) && !stale(item))
               .map((item) => {
                 const alias = aliases.value.get(memberKey(item));
@@ -129,7 +142,7 @@ export const AgentCreation = defineComponent({
         }, [
           missing.length > 0 && notice(
             "模板修订引用了当前目录中已不存在的成员，创建时会跳过：" +
-              missing.map((item) => `${item.package}.${item.member}（${item.version}）`).join("、"),
+              missing.map((item) => `${item.member}（${item.version ?? "内核"}）`).join("、"),
           ),
           h("label", ["Agent 名称", h("input", {
             name: "name", required: true, value: name.value,
@@ -140,11 +153,12 @@ export const AgentCreation = defineComponent({
             onInput: (event: Event) => { description.value = (event.currentTarget as HTMLInputElement).value; },
           })]),
           h("fieldset", { disabled: props.busy }, [
-            h("legend", "启用能力"),
-            !!config.abilities.length && h("p", "已选用模板的能力和默认工具，可按需减少能力或调整工具名。"),
-            !config.abilities.length && h("span", "此修订未配置能力。"),
-            ...config.abilities.map((item) => {
+            h("legend", "可用成员"),
+            !!config.available_members.length && h("p", "已选用模板的成员，可按需减少成员或调整工具名。"),
+            !config.available_members.length && h("span", "此修订未配置可用成员。"),
+            ...config.available_members.map((item) => {
               const key = memberKey(item);
+              const alias = aliases.value.get(key);
               return h("div", { key }, [h("label", [
                 h("input", {
                   type: "checkbox", checked: chosen.value.has(key) && !stale(item),
@@ -156,12 +170,13 @@ export const AgentCreation = defineComponent({
                     chosen.value = next;
                   },
                 }),
-                `${item.package}.${item.member} (${item.version})` + (stale(item) ? " · 当前目录不可用" : ""),
+                `${item.member} (${item.version ?? "内核"})` + (item.type === "skill" ? " · 技能" : "") +
+                  (stale(item) ? " · 当前目录不可用" : ""),
               ]),
-              chosen.value.has(key) && aliases.value.has(key) && !stale(item) && h("label", [
-                "默认工具名 " + item.member,
+              chosen.value.has(key) && alias !== undefined && !stale(item) && h("label", [
+                "默认工具名 " + toolName(item),
                 h("input", {
-                  value: aliases.value.get(key), required: true, pattern: "[A-Za-z0-9_\\-]{1,64}",
+                  value: alias, required: true, pattern: "[A-Za-z0-9_\\-]{1,64}",
                   onInput: (event: Event) => {
                     aliases.value = new Map(aliases.value).set(key, (event.currentTarget as HTMLInputElement).value);
                   },

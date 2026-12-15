@@ -49,7 +49,8 @@ def _view(row: sqlite3.Row, *, summary: bool = False) -> dict:
     document = config.document()
     if summary:
         document["metadata"] = {
-            key: document["metadata"][key] for key in ("title", "tags", "deprecated")
+            key: document["metadata"][key]
+            for key in ("namespace", "name", "title", "tags", "deprecated")
         }
     return {
         "format": row["format"],
