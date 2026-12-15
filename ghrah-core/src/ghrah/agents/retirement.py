@@ -2,6 +2,7 @@
 
 import sqlite3
 
+from ghrah.agents.instance_store import delete_instance
 from ghrah.errors import CoreError
 from ghrah.persistence.database import transaction
 
@@ -56,5 +57,6 @@ def retire(db: sqlite3.Connection, agent_id: str, *, finish: bool) -> bool:
             "UPDATE agents SET model_endpoint = NULL, system_prompt = '' WHERE agent_id = ?",
             (agent_id,),
         )
+        delete_instance(db, agent_id)
         db.execute("UPDATE retired_agents SET finished = 1 WHERE agent_id = ?", (agent_id,))
         return True

@@ -2,6 +2,9 @@
 
 import sqlite3
 
+from ghrah.agents.instance_store import SCHEMA as INSTANCE_SCHEMA
+from ghrah.agents.instance_store import SCHEMA_COMPONENT
+from ghrah.agents.instance_store import SCHEMA_VERSION as INSTANCE_VERSION
 from ghrah.agents.retirement import SCHEMA as AGENT_RETIREMENT_SCHEMA
 from ghrah.communication.managed_messages import MANAGED_MESSAGE_SCHEMA
 from ghrah.communication.room_history import ROOM_HISTORY_SCHEMA
@@ -33,7 +36,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -203,6 +206,9 @@ SCHEMA = (
     MANAGED_MESSAGE_SCHEMA,
     *HUMAN_INPUT_SCHEMA,
     AGENT_RETIREMENT_SCHEMA,
+    *INSTANCE_SCHEMA,
+    f"""INSERT INTO agent_schema_versions (component, version)
+        VALUES ('{SCHEMA_COMPONENT}', {INSTANCE_VERSION})""",
 )
 
 

@@ -1,11 +1,13 @@
 """Agent 身份、配置和运行实例的通用管理。"""
 
 from dataclasses import asdict
+from functools import partial
 
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.agents.creation_policy import CreationPolicy
 from ghrah.agents.directory import AgentRun, AgentTemplate
 from ghrah.agents.execution_policy import SlotLimits
+from ghrah.agents.instance_store import record_created_instance
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.scheduler import AgentScheduler, RunExecution
 from ghrah.communication.records import TurnRecord
@@ -81,6 +83,7 @@ class AgentManagement:
             model_options=options,
             members=lambda: policy.require_members(self._library),
             bind_defaults=lambda agent: policy.bind(self._core.abilities, agent),
+            snapshot=partial(record_created_instance, library=self._library),
         )
         return {"agent_id": agent_id, "request_id": request_id}, changed
 

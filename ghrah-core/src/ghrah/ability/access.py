@@ -26,6 +26,7 @@ from ghrah.ability.records import (
 )
 from ghrah.ability.system_entries import SYSTEM_ENTRIES, generic_target, is_system_binding
 from ghrah.agents.directory import AgentRun, require_agent, require_run
+from ghrah.agents.instance_store import sync_instance_bindings
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
@@ -178,6 +179,7 @@ class AbilityAccess:
             )
             if not allowed:
                 _remove_denied_bindings(db, agent_id)
+                sync_instance_bindings(db, agent_id)
             return changed
 
     def bindings(self, agent_id: str, ref: ToolRef) -> tuple[str, ...]:
@@ -311,6 +313,7 @@ class AbilityAccess:
             """,
             (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member, agent_default),
         )
+        sync_instance_bindings(db, agent_id)
         return _bound_tool(
             db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
         )
@@ -345,12 +348,15 @@ class AbilityAccess:
     def unbind(self, agent_id: str, name: str) -> bool:
         """移除一个模型工具名，保留底层授权。"""
         require_agent(self._db, agent_id)
-        return (
+        removed = (
             self._db.execute(
                 "DELETE FROM tool_bindings WHERE agent_id = ? AND name = ?", (agent_id, name)
             ).rowcount
             == 1
         )
+        if removed:
+            sync_instance_bindings(self._db, agent_id)
+        return removed
 
     def authorized_tools(
         self, agent_id: str, *, defaults_only: bool = False
