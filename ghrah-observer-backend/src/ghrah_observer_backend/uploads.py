@@ -7,7 +7,8 @@ from contextlib import suppress
 from aiohttp import BodyPartReader, web
 
 from .forward import ForwardError, invoke
-from .registry import Publication, Registry, Route
+from .registration import Route
+from .registry import Publication, Registry
 
 CHUNK_BYTES = 32 << 10
 

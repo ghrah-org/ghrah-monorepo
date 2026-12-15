@@ -12,7 +12,8 @@ from aiohttp import web
 
 from .forward import ForwardError, invoke
 from .forward import error as _error
-from .registry import DEFAULT_REQUEST_BODY_BYTES, Registry
+from .registration import DEFAULT_REQUEST_BODY_BYTES
+from .registry import Registry
 from .uploads import upload
 
 
