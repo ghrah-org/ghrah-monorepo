@@ -1,7 +1,33 @@
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, ref } from "vue";
 import type { ManagementApi } from "./api.ts";
-import { field, fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
+import { fieldValue, more, notice, submit, useCommands, usePage } from "./controls.ts";
+
+const FOLDER = "M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2l1.8 2h8A2.5 2.5 0 0 1 21 9.5v8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-10Z";
+
+function folderMark(size: number, off = false) {
+  return h("svg", {
+    width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.7", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  }, [
+    h("path", { d: FOLDER }),
+    off && h("path", { d: "M4 4l16 16" }),
+  ]);
+}
+
+function attachMark() {
+  return h("svg", {
+    width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  }, [h("path", { d: FOLDER }), h("path", { d: "M12 11v6M9 14h6" })]);
+}
+
+function infoMark() {
+  return h("svg", {
+    width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.8", "stroke-linecap": "round", "aria-hidden": "true",
+  }, [h("circle", { cx: 12, cy: 12, r: 9 }), h("path", { d: "M12 11v5M12 7.6v.2" })]);
+}
 
 export const WorkspacePanel = defineComponent({
   props: {
@@ -12,6 +38,7 @@ export const WorkspacePanel = defineComponent({
   setup(props) {
     const name = ref("");
     const path = ref("");
+    const nameInput = ref<HTMLInputElement | null>(null);
     const list = usePage((cursor, signal) => props.api.workspaces(props.projectId, cursor, signal));
     const command = useCommands(props.api, () => list.read());
     onMounted(() => { void list.read(); });
@@ -20,60 +47,138 @@ export const WorkspacePanel = defineComponent({
       const { items, revision, next } = list.data.value;
       const writable = !props.archived && revision !== null;
       const key = { project_id: props.projectId, expected_revision: revision };
-      return h("section", { class: "project-panel", "aria-label": "Workspace 管理" }, [
-        h("h3", "Workspace 管理"),
-        notice(list.error.value || command.error.value),
-        writable && h("form", { onSubmit: (event: Event) => submit(event, (data) =>
-          command.run("workspace-attach", {
-            ...key, name: fieldValue(data, "name"), path: fieldValue(data, "path"),
-          }, () => { name.value = ""; path.value = ""; }, true)) }, [
-          h("label", ["新 Workspace 名称", h("input", {
-            name: "name", value: name.value, required: true, disabled: command.busy.value,
-            onInput: (event: Event) => { name.value = (event.currentTarget as HTMLInputElement).value; },
-          })]),
-          h("label", ["本地目录的绝对路径", h("input", {
-            name: "path", value: path.value, required: true, disabled: command.busy.value,
-            onInput: (event: Event) => { path.value = (event.currentTarget as HTMLInputElement).value; },
-          })]),
-          h("p", "选择服务端已有目录，避开受保护的位置。Agent 读写权限在关联后单独授予。"),
-          h("button", { type: "submit", disabled: command.busy.value }, "关联目录"),
-        ]),
-        h("ul", { class: "project-records" }, items.map((workspace) => {
-          const id = { ...key, workspace_id: workspace.workspace_id };
-          return h("li", { key: `${workspace.workspace_id}:${revision}` }, [
-            h("h4", workspace.name),
-            h("p", { class: "project-path" }, workspace.path),
-            workspace.is_default && h("p", "默认 Workspace"),
-            !workspace.available && h("p", "目录不可用"),
-            writable && h("form", { onSubmit: (event: Event) => submit(event, (data) =>
-              command.run("workspace-update", { ...id, name: fieldValue(data, "name") })) }, [
-              field("Workspace 名称", "name", workspace.name),
-              h("button", { type: "submit", disabled: command.busy.value }, "保存 Workspace"),
+      const empty = !items.length && !list.loading.value && !list.error.value;
+      const count = `${items.length}${next === null ? "" : "+"}`;
+      return h("section", { class: "project-panel workspace-panel", "aria-label": "Workspace 管理" }, [
+        h("header", { class: "ws-page-head" }, [
+          h("div", { class: "ws-page-heading" }, [
+            h("h2", { class: "ws-page-title" }, [
+              h("span", { class: "ws-page-mark" }, folderMark(18)),
+              "Workspace 管理",
             ]),
-            writable && workspace.available && !workspace.is_default && h("button", {
-              type: "button", disabled: command.busy.value,
-              onClick: () => command.run("workspace-set-default", id),
-            }, "设为默认"),
-            writable && workspace.is_default && h("button", {
-              type: "button", disabled: command.busy.value,
-              onClick: () => command.run("workspace-set-default", { ...key, workspace_id: null }),
-            }, "取消默认"),
-            writable && h("form", { onSubmit: (event: Event) => submit(event, (data) =>
-              command.run("workspace-detach", { ...id, replacement_id: fieldValue(data, "next") || null })) }, [
-              workspace.is_default && h("label", [
-                "解除后的默认 Workspace",
-                h("select", { name: "next" }, [
-                  h("option", { value: "" }, "无默认 Workspace"),
-                  ...items.filter((option) => option.available && option.workspace_id !== workspace.workspace_id)
-                    .map((option) => h("option", { value: option.workspace_id }, option.name)),
+            h("p", { class: "ws-page-sub" },
+              "把服务端已有目录关联到项目，作为 Agent 的工作区；同一个项目可以关联多个目录。"),
+          ]),
+          items.length > 0 && h("span", { class: "ws-page-count" }, [h("b", count), " 个 Workspace"]),
+        ]),
+        notice(list.error.value || command.error.value),
+        writable && h("form", {
+          class: "ws-attach",
+          onSubmit: (event: Event) => submit(event, (data) =>
+            command.run("workspace-attach", {
+              ...key, name: fieldValue(data, "name"), path: fieldValue(data, "path"),
+            }, () => { name.value = ""; path.value = ""; }, true)),
+        }, [
+          h("header", { class: "ws-card-head" }, [
+            h("span", { class: "ws-card-icon" }, attachMark()),
+            h("div", [
+              h("h3", "关联新的目录"),
+              h("p", "填写名称，并指定服务端上已有目录的绝对路径。"),
+            ]),
+          ]),
+          h("div", { class: "ws-attach-grid" }, [
+            h("label", { class: "ws-field" }, [
+              "新 Workspace 名称",
+              h("input", {
+                ref: nameInput, name: "name", value: name.value, required: true,
+                autocomplete: "off", placeholder: "例如：项目主目录", disabled: command.busy.value,
+                onInput: (event: Event) => { name.value = (event.currentTarget as HTMLInputElement).value; },
+              }),
+            ]),
+            h("label", { class: "ws-field" }, [
+              "本地目录的绝对路径",
+              h("input", {
+                name: "path", value: path.value, required: true, autocomplete: "off", spellcheck: "false",
+                placeholder: "例如：D:\\codeWorkSpace\\ghrah-project", disabled: command.busy.value,
+                onInput: (event: Event) => { path.value = (event.currentTarget as HTMLInputElement).value; },
+              }),
+            ]),
+            h("button", { class: "ws-btn ws-btn-primary", type: "submit", disabled: command.busy.value }, "关联目录"),
+          ]),
+          h("p", { class: "ws-hint" }, [
+            infoMark(),
+            h("span", "选择服务端已有目录，避开受保护的位置。Agent 读写权限在关联后单独授予。"),
+          ]),
+        ]),
+        items.length > 0 && h("section", { class: "ws-list-section", "aria-label": "已关联目录" }, [
+          h("header", { class: "ws-list-head" }, [
+            h("h3", "已关联目录"),
+            h("span", { class: "ws-count-chip" }, String(items.length)),
+          ]),
+          h("ul", { class: "ws-list" }, items.map((workspace) => {
+            const id = { ...key, workspace_id: workspace.workspace_id };
+            return h("li", {
+              key: `${workspace.workspace_id}:${revision}`, class: "ws-card",
+              "data-unavailable": workspace.available ? undefined : "",
+            }, [
+              h("span", { class: "ws-lead" }, folderMark(17, !workspace.available)),
+              h("div", { class: "ws-main" }, [
+                h("div", { class: "ws-title-row" }, [
+                  h("h4", { class: "ws-name" }, workspace.name),
+                  workspace.is_default && h("span", { class: "ws-badge ws-badge-default" }, "默认 Workspace"),
+                  !workspace.available && h("span", { class: "ws-badge ws-badge-danger" }, "目录不可用"),
+                ]),
+                h("p", { class: "ws-path" }, [folderMark(11), h("span", workspace.path)]),
+              ]),
+              writable && h("div", { class: "ws-actions" }, [
+                h("form", {
+                  class: "ws-rename",
+                  onSubmit: (event: Event) => submit(event, (data) =>
+                    command.run("workspace-update", { ...id, name: fieldValue(data, "name") })),
+                }, [
+                  h("label", { class: "ws-visually-hidden", for: `ws-name-${workspace.workspace_id}` }, "Workspace 名称"),
+                  h("input", {
+                    id: `ws-name-${workspace.workspace_id}`, name: "name", value: workspace.name,
+                    autocomplete: "off", disabled: command.busy.value,
+                  }),
+                  h("button", { class: "ws-btn ws-btn-sm", type: "submit", disabled: command.busy.value }, "保存 Workspace"),
+                ]),
+                h("span", { class: "ws-actions-spacer" }),
+                workspace.available && !workspace.is_default && h("button", {
+                  class: "ws-btn ws-btn-sm ws-btn-ghost", type: "button", disabled: command.busy.value,
+                  onClick: () => command.run("workspace-set-default", id),
+                }, "设为默认"),
+                workspace.is_default && h("button", {
+                  class: "ws-btn ws-btn-sm ws-btn-ghost", type: "button", disabled: command.busy.value,
+                  onClick: () => command.run("workspace-set-default", { ...key, workspace_id: null }),
+                }, "取消默认"),
+                h("form", {
+                  class: "ws-detach",
+                  onSubmit: (event: Event) => submit(event, (data) =>
+                    command.run("workspace-detach", { ...id, replacement_id: fieldValue(data, "next") || null })),
+                }, [
+                  workspace.is_default && h("label", {
+                    class: "ws-visually-hidden", for: `ws-next-${workspace.workspace_id}`,
+                  }, "解除后的默认 Workspace"),
+                  workspace.is_default && h("select", {
+                    id: `ws-next-${workspace.workspace_id}`, name: "next", disabled: command.busy.value,
+                  }, [
+                    h("option", { value: "" }, "无默认 Workspace"),
+                    ...items.filter((option) => option.available && option.workspace_id !== workspace.workspace_id)
+                      .map((option) => h("option", { value: option.workspace_id }, option.name)),
+                  ]),
+                  h("button", {
+                    class: "ws-btn ws-btn-sm ws-btn-danger", type: "submit", disabled: command.busy.value,
+                  }, "解除关联"),
                 ]),
               ]),
-              h("button", { type: "submit", disabled: command.busy.value }, "解除关联"),
-            ]),
-          ]);
-        })),
-        !list.loading.value && !list.error.value && !items.length && h("p", "暂无 Workspace"),
-        more(next !== null, list.loading.value, () => list.read(true)),
+            ]);
+          })),
+        ]),
+        empty && h("div", { class: "ws-empty" }, [
+          h("span", { class: "ws-empty-icon" }, folderMark(21)),
+          h("h3", "暂无 Workspace"),
+          h("p", writable
+            ? "还没有关联任何目录。在上方填写名称与绝对路径，为项目关联第一个 Workspace。"
+            : "这个项目还没有关联 Workspace。"),
+          writable && h("button", {
+            class: "ws-btn ws-btn-sm", type: "button",
+            onClick: () => nameInput.value?.focus(),
+          }, "去填写名称"),
+        ]),
+        next !== null && h("div", { class: "ws-more" }, [
+          more(true, list.loading.value, () => list.read(true)),
+        ]),
       ]);
     };
   },

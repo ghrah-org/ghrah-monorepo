@@ -407,7 +407,14 @@ class KernelClient:
         return await self.call(self.session["proc_handle"], "status", {"domain": domain})
 
     async def process_snapshot(self) -> dict:
-        return await self.call(self.session["proc_handle"], "snapshot", {})
+        """读取进程域快照；内核被慢速启动阻塞时重试一次等待超时。"""
+        for attempt in range(2):
+            try:
+                return await self.call(self.session["proc_handle"], "snapshot", {})
+            except RemoteError as exc:
+                if exc.code != "WAIT_TIMEOUT" or attempt == 1:
+                    raise
+        raise RuntimeError("快照重试流程不可达")
 
     async def wait_domain(self, domain, *, timeout_ms=200) -> dict:
         return await self.call(

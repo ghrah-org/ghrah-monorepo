@@ -8,12 +8,26 @@ import { errorMessage, memberKey, templatesApi } from "./template-client.ts";
 const manual = "manual";
 const catalogPrefix = "endpoint:";
 
+const defaultSystemPrompt = [
+  "你是一个通用型 Agent，负责理解用户目标、拆分任务并调用可用工具完成工作。",
+  "",
+  "工作原则：",
+  "1. 先确认目标、范围和约束；信息不足时先提出必要的澄清问题。",
+  "2. 复杂任务先拆成可验证的步骤，再逐步执行并检查结果。",
+  "3. 优先通过已获授的工具获取事实，不臆测文件、命令或外部系统的状态。",
+  "4. 修改前说明将要做什么；破坏性、不可逆或会产生外部副作用的操作，先征得确认。",
+  "5. 工具失败时说明失败原因和影响，不静默重试，也不伪造结果。",
+  "6. 只处理任务所需的最小范围，不泄露凭据、隐私和内部配置。",
+  "7. 最终回答先给结论，再给关键依据和后续建议；保持简洁、准确、可执行。",
+].join("\n");
+
 function draft(template: Template | null) {
   return {
     namespace: template?.namespace ?? "", name: template?.name ?? "",
     title: template?.title ?? "", description: template?.description ?? "",
     tags: template?.tags.join(", ") ?? "", deprecated: template?.deprecated ?? false,
-    endpoint_name: template?.endpoint_name ?? "", system_prompt: template?.system_prompt ?? "",
+    endpoint_name: template?.endpoint_name ?? "",
+    system_prompt: template?.system_prompt ?? defaultSystemPrompt,
     max_iterations: String(template?.max_iterations ?? -1),
     communication_timeout: String(template?.communication_timeout ?? 300),
     abilities: template?.abilities.slice() ?? [],
@@ -37,6 +51,7 @@ export default defineComponent({
     const dirty = computed(() => JSON.stringify(form) !== baseline.value);
     const pending = ref(false);
     const ask = ref(false);
+    const rowsValid = ref(true);
     const editor = ref<HTMLElement | null>(null);
     const continueButton = ref<HTMLButtonElement | null>(null);
     const failure = ref("");
@@ -48,8 +63,13 @@ export default defineComponent({
     const endpointMode = ref(form.endpoint_name ? manual : "");
     const life = new AbortController();
     let optionsRequest: AbortController | undefined;
-    let previousFocus: HTMLElement | null = null;
     let createKey: { payload: string; id: string } | undefined;
+
+    const canSubmit = computed(() => {
+      if (!props.template && (form.namespace.trim() === "" || form.name.trim() === "")) return false;
+      if (form.endpoint_name.trim() === "") return false;
+      return rowsValid.value;
+    });
 
     watch(dirty, (value) => props.scope.setDirty(value), { flush: "sync" });
     watch(pending, (value) => props.scope.setPending(value), { flush: "sync" });
@@ -116,7 +136,7 @@ export default defineComponent({
     }
 
     onMounted(() => {
-      editor.value?.querySelector<HTMLElement>("input:not(:disabled)")?.focus();
+      editor.value?.querySelector<HTMLElement>("input:not(:disabled), select:not(:disabled)")?.focus();
       void readEndpoints();
       void readChoices();
     });
@@ -125,9 +145,8 @@ export default defineComponent({
       if (pending.value) return;
       if (ask.value) {
         ask.value = false;
-        void nextTick(() => previousFocus?.focus());
+        void nextTick(() => continueButton.value?.focus());
       } else if (dirty.value) {
-        previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         ask.value = true;
         void nextTick(() => continueButton.value?.focus());
       } else {
@@ -137,7 +156,7 @@ export default defineComponent({
 
     async function save(event: SubmitEvent) {
       event.preventDefault();
-      if (pending.value || ask.value) return;
+      if (pending.value || ask.value || !canSubmit.value) return;
       const config: TemplateContent = {
         title: form.title.trim(), description: form.description, deprecated: form.deprecated,
         tags: form.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
@@ -169,7 +188,7 @@ export default defineComponent({
     }
 
     type Field = Exclude<keyof typeof form, "abilities" | "deprecated">;
-    function field(name: Field, label: string, attrs: Record<string, unknown> = {}, multiline = false) {
+    function field(name: Field, label: string, attrs: Record<string, unknown> = {}, hint?: string, multiline = false) {
       return h("label", { class: "template-form-field" }, [
         h("span", label),
         h(multiline ? "textarea" : "input", {
@@ -179,76 +198,109 @@ export default defineComponent({
             if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) form[name] = input.value;
           },
         }),
+        hint ? h("small", hint) : null,
       ]);
     }
 
     return () => {
       const label = props.template ? "编辑 Agent 模板" : "新建 Agent 模板";
       const handEntered = endpointMode.value === manual;
-      return h("section", {
-        ref: editor, class: "template-editor", role: "dialog", "aria-label": label,
-        onKeydown: (event: KeyboardEvent) => {
-          if (event.key === "Escape" && !event.isComposing) {
-            event.preventDefault();
-            event.stopPropagation();
-            requestClose();
-          }
-        },
-      }, [
-        h("h2", label),
-        failure.value && h("p", { class: "templates-alert", role: "alert" }, failure.value),
-        h("form", { class: "template-form", onSubmit: save, inert: ask.value || pending.value }, [
-          h("fieldset", { class: "template-form-group" }, [
-            h("legend", "模板身份"),
-            field("namespace", "命名空间", { required: true, disabled: !!props.template, pattern: "[a-z][a-z0-9_.]*[a-z0-9]" }),
-            field("name", "名称", { required: true, disabled: !!props.template, pattern: "[a-z][a-z0-9_]*" }),
-            field("title", "显示标题"),
-            field("description", "说明", { rows: 2 }, true),
-            field("tags", "标签", { placeholder: "以逗号分隔" }),
-            h("label", { class: "template-form-check" }, [
-              h("input", {
-                type: "checkbox", checked: form.deprecated,
-                onChange: (event: Event) => {
-                  if (event.currentTarget instanceof HTMLInputElement) form.deprecated = event.currentTarget.checked;
-                },
-              }), "标为弃用",
-            ]),
+      return h("div", { class: "instance-settings-scrim template-dialog-scrim" }, [
+        h("section", {
+          ref: editor, class: "template-editor", role: "dialog", "aria-modal": "true", "aria-label": label,
+          onKeydown: (event: KeyboardEvent) => {
+            if (event.key === "Escape" && !event.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              requestClose();
+            }
+          },
+        }, [
+          h("header", { class: "template-dialog-head" }, [
+            h("h2", label),
+            h("button", { type: "button", class: "template-dialog-close", "aria-label": "关闭", onClick: requestClose }, "×"),
           ]),
-          h("fieldset", { class: "template-form-group" }, [
-            h("legend", "模型与上下文"),
-            h("label", { class: "template-form-field" }, [
-              h("span", "模型端点"),
-              h("select", {
-                value: endpointMode.value, required: true,
-                onChange: (event: Event) => {
-                  if (event.currentTarget instanceof HTMLSelectElement) {
-                    endpointMode.value = event.currentTarget.value;
-                    if (endpointMode.value !== manual) form.endpoint_name = endpointMode.value.slice(catalogPrefix.length);
-                  }
-                },
-              }, [
-                h("option", { value: "" }, "选择 Agentconf 模型端点"),
-                ...endpoints.value.map((name) => h("option", { value: catalogPrefix + name }, name)),
-                h("option", { value: manual }, "手动填写"),
+          h("form", { class: "template-form", onSubmit: save, inert: ask.value || pending.value }, [
+            h("p", { class: "template-form-intro" },
+              "模板是 Agent 的一次性配方：选一个模型端点、写清它要做什么，再勾上它可以用的能力包。"),
+            failure.value && h("p", { class: "templates-alert", role: "alert" }, failure.value),
+            h("fieldset", { class: "template-form-group" }, [
+              h("legend", "身份"),
+              field("namespace", "命名空间", {
+                required: true, disabled: !!props.template, placeholder: "demo",
+                pattern: "[a-z][a-z0-9_.]*[a-z0-9]",
+              }, "小写分组名（字母、数字、下划线）。和名称一起唯一标识模板，例如 demo.weekly。"),
+              field("name", "名称", {
+                required: true, disabled: !!props.template, placeholder: "weekly", pattern: "[a-z][a-z0-9_]*",
+              }, "小写模板名，创建后不可修改。"),
+              field("title", "显示标题", { placeholder: "周报助手" }),
+              field("description", "说明", { placeholder: "按周汇总进展、生成周报草稿。", rows: 2 }, undefined, true),
+              field("tags", "标签", { placeholder: "writing, weekly" }),
+              h("label", { class: "template-form-check" }, [
+                h("input", {
+                  type: "checkbox", checked: form.deprecated,
+                  onChange: (event: Event) => {
+                    if (event.currentTarget instanceof HTMLInputElement) form.deprecated = event.currentTarget.checked;
+                  },
+                }), "标记为已废弃",
               ]),
             ]),
-            handEntered && field("endpoint_name", "端点名称", { required: true }),
-            endpointFailure.value && h("p", { class: "template-form-hint", role: "status" }, endpointFailure.value),
-            field("system_prompt", "系统提示词", { rows: 6 }, true),
-            field("max_iterations", "轮次上限", { type: "number", min: -1, required: true }),
-            field("communication_timeout", "通信超时（秒）", { type: "number", min: -1, step: "any", required: true }),
-          ]),
-          h(TemplateAbilities, {
-            choices: choices.value, selected: form.abilities, loading: choicesLoading.value,
-            failure: choiceFailure.value, retry: readChoices, choose, defaultBinding,
-          }),
-          h("div", { class: "templates-actions" }, [
-            h("button", { type: "button", onClick: requestClose }, "取消"),
-            h("button", { type: "submit", class: "template-primary" }, pending.value ? "保存中…" : "保存模板"),
+            h("fieldset", { class: "template-form-group" }, [
+              h("legend", "模型与上限"),
+              h("label", { class: "template-form-field" }, [
+                h("span", "模型端点"),
+                h("select", {
+                  value: endpointMode.value, required: true,
+                  onChange: (event: Event) => {
+                    if (event.currentTarget instanceof HTMLSelectElement) {
+                      endpointMode.value = event.currentTarget.value;
+                      if (endpointMode.value !== manual) form.endpoint_name = endpointMode.value.slice(catalogPrefix.length);
+                    }
+                  },
+                }, [
+                  h("option", { value: "" }, "选择一个模型端点"),
+                  ...endpoints.value.map((name) => h("option", { value: catalogPrefix + name }, name)),
+                  h("option", { value: manual }, "手动输入模型名…"),
+                ]),
+                h("small", endpoints.value.length === 0
+                  ? "还没有配置 LLM 模型。可以先去「模型与 MCP」添加，或直接手填一个模型名。"
+                  : "选项来自「模型与 MCP」里已配置的模型；名字在 Agent 启动时解析。"),
+              ]),
+              handEntered && field("endpoint_name", "端点名称", { required: true, placeholder: "例如 glm-5.3" }),
+              endpointFailure.value && h("p", { class: "template-form-hint", role: "status" }, endpointFailure.value),
+              field("system_prompt", "系统提示词", {
+                rows: 13, placeholder: "你负责把零散进展整理成结构化周报：先列事实，再给结论。",
+              }, undefined, true),
+              field("max_iterations", "最大迭代数（-1 表示不限）", { type: "number", min: -1, required: true },
+                "一次任务最多允许几轮工具调用。-1 表示不限；像 6 这样的小值能让运行更可控。"),
+              field("communication_timeout", "通信超时（秒）", {
+                type: "number", min: -1, step: "any", required: true,
+              }, "单次模型调用最长等待多久，超过即中止。"),
+            ]),
+            h(TemplateAbilities, {
+              choices: choices.value, selected: form.abilities, loading: choicesLoading.value,
+              failure: choiceFailure.value, retry: readChoices, choose, defaultBinding,
+              onValid: (valid: boolean) => { rowsValid.value = valid; },
+            }),
+            h("footer", { class: "template-form-actions" }, [
+              !canSubmit.value && h("p", { class: "template-form-hint template-form-need" },
+                "保存条件：填好命名空间与名称、选择模型端点，且每个能力包要么勾「整包」，要么至少勾一个 operation 或 skill。"),
+              h("button", { type: "button", onClick: requestClose }, "取消"),
+              h("button", { type: "submit", class: "template-primary", disabled: pending.value || !canSubmit.value },
+                pending.value ? "保存中…" : "保存模板"),
+            ]),
           ]),
         ]),
-        ask.value && h("div", { class: "instance-settings-scrim" }, [
-          h("section", { role: "alertdialog", "aria-modal": "true", "aria-label": "放弃模板编辑" }, [
+        ask.value && h("div", { class: "template-confirm" }, [
+          h("section", {
+            role: "alertdialog", "aria-modal": "true", "aria-label": "放弃模板编辑",
+            onKeydown: (event: KeyboardEvent) => {
+              if (event.key === "Escape" && !event.isComposing) {
+                event.preventDefault();
+                requestClose();
+              }
+            },
+          }, [
             h("h2", "放弃模板编辑"), h("p", "未保存的更改将丢失。"),
             h("div", [
               h("button", { ref: continueButton, type: "button", onClick: requestClose }, "继续编辑"),

@@ -547,6 +547,138 @@ export const styles = `
   }
   .subject-project .project-agent-detail { grid-column: 2; }
 }
+/* Agent 管理页 */
+.subject-project .project-agent-panel-head {
+  padding-block-end: var(--project-space-3);
+  border-block-end: var(--project-border-width) solid var(--project-border);
+}
+.subject-project .project-agent-panel-head h3 {
+  font-size: var(--ghrah-ui-font-size-page-title, 1.25rem);
+  font-weight: 700;
+}
+.subject-project .project-agent-panel-head > button {
+  border: var(--project-border-width) solid var(--project-border-strong);
+  background: var(--project-surface);
+  color: var(--project-text);
+  font-weight: 600;
+}
+.subject-project .project-agent-panel-head > button:hover:enabled {
+  border-color: var(--project-highlight);
+  color: var(--project-highlight);
+}
+.subject-project .project-agent-panel button[type=submit] {
+  border-color: transparent;
+  background: var(--project-highlight);
+  color: var(--project-on-highlight);
+  font-weight: 600;
+}
+.subject-project .project-agent-panel button[type=submit]:hover:enabled {
+  background: color-mix(in srgb, var(--project-highlight) 86%, #000);
+}
+.subject-project .project-agent-panel button[type=submit]:disabled { opacity: 0.45; }
+.subject-project .project-agent-create {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--project-space-3) var(--project-space-4);
+  padding: var(--project-space-4);
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-lg);
+  background: var(--project-field);
+}
+.subject-project .project-agent-create > :not(label) { grid-column: 1 / -1; }
+.subject-project .project-agent-create > label { min-inline-size: 0; }
+.subject-project .project-agent-create > label select { inline-size: 100%; }
+.subject-project .project-agent-create form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--project-space-3) var(--project-space-4);
+  inline-size: 100%;
+}
+.subject-project .project-agent-create form > fieldset { grid-column: 1 / -1; }
+.subject-project .project-agent-create form > button[type=submit] {
+  grid-column: 1 / -1;
+  justify-self: end;
+  min-inline-size: 9rem;
+}
+.subject-project .project-agent-create fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  align-items: start;
+  column-gap: var(--project-space-4);
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--project-space-3);
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-md);
+  background: var(--project-surface);
+}
+.subject-project .project-agent-create legend {
+  padding-inline: 0.375rem;
+  font-size: var(--project-font-size-secondary);
+  font-weight: 700;
+}
+.subject-project .project-agent-create fieldset > p,
+.subject-project .project-agent-create fieldset > span {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--project-muted);
+  font-size: var(--project-font-size-caption);
+}
+.subject-project .project-agent-create fieldset > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+  gap: 0.375rem 0.75rem;
+  padding: 0.4375rem 0.5rem;
+  border-block-start: var(--project-border-width) solid var(--project-border);
+}
+.subject-project .project-agent-create fieldset > div > label:first-child {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  color: var(--project-text);
+  font-size: var(--project-font-size-secondary);
+  overflow-wrap: anywhere;
+}
+.subject-project .project-agent-create fieldset > div > label + label {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--project-muted);
+  font-size: var(--project-font-size-caption);
+  white-space: nowrap;
+}
+.subject-project .project-agent-create fieldset > div > label + label input { inline-size: 9.5rem; }
+.subject-project .project-agent-create fieldset input[type=checkbox] {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--project-highlight);
+}
+.subject-project .project-agent-filters {
+  padding: var(--project-space-3) var(--project-space-4);
+  border: var(--project-border-width) solid var(--project-border);
+  border-radius: var(--project-radius-lg);
+}
+.subject-project .project-agent-filters :is(input, select) { inline-size: 100%; }
+.subject-project .project-agent-empty {
+  padding: var(--project-space-4);
+  border: var(--project-border-width) dashed var(--project-border-strong);
+  border-radius: var(--project-radius-lg);
+  text-align: center;
+  font-size: var(--project-font-size-secondary);
+}
+@container (max-width: 45rem) {
+  .subject-project .project-agent-create,
+  .subject-project .project-agent-create form { grid-template-columns: minmax(0, 1fr); }
+}
 .subject-project .project-path { max-inline-size: 100%; color: var(--project-muted); }
 .subject-project :where(.project-management-views, .project-create-dialog) .project-error {
   margin-block: var(--project-space-2);
@@ -602,5 +734,184 @@ export const styles = `
   .subject-project .project-navigation-row { white-space: nowrap; }
   .subject-project .project-workspace { margin: 0.375rem; }
   .subject-project .project-create-dialog { inset: 0; margin: auto; max-block-size: calc(100dvh - 2rem); }
+}
+
+/* Room 管理页：标题、创建行与 Room 卡片 */
+.subject-project .project-panel[aria-label="Room 管理"] {
+  inline-size: min(100%, 60rem);
+  margin-inline: auto;
+  padding: var(--project-space-4);
+  gap: 0;
+}
+.subject-project .project-panel[aria-label="Room 管理"] > h3 {
+  margin: 0 0 var(--project-space-3);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.subject-project .project-panel[aria-label="Room 管理"] > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--project-space-2) var(--project-space-3);
+  padding-block-end: var(--project-space-3);
+  border-block-end: var(--project-border-width) solid var(--project-border);
+}
+.subject-project .project-panel[aria-label="Room 管理"] > form > label { min-inline-size: 0; }
+.subject-project .project-panel[aria-label="Room 管理"] button[type=submit] {
+  padding-inline: 1rem;
+  border-color: var(--project-highlight);
+  background: var(--project-highlight);
+  color: var(--project-on-highlight);
+  font-weight: 600;
+  box-shadow: 0 0.375rem 1rem color-mix(in srgb, var(--project-highlight) 24%, transparent);
+}
+.subject-project .project-panel[aria-label="Room 管理"] button[type=submit]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--project-highlight) 86%, #000);
+}
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records { gap: 0; }
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  justify-items: stretch;
+  gap: var(--project-space-2);
+  padding-block: var(--project-space-4);
+  border-block-start: var(--project-border-width) solid var(--project-border);
+}
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records > li:first-child {
+  padding-block-start: var(--project-space-3);
+  border-block-start: 0;
+}
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records > li > h4 {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  gap: var(--project-space-2);
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records > li > h4::before {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--project-highlight) 16%, var(--project-surface));
+  color: var(--project-highlight);
+  content: "#";
+  font-size: 0.8125rem;
+  font-weight: 800;
+}
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records > li > button {
+  grid-area: 1 / 2;
+  justify-self: end;
+  align-self: center;
+  padding: 0.25em 0.6em;
+  border: 0;
+  border-radius: var(--project-radius-md);
+  background: transparent;
+  color: var(--project-muted);
+  font-size: var(--project-font-size-secondary);
+  cursor: pointer;
+}
+.subject-project .project-panel[aria-label="Room 管理"] > .project-records > li > button:hover {
+  background: var(--project-hover);
+  color: var(--project-text);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor {
+  grid-area: 2 / 1 / 3 / -1;
+  display: grid;
+  gap: var(--project-space-2);
+  justify-items: stretch;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--project-space-2) var(--project-space-3);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > form > label { min-inline-size: 0; }
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > details {
+  padding-block-start: var(--project-space-1);
+  border-block-start: var(--project-border-width) dashed var(--project-border);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > details > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding-block: var(--project-space-1);
+  color: var(--project-muted);
+  cursor: pointer;
+  font-size: var(--project-font-size-secondary);
+  list-style: none;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > details > summary::-webkit-details-marker {
+  display: none;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > details > summary::before {
+  flex: none;
+  inline-size: 0.375em;
+  block-size: 0.375em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  color: var(--project-muted);
+  content: "";
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > details[open] > summary::before {
+  content: "";
+  transform: rotate(45deg);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor .project-records > li > button {
+  padding: 0.2em 0.55em;
+  border: 0;
+  border-radius: var(--project-radius-md);
+  background: transparent;
+  color: var(--project-muted);
+  font-size: var(--project-font-size-secondary);
+  cursor: pointer;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor .project-records > li > button:hover {
+  background: color-mix(in srgb, var(--project-danger) 10%, transparent);
+  color: var(--project-danger);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor .project-records > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: var(--project-space-1);
+  border: 0;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > button {
+  justify-self: start;
+  padding: var(--ghrah-ui-space-text-3, 0.375em) var(--ghrah-ui-space-text-6, 0.75em);
+  border: var(--project-border-width) solid color-mix(in srgb, var(--project-danger) 45%, var(--project-border));
+  border-radius: var(--project-radius-md);
+  background: transparent;
+  color: var(--project-danger);
+  font-size: var(--project-font-size-secondary);
+  cursor: pointer;
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--project-danger) 10%, transparent);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor > p {
+  justify-self: start;
+  margin: 0;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  background: color-mix(in srgb, var(--project-text) 8%, transparent);
+  color: var(--project-muted);
+  font-size: var(--project-font-size-secondary);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor:has(> p) > button {
+  border-color: color-mix(in srgb, var(--project-highlight) 45%, var(--project-border));
+  color: var(--project-highlight);
+}
+.subject-project .project-panel[aria-label="Room 管理"] .room-editor:has(> p) > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--project-highlight) 10%, transparent);
 }
 `;

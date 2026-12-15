@@ -501,7 +501,14 @@ class ServiceManager:
                     raise
             if self._closing or not self._running:
                 continue
-            snapshot = await self.client.process_snapshot()
+            try:
+                snapshot = await self.client.process_snapshot()
+            except RemoteError as exc:
+                if exc.code != "WAIT_TIMEOUT":
+                    raise
+                # 内核被慢速启动短暂阻塞时快照只会在等待预算内超时，调用仍在执行；
+                # 这不是监督失败，下一轮循环重新观察即可。
+                continue
             by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
             # 就绪钩子可能占着锁，命名根退出须能打断正在执行的引导。
             root = self._running.get(self._names)

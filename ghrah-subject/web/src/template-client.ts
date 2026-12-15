@@ -167,7 +167,7 @@ export function templatesApi(host: ObserverHost) {
     endpoints: (signal: AbortSignal) => allPages<string, string>(async (next) =>
       page(await call("endpoints", { cursor: next }, signal), string, string)),
     choices: (signal: AbortSignal) => allPages<AbilityChoice, AbilityKey>(async (next) =>
-      page(await host.request("/api/subject/project/ability-choices", "POST", {
+      page(await host.request("/api/core/ability/catalog-list", "POST", {
         body: { cursor: next }, signal,
       }), abilityChoice, (value) => {
         const data = record(value);
