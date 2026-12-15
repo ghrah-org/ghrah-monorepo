@@ -3,7 +3,8 @@
 from dataclasses import asdict
 
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.creation_policy import CreationPolicy
+from ghrah.agents.assembly_members import AssemblyMember, parse_members
+from ghrah.agents.creation_policy import CreationPolicy, request_fingerprint
 from ghrah.agents.directory import AgentRun, AgentTemplate
 from ghrah.agents.execution_policy import SlotLimits
 from ghrah.agents.model_options import ModelOptions
@@ -83,6 +84,129 @@ class AgentManagement:
             bind_defaults=lambda agent: policy.bind(self._core.abilities, agent),
         )
         return {"agent_id": agent_id, "request_id": request_id}, changed
+
+    def create_assembly(
+        self,
+        principal: str,
+        /,
+        *,
+        request_id: str,
+        name: str,
+        members: list,
+        model_endpoint: str | None = None,
+        system_prompt: str = "",
+        max_iterations: int = -1,
+        communication_timeout: float = 300.0,
+        model_options: dict | None = None,
+    ) -> tuple[dict, bool]:
+        """按显式成员声明创建 Agent，并在创建事务内保存解析后的成员快照。"""
+        text_value(name, "Agent 名称", max_length=128)
+        declared = parse_members(members)
+        template = AgentTemplate(
+            "assembly",
+            model_endpoint,
+            system_prompt,
+            max_iterations,
+            communication_timeout,
+        )
+        options = ModelOptions.validate_wire({} if model_options is None else model_options)
+        fingerprint = request_fingerprint(
+            [
+                name,
+                model_endpoint,
+                system_prompt,
+                max_iterations,
+                float(communication_timeout),
+                options.model_dump(exclude_none=True),
+                [member.to_wire() for member in declared],
+            ]
+        )
+        resolved: tuple[AssemblyMember, ...] | None = None
+
+        def resolve() -> tuple[AssemblyMember, ...]:
+            nonlocal resolved
+            if resolved is None:
+                resolved = self._resolve_members(declared)
+            return resolved
+
+        agent_id, changed = self._core.agents.create_once(
+            principal=principal,
+            request_id=request_id,
+            fingerprint=fingerprint,
+            name=name,
+            template=template,
+            model_options=options,
+            members=lambda: (
+                (member.ref.package, member.ref.version, member.ref.member) for member in resolve()
+            ),
+            bind_defaults=lambda agent: self._bind_members(agent, resolve()),
+            assembly=resolve,
+        )
+        return {
+            "agent_id": agent_id,
+            "request_id": request_id,
+            "members": list(self._core.agents.assembly_members(agent_id)),
+        }, changed
+
+    def members(self, *, agent_id: str) -> tuple[dict, bool]:
+        """读取 Core 保存的成员快照，并补充实时授权、默认绑定与目录状态。"""
+        rows = self._core.agents.assembly_members(agent_id)
+        bound = {
+            tool.ref for tool in self._core.abilities.authorized_tools(agent_id, defaults_only=True)
+        }
+        members = []
+        for row in rows:
+            member = AssemblyMember.from_wire(row)
+            state = self._library.state(member.ref)
+            ability = self._core.abilities.explain(agent_id, member.ref)
+            members.append(
+                {
+                    **row,
+                    "granted": ability.allowed,
+                    "bound": member.ref in bound,
+                    "available": state is not None and state.grantable,
+                }
+            )
+        return {"agent_id": agent_id, "members": members}, False
+
+    def _resolve_members(self, declared: tuple[AssemblyMember, ...]) -> tuple[AssemblyMember, ...]:
+        """用当前能力目录把引用态成员解析成定义态。"""
+        resolved = []
+        for member in declared:
+            candidate = self._library.template_candidate(member.ref)
+            if candidate is None:
+                raise CoreError("ABILITY_UNAVAILABLE", f"能力成员不可用: {member.member}")
+            expected = "operation" if member.type == "mcp" else member.type
+            if candidate["kind"] != expected:
+                raise CoreError("INVALID_ARGUMENT", f"成员类型与目录不一致: {member.member}")
+            if member.axes.bind and not candidate["declarable"]:
+                raise CoreError(
+                    "TOOL_UNAVAILABLE",
+                    f"默认绑定成员 {member.member} 缺少受管工具声明",
+                )
+            wire = self._library.member(member.ref)
+            resolved.append(
+                AssemblyMember(
+                    namespace=wire["namespace"],
+                    name=wire["name"],
+                    member=wire["member"],
+                    type=member.type,
+                    version=wire["version"] or member.ref.version,
+                    ability_type=wire["ability_type"],
+                    axes=member.axes,
+                    data=dict(wire["data"]),
+                    binding=member.binding,
+                )
+            )
+        return tuple(resolved)
+
+    def _bind_members(self, agent_id: str, members: tuple[AssemblyMember, ...]) -> None:
+        """在创建事务内为声明默认绑定的成员建立受管工具。"""
+        for member in members:
+            if member.axes.bind:
+                self._core.abilities.bind_in_transaction(
+                    agent_id, member.binding or member.key, member.ref, managed=True
+                )
 
     def status(self, agent_id: str) -> tuple[dict, tuple[TurnRecord, ...], tuple[TurnRecord, ...]]:
         """读取配置、执行额度和当前轮次，保留原记录供宿主投影。"""

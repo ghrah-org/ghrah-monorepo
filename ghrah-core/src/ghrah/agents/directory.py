@@ -7,12 +7,14 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from uuid import uuid4
 
+from ghrah.agents.assembly_members import AssemblyMember
 from ghrah.agents.execution_policy import (
     SlotLimits,
     SlotPolicy,
     read_slot_policy,
     write_slot_policy,
 )
+from ghrah.agents.member_store import insert_assembly_members, read_assembly_members
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.retirement import require_live_agent, retire
 from ghrah.errors import CoreError
@@ -192,6 +194,7 @@ class AgentDirectory:
         members: Callable[[], Iterable[tuple[str, str, str]]] = tuple,
         model_options: ModelOptions = ModelOptions(),
         bind_defaults: Callable[[str], None] | None = None,
+        assembly: Callable[[], Iterable[AssemblyMember]] | Iterable[AssemblyMember] = (),
     ) -> tuple[str, bool]:
         """按可信调用者保存创建回执，重试不重复授予已撤销的能力。"""
         text_value(principal, "创建主体", max_length=1024)
@@ -208,6 +211,7 @@ class AgentDirectory:
                     raise CoreError("IDEMPOTENCY_CONFLICT", "创建编号已用于不同 Agent 输入")
                 return old["agent_id"], False
             refs = tuple(members())
+            resolved = tuple(assembly() if callable(assembly) else assembly)
             agent_id = self._insert(db, None, template, model_options)
             created = db.execute(
                 """INSERT INTO agent_creations (agent_id, principal, request_id, fingerprint, name)
@@ -223,9 +227,15 @@ class AgentDirectory:
             )
             if bind_defaults is not None:
                 bind_defaults(agent_id)
+            insert_assembly_members(db, agent_id, resolved)
             seed_agent_configuration(db, agent_id)
             ensure_main_root(db, agent_id)
         return agent_id, True
+
+    def assembly_members(self, agent_id: str) -> tuple[dict, ...]:
+        """读取 Core 为指定 Agent 保存的定义态成员快照。"""
+        self.get(agent_id)
+        return read_assembly_members(self._db, agent_id)
 
     def require_owner(self, principal: str, agent_id: str) -> None:
         """只有受理创建请求的原主体可通过通用入口管理该身份。"""

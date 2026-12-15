@@ -6,6 +6,7 @@ import { memberKey } from "./template-client.ts";
 const kinds = { operation: "Operation", skill: "Skill" };
 const requirements: Record<AbilityRequirement, string> = {
   conversation_model: "需要支持纯文本回复的模型",
+  branch_context: "需要分支历史上下文",
 };
 
 function groupOf(item: { package: string; version: string }) {

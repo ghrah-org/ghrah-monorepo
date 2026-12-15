@@ -21,6 +21,7 @@ from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager import AgentManager
 from .agent_manager_contract import BRANCH_CREATE, MANAGER_ACTIONS
 from .agent_store import AgentStore
+from .project_agent_assembly import ASSEMBLY_ACTIONS, ProjectAgentAssembly
 from .rooms import Rooms
 from .storage import SubjectError, Write
 from .validation import PAGE_SIZE, page, page_args, resource_id
@@ -46,6 +47,7 @@ ACTIONS = (
     BRANCH_DIRECTORY,
     BRANCH_TRANSCRIPT,
     TURN_ADMISSION,
+    *ASSEMBLY_ACTIONS,
 )
 RUNTIME_PHASES = ("disabled", "ready", "failed", "unavailable", "starting", "stopping")
 STATUS_SCAN_PAGES = 5
@@ -116,6 +118,7 @@ class ProjectAgents:
         self._store, self._workspace, self._caller = store, workspace, caller
         self._target, self._control, self._rooms = target, control, rooms
         self._lookup_endpoint = lookup_endpoint
+        self._assembly = ProjectAgentAssembly(store, self._core)
         self._manager = AgentManager(
             store,
             rooms,
@@ -139,6 +142,7 @@ class ProjectAgents:
         )
         return {
             **dict(zip((*COLLECTION, *MEMBER, USAGE), methods, strict=True)),
+            **self._assembly.handlers(),
             **self._manager.handlers(),
         }
 

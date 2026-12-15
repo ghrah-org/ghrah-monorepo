@@ -31,7 +31,8 @@ actions = [
     "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
     "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
     "project_agent_branch_compaction_status", "project_agent_branch_create", "project_agent_branch_directory", "project_agent_branch_transcript",
-    "project_agent_turn_admission", "room_member_list",
+    "project_agent_turn_admission", "project_agent_assembly_create", "project_agent_members",
+    "room_member_list",
     "room_member_add", "room_member_remove", "room_chat_send",
     "room_chat_read", "room_member_set_default_branch", "room_chat_archive_history",
     "room_human_input_respond", "message_send", "message_get",
@@ -120,6 +121,8 @@ ability-choices = { method = "POST", path = "/api/subject/project/ability-choice
 project-agent-list = { method = "POST", path = "/api/subject/project/project-agent-list", action = "project_agent_list", timeout_ms = 12000 }
 project-agent-create = { method = "POST", path = "/api/subject/project/project-agent-create", action = "project_agent_create", timeout_ms = 12000 }
 project-agent-get = { method = "POST", path = "/api/subject/project/project-agent-get", action = "project_agent_get", timeout_ms = 12000 }
+project-agent-assembly-create = { method = "POST", path = "/api/subject/project/project-agent-assembly-create", action = "project_agent_assembly_create", timeout_ms = 12000 }
+project-agent-members = { method = "POST", path = "/api/subject/project/project-agent-members", action = "project_agent_members", timeout_ms = 12000 }
 project-agent-update = { method = "POST", path = "/api/subject/project/project-agent-update", action = "project_agent_update", timeout_ms = 12000 }
 project-agent-archive = { method = "POST", path = "/api/subject/project/project-agent-archive", action = "project_agent_archive", timeout_ms = 12000 }
 project-agent-configure = { method = "POST", path = "/api/subject/project/project-agent-configure", action = "project_agent_configure", timeout_ms = 12000 }

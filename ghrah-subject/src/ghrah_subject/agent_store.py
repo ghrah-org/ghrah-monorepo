@@ -203,6 +203,52 @@ class AgentStore:
             )
             return payload, None
 
+    def prepare_assembly(
+        self,
+        principal: str,
+        request_id: str,
+        project_id: str,
+        name: str,
+        description: str,
+        members: Sequence[dict],
+    ) -> tuple[dict, str | None]:
+        """保存一次不可变直接装配输入，重试继续原有核心请求。"""
+        key = principal, request_key(request_id)
+        resource_id(project_id)
+        name, description = text(name, 160), text(description, 1600, empty=True)
+        if not isinstance(members, (list, tuple)) or len(members) > 300:
+            raise SubjectError("INVALID_ARGUMENT", "能力成员列表无效或超过 300 项")
+        selected = list(members)
+        with transaction(self._db):
+            old = self._db.execute(
+                "SELECT * FROM agent_creations WHERE principal = ? AND request_id = ?", key
+            ).fetchone()
+            if old is None or old["agent_id"] is None:
+                require_project(self._db, project_id, writable=True)
+            identity = {
+                "project_id": project_id,
+                "name": name,
+                "description": description,
+                "members": selected,
+            }
+            serialized = json.dumps(identity, ensure_ascii=False, sort_keys=True)
+            if old:
+                if old["input"] != serialized:
+                    raise SubjectError("IDEMPOTENCY_CONFLICT", "请求编号已用于不同创建参数")
+                return json.loads(old["payload"]), old["agent_id"]
+            core_request = uuid4().hex
+            # 项目展示名可重名、可修改，Core 内使用本次创建的稳定名称。
+            payload = {
+                "request_id": core_request,
+                "name": f"agent-{core_request}",
+                "members": selected,
+            }
+            self._db.execute(
+                "INSERT INTO agent_creations VALUES (?, ?, ?, ?, ?, NULL)",
+                (*key, serialized, payload["request_id"], json.dumps(payload, ensure_ascii=False)),
+            )
+            return payload, None
+
     def finish(self, core_request: str, agent_id: str) -> Write:
         """将 Core 的稳定回执与 Project 关系一同提交。"""
         with transaction(self._db):
@@ -228,8 +274,8 @@ class AgentStore:
                 (
                     resource_id(agent_id),
                     project_id,
-                    body["template_id"],
-                    body["template_revision"],
+                    body.get("template_id"),
+                    body.get("template_revision"),
                     body["name"],
                     body["description"],
                 ),

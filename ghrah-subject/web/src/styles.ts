@@ -601,6 +601,8 @@ export const styles = `
   justify-self: end;
   min-inline-size: 9rem;
 }
+.subject-project .project-agent-create-status { margin: 0; color: var(--project-muted); font-size: var(--project-font-size-secondary); }
+.subject-project .project-agent-create-retry { justify-self: start; }
 .subject-project .project-agent-create fieldset {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
@@ -654,6 +656,18 @@ export const styles = `
   white-space: nowrap;
 }
 .subject-project .project-agent-create fieldset > div > label + label input { inline-size: 9.5rem; }
+.subject-project .project-agent-create fieldset > div.is-selected {
+  border-radius: var(--project-radius-md);
+  background: color-mix(in srgb, var(--project-highlight) 8%, transparent);
+}
+.subject-project .project-agent-create-member { display: grid; gap: 0.125rem; min-inline-size: 0; }
+.subject-project .project-agent-create-member strong { font-weight: 600; overflow-wrap: anywhere; }
+.subject-project .project-agent-create-member small { color: var(--project-muted); font-size: var(--project-font-size-caption); }
+.subject-project .project-agent-create-note {
+  flex: none;
+  color: var(--project-muted);
+  font-size: var(--project-font-size-caption);
+}
 .subject-project .project-agent-create fieldset input[type=checkbox] {
   flex: none;
   inline-size: 1rem;

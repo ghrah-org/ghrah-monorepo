@@ -28,6 +28,7 @@ from .agent_access import ProjectAgentAccess
 from .agent_deletion import DELETE, AgentDeletions
 from .agent_manager_contract import BRANCH_CREATE, EXECUTION_CONFIGURE, MANAGER_ACTIONS
 from .agent_store import AgentStore
+from .project_agent_assembly import ASSEMBLY_CREATE, MEMBERS
 from .project_agents import ACTIONS as PROJECT_AGENT_ACTIONS
 from .project_agents import COLLECTION, MEMBER, USAGE, AgentControl, ProjectAgents
 from .projects import Projects
@@ -94,11 +95,12 @@ ACTIONS = tuple(
 )
 SCOPES += (
     (BINDING, WORKSPACE_CONFIG),
-    (PROJECT + r"/agents", COLLECTION),
+    (PROJECT + r"/agents", (*COLLECTION, ASSEMBLY_CREATE)),
     (
         PROJECT + rf"/agents/(?P<agent_id>{PATH_ID})",
         (
             *MEMBER,
+            MEMBERS,
             DELETE,
             USAGE,
             *MANAGER_ACTIONS,
@@ -109,7 +111,13 @@ SCOPES += (
     ),
 )
 REQUEST_ACTIONS = frozenset(
-    {"project_create", "room_create", "workspace_attach", "project_agent_create"}
+    {
+        "project_create",
+        "room_create",
+        "workspace_attach",
+        "project_agent_create",
+        ASSEMBLY_CREATE,
+    }
 )
 
 ADMISSION_WRITES = frozenset(

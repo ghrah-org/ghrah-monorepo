@@ -9,7 +9,7 @@ async function callerMode(pid: number) {
   return environment.split("\0").find((value) => value.startsWith("GHRAH_PYTHON_CALLER_IPC="));
 }
 
-test("按指定模板修订创建 Project Agent，受管启停保持 Workspace 按需绑定", async ({ page, request }) => {
+test("直接选择能力创建 Project Agent，受管启停保持 Workspace 按需绑定", async ({ page, request }) => {
   test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "ghrah-project-agents-"));
   const manifest = join(directory, "test.toml");
@@ -44,34 +44,25 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
     const converse = { package: "ghrah.core", version: "0.1.0", member: "conversation", kind: "operation" };
     const end = { ...converse, member: "end_task" };
     const sessionInfo = { ...converse, member: "branch_info" };
-    const config = { title: "示例模板", system_prompt: "历史提示词", abilities: [
-      converse, end, { ...sessionInfo, default_binding: "branch_info" },
-    ] };
-    const template = await post("subject/agent-templates/create", {
-      request_id: "base", config: { namespace: "test", name: "assistant", ...config },
-    });
-    await post("subject/agent-templates/update", {
-      template_id: template.template_id, expected_revision: 1,
-      config: { ...config, system_prompt: "新版提示词" },
-    });
 
     await page.goto(runtime.url);
     await page.getByRole("button", { name: "迁移项目", exact: true }).click();
     await page.getByRole("button", { name: "Agent 管理", exact: true }).click();
     await page.getByRole("button", { name: "新建 Agent" }).click();
-    await page.getByLabel("Agent 模板").selectOption(template.template_id);
-    await page.getByLabel("模板修订").selectOption("1");
+    const conversationBox = page.getByRole("checkbox", { name: /ghrah\.core\.conversation/ });
+    const endTaskBox = page.getByRole("checkbox", { name: /ghrah\.core\.end_task/ });
+    const branchInfoBox = page.getByRole("checkbox", { name: /ghrah\.core\.branch_info/ });
+    await expect(conversationBox).not.toBeChecked();
+    await expect(endTaskBox).not.toBeChecked();
+    await expect(branchInfoBox).not.toBeChecked();
+    await conversationBox.check();
+    await branchInfoBox.check();
     await page.getByLabel("Agent 名称").fill("历史实例");
-    await expect(page.getByRole("checkbox", { name: /conversation/ })).toBeChecked();
-    await expect(page.getByRole("checkbox", { name: /end_task/ })).toBeChecked();
-    await page.getByRole("checkbox", { name: /end_task/ }).uncheck();
     await page.getByLabel("默认工具名 branch_info").fill("session_details");
     await expect(page.getByLabel("Agent 名称")).toHaveValue("历史实例");
     await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "分支系统提示词", exact: true })).toHaveValue("历史提示词");
-    await expect(page.getByText("模板修订 v1")).toBeVisible();
+    await expect.poll(async () => (await project("project-agent-list", { project_id })).items).toHaveLength(1);
     const rows = await project("project-agent-list", { project_id });
-    expect(rows.items).toHaveLength(1);
     const agent_id = rows.items[0].agent_id;
     const scope = { project_id, agent_id };
 
@@ -128,11 +119,10 @@ test("按指定模板修订创建 Project Agent，受管启停保持 Workspace �
       data: { ...scope, project_id: foreign.project_id, ref: endRef },
     });
     expect(foreignGrant.status()).toBe(404);
-    const blank = { project_id, request_id: "blank", name: "空能力", template_id: template.template_id,
-      template_revision: 2, abilities: [] };
-    const second = await project("project-agent-create", blank);
+    const blank = { project_id, request_id: "blank", name: "空能力", members: [] };
+    const second = await project("project-agent-assembly-create", blank);
     const secondScope = { project_id, agent_id: second.agent_id };
-    expect(await project("project-agent-create", blank)).toEqual(second);
+    expect(await project("project-agent-assembly-create", blank)).toEqual(second);
     expect((await inspect(converse, second.agent_id)).allowed).toBe(false);
     expect((await inspect(end, second.agent_id)).allowed).toBe(false);
 
