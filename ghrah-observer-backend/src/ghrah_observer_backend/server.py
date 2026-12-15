@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .desktop.socket import serve_desktop
 from .forward import ForwardError, invoke
 from .forward import error as _error
 from .registration import DEFAULT_REQUEST_BODY_BYTES
@@ -107,6 +108,10 @@ def application(registry: Registry, shell: Path, theme_css: Path | None = None) 
         finally:
             publication.release()
 
+    async def desktop(request: web.Request) -> web.WebSocketResponse:
+        return await serve_desktop(request, registry)
+
+    app.router.add_get("/observer/desktop/v1", desktop)
     app.router.add_get("/", index)
     app.router.add_get("/shell/theme.css", theme)
     app.router.add_get("/shell/{asset}", static)

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "catalog": 2,
+  "revision": 1,
+  "directory": {
+    "schema": 1,
+    "nodes": [
+      {
+        "id": "room",
+        "owner": "room-domain",
+        "slot": "main",
+        "module": "/components/room/room.js",
+        "publication": "11111111111111111111111111111111",
+        "component": "room"
+      },
+      {
+        "id": "composer",
+        "owner": "composer-domain",
+        "slot": "composer",
+        "module": "/components/composer/composer.js",
+        "parent": {
+          "id": "room",
+          "owner": "room-domain"
+        },
+        "publication": "22222222222222222222222222222222",
+        "component": "composer"
+      }
+    ]
+  },
+  "apps": [
+    {
+      "entry": "11111111111111111111111111111111",
+      "id": "33333333333333333333333333333333",
+      "window": "44444444444444444444444444444444"
+    }
+  ],
+  "receipt": {
+    "request": 1,
+    "error": null
+  }
+}
