@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from uuid import uuid4
 
+from ghrah.ability.assembly_access import assembled_tools, assembly_refs, is_assembly_agent
 from ghrah.ability.binding_policy import (
     binding_snapshot,
     indexed_bindings,
@@ -73,6 +74,7 @@ class AbilityAccess:
         self._package_handlers: dict[ToolRef, ToolHandler] = {}
         self._hosted: dict[ToolRef, HostedTool] = {}
         self._skills: set[ToolRef] = set()
+        self._skill_contents: dict[ToolRef, str] = {}
         self._skill_scripts: dict[ToolRef, tuple[str, ...]] = {}
         self._conversations: frozenset[ToolRef] = frozenset()
         self._managed_declarations: frozenset[ToolRef] = frozenset()
@@ -87,6 +89,7 @@ class AbilityAccess:
         handlers: Mapping[ToolRef, ToolHandler],
         skills: Iterable[ToolRef],
         *,
+        skill_contents: Mapping[ToolRef, str] | None = None,
         conversations: Iterable[ToolRef] = (),
         readonly: Iterable[ToolRef] = (),
         managed_effects: Iterable[ToolRef] = (),
@@ -99,6 +102,7 @@ class AbilityAccess:
         self._package_handlers = dict(handlers)
         self._hosted = dict(hosted or {})
         self._skills = set(skills)
+        self._skill_contents = dict(skill_contents or {})
         self._skill_scripts = dict(skill_scripts or {})
         self._conversations = frozenset(conversations)
         self._readonly = frozenset(readonly) & handlers.keys()
@@ -139,6 +143,9 @@ class AbilityAccess:
         """说明一个工具成员对该 Agent 的有效权限及来源。"""
         require_agent(self._db, agent_id)
         require_member(self._db, ref)
+        assembled = assembly_refs(self._db, agent_id)
+        if assembled is not None:
+            return GrantDecision(ref in assembled, "template" if ref in assembled else None)
         row = self._db.execute(
             """
             SELECT source, allowed FROM ability_grants
@@ -164,6 +171,8 @@ class AbilityAccess:
             require_agent(db, agent_id)
             require_live_agent(db, agent_id)
             require_member(db, ref)
+            if is_assembly_agent(db, agent_id):
+                raise CoreError("INVALID_ARGUMENT", "装配实例的成员仅由快照决定")
             changed = (
                 db.execute(
                     """
@@ -184,6 +193,8 @@ class AbilityAccess:
         """列出该 Agent 为能力成员持久绑定的工具名。"""
         require_agent(self._db, agent_id)
         require_member(self._db, ref)
+        if is_assembly_agent(self._db, agent_id):
+            return tuple(t.name for t in assembled_tools(self._db, agent_id) if t.ref == ref)
         rows = self._db.execute(
             """
             SELECT name FROM tool_bindings
@@ -210,6 +221,26 @@ class AbilityAccess:
         """判断当下宿主能否提供该版本的技能内容。"""
         return ref in self._skills
 
+    def is_assembly(self, agent_id: str) -> bool:
+        """判断该 Agent 是否使用完整快照装配。"""
+        return is_assembly_agent(self._db, agent_id)
+
+    def assembly_skill_context(self, agent_id: str) -> str:
+        """按快照顺序返回已授权且已捕获正文的技能段，供初始系统上下文使用。"""
+        refs = assembly_refs(self._db, agent_id)
+        if refs is None:
+            return ""
+        sections = []
+        for ref in refs:
+            content = self._skill_contents.get(ref) if ref in self._skills else None
+            if content is None:
+                continue
+            sections.append(
+                f'<skill name="{ref.member}" package="{ref.package}" version="{ref.version}">\n'
+                f"{content.rstrip()}\n</skill>"
+            )
+        return "\n\n".join(sections)
+
     def skill_scripts(self, ref: ToolRef) -> tuple[str, ...]:
         """读取部署已接纳的脚本键，脚本范围在轮次领取时固定。"""
         return self._skill_scripts.get(ref, ())
@@ -226,6 +257,11 @@ class AbilityAccess:
     def granted_members(self, agent_id: str) -> tuple[ToolRef, ...]:
         """列出 Agent 当前获授的精确成员引用。"""
         require_agent(self._db, agent_id)
+        assembled = assembly_refs(self._db, agent_id)
+        if assembled is not None:
+            return tuple(
+                sorted(set(assembled), key=lambda ref: (ref.package, ref.version, ref.member))
+            )
         rows = self._db.execute(
             "SELECT package, version, member FROM allowed_tool_grants WHERE agent_id = ? "
             "ORDER BY package, version, member",
@@ -273,6 +309,8 @@ class AbilityAccess:
         if not db.in_transaction:
             raise RuntimeError("工具绑定须在写事务内提交")
         identifier(name, "工具绑定名")
+        if is_assembly_agent(db, agent_id):
+            raise CoreError("INVALID_ARGUMENT", "装配实例的工具名由快照派生，不能单独绑定")
         if self.conversation_available(ref):
             raise CoreError("TOOL_UNAVAILABLE", "纯文本对话能力没有工具入口")
         require_live_agent(db, agent_id)
@@ -325,6 +363,8 @@ class AbilityAccess:
         """按预期版本原子替换默认工具，保留未改变的绑定标识。"""
         with transaction(self._db):
             require_live_agent(self._db, agent_id)
+            if is_assembly_agent(self._db, agent_id):
+                raise CoreError("INVALID_ARGUMENT", "装配实例的默认工具由快照派生，不能替换绑定")
             current = self.authorized_tools(agent_id, defaults_only=True)
             before = binding_snapshot(current)
             if before["version"] != expected_version:
@@ -357,6 +397,8 @@ class AbilityAccess:
     ) -> tuple[BoundTool, ...]:
         """读取 Agent 当前获授的持久工具绑定及定义。"""
         require_agent(self._db, agent_id)
+        if is_assembly_agent(self._db, agent_id):
+            return assembled_tools(self._db, agent_id)
         query = VISIBLE_TOOLS + (" AND b.agent_default = 1" if defaults_only else "")
         return tuple(map(_bound_tool, self._db.execute(query + " ORDER BY b.name", (agent_id,))))
 
@@ -376,6 +418,13 @@ class AbilityAccess:
 
     def binding_current(self, agent_id: str, tool: BoundTool, *, managed: bool) -> bool:
         """核对冻结声明仍对应当前授权及原绑定身份。"""
+        if is_assembly_agent(self._db, agent_id):
+            return any(
+                current.binding_id == tool.binding_id
+                and current.name == tool.name
+                and current.ref == tool.ref
+                for current in assembled_tools(self._db, agent_id)
+            )
         if managed and not self.managed_declarable(tool.ref):
             return False
         if managed and is_system_binding(tool):
@@ -459,7 +508,8 @@ class AbilityAccess:
         tool_call_id: str | None,
     ) -> ToolOutcome:
         authorize()
-        if not self.managed_declarable(ref) or not self.trusted_managed(ref):
+        assembled = self.is_assembly(run.agent_id) and self.explain(run.agent_id, ref).allowed
+        if not assembled and (not self.managed_declarable(ref) or not self.trusted_managed(ref)):
             raise CoreError("TOOL_UNAVAILABLE", "受管工具的执行入口不可用")
         if ref in self._actions:
             raise CoreError("ABILITY_DENIED", "该动作须通过轮次的专用结算入口")

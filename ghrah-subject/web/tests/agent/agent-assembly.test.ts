@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ObserverHost } from "@ghrah/observer-web/host";
-import { assemblyRequest, defaultsToBinding } from "../../src/agent-assembly.ts";
+import { assemblyRequest } from "../../src/agent-assembly.ts";
 import type { AbilityChoice } from "../../src/template-client.ts";
 import { memberKey, templatesApi } from "../../src/template-client.ts";
 
@@ -12,36 +12,28 @@ function choice(member: string, overrides: Partial<AbilityChoice> = {}): Ability
   };
 }
 
-test("直接装配只为可声明且可绑定的操作发送默认工具，并保留目录顺序", () => {
+test("直接装配只发送精确成员引用，不携带旧装配轴或绑定名，并保留目录顺序", () => {
   const conversation = choice("conversation", { declarable: false, bindable: false, requirement: "conversation_model" });
   const endTask = choice("end_task", { bindable: false });
   const branchInfo = choice("branch_info");
   const recall = choice("recall_context", { requirement: "branch_context" });
   const skill = choice("review", { kind: "skill", declarable: false, bindable: false });
   const catalog = [conversation, endTask, branchInfo, recall, skill];
-  assert.equal(defaultsToBinding(conversation), false);
-  assert.equal(defaultsToBinding(endTask), false);
-  assert.equal(defaultsToBinding(branchInfo), true);
   const chosen = new Set([skill, branchInfo, endTask, conversation].map(memberKey));
-  const aliases = new Map([[memberKey(branchInfo), "session_details"], [memberKey(endTask), "ignored"]]);
-  assert.deepEqual(assemblyRequest("研究助手", "检查项目", catalog, chosen, aliases), {
+  const request = assemblyRequest("研究助手", "检查项目", catalog, chosen);
+  assert.deepEqual(request, {
     name: "研究助手",
     description: "检查项目",
     members: [
-      { package: "ghrah.core", version: "0.1.0", member: "conversation", type: "operation",
-        axes: { visible: true, bind: false } },
-      { package: "ghrah.core", version: "0.1.0", member: "end_task", type: "operation",
-        axes: { visible: true, bind: false } },
-      { package: "ghrah.core", version: "0.1.0", member: "branch_info", type: "operation",
-        axes: { visible: true, bind: true }, binding: "session_details" },
-      { package: "ghrah.core", version: "0.1.0", member: "review", type: "skill",
-        axes: { visible: true, bind: false } },
+      { package: "ghrah.core", version: "0.1.0", member: "conversation", type: "operation" },
+      { package: "ghrah.core", version: "0.1.0", member: "end_task", type: "operation" },
+      { package: "ghrah.core", version: "0.1.0", member: "branch_info", type: "operation" },
+      { package: "ghrah.core", version: "0.1.0", member: "review", type: "skill" },
     ],
   });
-  const defaults = assemblyRequest("默认名", "", [branchInfo, endTask], new Set([memberKey(branchInfo), memberKey(endTask)]), new Map());
-  assert.deepEqual(defaults.members.map((member) => [member.member, member.binding]), [
-    ["branch_info", "branch_info"], ["end_task", undefined],
-  ]);
+  for (const member of request.members) {
+    assert.deepEqual(Object.keys(member).sort(), ["member", "package", "type", "version"]);
+  }
 });
 
 test("能力目录经 Subject HTTP 同源入口分页读取", async () => {

@@ -2,7 +2,7 @@ import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import type { Arguments } from "./api.ts";
-import { assemblyRequest, defaultsToBinding } from "./agent-assembly.ts";
+import { assemblyRequest } from "./agent-assembly.ts";
 import { fieldValue, notice, submit } from "./controls.ts";
 import type { AbilityChoice } from "./template-client.ts";
 import { memberKey, templatesApi } from "./template-client.ts";
@@ -23,7 +23,6 @@ export const AgentCreation = defineComponent({
     const lifetime = new AbortController();
     const available = shallowRef<AbilityChoice[] | null>(null);
     const chosen = shallowRef(new Set<string>());
-    const aliases = shallowRef(new Map<string, string>());
     const name = ref("");
     const description = ref("");
     const error = ref("");
@@ -51,8 +50,7 @@ export const AgentCreation = defineComponent({
     function capabilityLabel(item: AbilityChoice) {
       const kind = item.kind === "skill" ? "技能" : "操作";
       const requirement = item.requirement === null ? "" : ` · ${requirementLabels[item.requirement]}`;
-      const binding = item.kind === "operation" && !defaultsToBinding(item) ? " · 仅授权" : "";
-      return `${item.version} · ${kind}${requirement}${binding}`;
+      return `${item.version} · ${kind}${requirement}`;
     }
 
     return () => {
@@ -66,7 +64,7 @@ export const AgentCreation = defineComponent({
         }, "重新读取能力目录"),
         catalog && h("form", {
           onSubmit: (event: Event) => submit(event, (data) => props.create(
-            assemblyRequest(fieldValue(data, "name"), fieldValue(data, "description"), catalog, chosen.value, aliases.value),
+            assemblyRequest(fieldValue(data, "name"), fieldValue(data, "description"), catalog, chosen.value),
           )),
         }, [
           h("label", ["Agent 名称", h("input", {
@@ -80,12 +78,11 @@ export const AgentCreation = defineComponent({
           h("fieldset", { disabled: props.busy }, [
             h("legend", `选择能力（已选 ${chosen.value.size} 项）`),
             h("p", catalog.length
-              ? "直接选择此 Agent 可使用的能力。操作类能力可按需修改常驻工具名，技能无需绑定。"
+              ? "选择此 Agent 可使用的能力。所选版本与成员配置将原样记入装配快照。"
               : "当前目录没有可用于装配的能力。"),
             ...catalog.map((item) => {
               const key = memberKey(item);
               const checked = chosen.value.has(key);
-              const bind = defaultsToBinding(item);
               return h("div", { key, class: checked ? "is-selected" : undefined }, [
                 h("label", { title: item.description }, [
                   h("input", {
@@ -102,20 +99,10 @@ export const AgentCreation = defineComponent({
                     h("small", capabilityLabel(item)),
                   ]),
                 ]),
-                checked && bind && h("label", [
-                  "默认工具名 " + item.member,
-                  h("input", {
-                    value: aliases.value.get(key) ?? item.member, required: true, pattern: "[a-z][a-z0-9_]{0,63}",
-                    onInput: (event: Event) => {
-                      aliases.value = new Map(aliases.value).set(key, (event.currentTarget as HTMLInputElement).value);
-                    },
-                  }),
-                ]),
-                checked && !bind && h("span", { class: "project-agent-create-note" }, "仅授权，不常驻工具"),
               ]);
             }),
           ]),
-          h("button", { type: "submit", disabled: props.busy }, "创建 Agent"),
+          h("button", { type: "submit", disabled: props.busy || chosen.value.size === 0 }, "创建 Agent"),
         ]),
       ]);
     };

@@ -89,10 +89,46 @@ def _eligibility(
     return None
 
 
+def _resolve_assembly_tools(
+    abilities: AbilityAccess, agent_id: str, config: BranchConfiguration
+) -> ResolvedTools:
+    rows = []
+    managed = []
+    for tool in abilities.authorized_tools(agent_id):
+        reason = None
+        if config.tool_mode == "text_only":
+            reason = "TEXT_ONLY_POLICY"
+        elif config.tool_mode == "override" and tool.ref not in config.abilities:
+            reason = "ABILITY_NOT_SELECTED"
+        elif not valid_model_tool_name(tool.name):
+            reason = "INVALID_TOOL_NAME"
+        elif len(managed) == MAX_MODEL_TOOLS:
+            reason = "TOOL_LIMIT"
+        if reason is None:
+            managed.append(tool)
+        rows.append(
+            BranchTool(
+                _binding(tool),
+                tool if reason is None else None,
+                reason,
+                "branch_override" if config.tool_mode == "override" else "agent_default",
+            )
+        )
+    return ResolvedTools(
+        tuple(rows),
+        tuple(managed),
+        (),
+        tuple(ToolTarget(tool.ref, tool_effect(abilities, tool.ref)) for tool in managed),
+        (),
+    )
+
+
 def resolve_branch_tools(
     abilities: AbilityAccess, agent_id: str, config: BranchConfiguration
 ) -> ResolvedTools:
     """从当前有效授权、分支策略和经核定的效果契约解析一次候选。"""
+    if abilities.is_assembly(agent_id):
+        return _resolve_assembly_tools(abilities, agent_id, config)
     current = {tool.name: tool for tool in abilities.authorized_tools(agent_id)}
     defaults = {tool.name for tool in abilities.authorized_tools(agent_id, defaults_only=True)}
     grants = abilities.granted_members(agent_id)
@@ -173,6 +209,12 @@ def resolve_branch_tools(
 
 
 def _selectable_aliases(abilities: AbilityAccess, agent_id: str) -> dict[ToolRef, dict[str, str]]:
+    if abilities.is_assembly(agent_id):
+        return {
+            tool.ref: {tool.name: tool.binding_id}
+            for tool in abilities.authorized_tools(agent_id)
+            if valid_model_tool_name(tool.name)
+        }
     aliases: dict[ToolRef, dict[str, str]] = {
         ref: {}
         for ref in abilities.granted_members(agent_id)
@@ -204,6 +246,32 @@ def select_branch_tools(
     choices: list[BranchToolChoice],
 ) -> tuple[BranchConfiguration, bool]:
     """在分支写事务内补齐绑定并更新本分支的可选工具集合。"""
+    if abilities.is_assembly(agent_id):
+        available = {tool.ref: tool for tool in abilities.authorized_tools(agent_id)}
+        aliases = _selectable_aliases(abilities, agent_id)
+        selected: dict[str, BranchBinding] = {}
+        for choice in choices:
+            if choice.ref not in aliases:
+                raise CoreError("INVALID_TOOL_SELECTION", "该能力成员不能声明为受管工具")
+            names = aliases[choice.ref]
+            name = choice.name if choice.name is not None else next(iter(names))
+            if name not in names:
+                raise CoreError("INVALID_TOOL_SELECTION", "装配工具名由快照派生，不能重命名")
+            tool = available[choice.ref]
+            if choice.binding_id is not None and choice.binding_id != tool.binding_id:
+                raise CoreError("INVALID_TOOL_SELECTION", f"工具 {name} 的绑定标识已改变")
+            selected[name] = _binding(tool)
+        refs = dict.fromkeys(r for r in configuration.abilities if r not in aliases)
+        refs.update(dict.fromkeys(binding.ref for binding in selected.values()))
+        updated = configuration.model_copy(
+            update={
+                "abilities": tuple(refs),
+                "bindings": tuple(selected.values()),
+                "tool_mode": "override",
+            }
+        )
+        changed = updated != configuration
+        return updated, changed
     aliases = _selectable_aliases(abilities, agent_id)
     preferred: dict[ToolRef, str] = {}
     for item in configuration.bindings:

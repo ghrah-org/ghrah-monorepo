@@ -1,270 +1,241 @@
-"""装配成员实体、Core 持有快照与按声明创建 Agent 的校验。"""
+"""验证模板无关的装配 Agent 使用完整能力成员快照运行。"""
 
+import json
 import sqlite3
-from asyncio import run
 from contextlib import closing
 from pathlib import Path
-from zipfile import ZipFile
+from runpy import run_path
 
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
-from ghrah.ability.package.installer import install_package, prepare_archive
+from ghrah.ability.execution.trust import ExecutablePin
+from ghrah.ability.package.digest import collect_files, tree_digest
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.assembly_members import (
-    AssemblyMember,
-    MemberAxes,
-    MemberError,
-    parse_members,
-)
+from ghrah.ability.records import ToolRef
 from ghrah.agents.management import AgentManagement
+from ghrah.agents.model_usage import MeteredReply
+from ghrah.agents.turn_executor import TurnSignal
+from ghrah.agents.turn_state import ToolCall, ToolResult
+from ghrah.chat.actor import Message
+from ghrah.communication.records import BranchTarget
+from ghrah.communication.submission import Submission
 from ghrah.core import open_core
 from ghrah.errors import CoreError
-from ghrah.persistence.schema import SCHEMA_VERSION
 from ghrah_core.agent_management import AgentProvider
 
-_OPERATION = {
-    "package": "ghrah.core",
-    "member": "ghrah.core.branch_info",
-    "type": "operation",
-    "version": "0.1.0",
-    "axes": {"visible": True, "bind": True},
-}
-_ALLOW = frozenset({"ability_grant", "ability_bind"})
+install_fixture = run_path(str(Path(__file__).parent / "fixtures/install_ability.py"))[
+    "install_fixture"
+]
+
+RENDER = "example.report.render"
+GUIDE = "example.report.report-guide"
+PACKAGE = "example.report"
 
 
-def _skill_archive(tmp_path: Path) -> Path:
-    path = tmp_path / "note.zip"
-    with ZipFile(path, "w") as archive:
-        archive.writestr("SKILL.md", "---\nname: note\ndescription: Note body\n---\n# Note\n")
-    return prepare_archive(path, tmp_path / "source", "note.zip")
-
-
-def _bounds(core, agent_id: str) -> tuple[str, ...]:
-    return tuple(tool.name for tool in core.abilities.authorized_tools(agent_id))
-
-
-def test_member_parsing_rejects_duplicates_and_bad_axes():
-    with pytest.raises(MemberError, match="重复"):
-        parse_members([_OPERATION, dict(_OPERATION)])
-    with pytest.raises(MemberError, match="版本"):
-        AssemblyMember.from_wire({**_OPERATION, "version": "1.0"})
-    with pytest.raises(MemberError, match="axes"):
-        AssemblyMember.from_wire({**_OPERATION, "axes": {"hidden": True}})
-    for axes in ({"bind": "false"}, {"visible": 1}, {"bind": 0}, ["bind"]):
-        with pytest.raises(MemberError, match="axes"):
-            AssemblyMember.from_wire({**_OPERATION, "axes": axes})
-    with pytest.raises(MemberError, match="data"):
-        AssemblyMember.from_wire({**_OPERATION, "data": ["bad"]})
-    with pytest.raises(MemberError, match="绑定别名"):
-        AssemblyMember.from_wire({**_OPERATION, "axes": {"bind": False}, "default_binding": "info"})
-    with pytest.raises(MemberError, match="重复"):
-        parse_members([_OPERATION, {**_OPERATION, "member": "branch_info"}])
-    legacy = AssemblyMember.from_wire({**_OPERATION, "axes": {"available": False}})
-    assert legacy.axes == MemberAxes(visible=True, bind=False)
-
-
-def test_assembly_creation_grants_binds_and_persists_snapshot_in_core(tmp_path):
-    database = tmp_path / "core.db"
-    with (
-        open_core(database) as core,
-        closing(AbilityLibrary(core, None, core_tools)) as library,
-    ):
-        management = AgentManagement(core, library)
-        receipt, created = management.create_assembly(
-            "host", request_id="1" * 32, name="装配", members=[_OPERATION]
-        )
-        agent_id = receipt["agent_id"]
-        assert created
-        assert _bounds(core, agent_id) == ("branch_info",)
-        assert len(receipt["members"]) == 1
-        assert receipt["members"][0]["member"] == "ghrah.core.branch_info"
-        assert receipt["members"][0]["axes"] == {"visible": True, "bind": True}
-        assert receipt["members"][0]["data"]["title"]
-        listed, changed = management.members(agent_id=agent_id)
-        assert not changed
-        assert listed["agent_id"] == agent_id
-        assert listed["members"] == [
+def _members(version: str = "0.1.0", *, conversation: bool = False) -> list[dict[str, str]]:
+    members = [
+        {"package": PACKAGE, "version": version, "member": "render", "type": "operation"},
+        {"package": PACKAGE, "version": version, "member": "report-guide", "type": "skill"},
+    ]
+    if conversation:
+        members.append(
             {
-                **receipt["members"][0],
-                "granted": True,
-                "bound": True,
-                "available": True,
+                "package": "ghrah.core",
+                "version": "0.1.0",
+                "member": "conversation",
+                "type": "operation",
             }
-        ]
-        replay, again = management.create_assembly(
-            "host", request_id="1" * 32, name="装配", members=[_OPERATION]
         )
-        assert replay == receipt and not again
-        with pytest.raises(CoreError, match="创建编号"):
-            management.create_assembly(
-                "host",
-                request_id="1" * 32,
-                name="装配",
-                members=[{**_OPERATION, "axes": {"bind": False}}],
+    return members
+
+
+class Model:
+    managed_tool_calls = supports_tool_calls = supports_conversation = True
+
+    def __init__(self, name: str) -> None:
+        self.name, self.inputs, self.tools, self.steps = name, [], [], 0
+
+    async def step_for_turn(self, inputs, tools, call_id):
+        self.steps += 1
+        self.inputs.extend(inputs)
+        self.tools = [tool.name for tool in tools]
+        if isinstance(inputs[-1], Message):
+            return MeteredReply(
+                call_id,
+                "test",
+                "model",
+                None,
+                None,
+                None,
+                (ToolCall("render-call", self.name, {"text": "hello"}),),
             )
-        ref = AssemblyMember.from_wire(receipt["members"][0]).ref
-        assert core.abilities.revoke(agent_id, ref)
-        revoked, _ = management.members(agent_id=agent_id)
-        assert revoked["members"][0]["granted"] is False
-        assert revoked["members"][0]["bound"] is False
-        assert revoked["members"][0]["available"] is True
-        replay, again = management.create_assembly(
-            "host", request_id="1" * 32, name="装配", members=[_OPERATION]
-        )
-        assert replay == receipt and not again
-        assert _bounds(core, agent_id) == ()
-    with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
-        rows = db.execute("SELECT agent_id, member, binding FROM agent_assembly_members").fetchall()
-        assert rows == [(agent_id, "ghrah.core.branch_info", None)]
-    with (
-        open_core(database) as reopened,
-        closing(AbilityLibrary(reopened, None, core_tools)) as library,
-    ):
-        restored, _ = AgentManagement(reopened, library).members(agent_id=agent_id)
-        assert restored["members"][0]["member"] == "ghrah.core.branch_info"
-        assert restored["members"][0]["data"]["title"]
-        assert restored["members"][0]["granted"] is False
+        assert any(isinstance(item, ToolResult) for item in inputs)
+        return "已完成"
 
 
-def test_assembly_rejects_unknown_member_without_partial_rows(tmp_path):
-    database = tmp_path / "core.db"
+async def test_assembly_create_persists_raw_members_without_legacy_grants(tmp_path):
+    database, root = tmp_path / "core.db", tmp_path / "packages"
+    path = install_fixture(root, "0.1.0")
+    pins = frozenset(
+        {
+            ExecutablePin(
+                ToolRef("example.report", "0.1.0", "render"), tree_digest(collect_files(path))
+            )
+        }
+    )
     with (
         open_core(database) as core,
-        closing(AbilityLibrary(core, None, core_tools)) as library,
-    ):
-        management = AgentManagement(core, library)
-        with pytest.raises(CoreError, match="不可用"):
-            management.create_assembly(
-                "host",
-                request_id="2" * 32,
-                name="坏",
-                members=[{**_OPERATION, "member": "ghrah.core.missing"}],
-            )
-        assert core.agents.list() == ()
-    with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT COUNT(*) FROM agent_assembly_members").fetchone() == (0,)
-
-
-def test_assembly_binding_alias_renames_managed_tool(tmp_path):
-    with (
-        open_core(tmp_path / "core.db") as core,
-        closing(AbilityLibrary(core, None, core_tools)) as library,
-    ):
-        management = AgentManagement(core, library)
-        receipt, _ = management.create_assembly(
-            "host",
-            request_id="4" * 32,
-            name="别名",
-            members=[{**_OPERATION, "default_binding": "info"}],
-        )
-        agent_id = receipt["agent_id"]
-        assert _bounds(core, agent_id) == ("info",)
-        assert receipt["members"][0]["binding"] == "info"
-        state = management.members(agent_id=agent_id)[0]["members"][0]
-        assert state["binding"] == "info"
-        assert state["granted"] and state["bound"] and state["available"]
-        before = core.abilities.binding_snapshot(agent_id)
-        renamed, _ = core.abilities.replace_bindings(
-            agent_id,
-            before["version"],
-            (("renamed_info", AssemblyMember.from_wire(receipt["members"][0]).ref),),
-        )
-        assert renamed["bindings"][0]["name"] == "renamed_info"
-        after = management.members(agent_id=agent_id)[0]["members"][0]
-        assert after["binding"] == "info" and after["bound"] is True
-
-
-def test_assembly_skill_without_binding_still_grants(tmp_path):
-    root = tmp_path / "installed"
-    install_package(root, _skill_archive(tmp_path))
-    skill = {
-        "package": "note",
-        "member": "note.note",
-        "type": "skill",
-        "version": "0.1.0",
-        "axes": {"visible": True, "bind": False},
-    }
-    with (
-        open_core(tmp_path / "core.db") as core,
-        closing(AbilityLibrary(core, root, core_tools)) as library,
-    ):
-        management = AgentManagement(core, library)
-        receipt, _ = management.create_assembly(
-            "host", request_id="3" * 32, name="技能", members=[skill]
-        )
-        agent_id = receipt["agent_id"]
-        assert _bounds(core, agent_id) == ()
-        assert receipt["members"][0]["data"]["media_type"]
-        state = management.members(agent_id=agent_id)[0]["members"][0]
-        assert state["granted"] and not state["bound"] and state["available"]
-
-
-def test_agent_provider_exposes_core_only_member_interface(tmp_path):
-    with (
-        open_core(tmp_path / "core.db") as core,
-        closing(AbilityLibrary(core, None, core_tools)) as library,
+        closing(AbilityLibrary(core, root, core_tools, python_readonly=pins)) as library,
     ):
         management = AgentManagement(core, library)
         provider = AgentProvider(core, management, None, None)
         arguments = {
-            "request_id": "5" * 32,
-            "name": "入口",
-            "members": [_OPERATION],
+            "request_id": "assembly-one",
+            "name": "渲染助手",
+            "members": _members(),
+            "system_prompt": "使用装配能力",
         }
-        with pytest.raises(CoreError, match="授予"):
-            run(provider.invoke("host", "agent_assembly_create", arguments, permissions=set()))
-        with pytest.raises(CoreError, match="绑定"):
-            run(
-                provider.invoke(
-                    "host",
-                    "agent_assembly_create",
-                    arguments,
-                    permissions={"ability_grant"},
+        with pytest.raises(CoreError) as denied:
+            await provider.invoke("host", "agent_assembly_create", arguments, permissions=set())
+        assert denied.value.code == "ACCESS_DENIED"
+        result = await provider.invoke(
+            "host", "agent_assembly_create", arguments, permissions={"ability_grant"}
+        )
+        assert result.reported_effect == "EFFECT_OCCURRED"
+        created = result.value
+        assert created["agent_id"]
+        assert [item["member"] for item in created["members"]] == [RENDER, GUIDE]
+        raw = created["members"][0]
+        assert raw["namespace"] == "example"
+        assert raw["data"]["input_schema"]["required"] == ["text"]
+        assert "axes" not in raw and "binding" not in raw
+
+        again = await provider.invoke(
+            "host", "agent_assembly_create", arguments, permissions={"ability_grant"}
+        )
+        assert again.reported_effect == "NO_EFFECT"
+        assert again.value["agent_id"] == created["agent_id"]
+
+        with closing(sqlite3.connect(database)) as db:
+            stored = db.execute(
+                "SELECT members FROM agents WHERE agent_id = ?", (created["agent_id"],)
+            ).fetchone()[0]
+            snapshot = json.loads(stored)
+            assert [item["member"] for item in snapshot] == created["members"]
+            assert [
+                (item["ref"]["package"], item["ref"]["version"], item["ref"]["member"])
+                for item in snapshot
+            ] == [
+                ("example.report", "0.1.0", "render"),
+                ("example.report", "0.1.0", "report-guide"),
+            ]
+            for table in ("ability_grants", "tool_bindings"):
+                assert (
+                    db.execute(
+                        f"SELECT COUNT(*) FROM {table} WHERE agent_id = ?", (created["agent_id"],)
+                    ).fetchone()[0]
+                    == 0
                 )
-            )
-        assert core.agents.list() == ()
-        with pytest.raises(CoreError, match="布尔"):
-            run(
-                provider.invoke(
-                    "host",
-                    "agent_assembly_create",
-                    {**arguments, "members": [{**_OPERATION, "axes": {"bind": "false"}}]},
-                    permissions=_ALLOW,
+
+        listed = await provider.invoke(
+            "host", "agent_members", {"agent_id": created["agent_id"]}, permissions=set()
+        )
+        assert [item["granted"] for item in listed.value["members"]] == [True, True]
+        assert [item["available"] for item in listed.value["members"]] == [True, True]
+        assert [item["bound"] for item in listed.value["members"]] == [True, False]
+        assert core.abilities.authorized_tools(created["agent_id"])[0].name == "render"
+        tool = core.abilities.authorized_tools(created["agent_id"])[0]
+        with pytest.raises(CoreError, match="快照决定"):
+            core.abilities.revoke(created["agent_id"], tool.ref)
+
+        for entries in (
+            [],
+            [{**_members()[0], "axes": {"bind": True}}],
+            [_members()[0], _members()[0]],
+        ):
+            bad = {**arguments, "request_id": f"bad-{len(entries)}", "members": entries}
+            with pytest.raises(CoreError) as invalid:
+                await provider.invoke(
+                    "host", "agent_assembly_create", bad, permissions={"ability_grant"}
                 )
-            )
-        grant_only = run(
-            provider.invoke(
-                "host",
-                "agent_assembly_create",
+            assert invalid.value.code == "INVALID_ARGUMENT"
+
+
+async def test_versions_coexist_and_runtime_receives_skill_and_operation(tmp_path):
+    database, root = tmp_path / "core.db", tmp_path / "packages"
+    paths = [install_fixture(root, version) for version in ("0.1.0", "0.2.0")]
+    pins = frozenset(
+        ExecutablePin(
+            ToolRef("example.report", path.name, "render"), tree_digest(collect_files(path))
+        )
+        for path in paths
+    )
+    with (
+        open_core(database) as core,
+        closing(AbilityLibrary(core, root, core_tools, python_readonly=pins)) as library,
+    ):
+        management = AgentManagement(core, library)
+        created, _ = management.create_assembly(
+            "host",
+            request_id="versions",
+            name="双版本",
+            system_prompt="使用装配能力",
+            members=[
+                *_members("0.1.0", conversation=True),
+                *_members("0.2.0"),
+            ],
+        )
+        agent = created["agent_id"]
+        tools = {tool.name: tool for tool in core.abilities.authorized_tools(agent)}
+        assert len(tools) == 2 and "render" not in tools
+        assert all(name.startswith("render__") for name in tools)
+        context = core.abilities.assembly_skill_context(agent)
+        assert context.count("<skill ") == 2 and "包内技能正文。" in context
+        assert 'version="0.1.0"' in context and 'version="0.2.0"' in context
+
+        branch = core.contexts.create_branch(agent, "对话", "create")[0]["branch_id"]
+        run = core.agents.attach_run(agent, "assembly")
+        target = BranchTarget(agent, branch)
+        core.messages.accept_external("viewer", target, Submission("hello", "请渲染"))
+        claim = core.claim_next(run, 1)
+        assert claim is not None
+        name = next(iter(tools))
+        model = Model(name)
+        turn = await core.run_claim(claim, model, TurnSignal())
+        assert turn.reply is not None, turn.delivery.error
+        assert turn.reply.text == "已完成"
+        assert set(model.tools) == set(tools)
+        system = next(
+            item for item in model.inputs if isinstance(item, Message) and item.role == "system"
+        )
+        assert "使用装配能力" in system.text and "# 装配技能" in system.text
+        result = next(item for item in model.inputs if isinstance(item, ToolResult))
+        assert result.call_id == "render-call"
+        assert model.steps == 2
+        assert result.value in ({"text": "0.1.0hello"}, {"text": "0.2.0hello"})
+
+
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ([{"version": "0.1.0", "member": RENDER}], "package"),
+        ([{"package": PACKAGE, "version": "0.1.0", "member": "other.render"}], "属于"),
+        (
+            [
                 {
-                    **arguments,
-                    "request_id": "6" * 32,
-                    "name": "仅授权",
-                    "members": [{**_OPERATION, "axes": {"bind": False}}],
-                },
-                permissions={"ability_grant"},
-            )
-        )
-        bound_only_state = management.members(agent_id=grant_only.value["agent_id"])[0]["members"][
-            0
-        ]
-        assert bound_only_state["granted"] is True and bound_only_state["bound"] is False
-        created = run(
-            provider.invoke("host", "agent_assembly_create", arguments, permissions=_ALLOW)
-        )
-        assert created.reported_effect == "EFFECT_OCCURRED"
-        agent_id = created.value["agent_id"]
-        assert created.value["members"][0]["member"] == "ghrah.core.branch_info"
-        listed = run(
-            provider.invoke("host", "agent_members", {"agent_id": agent_id}, permissions=set())
-        )
-        assert listed.reported_effect == "NO_EFFECT"
-        assert listed.value == management.members(agent_id=agent_id)[0]
-        assert listed.value["members"][0]["granted"] is True
-        assert listed.value["members"][0]["bound"] is True
-        assert listed.value["members"][0]["available"] is True
-        with pytest.raises(CoreError, match="没有可管理"):
-            run(
-                provider.invoke("other", "agent_members", {"agent_id": agent_id}, permissions=set())
-            )
+                    "package": PACKAGE,
+                    "version": "0.1.0",
+                    "member": "example.report.x",
+                    "type": "bogus",
+                }
+            ],
+            "类型",
+        ),
+    ],
+)
+def test_member_reference_validation(entries, message):
+    from ghrah.ability.package.member import MemberError
+    from ghrah.agents.assembly_members import parse_members
+
+    with pytest.raises(MemberError, match=message):
+        parse_members(entries)

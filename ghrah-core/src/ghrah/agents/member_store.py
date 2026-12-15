@@ -1,77 +1,90 @@
-# SPDX-FileCopyrightText: 2026 chenxya <chenxya@ghrah.org>
-#
-# SPDX-License-Identifier: Apache-2.0
-"""Agent 装配成员快照在 Core 数据库内的读写。
-
-写入只发生在 Agent 创建事务内，与身份、授权、默认绑定共同提交；读取按
-Agent 返回定义态快照，供装配查询与运行期重建上下文使用。
-"""
+"""Agent 装配成员完整定义与精确引用在 Core 数据库内的读写。"""
 
 import json
 import sqlite3
 from collections.abc import Iterable
+from typing import Any
 
-from ghrah.agents.assembly_members import AssemblyMember
+from ghrah.ability.package.member import Member
+from ghrah.agents.assembly_members import AssemblyEntry
 
-_INSERT = """
-INSERT INTO agent_assembly_members
-    (agent_id, member, namespace, name, type, version, ability_type, visible, bind, binding, data)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-"""
-
-_SELECT = """
-SELECT member, namespace, name, type, version, ability_type, visible, bind, binding, data
-FROM agent_assembly_members
-WHERE agent_id = ?
-ORDER BY member
-"""
+__all__ = ["read_assembly_entries", "read_assembly_members", "write_assembly_members"]
 
 
-def _encode(data: dict) -> str:
-    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
-def insert_assembly_members(
-    db: sqlite3.Connection, agent_id: str, members: Iterable[AssemblyMember]
-) -> None:
-    """在调用方事务内写入解析后的成员定义与轴。"""
-    db.executemany(
-        _INSERT,
-        (
-            (
-                agent_id,
-                member.member,
-                member.namespace,
-                member.name,
-                member.type,
-                member.version,
-                member.ability_type,
-                int(member.axes.visible),
-                int(member.axes.bind),
-                member.binding,
-                _encode(dict(member.data)),
-            )
-            for member in members
-        ),
+def _encode(entries: Iterable[AssemblyEntry]) -> str:
+    ordered = sorted(
+        entries,
+        key=lambda item: (item.ref.package, item.ref.version, item.ref.member),
     )
+    return json.dumps(
+        [
+            {
+                "member": entry.member.to_wire(),
+                "ref": {
+                    "package": entry.ref.package,
+                    "version": entry.ref.version,
+                    "member": entry.ref.member,
+                },
+            }
+            for entry in ordered
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+def write_assembly_members(
+    db: sqlite3.Connection, agent_id: str, entries: Iterable[AssemblyEntry]
+) -> None:
+    """在调用方事务内写入完整 Member 定义及其被选择的精确成员引用。"""
+    if not db.in_transaction:
+        raise RuntimeError("装配成员快照须在写事务内提交")
+    cursor = db.execute(
+        "UPDATE agents SET members = ? WHERE agent_id = ?", (_encode(entries), agent_id)
+    )
+    if cursor.rowcount != 1:
+        raise sqlite3.IntegrityError("Agent 不存在，无法保存装配成员")
+
+
+def read_assembly_entries(db: sqlite3.Connection, agent_id: str) -> tuple[AssemblyEntry, ...]:
+    """读取快照中的原始 Member 和创建时选定的安装版本引用。"""
+    from ghrah.ability.records import ToolRef
+
+    row = db.execute("SELECT members FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
+    if row is None or row["members"] is None:
+        return ()
+    raw: Any = json.loads(row["members"])
+    if not isinstance(raw, list):
+        raise ValueError("Agent 装配成员快照不是列表")
+    entries: list[AssemblyEntry] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"member", "ref"}:
+            raise ValueError("Agent 装配成员快照项无效")
+        definition = item["member"]
+        ref = item["ref"]
+        if (
+            not isinstance(definition, dict)
+            or not isinstance(ref, dict)
+            or set(ref)
+            != {
+                "package",
+                "version",
+                "member",
+            }
+        ):
+            raise ValueError("Agent 装配成员引用无效")
+        if not all(isinstance(ref[key], str) and ref[key] for key in ref):
+            raise ValueError("Agent 装配成员引用字段无效")
+        entries.append(
+            AssemblyEntry(
+                Member.from_wire(definition),
+                ToolRef(ref["package"], ref["version"], ref["member"]),
+            )
+        )
+    return tuple(entries)
 
 
 def read_assembly_members(db: sqlite3.Connection, agent_id: str) -> tuple[dict, ...]:
-    """读取 Core 持有的 Agent 成员快照，按成员全名排序。"""
-    return tuple(
-        {
-            "member": row["member"],
-            "namespace": row["namespace"],
-            "name": row["name"],
-            "type": row["type"],
-            "version": row["version"],
-            "ability_type": row["ability_type"],
-            "axes": {"visible": bool(row["visible"]), "bind": bool(row["bind"])},
-            "binding": row["binding"],
-            "data": json.loads(row["data"]),
-        }
-        for row in db.execute(_SELECT, (agent_id,))
-    )
-
-
-__all__ = ["insert_assembly_members", "read_assembly_members"]
+    """读取 Agent 持有的完整 Member wire 列表；旧模板 Agent 返回空元组。"""
+    return tuple(entry.member.to_wire() for entry in read_assembly_entries(db, agent_id))

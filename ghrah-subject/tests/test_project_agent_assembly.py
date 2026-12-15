@@ -8,7 +8,7 @@ from typing import Any, cast
 import pytest
 from ghrah.ability.builtin.core_tools import core_tools
 from ghrah.ability.package.library import AbilityLibrary
-from ghrah.agents.assembly_members import AssemblyMember
+from ghrah.ability.records import ToolRef
 from ghrah.agents.management import AgentManagement
 from ghrah.core import open_core
 from ghrah.errors import CoreError
@@ -25,10 +25,9 @@ from ghrah_subject.storage import SubjectError, open_database
 
 _OPERATION = {
     "package": "ghrah.core",
-    "member": "ghrah.core.branch_info",
-    "type": "operation",
     "version": "0.1.0",
-    "axes": {"visible": True, "bind": True},
+    "member": "branch_info",
+    "type": "operation",
 }
 _ALLOW = frozenset({"ability_grant", "ability_bind"})
 
@@ -118,10 +117,17 @@ async def test_assembly_and_live_members_travel_through_core_scheme(tmp_path: Pa
         assert listed["agent_id"] == agent_id
         assert len(listed["members"]) == 1
         member = listed["members"][0]
-        assert member["member"] == _OPERATION["member"]
+        assert member["namespace"] == "ghrah"
+        assert member["name"] == "core"
+        assert member["member"] == "ghrah.core.branch_info"
         assert member["type"] == _OPERATION["type"]
-        assert member["version"] == _OPERATION["version"]
-        assert member["axes"] == _OPERATION["axes"]
+        assert member["version"] is None
+        assert member["ability_type"] == "kernel"
+        assert member["data"]["input_schema"]["type"] == "object"
+        assert "axes" not in member
+        assert [tool.ref for tool in core.abilities.authorized_tools(agent_id)] == [
+            ToolRef("ghrah.core", "0.1.0", "branch_info")
+        ]
         assert member["granted"] is True
         assert member["bound"] is True
         assert member["available"] is True
@@ -137,55 +143,36 @@ async def test_assembly_and_live_members_travel_through_core_scheme(tmp_path: Pa
         assert replay.value["agent_id"] == agent_id
         assert scheme.trace == []
 
-        plain = {
-            key: member[key] for key in ("member", "namespace", "name", "type", "version", "axes")
-        }
-        ref = AssemblyMember.from_wire(plain).ref
-        assert core.abilities.revoke(agent_id, ref)
-        revoked = await handlers[MEMBERS](project_id=project, agent_id=agent_id)
-        assert revoked["members"][0]["granted"] is False
-        assert revoked["members"][0]["bound"] is False
-        assert revoked["members"][0]["available"] is True
+        with pytest.raises(CoreError) as immutable:
+            core.abilities.revoke(agent_id, ToolRef("ghrah.core", "0.1.0", "branch_info"))
+        assert immutable.value.code == "INVALID_ARGUMENT"
+        current = await handlers[MEMBERS](project_id=project, agent_id=agent_id)
+        assert current["members"][0]["granted"] is True
         assert len(scheme.trace) == 3
 
 
-async def test_assembly_without_members_succeeds_and_reports_empty_snapshot(tmp_path: Path):
+async def test_assembly_rejects_empty_snapshot(tmp_path: Path):
     with (
         open_database(tmp_path / "subject.db") as db,
         open_core(tmp_path / "core.db") as core,
         closing(AbilityLibrary(core, None, core_tools)) as library,
     ):
         provider = AgentProvider(core, AgentManagement(core, library), None, None)
-        scheme = LocalAgentScheme(provider, permissions=set())
+        scheme = LocalAgentScheme(provider)
         handlers = _agents(AgentStore(db), scheme).handlers()
         project = (
             Projects(db).create("admin", request_id="project", name="项目").value["project_id"]
         )
-        created = await handlers[ASSEMBLY_CREATE](
-            "admin",
-            request_id="empty-assembly",
-            project_id=project,
-            name="空白助手",
-            members=[],
-        )
-        agent_id = created.value["agent_id"]
-        assert created.changed
-        assert core.abilities.authorized_tools(agent_id) == ()
-        assert scheme.trace == [
-            ("open", ("agent_assembly_create",)),
-            ("call", "agent_assembly_create"),
-            ("close", "agent_assembly_create"),
-        ]
-        listed = await handlers[MEMBERS](project_id=project, agent_id=agent_id)
-        assert listed == {"agent_id": agent_id, "members": []}
-        replay = await handlers[ASSEMBLY_CREATE](
-            "admin",
-            request_id="empty-assembly",
-            project_id=project,
-            name="空白助手",
-            members=[],
-        )
-        assert not replay.changed and replay.value["agent_id"] == agent_id
+        with pytest.raises(SubjectError) as empty:
+            await handlers[ASSEMBLY_CREATE](
+                "admin",
+                request_id="empty-assembly",
+                project_id=project,
+                name="空白助手",
+                members=[],
+            )
+        assert empty.value.code == "INVALID_ARGUMENT"
+        assert scheme.trace[-1] == ("close", "agent_assembly_create")
 
 
 async def test_member_errors_and_missing_permissions_return_core_codes(tmp_path: Path):

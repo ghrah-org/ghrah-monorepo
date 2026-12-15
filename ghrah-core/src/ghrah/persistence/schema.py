@@ -16,7 +16,6 @@ from ghrah.persistence.agent_schema import (
     ITERATIONS,
     TIMEOUT,
 )
-from ghrah.persistence.assembly_member_schema import ASSEMBLY_MEMBERS
 from ghrah.persistence.branch_compaction_schema import (
     BRANCH_COMPACTION_SCHEMA,
     BRANCH_OBSERVATION_SCHEMA,
@@ -34,7 +33,7 @@ from ghrah.persistence.message_schema import (
 )
 from ghrah.persistence.turn_control_schema import TURN_CONTROL_SCHEMA
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 _MODEL_OPTIONS = "model_options TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(model_options))"
 _AGENT_DEFAULT_BINDING = "agent_default INTEGER NOT NULL DEFAULT 1 CHECK (agent_default IN (0, 1))"
 AGENT_EXECUTION_POLICIES = """
@@ -109,7 +108,8 @@ SCHEMA = (
         config_revision INTEGER NOT NULL DEFAULT 0,
         {_MODEL_OPTIONS},
         {ITERATIONS},
-        {TIMEOUT}
+        {TIMEOUT},
+        members TEXT CHECK (members IS NULL OR json_valid(members))
     )
     """,
     """
@@ -178,7 +178,6 @@ SCHEMA = (
     )
     """,
     CREATIONS,
-    ASSEMBLY_MEMBERS,
     *MODEL_USAGE_SCHEMA,
     *ACTION_CHAIN_STORAGE_SCHEMA,
     *ARCHIVE_DIRECTORY_SCHEMA,

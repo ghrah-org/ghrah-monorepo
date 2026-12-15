@@ -27,7 +27,7 @@ from ghrah.errors import CoreError
 
 from .groups import conversation_member, grantable_operations, package_groups
 from .installed_runtime import InstalledRuntime
-from .member import MemberType
+from .member import Member, MemberType
 from .profile import profile
 from .sources import PackageVersion, capture_packages
 
@@ -156,9 +156,24 @@ class AbilityLibrary:
         scripts = self._script_keys(loaded)
         if scripts and RUN_SCRIPT in declared:
             hosted[RUN_SCRIPT] = self._run_script
+        skill_contents: dict[ToolRef, str] = {}
+        for row in loaded.values():
+            if row.problem is not None or row.definition is None or row.digest is None:
+                continue
+            for key, definition in row.definition.skills.items():
+                ref = ToolRef(row.full_name, row.version, key)
+                if ref not in skills:
+                    continue
+                try:
+                    content = read_skill(row, ref, definition, None).get("content")
+                except CoreError, OSError:
+                    continue
+                if isinstance(content, str):
+                    skill_contents[ref] = content
         self._core.abilities.replace_package_members(
             handlers,
             skills,
+            skill_contents=skill_contents,
             conversations=conversations,
             readonly=readonly,
             managed_effects=(DIRECTED_SEND,) if DIRECTED_SEND in declared else (),
@@ -219,6 +234,22 @@ class AbilityLibrary:
                 else None
             ),
         )
+
+    def member_ref(self, member: Member) -> ToolRef:
+        """为快照中的原始成员定位当前宿主安装版本对应的精确引用。"""
+        package = member.package_full_name
+        if member.version is not None:
+            return ToolRef(package, member.version, member.key)
+        versions = sorted(
+            {
+                version
+                for (name, version), row in self._rows.items()
+                if name == package and row.problem is None
+            }
+        )
+        if not versions:
+            raise CoreError("ABILITY_UNAVAILABLE", f"成员所属能力未安装: {package}")
+        return ToolRef(package, versions[-1], member.key)
 
     def member(self, ref: ToolRef) -> dict:
         """读取管理目录的精确成员定义和当前装配状态。"""

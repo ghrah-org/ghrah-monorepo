@@ -32,23 +32,6 @@ ACTIONS = (
 CONTROL = ("admit", "withdraw")
 
 
-def _uses_initial_binding(entries: object) -> bool:
-    """保守判断声明中是否有需要绑定权限的成员。"""
-    if not isinstance(entries, list):
-        return False
-    for item in entries:
-        if not isinstance(item, dict):
-            continue
-        axes = item.get("axes")
-        if axes is None:
-            return True
-        if not isinstance(axes, dict):
-            return True
-        if axes.get("bind", axes.get("available", True)) is not False:
-            return True
-    return False
-
-
 class AgentProvider:
     """通用入口只管理当前主体创建的 Agent，模型由部署方提供。"""
 
@@ -108,11 +91,8 @@ class AgentProvider:
                 and "ability_bind" not in permissions
             ):
                 raise CoreError("ACCESS_DENIED", "初始别名需要能力绑定权限")
-        if assemble and (entries := arguments.get("members")):
-            if "ability_grant" not in permissions:
-                raise CoreError("ACCESS_DENIED", "初始授权需要能力授予权限")
-            if _uses_initial_binding(entries) and "ability_bind" not in permissions:
-                raise CoreError("ACCESS_DENIED", "初始工具绑定需要能力绑定权限")
+        if assemble and arguments.get("members") and "ability_grant" not in permissions:
+            raise CoreError("ACCESS_DENIED", "装配授权需要能力授予权限")
         if not create and not assemble:
             self._core.agents.require_owner(principal, arguments["agent_id"])
         if action == "agent_stop":
