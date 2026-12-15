@@ -64,6 +64,7 @@ def application(registry: Registry, shell: Path, theme_css: Path | None = None) 
         return web.FileResponse(item.module, headers=revalidate)
 
     app.router.add_get("/observer/desktop/v1", partial(serve_desktop, registry=registry))
+    app.router.add_get("/desktop", index)
     app.router.add_get("/", index)
     app.router.add_get("/shell/theme.css", theme)
     app.router.add_get("/shell/{asset}", static)

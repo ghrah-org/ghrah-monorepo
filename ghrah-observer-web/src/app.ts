@@ -1,4 +1,5 @@
 import { createApp, defineComponent, h, onUnmounted, shallowRef } from "vue";
+import { Desktop } from "./desktop/shell.ts";
 import { connection } from "./connection.ts";
 import type { DirectoryNode } from "./directory.ts";
 import { decodeDirectory } from "./directory.ts";
@@ -39,4 +40,4 @@ const Page = defineComponent({
   },
 });
 
-createApp(Page).mount("#app");
+createApp(location.pathname === "/desktop" ? Desktop : Page).mount("#app");
