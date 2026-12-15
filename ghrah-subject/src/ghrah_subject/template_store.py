@@ -110,6 +110,16 @@ class Templates:
             raise SubjectError("NOT_FOUND", "模板或修订不存在")
         return _view(row)
 
+    def members(self, *, template_id: str, revision: int | None = None) -> dict:
+        """查询当前或指定历史修订的可用成员，不返回模板提示词与策略配置。"""
+        record = self.get(template_id=template_id, revision=revision)
+        return {
+            "template_id": record["template_id"],
+            "revision": record["revision"],
+            "is_latest": record["is_latest"],
+            "available_members": record["available_members"],
+        }
+
     def list(
         self,
         *,

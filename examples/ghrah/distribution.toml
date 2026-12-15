@@ -243,7 +243,7 @@ template = "project-agent-runtime"
 [[access]]
 subject = "observer"
 resource = "subject"
-actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_revisions", "template_update"]
+actions = ["template_archive", "template_create", "template_endpoints", "template_get", "template_list", "template_members", "template_revisions", "template_update"]
 reason = "沿用既有 Observer 授权，模板动作同时出现在 Project 和 Agent 模板 Scheme"
 
 [integrations.observer.agentconf-client]

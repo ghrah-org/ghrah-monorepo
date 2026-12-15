@@ -22,8 +22,8 @@ actions = [
     "room_list", "room_create", "room_get", "room_update", "room_archive", "room_restore",
     "workspace_list", "workspace_attach", "workspace_set_default", "workspace_get",
     "workspace_update", "workspace_detach", "ability_choices",
-    "template_list", "template_get", "template_revisions", "template_create",
-    "template_update", "template_archive", "template_endpoints",
+    "template_list", "template_get", "template_revisions", "template_members",
+    "template_create", "template_update", "template_archive", "template_endpoints",
     "workspace_agent_get", "workspace_agent_configure",
     "project_agent_list", "project_agent_create", "project_agent_get", "project_agent_update",
     "project_agent_archive", "project_agent_configure", "project_agent_start", "project_agent_stop",
@@ -64,8 +64,8 @@ namespace = "system"
 [providers.subject.schemes.agent-templates]
 contract = "ghrah.agent-templates/v1"
 actions = [
-    "template_list", "template_get", "template_revisions", "template_create",
-    "template_update", "template_archive", "template_endpoints",
+    "template_list", "template_get", "template_revisions", "template_members",
+    "template_create", "template_update", "template_archive", "template_endpoints",
 ]
 
 [providers.subject.bindings.agent-templates]

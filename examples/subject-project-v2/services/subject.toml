@@ -15,7 +15,7 @@ actions = [
     "workspace_list", "workspace_attach", "workspace_set_default",
     "workspace_get", "workspace_update", "workspace_detach",
     "ability_choices", "template_list", "template_get",
-    "template_revisions", "template_create", "template_update",
+    "template_revisions", "template_members", "template_create", "template_update",
     "template_archive", "template_endpoints", "workspace_agent_get",
     "workspace_agent_configure",
     "project_agent_list",
@@ -52,7 +52,7 @@ actions = [
 [schemes.agent-templates]
 contract = "ghrah.agent-templates/v1"
 actions = [
-    "template_list", "template_get", "template_revisions",
+    "template_list", "template_get", "template_revisions", "template_members",
     "template_create", "template_update", "template_archive",
     "template_endpoints",
 ]
@@ -158,6 +158,7 @@ workspace-agent-configure = { method = "POST", path = "/api/subject/project/work
 template-list = { method = "POST", path = "/api/subject/agent-templates/list", action = "template_list" }
 template-get = { method = "POST", path = "/api/subject/agent-templates/get", action = "template_get" }
 template-revisions = { method = "POST", path = "/api/subject/agent-templates/revisions", action = "template_revisions" }
+template-members = { method = "POST", path = "/api/subject/agent-templates/members", action = "template_members" }
 template-create = { method = "POST", path = "/api/subject/agent-templates/create", action = "template_create" }
 template-update = { method = "POST", path = "/api/subject/agent-templates/update", action = "template_update" }
 template-archive = { method = "POST", path = "/api/subject/agent-templates/archive", action = "template_archive" }

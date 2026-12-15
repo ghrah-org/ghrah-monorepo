@@ -131,6 +131,14 @@ def test_current_database_persists_resources_and_template_revisions(tmp_path):
         ]
         assert store.get(template_id=template_id, revision=1)["metadata"]["title"] == ""
         assert store.get(template_id=template_id, revision=1)["available_members"] == [MEMBER]
+        members = store.members(template_id=template_id, revision=1)
+        assert members == {
+            "template_id": template_id,
+            "revision": 1,
+            "is_latest": False,
+            "available_members": [MEMBER],
+        }
+        assert store.members(template_id=template_id)["revision"] == 2
         assert store.list(include_archived=True, query="写作")["items"][0]["revision"] == 2
 
 
@@ -218,6 +226,37 @@ def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
             range(24, 0, -1)
         )
         assert second["next_cursor"] is None
+
+
+def test_template_protocol_queries_members_of_latest_or_specified_revision(tmp_path):
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = Templates(db)
+        created = store.create(
+            "observer", request_id="members", config=_config(available_members=[MEMBER])
+        ).value
+        template_id = created["template_id"]
+        store.update(template_id=template_id, expected_revision=1, config={"available_members": []})
+        conn = TemplateProtocol(store, None)
+        assert conn.invoke(
+            "observer", "template_members", {"template_id": template_id, "revision": 1}
+        ) == {
+            "template_id": template_id,
+            "revision": 1,
+            "is_latest": False,
+            "available_members": [MEMBER],
+        }
+        assert conn.invoke("observer", "template_members", {"template_id": template_id}) == {
+            "template_id": template_id,
+            "revision": 2,
+            "is_latest": True,
+            "available_members": [],
+        }
+        with pytest.raises(SubjectError) as missing:
+            conn.invoke("observer", "template_members", {"template_id": template_id, "revision": 3})
+        assert missing.value.code == "NOT_FOUND"
+        with pytest.raises(SubjectError) as invalid:
+            conn.invoke("observer", "template_members", {"template_id": template_id, "extra": True})
+        assert invalid.value.code == "INVALID_ARGUMENT"
 
 
 def test_agentconf_port_only_returns_llm_endpoint_names(tmp_path):
