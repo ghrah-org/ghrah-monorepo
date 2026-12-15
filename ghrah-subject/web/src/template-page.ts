@@ -271,7 +271,7 @@ export default defineComponent({
         host: props.host, scope: props.scope, template: editing.value.template,
         onClose: closeEditor, onSaved: saved,
       }) : null,
-      archiveTarget.value && h("div", { class: "instance-settings-scrim" }, [
+      archiveTarget.value && h("div", { class: "template-confirm" }, [
         h("section", {
           role: "alertdialog", "aria-label": "归档模板", "aria-modal": "true",
           onKeydown: (event: KeyboardEvent) => {

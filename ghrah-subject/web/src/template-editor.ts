@@ -207,7 +207,7 @@ export default defineComponent({
     return () => {
       const label = props.template ? "编辑 Agent 模板" : "新建 Agent 模板";
       const handEntered = endpointMode.value === manual;
-      return h("div", { class: "instance-settings-scrim template-dialog-scrim" }, [
+      return h("div", { class: "template-dialog-scrim" }, [
         h("section", {
           ref: editor, class: "template-editor", role: "dialog", "aria-modal": "true", "aria-label": label,
           onKeydown: (event: KeyboardEvent) => {

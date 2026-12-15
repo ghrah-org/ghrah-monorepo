@@ -447,29 +447,6 @@ export const templateStyles = `
   justify-content: flex-end;
   gap: var(--ghrah-ui-space-2, 0.5rem);
 }
-.instance-settings-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 96;
-  display: grid;
-  place-items: center;
-  padding: var(--ghrah-ui-space-4, 1rem);
-  background: var(--ghrah-ui-color-dialog-overlay, rgb(0 0 0 / 54%));
-}
-.instance-settings-scrim section {
-  box-sizing: border-box;
-  inline-size: min(24rem, 100%);
-  padding: 1.25rem;
-  border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
-  border-radius: var(--ghrah-ui-radius-lg, 0.75rem);
-  background: var(--color-surface);
-}
-.instance-settings-scrim h2 { margin: 0; font-size: var(--ghrah-ui-font-size-section-title, 1rem); }
-.instance-settings-scrim section div {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--ghrah-ui-space-2, 0.5rem);
-}
 .template-dialog-scrim > section.template-editor {
   box-sizing: border-box;
   display: flex;
