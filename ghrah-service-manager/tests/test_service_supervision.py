@@ -27,7 +27,7 @@ class SnapshotClient:
         if self.stalls:
             self.stalls -= 1
             raise RemoteError(ErrorRecord(self.code, "仅等待超时，调用未被取消"))
-        return {"domains": []}
+        return {"domains": [], "policy_requests": []}
 
 
 def test_watch_skips_transient_snapshot_timeouts():

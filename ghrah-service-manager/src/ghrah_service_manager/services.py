@@ -20,6 +20,7 @@ from .manifest import Service
 from .observer_publication import ServicePublications
 from .recovery import Recovery, retryable, start_job
 from .service_policy import BootPolicy
+from .timeout_policy import acknowledge_timeouts, finish_timeouts
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,8 +500,8 @@ class ServiceManager:
             except RemoteError as exc:
                 if exc.code != "WAIT_TIMEOUT":
                     raise
-            if self._closing or not self._running:
-                continue
+            if self._closing:
+                return
             try:
                 snapshot = await self.client.process_snapshot()
             except RemoteError as exc:
@@ -514,6 +515,10 @@ class ServiceManager:
             root = self._running.get(self._names)
             if root is not None and root.domain_id in by_id:
                 self._check_names_exit(by_id[root.domain_id])
+            # 通知可能溢出。引导期间或最后一个服务退出后仍以快照核对待办。
+            await acknowledge_timeouts(
+                self.client, snapshot["policy_requests"], by_id, self._running, self._desired
+            )
             if self._booting:
                 continue
             async with self._lock:
@@ -589,6 +594,7 @@ class ServiceManager:
                     stopped.append(key)
                 except (RuntimeError, OSError) as exc:
                     errors.append(str(exc))
+            await finish_timeouts(self.client)
             if errors:
                 raise RuntimeError("；".join(errors))
             return stopped
