@@ -321,11 +321,22 @@ export const templateStyles = `
 
 .template-ability-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ghrah-ui-space-2, 0.5rem);
   padding: var(--ghrah-ui-space-3, 0.75rem);
   border: var(--ghrah-ui-border-width, 1px) solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface-2);
+}
+
+.template-ability-group .template-form-check input {
+  flex: none;
+  margin: 0;
+}
+
+.template-ability-group .template-form-check {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .template-ability-group h4 {
