@@ -8,10 +8,13 @@ import json
 from contextlib import aclosing
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
 from aiohttp import web
 
+from .catalog import Program
 from .desktop.adapter import Adapters
+from .desktop.display import Displays
 from .desktop.socket import serve_desktop
 from .gateway import dispatch
 from .registration import DEFAULT_REQUEST_BODY_BYTES
@@ -46,6 +49,7 @@ def application(
     *,
     lenders: frozenset[str] = frozenset(),
     adapters: Adapters | None = None,
+    programs: Adapters | None = None,
 ) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
     app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
@@ -71,9 +75,24 @@ def application(
             raise web.HTTPNotFound()
         return web.FileResponse(item.module, headers=revalidate)
 
+    displays = Displays()
+    bindings = dict(adapters or {})
+    launchers = []
+    for title, adapter in (programs or {}).items():
+        program = Program(uuid4().hex, title)
+        launchers.append(program)
+        bindings[program.publication] = adapter
+    app.router.add_get("/observer/display/v1", displays.serve)
     app.router.add_get(
         "/observer/desktop/v1",
-        partial(serve_desktop, registry=registry, lenders=lenders, adapters=dict(adapters or {})),
+        partial(
+            serve_desktop,
+            registry=registry,
+            lenders=lenders,
+            adapters=bindings,
+            programs=tuple(launchers),
+            displays=displays,
+        ),
     )
     app.router.add_get("/desktop", index)
     app.router.add_get("/", index)

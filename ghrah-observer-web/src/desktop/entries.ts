@@ -31,6 +31,7 @@ export function useEntries(current: () => DesktopSnapshot | undefined, lookup: (
       key: node.publication, node,
       title: node.component.charAt(0).toUpperCase() + node.component.slice(1),
     }));
+    if (snapshot) items.push(...snapshot.programs);
     if (snapshot?.editor) items.push({ key: editor, title: t.editor });
     items.push({ key: preferences, title: t.settings });
     return items.map(item => {

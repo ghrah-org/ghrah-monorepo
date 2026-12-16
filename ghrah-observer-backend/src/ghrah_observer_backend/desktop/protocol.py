@@ -114,7 +114,7 @@ def structure(snapshot: Snapshot) -> dict[str, object]:
     }
 
 
-def _session(session: NativeSession) -> dict[str, object]:
+def _session(session: NativeSession, streams: dict[str, str]) -> dict[str, object]:
     # 适配器的请求号、原生键和事件流水保留在后端。
     requests = {r.target: r.state.name.lower() for r in session.requests}
     return {
@@ -124,6 +124,7 @@ def _session(session: NativeSession) -> dict[str, object]:
         "windows": [
             {
                 "surface": w.surface,
+                **({"stream": streams[w.surface]} if w.surface in streams else {}),
                 "mapping": w.number,
                 "title": w.title,
                 "close": requests.get(w.surface),
@@ -134,7 +135,11 @@ def _session(session: NativeSession) -> dict[str, object]:
 
 
 def encode(
-    snapshot: Snapshot, receipt: Receipt | None = None, *, launch_failed: str | None = None
+    snapshot: Snapshot,
+    receipt: Receipt | None = None,
+    *,
+    launch_failed: str | None = None,
+    streams: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """从同一快照编码桌面结构、接纳与原生窗口状态。"""
     result: dict[str, object] = {
@@ -147,8 +152,10 @@ def encode(
         "lenders": sorted(source for source, _ in snapshot.allowed),
         "loans": [asdict(loan) for loan in snapshot.topology.loans],
         "native": sorted(snapshot.native_entries),
-        "sessions": [_session(session) for session in snapshot.sessions],
+        "sessions": [_session(session, streams or {}) for session in snapshot.sessions],
     }
+    if snapshot.catalog.programs:
+        result["programs"] = [asdict(p) for p in snapshot.catalog.programs]
     if launch_failed is not None:
         result["launchFailed"] = launch_failed
     if receipt is not None:

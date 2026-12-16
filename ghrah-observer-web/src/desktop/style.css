@@ -250,3 +250,9 @@
   .obs-tabs > div { min-width: 54px; }
   .obs-tabs > button { max-width: 42%; overflow: hidden; }
 }
+
+.obs-display { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.obs-screen { container-type: size; display: grid; place-items: center; background: #191b20; color: #e7ebf1; overflow: hidden; }
+.obs-screen canvas { display: block; height: auto; touch-action: none; outline-offset: -2px; }
+.obs-screen canvas[hidden] { display: none; }
+.obs-display footer { padding: 5px 12px; font-size: 12px; text-align: center; }

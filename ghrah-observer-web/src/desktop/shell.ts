@@ -86,7 +86,8 @@ function useDesktop() {
     },
     exit(item) {
       if (!item.app || !session.writable.value) return;
-      if (window.confirm(item.app.native ? t.requestExit(item.title) : t.confirmExit(item.title))) {
+      const confirmation = !item.app.native ? t.confirmExit : item.node ? t.requestExit : t.discard;
+      if (window.confirm(confirmation(item.title))) {
         session.send({ action: "exit", target: item.app.id });
       }
     },

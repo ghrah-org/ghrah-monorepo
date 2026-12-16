@@ -1,5 +1,6 @@
 import { h, type VNode } from "vue";
 import { icon } from "./art.ts";
+import { Display } from "./display.ts";
 import { badge } from "./badge.ts";
 import type { Entry } from "./entries.ts";
 import type { DesktopWindow, Operation } from "./topology.ts";
@@ -55,7 +56,10 @@ export function application(item: Entry, win: DesktopWindow, wm: Windows, select
   }, [
     titlebar(item, frame, wm, send, writable),
     !win.native && !win.single && tabBar(item.app!, win, selected, send, writable, loanControl),
-    native ? h("div", { class: "obs-native", role: "status" }, [
+    native?.stream ? (!hidden && h(Display, {
+      key: native.stream, token: native.stream, title: native.title || item.title,
+      notice: request ? t[request] : undefined,
+    })) : native ? h("div", { class: "obs-native", role: "status" }, [
       h("strong", t.nativeWindow), h("span", status),
     ]) : h("div", { class: ["obs-panes", { paired: !!win.guest }] }, [
       h("div", { class: "obs-content", id: "obs-slot-" + win.id },

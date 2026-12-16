@@ -26,11 +26,27 @@ class Node:
 
 
 @dataclass(frozen=True, slots=True)
+class Program:
+    """选装程序仅在桌面出现，不需要 Web 构件下载地址。"""
+
+    publication: str
+    title: str
+
+
+@dataclass(frozen=True, slots=True)
 class Catalog:
     """一次读取绑定目录修订与全部可见节点。"""
 
     revision: int
     nodes: tuple[Node, ...]
+    programs: tuple[Program, ...] = ()
+
+    @property
+    def roots(self) -> set[str]:
+        """返回当前允许启动的根发布。"""
+        return {n.publication for n in self.nodes if n.parent is None} | {
+            p.publication for p in self.programs
+        }
 
     def directory(self, *, desktop: bool = False) -> dict[str, object]:
         """原目录只保留固定挂载字段，桌面协议另带精确发布和组件名。"""

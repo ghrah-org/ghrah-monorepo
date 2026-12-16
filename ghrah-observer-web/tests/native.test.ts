@@ -68,3 +68,32 @@ test("拒绝跨实例、重复或缺失的映射、未声明状态和不一致�
     { surface: main.id }, { surface: entry }, { close: "done" }, { key: 123 },
   ]) assert.equal(decode({ sessions: [{ ...session, windows: [first, { ...second, ...patch }] }] }), null);
 });
+
+test("桌面程序无需虚构 Web 模块，逐窗连接凭据不能复用或越过同步期", () => {
+  const program = { publication: entry, title: "Blender" };
+  const directory = { schema: 1, nodes: [] };
+  const stream = "9".repeat(32);
+  const programs = [program];
+  const windows = [{ ...first, stream }, second];
+  const patch = { directory, programs, lenders: [], sessions: [{ ...session, windows }] };
+  const tree = decode(patch)!;
+  assert.equal(tree.programs[0]!.title, "Blender");
+  assert.equal(tree.apps[0]!.session!.windows.get(first.surface)?.stream, stream);
+  assert.equal(decode({ ...patch, native: [] }), null);
+  assert.equal(decode({ ...patch, programs: [program, program] }), null);
+  assert.equal(decode({ ...patch, programs: [{ ...program, path: "/app" }] }), null);
+  assert.equal(decode({ ...patch, sessions: [{ ...session, windows, phase: "syncing" }] }), null);
+  for (const other of [stream, "bad"]) {
+    assert.equal(decode({ ...patch, sessions: [{ ...session, windows: [windows[0], { ...second, stream: other }] }] }), null);
+  }
+});
+
+test("缩放后的源像素不使用设备像素比，忽略画布外的点击", async () => {
+  const { sourcePoint } = await import("../src/desktop/display.ts");
+  const rect = { left: 12, top: 30, width: 640, height: 400 };
+  assert.deepEqual(sourcePoint(rect, 1280, 800, 332, 230), [640, 400]);
+  assert.deepEqual(sourcePoint(rect, 1280, 800, 651.75, 429.75), [1279, 799]);
+  for (const [x, y] of [[11, 30], [12, 29], [652, 40], [20, 430]]) {
+    assert.equal(sourcePoint(rect, 1280, 800, x!, y!), null);
+  }
+});

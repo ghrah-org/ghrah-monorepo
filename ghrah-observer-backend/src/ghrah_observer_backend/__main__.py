@@ -13,6 +13,7 @@ from ghrah_kernel.integration.identity import StaticIdentityConfig
 from ghrah_kernel.provider import Provider, ProviderFault, ProviderResult
 from ghrah_kernel.worker import connect_worker
 
+from .linux.blender import programs
 from .registry import Registry
 from .server import application
 
@@ -53,7 +54,13 @@ async def run() -> None:
             not isinstance(key, str) or key not in assets for key in lenders
         ):
             raise ValueError("desktop_lenders 必须为已配置的构件名称列表")
-        app = application(registry, shell, theme_css, lenders=frozenset(lenders))
+        app = application(
+            registry,
+            shell,
+            theme_css,
+            lenders=frozenset(lenders),
+            programs=programs(config.get("desktop_blender")),
+        )
         runner = web.AppRunner(app, shutdown_timeout=0.25)
         await runner.setup()
         try:

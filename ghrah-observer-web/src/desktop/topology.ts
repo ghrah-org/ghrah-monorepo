@@ -47,6 +47,7 @@ export interface Instance {
 
 export interface DesktopSnapshot extends Snapshot {
   readonly launchFailed?: string;
+  readonly programs: readonly { key: string; title: string }[];
   readonly desktop: string;
   readonly editor: boolean;
   readonly lenders: readonly string[];
@@ -145,6 +146,16 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
   const { editor: enabled, loans, native, launchFailed } = input;
   if (typeof enabled !== "boolean" || !Array.isArray(loans) || !Array.isArray(input.lenders)
     || !Array.isArray(native) || !native.every(identity) || new Set(native).size !== native.length) return null;
+  const programs: { key: string; title: string }[] = [];
+  const launchers = input.programs === undefined ? [] : input.programs;
+  if (!Array.isArray(launchers)) return null;
+  for (const item of launchers) {
+    if (!fields(item, ["publication", "title"]) || !identity(item.publication)
+      || !native.includes(item.publication) || entries.has(item.publication)
+      || typeof item.title !== "string" || !item.title) return null;
+    entries.add(item.publication);
+    programs.push({ key: item.publication, title: item.title });
+  }
   const lenders = new Set<string>();
   for (const key of input.lenders) {
     if (!enabled || !identity(key) || !entries.has(key) || lenders.has(key)) return null;
@@ -157,7 +168,7 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
   if (!apps) return null;
   if (launchFailed !== undefined && (!identity(launchFailed) || !native.includes(launchFailed)
     || apps.some(a => a.entry === launchFailed))) return null;
-  return { ...decoded.base, ...tree, apps, launchFailed, editor: enabled, lenders: [...lenders] };
+  return { ...decoded.base, ...tree, apps, programs, launchFailed, editor: enabled, lenders: [...lenders] };
 }
 
 /** 只读结构投影。入口类别由宿主提供，不能从首窗猜测零窗实例的类型。 */

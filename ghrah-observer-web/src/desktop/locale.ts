@@ -1,8 +1,10 @@
 /** 桌面文案由宿主选择，业务构件仍使用自己的语言资源。 */
 export const zh = {
+  displayLost: "画面连接已断开", temporaryDisplay: "临时会话 · 点击画面使用键鼠 · 退出或刷新后丢弃场景",
   starting: "正在启动", syncing: "正在核对窗口", display_lost: "显示连接已丢失",
   pending: "等待应用确认", refused: "应用已拒绝，可重试", unknown: "结果待确认",
   nativeWindow: "原生窗口", noPicture: "尚未接入画面", requestClose: "请求应用关闭窗口",
+  discard: (name: string) => "结束「" + name + "」的临时会话？所有窗口和场景将被丢弃。",
   requestExit: (name: string) => "请求退出「" + name + "」？请在应用中确认尚未保存的工作。",
   LAUNCH_FAILED: "应用启动失败，请重试。",
   withdrawn: "来源内容已变更，请归还标签后重新选择。",
@@ -34,9 +36,11 @@ export const zh = {
 };
 
 export const en: typeof zh = {
+  displayLost: "Display disconnected", temporaryDisplay: "Temporary session · Click to interact · Quitting or reloading discards the scene",
   starting: "Starting", syncing: "Checking windows", display_lost: "Display disconnected",
   pending: "Waiting for the app", refused: "Request declined. Try again.", unknown: "Outcome unknown",
   nativeWindow: "Native window", noPicture: "Display stream unavailable", requestClose: "Request window close",
+  discard: name => "End the temporary " + name + " session? All windows and scene data will be discarded.",
   requestExit: name => "Ask " + name + " to quit? Check for unsaved work in the app.",
   LAUNCH_FAILED: "App failed to start. Try again.",
   withdrawn: "The source changed. Return the tab and choose again.",

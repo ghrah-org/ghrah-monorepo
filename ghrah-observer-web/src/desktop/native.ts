@@ -4,6 +4,7 @@ import type { Instance } from "./topology.ts";
 type RequestState = "pending" | "refused" | "unknown" | null;
 
 interface NativeWindow {
+  readonly stream?: string;
   readonly mapping: number;
   readonly title: string;
   readonly close: RequestState;
@@ -28,6 +29,7 @@ export function readSessions(rows: unknown, apps: readonly Instance[]): Instance
   if (!Array.isArray(rows)) return null;
   const owners = new Map(apps.filter(a => a.native).map(a => [a.id, a]));
   const sessions = new Map<string, NativeSession>();
+  const streams = new Set<string>();
   for (const row of rows) {
     if (!fields(row, ["instance", "phase", "exit", "windows"]) || !identity(row.instance)
       || !request(row.exit) || !Array.isArray(row.windows)) return null;
@@ -39,12 +41,16 @@ export function readSessions(rows: unknown, apps: readonly Instance[]): Instance
     const mappings = new Set<number>();
     const windows = new Map<string, NativeWindow>();
     for (const win of row.windows) {
-      if (!fields(win, ["surface", "mapping", "title", "close"]) || !identity(win.surface)
+      if (!fields(win, ["surface", "mapping", "title", "close", "stream"]) || !identity(win.surface)
         || typeof win.title !== "string" || !request(win.close) || windows.has(win.surface)
         || typeof win.mapping !== "number" || !Number.isSafeInteger(win.mapping)
         || win.mapping <= 0 || mappings.has(win.mapping)) return null;
+      if (win.stream !== undefined) {
+        if (phase !== "running" || !identity(win.stream) || streams.has(win.stream)) return null;
+        streams.add(win.stream);
+      }
       mappings.add(win.mapping);
-      windows.set(win.surface, { mapping: win.mapping, title: win.title, close: win.close });
+      windows.set(win.surface, { stream: win.stream, mapping: win.mapping, title: win.title, close: win.close });
     }
     if (!app.windows.every(win => windows.has(win.id))) return null;
     sessions.set(app.id, { phase, exit: row.exit, windows });

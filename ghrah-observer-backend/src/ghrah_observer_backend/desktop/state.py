@@ -94,7 +94,7 @@ class Snapshot:
 
 
 def _available(catalog: Catalog, lenders: frozenset[str]) -> set[str]:
-    entries = {node.publication for node in catalog.nodes if node.parent is None} | {PREFERENCES}
+    entries = catalog.roots | {PREFERENCES}
     if lenders:
         entries.add(EDITOR)
     return entries
@@ -110,8 +110,10 @@ class Desktop:
         lenders: frozenset[str] = frozenset(),
         native_entries: frozenset[str] = frozenset(),
     ) -> None:
-        if not native_entries.issubset(n.publication for n in catalog.nodes if n.parent is None):
+        if not native_entries.issubset(catalog.roots):
             raise ValueError("原生入口必须是当前目录中的精确根发布")
+        if any(p.publication not in native_entries for p in catalog.programs):
+            raise ValueError("选装程序必须绑定适配器")
         self._snapshot = Snapshot(
             catalog,
             0,
@@ -133,9 +135,7 @@ class Desktop:
         if changed or catalog.revision != current.catalog.revision or active != current.sessions:
             entries = current.native_entries
             if catalog.revision != current.catalog.revision:
-                entries = entries.intersection(
-                    n.publication for n in catalog.nodes if n.parent is None
-                )
+                entries = entries.intersection(catalog.roots)
             self._snapshot = Snapshot(
                 catalog,
                 current.revision + int(changed),
