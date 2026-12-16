@@ -22,6 +22,12 @@ manifest = "../subject-project-v2/components/ghrah-observer-backend.toml"
 [components.ghrah-subject]
 manifest = "../subject-project-v2/components/ghrah-subject.toml"
 
+[components.ghrah-observer-web]
+manifest = "../subject-project-v2/components/ghrah-observer-web.toml"
+
+[components.ghrah-web-style]
+manifest = "../subject-project-v2/components/ghrah-web-style.toml"
+
 [components.subject-project-web]
 manifest = "../subject-project-v2/components/subject-project-web.toml"
 
@@ -126,6 +132,7 @@ core-abilities = "core-abilities"
 subject = "subject"
 
 [settings.observer]
+desktop_lenders = ["subject"]
 port = 4112
 
 [settings.subject]
@@ -151,13 +158,13 @@ allowed_packages = ["ghrah.fs", "ghrah.shell"]
 
 [projections.observer.web-root]
 kind = "artifact"
-component = "subject-project-web"
+component = "ghrah-observer-web"
 artifact = "shell"
 to = "/web_root"
 
 [projections.observer.style-root]
 kind = "artifact"
-component = "subject-project-web"
+component = "ghrah-web-style"
 artifact = "style"
 to = "/style_root"
 

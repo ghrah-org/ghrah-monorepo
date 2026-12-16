@@ -10,7 +10,6 @@ source_inputs = [
     "pnpm-lock.yaml",
     "tsconfig.web.json",
     "ghrah-observer-web",
-    "ghrah-web-style",
     "ghrah-subject/web",
     "examples/subject-project-v2/build-web.mjs",
 ]
@@ -18,32 +17,6 @@ source_inputs = [
 [tasks.install]
 phase = "prepare"
 backend = "pnpm"
-
-[tasks.shell]
-phase = "build"
-backend = "command"
-argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/observer-web", "ghrah-observer-web"]
-tools = { pnpm = "", node = "" }
-depends_on = ["install"]
-
-[artifacts.shell]
-kind = "assets"
-format = "web-assets"
-task = "shell"
-path = "assets"
-
-[tasks.style]
-phase = "build"
-backend = "command"
-argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/web-style", "ghrah-web-style"]
-tools = { pnpm = "", node = "" }
-depends_on = ["install"]
-
-[artifacts.style]
-kind = "assets"
-format = "web-assets"
-task = "style"
-path = "assets"
 
 [tasks.subject]
 phase = "build"

@@ -22,6 +22,7 @@ import type { ProjectComposerScope, ProjectRoomScope } from "./room/composer-slo
 import ProjectRoom from "./room/project-room.ts";
 import { styles } from "./styles.ts";
 import { roomWorkspaceStyles } from "./room-workspace-styles.ts";
+import { workspaceStyles } from "./workspace-styles.ts";
 import { WorkspacePanel } from "./workspace-panel.ts";
 import { WorkspaceTabStrip } from "./workspace-tab-strip.ts";
 import type { WorkspaceTab } from "./workspace-tabs.ts";
@@ -271,19 +272,20 @@ export default defineComponent({
                 host, scope: roomScope, historyArchiveTarget: detailsOpen ? historyArchiveTarget.value : null,
               }, {
                 composer: (scope: ProjectComposerScope) => h(ProjectComposer, {
-                  host, scope, branchSelectionEnabled: viewed.agent_branch_read,
+                  host, scope, branchSelectionEnabled: viewed.agent_branch_read, roomName: shownRoom?.name,
                 }),
               })]
             : slots.room?.({ ...roomScope }))
         : null;
       const visual = appearance.view.value;
       return h("section", {
-        class: "subject-project", "aria-label": "Project 管理",
+        class: "subject-project", "aria-label": host.borrowed ? "Room" : "Project 管理",
+        "data-borrowed": host.borrowed ? "" : undefined,
         "data-ghrah-color-mode": visual.mode === "system" ? undefined : visual.mode,
         "data-ghrah-text-scale": visual.text_scale === 100 ? undefined : "",
         style: { "--ghrah-text-scale": visual.text_scale / 100 },
       }, [
-        h("style", styles + roomWorkspaceStyles),
+        h("style", styles + roomWorkspaceStyles + workspaceStyles),
         h(ProjectSelector, {
           projects: projectItems, selected: selected.value ?? undefined, error: creation.error.value,
           busy: creation.busy.value, loading: projects.loading.value, hasMore: projects.data.value.next !== null, create,

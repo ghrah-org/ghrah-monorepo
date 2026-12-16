@@ -651,7 +651,9 @@ with AgentsConfig(Path(sys.argv[1])) as config:
     await page.evaluate(() => { document.documentElement.style.fontSize = "110%"; });
     await expect(handle).toBeHidden();
     await expect(inputPanel).toHaveCSS("background-color", "rgb(23, 26, 24)");
-    await expect(source.locator(".project-room-opener-text")).toHaveCSS("background-color", "rgb(31, 35, 32)");
+    const opener = source.locator(".project-room-opener-text");
+    await expect(opener).toHaveCSS("background-color", "rgb(91, 110, 225)");
+    await expect(opener).toHaveCSS("color", "rgb(255, 255, 255)");
     await expect(editor).toBeInViewport();
     expect(await room.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(390);
 

@@ -60,6 +60,10 @@ export function decodeDirectory(data: string): DirectoryResult {
   } catch {
     return { status: "invalid" };
   }
+  return validateDirectory(input);
+}
+
+export function validateDirectory(input: unknown): DirectoryResult {
   if (!isRecord(input)) return { status: "invalid" };
   if (input.schema !== 1) return { status: "unsupported" };
   if (!Array.isArray(input.nodes) || !input.nodes.every(isNode) || !hasValidParentChains(input.nodes)) {

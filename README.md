@@ -40,16 +40,21 @@ ghrah distro status ghrah --json
 
 ## Observer 与树外组件
 
-Observer 后端接收运行期登记，Web 壳按目录渲染构件。仓内浏览器测试用最小 Node Provider 验证装载、路由调用与撤回。
+Observer 后端接收运行期登记。打开实例地址的根路径 `/` 会直接显示已登记的界面。在同一地址后加上 `/desktop` 可进入多窗口桌面，主发行版的默认地址是 `http://127.0.0.1:4112/desktop`。桌面默认使用中文，可用 `/desktop?lang=en` 切换为英文。每个页面有独立的桌面，业务数据仍由同一套服务提供。
 
-Observer 壳、Room 和输入框的 TypeScript 源码位于各自的 `src/`。运行 `pnpm -r typecheck` 可单独检查类型，`pnpm -r build` 也会检查类型，然后生成可由 Observer 直接发布的浏览器模块。构件通过 `@ghrah/observer-web/host` 引用宿主接口的类型。壳按 NodeTree 挂载构件，并在底部显示连接状态。
+- 从底部 Dock 打开程序启动器，输入应用名或节点名后按回车。图钉可切换固定状态。运行中的应用始终出现在 Dock 上。
+- 拖动标题栏移动窗口，拖动右下角调整尺寸，双击标题栏切换最大化。点击 Dock 上的前台应用可以最小化，再次点击可恢复。
+- 关闭窗口后，应用继续保管当前视图。点右上角的应用程序托盘可以重新显示或确认退出。退出仅释放本桌面的应用实例，共享服务继续运行。
+- 桌面设置可以切换背景、紧凑 Dock 和快捷方式。刷新页面或确认断线后新建桌面会重新开始，操作前请先保存编辑内容。
+
+Observer 壳、Room 和输入框的 TypeScript 源码位于各自的 `src/`。运行 `pnpm -r typecheck` 可单独检查类型，`pnpm -r build` 也会检查类型，然后生成可由 Observer 直接发布的浏览器模块。构件通过 `@ghrah/observer-web/host` 引用宿主接口的类型。壳按 NodeTree 挂载构件，桌面在顶部显示连接状态。
 
 ```sh
 uv sync --locked
 pnpm install --frozen-lockfile
 pnpm -r build
 pnpm --filter @ghrah/observer-web exec playwright install chromium
-pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts
+pnpm --filter @ghrah/observer-web exec playwright test e2e/runtime.spec.ts e2e/desktop.spec.ts
 ```
 
 双后端 Counter 是独立实验。共享工作区中的实验仓位于 `experiments/2026-12-01-external-counter-component/`，运行与验收命令见该仓的 `README.md`。

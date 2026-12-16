@@ -10,7 +10,7 @@ import type { BranchSummary } from "../agent-manager-client.ts";
 import { managementApi } from "../api.ts";
 import { usePage } from "../controls.ts";
 import type { Attempt } from "./draft.ts";
-import { decodeDraft } from "./draft.ts";
+import { decodeDraft, readDraft, writeDraft } from "./draft.ts";
 import { MessageInput } from "./message-input.ts";
 import { useRoomUploads } from "./room-uploads.ts";
 
@@ -32,9 +32,9 @@ function record(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input);
 }
 
-function restored(key: string) {
+function restored(host: ObserverHost, key: string) {
   try {
-    const raw: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    const raw: unknown = JSON.parse(readDraft(host, key) ?? "null");
     const draft = decodeDraft(raw);
     const pending = record(raw) ? raw.attempt : null;
     return {
@@ -67,12 +67,13 @@ export default defineComponent({
     host: { type: Object as PropType<ObserverHost>, required: true },
     scope: { type: Object as PropType<ProjectComposerScope>, required: true },
     branchSelectionEnabled: Boolean,
+    roomName: String,
   },
   setup(props) {
     const { projectId, roomId } = props.scope;
     const address = { project_id: projectId, room_id: roomId };
     const key = `ghrah.project-room.draft:${JSON.stringify([projectId, roomId])}`;
-    const saved = restored(key);
+    const saved = restored(props.host, key);
     const uploads = useRoomUploads(props.host, props.scope, key);
     const draft = ref(saved.text);
     const recipient = ref(saved.recipient);
@@ -111,7 +112,7 @@ export default defineComponent({
 
     watch([draft, recipient, branch, attempt], () => {
       try {
-        sessionStorage.setItem(key, JSON.stringify({
+        writeDraft(props.host, key, JSON.stringify({
           text: draft.value, recipient: recipient.value, branch: branch.value, attempt: attempt.value,
         }));
       } catch {
@@ -249,8 +250,22 @@ export default defineComponent({
       }
     }
 
-    onMounted(() => { void readMembers(); });
+    let withdraw: (() => void) | undefined;
+    onMounted(() => {
+      void readMembers();
+      withdraw = props.host.offer?.({
+        get title() { return props.roomName || "Room"; },
+        appendQuote(text) {
+          if (lifetime.signal.aborted || !props.host.borrowed || props.scope.readOnly || sending.value
+            || attempt.value || props.scope.projectId !== projectId || props.scope.roomId !== roomId) return false;
+          const quote = text.split(/\r?\n/).map(line => "> " + line).join("\n");
+          draft.value += (draft.value ? "\n\n" : "") + quote;
+          return true;
+        },
+      });
+    });
     onUnmounted(() => {
+      withdraw?.();
       lifetime.abort();
       memberRequest?.abort();
     });

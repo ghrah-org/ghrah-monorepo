@@ -25,8 +25,11 @@ manifest = "../subject-project-v2/components/ghrah-observer-backend.toml"
 [components.ghrah-subject]
 manifest = "../subject-project-v2/components/ghrah-subject.toml"
 
-[components.subject-project-web]
-manifest = "../subject-project-v2/components/subject-project-web.toml"
+[components.ghrah-observer-web]
+manifest = "../subject-project-v2/components/ghrah-observer-web.toml"
+
+[components.ghrah-web-style]
+manifest = "../subject-project-v2/components/ghrah-web-style.toml"
 
 [components.agentconf-settings-web]
 manifest = "../subject-project-v2/components/agentconf-settings-web.toml"
@@ -104,13 +107,13 @@ scheme = "composer"
 
 [projections.observer.web-root]
 kind = "artifact"
-component = "subject-project-web"
+component = "ghrah-observer-web"
 artifact = "shell"
 to = "/web_root"
 
 [projections.observer.style-root]
 kind = "artifact"
-component = "subject-project-web"
+component = "ghrah-web-style"
 artifact = "style"
 to = "/style_root"
 

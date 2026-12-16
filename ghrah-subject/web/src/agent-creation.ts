@@ -3,7 +3,7 @@ import type { PropType } from "vue";
 import { defineComponent, h, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import type { Arguments } from "./api.ts";
 import { fieldValue, notice, submit } from "./controls.ts";
-import type { Template, TemplateCursor, TemplateSummary } from "./template-client.ts";
+import type { AbilityRef, Template, TemplateCursor, TemplateSummary } from "./template-client.ts";
 import { identity, memberKey, templatesApi } from "./template-client.ts";
 
 export const AgentCreation = defineComponent({
@@ -21,6 +21,7 @@ export const AgentCreation = defineComponent({
     const selected = ref("");
     const version = ref("");
     const snapshot = shallowRef<Template | null>(null);
+    const available = shallowRef<Set<string> | null>(null);
     const chosen = shallowRef(new Set<string>());
     const aliases = shallowRef(new Map<string, string>());
     const name = ref("");
@@ -43,8 +44,18 @@ export const AgentCreation = defineComponent({
       } finally {
         loading.value = false;
       }
+      try {
+        const result = await api.choices(lifetime.signal);
+        if (!lifetime.signal.aborted) available.value = new Set(result.map(memberKey));
+      } catch {
+        // 目录读取失败时保留原行为：由创建请求返回权威校验结果。
+      }
     });
     onUnmounted(() => { lifetime.abort(); selection?.abort(); });
+
+    function stale(item: AbilityRef) {
+      return available.value !== null && !available.value.has(memberKey(item));
+    }
 
     watch(selected, async (template_id) => {
       selection?.abort();
@@ -77,9 +88,9 @@ export const AgentCreation = defineComponent({
         if (!request.signal.aborted) {
           name.value = record.title || record.name;
           description.value = record.description;
-          chosen.value = new Set(record.abilities.map(memberKey));
+          chosen.value = new Set(record.abilities.filter((item) => !stale(item)).map(memberKey));
           aliases.value = new Map(record.abilities.flatMap((item) =>
-            item.default_binding != null ? [[memberKey(item), item.default_binding]] : [],
+            item.default_binding != null && !stale(item) ? [[memberKey(item), item.default_binding]] : [],
           ));
           snapshot.value = record;
         }
@@ -90,6 +101,7 @@ export const AgentCreation = defineComponent({
 
     return () => {
       const config = snapshot.value;
+      const missing = config ? config.abilities.filter(stale) : [];
       return h("div", { class: "project-agent-create" }, [
         notice(error.value),
         h("label", ["Agent 模板", h("select", {
@@ -107,12 +119,18 @@ export const AgentCreation = defineComponent({
           onSubmit: (event: Event) => submit(event, (data) => props.create({
             template_id: config.template_id, template_revision: config.revision,
             name: fieldValue(data, "name"), description: fieldValue(data, "description"),
-            abilities: config.abilities.filter((item) => chosen.value.has(memberKey(item))).map((item) => {
-              const alias = aliases.value.get(memberKey(item));
-              return alias === undefined ? item : { ...item, default_binding: alias };
-            }),
+            abilities: config.abilities
+              .filter((item) => chosen.value.has(memberKey(item)) && !stale(item))
+              .map((item) => {
+                const alias = aliases.value.get(memberKey(item));
+                return alias === undefined ? item : { ...item, default_binding: alias };
+              }),
           })),
         }, [
+          missing.length > 0 && notice(
+            "模板修订引用了当前目录中已不存在的成员，创建时会跳过：" +
+              missing.map((item) => `${item.package}.${item.member}（${item.version}）`).join("、"),
+          ),
           h("label", ["Agent 名称", h("input", {
             name: "name", required: true, value: name.value,
             onInput: (event: Event) => { name.value = (event.currentTarget as HTMLInputElement).value; },
@@ -129,7 +147,8 @@ export const AgentCreation = defineComponent({
               const key = memberKey(item);
               return h("div", { key }, [h("label", [
                 h("input", {
-                  type: "checkbox", checked: chosen.value.has(key),
+                  type: "checkbox", checked: chosen.value.has(key) && !stale(item),
+                  disabled: stale(item) || props.busy,
                   onChange: (event: Event) => {
                     const next = new Set(chosen.value);
                     if ((event.target as HTMLInputElement).checked) next.add(key);
@@ -137,9 +156,9 @@ export const AgentCreation = defineComponent({
                     chosen.value = next;
                   },
                 }),
-                `${item.package}.${item.member} (${item.version})`,
+                `${item.package}.${item.member} (${item.version})` + (stale(item) ? " · 当前目录不可用" : ""),
               ]),
-              chosen.value.has(key) && aliases.value.has(key) && h("label", [
+              chosen.value.has(key) && aliases.value.has(key) && !stale(item) && h("label", [
                 "默认工具名 " + item.member,
                 h("input", {
                   value: aliases.value.get(key), required: true, pattern: "[A-Za-z0-9_\\-]{1,64}",

@@ -1,0 +1,30 @@
+kind = "component"
+schema = 3
+id = "ghrah-web-style"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "ghrah-web-style",
+    "examples/subject-project-v2/build-web.mjs",
+]
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.style]
+phase = "build"
+backend = "command"
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/web-style", "ghrah-web-style"]
+tools = { pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.style]
+kind = "assets"
+format = "web-assets"
+task = "style"
+path = "assets"

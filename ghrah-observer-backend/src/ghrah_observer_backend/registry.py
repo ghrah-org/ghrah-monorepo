@@ -6,58 +6,20 @@
 
 import asyncio
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import file_digest
 from pathlib import Path
+from uuid import uuid4
 
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.kernel_client import KernelClient
 from ghrah_kernel.provider import ProviderFault
-from ghrah_kernel.rpc_requests import request_capacity
-from ghrah_kernel.wire import MAX_MESSAGE_BYTES
 
-DEFAULT_REQUEST_BODY_BYTES = 16 * 1024
-# JSON 转义可能把单个字节展开为六个字符，内核消息仍由 wire 独立限制。
-MAX_REQUEST_BODY_BYTES = 6 * MAX_MESSAGE_BYTES
-
-
-@dataclass(frozen=True, slots=True)
-class UploadRoute:
-    """流式文件路由的写入、提交、取消动作及字节上限。"""
-
-    append: str
-    finish: str
-    abort: str
-    max_bytes: int
-    requires_upload_token: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class Route:
-    """一条精确路径绑定到组件公开动作。"""
-
-    method: str
-    path: str
-    action: str
-    upload: UploadRoute | None = None
-    timeout_ms: int = 1500
-    request_body_bytes: int = DEFAULT_REQUEST_BODY_BYTES
-
-    def action_names(self) -> tuple[str, ...]:
-        """返回打开同一 Provider 句柄所需的动作。"""
-        if self.upload is None:
-            return (self.action,)
-        return (self.action, self.upload.append, self.upload.finish, self.upload.abort)
-
-
-@dataclass(frozen=True, slots=True)
-class Placement:
-    """发行版为一个构件指定的父构件与插槽。"""
-
-    parent: str
-    slot: str
+from .catalog import Catalog, Node, Parent
+from .registration import Route, check_fields, parse_placements, parse_route, valid_slot
 
 
 @dataclass(slots=True)
@@ -74,6 +36,7 @@ class Publication:
     slots: frozenset[str] = frozenset()
     inflight: int = 0
     idle: asyncio.Event = field(default_factory=asyncio.Event)
+    publication_id: str = field(default_factory=lambda: uuid4().hex)
 
     def acquire(self) -> None:
         """标记请求已接纳。"""
@@ -85,41 +48,6 @@ class Publication:
         self.inflight -= 1
         if self.inflight == 0:
             self.idle.set()
-
-
-def _check(value: dict, required: set[str], optional: frozenset[str] = frozenset()) -> None:
-    if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
-        raise ProviderFault("INVALID_ARGUMENT", "注册字段不完整", effect="NO_EFFECT")
-
-
-def _slot(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9-]*", value) is not None
-
-
-def _placements(raw: dict, assets: dict[str, Path]) -> dict[str, Placement]:
-    if not isinstance(raw, dict) or not raw.keys() <= assets.keys():
-        raise ValueError("NodeTree 位置须引用已配置构件")
-    placements = {}
-    for component, item in raw.items():
-        if (
-            not isinstance(item, dict)
-            or item.keys() != {"parent", "slot"}
-            or not isinstance(item["parent"], str)
-            or item["parent"] not in assets
-            or not _slot(item["slot"])
-        ):
-            raise ValueError("NodeTree 父构件或插槽无效")
-        placements[component] = Placement(**item)
-    if len(set(placements.values())) != len(placements):
-        raise ValueError("同一父构件插槽只能挂载一个子构件")
-    for component in placements:
-        visited = set()
-        while component in placements:
-            if component in visited:
-                raise ValueError("NodeTree 父子关系成环")
-            visited.add(component)
-            component = placements[component].parent
-    return placements
 
 
 class Registry:
@@ -134,33 +62,43 @@ class Registry:
     ) -> None:
         self.caller = caller
         self.assets = assets
-        self.placements = _placements({} if placements is None else placements, assets)
+        self.placements = parse_placements({} if placements is None else placements, assets)
         self.admitted: dict[str, str] = {}
         self.descriptions = descriptions or {}
         self.admissions: dict[str, tuple[int, str, bool]] = {}
         self.publications: dict[str, Publication] = {}
-        self.listeners: set[asyncio.Event] = set()
+        self._revision = 0
+        self._listeners: set[asyncio.Event] = set()
 
-    def snapshot(self) -> dict:
-        """生成当前可渲染节点，并返回父节点的精确实例身份。"""
+    def catalog(self) -> Catalog:
+        """在一次同步读取中取得可见发布及其精确父链。"""
         nodes = []
         for component in self.publications:
             item = self.visible(component)
             if item is None:
                 continue
-            node = {
-                "id": item.node_id,
-                "owner": item.domain_id,
-                "slot": "main",
-                "module": f"/components/{item.component}/{item.module_asset}",
-            }
-            if (placement := self.placements.get(component)) is not None:
-                parent = self.publications[placement.parent]
-                node.update(
-                    slot=placement.slot, parent={"id": parent.node_id, "owner": parent.domain_id}
+            parent = None
+            slot = "main"
+            if placement := self.placements.get(component):
+                source = self.publications[placement.parent]
+                parent = Parent(source.node_id, source.domain_id)
+                slot = placement.slot
+            nodes.append(
+                Node(
+                    item.node_id,
+                    item.domain_id,
+                    component,
+                    item.publication_id,
+                    f"/components/{component}/{item.module_asset}",
+                    slot,
+                    parent,
                 )
-            nodes.append(node)
-        return {"schema": 1, "nodes": nodes}
+            )
+        return Catalog(self._revision, tuple(nodes))
+
+    def snapshot(self) -> dict[str, object]:
+        """提供固定挂载目录，保持原有事件流与 HTTP 接口。"""
+        return self.catalog().directory()
 
     def visible(self, component: str) -> Publication | None:
         """返回发布仍能挂到完整父链上的构件。"""
@@ -175,14 +113,23 @@ class Registry:
         return item
 
     def _notify(self) -> None:
-        for listener in self.listeners:
+        self._revision += 1
+        for listener in self._listeners:
             listener.set()
 
-    async def snapshots(self) -> AsyncIterator[dict | None]:
-        """先交付当前目录，后续交付变更与保活。"""
+    @contextmanager
+    def changes(self) -> Iterator[asyncio.Event]:
+        """订阅登记变化，允许合并通知，消费者醒来后读取完整目录。"""
         event = asyncio.Event()
-        self.listeners.add(event)
+        self._listeners.add(event)
         try:
+            yield event
+        finally:
+            self._listeners.discard(event)
+
+    async def snapshots(self) -> AsyncIterator[dict[str, object] | None]:
+        """先交付当前目录，后续交付变更与保活。"""
+        with self.changes() as event:
             while True:
                 event.clear()
                 yield self.snapshot()
@@ -191,8 +138,6 @@ class Registry:
                         await asyncio.wait_for(event.wait(), timeout=5)
                     except TimeoutError:
                         yield None
-        finally:
-            self.listeners.discard(event)
 
     def route(self, method: str, path: str) -> tuple[Publication, Route] | None:
         """定位当前可用的精确路由。"""
@@ -269,9 +214,8 @@ class Registry:
             await self._release(item)
         return entry != (generation, domain, False)
 
-    async def publish(self, context: ProviderContext, data: dict) -> bool:
-        """核对来源、产物和目标实例后提交整份注册。"""
-        _check(
+    def _source(self, context: ProviderContext, data: dict) -> str | None:
+        check_fields(
             data,
             {"component", "node", "module", "routes"},
             frozenset({"slots", "target", "generation"}),
@@ -296,7 +240,11 @@ class Registry:
                     "ACCESS_DENIED", "注册描述与发行版核定输入不符", effect="NO_EFFECT"
                 )
             if component in self.publications:
-                return False
+                return None
+        return domain
+
+    def _prepare(self, domain: str, data: dict) -> Publication:
+        component = data["component"]
         if (
             not isinstance(data["module"], str)
             or not re.fullmatch(r"[a-zA-Z0-9_-]+\.js", data["module"])
@@ -311,11 +259,11 @@ class Registry:
         module = (root / data["module"]).resolve()
         if module.parent != root or not module.is_file():
             raise ProviderFault("NOT_FOUND", "构件产物不存在", effect="NO_EFFECT")
-        routes = tuple(_route(item) for item in data["routes"])
+        routes = tuple(parse_route(item) for item in data["routes"])
         slots = data.get("slots", [])
         if (
             not isinstance(slots, list)
-            or not all(map(_slot, slots))
+            or not all(map(valid_slot, slots))
             or len(slots) != len(set(slots))
         ):
             raise ProviderFault("INVALID_ARGUMENT", "构件插槽无效或重复", effect="NO_EFFECT")
@@ -327,55 +275,67 @@ class Registry:
                 digest = file_digest(stream, "sha256").hexdigest()
         except OSError as exc:
             raise ProviderFault("NOT_FOUND", "构件产物不可读", effect="NO_EFFECT") from exc
-        handle = None
-        target_domain = None
-        if routes:
-            receipt = await self.caller.open_receipt(
-                data["target"],
-                actions=sorted({name for item in routes for name in item.action_names()}),
+        return Publication(
+            component,
+            domain,
+            None,
+            data["node"],
+            module,
+            f"{module.stem}-{digest}{module.suffix}",
+            routes,
+            frozenset(slots),
+        )
+
+    def _commit(self, candidate: Publication, generation: int | None) -> bool:
+        component = candidate.component
+        keys = {(route.method, route.path) for route in candidate.routes}
+        managed = component in self.descriptions
+        if not self._authorized(component, candidate.domain_id, generation):
+            raise ProviderFault("ACCESS_DENIED", "只可发布本实例路由", effect="NO_EFFECT")
+        if managed and component in self.publications:
+            return False
+        if (
+            component in self.publications
+            or any(item.node_id == candidate.node_id for item in self.publications.values())
+            or any(
+                (route.method, route.path) in keys
+                for item in self.publications.values()
+                for route in item.routes
             )
-            handle = receipt["handle_id"]
-            target_domain = receipt["domain_id"]
-        try:
-            if (handle is not None and target_domain != domain) or not self._authorized(
-                component, domain, generation
-            ):
-                raise ProviderFault("ACCESS_DENIED", "只可发布本实例路由", effect="NO_EFFECT")
-            if managed and component in self.publications:
-                if handle is not None:
-                    duplicate, handle = handle, None
-                    await self.caller.close(duplicate)
-                return False
-            if (
-                component in self.publications
-                or any(item.node_id == data["node"] for item in self.publications.values())
-                or any(
-                    (route.method, route.path) in keys
-                    for item in self.publications.values()
-                    for route in item.routes
-                )
-            ):
-                raise ProviderFault("CONFLICT", "构件或路由已登记", effect="NO_EFFECT")
-            if (placement := self.placements.get(component)) is not None:
-                parent = self.visible(placement.parent)
-                if not managed and (parent is None or placement.slot not in parent.slots):
-                    raise ProviderFault("NOT_FOUND", "父构件或插槽未发布", effect="NO_EFFECT")
-            self.publications[component] = Publication(
-                component,
-                context.caller_domain_id,
-                handle,
-                data["node"],
-                module,
-                f"{module.stem}-{digest}{module.suffix}",
-                routes,
-                frozenset(slots),
-            )
-        except BaseException:
-            if handle is not None:
-                await self.caller.close(handle)
-            raise
+        ):
+            raise ProviderFault("CONFLICT", "构件或路由已登记", effect="NO_EFFECT")
+        if (placement := self.placements.get(component)) is not None:
+            parent = self.visible(placement.parent)
+            if not managed and (parent is None or placement.slot not in parent.slots):
+                raise ProviderFault("NOT_FOUND", "父构件或插槽未发布", effect="NO_EFFECT")
+        self.publications[component] = candidate
         self._notify()
         return True
+
+    async def publish(self, context: ProviderContext, data: dict) -> bool:
+        """打开句柄后重新核对发布资格，同步提交或释放未被接纳的句柄。"""
+        domain = self._source(context, data)
+        if domain is None:
+            return False
+        candidate = self._prepare(domain, data)
+        generation = data.get("generation")
+        if not candidate.routes:
+            return self._commit(candidate, generation)
+
+        receipt = await self.caller.open_receipt(
+            data["target"],
+            actions=sorted({name for route in candidate.routes for name in route.action_names()}),
+        )
+        candidate.handle = receipt["handle_id"]
+        committed = False
+        try:
+            if receipt["domain_id"] != domain:
+                raise ProviderFault("ACCESS_DENIED", "只可发布本实例路由", effect="NO_EFFECT")
+            committed = self._commit(candidate, generation)
+            return committed
+        finally:
+            if not committed:
+                await self.caller.close(candidate.handle)
 
     async def withdraw(self, domain_id: str) -> bool:
         """撤回精确实例，停止新请求并等待已接纳请求。"""
@@ -400,48 +360,3 @@ class Registry:
         finally:
             if item.handle is not None:
                 await self.caller.close(item.handle)
-
-
-def _route(item: dict) -> Route:
-    _check(
-        item,
-        {"method", "path", "action"},
-        frozenset({"upload", "timeout_ms", "request_body_bytes"}),
-    )
-    timeout_ms = item.get("timeout_ms", 1500)
-    request_body_bytes = item.get("request_body_bytes", DEFAULT_REQUEST_BODY_BYTES)
-    # 显式声明大正文的管理路由使用 SDK 快照额度，普通路由继续按原声明校验。
-    snapshot = request_body_bytes == "rpc"
-    if snapshot:
-        request_body_bytes = request_capacity()
-    if (
-        item["method"] not in ("GET", "POST")
-        or not isinstance(item["path"], str)
-        or not re.fullmatch(r"/api(?:/[a-zA-Z0-9_-]+)+", item["path"])
-        or not isinstance(item["action"], str)
-        or not item["action"]
-        or type(timeout_ms) is not int
-        or not 0 < timeout_ms <= 12000
-        or type(request_body_bytes) is not int
-        or (not snapshot and not 0 < request_body_bytes <= MAX_REQUEST_BODY_BYTES)
-        or ("request_body_bytes" in item and (item["method"] != "POST" or "upload" in item))
-    ):
-        raise ProviderFault("INVALID_ARGUMENT", "路由格式无效", effect="NO_EFFECT")
-    upload = None
-    if "upload" in item:
-        fields = item["upload"]
-        _check(fields, {"append", "finish", "abort", "max_bytes"}, {"requires_upload_token"})
-        names = [item["action"], *(fields[key] for key in ("append", "finish", "abort"))]
-        if (
-            item["method"] != "POST"
-            or not all(isinstance(name, str) and name for name in names)
-            or len(set(names)) != 4
-            or type(fields.get("requires_upload_token", False)) is not bool
-            or type(fields["max_bytes"]) is not int
-            or not 0 < fields["max_bytes"] <= 256 << 20
-        ):
-            raise ProviderFault("INVALID_ARGUMENT", "上传路由描述无效", effect="NO_EFFECT")
-        upload = UploadRoute(**fields)
-    return Route(
-        item["method"], item["path"], item["action"], upload, timeout_ms, request_body_bytes
-    )

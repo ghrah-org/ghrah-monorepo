@@ -77,11 +77,12 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
 
     const subjectChoices = `${runtime.url}/api/subject/project/ability-choices`;
     const coreCatalog = `${runtime.url}/api/core/ability/catalog-groups`;
-    const choices = async () => {
+    const coreChoices = `${runtime.url}/api/core/ability/catalog-list`;
+    const choices = async (url = subjectChoices) => {
       const options: { package: string; version: string; member: string; kind: string }[] = [];
       let cursor = null;
       do {
-        const response = await request.post(subjectChoices, { data: { cursor } });
+        const response = await request.post(url, { data: { cursor } });
         expect(response.ok()).toBe(true);
         const result = await response.json();
         options.push(...result.items);
@@ -90,6 +91,7 @@ with open_core(Path(sys.argv[1]) / "core.sqlite3", templates=(AgentTemplate("tes
       return options;
     };
     const initialChoices = await choices();
+    expect(await choices(coreChoices)).toEqual(initialChoices);
     expect(initialChoices).toEqual(expect.arrayContaining([
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "render", kind: "operation", declarable: true }),
       expect.objectContaining({ package: "example.report", version: "1.0.0", member: "report-guide", kind: "skill" }),
@@ -262,31 +264,36 @@ description: Test notes
     await templatePage.getByRole("button", { name: "新建模板" }).click();
     let editor = dialog.getByRole("dialog", { name: "新建 Agent 模板" });
     await editor.getByRole("textbox", { name: "命名空间" }).fill("example");
-    await editor.getByRole("textbox", { name: "名称", exact: true }).fill("writer");
+    const templateName = editor.getByRole("textbox", { name: "名称", exact: true });
+    await expect(templateName).toHaveAccessibleDescription("小写模板名，创建后不可修改。");
+    await templateName.fill("writer");
     await editor.getByRole("textbox", { name: "显示标题" }).fill("写作助手");
-    await editor.getByRole("combobox", { name: "模型端点" }).selectOption({ label: "手动填写" });
+    await editor.getByRole("combobox", { name: "模型端点", exact: true }).selectOption({ label: "手动输入模型名…" });
     await editor.getByRole("textbox", { name: "端点名称" }).fill("offline");
     await editor.getByRole("textbox", { name: "系统提示词" }).fill("保留首个修订的提示词");
-    await editor.getByText("ghrah.core · 0.1.0", { exact: true }).click();
-    const coreChoices = editor.locator("details").filter({
-      has: page.getByText("ghrah.core · 0.1.0", { exact: true }),
-    });
+    const addPackage = async (name: string) => {
+      await editor.getByRole("button", { name: "添加能力包" }).click();
+      await editor.getByRole("combobox", { name: "能力包", exact: true }).last()
+        .selectOption({ label: name + " v0.1.0" });
+    };
+    await addPackage("ghrah.core");
     for (const name of ["conversation Operation 需要支持纯文本回复的模型", "end_task Operation"]) {
-      const checkbox = coreChoices.getByRole("checkbox", { name, exact: true });
+      const checkbox = editor.getByRole("checkbox", { name, exact: true });
       await expect(checkbox).not.toBeChecked();
       await checkbox.check();
     }
     await editor.getByRole("checkbox", { name: "branch_info Operation" }).check();
-    await editor.getByText("ghrah.fs · 0.1.0", { exact: true }).click();
+    await addPackage("ghrah.fs");
     await editor.getByRole("checkbox", { name: "read_file Operation" }).check();
+    await editor.getByText("已选成员的默认绑定").click();
     await editor.getByRole("checkbox", { name: "默认绑定 read_file" }).check();
     await editor.getByLabel("默认工具名 read_file").fill("inspect_file");
     await expect(editor.getByRole("checkbox", { name: "write_file Operation" })).toBeEnabled();
-    await editor.getByText("test-notes · 0.1.0", { exact: true }).click();
+    await addPackage("test-notes");
     await editor.getByRole("checkbox", { name: "test-notes Skill" }).check();
 
-    await abilityNav.click();
-    const discard = dialog.getByRole("alertdialog", { name: "未保存的更改" });
+    await editor.getByRole("button", { name: "取消" }).click();
+    const discard = dialog.getByRole("alertdialog", { name: "放弃模板编辑" });
     await expect(discard).toBeVisible();
     await discard.getByRole("button", { name: "继续编辑" }).click();
     await expect(editor.getByRole("textbox", { name: "显示标题" })).toHaveValue("写作助手");
@@ -295,9 +302,11 @@ description: Test notes
     await expect(templatePage.getByRole("button", { name: "查看 example.writer v1" })).toBeVisible();
     await templatePage.getByRole("button", { name: "编辑", exact: true }).click();
     editor = dialog.getByRole("dialog", { name: "编辑 Agent 模板" });
+    await expect(editor.getByRole("checkbox", { name: /conversation Operation/ })).toBeChecked();
+    await editor.getByText("已选成员的默认绑定").click();
     const selected = editor.getByRole("list", { name: "已选成员" });
     await expect(selected.getByText("ghrah.core · 0.1.0 · branch_info")).toBeVisible();
-    await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toBeVisible();
+    await expect(selected.getByText("ghrah.core · 0.1.0 · conversation")).toHaveCount(0);
     await expect(selected.getByText("ghrah.core · 0.1.0 · end_task")).toBeVisible();
     await expect(selected.getByText("ghrah.fs · 0.1.0 · read_file")).toBeVisible();
     await expect(selected.getByLabel("默认工具名 read_file")).toHaveValue("inspect_file");
@@ -334,6 +343,7 @@ description: Test notes
     await expect(abilityEntry).toBeDisabled();
     await page.keyboard.press("Escape");
     expect((await request.post(coreCatalog, { data: {} })).status()).toBe(404);
+    expect((await request.post(coreChoices, { data: {} })).status()).toBe(404);
     expect(await choices()).toEqual(updatedChoices);
     await runtime.control("start", "subject-settings");
     await runtime.control("start", "subject-agent-templates");
@@ -343,6 +353,7 @@ description: Test notes
     await runtime.control("stop", "core-abilities");
     await expect(dialog).toBeVisible();
     await expect(abilityNav).toBeDisabled();
+    expect((await request.post(coreChoices, { data: {} })).status()).toBe(404);
     await expect(templateNav).toHaveAttribute("aria-current", "page");
     const unavailable = await request.post(subjectChoices, { data: {} });
     expect(unavailable.status()).toBe(503);
@@ -351,6 +362,7 @@ description: Test notes
     await runtime.control("start", "core-abilities");
     expect(await choices()).toEqual(updatedChoices);
     await expect(abilityNav).toBeEnabled();
+    expect(await choices(coreChoices)).toEqual(updatedChoices);
     await abilityNav.click();
     await coreCard.getByRole("button", { name: /ghrah\.core/ }).click();
     await coreCard.getByRole("button", { name: /^0\.1\.0/ }).click();
@@ -413,6 +425,7 @@ actions = [
 ]
 `);
     runtime = await start(manifest, join(directory, "control.sock"));
+    expect((await page.request.post(`${runtime.url}/api/core/ability/catalog-list`, { data: {} })).status()).toBe(404);
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(runtime.url);
     const open = page.getByRole("button", { name: "能力管理", exact: true });

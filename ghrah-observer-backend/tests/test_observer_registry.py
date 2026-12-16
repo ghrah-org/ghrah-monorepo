@@ -11,6 +11,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.integration.identity import Subject
 from ghrah_kernel.provider import ProviderFault
+from ghrah_kernel.rpc_requests import request_capacity
+from ghrah_observer_backend.registration import MAX_REQUEST_BODY_BYTES, parse_route
 from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
 
@@ -194,3 +196,37 @@ def test_reject_cyclic_node_placements(setup):
                 "second": {"parent": "first", "slot": "body"},
             },
         )
+
+
+async def test_catalog_is_immutable_and_subscription_ends_with_scope(setup):
+    _, registry, context, payload = setup
+    empty = registry.catalog()
+    with registry.changes() as changed:
+        await registry.publish(context, payload)
+        assert changed.is_set()
+        changed.clear()
+        first = registry.catalog()
+        assert first.revision == empty.revision + 1
+        assert not empty.nodes
+        assert first.directory() == registry.snapshot()
+        assert first.nodes[0].component == "first"
+        first.directory()["nodes"].clear()
+        assert registry.catalog() == first
+    await registry.withdraw("domain:1")
+    assert not changed.is_set()
+    assert first.nodes and not registry.catalog().nodes
+
+
+def test_rpc_capacity_is_explicit_and_only_for_ordinary_posts():
+    route = {"method": "POST", "path": "/api/example/save", "action": "save"}
+    mapped = route | {"request_body_bytes": "rpc"}
+    assert parse_route(mapped).request_body_bytes == request_capacity()
+    for invalid in (
+        route | {"request_body_bytes": MAX_REQUEST_BODY_BYTES + 1},
+        mapped | {"method": "GET"},
+        mapped
+        | {"upload": {"append": "append", "finish": "finish", "abort": "abort", "max_bytes": 1024}},
+    ):
+        with pytest.raises(ProviderFault) as error:
+            parse_route(invalid)
+        assert error.value.code == "INVALID_ARGUMENT"

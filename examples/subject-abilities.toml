@@ -43,6 +43,7 @@ agentconf_mcp = true
 data_dir = ".ghrah-data/core-management"
 ability_install_root = ".ghrah-data/abilities"
 publish_web = true
+publish_catalog_list = true
 
 [settings.core-abilities.executors.subject]
 path = "/scheme/subject/workspace-tools"
@@ -51,6 +52,7 @@ allowed_packages = ["ghrah.fs", "ghrah.shell"]
 artifact_root = "../ghrah-subject/src/ghrah_subject/ability_packages"
 
 [settings.observer]
+desktop_lenders = ["subject"]
 web_root = "ghrah-observer-web/dist"
 style_root = "ghrah-web-style/dist"
 
@@ -228,7 +230,7 @@ actions = [
 subject = "observer"
 resource = "core-abilities"
 actions = [
-    "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
+    "catalog_list", "catalog_groups", "catalog_member", "catalog_profile", "catalog_reload", "agent_list", "ability_inspect",
     "ability_host_configure",
     "ability_grant", "ability_revoke", "ability_bind", "ability_unbind", "ability_bindings", "ability_bindings_replace",
     "catalog_import_status", "import_begin", "import_append", "import_finish", "import_abort",

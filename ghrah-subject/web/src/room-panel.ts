@@ -48,7 +48,7 @@ export const RoomPanel = defineComponent({
           h("button", { type: "submit", disabled: command.busy.value || !name.value.trim() }, "创建 Room"),
         ]),
         h("ul", { class: "project-records" }, list.items.map((room) => h("li", { key: room.room_id }, [
-          h("h4", room.name),
+          h("h4", { "aria-label": room.name }, room.name),
           props.openChat && h("button", { type: "button", onClick: () => props.openChat?.(room) }, "打开聊天"),
           h(RoomEditor, {
             room, api: props.api, directory: props.directory,

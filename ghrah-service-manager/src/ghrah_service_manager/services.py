@@ -20,6 +20,7 @@ from .manifest import Service
 from .observer_publication import ServicePublications
 from .recovery import Recovery, retryable, start_job
 from .service_policy import BootPolicy
+from .timeout_policy import acknowledge_timeouts, finish_timeouts
 
 
 @dataclass(frozen=True, slots=True)
@@ -499,14 +500,25 @@ class ServiceManager:
             except RemoteError as exc:
                 if exc.code != "WAIT_TIMEOUT":
                     raise
-            if self._closing or not self._running:
+            if self._closing:
+                return
+            try:
+                snapshot = await self.client.process_snapshot()
+            except RemoteError as exc:
+                if exc.code != "WAIT_TIMEOUT":
+                    raise
+                # 内核被慢速启动短暂阻塞时快照只会在等待预算内超时，调用仍在执行；
+                # 这不是监督失败，下一轮循环重新观察即可。
                 continue
-            snapshot = await self.client.process_snapshot()
             by_id = {domain["domain_id"]: domain for domain in snapshot["domains"]}
             # 就绪钩子可能占着锁，命名根退出须能打断正在执行的引导。
             root = self._running.get(self._names)
             if root is not None and root.domain_id in by_id:
                 self._check_names_exit(by_id[root.domain_id])
+            # 通知可能溢出。引导期间或最后一个服务退出后仍以快照核对待办。
+            await acknowledge_timeouts(
+                self.client, snapshot["policy_requests"], by_id, self._running, self._desired
+            )
             if self._booting:
                 continue
             async with self._lock:
@@ -582,6 +594,7 @@ class ServiceManager:
                     stopped.append(key)
                 except (RuntimeError, OSError) as exc:
                     errors.append(str(exc))
+            await finish_timeouts(self.client)
             if errors:
                 raise RuntimeError("；".join(errors))
             return stopped

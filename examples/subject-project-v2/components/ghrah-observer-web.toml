@@ -1,0 +1,31 @@
+kind = "component"
+schema = 3
+id = "ghrah-observer-web"
+version = "0.3.0-alpha.0"
+
+[build]
+source_inputs = [
+    "package.json",
+    "pnpm-workspace.yaml",
+    "pnpm-lock.yaml",
+    "tsconfig.web.json",
+    "ghrah-observer-web",
+    "examples/subject-project-v2/build-web.mjs",
+]
+
+[tasks.install]
+phase = "prepare"
+backend = "pnpm"
+
+[tasks.shell]
+phase = "build"
+backend = "command"
+argv = ["node", "examples/subject-project-v2/build-web.mjs", "@ghrah/observer-web", "ghrah-observer-web"]
+tools = { pnpm = "", node = "" }
+depends_on = ["install"]
+
+[artifacts.shell]
+kind = "assets"
+format = "web-assets"
+task = "shell"
+path = "assets"

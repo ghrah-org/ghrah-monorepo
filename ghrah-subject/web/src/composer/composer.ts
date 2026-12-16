@@ -3,7 +3,7 @@ import type { RoomComposerScope } from "../room/composer-slot.ts";
 import type { PropType } from "vue";
 import { defineComponent, h, onUnmounted, ref, watch } from "vue";
 import type { Attempt, Draft } from "./draft.ts";
-import { decodeDraft } from "./draft.ts";
+import { decodeDraft, readDraft, writeDraft } from "./draft.ts";
 
 const CHAT = "/api/room/chat";
 const DRAFT = "ghrah.room.default.draft";
@@ -25,9 +25,9 @@ const styles = `
 .room-composer p { margin:0; font-size:var(--ghrah-ui-font-size-secondary, 0.8125rem); color:var(--ghrah-ui-color-text-muted, light-dark(#49635b, #a9ada6)) }
 `;
 
-function storedDraft(): Draft {
+function storedDraft(host: ObserverHost): Draft {
   try {
-    const saved = sessionStorage.getItem(DRAFT);
+    const saved = readDraft(host, DRAFT);
     return decodeDraft(saved === null ? null : JSON.parse(saved));
   } catch {
     return decodeDraft(null);
@@ -40,7 +40,7 @@ export default defineComponent({
     scope: { type: Object as PropType<RoomComposerScope>, required: true },
   },
   setup(props) {
-    const saved = storedDraft();
+    const saved = storedDraft(props.host);
     const draft = ref(saved.text);
     const attempt = ref<Attempt | null>(saved.attempt);
     const sending = ref(false);
@@ -49,7 +49,7 @@ export default defineComponent({
 
     watch([draft, attempt], () => {
       try {
-        sessionStorage.setItem(DRAFT, JSON.stringify({ text: draft.value, attempt: attempt.value }));
+        writeDraft(props.host, DRAFT, JSON.stringify({ text: draft.value, attempt: attempt.value }));
       } catch {
         // 当前页面仍可使用输入框。
       }
