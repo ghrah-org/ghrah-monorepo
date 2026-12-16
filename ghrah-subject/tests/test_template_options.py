@@ -138,7 +138,7 @@ def test_projects_kernel_external_mcp_and_unavailable_versions():
         "catalog_list",
         "catalog_list",
     ]
-    assert caller.calls[1][1] == {"cursor": None}
+    assert caller.calls[1][1] == {}
     assert caller.calls[2][1] == {"cursor": {"index": 2}}
     assert caller.calls[3][1] == {"cursor": {"index": 4}}
     assert caller.closed == [

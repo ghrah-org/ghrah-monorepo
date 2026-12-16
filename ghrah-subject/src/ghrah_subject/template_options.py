@@ -173,7 +173,8 @@ async def read_member_options(
             after: Any = None
             seen: set[str] = set()
             for _ in range(MAX_LIST_PAGES):
-                data = await _read(caller, handle, "catalog_list", {"cursor": after}, context)
+                query = {} if after is None else {"cursor": after}
+                data = await _read(caller, handle, "catalog_list", query, context)
                 if not isinstance(data, dict) or not isinstance(data.get("items"), list):
                     raise _unavailable("Core 能力目录回应格式无效")
                 entries.extend(data["items"])
