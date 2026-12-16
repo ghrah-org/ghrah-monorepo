@@ -2,8 +2,8 @@ import type { ObserverHost, ObserverJson, ObserverSettingsPageScope } from "@ghr
 import type { PropType } from "vue";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import TemplateAbilities from "./template-abilities.ts";
-import type { AbilityChoice, Template, TemplateContent, TemplateMember } from "./template-client.ts";
-import { choiceMember, errorMessage, memberKey, templatesApi } from "./template-client.ts";
+import type { Template, TemplateContent, TemplateMember, TemplatePackageOptions } from "./template-client.ts";
+import { errorMessage, templatesApi } from "./template-client.ts";
 
 const manual = "manual";
 const catalogPrefix = "endpoint:";
@@ -57,11 +57,12 @@ export default defineComponent({
     const editor = ref<HTMLElement | null>(null);
     const continueButton = ref<HTMLButtonElement | null>(null);
     const failure = ref("");
-    const choices = shallowRef<AbilityChoice[]>([]);
+    const choices = shallowRef<TemplatePackageOptions[]>([]);
     const endpoints = shallowRef<string[]>([]);
     const choicesLoading = ref(false);
     const endpointFailure = ref("");
     const choiceFailure = ref("");
+    const choicesReady = ref(false);
     const endpointMode = ref(form.endpoint_name ? manual : "");
     const life = new AbortController();
     let optionsRequest: AbortController | undefined;
@@ -70,6 +71,7 @@ export default defineComponent({
     const canSubmit = computed(() => {
       if (!props.template && (form.namespace.trim() === "" || form.name.trim() === "")) return false;
       if (form.endpoint_name.trim() === "") return false;
+      if (!choicesReady.value || choicesLoading.value || choiceFailure.value !== "") return false;
       return true;
     });
 
@@ -107,32 +109,26 @@ export default defineComponent({
       const request = new AbortController();
       optionsRequest = request;
       choicesLoading.value = true;
+      choicesReady.value = false;
       choiceFailure.value = "";
       try {
-        const result = await api.choices(request.signal);
-        if (!request.signal.aborted) choices.value = result;
+        const result = await api.memberOptions(request.signal);
+        if (!request.signal.aborted) {
+          choices.value = result;
+          choicesReady.value = true;
+        }
       } catch {
         if (!request.signal.aborted) {
-          choices.value = [];
-          choiceFailure.value = "能力目录暂不可用，已选成员仍保留。";
+          // 失败可能发生在后续分页；保留已经读到的目录，不让一个瞬时错误清空用户正在查看的选项。
+          choiceFailure.value = "成员目录暂不可用。";
         }
       } finally {
         if (!request.signal.aborted) choicesLoading.value = false;
       }
     }
 
-    function choose(choice: AbilityChoice | null, checked: boolean, target: TemplateMember) {
-      const key = memberKey(target);
-      // 同一成员同时只保留一个版本；勾选另一版本会替换旧版本。
-      const next = form.available_members.filter((item) => memberKey(item) !== key && item.member !== target.member);
-      if (checked && choice) {
-        const member = choiceMember(choice);
-        if (member === null) return;
-        next.push(member);
-      } else if (checked) {
-        next.push(target);
-      }
-      form.available_members = next;
+    function setMembers(members: TemplateMember[]) {
+      form.available_members = members.slice();
     }
 
     onMounted(() => {
@@ -281,12 +277,12 @@ export default defineComponent({
               }, "单次模型调用最长等待多久，超过即中止。"),
             ]),
             h(TemplateAbilities, {
-              choices: choices.value, selected: form.available_members, loading: choicesLoading.value,
-              failure: choiceFailure.value, retry: readChoices, choose,
+              options: choices.value, selected: form.available_members, loading: choicesLoading.value,
+              failure: choiceFailure.value, retry: readChoices, disabled: pending.value, change: setMembers,
             }),
             h("footer", { class: "template-form-actions" }, [
               !canSubmit.value && h("p", { class: "template-form-hint template-form-need" },
-                "保存条件：填好命名空间与名称，并选择模型端点。"),
+                "保存条件：填好命名空间与名称，选择模型端点，并等待成员目录完整加载成功。目录失败时已选成员会保留，但不能保存。"),
               h("button", { type: "button", onClick: requestClose }, "取消"),
               h("button", { type: "submit", class: "template-primary", disabled: pending.value || !canSubmit.value },
                 pending.value ? "保存中…" : "保存模板"),

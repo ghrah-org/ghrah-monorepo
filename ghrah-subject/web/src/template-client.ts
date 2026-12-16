@@ -1,25 +1,12 @@
 import type { ObserverHost, ObserverJson } from "@ghrah/observer-web/host";
 
-export type AbilityKind = "operation" | "skill";
-type AbilityKey = {
-  package: string;
-  version: string;
-  member: string;
-};
-export type AbilityRef = AbilityKey & { kind: AbilityKind; default_binding?: string | null };
-export type AbilityRequirement = "conversation_model";
-export type AbilityChoice = AbilityRef & {
-  description: string;
-  requirement: AbilityRequirement | null;
-  declarable: boolean;
-  bindable: boolean;
-};
+export type MemberType = "operation" | "skill" | "mcp";
 export type TemplateCursor = { template_id: string; revision: number };
 export type TemplateMember = {
   namespace: string;
   name: string;
   member: string;
-  type: "operation" | "skill" | "mcp";
+  type: MemberType;
   version: string | null;
   ability_type: "kernel" | "external";
 };
@@ -55,6 +42,27 @@ export type MemberSnapshot = {
   is_latest: boolean;
   available_members: TemplateMember[];
 };
+export type OptionMember = { key: string; member: string; type: MemberType; description: string };
+export type OptionVersion = {
+  key: string;
+  label: string;
+  recorded_version: string | null;
+  is_latest: boolean;
+  selectable: boolean;
+  problem: string | null;
+  operations: OptionMember[];
+  skills: OptionMember[];
+};
+export type TemplatePackageOptions = {
+  namespace: string;
+  name: string;
+  full_name: string;
+  title: string;
+  ability_type: "kernel" | "external";
+  versions: OptionVersion[];
+};
+
+export const MEMBER_OPTIONS_FORMAT = "ghrah.agent-template-member-options.v1";
 
 export function identity(item: TemplateSummary) {
   return item.namespace + "." + item.name;
@@ -62,6 +70,10 @@ export function identity(item: TemplateSummary) {
 
 export function memberKey(item: TemplateMember) {
   return JSON.stringify([item.member, item.ability_type, item.version]);
+}
+
+export function packageName(item: Pick<TemplateMember, "namespace" | "name">) {
+  return item.namespace + "." + item.name;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -103,16 +115,20 @@ function cursor(value: unknown): TemplateCursor {
   return { template_id: string(item.template_id), revision: number(item.revision) };
 }
 
+function memberType(value: unknown): MemberType {
+  if (value !== "operation" && value !== "skill" && value !== "mcp") throw new TypeError("模板成员类型无效");
+  return value;
+}
+
 function member(value: unknown): TemplateMember {
   const item = record(value);
-  const type = string(item.type);
   const abilityType = string(item.ability_type);
-  if (type !== "operation" && type !== "skill" && type !== "mcp") throw new TypeError("模板成员类型无效");
   if (abilityType !== "kernel" && abilityType !== "external") throw new TypeError("模板成员来源无效");
   const version = nullableString(item.version);
   if (abilityType === "kernel" && version !== null) throw new TypeError("内核成员不应携带版本");
+  if (abilityType === "external" && version === null) throw new TypeError("外部成员必须指定版本");
   return {
-    namespace: string(item.namespace), name: string(item.name), member: string(item.member), type,
+    namespace: string(item.namespace), name: string(item.name), member: string(item.member), type: memberType(item.type),
     version, ability_type: abilityType,
   };
 }
@@ -128,41 +144,72 @@ function summary(value: unknown): TemplateSummary {
   };
 }
 
-function ability(value: unknown): AbilityRef {
+function optionMember(value: unknown): OptionMember {
   const item = record(value);
-  const kind = item.kind === "mcp" ? "operation" : item.kind;
-  if (kind !== "operation" && kind !== "skill") throw new TypeError("能力成员类型无效");
-  return {
-    package: string(item.package), version: string(item.version), member: string(item.member), kind,
-    ...(item.default_binding == null ? {} : { default_binding: string(item.default_binding) }),
-  };
+  const type = memberType(item.type);
+  const key = string(item.key);
+  const full = string(item.member);
+  const description = string(item.description);
+  if (!key || full.split(".").length !== 3 || !full.endsWith("." + key)) throw new TypeError("能力成员选项无效");
+  return { key, member: full, type, description };
 }
 
-function abilityChoice(value: unknown): AbilityChoice {
+function optionVersion(value: unknown): OptionVersion {
   const item = record(value);
-  const ref = ability(item);
-  const requirement = item.requirement ?? null;
-  if (requirement !== null && (ref.kind !== "operation" || requirement !== "conversation_model")) {
-    throw new TypeError("能力前置条件无效");
+  const key = string(item.key);
+  const label = string(item.label);
+  const recorded = nullableString(item.recorded_version);
+  const problem = nullableString(item.problem);
+  const selectable = boolean(item.selectable);
+  const operations = array(item.operations, optionMember);
+  const skills = array(item.skills, optionMember);
+  if (!key || !label || (selectable && problem !== null) || (selectable && operations.length + skills.length === 0)) {
+    throw new TypeError("能力版本选项无效");
   }
-  const declarable = item.declarable === true;
+  if (key === "builtin") {
+    if (recorded !== null || operations.some((row) => row.type === "skill") || skills.some((row) => row.type !== "skill")) {
+      throw new TypeError("内核版本选项无效");
+    }
+  } else if (recorded !== key || [...operations, ...skills].some((row) => row.type === "skill")) {
+    // 外部技能位于 skills；operation/mcp 位于 operations，均由服务端按版本分组。
+    if (recorded !== key) throw new TypeError("外部版本选项无效");
+  } else if (skills.some((row) => row.type !== "skill")) {
+    throw new TypeError("技能成员类型无效");
+  }
   return {
-    ...ref, description: string(item.description), requirement, declarable,
-    bindable: item.bindable === undefined ? declarable : item.bindable === true,
+    key, label, recorded_version: recorded, is_latest: boolean(item.is_latest), selectable, problem, operations, skills,
   };
 }
 
-/** 将 Core 目录里的能力成员转换为模板持久化的成员引用；不支持的包名返回 null。 */
-export function choiceMember(choice: AbilityChoice): TemplateMember | null {
-  const full = choice.member.startsWith(choice.package + ".") ? choice.member : choice.package + "." + choice.member;
-  const parts = full.split(".");
-  if (parts.length !== 3 || parts[0] + "." + parts[1] !== choice.package) return null;
-  const namespace = parts[0];
-  const name = parts[1];
-  if (!namespace || !name) return null;
-  if (!/^[a-z][a-z0-9_.]*[a-z0-9]$/.test(namespace) || !/^[a-z][a-z0-9_]*$/.test(name)) return null;
+function optionPackage(value: unknown): TemplatePackageOptions {
+  const item = record(value);
+  const namespace = string(item.namespace);
+  const name = string(item.name);
+  const fullName = string(item.full_name);
+  const abilityType = string(item.ability_type);
+  if (!namespace || !name || fullName !== namespace + "." + name) throw new TypeError("能力包身份无效");
+  if (abilityType !== "kernel" && abilityType !== "external") throw new TypeError("能力包来源无效");
+  const versions = array(item.versions, optionVersion);
+  if (versions.length === 0) throw new TypeError("能力包没有版本选项");
+  if (abilityType === "kernel") {
+    const builtin = versions[0];
+    if (!builtin || versions.length !== 1 || builtin.key !== "builtin" || builtin.recorded_version !== null) {
+      throw new TypeError("内核能力包版本无效");
+    }
+  } else if (versions.some((row) => row.key === "builtin" || row.recorded_version !== row.key)) {
+    throw new TypeError("外部能力包版本无效");
+  }
+  for (const version of versions) {
+    for (const row of [...version.operations, ...version.skills]) {
+      const parts = row.member.split(".");
+      if (parts[0] + "." + parts[1] !== fullName) throw new TypeError("能力成员不属于当前能力包");
+    }
+    if (version.operations.some((row) => row.type === "skill") || version.skills.some((row) => row.type !== "skill")) {
+      throw new TypeError("能力成员分组无效");
+    }
+  }
   return {
-    namespace, name, member: full, type: choice.kind, version: choice.version, ability_type: "external",
+    namespace, name, full_name: fullName, title: string(item.title), ability_type: abilityType, versions,
   };
 }
 
@@ -261,13 +308,16 @@ export function templatesApi(host: ObserverHost) {
       template(await call("archive", { template_id: ref.template_id, expected_revision: ref.revision }, signal)),
     endpoints: (signal: AbortSignal) => allPages<string, string>(async (next) =>
       page(await call("endpoints", { cursor: next }, signal), string, string)),
-    choices: (signal: AbortSignal) => allPages<AbilityChoice, AbilityKey>(async (next) =>
-      page(await host.request("/api/core/ability/catalog-list", "POST", {
-        body: { cursor: next }, signal,
-      }), abilityChoice, (value) => {
-        const data = record(value);
-        return { package: string(data.package), version: string(data.version), member: string(data.member) };
-      })),
+    /** 只经过 Subject 读取模板专属的包、版本和成员选项；不直连 Core 目录。 */
+    memberOptions: (signal: AbortSignal) => allPages<TemplatePackageOptions, string>(async (next) => {
+      const data = record(await call("member-options", { cursor: next }, signal));
+      if (data.format !== MEMBER_OPTIONS_FORMAT) throw new TypeError("成员选项响应格式无效");
+      return page(data, optionPackage, (value) => {
+        const marker = string(value);
+        if (!marker) throw new TypeError("成员选项分页游标无效");
+        return marker;
+      });
+    }),
   };
 }
 
@@ -277,6 +327,8 @@ export function errorMessage(error: unknown, fallback: string) {
     case "CONFLICT": return "此模板名称已使用，或模板已经归档。";
     case "REVISION_CONFLICT": return "模板已有更新，请刷新后重试。";
     case "IDEMPOTENCY_CONFLICT": return "上一次创建可能已完成，请刷新模板列表确认。";
+    case "TEMPLATE_VERSION_CONFLICT": return "同一能力包只能选择一个版本，请移除重复选择。";
+    case "MEMBER_UNAVAILABLE": return "模板引用的成员当前不可用，请重新选择。";
     case "INVALID_ARGUMENT": return "模板配置无效，请检查填写的内容。";
     default: return fallback;
   }
