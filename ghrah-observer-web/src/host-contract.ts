@@ -13,6 +13,8 @@ export interface ObserverRequestOptions {
 }
 
 export interface ObserverHost {
+  /** 同一内容及其子树共享一个宿主。移动、保管与恢复不换宿主，普通页面无桌面内容标识。 */
+  readonly contentId?: string;
   request(path: string, method?: "GET" | "POST", options?: ObserverRequestOptions): Promise<unknown>;
   upload(path: string, file: File, options?: ObserverUploadOptions): Promise<unknown>;
   readonly connection: ObserverConnection;

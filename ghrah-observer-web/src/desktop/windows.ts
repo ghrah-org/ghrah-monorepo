@@ -1,6 +1,6 @@
 import { computed, nextTick, reactive, readonly, ref, watch } from "vue";
 import type { Ref } from "vue";
-import { preferences, type Application } from "./protocol.ts";
+import { preferences } from "./protocol.ts";
 
 interface Layout {
   id: string;
@@ -15,7 +15,9 @@ interface Layout {
 
 export type Frame = Readonly<Layout>;
 
-export function useWindows(apps: Readonly<Ref<readonly Application[]>>) {
+export interface WindowRef { readonly entry: string; readonly id: string }
+
+export function useWindows(windows: Readonly<Ref<readonly WindowRef[]>>) {
   const frames = reactive(new Map<string, Layout>());
   const stage = ref<HTMLElement>();
   let layer = 0;
@@ -47,11 +49,11 @@ export function useWindows(apps: Readonly<Ref<readonly Application[]>>) {
     const frame = frames.get(id);
     if (frame) capture(event, frame, resize);
   }
-  watch(apps, list => {
-    const ids = new Set(list.map(a => a.window));
+  watch(windows, list => {
+    const ids = new Set(list.map(win => win.id));
     for (const id of frames.keys()) if (!ids.has(id)) frames.delete(id);
-    for (const { window: id, entry } of list) {
-      if (!id || frames.has(id)) continue;
+    for (const { id, entry } of list) {
+      if (frames.has(id)) continue;
       const w = stage.value?.clientWidth ?? window.innerWidth;
       const h = stage.value?.clientHeight ?? window.innerHeight;
       const compact = entry === preferences;

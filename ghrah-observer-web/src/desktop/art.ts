@@ -7,6 +7,7 @@ const glyphs = {
   sliders: "M4 7h5m6 0h5M4 17h9m6 0h1M12 4a3 3 0 1 0 .01 6A3 3 0 0 0 12 4M16 14a3 3 0 1 0 .01 6A3 3 0 0 0 16 14",
   close: "M6 6l12 12M6 18L18 6",
   minimize: "M5 17h14",
+  newWindow: "M3 4h18v16H3z M3 8h18 M9 14h6 M12 11v6",
   maximize: "M5 5h14v14H5z",
   restore: "M4 8h12v12H4z M8 8V4h12v12h-4",
   logo: "M2 18 9 5l4 7 3-5 6 11H2z M9 18l4-6",

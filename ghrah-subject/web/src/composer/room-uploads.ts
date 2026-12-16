@@ -1,3 +1,4 @@
+import { readDraft, writeDraft } from "./draft.ts";
 import type { ObserverHost } from "@ghrah/observer-web/host";
 import type { Attachment } from "../room/attachment-data.ts";
 import { attachmentId, attachmentScope, isAttachment, MAX_ATTACHMENT_BYTES, MAX_ROOM_BLOCKS, object } from "../room/attachment-data.ts";
@@ -16,12 +17,13 @@ interface UploadItem {
   error: string;
 }
 
-const drafts = new Map<string, ShallowRef<readonly UploadItem[]>>();
+type Uploads = Map<string, ShallowRef<readonly UploadItem[]>>;
+const byHost = new WeakMap<ObserverHost, Uploads>();
 const maxFiles = MAX_ROOM_BLOCKS - 1;
 
-function restore(key: string): readonly UploadItem[] {
+function restore(host: ObserverHost, key: string): readonly UploadItem[] {
   try {
-    const raw: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    const raw: unknown = JSON.parse(readDraft(host, key) ?? "[]");
     if (!Array.isArray(raw)) return [];
     return raw.filter(isAttachment).slice(0, maxFiles).map((attachment) => reactive({
       key: attachment.attachment_id, attachment, filename: attachment.filename,
@@ -34,7 +36,9 @@ function restore(key: string): readonly UploadItem[] {
 
 export function useRoomUploads(host: ObserverHost, scope: ProjectComposerScope, draftKey: string) {
   const key = `${draftKey}:attachments`;
-  const items = drafts.get(key) ?? shallowRef<readonly UploadItem[]>(restore(key));
+  const drafts: Uploads = byHost.get(host) ?? new Map();
+  byHost.set(host, drafts);
+  const items = drafts.get(key) ?? shallowRef<readonly UploadItem[]>(restore(host, key));
   drafts.set(key, items);
   const issue = shallowRef("");
 
@@ -43,7 +47,7 @@ export function useRoomUploads(host: ObserverHost, scope: ProjectComposerScope, 
   }
 
   function save() {
-    try { sessionStorage.setItem(key, JSON.stringify(ready())); }
+    try { writeDraft(host, key, JSON.stringify(ready())); }
     catch { /* 本窗口仍保留附件草稿。 */ }
   }
 

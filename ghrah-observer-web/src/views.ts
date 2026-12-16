@@ -19,7 +19,7 @@ function childrenByParent(nodes: readonly PublishedNode[]) {
 }
 
 /** 有效发布决定视图身份，同一制品重新发布时只复用代码。 */
-export function useViews(host: ObserverHost, placeholder?: Placeholder) {
+export function useViews(defaultHost: ObserverHost, placeholder?: Placeholder) {
   const modules = moduleCache();
   const children = shallowRef(childrenByParent([]));
   onUnmounted(() => modules.retain([]));
@@ -29,7 +29,7 @@ export function useViews(host: ObserverHost, placeholder?: Placeholder) {
     modules.retain(nodes.map(node => node.module));
   }
 
-  function render(node: PublishedNode, scope?: unknown): VNode | null {
+  function render(node: PublishedNode, scope?: unknown, host = defaultHost): VNode | null {
     const state = modules.get(node.module);
     if (!state) return null;
     if (state.status !== "loaded") {
@@ -38,7 +38,7 @@ export function useViews(host: ObserverHost, placeholder?: Placeholder) {
     }
     const entries = children.value.get(nodeKey(node)) ?? [];
     const slots = Object.fromEntries(entries.map((child) => [
-      child.slot, (props: unknown) => render(child, props),
+      child.slot, (props: unknown) => render(child, props, host),
     ]));
     const key = node.publication ?? JSON.stringify([nodeKey(node), node.module]);
     return h(state.component, { key, host, ...(scope === undefined ? {} : { scope }) }, slots);

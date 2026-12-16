@@ -22,14 +22,14 @@ export interface Snapshot {
   readonly receipt?: { readonly request: number; readonly error: Rejection | null };
 }
 
-function fields(value: unknown, names: string[]): value is Record<string, unknown> {
+export function fields(value: unknown, names: string[]): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value)
     && Object.keys(value).every(key => names.includes(key));
 }
 function counter(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-function identity(value: unknown): value is string {
+export function identity(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 }
 
@@ -75,34 +75,42 @@ function validReceipt(value: unknown): value is NonNullable<Snapshot["receipt"]>
     && (value.error === null || errors.some(error => value.error === error));
 }
 
-/** 目录与实例必须一起通过校验，子节点不能成为独立入口。 */
-export function decodeDesktop(data: string): Snapshot | null {
+/** 目录与回执使用同一套校验，连接预先选定版本，禁止猜测或降级。 */
+export function envelope(data: string, schema: 1 | 2) {
   let input: unknown;
   try {
     input = JSON.parse(data);
   } catch {
     return null;
   }
-  if (!fields(input, ["schema", "catalog", "revision", "directory", "apps", "receipt"])
-    || input.schema !== 1 || !counter(input.catalog) || !counter(input.revision)
-    || !Array.isArray(input.apps)) return null;
+  const names = ["schema", "catalog", "revision", "directory", "apps", "receipt"];
+  if (schema === 2) names.push("desktop", "surfaces", "slots");
+  if (!fields(input, names) || input.schema !== schema || !counter(input.catalog)
+    || !counter(input.revision) || !Array.isArray(input.apps)) return null;
   const nodes = readNodes(input.directory);
   if (!nodes) return null;
   const entries = new Set(nodes.filter(n => !n.parent).map(n => n.publication));
   entries.add(preferences);
-  if (!validApps(input.apps, entries)) return null;
   const { catalog, revision, apps, receipt } = input;
   if (receipt !== undefined && !validReceipt(receipt)) return null;
-  return { catalog, revision, apps, nodes, receipt };
+  return { input, apps, entries, base: { catalog, revision, nodes, receipt } };
 }
+
+export function decodeDesktop(data: string): Snapshot | null {
+  const decoded = envelope(data, 1);
+  if (!decoded || !validApps(decoded.apps, decoded.entries)) return null;
+  return { ...decoded.base, apps: decoded.apps };
+}
+
+type Version = Pick<Snapshot, "catalog" | "revision" | "receipt"> & { readonly desktop?: string };
 
 /** 同一连接允许重复快照，目录和桌面任意一项回退都拒绝。 */
-export function accepts(previous: Snapshot | undefined, next: Snapshot, pending?: number) {
+export function accepts(previous: Version | undefined, next: Version, pending?: number) {
   if (next.receipt && next.receipt.request !== pending) return false;
-  return !previous || (next.catalog >= previous.catalog && next.revision >= previous.revision);
+  return !previous || (next.desktop === previous.desktop && next.catalog >= previous.catalog && next.revision >= previous.revision);
 }
 
-export function activeNodes({ apps, nodes }: Snapshot) {
+export function activeNodes({ apps, nodes }: Pick<Snapshot, "nodes"> & { apps: readonly { entry: string }[] }) {
   const active = new Set(apps.map(a => a.entry));
   const byKey = new Map(nodes.map(node => [nodeKey(node), node]));
   return nodes.filter(node => {

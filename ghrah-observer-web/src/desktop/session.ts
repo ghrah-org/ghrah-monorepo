@@ -1,6 +1,9 @@
 import { computed, onUnmounted, shallowReadonly, shallowRef } from "vue";
 import { connection } from "../connection.ts";
-import { accepts, decodeDesktop, type Action, type Rejection, type Snapshot } from "./protocol.ts";
+import { accepts, type Rejection } from "./protocol.ts";
+import { decodeTopology, type DesktopSnapshot, type Operation } from "./topology.ts";
+
+type Action = Operation["action"];
 
 interface Notice {
   readonly action: Action;
@@ -9,10 +12,10 @@ interface Notice {
 
 /** 一个连接只接收本次会话的完整快照，不重放未确认命令。 */
 export function useSession(confirmRestart: () => boolean) {
-  const url = new URL("/observer/desktop/v1", location.href);
+  const url = new URL("/observer/desktop/v2", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const { api, status, report } = connection(url.href, connect, disconnect);
-  const snapshot = shallowRef<Snapshot>();
+  const snapshot = shallowRef<DesktopSnapshot>();
   const pending = shallowRef<{ request: number; action: Action }>();
   const notice = shallowRef<Notice>();
   const writable = computed(() => status.value === "connected" && pending.value === undefined);
@@ -20,7 +23,7 @@ export function useSession(confirmRestart: () => boolean) {
   let sequence = 0;
 
   function receive(data: string) {
-    const next = decodeDesktop(data);
+    const next = decodeTopology(data);
     const previous = status.value === "connected" ? snapshot.value : undefined;
     if (!next || !accepts(previous, next, pending.value?.request)) {
       disconnect();
@@ -54,12 +57,12 @@ export function useSession(confirmRestart: () => boolean) {
     next.onclose = () => { if (socket === next) disconnect(); };
   }
 
-  function send(action: Action, target: string) {
+  function send(operation: Operation) {
     if (!writable.value || socket?.readyState !== WebSocket.OPEN || !snapshot.value) return;
-    const { catalog, revision } = snapshot.value;
-    pending.value = { request: ++sequence, action };
+    const { desktop, catalog, revision } = snapshot.value;
+    pending.value = { request: ++sequence, action: operation.action };
     notice.value = undefined;
-    socket.send(JSON.stringify({ request: sequence, catalog, revision, action, target }));
+    socket.send(JSON.stringify({ request: sequence, desktop, catalog, revision, ...operation }));
   }
   connect();
   onUnmounted(disconnect);

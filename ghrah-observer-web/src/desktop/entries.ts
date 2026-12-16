@@ -1,13 +1,15 @@
 import { computed } from "vue";
 import { t } from "./locale.ts";
-import { preferences, type Application, type PublishedNode, type Snapshot } from "./protocol.ts";
+import { preferences, type PublishedNode } from "./protocol.ts";
 import type { Frame } from "./windows.ts";
+import type { DesktopSnapshot, Instance } from "./topology.ts";
 
 export interface Entry {
   readonly key: string;
   readonly title: string;
   readonly node?: PublishedNode;
-  readonly app?: Application;
+  readonly app?: Instance;
+  readonly frames?: readonly Frame[];
   readonly frame?: Frame;
 }
 
@@ -20,7 +22,7 @@ export interface Actions {
 }
 
 /** 从同一目录、应用列表和本地布局构造只读入口，不从下载地址推断组件身份。 */
-export function useEntries(current: () => Snapshot | undefined, lookup: (id: string) => Frame | undefined) {
+export function useEntries(current: () => DesktopSnapshot | undefined, lookup: (id: string) => Frame | undefined) {
   return computed(() => {
     const snapshot = current();
     const roots = snapshot?.nodes.filter(node => !node.parent) ?? [];
@@ -32,8 +34,9 @@ export function useEntries(current: () => Snapshot | undefined, lookup: (id: str
     items.push({ key: preferences, title: t.settings });
     return items.map(item => {
       const app = apps.get(item.key);
-      const frame = app?.window ? lookup(app.window) : undefined;
-      return { ...item, app, frame };
+      const frames = app?.windows.map(w => lookup(w.id)).filter((f): f is Frame => !!f) ?? [];
+      const frame = [...frames].sort((a, b) => Number(a.minimized) - Number(b.minimized) || b.z - a.z)[0];
+      return { ...item, app, frame, frames };
     });
   });
 }

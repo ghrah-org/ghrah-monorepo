@@ -20,6 +20,15 @@ export function useTray(actions: Actions, dismiss: () => void) {
           badge(item), h("span", [item.title, h("small", !item.frame ? t.background
             : item.frame.minimized ? t.minimized : t.opened)]),
         ]),
+        item.frames && item.frames.length > 1 && h("select", {
+          "aria-label": item.title + " · " + t.window, value: "",
+          onChange(event: Event) {
+            const frame = item.frames?.find(f => f.id === (event.target as HTMLSelectElement).value);
+            if (frame) { dismiss(); actions.open({ ...item, frame }); }
+          },
+        }, [h("option", { disabled: true, value: "" }, item.frames.length + " · " + t.window),
+          ...item.frames.map((f, i) => h("option", { key: f.id, value: f.id },
+            t.window + " " + (i + 1) + (f.minimized ? " · " + t.minimized : "")))]),
         h("button", { title: t.exit + item.title, "aria-label": t.exit + item.title,
           disabled: !actions.canExit(), onClick: () => actions.exit(item) }, [icon("exit")]),
       ])),

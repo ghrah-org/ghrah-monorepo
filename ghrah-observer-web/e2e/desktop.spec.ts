@@ -170,3 +170,117 @@ test("英文桌面支持键盘启动、关闭窗口与托盘恢复", async ({ pa
     await expect(page.getByText("Wallpaper", { exact: true })).toBeVisible();
   });
 });
+
+test("同一实例拆出 Room 后合回，跨窗移动与关窗保管不重建输入框", async ({ page, request }) => {
+  await withDesktop(page, "chat", async ({ url }) => {
+    const api = url + "/api/subject/project/";
+    const project = await request.post(api + "project-create", { data: { request_id: "p", name: "多窗项目" } });
+    const { project_id } = await project.json();
+    await expect(await request.post(api + "room-create", {
+      data: { request_id: "r", name: "多窗房间", project_id },
+    })).toBeOK();
+    await dock(page, "Subject").click();
+    const windows = page.locator('.obs-window[aria-label="Subject"]');
+    const front = page.locator(".obs-window.front");
+    const button = (name: string) => front.getByRole("button", { name, exact: true });
+    const take = front.getByRole("combobox", { name: "移入标签" });
+    const source = await front.getAttribute("data-window");
+    await button("多窗项目").click();
+    await front.locator(".room-list-row").filter({ hasText: "多窗房间" }).click();
+    const editor = front.getByLabel("消息", { exact: true });
+    await editor.fill("保留草稿");
+    const original = await editor.elementHandle();
+    const content = (await front.locator(".obs-view").getAttribute("data-content"))!;
+
+    await button("拆为独立窗口").click();
+    await expect(windows).toHaveCount(2);
+    await expect(front).not.toHaveAttribute("data-window", source!);
+    await expect(editor).toHaveValue("保留草稿");
+    await editor.fill("独立窗续写");
+    await button("最小化").click();
+    await take.selectOption(content);
+    await expect(windows).toHaveCount(1);
+    await expect(editor).toHaveValue("独立窗续写");
+
+    await button("新建窗口").click();
+    await expect(windows).toHaveCount(2);
+    await take.selectOption(content);
+    await expect(editor).toHaveValue("独立窗续写");
+    await button("关闭窗口").click();
+    await expect(windows).toHaveCount(1);
+    await expect(front).toHaveAttribute("data-window", source!);
+    await expect(take).toContainText("已收起");
+    await take.selectOption(content);
+    await expect(editor).toHaveValue("独立窗续写");
+    expect(await editor.evaluate((el, old) => el === old, original)).toBe(true);
+    await expect(dock(page, "Subject")).toHaveCount(1);
+  });
+});
+
+test("多标签按内容身份重排，托盘可切换同一应用的窗口，退出回收全部内容", async ({ page }) => {
+  await withDesktop(page, "project", async () => {
+    await dock(page, "Subject").click();
+    const front = page.locator(".obs-window.front");
+    const button = (name: string) => front.getByRole("button", { name, exact: true });
+    const tabs = front.locator(".obs-tabs > div button");
+    const first = await front.getAttribute("data-window");
+    await button("新建标签").click();
+    await expect(tabs).toHaveText(["标签 1", "标签 2"]);
+    await expect(page.locator(".subject-project")).toHaveCount(2);
+    await expect(button("标签 2")).toHaveAttribute("aria-pressed", "true");
+    await button("标签左移").click();
+    await expect(tabs).toHaveText(["标签 2", "标签 1"]);
+    await button("标签 1").click();
+    await button("拆为独立窗口").click();
+    await expect(page.locator(".obs-window")).toHaveCount(2);
+    const tray = page.getByRole("button", { name: "应用程序托盘" });
+    await tray.click();
+    await page.getByRole("combobox", { name: "Subject · 窗口" }).selectOption(first!);
+    await expect(front).toHaveAttribute("data-window", first!);
+    await expect(tabs).toHaveText(["标签 2"]);
+    await page.screenshot({ path: test.info().outputPath("multi.png") });
+    await tray.click();
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "退出 Subject" }).click();
+    await expect(page.locator(".obs-window, .obs-view, .subject-project")).toHaveCount(0);
+  });
+});
+
+test("两个内容打开同一 Room，草稿独立且拆窗后分别保留", async ({ page, request }) => {
+  await withDesktop(page, "chat", async ({ url }) => {
+    const api = url + "/api/subject/project/";
+    const project = await request.post(api + "project-create", { data: { request_id: "p", name: "草稿项目" } });
+    const { project_id } = await project.json();
+    await expect(await request.post(api + "room-create", {
+      data: { request_id: "r", name: "草稿房间", project_id },
+    })).toBeOK();
+    await dock(page, "Subject").click();
+    const front = page.locator(".obs-window.front");
+    const button = (name: string) => front.getByRole("button", { name, exact: true });
+    const view = front.locator(".obs-view:visible");
+    const editor = view.getByLabel("消息", { exact: true });
+    await button("草稿项目").click();
+    await view.locator(".room-list-row").filter({ hasText: "草稿房间" }).click();
+    await editor.fill("甲的草稿");
+    const attachments = view.locator(".room-draft-attachment");
+    const uploaded = page.waitForResponse(r => r.url().includes("/attachment-upload?"));
+    await view.locator('.project-chat-host input[type="file"]').setInputFiles({
+      name: "甲.txt", mimeType: "text/plain", buffer: Buffer.from("one"),
+    });
+    expect((await uploaded).ok()).toBe(true);
+    await expect(attachments).toHaveCount(1);
+    await button("新建标签").click();
+    await expect(button("标签 2")).toHaveAttribute("aria-pressed", "true");
+    await view.getByRole("button", { name: "草稿项目", exact: true }).click();
+    await view.locator(".room-list-row").filter({ hasText: "草稿房间" }).click();
+    await expect(editor).toHaveValue("");
+    await expect(attachments).toHaveCount(0);
+    await editor.fill("乙的草稿");
+    await button("拆为独立窗口").click();
+    await expect(page.locator(".obs-window")).toHaveCount(2);
+    await expect(editor).toHaveValue("乙的草稿");
+    await button("最小化").click();
+    await expect(editor).toHaveValue("甲的草稿");
+    await expect(attachments).toHaveCount(1);
+  });
+});
