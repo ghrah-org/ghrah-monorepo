@@ -179,6 +179,8 @@
 .obs-window:has(> .obs-tabs) { grid-template-rows: 36px 32px minmax(0, 1fr); }
 .obs-content { min-width: 0; overflow: hidden; }
 .obs-view { height: 100%; overflow: auto; }
+.obs-native { display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; text-align: center; }
+.obs-native span { opacity: .75; }
 .obs-empty { text-align: center; opacity: .65; }
 .obs-tabs, .obs-tabs > div { display: flex; min-width: 0; align-items: center; gap: 4px; }
 .obs-tabs { padding: 0 8px; font-size: 12px; background: light-dark(#eef1f4, #252c33); }

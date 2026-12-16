@@ -16,10 +16,10 @@ from ghrah_observer_backend.desktop.tree import Location
 SOURCE = Node("project", "a", "subject", "1" * 32, "/components/subject/project.js", "main", None)
 OTHER = Node("other", "b", "other", "2" * 32, "/components/other/other.js", "main", None)
 CATALOG = Catalog(1, (SOURCE, OTHER))
-SAMPLE = Path(__file__).parents[2] / "contracts/observer/desktop-v3.json"
+SAMPLE = Path(__file__).parents[2] / "contracts/observer/desktop-loan.json"
 
 
-def _send(desktop, action, target, *, error=None, v3=True, **args):
+def _send(desktop, action, target, *, error=None, **args):
     prior = desktop.snapshot()
     command = dict(
         desktop=prior.topology.root,
@@ -30,7 +30,7 @@ def _send(desktop, action, target, *, error=None, v3=True, **args):
         target=target,
         **args,
     )
-    result = dispatch(desktop, json.dumps(command), multi=True, loans=v3)
+    result = dispatch(desktop, json.dumps(command))
     assert result.error == error
     if error:
         assert desktop.snapshot() is prior
@@ -73,11 +73,7 @@ def test_shared_snapshot_and_invalid_loans(monkeypatch):
         monkeypatch.setattr(f"ghrah_observer_backend.desktop.{module}.uuid4", lambda: next(ids))
     d, _, home, room, _, window, _ = _setup()
     snap = d.snapshot()
-    assert encode(snap, loans=True) == json.loads(SAMPLE.read_text())
-    with pytest.raises(ValueError):
-        encode(snap, multi=True)
-    with pytest.raises(ValueError):
-        encode(snap)
+    assert encode(snap) == json.loads(SAMPLE.read_text())
     t = snap.topology
     (loan,) = t.loans
     for loans in (
@@ -103,10 +99,10 @@ def test_loan_cannot_be_bypassed_or_replayed():
         before=None,
         error="STALE_TARGET",
     )
-    _send(d, "return", room, binding=first, v3=False, error="INVALID_COMMAND")
+    _send(d, "return", room, binding=None, error="INVALID_COMMAND")
     t = _send(d, "return", room, binding=first)
     assert t.attachment.children_of(home, "tabs")[-1] == room
-    _lend(d, room, home, window, v3=False, error="INVALID_COMMAND")
+    _lend(d, room, home, window, extra=True, error="INVALID_COMMAND")
     t = _lend(d, room, home, window)
     assert t.loans[0].binding != first
     _send(d, "return", room, binding=first, error="STALE_TARGET")
@@ -183,11 +179,11 @@ def test_other_desktop_and_late_confirmation_cannot_reclaim_content():
         request=4,
     )
     untouched = other.snapshot()
-    assert dispatch(other, json.dumps(command), loans=True).error == "STALE_TARGET"
+    assert dispatch(other, json.dumps(command)).error == "STALE_TARGET"
     assert other.snapshot() is untouched
     _send(d, "close", home)
     closed = d.snapshot()
-    assert dispatch(d, json.dumps(command), loans=True).error == "STALE_REVISION"
+    assert dispatch(d, json.dumps(command)).error == "STALE_REVISION"
     assert d.snapshot() is closed
     assert closed.topology.attachment.children_of(window, "guest") == (room,)
     returned = _send(d, "return", room, binding=binding)

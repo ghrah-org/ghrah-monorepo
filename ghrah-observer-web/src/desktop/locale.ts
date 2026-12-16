@@ -1,5 +1,10 @@
 /** 桌面文案由宿主选择，业务构件仍使用自己的语言资源。 */
 export const zh = {
+  starting: "正在启动", syncing: "正在核对窗口", display_lost: "显示连接已丢失",
+  pending: "等待应用确认", refused: "应用已拒绝，可重试", unknown: "结果待确认",
+  nativeWindow: "原生窗口", noPicture: "尚未接入画面", requestClose: "请求应用关闭窗口",
+  requestExit: (name: string) => "请求退出「" + name + "」？请在应用中确认尚未保存的工作。",
+  LAUNCH_FAILED: "应用启动失败，请重试。",
   withdrawn: "来源内容已变更，请归还标签后重新选择。",
   editor: "文本编辑器", lend: "借入标签", return: "归还标签", quote: "引用选区到草稿",
   text: "本地文本", textHint: "在此输入或粘贴文本。内容仅保留到退出应用。", noOffers: "先在来源应用打开可借出的标签",
@@ -29,6 +34,11 @@ export const zh = {
 };
 
 export const en: typeof zh = {
+  starting: "Starting", syncing: "Checking windows", display_lost: "Display disconnected",
+  pending: "Waiting for the app", refused: "Request declined. Try again.", unknown: "Outcome unknown",
+  nativeWindow: "Native window", noPicture: "Display stream unavailable", requestClose: "Request window close",
+  requestExit: name => "Ask " + name + " to quit? Check for unsaved work in the app.",
+  LAUNCH_FAILED: "App failed to start. Try again.",
   withdrawn: "The source changed. Return the tab and choose again.",
   editor: "Text editor", lend: "Borrow tab", return: "Return tab", quote: "Quote selection in draft",
   text: "Local text", textHint: "Type or paste here. Text lasts until you quit the app.", noOffers: "Open a shareable tab in its app first",

@@ -40,6 +40,7 @@ async def _publish(registry, key, tmp_path):
 
 def _command(snapshot, action, target):
     return {
+        "desktop": snapshot["desktop"],
         "request": snapshot["revision"] + 1,
         "action": action,
         "target": target,
@@ -56,7 +57,7 @@ def _apply(desktop, action, target, error=None):
     return result
 
 
-async def test_contract_and_child_launch_rejected(tmp_path):
+async def test_contract_and_child_launch_rejected(tmp_path, monkeypatch):
     sample = json.loads(CONTRACT.read_text())
     registry = Registry(
         None,
@@ -65,6 +66,11 @@ async def test_contract_and_child_launch_rejected(tmp_path):
     )
     entry = await _publish(registry, "room", tmp_path)
     child = await _publish(registry, "composer", tmp_path)
+    from uuid import UUID
+
+    ids = iter(UUID(str(i) * 32) for i in (0, 3, 4, 5))
+    for module in ("state", "changes"):
+        monkeypatch.setattr(f"ghrah_observer_backend.desktop.{module}.uuid4", lambda: next(ids))
     desktop = Desktop(registry.catalog())
     assert _apply(desktop, "launch", child, "STALE_TARGET")["apps"] == []
     actual = _apply(desktop, "launch", entry)
@@ -74,11 +80,10 @@ async def test_contract_and_child_launch_rejected(tmp_path):
         assert node["module"].startswith(expected["module"][:-3] + "-")
         node.update(module=expected["module"], publication=expected["publication"])
     assert actual["apps"][0]["entry"] == entry
-    app = actual["apps"][0]
-    assert len({app["id"], app["window"], entry, child}) == 4
-    for key in ("entry", "id", "window"):
-        assert len(app[key]) == 32 and int(app[key], 16) >= 0
-        app[key] = sample["apps"][0][key]
+    actual["apps"][0]["entry"] = sample["apps"][0]["entry"]
+    for surface in actual["surfaces"]:
+        assert surface["publication"] == entry
+        surface["publication"] = sample["apps"][0]["entry"]
     assert actual == sample
     assert "publication" not in registry.snapshot()["nodes"][0]
 
@@ -87,17 +92,19 @@ async def test_zero_windows_late_close_and_exit(tmp_path):
     registry = Registry(None, {"room": tmp_path})
     entry = await _publish(registry, "room", tmp_path)
     desktop, other = Desktop(registry.catalog()), Desktop(registry.catalog())
-    first = _apply(desktop, "launch", entry)["apps"][0]
+    launched = _apply(desktop, "launch", entry)
+    first = launched["apps"][0]
+    window = launched["surfaces"][0]["id"]
     second = _apply(other, "launch", entry)["apps"][0]
     assert first["id"] != second["id"]
     _apply(other, "exit", first["id"], "STALE_TARGET")
-    old = _command(encode(desktop.snapshot()), "close", first["window"])
-    closed = _apply(desktop, "close", first["window"])
-    assert closed["apps"] == [first | {"window": None}]
+    old = _command(encode(desktop.snapshot()), "close", window)
+    closed = _apply(desktop, "close", window)
+    assert closed["apps"] == [first] and closed["slots"][0]["children"] == []
     reopened = _apply(desktop, "show", first["id"])["apps"][0]
-    assert reopened["id"] == first["id"] and reopened["window"] != first["window"]
+    assert reopened == first and desktop.snapshot().topology.windows_of(first["id"])[0] != window
     assert dispatch(desktop, json.dumps(old)).error == "STALE_REVISION"
-    _apply(desktop, "close", first["window"], "STALE_TARGET")
+    _apply(desktop, "close", window, "STALE_TARGET")
     assert encode(desktop.snapshot())["apps"] == [reopened]
     assert _apply(desktop, "exit", first["id"])["apps"] == []
     assert encode(other.snapshot())["apps"] == [second]
@@ -115,7 +122,7 @@ async def test_republication_same_domain_same_module_invalidates_old_instance(tm
     assert await _publish(registry, "room", tmp_path) != entry
     assert registry.snapshot() == before
     previous = desktop.snapshot()
-    assert previous.apps and previous == desktop.snapshot()
+    assert previous.topology.instances and previous == desktop.snapshot()
     desktop.reconcile(registry.catalog())
     desktop.reconcile(previous.catalog)
     receipt = dispatch(desktop, json.dumps(old))
@@ -157,12 +164,12 @@ def test_snapshot_does_not_run_commands_or_mutate_previous_state():
     desktop = Desktop(Catalog(0, ()))
     assert desktop.execute(Command(0, 0, Action.LAUNCH, "@preferences")) is None
     first = desktop.snapshot()
-    app = first.apps[0]
-    assert app.window
-    assert desktop.execute(Command(0, 1, Action.CLOSE, app.window)) is None
-    assert first.apps[0].window == app.window
+    app = first.topology.instances[0]
+    (window,) = first.topology.windows_of(app.id)
+    assert desktop.execute(Command(0, 1, Action.CLOSE, window)) is None
+    assert first.topology.windows_of(app.id) == (window,)
     closed = desktop.snapshot()
-    assert closed.revision == 2 and closed.apps[0].window is None
+    assert closed.revision == 2 and not closed.topology.windows_of(app.id)
     for extra in ({"unknown": True}, {"catalog": -1}, {"request": 2**53}, {"action": []}):
         cmd = _command(encode(closed), "show", app.id) | extra
         assert dispatch(desktop, json.dumps(cmd)).error == "INVALID_COMMAND"

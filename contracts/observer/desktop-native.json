@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "catalog": 1,
+  "directory": {
+    "schema": 1,
+    "nodes": [
+      {
+        "id": "gui",
+        "owner": "gui-domain",
+        "slot": "main",
+        "module": "/components/gui/view.js",
+        "publication": "11111111111111111111111111111111",
+        "component": "gui"
+      },
+      {
+        "id": "room",
+        "owner": "subject",
+        "slot": "main",
+        "module": "/components/room/view.js",
+        "publication": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "component": "room"
+      }
+    ]
+  },
+  "revision": 5,
+  "desktop": "00000000000000000000000000000000",
+  "apps": [
+    {
+      "id": "22222222222222222222222222222222",
+      "entry": "11111111111111111111111111111111"
+    }
+  ],
+  "surfaces": [
+    {
+      "id": "33333333333333333333333333333333",
+      "publication": "11111111111111111111111111111111",
+      "role": "native-window/v1",
+      "owner": "22222222222222222222222222222222"
+    },
+    {
+      "id": "55555555555555555555555555555555",
+      "publication": "11111111111111111111111111111111",
+      "role": "native-window/v1",
+      "owner": "22222222222222222222222222222222"
+    }
+  ],
+  "slots": [
+    {
+      "parent": "00000000000000000000000000000000",
+      "slot": "main",
+      "children": [
+        "33333333333333333333333333333333",
+        "55555555555555555555555555555555"
+      ]
+    }
+  ],
+  "editor": true,
+  "lenders": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "loans": [],
+  "native": [
+    "11111111111111111111111111111111"
+  ],
+  "sessions": [
+    {
+      "instance": "22222222222222222222222222222222",
+      "phase": "running",
+      "exit": null,
+      "windows": [
+        {
+          "surface": "33333333333333333333333333333333",
+          "mapping": 1,
+          "title": "Blender",
+          "close": null
+        },
+        {
+          "surface": "55555555555555555555555555555555",
+          "mapping": 5,
+          "title": "Blender Render",
+          "close": null
+        }
+      ]
+    }
+  ]
+}

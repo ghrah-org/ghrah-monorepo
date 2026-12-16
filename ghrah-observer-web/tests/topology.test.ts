@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { accepts, activeNodes, decodeDesktop } from "../src/desktop/protocol.ts";
+import { accepts, activeNodes } from "../src/desktop/protocol.ts";
 import { decodeTopology } from "../src/desktop/topology.ts";
 
 function sample(name: string) {
   return JSON.parse(readFileSync(new URL("../../contracts/observer/" + name + ".json", import.meta.url), "utf8"));
 }
-const valid = sample("desktop-v2");
+const valid = sample("desktop-split");
 const decode = (patch: object) => decodeTopology(JSON.stringify({ ...valid, ...patch }));
 const [win, first, second, single] = valid.surfaces;
 const [main, tabs, content] = valid.slots;
@@ -30,7 +30,7 @@ test("与后端共用拆窗结果，窗口和内容分别按槽排序，应用�
 });
 
 test("共用无效挂载样例，拒绝未知槽、重复挂载、单项空窗和顶层错位", () => {
-  for (const invalid of sample("desktop-v2-invalid-slots")) {
+  for (const invalid of sample("desktop-invalid-slots")) {
     const slots = [main, tabs, content].map(slot => slot.parent === invalid.parent ? invalid : slot);
     assert.equal(decode({ slots }), null);
   }
@@ -54,9 +54,8 @@ test("拒绝错误发布、身份冲突和未经接纳的跨实例挂载", () =>
   ]) assert.equal(decode(patch), null);
 });
 
-test("路径选定协议，禁止静默降级和跨桌面回执", () => {
-  assert.equal(decodeTopology(JSON.stringify(sample("desktop-v1"))), null);
-  assert.equal(decodeDesktop(JSON.stringify(valid)), null);
+test("拒绝未知协议和跨桌面回执", () => {
+  for (const schema of [0, 2, 3, 4]) assert.equal(decode({ schema }), null);
   const snapshot = decode({})!;
   assert.equal(accepts(snapshot, snapshot, 3), true);
   assert.equal(accepts(snapshot, snapshot, 2), false);

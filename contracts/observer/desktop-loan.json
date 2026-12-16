@@ -22,7 +22,7 @@
     ]
   },
   "revision": 3,
-  "schema": 3,
+  "schema": 1,
   "desktop": "00000000000000000000000000000000",
   "apps": [
     {
@@ -106,5 +106,7 @@
         "slot": "tabs"
       }
     }
-  ]
+  ],
+  "native": [],
+  "sessions": []
 }

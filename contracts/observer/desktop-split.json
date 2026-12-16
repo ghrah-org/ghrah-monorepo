@@ -1,5 +1,5 @@
 {
-  "schema": 2,
+  "schema": 1,
   "desktop": "00000000000000000000000000000000",
   "catalog": 2,
   "revision": 3,
@@ -87,5 +87,10 @@
   "receipt": {
     "request": 3,
     "error": null
-  }
+  },
+  "editor": false,
+  "lenders": [],
+  "loans": [],
+  "native": [],
+  "sessions": []
 }

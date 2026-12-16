@@ -50,8 +50,7 @@ def test_close_one_of_two_windows_park_restore_and_exit():
     _, second = opened.windows_of(app)
     assert len({app, first, second, content, opened.root}) == 5
     assert opened.attachment.children_of(opened.root, "main") == (first, second)
-    with pytest.raises(ValueError, match="v1"):
-        encode(desktop.snapshot())
+    assert encode(desktop.snapshot())["slots"][0]["children"] == [first, second]
     source, dest = Location(first, "tabs"), Location(second, "tabs")
     moved = _apply(desktop, MoveContent(source, dest), content)
     assert moved.ownership == opened.ownership
@@ -63,7 +62,7 @@ def test_close_one_of_two_windows_park_restore_and_exit():
     one = _apply(desktop, Action.CLOSE, first)
     assert one.windows_of(app) == (second,)
     assert one.attachment.parent_of(content) == dest
-    assert encode(desktop.snapshot())["apps"][0]["window"] == second
+    assert encode(desktop.snapshot())["slots"][0]["children"] == [second]
     parked = _apply(desktop, Action.CLOSE, second)
     assert parked.windows_of(app) == ()
     assert parked.ownership.path_to_root(content) == (content, app, parked.root)
@@ -159,17 +158,25 @@ def test_withdrawal_removes_multiple_instances_and_parked_items_in_one_commit():
     assert desktop.snapshot() is after
 
 
-def test_v1_commands_cannot_create_unrepresentable_states():
+def test_malformed_commands_rejected_and_all_tabs_encoded():
     desktop = Desktop(CATALOG)
     app, window, content = _launch(desktop)
     before = desktop.snapshot()
     for action in ("window", "tab", "split", "move"):
-        command = dict(request=1, catalog=1, revision=1, action=action, target=app)
+        command = dict(
+            request=1,
+            desktop=before.topology.root,
+            catalog=1,
+            revision=1,
+            action=action,
+            target=app,
+        )
         assert dispatch(desktop, json.dumps(command)).error == "INVALID_COMMAND"
     assert desktop.snapshot() is before
-    _apply(desktop, Create.TAB, window)
-    with pytest.raises(ValueError, match="v1"):
-        encode(desktop.snapshot())
+    tree = _apply(desktop, Create.TAB, window)
+    assert encode(desktop.snapshot())["slots"][1]["children"] == list(
+        tree.attachment.children_of(window, "tabs")
+    )
     _apply(desktop, Action.EXIT, app)
     _launch(desktop)
     _apply(desktop, Action.EXIT, app, Rejection.STALE_TARGET)

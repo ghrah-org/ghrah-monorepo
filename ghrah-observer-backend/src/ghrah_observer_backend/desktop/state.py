@@ -8,7 +8,7 @@ from uuid import uuid4
 from ..catalog import Catalog
 from .changes import Candidate, Create, Lend, MoveContent, Return, SplitContent, StaleTargetError
 from .native import NativeFact, NativeSession
-from .topology import ApplicationInstance, Role, Topology
+from .topology import Role, Topology
 
 PREFERENCES = "@preferences"
 EDITOR = "@editor"
@@ -39,15 +39,6 @@ class Command:
     revision: int
     action: Action | Create | MoveContent | SplitContent | Lend | Return
     target: str
-
-
-@dataclass(frozen=True, slots=True)
-class Application:
-    """桌面 v1 的单窗兼容记录，按需从双树派生。"""
-
-    entry: str
-    id: str
-    window: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,23 +91,6 @@ class Snapshot:
             and n.component in self.lenders
             and n.publication not in self.native_entries
         )
-
-    @property
-    def apps(self) -> tuple[Application, ...]:
-        """只投影 v1 可表示的单内容实例，禁止悄悄截掉多窗或额外内容。"""
-        if self.topology.loans or self.lenders or self.native_entries:
-            raise ValueError("桌面 v1 无法表达借还或原生入口")
-        return tuple(self._project(app) for app in self.topology.instances)
-
-    def _project(self, app: ApplicationInstance) -> Application:
-        windows = self.topology.windows_of(app.id)
-        contents = self.topology.owned_by(app.id, Role.CONTENT)
-        if len(windows) > 1 or len(contents) != 1:
-            raise ValueError("桌面 v1 无法表达此实例的窗口或内容数量")
-        window = windows[0] if windows else None
-        if window is not None and self.topology.attachment.children_of(window, "tabs") != contents:
-            raise ValueError("桌面 v1 无法表达此内容的挂载位置")
-        return Application(app.entry, app.id, window)
 
 
 def _available(catalog: Catalog, lenders: frozenset[str]) -> set[str]:

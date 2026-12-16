@@ -10,6 +10,7 @@ import { TextEditor } from "./editor.ts";
 import { useLoans } from "./loans.ts";
 import type { ObserverOffer } from "../host-contract.ts";
 import { activeNodes, editor } from "./protocol.ts";
+import { waiting } from "./native.ts";
 import { useSession } from "./session.ts";
 import { useWindows } from "./windows.ts";
 import { useTabs } from "./tabs.ts";
@@ -71,20 +72,21 @@ function useDesktop() {
     if (item.frame) {
       wm.raise(item.frame.id);
       wm.focus(item.frame);
-    } else if (item.app) session.send({ action: "show", target: item.app.id });
-    else session.send({ action: "launch", target: item.key });
+    } else if (item.app) {
+      if (!item.app.native) session.send({ action: "show", target: item.app.id });
+    } else session.send({ action: "launch", target: item.key });
   }
   const controls = useControls({
     open,
-    canExit: () => session.writable.value,
-    disabled: item => !item.frame && !session.writable.value,
+    canExit: item => session.writable.value && !waiting(item.app?.session?.exit),
+    disabled: item => !item.frame && (!!item.app?.native || !session.writable.value),
     toggle(item) {
       if (item.frame && wm.front.value === item.frame.id) wm.minimize(item.frame.id);
       else open(item);
     },
     exit(item) {
       if (!item.app || !session.writable.value) return;
-      if (window.confirm(t.confirmExit(item.title))) {
+      if (window.confirm(item.app.native ? t.requestExit(item.title) : t.confirmExit(item.title))) {
         session.send({ action: "exit", target: item.app.id });
       }
     },

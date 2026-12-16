@@ -4,6 +4,13 @@ import { language, t } from "./locale.ts";
 import type { Entry, Actions } from "./entries.ts";
 import { badge } from "./badge.ts";
 
+function state(item: Entry) {
+  const session = item.app?.session;
+  if (session?.exit) return t[session.exit];
+  if (session && session.phase !== "running") return t[session.phase];
+  return !item.frame ? t.background : item.frame.minimized ? t.minimized : t.opened;
+}
+
 export function useTray(actions: Actions, dismiss: () => void) {
   const clock = ref(new Date());
   let timer: number;
@@ -17,8 +24,7 @@ export function useTray(actions: Actions, dismiss: () => void) {
       !running.length && h("p", t.empty),
       ...running.map(item => h("div", { key: item.key }, [
         h("button", { onClick() { dismiss(); actions.open(item); }, disabled: actions.disabled(item) }, [
-          badge(item), h("span", [item.title, h("small", !item.frame ? t.background
-            : item.frame.minimized ? t.minimized : t.opened)]),
+          badge(item), h("span", [item.title, h("small", state(item))]),
         ]),
         item.frames && item.frames.length > 1 && h("select", {
           "aria-label": item.title + " · " + t.window, value: "",
@@ -28,9 +34,9 @@ export function useTray(actions: Actions, dismiss: () => void) {
           },
         }, [h("option", { disabled: true, value: "" }, item.frames.length + " · " + t.window),
           ...item.frames.map((f, i) => h("option", { key: f.id, value: f.id },
-            t.window + " " + (i + 1) + (f.minimized ? " · " + t.minimized : "")))]),
+            (item.app?.session?.windows.get(f.id)?.title || t.window + " " + (i + 1)) + (f.minimized ? " · " + t.minimized : "")))]),
         h("button", { title: t.exit + item.title, "aria-label": t.exit + item.title,
-          disabled: !actions.canExit(), onClick: () => actions.exit(item) }, [icon("exit")]),
+          disabled: !actions.canExit(item), onClick: () => actions.exit(item) }, [icon("exit")]),
       ])),
     ]);
   }

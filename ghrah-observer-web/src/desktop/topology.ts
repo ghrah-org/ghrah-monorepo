@@ -1,4 +1,5 @@
-import { editor, envelope, preferences, fields, identity, type Action, type Snapshot } from "./protocol.ts";
+import { readSessions, type NativeSession } from "./native.ts";
+import { editor, envelope, fields, identity, type Action, type Snapshot } from "./protocol.ts";
 
 export interface Location {
   readonly parent: string;
@@ -36,6 +37,7 @@ export interface DesktopWindow {
 }
 
 export interface Instance {
+  readonly session?: NativeSession;
   readonly id: string;
   readonly entry: string;
   readonly native: boolean;
@@ -43,7 +45,8 @@ export interface Instance {
   readonly contents: readonly Content[];
 }
 
-export interface DesktopSnapshot extends Omit<Snapshot, "apps"> {
+export interface DesktopSnapshot extends Snapshot {
+  readonly launchFailed?: string;
   readonly desktop: string;
   readonly editor: boolean;
   readonly lenders: readonly string[];
@@ -135,24 +138,26 @@ function attachments(slots: unknown[], root: string, surfaces: Map<string, Surfa
 }
 
 /** 先验证整个快照，再派生窗口、标签与未挂载内容。几何和焦点不随结构快照传输。 */
-export function decodeTopology(data: string, schema: 2 | 3 = 2): DesktopSnapshot | null {
-  const decoded = envelope(data, schema);
+export function decodeTopology(data: string): DesktopSnapshot | null {
+  const decoded = envelope(data);
   if (!decoded) return null;
-  const enabled = schema === 3 && decoded.input.editor;
+  const { input, entries } = decoded;
+  const { editor: enabled, loans, native, launchFailed } = input;
+  if (typeof enabled !== "boolean" || !Array.isArray(loans) || !Array.isArray(input.lenders)
+    || !Array.isArray(native) || !native.every(identity) || new Set(native).size !== native.length) return null;
   const lenders = new Set<string>();
-  const rows = schema === 3 ? decoded.input.loans : [];
-  if (typeof enabled !== "boolean" || !Array.isArray(rows)) return null;
-  if (schema === 3) {
-    if (!Array.isArray(decoded.input.lenders)) return null;
-    for (const key of decoded.input.lenders) {
-      if (!enabled || typeof key !== "string" || key === preferences || !decoded.entries.has(key) || lenders.has(key)) return null;
-      lenders.add(key);
-    }
-    if (enabled) decoded.entries.add(editor);
+  for (const key of input.lenders) {
+    if (!enabled || !identity(key) || !entries.has(key) || lenders.has(key)) return null;
+    lenders.add(key);
   }
-  const tree = readStructure(decoded.input, decoded.entries, new Set(), rows, lenders);
+  if (enabled) entries.add(editor);
+  const tree = readStructure(input, entries, new Set(native), loans, lenders);
   if (!tree) return null;
-  return { ...decoded.base, ...tree, editor: enabled, lenders: [...lenders] };
+  const apps = readSessions(input.sessions, tree.apps);
+  if (!apps) return null;
+  if (launchFailed !== undefined && (!identity(launchFailed) || !native.includes(launchFailed)
+    || apps.some(a => a.entry === launchFailed))) return null;
+  return { ...decoded.base, ...tree, apps, launchFailed, editor: enabled, lenders: [...lenders] };
 }
 
 /** 只读结构投影。入口类别由宿主提供，不能从首窗猜测零窗实例的类型。 */

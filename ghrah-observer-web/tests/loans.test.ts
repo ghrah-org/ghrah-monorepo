@@ -5,8 +5,8 @@ import { shallowRef } from "vue";
 import { useLoans } from "../src/desktop/loans.ts";
 import { decodeTopology, type Operation } from "../src/desktop/topology.ts";
 
-const sample = JSON.parse(readFileSync(new URL("../../contracts/observer/desktop-v3.json", import.meta.url), "utf8"));
-const decode = (patch: object) => decodeTopology(JSON.stringify({ ...sample, ...patch }), 3);
+const sample = JSON.parse(readFileSync(new URL("../../contracts/observer/desktop-loan.json", import.meta.url), "utf8"));
+const decode = (patch: object) => decodeTopology(JSON.stringify({ ...sample, ...patch }));
 const [loan] = sample.loans;
 const [main, home, tabs, guest] = sample.slots;
 
@@ -16,11 +16,10 @@ test("双端共用接纳快照，外借内容只从原应用的所有权树枚�
   assert.deepEqual(snapshot.apps[0]!.contents[0]!.loan, loan);
   assert.equal(snapshot.apps[1]!.contents.length, 1);
   assert.equal(snapshot.windows[0]!.tabs.length, 0);
-  assert.equal(decodeTopology(JSON.stringify(sample)), null);
   assert.ok(decode({ loans: [{ ...loan, origin: null }] }));
 });
 
-test("非法接纳、重复位置、失效的归还位置、未授权发布和旧协议均不投影", () => {
+test("非法接纳、重复位置、失效的归还位置、未授权发布和未知协议均不投影", () => {
   for (const patch of [
     { schema: 2 }, { lenders: [] }, { lenders: ["@editor"] }, { editor: false }, { loans: [] },
     { loans: [loan, loan] }, { loans: [{ ...loan, binding: sample.desktop }] },

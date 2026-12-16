@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { accepts, activeNodes, decodeDesktop } from "../src/desktop/protocol.ts";
+import { accepts, activeNodes } from "../src/desktop/protocol.ts";
+import { decodeTopology } from "../src/desktop/topology.ts";
 
 const sample = JSON.parse(readFileSync(new URL("../../contracts/observer/desktop-v1.json", import.meta.url), "utf8"));
-const decode = (input: unknown) => decodeDesktop(JSON.stringify(input));
+const decode = (input: unknown) => decodeTopology(JSON.stringify(input));
 const [app] = sample.apps;
 const [root, child] = sample.directory.nodes;
 
 test("仅挂载已启动应用的整棵子树，关窗不卸载，退出后移除", () => {
   assert.deepEqual(activeNodes(decode(sample)!), [root, child]);
-  assert.deepEqual(activeNodes(decode({ ...sample, apps: [{ ...app, window: null }] })!), [root, child]);
-  assert.deepEqual(activeNodes(decode({ ...sample, apps: [] })!), []);
+  assert.deepEqual(activeNodes(decode({ ...sample, surfaces: sample.surfaces.slice(1), slots: [] })!), [root, child]);
+  assert.deepEqual(activeNodes(decode({ ...sample, apps: [], surfaces: [], slots: [] })!), []);
 });
 
 test("拒绝损坏目录、非根应用、重复身份、错误修订和回执", () => {

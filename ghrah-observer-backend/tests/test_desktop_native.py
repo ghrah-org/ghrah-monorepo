@@ -96,6 +96,9 @@ def test_render_twice_and_compare_shared_structure(monkeypatch):
                 )
         if event.seq == SAMPLE["after"]:
             assert structure(snap) == SAMPLE["structure"]
+            assert encode(snap) == json.loads(
+                (Path(__file__).parents[2] / "contracts/observer/desktop-native.json").read_text()
+            )
         assert desktop.observe(app, event) is None
         assert desktop.snapshot() is snap
     assert surfaces[2] != surfaces[5]
@@ -286,17 +289,16 @@ def test_native_is_a_leaf_even_when_the_slot_would_be_empty(opened, slot):
         )
 
 
-@pytest.mark.parametrize("mode", [{}, {"multi": True}, {"loans": True}])
-def test_legacy_protocol_does_not_offer_native_entries_or_events(mode):
+@pytest.mark.parametrize("action", ["map", "withdraw", "exited", "report", "reply"])
+def test_browser_cannot_inject_adapter_events(action):
     desktop = _desktop()
-    with pytest.raises(ValueError):
-        encode(desktop.snapshot(), **mode)
-    for action in ("launch", "map", "withdraw", "exited"):
-        command = dict(request=1, catalog=1, revision=0, action=action, target=ENTRY)
-        if mode:
-            command["desktop"] = desktop.snapshot().topology.root
-        assert dispatch(desktop, json.dumps(command), **mode).error == "INVALID_COMMAND"
-    assert not desktop.snapshot().topology.instances
+    before = desktop.snapshot()
+    command = dict(
+        request=1, catalog=1, revision=0, action=action, target=ENTRY, desktop=before.topology.root
+    )
+    assert dispatch(desktop, json.dumps(command)).error == "INVALID_COMMAND"
+    assert desktop.snapshot() is before
+    assert encode(before)["native"] == [ENTRY]
 
 
 def test_invalid_session_or_event_cannot_publish_partial_structures(opened):

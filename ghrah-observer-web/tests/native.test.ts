@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { activeNodes } from "../src/desktop/protocol.ts";
 import { decodeTopology, readStructure } from "../src/desktop/topology.ts";
 
 const contracts = new URL("../../contracts/observer/", import.meta.url);
@@ -35,11 +36,35 @@ test("原生窗没有子槽，Web 与原生入口不能混用窗口角色", () =
   assert.equal(readStructure(structure, entries, entries, [], entries), null);
 });
 
-test("旧协议不接纳原生顶层，即使入口是合法的已登记 Web 组件", () => {
-  for (const schema of [2, 3] as const) {
-    const sample = JSON.parse(readFileSync(new URL("desktop-v" + schema + ".json", contracts), "utf8"));
-    assert.ok(decodeTopology(JSON.stringify(sample), schema));
-    sample.surfaces[0].role = "native-window/v1";
-    assert.equal(decodeTopology(JSON.stringify(sample), schema), null);
+const snapshot = JSON.parse(readFileSync(new URL("desktop-native.json", contracts), "utf8"));
+const decode = (patch: object) => decodeTopology(JSON.stringify({ ...snapshot, ...patch }));
+const [session] = snapshot.sessions;
+const [first, second] = session.windows;
+
+test("同一快照投影会话和标题，原生入口不下载 Web 组件", () => {
+  const current = decode({})!;
+  assert.deepEqual(activeNodes(current), []);
+  assert.equal(current.apps[0]!.session!.windows.get(result.id)?.title, "Blender Render");
+  assert.equal(current.apps[0]!.session!.windows.get(result.id)?.mapping, 5);
+  for (const phase of ["starting", "running", "display_lost", "syncing"]) {
+    assert.ok(decode({ surfaces: [], slots: [], sessions: [{ ...session, phase, windows: [] }] }));
   }
+  assert.ok(decode({ surfaces: [], slots: [], sessions: [], apps: [], launchFailed: entry }));
+});
+
+test("拒绝跨实例、重复或缺失的映射、未声明状态和不一致的入口", () => {
+  for (const patch of [
+    { native: [] }, { native: [entry, entry] }, { native: ["@preferences"] },
+    { sessions: [] }, { sessions: [session, session] }, { launchFailed: entry },
+    { sessions: [{ ...session, instance: main.id }] },
+    { sessions: [{ ...session, windows: [first] }] },
+    { sessions: [{ ...session, phase: "starting" }] },
+    { sessions: [{ ...session, phase: "missing" }] },
+    { sessions: [{ ...session, exit: "open" }] },
+    { sessions: [{ ...session, rawKey: 1 }] },
+  ]) assert.equal(decode(patch), null);
+  for (const patch of [
+    { mapping: 0 }, { mapping: first.mapping }, { mapping: true }, { title: null },
+    { surface: main.id }, { surface: entry }, { close: "done" }, { key: 123 },
+  ]) assert.equal(decode({ sessions: [{ ...session, windows: [first, { ...second, ...patch }] }] }), null);
 });

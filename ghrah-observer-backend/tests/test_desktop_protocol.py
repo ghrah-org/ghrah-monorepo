@@ -17,8 +17,8 @@ from ghrah_observer_backend.registry import Registry
 from ghrah_observer_backend.server import application
 
 CONTRACTS = Path(__file__).parents[2] / "contracts/observer"
-SAMPLE = json.loads((CONTRACTS / "desktop-v2.json").read_text())
-INVALID = json.loads((CONTRACTS / "desktop-v2-invalid-slots.json").read_text())
+SAMPLE = json.loads((CONTRACTS / "desktop-split.json").read_text())
+INVALID = json.loads((CONTRACTS / "desktop-invalid-slots.json").read_text())
 ENTRY = SAMPLE["apps"][0]["entry"]
 
 
@@ -35,11 +35,11 @@ def _command(snapshot, action, target, **kwargs):
 
 
 def _apply(desktop, action, target, **kwargs):
-    before = encode(desktop.snapshot(), multi=True)
+    before = encode(desktop.snapshot())
     command = _command(before, action, target, **kwargs)
-    receipt = dispatch(desktop, json.dumps(command), multi=True)
+    receipt = dispatch(desktop, json.dumps(command))
     assert receipt.error is None and receipt.request == command["request"]
-    return encode(desktop.snapshot(), receipt, multi=True)
+    return encode(desktop.snapshot(), receipt)
 
 
 @pytest.fixture
@@ -90,7 +90,7 @@ def test_move_ends_single_window_and_rejects_late_commands(split):
     assert merged["revision"] == 4 and merged["surfaces"] == SAMPLE["surfaces"][:-1]
     before = split.snapshot()
     for snapshot, error in [(SAMPLE, "STALE_REVISION"), (merged, "STALE_TARGET")]:
-        result = dispatch(split, json.dumps(_command(snapshot, "close", single)), multi=True)
+        result = dispatch(split, json.dumps(_command(snapshot, "close", single)))
         assert result.error == error
         assert split.snapshot() is before
 
@@ -114,32 +114,34 @@ def test_reject_wrong_desktop_or_malformed_move_before_commit(split):
         {"request": 2**53},
         {"extra": None},
     ):
-        assert dispatch(split, json.dumps(command | patch), multi=True).error == "INVALID_COMMAND"
+        assert dispatch(split, json.dumps(command | patch)).error == "INVALID_COMMAND"
     for key in command:
         incomplete = {k: v for k, v in command.items() if k != key}
-        assert dispatch(split, json.dumps(incomplete), multi=True).error == "INVALID_COMMAND"
+        assert dispatch(split, json.dumps(incomplete)).error == "INVALID_COMMAND"
     for patch in ({"desktop": "9" * 32}, {"before": single}, {"source": None}):
-        assert dispatch(split, json.dumps(command | patch), multi=True).error == "STALE_TARGET"
+        assert dispatch(split, json.dumps(command | patch)).error == "STALE_TARGET"
     assert split.snapshot() is before
 
 
-async def test_socket_versions_are_explicit_and_desktops_are_isolated(tmp_path):
+async def test_only_one_desktop_protocol_and_isolated_connections(tmp_path):
     registry = Registry(None, {})
-    path = "/observer/desktop/v2"
+    path = "/observer/desktop/v1"
     async with TestClient(TestServer(application(registry, tmp_path))) as client:
         origin = str(client.make_url("/").origin())
         with pytest.raises(WSServerHandshakeError) as error:
             await client.ws_connect(path, origin="https://example.invalid")
         assert error.value.status == 403
+        for version in (2, 3, 4):
+            with pytest.raises(WSServerHandshakeError) as missing:
+                await client.ws_connect(f"/observer/desktop/v{version}", origin=origin)
+            assert missing.value.status == 404
         async with (
-            client.ws_connect("/observer/desktop/v1", origin=origin) as old,
             client.ws_connect(path, origin=origin) as a,
             client.ws_connect(path, origin=origin) as b,
         ):
-            legacy = await old.receive_json()
             initial = await a.receive_json()
             second = await b.receive_json()
-            assert legacy["schema"] == 1 and initial["schema"] == second["schema"] == 2
+            assert initial["schema"] == second["schema"] == 1
             launch = _command(initial, "launch", "@preferences")
             await b.send_json(launch)
             assert (await b.receive_json()) == second | {
@@ -155,9 +157,10 @@ async def test_socket_versions_are_explicit_and_desktops_are_isolated(tmp_path):
             ]
             assert len(opened["slots"][0]["children"]) == 2
             for name in ("newWindow", "newTab"):
-                await old.send_json(
-                    dict(request=1, catalog=legacy["catalog"], revision=0, action=name, target=app)
+                await a.send_json(
+                    dict(request=1, catalog=opened["catalog"], revision=2, action=name, target=app)
                 )
-                assert (await old.receive_json()) == legacy | {
-                    "receipt": {"request": 1, "error": "INVALID_COMMAND"}
+                assert (await a.receive_json()) == {
+                    **opened,
+                    "receipt": {"request": 1, "error": "INVALID_COMMAND"},
                 }

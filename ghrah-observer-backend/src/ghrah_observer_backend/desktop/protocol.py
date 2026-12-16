@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""按连接选择桌面协议。各版命令共用一个桌面模型。"""
+"""桌面协议只接收用户意图。结构、会话状态与回执在同一快照中发布。"""
 
 import json
 from dataclasses import asdict, dataclass
 from typing import TypeGuard
 
 from .changes import Create, Lend, MoveContent, Return, SplitContent
+from .native import NativeSession
 from .state import Action, Command, Desktop, Snapshot
 from .tree import Location
 
@@ -64,24 +65,22 @@ def _loan_operation(name: str, args: dict[str, object]) -> Lend | Return:
     raise ValueError
 
 
-def _decode(data: dict[str, object], multi: bool, loans: bool) -> Command:
+def _decode(data: dict[str, object]) -> Command:
     catalog, revision = data.pop("catalog"), data.pop("revision")
     name, target = data.pop("action"), data.pop("target")
     if not _counter(catalog) or not _counter(revision):
         raise ValueError
-    if not isinstance(name, str) or not isinstance(target, str) or (not multi and data):
+    if not isinstance(name, str) or not isinstance(target, str):
         raise ValueError
-    if loans and name in ("lend", "return"):
+    if name in ("lend", "return"):
         action = _loan_operation(name, data)
     else:
-        action = _operation(name, data) if multi else Action(name)
+        action = _operation(name, data)
     return Command(catalog, revision, action, target)
 
 
-def dispatch(
-    desktop: Desktop, message: str, *, multi: bool = False, loans: bool = False
-) -> Receipt:
-    """拒绝未协商的操作和额外字段。多窗命令必须绑定当前桌面。"""
+def dispatch(desktop: Desktop, message: str) -> Receipt:
+    """所有命令必须绑定当前桌面，并严格匹配所需参数。"""
     try:
         data = json.loads(message)
     except ValueError, RecursionError:
@@ -89,16 +88,13 @@ def dispatch(
     if not isinstance(data, dict) or not _counter(request := data.pop("request", None)):
         return Receipt(None, "INVALID_COMMAND")
     try:
-        if multi or loans:
-            root = data.pop("desktop")
-            if not isinstance(root, str):
-                raise ValueError
-            if root != desktop.snapshot().topology.root:
-                return Receipt(request, "STALE_TARGET")
-        command = _decode(data, multi or loans, loans)
+        root = data.pop("desktop")
+        if not isinstance(root, str):
+            raise ValueError
+        if root != desktop.snapshot().topology.root:
+            return Receipt(request, "STALE_TARGET")
+        command = _decode(data)
     except KeyError, ValueError:
-        return Receipt(request, "INVALID_COMMAND")
-    if desktop.snapshot().native_entries:
         return Receipt(request, "INVALID_COMMAND")
     return Receipt(request, desktop.execute(command))
 
@@ -118,30 +114,43 @@ def structure(snapshot: Snapshot) -> dict[str, object]:
     }
 
 
+def _session(session: NativeSession) -> dict[str, object]:
+    # 适配器的请求号、原生键和事件流水保留在后端。
+    requests = {r.target: r.state.name.lower() for r in session.requests}
+    return {
+        "instance": session.instance,
+        "phase": "syncing" if session.waiting_for is not None else session.phase.name.lower(),
+        "exit": requests.get(session.instance),
+        "windows": [
+            {
+                "surface": w.surface,
+                "mapping": w.number,
+                "title": w.title,
+                "close": requests.get(w.surface),
+            }
+            for w in session.windows
+        ],
+    }
+
+
 def encode(
-    snapshot: Snapshot, receipt: Receipt | None = None, *, multi: bool = False, loans: bool = False
+    snapshot: Snapshot, receipt: Receipt | None = None, *, launch_failed: str | None = None
 ) -> dict[str, object]:
-    """用同一修订的目录和实例编码通知或命令结果。"""
-    if snapshot.native_entries:
-        raise ValueError("桌面 v1 至 v3 无法表达原生入口")
+    """从同一快照编码桌面结构、接纳与原生窗口状态。"""
     result: dict[str, object] = {
+        "schema": 1,
         "catalog": snapshot.catalog.revision,
         "directory": snapshot.catalog.directory(desktop=True),
         "revision": snapshot.revision,
+        **structure(snapshot),
+        "editor": bool(snapshot.lenders),
+        "lenders": sorted(source for source, _ in snapshot.allowed),
+        "loans": [asdict(loan) for loan in snapshot.topology.loans],
+        "native": sorted(snapshot.native_entries),
+        "sessions": [_session(session) for session in snapshot.sessions],
     }
-    if loans or multi:
-        result.update(structure(snapshot), schema=2)
-        if loans:
-            result.update(
-                schema=3,
-                editor=bool(snapshot.lenders),
-                lenders=sorted(source for source, _ in snapshot.allowed),
-                loans=[asdict(loan) for loan in snapshot.topology.loans],
-            )
-        elif snapshot.topology.loans or snapshot.lenders:
-            raise ValueError("桌面 v2 无法表达接纳")
-    else:
-        result.update(schema=1, apps=[asdict(app) for app in snapshot.apps])
+    if launch_failed is not None:
+        result["launchFailed"] = launch_failed
     if receipt is not None:
         result["receipt"] = asdict(receipt)
     return result

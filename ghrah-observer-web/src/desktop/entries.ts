@@ -18,7 +18,7 @@ export interface Actions {
   exit(item: Entry): void;
   toggle(item: Entry): void;
   disabled(item: Entry): boolean;
-  canExit(): boolean;
+  canExit(item: Entry): boolean;
 }
 
 /** 从同一目录、应用列表和本地布局构造只读入口，不从下载地址推断组件身份。 */
