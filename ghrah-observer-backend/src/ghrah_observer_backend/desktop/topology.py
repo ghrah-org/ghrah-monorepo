@@ -20,10 +20,11 @@ class ApplicationInstance:
 
 
 class Role(StrEnum):
-    """实体创建时确定的结构角色。单项窗只随拆出的内容存续。"""
+    """实体创建时确定的结构角色。原生顶层没有 Web 内容槽。"""
 
     WINDOW = "window/v1"
     SINGLE_WINDOW = "single-window/v1"
+    NATIVE_WINDOW = "native-window/v1"
     CONTENT = "content/v1"
 
 
@@ -44,11 +45,14 @@ def _ownership(
     if len(set(entries.values())) != len(instances) or "" in entries.values():
         raise ValueError("实例或入口重复，或入口为空")
     owned: dict[str, list[str]] = defaultdict(list)
+    native = {item.owner for item in surfaces if item.role is Role.NATIVE_WINDOW}
     for item in surfaces:
         if item.owner not in entries or item.publication != entries[item.owner]:
             raise ValueError("所有者不存在或实体来源与入口不符")
         if not isinstance(item.role, Role):
             raise ValueError("未知的桌面角色")
+        if item.owner in native and item.role is not Role.NATIVE_WINDOW:
+            raise ValueError("同一实例不能混合持有原生顶层和 Web 实体")
         owned[item.owner].append(item.id)
     slots = {Location(root, "instances"): tuple(entries)}
     for owner, items in owned.items():
@@ -103,8 +107,8 @@ def _check_attachment(tree: NodeTree, surfaces: Mapping[str, DesktopSurface]) ->
         if location == main or location.slot == "guest":
             continue
         parent = surfaces.get(location.parent)
-        if parent is None or parent.role is Role.CONTENT:
-            raise ValueError("挂载目标必须是窗口")
+        if parent is None or parent.role not in (Role.WINDOW, Role.SINGLE_WINDOW):
+            raise ValueError("挂载目标必须是具有内容槽的窗口")
         expected = "content" if parent.role is Role.SINGLE_WINDOW else "tabs"
         if location.slot != expected:
             raise ValueError("目标窗口未声明该槽")

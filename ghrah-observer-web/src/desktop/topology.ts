@@ -29,6 +29,7 @@ export interface Content {
 export interface DesktopWindow {
   readonly entry: string;
   readonly id: string;
+  readonly native: boolean;
   readonly single: boolean;
   readonly guest?: Loan;
   readonly tabs: readonly Content[];
@@ -37,6 +38,7 @@ export interface DesktopWindow {
 export interface Instance {
   readonly id: string;
   readonly entry: string;
+  readonly native: boolean;
   readonly windows: readonly DesktopWindow[];
   readonly contents: readonly Content[];
 }
@@ -49,16 +51,16 @@ export interface DesktopSnapshot extends Omit<Snapshot, "apps"> {
   readonly apps: readonly Instance[];
 }
 
-type Owner = { id: string; entry: string; windows: DesktopWindow[]; contents: Content[] };
-type Surface = { owner: Owner; role: "window/v1" | "single-window/v1" | "content/v1" };
+type Owner = { id: string; entry: string; native: boolean; windows: DesktopWindow[]; contents: Content[] };
+type Surface = { owner: Owner; role: "window/v1" | "single-window/v1" | "content/v1" | "native-window/v1" };
 
-function owners(items: unknown[], entries: Set<string>, ids: Set<string>) {
+function owners(items: unknown[], entries: Set<string>, ids: Set<string>, native: ReadonlySet<string>) {
   const apps = new Map<string, Owner>();
   for (const app of items) {
     if (!fields(app, ["entry", "id"]) || typeof app.entry !== "string" || !entries.delete(app.entry)
       || !identity(app.id) || ids.has(app.id)) return null;
     ids.add(app.id);
-    apps.set(app.id, { id: app.id, entry: app.entry, windows: [], contents: [] });
+    apps.set(app.id, { id: app.id, entry: app.entry, native: native.has(app.entry), windows: [], contents: [] });
   }
   return apps;
 }
@@ -70,8 +72,8 @@ function surfacesOf(items: unknown[], apps: Map<string, Owner>, ids: Set<string>
       || ids.has(item.id) || !identity(item.owner)) return null;
     const owner = apps.get(item.owner);
     const role = item.role;
-    if (!owner || owner.entry !== item.publication
-      || (role !== "window/v1" && role !== "single-window/v1" && role !== "content/v1")) return null;
+    if (!owner || owner.entry !== item.publication || owner.native !== (role === "native-window/v1")
+      || (role !== "window/v1" && role !== "single-window/v1" && role !== "content/v1" && role !== "native-window/v1")) return null;
     ids.add(item.id);
     surfaces.set(item.id, { owner, role });
   }
@@ -118,7 +120,7 @@ function attachments(slots: unknown[], root: string, surfaces: Map<string, Surfa
     if (children.has(row.parent)) return null;
     const parent = surfaces.get(row.parent);
     const top = row.parent === root;
-    if (!top && (!parent || parent.role === "content/v1")) return null;
+    if (!top && (!parent || parent.role === "content/v1" || parent.role === "native-window/v1")) return null;
     const slot = parent?.role === "single-window/v1" ? "content" : "tabs";
     if (row.slot !== (top ? "main" : slot)) return null;
     for (const id of row.children) {
@@ -136,8 +138,6 @@ function attachments(slots: unknown[], root: string, surfaces: Map<string, Surfa
 export function decodeTopology(data: string, schema: 2 | 3 = 2): DesktopSnapshot | null {
   const decoded = envelope(data, schema);
   if (!decoded) return null;
-  const { desktop, surfaces, slots } = decoded.input;
-  if (!identity(desktop) || !Array.isArray(surfaces) || !Array.isArray(slots)) return null;
   const enabled = schema === 3 && decoded.input.editor;
   const lenders = new Set<string>();
   const rows = schema === 3 ? decoded.input.loans : [];
@@ -150,8 +150,21 @@ export function decodeTopology(data: string, schema: 2 | 3 = 2): DesktopSnapshot
     }
     if (enabled) decoded.entries.add(editor);
   }
+  const tree = readStructure(decoded.input, decoded.entries, new Set(), rows, lenders);
+  if (!tree) return null;
+  return { ...decoded.base, ...tree, editor: enabled, lenders: [...lenders] };
+}
+
+/** 只读结构投影。入口类别由宿主提供，不能从首窗猜测零窗实例的类型。 */
+export function readStructure(
+  input: Record<string, unknown>, entries: ReadonlySet<string>, native: ReadonlySet<string>,
+  rows: unknown[] = [], lenders: Set<string> = new Set(),
+): Pick<DesktopSnapshot, "desktop" | "windows" | "apps"> | null {
+  const { desktop, surfaces, slots } = input;
+  if (!identity(desktop) || !Array.isArray(input.apps) || !Array.isArray(surfaces) || !Array.isArray(slots)) return null;
+  for (const key of native) if (!identity(key) || !entries.has(key) || lenders.has(key)) return null;
   const ids = new Set([desktop]);
-  const apps = owners(decoded.apps, decoded.entries, ids);
+  const apps = owners(input.apps, new Set(entries), ids, native);
   if (!apps) return null;
   const items = surfacesOf(surfaces, apps, ids);
   if (!items) return null;
@@ -175,9 +188,9 @@ export function decodeTopology(data: string, schema: 2 | 3 = 2): DesktopSnapshot
     const tabs = (tree.children.get(id) ?? []).map(key => contents.get(key)!);
     const single = role === "single-window/v1";
     if (single && tabs.length !== 1) return null;
-    const win = { id, guest: tree.guests.get(id), entry: owner.entry, single, tabs };
+    const win = { id, guest: tree.guests.get(id), entry: owner.entry, native: owner.native, single, tabs };
     windows.push(win);
     owner.windows.push(win);
   }
-  return { ...decoded.base, desktop, windows, editor: enabled, lenders: [...lenders], apps: Array.from(apps.values()) };
+  return { desktop, windows, apps: Array.from(apps.values()) };
 }

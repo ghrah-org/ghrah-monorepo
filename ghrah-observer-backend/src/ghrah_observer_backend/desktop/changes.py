@@ -87,11 +87,24 @@ class Candidate:
             self._slots[self._main] = (*self._slots.get(self._main, ()), key)
         return key
 
-    def launch(self, entry: str) -> None:
-        """从已核对的入口创建实例、窗口与可保留的内容。"""
+    def launch(self, entry: str, *, native: bool = False) -> str:
+        """原生实例等待显示源报告首窗，Web 实例直接创建窗口和内容。"""
         app = ApplicationInstance(self._new_id(), entry)
         self._apps[app.id] = app
-        self.add_tab(self._create(app.id, Role.WINDOW))
+        if not native:
+            self.add_tab(self._create(app.id, Role.WINDOW))
+        return app.id
+
+    def map_native(self, owner: str) -> str:
+        """为本次映射创建无子槽的顶层。"""
+        return self._create(owner, Role.NATIVE_WINDOW)
+
+    def withdraw(self, owner: str, windows: set[str]) -> None:
+        """只撤回该实例已确认消失的原生窗。"""
+        if not windows.issubset(self._base.owned_by(owner, Role.NATIVE_WINDOW)):
+            raise StaleTargetError
+        if windows:
+            self._remove(windows)
 
     def open_window(self, owner: str, *, restore: bool) -> None:
         """打开空窗，或在零窗时仅恢复未挂载的自有内容。"""
@@ -145,7 +158,7 @@ class Candidate:
     def close(self, window: str) -> None:
         """只结束指定窗口，移除它的槽并保留原有内容。"""
         item = self._items.get(window)
-        if item is None or item.role is Role.CONTENT:
+        if item is None or item.role not in (Role.WINDOW, Role.SINGLE_WINDOW):
             raise StaleTargetError
         self._remove({window})
 

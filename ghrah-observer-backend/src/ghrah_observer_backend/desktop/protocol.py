@@ -98,14 +98,16 @@ def dispatch(
         command = _decode(data, multi or loans, loans)
     except KeyError, ValueError:
         return Receipt(request, "INVALID_COMMAND")
+    if desktop.snapshot().native_entries:
+        return Receipt(request, "INVALID_COMMAND")
     return Receipt(request, desktop.execute(command))
 
 
-def _structure(snapshot: Snapshot) -> dict[str, object]:
+def structure(snapshot: Snapshot) -> dict[str, object]:
+    """投影纯结构，版本、入口类型及可用操作由协议层单独约束。"""
     topology = snapshot.topology
     # 所有权由实例与 owner 唯一表达。未挂载的内容仍在实体表中。
     return {
-        "schema": 2,
         "desktop": topology.root,
         "apps": [asdict(app) for app in topology.instances],
         "surfaces": [asdict(item) for item in topology.surfaces],
@@ -120,13 +122,15 @@ def encode(
     snapshot: Snapshot, receipt: Receipt | None = None, *, multi: bool = False, loans: bool = False
 ) -> dict[str, object]:
     """用同一修订的目录和实例编码通知或命令结果。"""
+    if snapshot.native_entries:
+        raise ValueError("桌面 v1 至 v3 无法表达原生入口")
     result: dict[str, object] = {
         "catalog": snapshot.catalog.revision,
         "directory": snapshot.catalog.directory(desktop=True),
         "revision": snapshot.revision,
     }
     if loans or multi:
-        result.update(_structure(snapshot))
+        result.update(structure(snapshot), schema=2)
         if loans:
             result.update(
                 schema=3,

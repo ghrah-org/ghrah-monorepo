@@ -1,0 +1,26 @@
+{
+  "entry": "11111111111111111111111111111111",
+  "events": [
+    { "seq": 1, "op": "MAP", "mapping": 1, "title": "Blender", "revision": 2, "visible": [1] },
+    { "seq": 2, "op": "MAP", "mapping": 2, "title": "Blender Render", "revision": 3, "visible": [1, 2] },
+    { "seq": 3, "op": "RAISE", "mapping": 2, "revision": 3, "visible": [1, 2] },
+    { "seq": 4, "op": "WITHDRAW", "mapping": 2, "revision": 4, "visible": [1] },
+    { "seq": 5, "op": "MAP", "mapping": 5, "title": "Blender Render", "revision": 5, "visible": [1, 5] },
+    { "seq": 6, "op": "RAISE", "mapping": 5, "revision": 5, "visible": [1, 5] },
+    { "seq": 7, "op": "WITHDRAW", "mapping": 5, "revision": 6, "visible": [1] }
+  ],
+  "after": 5,
+  "structure": {
+    "desktop": "00000000000000000000000000000000",
+    "apps": [
+      { "id": "22222222222222222222222222222222", "entry": "11111111111111111111111111111111" }
+    ],
+    "surfaces": [
+      { "id": "33333333333333333333333333333333", "publication": "11111111111111111111111111111111", "role": "native-window/v1", "owner": "22222222222222222222222222222222" },
+      { "id": "55555555555555555555555555555555", "publication": "11111111111111111111111111111111", "role": "native-window/v1", "owner": "22222222222222222222222222222222" }
+    ],
+    "slots": [
+      { "parent": "00000000000000000000000000000000", "slot": "main", "children": ["33333333333333333333333333333333", "55555555555555555555555555555555"] }
+    ]
+  }
+}
