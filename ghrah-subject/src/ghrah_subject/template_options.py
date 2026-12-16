@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ghrah_kernel.client import RemoteError
@@ -78,50 +79,25 @@ def _candidates(entries: list[Any]) -> dict[tuple[str, str], list[dict[str, Any]
     return grouped
 
 
+def _version_order(item: dict[str, Any]) -> tuple[tuple[int, int | str], ...]:
+    """生成稳定的版本优先级键，使多段数字版本按数值而非字典序排列。"""
+    return tuple(
+        (0, int(token)) if token.isdigit() else (1, token)
+        for token in re.findall(r"[0-9]+|[A-Za-z]+", item["key"])
+    )
+
+
 def _versions(
     raw_group: dict[str, Any], full_name: str, grouped: dict[tuple[str, str], list[dict[str, Any]]]
 ) -> tuple[list[dict[str, Any]], str]:
-    """组装一个能力包的版本节点；不可用版本保留目录中的问题说明。"""
+    """按真实版本组装节点；内核件与外部件一样保留各自版本和可申请成员。"""
     raw_versions = raw_group.get("versions", [])
     if not isinstance(raw_versions, list) or any(not isinstance(raw, dict) for raw in raw_versions):
         raise _unavailable("Core 能力版本格式无效")
+    kind = raw_group.get("ability_type")
+    if kind not in ("kernel", "external"):
+        raise _unavailable("Core 能力包来源无效")
     versions: list[dict[str, Any]] = []
-    if raw_group.get("ability_type") == "kernel":
-        entries: list[dict[str, Any]] = []
-        problems: list[str] = []
-        healthy = False
-        for raw in raw_versions:
-            version = raw.get("version")
-            if not isinstance(version, str):
-                raise _unavailable("Core 能力版本格式无效")
-            entries.extend(grouped.get((full_name, version), []))
-            if raw.get("origin") == "builtin" and raw.get("problem") is None:
-                healthy = True
-            elif isinstance(raw.get("problem"), str):
-                problems.append(raw["problem"])
-        kernel_members = {
-            item["member"]: item for item in entries if item["member"].startswith(full_name + ".")
-        }
-        entries = sorted(kernel_members.values(), key=lambda item: (item["type"], item["key"]))
-        if not entries:
-            problem: str | None = "没有可申请的成员"
-        elif not healthy:
-            problem = problems[0] if problems else "能力包暂不可用"
-        else:
-            problem = None
-        versions.append(
-            {
-                "key": "builtin",
-                "label": "发行版内置",
-                "recorded_version": None,
-                "is_latest": True,
-                "selectable": problem is None,
-                "problem": problem,
-                "operations": [item for item in entries if item["type"] != "skill"],
-                "skills": [item for item in entries if item["type"] == "skill"],
-            }
-        )
-        return versions, "kernel"
     for raw in raw_versions:
         version = raw.get("version")
         if not isinstance(version, str) or not version:
@@ -142,8 +118,12 @@ def _versions(
                 "skills": [item for item in entries if item["type"] == "skill"],
             }
         )
-    versions.sort(key=lambda item: (not item["is_latest"], item["key"]))
-    return versions, "external"
+    if kind == "kernel":
+        # 内核目录未标记 is_latest；按能力页一致的高版本优先顺序展示全部真实版本。
+        versions.sort(key=_version_order, reverse=True)
+    else:
+        versions.sort(key=lambda item: (not item["is_latest"], item["key"]))
+    return versions, kind
 
 
 def _package(

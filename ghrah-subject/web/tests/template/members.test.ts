@@ -7,10 +7,10 @@ function option(key: string, type: OptionMember["type"] = "operation"): OptionMe
   return { key, member: "ghrah.core." + key, type, description: key + " 说明" };
 }
 
-function selected(key: string, version: string | null = null): TemplateMember {
+function selected(key: string, version = "0.1.0", ability_type: TemplateMember["ability_type"] = "kernel"): TemplateMember {
   return {
     namespace: "ghrah", name: "core", member: "ghrah.core." + key,
-    type: "operation", version, ability_type: version === null ? "kernel" : "external",
+    type: "operation", version, ability_type,
   };
 }
 
@@ -30,4 +30,10 @@ test("整包展开后的重复成员只保留一条显式快照", () => {
     "ghrah.core.end_task", "ghrah.core.describe_tool", "ghrah.core.load_skill",
   ]);
   assert.equal(new Set(rows.map(memberKey)).size, rows.length);
+});
+
+test("内核成员以真实版本区分，相同成员名的不同版本不会被误去重", () => {
+  const rows = distinctMembers([selected("describe_tool", "0.1.0"), selected("describe_tool", "0.2.0")]);
+  assert.deepEqual(rows.map((row) => row.version), ["0.1.0", "0.2.0"]);
+  assert.equal(new Set(rows.map(memberKey)).size, 2);
 });

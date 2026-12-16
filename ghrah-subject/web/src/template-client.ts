@@ -7,7 +7,7 @@ export type TemplateMember = {
   name: string;
   member: string;
   type: MemberType;
-  version: string | null;
+  version: string;
   ability_type: "kernel" | "external";
 };
 export type TemplateSummary = TemplateCursor & {
@@ -46,7 +46,7 @@ export type OptionMember = { key: string; member: string; type: MemberType; desc
 export type OptionVersion = {
   key: string;
   label: string;
-  recorded_version: string | null;
+  recorded_version: string;
   is_latest: boolean;
   selectable: boolean;
   problem: string | null;
@@ -86,12 +86,13 @@ export function distinctOptionMembers(items: OptionMember[]): OptionMember[] {
   });
 }
 
-/** 保存快照前按成员全名去重，同一成员只保留首次出现的选择。 */
+/** 保存快照前按成员身份（含版本）去重，同一版本中的同一成员只保留首次选择。 */
 export function distinctMembers(items: TemplateMember[]): TemplateMember[] {
   const seen = new Set<string>();
   return items.filter((item) => {
-    if (seen.has(item.member)) return false;
-    seen.add(item.member);
+    const key = memberKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
@@ -144,9 +145,8 @@ function member(value: unknown): TemplateMember {
   const item = record(value);
   const abilityType = string(item.ability_type);
   if (abilityType !== "kernel" && abilityType !== "external") throw new TypeError("模板成员来源无效");
-  const version = nullableString(item.version);
-  if (abilityType === "kernel" && version !== null) throw new TypeError("内核成员不应携带版本");
-  if (abilityType === "external" && version === null) throw new TypeError("外部成员必须指定版本");
+  const version = string(item.version);
+  if (!version.trim() || version !== version.trim()) throw new TypeError("模板成员必须记录精确版本");
   return {
     namespace: string(item.namespace), name: string(item.name), member: string(item.member), type: memberType(item.type),
     version, ability_type: abilityType,
@@ -178,23 +178,16 @@ function optionVersion(value: unknown): OptionVersion {
   const item = record(value);
   const key = string(item.key);
   const label = string(item.label);
-  const recorded = nullableString(item.recorded_version);
+  const recorded = string(item.recorded_version);
   const problem = nullableString(item.problem);
   const selectable = boolean(item.selectable);
   const operations = array(item.operations, optionMember);
   const skills = array(item.skills, optionMember);
-  if (!key || !label || (selectable && problem !== null) || (selectable && operations.length + skills.length === 0)) {
+  if (!key || !label || recorded !== key || (selectable && problem !== null) || (selectable && operations.length + skills.length === 0)) {
     throw new TypeError("能力版本选项无效");
   }
-  if (key === "builtin") {
-    if (recorded !== null || operations.some((row) => row.type === "skill") || skills.some((row) => row.type !== "skill")) {
-      throw new TypeError("内核版本选项无效");
-    }
-  } else if (recorded !== key || [...operations, ...skills].some((row) => row.type === "skill")) {
-    // 外部技能位于 skills；operation/mcp 位于 operations，均由服务端按版本分组。
-    if (recorded !== key) throw new TypeError("外部版本选项无效");
-  } else if (skills.some((row) => row.type !== "skill")) {
-    throw new TypeError("技能成员类型无效");
+  if (operations.some((row) => row.type === "skill") || skills.some((row) => row.type !== "skill")) {
+    throw new TypeError("能力成员分组无效");
   }
   return {
     key, label, recorded_version: recorded, is_latest: boolean(item.is_latest), selectable, problem, operations, skills,
@@ -211,14 +204,7 @@ function optionPackage(value: unknown): TemplatePackageOptions {
   if (abilityType !== "kernel" && abilityType !== "external") throw new TypeError("能力包来源无效");
   const versions = array(item.versions, optionVersion);
   if (versions.length === 0) throw new TypeError("能力包没有版本选项");
-  if (abilityType === "kernel") {
-    const builtin = versions[0];
-    if (!builtin || versions.length !== 1 || builtin.key !== "builtin" || builtin.recorded_version !== null) {
-      throw new TypeError("内核能力包版本无效");
-    }
-  } else if (versions.some((row) => row.key === "builtin" || row.recorded_version !== row.key)) {
-    throw new TypeError("外部能力包版本无效");
-  }
+  if (new Set(versions.map((row) => row.key)).size !== versions.length) throw new TypeError("能力包版本重复");
   for (const version of versions) {
     for (const row of [...version.operations, ...version.skills]) {
       const parts = row.member.split(".");

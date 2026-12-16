@@ -29,9 +29,7 @@ def _legacy_member(item: dict) -> dict | None:
         if item.get("ability_type") not in {"kernel", "external"}:
             return None
         version = item["version"]
-        if item.get("ability_type") == "kernel" and version is not None:
-            return None
-        if version is not None and not isinstance(version, str):
+        if version is not None and (not isinstance(version, str) or not version.strip()):
             return None
         package = f"{item['namespace']}.{item['name']}"
         full = item["member"]
@@ -39,7 +37,8 @@ def _legacy_member(item: dict) -> dict | None:
             return None
         result = {
             "package": package,
-            "version": version or "0.1.0",
+            # 仅旧修订会保存内核成员 version=null；实际启动一直使用 0.1.0。
+            "version": version if version is not None else "0.1.0",
             "member": full[len(package) + 1 :],
             "kind": item.get("type"),
         }

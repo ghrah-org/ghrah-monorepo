@@ -194,9 +194,9 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
             ),
         ).value
         assert value["metadata"]["tags"] == ["alpha", "zeta"]
-        assert [item["member"] for item in value["available_members"]] == [
-            "ghrah.core.end_task",
-            "zeta.tool.zeta",
+        assert [(item["member"], item["version"]) for item in value["available_members"]] == [
+            ("ghrah.core.end_task", "0.1.0"),
+            ("zeta.tool.zeta", "1.0.0"),
         ]
         assert [item["subpath"] for item in value["path_request"]] == ["notes", "docs"]
         assert value["permission_request"]["safe_extra_sub_commands"] == [
@@ -205,7 +205,19 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
         bad_cases = [
             {"available_members": [{**MEMBER, "member": "example.other.guide"}]},
             {"available_members": [MEMBER, MEMBER]},
-            {"available_members": [{**MEMBER, "ability_type": "kernel"}]},
+            {
+                "available_members": [
+                    {
+                        **MEMBER,
+                        "version": "  ",
+                        "ability_type": "kernel",
+                        "namespace": "ghrah",
+                        "name": "core",
+                        "type": "operation",
+                        "member": "ghrah.core.end_task",
+                    }
+                ]
+            },
             {"path_request": [paths[1], paths[1]]},
             {"extra": True},
             {"context_policy": {"communication_timeout": -2}},
@@ -238,6 +250,47 @@ def test_template_rejects_two_versions_of_one_package_but_keeps_explicit_members
             ("example.report.guide", "1.0.0"),
             ("example.report.other", "1.0.0"),
         ]
+
+
+def test_template_records_explicit_kernel_versions_and_rejects_mixed_versions(tmp_path):
+    kernel = {
+        **MEMBER,
+        "ability_type": "kernel",
+        "namespace": "ghrah",
+        "name": "core",
+        "type": "operation",
+        "version": "0.1.0",
+        "member": "ghrah.core.end_task",
+    }
+    newer = {
+        **kernel,
+        "version": "0.3.0",
+        "member": "ghrah.core.run_script",
+    }
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = Templates(db)
+        saved = store.create(
+            "observer",
+            request_id="kernel_version",
+            config=_config(
+                metadata={"namespace": "example", "name": "kernel_version"},
+                available_members=[newer],
+            ),
+        ).value
+        assert saved["available_members"] == [newer]
+        assert store.get(template_id=saved["template_id"], revision=1)["available_members"] == [
+            newer
+        ]
+        with pytest.raises(SubjectError) as conflict:
+            store.create(
+                "observer",
+                request_id="kernel_conflict",
+                config=_config(
+                    metadata={"namespace": "example", "name": "kernel_conflict"},
+                    available_members=[kernel, newer],
+                ),
+            )
+        assert conflict.value.code == "TEMPLATE_VERSION_CONFLICT"
 
 
 def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):

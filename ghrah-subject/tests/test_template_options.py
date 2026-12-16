@@ -153,10 +153,10 @@ def test_projects_kernel_external_mcp_and_unavailable_versions():
     assert kernel["ability_type"] == "kernel"
     assert kernel["versions"] == [
         {
-            "key": "builtin",
-            "label": "发行版内置",
-            "recorded_version": None,
-            "is_latest": True,
+            "key": "0.1.0",
+            "label": "0.1.0",
+            "recorded_version": "0.1.0",
+            "is_latest": False,
             "selectable": True,
             "problem": None,
             "operations": [
@@ -184,6 +184,50 @@ def test_projects_kernel_external_mcp_and_unavailable_versions():
     ]
     assert [row["key"] for row in stable["skills"]] == ["guide"]
     assert stable["recorded_version"] == "1.0.0"
+
+
+def test_projects_all_kernel_versions_in_descending_version_order():
+    versions = ["0.1.0", "0.3.0", "0.4.0", "0.2.0"]
+    groups = [
+        {
+            "namespace": "ghrah",
+            "name": "core",
+            "full_name": "ghrah.core",
+            "title": "核心",
+            "ability_type": "kernel",
+            "versions": [
+                {"version": version, "origin": "builtin", "problem": None, "is_latest": False}
+                for version in versions
+            ],
+        }
+    ]
+    entries = [
+        _entry("ghrah.core", "0.1.0", "end_task", "operation"),
+        _entry("ghrah.core", "0.2.0", "execute_tool", "operation"),
+        _entry("ghrah.core", "0.3.0", "run_script", "operation"),
+        _entry("ghrah.core", "0.4.0", "bind_member", "operation"),
+        _entry("ghrah.core", "0.4.0", "unbind_member", "operation"),
+    ]
+    result = asyncio.run(
+        read_member_options(FakeCaller(groups, entries), "/core/abilities", CONTEXT, {})
+    ).value
+    core = result["items"][0]
+    assert core["ability_type"] == "kernel"
+    assert [
+        (row["key"], row["recorded_version"], row["is_latest"]) for row in core["versions"]
+    ] == [
+        ("0.4.0", "0.4.0", False),
+        ("0.3.0", "0.3.0", False),
+        ("0.2.0", "0.2.0", False),
+        ("0.1.0", "0.1.0", False),
+    ]
+    assert [[item["key"] for item in row["operations"]] for row in core["versions"]] == [
+        ["bind_member", "unbind_member"],
+        ["run_script"],
+        ["execute_tool"],
+        ["end_task"],
+    ]
+    assert all(row["selectable"] for row in core["versions"])
 
 
 def test_projects_member_identity_once_when_core_lists_duplicate_records():

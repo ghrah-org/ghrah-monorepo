@@ -54,7 +54,7 @@ export const AgentCreation = defineComponent({
     function memberGroups(members: TemplateMember[]) {
       const groups = new Map<string, TemplateMember[]>();
       for (const item of members) {
-        const key = packageName(item) + "\u0000" + (item.version ?? "内置");
+        const key = packageName(item) + "\u0000" + item.version;
         groups.set(key, [...(groups.get(key) ?? []), item]);
       }
       return [...groups.entries()];
@@ -163,7 +163,7 @@ export const AgentCreation = defineComponent({
                         chosen.value = next;
                       },
                     }),
-                    `${item.member} (${item.version ?? "内置"})` + (item.type === "skill" ? " · 技能" : item.type === "mcp" ? " · MCP" : " · 工具"),
+                    `${item.member} (${item.version})` + (item.type === "skill" ? " · 技能" : item.type === "mcp" ? " · MCP" : " · 工具"),
                   ]),
                   chosen.value.has(key) && alias !== undefined && h("label", [
                     "默认工具名 " + toolName(item),

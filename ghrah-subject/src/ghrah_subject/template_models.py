@@ -105,23 +105,33 @@ class AgentTemplateMember(_FrozenModel):
     name: str = Field(min_length=1, max_length=128)
     member: Label
     type: Literal["operation", "skill", "mcp"] = "operation"
-    version: str | None = None
+    version: str
     ability_type: Literal["kernel", "external"] = "external"
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_kernel_version(cls, value: Any) -> Any:
+        """旧修订未记录内核版本，读取和重写时按其实际启动版本 0.1.0 归一。"""
+        if (
+            isinstance(value, dict)
+            and value.get("ability_type") == "kernel"
+            and value.get("version") is None
+        ):
+            return {**value, "version": "0.1.0"}
+        return value
 
     @model_validator(mode="after")
     def validate_shape(self) -> AgentTemplateMember:
-        """成员必须是所属包的三段全名，并符合来源的版本约定。"""
+        """成员必须是所属包的三段全名，内核与外部成员都记录精确版本。"""
         parts = self.member.split(".")
         if len(parts) != 3 or parts[0] != self.namespace or parts[1] != self.name:
             raise ValueError(
                 "member 必须是 <namespace>.<ability_name>.<member_name>"
                 f"（={self.namespace}.{self.name}.<key>），当前是 {self.member!r}"
             )
-        if self.ability_type == "kernel" and self.version is not None:
-            raise ValueError("kernel 成员没有版本层，version 必须为 null")
-        if self.ability_type == "external" and (self.version is None or not self.version.strip()):
-            raise ValueError("external 成员必须明确指定版本")
-        if self.version is not None and self.version != self.version.strip():
+        if not self.version or not self.version.strip():
+            raise ValueError("成员必须明确指定版本")
+        if self.version != self.version.strip():
             raise ValueError("成员版本不得包含首尾空白")
         return self
 
@@ -190,14 +200,12 @@ class AgentTemplateConfig(_FrozenModel):
     @field_validator("available_members")
     @classmethod
     def normalize_members(cls, value: list[AgentTemplateMember]) -> list[AgentTemplateMember]:
-        """按成员全名排序，拒绝重复成员，并限制外部能力包只使用一个版本。"""
+        """按成员全名排序，拒绝重复成员，并限制每个能力包只使用一个版本。"""
         names = [item.member for item in value]
         if len(set(names)) != len(names):
             raise ValueError("模板成员重复")
-        versions: dict[tuple[str, str], str | None] = {}
+        versions: dict[str, str] = {}
         for item in value:
-            if item.ability_type != "external":
-                continue
             package = item.namespace + "." + item.name
             if package in versions and versions[package] != item.version:
                 raise PydanticCustomError(
@@ -207,7 +215,7 @@ class AgentTemplateConfig(_FrozenModel):
                 )
             versions[package] = item.version
         return sorted(
-            value, key=lambda item: (item.namespace, item.name, item.member, item.version or "")
+            value, key=lambda item: (item.namespace, item.name, item.member, item.version)
         )
 
     @field_validator("path_request")

@@ -49,7 +49,7 @@ export default defineComponent({
       const groups = new Map<string, { pkg: string; version: string; availability: string; members: TemplateMember[] }>();
       for (const item of props.selected) {
         const pkg = packageName(item);
-        const version = item.version ?? "内置";
+        const version = item.version;
         const key = pkg + "\u0000" + version;
         // 目录读取失败时不能把快照误报为“成员已不存在”；可用性只有在目录成功返回后才可判断。
         const unknownDirectory = props.failure !== "" || (props.loading && props.options.length === 0);
@@ -70,7 +70,7 @@ export default defineComponent({
     function toMember(pkg: TemplatePackageOptions, version: OptionVersion, row: OptionMember): TemplateMember {
       return {
         namespace: pkg.namespace, name: pkg.name, member: row.member, type: row.type,
-        version: pkg.ability_type === "kernel" ? null : version.recorded_version, ability_type: pkg.ability_type,
+        version: version.recorded_version, ability_type: pkg.ability_type,
       };
     }
     function preferred(pkg: TemplatePackageOptions): OptionVersion {
@@ -81,15 +81,14 @@ export default defineComponent({
     }
     function activeVersion(pkg: TemplatePackageOptions): OptionVersion {
       const selected = props.selected.find((item) => packageName(item) === pkg.full_name);
-      const recorded = selected ? (selected.ability_type === "kernel" ? "builtin" : selected.version) : undefined;
+      const recorded = selected?.version;
       const wanted = versionChoice[pkg.full_name] ?? recorded ?? preferred(pkg).key;
       return pkg.versions.find((version) => version.key === wanted) ?? preferred(pkg);
     }
     function isHistorical(pkg: TemplatePackageOptions): boolean {
       const selected = props.selected.find((item) => packageName(item) === pkg.full_name);
       if (!selected) return false;
-      const recorded = selected.ability_type === "kernel" ? "builtin" : selected.version;
-      return !pkg.versions.some((version) => version.key === recorded);
+      return !pkg.versions.some((version) => version.key === selected.version);
     }
     function setWhole(pkg: TemplatePackageOptions, enabled: boolean) {
       const next = new Set(wholeMode.value);
@@ -207,8 +206,9 @@ export default defineComponent({
           return true;
         }),
       }));
-      const versionLabel = (row: OptionVersion) => row.key === "builtin" ? "发行版内置 · 不记录版本"
-        : row.label + (row.is_latest ? " · 最新" : " · 历史版本") + (row.selectable ? "" : " · 不可用");
+      const versionLabel = (row: OptionVersion) => row.label
+        + (row.is_latest ? " · 最新" : pkg.ability_type === "external" ? " · 历史版本" : "")
+        + (row.selectable ? "" : " · 不可用");
       return h("article", { key: pkg.full_name, class: ["template-package-card", { "is-open": isOpen, "is-unavailable": historical || !version.selectable }] }, [
         h("header", { class: "template-package-summary" }, [
           h("button", {
@@ -219,8 +219,8 @@ export default defineComponent({
             h("span", { class: "template-package-identity" }, pkg.full_name + (pkg.title ? " · " + pkg.full_name : "")),
             h("span", { class: "template-card-badge" }, pkg.ability_type === "kernel" ? "内核包" : "外部包"),
           ]),
-          pkg.ability_type === "kernel" || historical
-            ? h("span", { class: "template-package-version is-readonly" }, "版本 " + versionLabel(historyVersion(pkg) ?? version) + (historical ? " · 已卸载" : ""))
+          historical
+            ? h("span", { class: "template-package-version is-readonly" }, "版本 " + versionLabel(historyVersion(pkg) ?? version) + " · 已卸载")
             : h("label", { class: "template-package-version-field" }, [
               h("span", "版本"),
               h("select", {
@@ -273,8 +273,7 @@ export default defineComponent({
     function historyVersion(pkg: TemplatePackageOptions): OptionVersion | null {
       const selected = props.selected.find((item) => packageName(item) === pkg.full_name);
       if (!selected) return null;
-      const key = selected.ability_type === "kernel" ? "builtin" : selected.version;
-      return { key: key ?? "builtin", label: key ?? "发行版内置", recorded_version: selected.version, is_latest: false,
+      return { key: selected.version, label: selected.version, recorded_version: selected.version, is_latest: false,
         selectable: false, problem: "当前目录不可用", operations: [], skills: [] };
     }
 
