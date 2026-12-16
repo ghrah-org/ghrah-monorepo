@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""应用与窗口的唯一写者。目录由登记方发布，空间和焦点留给宿主。"""
+"""桌面实体与双树的唯一写者。目录由登记方发布，空间和焦点留给宿主。"""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from uuid import uuid4
 
 from ..catalog import Catalog
+from .changes import Candidate, Create, MoveContent, SplitContent, StaleTargetError
+from .topology import ApplicationInstance, Role, Topology
 
 PREFERENCES = "@preferences"
 
@@ -33,13 +35,13 @@ class Command:
 
     catalog: int
     revision: int
-    action: Action
+    action: Action | Create | MoveContent | SplitContent
     target: str
 
 
 @dataclass(frozen=True, slots=True)
 class Application:
-    """本桌面上的一个实例，窗口关闭后仍可保管视图。"""
+    """桌面 v1 的单窗兼容记录，按需从双树派生。"""
 
     entry: str
     id: str
@@ -52,63 +54,104 @@ class Snapshot:
 
     catalog: Catalog
     revision: int
-    apps: tuple[Application, ...]
+    topology: Topology
+
+    @property
+    def apps(self) -> tuple[Application, ...]:
+        """只投影 v1 可表示的单内容实例，禁止悄悄截掉多窗或额外内容。"""
+        return tuple(self._project(app) for app in self.topology.instances)
+
+    def _project(self, app: ApplicationInstance) -> Application:
+        windows = self.topology.windows_of(app.id)
+        contents = self.topology.owned_by(app.id, Role.CONTENT)
+        if len(windows) > 1 or len(contents) != 1:
+            raise ValueError("桌面 v1 无法表达此实例的窗口或内容数量")
+        window = windows[0] if windows else None
+        if window is not None and self.topology.attachment.children_of(window, "tabs") != contents:
+            raise ValueError("桌面 v1 无法表达此内容的挂载位置")
+        return Application(app.entry, app.id, window)
+
+
+def _available(catalog: Catalog) -> set[str]:
+    return {node.publication for node in catalog.nodes if node.parent is None} | {PREFERENCES}
 
 
 class Desktop:
-    """每个入口最多一个实例。只有目录变化和用户命令能推进状态。"""
+    """每连接一张桌面，命令和目录撤回共用同一份已提交快照。"""
 
     def __init__(self, catalog: Catalog) -> None:
-        self._catalog = catalog
-        self._revision = 0
-        self._apps: dict[str, Application] = {}
+        self._snapshot = Snapshot(catalog, 0, Topology(uuid4().hex, (), (), {}))
 
     def snapshot(self) -> Snapshot:
         """读取已提交的结构，不执行回收或任何命令。"""
-        return Snapshot(self._catalog, self._revision, tuple(self._apps.values()))
+        return self._snapshot
 
-    def _available(self, entry: str) -> bool:
-        return entry == PREFERENCES or any(
-            node.publication == entry and node.parent is None for node in self._catalog.nodes
-        )
+    def _commit(self, catalog: Catalog, topology: Topology) -> None:
+        current = self._snapshot
+        changed = topology != current.topology
+        if changed or catalog.revision != current.catalog.revision:
+            self._snapshot = Snapshot(catalog, current.revision + int(changed), topology)
 
     def reconcile(self, catalog: Catalog) -> None:
-        """接收更新的完整目录，同步撤回已失效的应用实例。"""
-        if catalog.revision <= self._catalog.revision:
+        """接收更新的完整目录，按精确发布一次回收所有失效实例。"""
+        current = self._snapshot
+        if catalog.revision <= current.catalog.revision:
             return
-        self._catalog = catalog
-        removed = [key for key in self._apps if not self._available(key)]
+        available = _available(catalog)
+        topology = current.topology
+        removed = {app.id for app in topology.instances if app.entry not in available}
         if removed:
-            for entry in removed:
-                del self._apps[entry]
-            self._revision += 1
+            candidate = Candidate(topology)
+            candidate.exit(removed)
+            topology = candidate.finish()
+        self._commit(catalog, topology)
 
     def execute(self, command: Command) -> Rejection | None:
-        """核对两项修订与精确目标，成功时一次提交一个结构变化。"""
-        if command.catalog != self._catalog.revision or command.revision != self._revision:
+        """核对两项修订与精确目标，校验两棵树后才发布新快照。"""
+        current = self._snapshot
+        if command.catalog != current.catalog.revision or command.revision != current.revision:
             return Rejection.STALE_REVISION
-        if command.action == Action.LAUNCH:
-            target = command.target
-            if target in self._apps or not self._available(target):
-                return Rejection.STALE_TARGET
-            self._apps[target] = Application(target, uuid4().hex, uuid4().hex)
-        elif error := self._change(command.action, command.target):
-            return error
-        self._revision += 1
+        candidate = Candidate(current.topology)
+        try:
+            if error := self._apply(candidate, command):
+                return error
+        except StaleTargetError:
+            return Rejection.STALE_TARGET
+        self._commit(current.catalog, candidate.finish())
         return None
 
-    def _change(self, action: Action, target: str) -> Rejection | None:
-        for app in self._apps.values():
-            if (app.window if action == Action.CLOSE else app.id) == target:
-                break
-        else:
-            return Rejection.STALE_TARGET
-        if action == Action.EXIT:
-            del self._apps[app.entry]
-        elif action == Action.CLOSE:
-            self._apps[app.entry] = replace(app, window=None)
-        elif app.window is None:
-            self._apps[app.entry] = replace(app, window=uuid4().hex)
-        else:
-            return Rejection.ALREADY_VISIBLE
+    def _apply(self, candidate: Candidate, command: Command) -> Rejection | None:
+        topology = self._snapshot.topology
+        action, target = command.action, command.target
+        match action:
+            case Action.LAUNCH:
+                if target not in _available(self._snapshot.catalog):
+                    return Rejection.STALE_TARGET
+                if any(app.entry == target for app in topology.instances):
+                    return Rejection.STALE_TARGET
+                candidate.launch(target)
+            case Action.SHOW:
+                if topology.windows_of(target):
+                    return Rejection.ALREADY_VISIBLE
+                candidate.open_window(target, restore=True)
+            case Action.EXIT:
+                candidate.exit({target})
+            case Action.CLOSE:
+                candidate.close(target)
+            case _:
+                _edit(candidate, action, target)
         return None
+
+
+def _edit(candidate: Candidate, action: Create | MoveContent | SplitContent, target: str) -> None:
+    match action:
+        case Create.WINDOW:
+            candidate.open_window(target, restore=False)
+        case Create.TAB:
+            candidate.add_tab(target)
+        case SplitContent():
+            candidate.split(target, action)
+        case MoveContent():
+            candidate.move(target, action)
+        case _:
+            raise StaleTargetError

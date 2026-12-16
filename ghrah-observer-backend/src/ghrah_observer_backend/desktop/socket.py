@@ -11,7 +11,9 @@ from .protocol import dispatch, encode
 from .state import Desktop
 
 
-async def serve_desktop(request: web.Request, registry: Registry) -> web.WebSocketResponse:
+async def serve_desktop(
+    request: web.Request, registry: Registry, *, multi: bool = False
+) -> web.WebSocketResponse:
     """以连接界定桌面寿命，关闭连接时结束订阅和目录推送。"""
     if request.headers.get("Origin") != f"{request.scheme}://{request.host}":
         raise web.HTTPForbidden()
@@ -26,18 +28,18 @@ async def serve_desktop(request: web.Request, registry: Registry) -> web.WebSock
                 await changed.wait()
                 changed.clear()
                 desktop.reconcile(registry.catalog())
-                await socket.send_json(encode(desktop.snapshot()))
+                await socket.send_json(encode(desktop.snapshot(), multi=multi))
 
         task = asyncio.create_task(publish())
         try:
-            await socket.send_json(encode(desktop.snapshot()))
+            await socket.send_json(encode(desktop.snapshot(), multi=multi))
             async for message in socket:
                 if message.type != WSMsgType.TEXT:
                     break
                 # 即使目录推送尚未调度，旧命令也不能作用于已撤回的发布。
                 desktop.reconcile(registry.catalog())
-                receipt = dispatch(desktop, message.data)
-                await socket.send_json(encode(desktop.snapshot(), receipt))
+                receipt = dispatch(desktop, message.data, multi=multi)
+                await socket.send_json(encode(desktop.snapshot(), receipt, multi=multi))
         except ConnectionError:
             pass
         finally:
