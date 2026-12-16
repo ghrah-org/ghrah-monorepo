@@ -117,6 +117,7 @@ def record_created_instance(
     for ref in sorted(refs, key=lambda item: (item.package, item.version, item.member)):
         definition = library.member(ref)
         member = {key: definition[key] for key in _MEMBER_KEYS}
+        member["version"] = ref.version
         member["data"] = dict(member["data"])
         mcp = member["data"].pop("mcp", None)
         if mcp is not None:
@@ -146,6 +147,22 @@ def record_created_instance(
             now,
             now,
         ),
+    )
+
+
+def read_instance_members(db: sqlite3.Connection, agent_id: str) -> list[dict] | None:
+    """读取实例成员池快照；旧实例尚未建立快照时返回空值。"""
+    row = db.execute(
+        "SELECT members FROM agent_instances WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    return None if row is None else json.loads(row["members"])
+
+
+def write_instance_members(db: sqlite3.Connection, agent_id: str, members: list[dict]) -> None:
+    """在当前事务中保存实例成员池的完整快照。"""
+    db.execute(
+        "UPDATE agent_instances SET members = ?, updated_at = ? WHERE agent_id = ?",
+        (json.dumps(members, ensure_ascii=False, sort_keys=True), _now(), agent_id),
     )
 
 
@@ -184,49 +201,6 @@ def sync_instance_config(db: sqlite3.Connection, agent_id: str) -> None:
             agent_id,
         ),
     )
-
-
-def sync_instance_bindings(db: sqlite3.Connection, agent_id: str) -> None:
-    """将当前工具绑定投影到实例成员快照的绑定轴。"""
-    from ghrah.ability.system_entries import SYSTEM_ENTRIES
-
-    legacy = db.execute(
-        "SELECT members FROM agent_instances WHERE agent_id = ?", (agent_id,)
-    ).fetchone()
-    if legacy is None:
-        return
-    members = json.loads(legacy["members"])
-    bound = {
-        f"{r['package']}.{r['member']}"
-        for r in db.execute(
-            "SELECT package, member FROM tool_bindings WHERE agent_id = ?", (agent_id,)
-        )
-    }
-    granted = {
-        f"{r['package']}.{r['member']}"
-        for r in db.execute(
-            "SELECT package, member FROM allowed_tool_grants WHERE agent_id = ?",
-            (agent_id,),
-        )
-    }
-    changed = False
-    for member in members:
-        axes = member.setdefault("axes", {"visible": True, "bind": False})
-        package = f"{member['namespace']}.{member['name']}"
-        member_name = member["member"].rsplit(".", 1)[-1]
-        full = f"{package}.{member_name}"
-        system = any(
-            entry.package == package and entry.member == member_name for entry in SYSTEM_ENTRIES
-        )
-        direct = member["type"] != "skill" and not system and member["member"] != "conversation"
-        wanted = full in bound if direct else full in granted
-        changed = changed or axes.get("bind") != wanted
-        axes["bind"] = wanted
-    if changed:
-        db.execute(
-            "UPDATE agent_instances SET members = ?, updated_at = ? WHERE agent_id = ?",
-            (json.dumps(members, ensure_ascii=False, sort_keys=True), _now(), agent_id),
-        )
 
 
 def delete_instance(db: sqlite3.Connection, agent_id: str) -> None:

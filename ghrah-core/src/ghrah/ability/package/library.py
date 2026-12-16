@@ -1,6 +1,7 @@
 """把 Ability 定义的可授予成员接到 Core 的授权和运行时。"""
 
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -218,6 +219,25 @@ class AbilityLibrary:
                 if ref == RECALL_CONTEXT
                 else None
             ),
+        )
+
+    def member_versions(self, package: str, member: str) -> list[str]:
+        """列出同一能力包中仍包含指定成员的全部版本，按新版本优先。"""
+        components = self._core.abilities.component_tools.versions()
+        rows = {**self._rows, **{(row.full_name, row.version): row for row in components}}
+        versions = [
+            version
+            for name, version in rows
+            if name == package
+            and self.template_candidate(ToolRef(package, version, member)) is not None
+        ]
+        return sorted(
+            set(versions),
+            key=lambda value: tuple(
+                (0, int(part)) if part.isdigit() else (1, part)
+                for part in re.split(r"(\d+)", value)
+            ),
+            reverse=True,
         )
 
     def member(self, ref: ToolRef) -> dict:

@@ -28,6 +28,7 @@ ABILITY_BIND = "project_agent_ability_bind"
 ABILITY_WRITES = {
     "project_agent_ability_grant": "ability_grant",
     "project_agent_ability_revoke": "ability_revoke",
+    "project_agent_ability_update_members": "ability_members_update",
     ABILITY_BIND: "ability_bind",
     "project_agent_ability_unbind": "ability_unbind",
 }

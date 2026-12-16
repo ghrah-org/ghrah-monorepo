@@ -388,6 +388,14 @@ export const styles = `
   gap: var(--ghrah-ui-space-text-4, 0.5em);
 }
 .subject-project .agent-ability-member-head h6 { margin: 0; font-size: var(--project-font-size-body); }
+.subject-project .agent-ability-version { display: inline-flex; align-items: center; gap: 0.4rem; }
+.subject-project .agent-ability-add {
+  display: grid; gap: var(--project-space-2); padding: var(--project-space-3);
+  border: var(--project-border-width) dashed var(--project-border); border-radius: var(--project-radius-md);
+}
+.subject-project .agent-ability-add-fields { display: flex; flex-wrap: wrap; align-items: end; gap: var(--project-space-2); }
+.subject-project .agent-ability-add-fields label { display: grid; gap: 0.25rem; min-inline-size: 9rem; }
+.subject-project .agent-ability-member-description { margin: 0; color: var(--project-muted); }
 .subject-project .project-agent-usage-options { display: flex; flex-wrap: wrap; gap: var(--project-space-2); align-items: end; }
 .subject-project .project-agent-usage-counts {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: var(--project-space-2);

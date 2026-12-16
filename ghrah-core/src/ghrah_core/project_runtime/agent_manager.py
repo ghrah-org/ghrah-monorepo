@@ -3,7 +3,6 @@
 from dataclasses import asdict
 from functools import partial
 
-from ghrah.ability.records import ToolRef
 from ghrah.agents.action_chain import init_id
 from ghrah.agents.scheduler import AgentScheduler
 from ghrah.chat.actor import MAX_REPLY_BYTES
@@ -391,20 +390,24 @@ class AgentManager:
         return ProviderResult(value, "NO_EFFECT")
 
     def abilities(self, *, agent_id: str, cursor: dict | None = None) -> ProviderResult:
-        """用现有能力目录和授权读面展示该 Agent 的能力。"""
+        """展示实例成员池的当前版本、可见与绑定状态。"""
         identifier(agent_id, "Agent 标识")
-        page = self._abilities.catalog_list(cursor=cursor).value
-        items = []
-        for member in page["items"]:
-            ref = ToolRef(member["package"], member["version"], member["member"])
-            access = self._abilities.inspect(agent_id=agent_id, ref=asdict(ref)).value
-            items.append({**member, **access})
-        return ProviderResult({**page, "items": items}, "NO_EFFECT")
+        result = self._abilities.list_instance_members(agent_id=agent_id)
+        return ProviderResult(result.value, result.reported_effect)
 
     def ability_write(self, action: str, /, *, agent_id: str, **arguments) -> ProviderResult:
-        """在确认项目归属后调用原有授权应用服务，保留效果回执。"""
+        """在确认项目归属后更新实例成员池或工具别名。"""
         identifier(agent_id, "Agent 标识")
-        result = self._abilities.invoke(action, {**arguments, "agent_id": agent_id})
+        if action == "project_agent_ability_grant":
+            result = self._abilities.set_member_bound(
+                agent_id=agent_id, ref=arguments["ref"], bind=True
+            )
+        elif action == "project_agent_ability_revoke":
+            result = self._abilities.set_member_bound(
+                agent_id=agent_id, ref=arguments["ref"], bind=False
+            )
+        else:
+            result = self._abilities.invoke(action, {**arguments, "agent_id": agent_id})
         return ProviderResult(
             {**result.value, "changed": result.reported_effect == "EFFECT_OCCURRED"},
             result.reported_effect,

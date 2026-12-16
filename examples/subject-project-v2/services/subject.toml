@@ -25,8 +25,8 @@ actions = [
     "project_agent_chain_branches",
     "project_agent_chain_history", "project_agent_chain_node",
     "project_agent_chain_topology", "project_agent_chain_turn", "project_agent_ability_list",
-    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_bind",
-    "project_agent_ability_unbind",
+    "project_agent_ability_grant", "project_agent_ability_revoke", "project_agent_ability_update_members",
+    "project_agent_ability_bind", "project_agent_ability_unbind",
     "project_agent_chain_fork", "project_agent_branch_configuration",
     "project_agent_branch_configure", "project_agent_branch_update", "project_agent_turn_pause", "project_agent_turn_resume",
     "project_agent_turn_abort", "project_agent_execution_configure", "project_agent_branch_compact",
@@ -151,6 +151,7 @@ project-agent-branch-compact = { method = "POST", path = "/api/subject/project/p
 project-agent-ability-list = { method = "POST", path = "/api/subject/project/project-agent-ability-list", action = "project_agent_ability_list", timeout_ms = 12000 }
 project-agent-ability-grant = { method = "POST", path = "/api/subject/project/project-agent-ability-grant", action = "project_agent_ability_grant", timeout_ms = 12000 }
 project-agent-ability-revoke = { method = "POST", path = "/api/subject/project/project-agent-ability-revoke", action = "project_agent_ability_revoke", timeout_ms = 12000 }
+project-agent-ability-update-members = { method = "POST", path = "/api/subject/project/project-agent-ability-update-members", action = "project_agent_ability_update_members", timeout_ms = 12000 }
 project-agent-ability-bind = { method = "POST", path = "/api/subject/project/project-agent-ability-bind", action = "project_agent_ability_bind", timeout_ms = 12000 }
 project-agent-ability-unbind = { method = "POST", path = "/api/subject/project/project-agent-ability-unbind", action = "project_agent_ability_unbind", timeout_ms = 12000 }
 workspace-agent-get = { method = "POST", path = "/api/subject/project/workspace-agent-get", action = "workspace_agent_get" }

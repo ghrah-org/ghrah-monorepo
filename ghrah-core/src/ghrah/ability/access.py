@@ -26,7 +26,8 @@ from ghrah.ability.records import (
 )
 from ghrah.ability.system_entries import SYSTEM_ENTRIES, generic_target, is_system_binding
 from ghrah.agents.directory import AgentRun, require_agent, require_run
-from ghrah.agents.instance_store import sync_instance_bindings
+from ghrah.agents.instance_membership import reconcile_instance_bindings
+from ghrah.agents.instance_store import read_instance_members, write_instance_members
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.retirement import require_live_agent
 from ghrah.agents.termination import TurnCompletion
@@ -179,7 +180,6 @@ class AbilityAccess:
             )
             if not allowed:
                 _remove_denied_bindings(db, agent_id)
-                sync_instance_bindings(db, agent_id)
             return changed
 
     def bindings(self, agent_id: str, ref: ToolRef) -> tuple[str, ...]:
@@ -313,10 +313,46 @@ class AbilityAccess:
             """,
             (uuid4().hex, agent_id, name, ref.package, ref.version, ref.member, agent_default),
         )
-        sync_instance_bindings(db, agent_id)
         return _bound_tool(
             db.execute(VISIBLE_TOOLS + " AND b.name = ?", (agent_id, name)).fetchone()
         )
+
+    def instance_member_snapshot(self, agent_id: str) -> list[dict]:
+        """读取该实例当前保存的完整成员池。"""
+        require_agent(self._db, agent_id)
+        return read_instance_members(self._db, agent_id) or []
+
+    def replace_instance_members(
+        self, agent_id: str, members: list[dict], bound_refs: Iterable[ToolRef]
+    ) -> bool:
+        """以实例成员池为准整体更新绑定、授权与默认工具投影。"""
+        desired = sorted(
+            set(bound_refs), key=lambda item: (item.package, item.version, item.member)
+        )
+        with transaction(self._db) as db:
+            require_agent(db, agent_id)
+            require_live_agent(db, agent_id)
+            for ref in desired:
+                require_member(db, ref)
+            before = read_instance_members(db, agent_id) or []
+            before_grants = {
+                (ref.package, ref.version, ref.member) for ref in self.granted_members(agent_id)
+            }
+            write_instance_members(db, agent_id, members)
+            db.execute("DELETE FROM ability_grants WHERE agent_id = ?", (agent_id,))
+            db.executemany(
+                """INSERT INTO ability_grants
+                   (agent_id, package, version, member, source, allowed)
+                   VALUES (?, ?, ?, ?, 'template', 1)""",
+                ((agent_id, ref.package, ref.version, ref.member) for ref in desired),
+            )
+            changed_binding = reconcile_instance_bindings(
+                db,
+                agent_id,
+                members,
+                lambda name, ref: self.bind_in_transaction(agent_id, name, ref, managed=False),
+            )
+            return before != members or before_grants != set(desired) or changed_binding
 
     def binding_snapshot(self, agent_id: str) -> dict:
         """读取 Agent 默认工具及用于批量更新的版本。"""
@@ -354,8 +390,6 @@ class AbilityAccess:
             ).rowcount
             == 1
         )
-        if removed:
-            sync_instance_bindings(self._db, agent_id)
         return removed
 
     def authorized_tools(
