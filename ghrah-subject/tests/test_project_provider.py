@@ -235,3 +235,11 @@ def test_template_member_options_contract_routes_and_grants_stay_aligned():
             )
         )
         assert set(TEMPLATE_ACTIONS) <= grants, path
+        catalog_grants = set().union(
+            *(
+                rule["actions"]
+                for rule in load(path)["access"]
+                if rule.get("subject") == "subject" and rule["resource"] == "core-abilities"
+            )
+        )
+        assert {"catalog_groups", "catalog_list"} <= catalog_grants, path
