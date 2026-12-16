@@ -1,4 +1,4 @@
-import { h, reactive, watch, type Ref } from "vue";
+import { h, reactive, watch, type Ref, type VNode } from "vue";
 import { t } from "./locale.ts";
 import type { Content, DesktopWindow, Instance, Operation } from "./topology.ts";
 
@@ -29,7 +29,7 @@ function label(tab: Content) {
 }
 
 function takeTab(app: Instance, win: DesktopWindow, send: Send, disabled: boolean) {
-  const candidates = app.contents.filter(c => c.source?.parent !== win.id);
+  const candidates = app.contents.filter(c => !c.loan && c.source?.parent !== win.id);
   if (!candidates.length) return null;
   const destination = { parent: win.id, slot: "tabs" } as const;
   return h("select", {
@@ -45,7 +45,7 @@ function takeTab(app: Instance, win: DesktopWindow, send: Send, disabled: boolea
       label(tab) + (tab.source ? "" : " · " + t.parked)))]);
 }
 
-export function tabBar(app: Instance, win: DesktopWindow, selected: Map<string, string>, send: Send, writable: boolean) {
+export function tabBar(app: Instance, win: DesktopWindow, selected: Map<string, string>, send: Send, writable: boolean, loanControl: VNode | null) {
   const index = win.tabs.findIndex(tab => tab.id === selected.get(win.id));
   const active = win.tabs[index];
   const before = win.tabs[index - 1];
@@ -64,5 +64,6 @@ export function tabBar(app: Instance, win: DesktopWindow, selected: Map<string, 
     }),
     active && button(t.split, "↗", { action: "split", target: active.id, source }),
     takeTab(app, win, send, !writable),
+    loanControl,
   ]);
 }

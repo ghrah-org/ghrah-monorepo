@@ -56,10 +56,51 @@ def _ownership(
     return NodeTree(root, (*entries, *(item.id for item in surfaces)), slots)
 
 
+@dataclass(frozen=True, slots=True)
+class Loan:
+    """一次接纳只对应一条外借边。原窗关闭后允许由所有者保管。"""
+
+    binding: str
+    surface: str
+    destination: Location
+    origin: Location | None
+
+
+def _check_loans(
+    tree: NodeTree, surfaces: Mapping[str, DesktopSurface], loans: tuple[Loan, ...]
+) -> None:
+    bindings = {tree.root, *surfaces, *(item.owner for item in surfaces.values())}
+    guests: set[str] = set()
+    for loan in loans:
+        if not loan.binding or loan.binding in bindings or loan.surface in guests:
+            raise ValueError("接纳标识或外借内容重复")
+        bindings.add(loan.binding)
+        guests.add(loan.surface)
+        if loan.destination.slot != "guest" or tree.parent_of(loan.surface) != loan.destination:
+            raise ValueError("接纳与挂载不一致")
+        if loan.origin is not None:
+            parent = surfaces.get(loan.origin.parent)
+            if (
+                loan.origin.slot != "tabs"
+                or parent is None
+                or parent.role is not Role.WINDOW
+                or parent.owner != surfaces[loan.surface].owner
+            ):
+                raise ValueError("归还位置必须是所有者的普通窗口")
+    for location, items in tree.slots.items():
+        if location.slot != "guest":
+            continue
+        host = surfaces.get(location.parent)
+        if host is None or host.role is not Role.WINDOW or len(items) != 1:
+            raise ValueError("仅普通窗口可以接纳单项外借内容")
+        if items[0] not in guests or surfaces[items[0]].owner == host.owner:
+            raise ValueError("跨实例挂载必须有唯一接纳")
+
+
 def _check_attachment(tree: NodeTree, surfaces: Mapping[str, DesktopSurface]) -> None:
     main = Location(tree.root, "main")
     for location, items in tree.slots.items():
-        if location == main:
+        if location == main or location.slot == "guest":
             continue
         parent = surfaces.get(location.parent)
         if parent is None or parent.role is Role.CONTENT:
@@ -85,6 +126,7 @@ class Topology:
     instances: tuple[ApplicationInstance, ...]
     surfaces: tuple[DesktopSurface, ...]
     slots: InitVar[Slots]
+    loans: tuple[Loan, ...] = ()
     ownership: NodeTree = field(init=False)
     attachment: NodeTree = field(init=False)
     by_id: Mapping[str, DesktopSurface] = field(init=False, repr=False, compare=False)
@@ -96,6 +138,8 @@ class Topology:
         index = {item.id: item for item in self.surfaces}
         attachment = NodeTree(self.root, tuple(index), slots)
         _check_attachment(attachment, index)
+        object.__setattr__(self, "loans", tuple(self.loans))
+        _check_loans(attachment, index, self.loans)
         object.__setattr__(self, "by_id", MappingProxyType(index))
         object.__setattr__(self, "ownership", ownership)
         object.__setattr__(self, "attachment", attachment)

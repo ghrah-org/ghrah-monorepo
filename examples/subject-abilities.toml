@@ -48,6 +48,7 @@ publish_web = true
 publish_catalog_list = true
 
 [settings.observer]
+desktop_lenders = ["subject"]
 web_root = "ghrah-observer-web/dist"
 style_root = "ghrah-web-style/dist"
 

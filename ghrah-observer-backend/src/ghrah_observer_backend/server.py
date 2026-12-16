@@ -38,7 +38,13 @@ async def _events(registry: Registry, request: web.Request) -> web.StreamRespons
     return response
 
 
-def application(registry: Registry, shell: Path, theme_css: Path | None = None) -> web.Application:
+def application(
+    registry: Registry,
+    shell: Path,
+    theme_css: Path | None = None,
+    *,
+    lenders: frozenset[str] = frozenset(),
+) -> web.Application:
     """提供 Web 壳、组件产物、目录和动态路由。"""
     app = web.Application(client_max_size=DEFAULT_REQUEST_BODY_BYTES)
     revalidate = {"Cache-Control": "no-cache"}
@@ -66,6 +72,9 @@ def application(registry: Registry, shell: Path, theme_css: Path | None = None) 
     app.router.add_get("/observer/desktop/v1", partial(serve_desktop, registry=registry))
     app.router.add_get(
         "/observer/desktop/v2", partial(serve_desktop, registry=registry, multi=True)
+    )
+    app.router.add_get(
+        "/observer/desktop/v3", partial(serve_desktop, registry=registry, lenders=lenders)
     )
     app.router.add_get("/desktop", index)
     app.router.add_get("/", index)

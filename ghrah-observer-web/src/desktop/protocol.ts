@@ -1,5 +1,6 @@
 import { validateDirectory, nodeKey, type DirectoryNode } from "../directory.ts";
 
+export const editor = "@editor";
 export const preferences = "@preferences";
 export type Action = "launch" | "show" | "close" | "exit";
 const errors = ["STALE_REVISION", "STALE_TARGET", "ALREADY_VISIBLE", "INVALID_COMMAND"] as const;
@@ -76,7 +77,7 @@ function validReceipt(value: unknown): value is NonNullable<Snapshot["receipt"]>
 }
 
 /** 目录与回执使用同一套校验，连接预先选定版本，禁止猜测或降级。 */
-export function envelope(data: string, schema: 1 | 2) {
+export function envelope(data: string, schema: 1 | 2 | 3) {
   let input: unknown;
   try {
     input = JSON.parse(data);
@@ -84,7 +85,8 @@ export function envelope(data: string, schema: 1 | 2) {
     return null;
   }
   const names = ["schema", "catalog", "revision", "directory", "apps", "receipt"];
-  if (schema === 2) names.push("desktop", "surfaces", "slots");
+  if (schema >= 2) names.push("desktop", "surfaces", "slots");
+  if (schema === 3) names.push("editor", "lenders", "loans");
   if (!fields(input, names) || input.schema !== schema || !counter(input.catalog)
     || !counter(input.revision) || !Array.isArray(input.apps)) return null;
   const nodes = readNodes(input.directory);

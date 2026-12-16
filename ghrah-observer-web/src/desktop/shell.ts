@@ -6,7 +6,10 @@ import { useEntries, type Entry } from "./entries.ts";
 import { application } from "./frame.ts";
 import { language, t } from "./locale.ts";
 import { usePreferences } from "./preferences.ts";
-import { activeNodes } from "./protocol.ts";
+import { TextEditor } from "./editor.ts";
+import { useLoans } from "./loans.ts";
+import type { ObserverOffer } from "../host-contract.ts";
+import { activeNodes, editor } from "./protocol.ts";
 import { useSession } from "./session.ts";
 import { useWindows } from "./windows.ts";
 import { useTabs } from "./tabs.ts";
@@ -26,7 +29,7 @@ function statusMessage(session: Session) {
   ]);
 }
 
-function useContent(session: Session) {
+function useContent(session: Session, loans: ReturnType<typeof useLoans>) {
   const base = createHost(session.api);
   const views = useViews(base, (node, retry) => retry
     ? h("div", { class: "obs-error", role: "alert" }, [
@@ -42,7 +45,13 @@ function useContent(session: Session) {
       contentId: { type: String, required: true },
     },
     setup(props) {
-      const host = Object.freeze({ ...base, contentId: props.contentId });
+      const host = Object.freeze({
+        ...base, contentId: props.contentId,
+        get borrowed() {
+          return session.snapshot.value?.windows.some(win => win.guest?.surface === props.contentId);
+        },
+        offer: (value: ObserverOffer) => loans.offer(props.contentId, value),
+      });
       return () => {
         const node = session.snapshot.value?.nodes.find(n => n.publication === props.entry);
         return node ? views.render(node, undefined, host) : null;
@@ -87,9 +96,11 @@ export const Desktop = defineComponent({
   setup() {
     const { session, wm, entries, controls, selected, windows } = useDesktop();
     const settings = usePreferences();
-    const Content = useContent(session);
+    const loans = useLoans(session);
+    const Content = useContent(session, loans);
     return () => {
       const list = entries.value;
+      const byWindow = new Map(windows.value.map(win => [win.id, win]));
       const byEntry = new Map(list.map(item => [item.key, item]));
       const active = list.find(item => item.frame && item.frame.id === wm.front.value);
       const connected = session.status.value === "connected";
@@ -102,13 +113,24 @@ export const Desktop = defineComponent({
           h("div", { id: "obs-parked", hidden: true, inert: true }),
           // 先更新所有窗口目标，再移动独立内容。移入新窗和归还时复用同一份组件状态。
           h(Fragment, windows.value.map(win =>
-            application(byEntry.get(win.entry)!, win, wm, selected, session.send, session.writable.value))),
+            application(byEntry.get(win.entry)!, win, wm, selected, session.send, session.writable.value,
+              !win.single && win.entry === editor ? loans.toolbar(win) : null))),
           h(Fragment, list.flatMap(item => item.app?.contents.map(tab => {
             const parent = tab.source?.parent;
-            const hidden = !parent || selected.get(parent) !== tab.id;
-            return h(Teleport, { key: tab.id, to: parent ? "#obs-slot-" + parent : "#obs-parked" }, [
+            const guest = parent ? byWindow.get(parent)?.guest : undefined;
+            const unavailable = !!tab.loan && !loans.recipient(tab.loan);
+            const hidden = tab.loan ? unavailable : !parent || selected.get(parent) !== tab.id;
+            const to = tab.loan ? "#obs-guest-" + tab.loan.destination.parent
+              : parent ? "#obs-slot-" + parent : "#obs-parked";
+            const view = item.node ? h(Content, { entry: item.key, contentId: tab.id })
+              : item.key === editor ? h(TextEditor, {
+                binding: guest?.binding, disabled: !session.writable.value,
+                quote: guest ? loans.quote(guest, tab.id, () => selected.get(guest.destination.parent)) : undefined,
+              }) : settings.render();
+            return h(Teleport, { key: tab.id, to }, [
+              unavailable && h("p", { class: "obs-empty", role: "status" }, t.withdrawn),
               h("div", { class: "obs-view", "data-content": tab.id, hidden, inert: hidden },
-                [item.node ? h(Content, { entry: item.key, contentId: tab.id }) : settings.render()]),
+                [view]),
             ]);
           }) ?? [])),
         ]),

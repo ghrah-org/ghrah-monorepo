@@ -272,14 +272,15 @@ export default defineComponent({
                 host, scope: roomScope, historyArchiveTarget: detailsOpen ? historyArchiveTarget.value : null,
               }, {
                 composer: (scope: ProjectComposerScope) => h(ProjectComposer, {
-                  host, scope, branchSelectionEnabled: viewed.agent_branch_read,
+                  host, scope, branchSelectionEnabled: viewed.agent_branch_read, roomName: shownRoom?.name,
                 }),
               })]
             : slots.room?.({ ...roomScope }))
         : null;
       const visual = appearance.view.value;
       return h("section", {
-        class: "subject-project", "aria-label": "Project 管理",
+        class: "subject-project", "aria-label": host.borrowed ? "Room" : "Project 管理",
+        "data-borrowed": host.borrowed ? "" : undefined,
         "data-ghrah-color-mode": visual.mode === "system" ? undefined : visual.mode,
         "data-ghrah-text-scale": visual.text_scale === 100 ? undefined : "",
         style: { "--ghrah-text-scale": visual.text_scale / 100 },

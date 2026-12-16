@@ -284,3 +284,145 @@ test("两个内容打开同一 Room，草稿独立且拆窗后分别保留", asy
     await expect(attachments).toHaveCount(1);
   });
 });
+
+test("编辑器借还真实 Room，关来源窗后继续输入并按原内容恢复", async ({ page, request }) => {
+  await withDesktop(page, "chat", async ({ url }) => {
+    const api = url + "/api/subject/project/";
+    const project = await request.post(api + "project-create", { data: { request_id: "p", name: "协作项目" } });
+    const { project_id } = await project.json();
+    const room = await request.post(api + "room-create", {
+      data: { request_id: "r", name: "开发讨论", project_id },
+    });
+    const { room_id } = await room.json();
+    const template = await request.post(url + "/api/subject/agent-templates/create", {
+      data: { request_id: "t", config: { namespace: "test", name: "writer" } },
+    });
+    const agent = await request.post(api + "project-agent-create", {
+      data: { request_id: "a", project_id, name: "助手", template_id: (await template.json()).template_id,
+        template_revision: 1, abilities: [] },
+    });
+    const { agent_id } = await agent.json();
+    await expect(await request.post(api + "room-member-add", {
+      data: { project_id, room_id, agent_id, expected_revision: 0 },
+    })).toBeOK();
+    await dock(page, "Subject").click();
+    const source = page.locator('.obs-window[aria-label="Subject"]');
+    const editor = page.locator('.obs-window[aria-label="文本编辑器"]');
+    await source.getByRole("button", { name: "协作项目", exact: true }).click();
+    await source.locator(".room-list-row").filter({ hasText: "开发讨论" }).click();
+    const input = page.getByLabel("消息", { exact: true });
+    await input.fill("原稿");
+    const recipient = page.getByRole("combobox", { name: "收件 Agent" });
+    await recipient.selectOption(agent_id);
+    const original = await input.elementHandle();
+    const tab = (await source.locator(".obs-view").getAttribute("data-content"))!;
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    await page.route("**/attachment-upload?*", async route => {
+      started.resolve();
+      await gate.promise;
+      await route.continue();
+    }, { times: 1 });
+    const upload = page.waitForResponse(r => r.url().includes("/attachment-upload?"));
+    await source.locator('.project-chat-host input[type="file"]').setInputFiles({
+      name: "演示.txt", mimeType: "text/plain", buffer: Buffer.from("demo"),
+    });
+    await started.promise;
+    await dock(page, "文本编辑器").click();
+    const borrow = editor.getByRole("combobox", { name: "借入标签" });
+    await expect(borrow).toContainText("开发讨论");
+    await borrow.selectOption(tab);
+    const guest = editor.getByRole("complementary", { name: "借入内容" });
+    await expect(guest.getByLabel("消息", { exact: true })).toHaveValue("原稿");
+    await expect(guest.locator(".project-navigation")).toBeHidden();
+    await expect(recipient).toHaveValue(agent_id);
+    gate.resolve();
+    expect((await upload).ok()).toBe(true);
+    await expect(guest.locator(".room-draft-attachment")).toHaveCount(1);
+    const text = editor.getByRole("textbox", { name: "本地文本" });
+    await text.fill("前缀示例代码\n第二行后缀");
+    await text.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 10));
+    await editor.getByRole("button", { name: "引用选区到草稿" }).click();
+    await expect(input).toHaveValue("原稿\n\n> 示例代码\n> 第二行");
+    await page.screenshot({ path: test.info().outputPath("paired.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(input).toBeInViewport();
+    await expect(text).toBeInViewport();
+    expect((await guest.boundingBox())!.y).toBeGreaterThan((await text.boundingBox())!.y);
+    await page.screenshot({ path: test.info().outputPath("paired-narrow.png") });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await editor.getByRole("button", { name: "归还标签" }).click();
+    await expect(source.getByLabel("消息", { exact: true })).toBeVisible();
+    await borrow.selectOption(tab);
+    await expect(guest).toBeVisible();
+    await dock(page, "Subject").click();
+    await source.getByRole("button", { name: "关闭窗口" }).click();
+    await input.fill("关窗后续写");
+    await editor.getByRole("button", { name: "关闭窗口" }).click();
+    await expect(input).toBeHidden();
+    await dock(page, "Subject").click();
+    await expect(input).toHaveValue("关窗后续写");
+    await expect(recipient).toHaveValue(agent_id);
+    expect(await input.evaluate((el, old) => el === old, original)).toBe(true);
+    await expect(source.locator(".room-draft-attachment")).toHaveCount(1);
+    await dock(page, "文本编辑器").click();
+    await expect(text).toHaveValue("前缀示例代码\n第二行后缀");
+    await borrow.selectOption(tab);
+    await expect(guest).toBeVisible();
+    const tray = page.getByRole("button", { name: "应用程序托盘" });
+    await tray.click();
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "退出 文本编辑器" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(source.getByLabel("消息", { exact: true })).toHaveValue("关窗后续写");
+    await dock(page, "文本编辑器").click();
+    await expect(text).toHaveValue("");
+    await text.fill("保留编辑器");
+    await borrow.selectOption(tab);
+    await expect(guest).toBeVisible();
+    await tray.click();
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "退出 Subject" }).click();
+    await expect(guest).toHaveCount(0);
+    await expect(input).toHaveCount(0);
+    await expect(text).toHaveValue("保留编辑器");
+  });
+});
+
+test("来源服务撤回会移除借入项，重新发布不会接管旧绑定", async ({ page, request }) => {
+  await withDesktop(page, "chat", async ({ url, control }) => {
+    const api = url + "/api/subject/project/";
+    const project = await request.post(api + "project-create", { data: { request_id: "p", name: "重启项目" } });
+    const { project_id } = await project.json();
+    await expect(await request.post(api + "room-create", {
+      data: { request_id: "r", name: "撤回测试", project_id },
+    })).toBeOK();
+    await dock(page, "Subject").click();
+    await page.getByRole("button", { name: "重启项目", exact: true }).click();
+    await page.locator(".room-list-row").filter({ hasText: "撤回测试" }).click();
+    await page.getByLabel("消息", { exact: true }).fill("不会交给下一次发布");
+    await dock(page, "文本编辑器").click();
+    const text = page.getByRole("textbox", { name: "本地文本" });
+    await text.fill("编辑器独立存活");
+    const borrow = page.getByRole("combobox", { name: "借入标签" });
+    await borrow.selectOption({ label: "撤回测试 · 标签 1" });
+    const guest = page.getByRole("complementary", { name: "借入内容" });
+    await expect(guest).toBeVisible();
+    const dependents = [
+      "subject-agent-templates", "subject-settings", "subject-instance-settings",
+      "subject-navigation", "subject-agent-manager",
+    ];
+    for (const service of dependents) await control("stop", service);
+    await expect(guest.getByLabel("消息", { exact: true })).toHaveValue("不会交给下一次发布");
+    await control("stop", "subject");
+    await expect(dock(page, "Subject")).toHaveCount(0);
+    await expect(guest).toHaveCount(0);
+    await expect(borrow).toBeDisabled();
+    await control("start", "subject");
+    for (const service of dependents.toReversed()) await control("start", service);
+    await expect(dock(page, "Subject")).toBeEnabled();
+    await expect(guest).toHaveCount(0);
+    await expect(borrow).toBeDisabled();
+    await expect(text).toHaveValue("编辑器独立存活");
+  });
+});

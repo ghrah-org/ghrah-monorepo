@@ -1,4 +1,4 @@
-import { h } from "vue";
+import { h, type VNode } from "vue";
 import { icon } from "./art.ts";
 import { badge } from "./badge.ts";
 import type { Entry } from "./entries.ts";
@@ -34,7 +34,7 @@ function titlebar(item: Entry, frame: Frame, wm: Windows, send: Send, writable: 
 
 /** 外框以窗口为键，内容由桌面保管，关闭或合并外框不会卸载内容。 */
 export function application(item: Entry, win: DesktopWindow, wm: Windows, selected: Map<string, string>,
-  send: Send, writable: boolean) {
+  send: Send, writable: boolean, loanControl: VNode | null) {
   const frame = wm.lookup(win.id);
   if (!frame) return null;
   const hidden = frame.minimized;
@@ -46,9 +46,12 @@ export function application(item: Entry, win: DesktopWindow, wm: Windows, select
     onFocusin: () => { if (!hidden) wm.raise(frame.id); },
   }, [
     titlebar(item, frame, wm, send, writable),
-    !win.single && tabBar(item.app!, win, selected, send, writable),
-    h("div", { class: "obs-content", id: "obs-slot-" + win.id },
-      win.tabs.length ? [] : [h("p", { class: "obs-empty" }, t.emptyWindow)]),
+    !win.single && tabBar(item.app!, win, selected, send, writable, loanControl),
+    h("div", { class: ["obs-panes", { paired: !!win.guest }] }, [
+      h("div", { class: "obs-content", id: "obs-slot-" + win.id },
+        win.tabs.length ? [] : [h("p", { class: "obs-empty" }, t.emptyWindow)]),
+      win.guest && h("aside", { class: "obs-content", "aria-label": t.guest, id: "obs-guest-" + win.id }),
+    ]),
     !frame.maximized && h("div", { class: "obs-grip",
       onPointerdown: (event: PointerEvent) => wm.gesture(event, frame.id, true) }),
   ]);

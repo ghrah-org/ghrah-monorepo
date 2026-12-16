@@ -66,6 +66,7 @@ export default defineComponent({
     host: { type: Object as PropType<ObserverHost>, required: true },
     scope: { type: Object as PropType<ProjectComposerScope>, required: true },
     branchSelectionEnabled: Boolean,
+    roomName: String,
   },
   setup(props) {
     const { projectId, roomId } = props.scope;
@@ -247,8 +248,22 @@ export default defineComponent({
       }
     }
 
-    onMounted(() => { void readMembers(); });
+    let withdraw: (() => void) | undefined;
+    onMounted(() => {
+      void readMembers();
+      withdraw = props.host.offer?.({
+        get title() { return props.roomName || "Room"; },
+        appendQuote(text) {
+          if (lifetime.signal.aborted || !props.host.borrowed || props.scope.readOnly || sending.value
+            || attempt.value || props.scope.projectId !== projectId || props.scope.roomId !== roomId) return false;
+          const quote = text.split(/\r?\n/).map(line => "> " + line).join("\n");
+          draft.value += (draft.value ? "\n\n" : "") + quote;
+          return true;
+        },
+      });
+    });
     onUnmounted(() => {
+      withdraw?.();
       lifetime.abort();
       memberRequest?.abort();
     });

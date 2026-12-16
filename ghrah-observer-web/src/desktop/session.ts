@@ -12,7 +12,7 @@ interface Notice {
 
 /** 一个连接只接收本次会话的完整快照，不重放未确认命令。 */
 export function useSession(confirmRestart: () => boolean) {
-  const url = new URL("/observer/desktop/v2", location.href);
+  const url = new URL("/observer/desktop/v3", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const { api, status, report } = connection(url.href, connect, disconnect);
   const snapshot = shallowRef<DesktopSnapshot>();
@@ -23,7 +23,7 @@ export function useSession(confirmRestart: () => boolean) {
   let sequence = 0;
 
   function receive(data: string) {
-    const next = decodeTopology(data);
+    const next = decodeTopology(data, 3);
     const previous = status.value === "connected" ? snapshot.value : undefined;
     if (!next || !accepts(previous, next, pending.value?.request)) {
       disconnect();

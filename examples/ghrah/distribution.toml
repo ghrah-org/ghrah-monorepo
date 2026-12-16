@@ -132,6 +132,7 @@ core-abilities = "core-abilities"
 subject = "subject"
 
 [settings.observer]
+desktop_lenders = ["subject"]
 port = 4112
 
 [settings.subject]

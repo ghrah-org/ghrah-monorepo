@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""按连接选择桌面协议。两版命令都只写入同一个桌面模型。"""
+"""按连接选择桌面协议。各版命令共用一个桌面模型。"""
 
 import json
 from dataclasses import asdict, dataclass
 from typing import TypeGuard
 
-from .changes import Create, MoveContent, SplitContent
+from .changes import Create, Lend, MoveContent, Return, SplitContent
 from .state import Action, Command, Desktop, Snapshot
 from .tree import Location
 
@@ -52,18 +52,35 @@ def _operation(name: str, args: dict[str, object]) -> Action | Create | SplitCon
     return Action(name)
 
 
-def _decode(data: dict[str, object], multi: bool) -> Command:
+def _loan_operation(name: str, args: dict[str, object]) -> Lend | Return:
+    if (
+        name == "lend"
+        and args.keys() == {"source", "destination", "expectedOccupant"}
+        and args["expectedOccupant"] is None
+    ):
+        return Lend(_location(args["source"]), _location(args["destination"]))
+    if name == "return" and args.keys() == {"binding"} and isinstance(args["binding"], str):
+        return Return(args["binding"])
+    raise ValueError
+
+
+def _decode(data: dict[str, object], multi: bool, loans: bool) -> Command:
     catalog, revision = data.pop("catalog"), data.pop("revision")
     name, target = data.pop("action"), data.pop("target")
     if not _counter(catalog) or not _counter(revision):
         raise ValueError
     if not isinstance(name, str) or not isinstance(target, str) or (not multi and data):
         raise ValueError
-    action = _operation(name, data) if multi else Action(name)
+    if loans and name in ("lend", "return"):
+        action = _loan_operation(name, data)
+    else:
+        action = _operation(name, data) if multi else Action(name)
     return Command(catalog, revision, action, target)
 
 
-def dispatch(desktop: Desktop, message: str, *, multi: bool = False) -> Receipt:
+def dispatch(
+    desktop: Desktop, message: str, *, multi: bool = False, loans: bool = False
+) -> Receipt:
     """拒绝未协商的操作和额外字段。多窗命令必须绑定当前桌面。"""
     try:
         data = json.loads(message)
@@ -72,13 +89,13 @@ def dispatch(desktop: Desktop, message: str, *, multi: bool = False) -> Receipt:
     if not isinstance(data, dict) or not _counter(request := data.pop("request", None)):
         return Receipt(None, "INVALID_COMMAND")
     try:
-        if multi:
+        if multi or loans:
             root = data.pop("desktop")
             if not isinstance(root, str):
                 raise ValueError
             if root != desktop.snapshot().topology.root:
                 return Receipt(request, "STALE_TARGET")
-        command = _decode(data, multi)
+        command = _decode(data, multi or loans, loans)
     except KeyError, ValueError:
         return Receipt(request, "INVALID_COMMAND")
     return Receipt(request, desktop.execute(command))
@@ -100,7 +117,7 @@ def _structure(snapshot: Snapshot) -> dict[str, object]:
 
 
 def encode(
-    snapshot: Snapshot, receipt: Receipt | None = None, *, multi: bool = False
+    snapshot: Snapshot, receipt: Receipt | None = None, *, multi: bool = False, loans: bool = False
 ) -> dict[str, object]:
     """用同一修订的目录和实例编码通知或命令结果。"""
     result: dict[str, object] = {
@@ -108,8 +125,17 @@ def encode(
         "directory": snapshot.catalog.directory(desktop=True),
         "revision": snapshot.revision,
     }
-    if multi:
+    if loans or multi:
         result.update(_structure(snapshot))
+        if loans:
+            result.update(
+                schema=3,
+                editor=bool(snapshot.lenders),
+                lenders=sorted(source for source, _ in snapshot.allowed),
+                loans=[asdict(loan) for loan in snapshot.topology.loans],
+            )
+        elif snapshot.topology.loans or snapshot.lenders:
+            raise ValueError("桌面 v2 无法表达接纳")
     else:
         result.update(schema=1, apps=[asdict(app) for app in snapshot.apps])
     if receipt is not None:

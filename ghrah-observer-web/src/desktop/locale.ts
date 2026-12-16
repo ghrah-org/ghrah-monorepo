@@ -1,5 +1,9 @@
 /** 桌面文案由宿主选择，业务构件仍使用自己的语言资源。 */
 export const zh = {
+  withdrawn: "来源内容已变更，请归还标签后重新选择。",
+  editor: "文本编辑器", lend: "借入标签", return: "归还标签", quote: "引用选区到草稿",
+  text: "本地文本", textHint: "在此输入或粘贴文本。内容仅保留到退出应用。", noOffers: "先在来源应用打开可借出的标签",
+  inserted: "已追加到草稿", rejected: "当前草稿无法接收选区", guest: "借入内容",
   desktop: "桌面", settings: "桌面设置", shortcuts: "桌面快捷方式", launcher: "程序启动器",
   search: "搜索应用", noMatch: "没有匹配的应用", tray: "应用程序托盘",
   running: "运行中的应用", empty: "暂无运行中的应用", background: "后台运行",
@@ -25,6 +29,10 @@ export const zh = {
 };
 
 export const en: typeof zh = {
+  withdrawn: "The source changed. Return the tab and choose again.",
+  editor: "Text editor", lend: "Borrow tab", return: "Return tab", quote: "Quote selection in draft",
+  text: "Local text", textHint: "Type or paste here. Text lasts until you quit the app.", noOffers: "Open a shareable tab in its app first",
+  inserted: "Added to draft", rejected: "The draft cannot accept this selection", guest: "Borrowed content",
   desktop: "Desktop", settings: "Desktop settings", shortcuts: "Desktop shortcuts", launcher: "Launcher",
   search: "Search apps", noMatch: "No matching apps", tray: "Application tray",
   running: "Running apps", empty: "No apps running", background: "In background",

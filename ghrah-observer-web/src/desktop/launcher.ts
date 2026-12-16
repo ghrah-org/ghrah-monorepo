@@ -3,7 +3,6 @@ import { icon } from "./art.ts";
 import { t } from "./locale.ts";
 import type { Entry, Actions } from "./entries.ts";
 import { badge } from "./badge.ts";
-import { preferences } from "./protocol.ts";
 
 export function useLauncher(actions: Actions, dismiss: () => void) {
   const query = ref("");
@@ -25,7 +24,7 @@ export function useLauncher(actions: Actions, dismiss: () => void) {
 
   function launcherItem(item: Entry) {
     // 偏好按入口名保存，启动命令始终使用当前发布标识。
-    const name = item.node?.id ?? preferences;
+    const name = item.node?.id ?? item.key;
     const pinned = !unpinned.has(name);
     const label = (pinned ? t.unpin : t.pin) + item.title;
     return h("div", { key: item.key }, [
@@ -56,6 +55,6 @@ export function useLauncher(actions: Actions, dismiss: () => void) {
   }
 
   return { render: launcher, shortcut, focus,
-    pinned: (item: Entry) => !!item.app || !unpinned.has(item.node?.id ?? preferences),
+    pinned: (item: Entry) => !!item.app || !unpinned.has(item.node?.id ?? item.key),
   };
 }

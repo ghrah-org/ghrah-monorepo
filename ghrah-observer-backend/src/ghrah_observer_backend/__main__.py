@@ -48,7 +48,13 @@ async def run() -> None:
         registry = Registry(
             worker.caller, assets, config.get("placements"), config.get("observer_publications")
         )
-        runner = web.AppRunner(application(registry, shell, theme_css), shutdown_timeout=0.25)
+        lenders = config.get("desktop_lenders", [])
+        if not isinstance(lenders, list) or any(
+            not isinstance(key, str) or key not in assets for key in lenders
+        ):
+            raise ValueError("desktop_lenders 必须为已配置的构件名称列表")
+        app = application(registry, shell, theme_css, lenders=frozenset(lenders))
+        runner = web.AppRunner(app, shutdown_timeout=0.25)
         await runner.setup()
         try:
             await web.TCPSite(runner, "127.0.0.1", config.get("port", 0)).start()

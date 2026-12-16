@@ -914,4 +914,9 @@ export const styles = `
 .subject-project .project-panel[aria-label="Room 管理"] .room-editor:has(> p) > button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--project-highlight) 10%, transparent);
 }
+
+.subject-project[data-borrowed] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.subject-project[data-borrowed] > :is(.project-rail, .project-navigation, .project-profile),
+.subject-project[data-borrowed] .project-workspace-bar { display: none; }
+.subject-project[data-borrowed] > .project-workspace { grid-area: 1 / 1; grid-template-rows: minmax(0, 1fr); margin: 0; border: none; border-radius: 0; }
 `;

@@ -1,11 +1,20 @@
-import { envelope, fields, identity, type Action, type Snapshot } from "./protocol.ts";
+import { editor, envelope, preferences, fields, identity, type Action, type Snapshot } from "./protocol.ts";
 
 export interface Location {
   readonly parent: string;
   readonly slot: "tabs" | "content";
 }
 
+export interface Loan {
+  readonly surface: string;
+  readonly binding: string;
+  readonly destination: { parent: string; slot: "guest" };
+  readonly origin: Location | null;
+}
+
 export type Operation =
+  | { action: "lend"; target: string; source: Location; destination: Loan["destination"]; expectedOccupant: null }
+  | { action: "return"; target: string; binding: string }
   | { action: Action | "newWindow" | "newTab"; target: string }
   | { action: "split"; target: string; source: Location }
   | { action: "move"; target: string; source: Location | null; destination: Location; before: string | null };
@@ -13,6 +22,7 @@ export type Operation =
 export interface Content {
   readonly id: string;
   readonly number: number;
+  readonly loan?: Loan;
   readonly source: Location | null;
 }
 
@@ -20,6 +30,7 @@ export interface DesktopWindow {
   readonly entry: string;
   readonly id: string;
   readonly single: boolean;
+  readonly guest?: Loan;
   readonly tabs: readonly Content[];
 }
 
@@ -32,6 +43,8 @@ export interface Instance {
 
 export interface DesktopSnapshot extends Omit<Snapshot, "apps"> {
   readonly desktop: string;
+  readonly editor: boolean;
+  readonly lenders: readonly string[];
   readonly windows: readonly DesktopWindow[];
   readonly apps: readonly Instance[];
 }
@@ -65,13 +78,44 @@ function surfacesOf(items: unknown[], apps: Map<string, Owner>, ids: Set<string>
   return surfaces;
 }
 
-// 每种父角色仅声明一个槽。窗口只在桌面顶层，内容只在同一实例的窗口或暂未挂载。
-function attachments(slots: unknown[], root: string, surfaces: Map<string, Surface>) {
+function readLoans(rows: unknown[], items: Map<string, Surface>, lenders: Set<string>, ids: Set<string>) {
+  const loans = new Map<string, Loan>();
+  for (const row of rows) {
+    if (!fields(row, ["surface", "binding", "destination", "origin"])) return null;
+    const { surface, binding, destination, origin } = row;
+    if (!identity(surface) || loans.has(surface) || !identity(binding) || ids.has(binding)) return null;
+    const item = items.get(surface);
+    if (item?.role !== "content/v1" || !lenders.has(item.owner.entry)) return null;
+    if (!fields(destination, ["parent", "slot"]) || destination.slot !== "guest"
+      || !identity(destination.parent)) return null;
+    const host = items.get(destination.parent);
+    if (host?.role !== "window/v1" || host.owner.entry !== editor) return null;
+    let home: Location | null = null;
+    if (origin !== null) {
+      if (!fields(origin, ["parent", "slot"]) || origin.slot !== "tabs" || !identity(origin.parent)) return null;
+      const parent = items.get(origin.parent);
+      if (parent?.role !== "window/v1" || parent.owner !== item.owner) return null;
+      home = { parent: origin.parent, slot: "tabs" };
+    }
+    ids.add(binding);
+    loans.set(surface, { surface, binding, origin: home, destination: { parent: destination.parent, slot: "guest" } });
+  }
+  return loans;
+}
+
+function attachments(slots: unknown[], root: string, surfaces: Map<string, Surface>, loans: Map<string, Loan>) {
   const children = new Map<string, string[]>();
   const locations = new Map<string, Location | null>();
+  const guests = new Map<string, Loan>();
   for (const row of slots) {
-    if (!fields(row, ["parent", "slot", "children"]) || !identity(row.parent)
-      || children.has(row.parent) || !Array.isArray(row.children)) return null;
+    if (!fields(row, ["parent", "slot", "children"]) || !identity(row.parent) || !Array.isArray(row.children)) return null;
+    if (row.slot === "guest") {
+      const loan = loans.get(row.children[0]);
+      if (row.children.length !== 1 || guests.has(row.parent) || loan?.destination.parent !== row.parent) return null;
+      guests.set(row.parent, loan);
+      continue;
+    }
+    if (children.has(row.parent)) return null;
     const parent = surfaces.get(row.parent);
     const top = row.parent === root;
     if (!top && (!parent || parent.role === "content/v1")) return null;
@@ -79,27 +123,41 @@ function attachments(slots: unknown[], root: string, surfaces: Map<string, Surfa
     if (row.slot !== (top ? "main" : slot)) return null;
     for (const id of row.children) {
       const child = surfaces.get(id);
-      if (!child || locations.has(id) || top === (child.role === "content/v1")) return null;
+      if (!child || locations.has(id) || loans.has(id) || top === (child.role === "content/v1")) return null;
       if (!top && child.owner !== parent?.owner) return null;
       locations.set(id, top ? null : { parent: row.parent, slot });
     }
     children.set(row.parent, row.children);
   }
-  return { children, locations };
+  return guests.size === loans.size ? { children, locations, guests } : null;
 }
 
 /** 先验证整个快照，再派生窗口、标签与未挂载内容。几何和焦点不随结构快照传输。 */
-export function decodeTopology(data: string): DesktopSnapshot | null {
-  const decoded = envelope(data, 2);
+export function decodeTopology(data: string, schema: 2 | 3 = 2): DesktopSnapshot | null {
+  const decoded = envelope(data, schema);
   if (!decoded) return null;
   const { desktop, surfaces, slots } = decoded.input;
   if (!identity(desktop) || !Array.isArray(surfaces) || !Array.isArray(slots)) return null;
+  const enabled = schema === 3 && decoded.input.editor;
+  const lenders = new Set<string>();
+  const rows = schema === 3 ? decoded.input.loans : [];
+  if (typeof enabled !== "boolean" || !Array.isArray(rows)) return null;
+  if (schema === 3) {
+    if (!Array.isArray(decoded.input.lenders)) return null;
+    for (const key of decoded.input.lenders) {
+      if (!enabled || typeof key !== "string" || key === preferences || !decoded.entries.has(key) || lenders.has(key)) return null;
+      lenders.add(key);
+    }
+    if (enabled) decoded.entries.add(editor);
+  }
   const ids = new Set([desktop]);
   const apps = owners(decoded.apps, decoded.entries, ids);
   if (!apps) return null;
   const items = surfacesOf(surfaces, apps, ids);
   if (!items) return null;
-  const tree = attachments(slots, desktop, items);
+  const loans = readLoans(rows, items, lenders, ids);
+  if (!loans) return null;
+  const tree = attachments(slots, desktop, items, loans);
   if (!tree) return null;
   const contents = new Map<string, Content>();
   for (const [id, { owner, role }] of items) {
@@ -107,7 +165,7 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
       if (!tree.locations.has(id)) return null;
       continue;
     }
-    const content = { id, number: owner.contents.length + 1, source: tree.locations.get(id) ?? null };
+    const content = { id, loan: loans.get(id), number: owner.contents.length + 1, source: tree.locations.get(id) ?? null };
     contents.set(id, content);
     owner.contents.push(content);
   }
@@ -117,9 +175,9 @@ export function decodeTopology(data: string): DesktopSnapshot | null {
     const tabs = (tree.children.get(id) ?? []).map(key => contents.get(key)!);
     const single = role === "single-window/v1";
     if (single && tabs.length !== 1) return null;
-    const win = { id, entry: owner.entry, single, tabs };
+    const win = { id, guest: tree.guests.get(id), entry: owner.entry, single, tabs };
     windows.push(win);
     owner.windows.push(win);
   }
-  return { ...decoded.base, desktop, windows, apps: Array.from(apps.values()) };
+  return { ...decoded.base, desktop, windows, editor: enabled, lenders: [...lenders], apps: Array.from(apps.values()) };
 }

@@ -148,6 +148,7 @@
   position: absolute;
   display: grid;
   grid-template-rows: 36px minmax(0, 1fr);
+  container: obs-window / inline-size;
   box-sizing: border-box;
   overflow: hidden;
   max-width: 100%;
@@ -229,3 +230,21 @@
   transform: rotate(32deg);
 }
 .obs-pin[aria-pressed=true] svg { fill: #a0efe6; color: #a0efe6; }
+
+.obs-panes { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.obs-panes.paired { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.obs-panes > aside { border-inline-start: 1px solid var(--ghrah-ui-color-border, GrayText); }
+.obs-editor { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.obs-editor > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
+.obs-editor span { margin-inline-start: auto; font-size: 12px; }
+.obs-editor button { border: none; border-radius: 6px; background: var(--ghrah-ui-color-highlight, #5b6ee1); color: white; padding: 6px 10px; cursor: pointer; }
+.obs-editor button:disabled { opacity: .55; cursor: default; }
+.obs-editor textarea { resize: none; padding: 16px; font: 14px/1.6 monospace; color: inherit; background: var(--ghrah-ui-color-canvas, Canvas); border: 0; }
+@container obs-window (width < 760px) {
+  .obs-panes.paired { grid-template: minmax(0, 1fr) minmax(0, 3fr) / minmax(0, 1fr); }
+  .obs-panes > aside { border-inline-start: none; border-block-start: 1px solid var(--ghrah-ui-color-border, GrayText); }
+  .obs-editor textarea { padding-block: 8px; min-height: 0; }
+  .obs-tabs { overflow-x: auto; scrollbar-width: thin; }
+  .obs-tabs > div { min-width: 54px; }
+  .obs-tabs > button { max-width: 42%; overflow: hidden; }
+}

@@ -6,10 +6,11 @@ from enum import StrEnum
 from uuid import uuid4
 
 from ..catalog import Catalog
-from .changes import Candidate, Create, MoveContent, SplitContent, StaleTargetError
+from .changes import Candidate, Create, Lend, MoveContent, Return, SplitContent, StaleTargetError
 from .topology import ApplicationInstance, Role, Topology
 
 PREFERENCES = "@preferences"
+EDITOR = "@editor"
 
 
 class Action(StrEnum):
@@ -35,7 +36,7 @@ class Command:
 
     catalog: int
     revision: int
-    action: Action | Create | MoveContent | SplitContent
+    action: Action | Create | MoveContent | SplitContent | Lend | Return
     target: str
 
 
@@ -55,10 +56,34 @@ class Snapshot:
     catalog: Catalog
     revision: int
     topology: Topology
+    lenders: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if self.topology.loans:
+            allowed = self.allowed
+            surfaces = self.topology.by_id
+            for loan in self.topology.loans:
+                pair = (
+                    surfaces[loan.surface].publication,
+                    surfaces[loan.destination.parent].publication,
+                )
+                if pair not in allowed:
+                    raise ValueError("快照包含未经本次目录允许的接纳关系")
+
+    @property
+    def allowed(self) -> frozenset[tuple[str, str]]:
+        """将发行版允许的来源绑定到本次目录中的精确根发布。"""
+        return frozenset(
+            (n.publication, EDITOR)
+            for n in self.catalog.nodes
+            if n.parent is None and n.component in self.lenders
+        )
 
     @property
     def apps(self) -> tuple[Application, ...]:
         """只投影 v1 可表示的单内容实例，禁止悄悄截掉多窗或额外内容。"""
+        if self.topology.loans or self.lenders:
+            raise ValueError("桌面 v1 无法表达借还")
         return tuple(self._project(app) for app in self.topology.instances)
 
     def _project(self, app: ApplicationInstance) -> Application:
@@ -72,15 +97,18 @@ class Snapshot:
         return Application(app.entry, app.id, window)
 
 
-def _available(catalog: Catalog) -> set[str]:
-    return {node.publication for node in catalog.nodes if node.parent is None} | {PREFERENCES}
+def _available(catalog: Catalog, lenders: frozenset[str]) -> set[str]:
+    entries = {node.publication for node in catalog.nodes if node.parent is None} | {PREFERENCES}
+    if lenders:
+        entries.add(EDITOR)
+    return entries
 
 
 class Desktop:
     """每连接一张桌面，命令和目录撤回共用同一份已提交快照。"""
 
-    def __init__(self, catalog: Catalog) -> None:
-        self._snapshot = Snapshot(catalog, 0, Topology(uuid4().hex, (), (), {}))
+    def __init__(self, catalog: Catalog, *, lenders: frozenset[str] = frozenset()) -> None:
+        self._snapshot = Snapshot(catalog, 0, Topology(uuid4().hex, (), (), {}), frozenset(lenders))
 
     def snapshot(self) -> Snapshot:
         """读取已提交的结构，不执行回收或任何命令。"""
@@ -90,14 +118,16 @@ class Desktop:
         current = self._snapshot
         changed = topology != current.topology
         if changed or catalog.revision != current.catalog.revision:
-            self._snapshot = Snapshot(catalog, current.revision + int(changed), topology)
+            self._snapshot = Snapshot(
+                catalog, current.revision + int(changed), topology, current.lenders
+            )
 
     def reconcile(self, catalog: Catalog) -> None:
         """接收更新的完整目录，按精确发布一次回收所有失效实例。"""
         current = self._snapshot
         if catalog.revision <= current.catalog.revision:
             return
-        available = _available(catalog)
+        available = _available(catalog, current.lenders)
         topology = current.topology
         removed = {app.id for app in topology.instances if app.entry not in available}
         if removed:
@@ -125,7 +155,7 @@ class Desktop:
         action, target = command.action, command.target
         match action:
             case Action.LAUNCH:
-                if target not in _available(self._snapshot.catalog):
+                if target not in _available(self._snapshot.catalog, self._snapshot.lenders):
                     return Rejection.STALE_TARGET
                 if any(app.entry == target for app in topology.instances):
                     return Rejection.STALE_TARGET
@@ -138,6 +168,10 @@ class Desktop:
                 candidate.exit({target})
             case Action.CLOSE:
                 candidate.close(target)
+            case Lend():
+                candidate.lend(target, action, self._snapshot.allowed)
+            case Return():
+                candidate.give_back(target, action)
             case _:
                 _edit(candidate, action, target)
         return None
