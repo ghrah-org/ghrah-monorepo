@@ -126,7 +126,9 @@ def test_projects_kernel_external_mcp_and_unavailable_versions():
         _entry("demo.report", "2.0.0", "future", "operation", "external"),
     ]
     caller = FakeCaller(groups, entries)
-    result = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
+    response = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
+    assert response.reported_effect == "NO_EFFECT"
+    result = response.value
     assert result["format"] == FORMAT
     assert result["next_cursor"] is None
     assert caller.opened == [("/core/abilities", ["catalog_groups", "catalog_list"])]
@@ -197,12 +199,12 @@ def test_member_options_paginate_by_package_and_resume_after_cursor():
         for index in range(23)
     ]
     caller = FakeCaller(groups, [])
-    first = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
+    first = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {})).value
     assert len(first["items"]) == 20
     assert first["next_cursor"] == "demo.pkg19"
     second = asyncio.run(
         read_member_options(caller, "/core/abilities", CONTEXT, {"cursor": "demo.pkg19"})
-    )
+    ).value
     assert [item["name"] for item in second["items"]] == ["pkg20", "pkg21", "pkg22"]
     assert second["next_cursor"] is None
 

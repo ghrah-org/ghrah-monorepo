@@ -7,7 +7,7 @@ from typing import Any
 from ghrah_kernel.client import RemoteError
 from ghrah_kernel.context import ProviderContext
 from ghrah_kernel.kernel_client import KernelClient
-from ghrah_kernel.provider import ProviderFault
+from ghrah_kernel.provider import ProviderFault, ProviderResult
 
 ACTION = "template_member_options"
 FORMAT = "ghrah.agent-template-member-options.v1"
@@ -158,7 +158,7 @@ def _package(
 
 async def read_member_options(
     caller: KernelClient, target: str, context: ProviderContext, arguments: dict
-) -> dict[str, Any]:
+) -> ProviderResult:
     """分页返回可选择的包、版本和成员，由 Subject 代理 Core 目录读取。"""
     if not isinstance(arguments, dict) or not arguments.keys() <= {"cursor"}:
         raise ProviderFault("INVALID_ARGUMENT", "成员选项查询参数无效", effect="NO_EFFECT")
@@ -205,8 +205,11 @@ async def read_member_options(
     if cursor is not None:
         packages = [item for item in packages if item["full_name"] > cursor]
     selected = packages[:PAGE_GROUPS]
-    return {
-        "format": FORMAT,
-        "items": selected,
-        "next_cursor": selected[-1]["full_name"] if len(packages) > PAGE_GROUPS else None,
-    }
+    return ProviderResult(
+        {
+            "format": FORMAT,
+            "items": selected,
+            "next_cursor": selected[-1]["full_name"] if len(packages) > PAGE_GROUPS else None,
+        },
+        "NO_EFFECT",
+    )
