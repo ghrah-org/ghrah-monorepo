@@ -1,0 +1,447 @@
+format: ghrah-action/v1
+service: core-abilities
+scheme: agent
+contract: ghrah.core.agent/v1
+action: agent_history_state
+kind: query
+description: 还原节点的四项状态和配置来源。附件只保留历史引用。
+semantics: 还原历史节点的上下文、能力、模型与装配规则。配置来源可以早于目标节点。附件只给出引用，历史能力配置不授予当前执行权。
+preconditions: [在主发行版打开 /scheme/agent/default，服务内相对资源为 /。调用主体须拥有动作许可且是该 Agent 的创建者，principal 由内核传入。, 从创建回执获取
+    agent_id，从事件的 branch_id 和 node_id 选择分支与节点。可用事件页的 through 固定查询范围。]
+context: [principal]
+input:
+  additionalProperties: false
+  if:
+    properties:
+      offset: {minimum: 1, type: integer}
+    required: [offset]
+  properties:
+    offset: {default: 0, minimum: 0, multipleOf: 16000, title: Offset, type: integer}
+    agent_id: {pattern: '^[A-Za-z0-9_.-]{1,128}(?![\s\S])', title: Agent Id, type: string}
+    branch_id: {pattern: '^[A-Za-z0-9_.-]{1,128}(?![\s\S])', title: Branch Id, type: string}
+    node_id:
+      anyOf:
+      - {pattern: '^[A-Za-z0-9_.-]{1,128}(?![\s\S])', type: string}
+      - {type: 'null'}
+      default: null
+      title: Node Id
+    through:
+      anyOf:
+      - {exclusiveMaximum: 9223372036854775808, minimum: 0, type: integer}
+      - {type: 'null'}
+      default: null
+      title: Through
+  required: [agent_id, branch_id]
+  then:
+    properties:
+      through: {type: integer}
+    required: [through]
+  title: agent_history_state
+  type: object
+constraints: [through 省略或为 null 时取该 Agent 当前末位置。显式值须为 0 或该 Agent 一次提交的末位置。整数请用 JSON 整数字面量，超出安全整数范围时须无损处理或拒绝。,
+  offset 默认 0。按键排序并转义为 ASCII 的 JSON 不超过 32000 个字符时直接返回对象，否则每片最多 16000 个字符。, 收到 json_fragment 时保持查询条件，使用回包的
+    through 和 next_offset 作为下一次的 through 和 offset。直到 next_offset 为 null，依次拼接文本再解析并校验完整对象。, node_id 省略或为
+    null 时取该上界的分支头。指定节点必须在该头的父链上。through 为 0 时尚无可见分支头。]
+http: []
+example: {agent_id: 0123456789abcdef0123456789abcdef, branch_id: '11111111111111111111111111111111'}
+output:
+  $defs:
+    AbilityState:
+      additionalProperties: false
+      description: 显式选择与默认绑定的历史版本，不携带授权。
+      properties:
+        tool_mode: {$ref: '#/$defs/ToolMode'}
+        abilities:
+          items: {$ref: '#/$defs/ToolRef'}
+          title: Abilities
+          type: array
+        bindings:
+          items: {$ref: '#/$defs/BranchBinding'}
+          title: Bindings
+          type: array
+        defaults:
+          items: {$ref: '#/$defs/BranchBinding'}
+          title: Defaults
+          type: array
+      required: [tool_mode, abilities, bindings, defaults]
+      title: AbilityState
+      type: object
+    ActionNode:
+      additionalProperties: false
+      description: 不可变的状态变化，事件标识关联采用依据及原始内容。
+      properties:
+        sequence: {title: Sequence, type: integer}
+        node_id: {title: Node Id, type: string}
+        agent_id: {title: Agent Id, type: string}
+        branch_id: {title: Branch Id, type: string}
+        parent_node_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Parent Node Id
+        turn_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Turn Id
+        instance_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Instance Id
+        kind: {title: Kind, type: string}
+        recorded_at: {title: Recorded At, type: string}
+        call_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Call Id
+        tool_name:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Tool Name
+        error_code:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error Code
+        execution_generation: {title: Execution Generation, type: integer}
+        event_id: {title: Event Id, type: string}
+      required: [sequence, node_id, agent_id, branch_id, parent_node_id, turn_id, instance_id, kind, recorded_at,
+        call_id, tool_name, error_code, execution_generation, event_id]
+      title: ActionNode
+      type: object
+    AgentState:
+      additionalProperties: false
+      description: 一个节点可由新分支继承的四项值。
+      properties:
+        context: {$ref: '#/$defs/Context'}
+        ability: {$ref: '#/$defs/AbilityState'}
+        model: {$ref: '#/$defs/ModelState'}
+        assembly: {$ref: '#/$defs/AssemblyRules'}
+      required: [context, ability, model, assembly]
+      title: AgentState
+      type: object
+    AssemblyRules:
+      additionalProperties: false
+      description: 当前装配规则的可配置部分。
+      properties:
+        system_prompt: {title: System Prompt, type: string}
+      required: [system_prompt]
+      title: AssemblyRules
+      type: object
+    BranchBinding:
+      additionalProperties: false
+      description: 模型工具名和该工具对应的成员版本。
+      properties:
+        name: {title: Name, type: string}
+        ref: {$ref: '#/$defs/ToolRef'}
+        binding_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Binding Id
+      required: [name, ref]
+      title: BranchBinding
+      type: object
+    ContentBlock:
+      additionalProperties: false
+      description: 文本块或一个由 Subject 核定的附件标识。
+      properties:
+        type:
+          enum: [text, image, file]
+          title: Type
+          type: string
+        value: {title: Value, type: string}
+      required: [type, value]
+      title: ContentBlock
+      type: object
+    Context:
+      additionalProperties: false
+      description: 最近的完整摘要与此后仍可读取的有序原文。
+      properties:
+        summary:
+          anyOf:
+          - {$ref: '#/$defs/Summary'}
+          - {type: 'null'}
+        entries:
+          items: {$ref: '#/$defs/ContextEntry'}
+          title: Entries
+          type: array
+      required: [summary, entries]
+      title: Context
+      type: object
+    ContextEntry:
+      additionalProperties: false
+      description: 一次采用及其来源。工具结果只在对应采用节点上可见。
+      properties:
+        node_id: {title: Node Id, type: string}
+        event_id: {title: Event Id, type: string}
+        kind: {title: Kind, type: string}
+        turn_id: {title: Turn Id, type: string}
+        sequence: {title: Sequence, type: integer}
+        call_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Call Id
+        message_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Message Id
+        message:
+          anyOf:
+          - {$ref: '#/$defs/Message'}
+          - {type: 'null'}
+          default: null
+        declarations:
+          default: []
+          items: {$ref: '#/$defs/Declaration'}
+          title: Declarations
+          type: array
+        decision_node_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Decision Node Id
+        result:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Result
+        error_code:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Error Code
+      required: [node_id, event_id, kind, turn_id, sequence, call_id]
+      title: ContextEntry
+      type: object
+    Declaration:
+      additionalProperties: false
+      description: 模型原始声明。参数保存为不可变 JSON，不读取调用的后续进度。
+      properties:
+        call_id: {title: Call Id, type: string}
+        tool_name: {title: Tool Name, type: string}
+        arguments: {title: Arguments, type: string}
+        visible_text: {title: Visible Text, type: string}
+        binding_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Binding Id
+        tool_ref:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Tool Ref
+      required: [call_id, tool_name, arguments, visible_text, binding_id, tool_ref]
+      title: Declaration
+      type: object
+    Fragment:
+      additionalProperties: false
+      description: 一段 ASCII 转义的 JSON 文本。按 offset 顺序拼接全部片段后只解析一次。
+      properties:
+        through: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Through, type: integer}
+        offset: {minimum: 0, multipleOf: 16000, title: Offset, type: integer}
+        json_fragment: {maxLength: 16000, minLength: 1, title: Json Fragment, type: string}
+        next_offset:
+          anyOf:
+          - {exclusiveMinimum: 0, multipleOf: 16000, type: integer}
+          - {type: 'null'}
+          title: Next Offset
+      required: [through, offset, json_fragment, next_offset]
+      title: Fragment
+      type: object
+    Message:
+      additionalProperties: false
+      description: 模型端口的文本消息。
+      properties:
+        role:
+          enum: [system, user, assistant]
+          title: Role
+          type: string
+        text: {title: Text, type: string}
+        blocks:
+          default: []
+          items: {$ref: '#/$defs/ContentBlock'}
+          title: Blocks
+          type: array
+        room:
+          anyOf:
+          - maxItems: 2
+            minItems: 2
+            prefixItems:
+            - {type: string}
+            - {type: string}
+            type: array
+          - {type: 'null'}
+          default: null
+          title: Room
+      required: [role, text]
+      title: Message
+      type: object
+    ModelOptions:
+      additionalProperties: false
+      description: 显式设置覆盖端点默认值，空值使用端点或 Core 默认。
+      properties:
+        context_window_tokens:
+          anyOf:
+          - {maximum: 2147483647, minimum: 256, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Context Window Tokens
+        max_output_tokens:
+          anyOf:
+          - {maximum: 2147483647, minimum: 1, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Max Output Tokens
+        compaction_threshold:
+          anyOf:
+          - {maximum: 100, minimum: 1, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Compaction Threshold
+        payload_fold_percent:
+          anyOf:
+          - {maximum: 100, minimum: 1, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Payload Fold Percent
+        compaction_mode:
+          anyOf:
+          - enum: [auto, overflow, manual]
+            type: string
+          - {type: 'null'}
+          default: null
+          title: Compaction Mode
+        compaction_model_endpoint:
+          anyOf:
+          - {maxLength: 256, type: string}
+          - {type: 'null'}
+          default: null
+          title: Compaction Model Endpoint
+        compaction_max_output_tokens:
+          anyOf:
+          - {maximum: 2147483647, minimum: 1, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Compaction Max Output Tokens
+        tools:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Tools
+        vision:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Vision
+        reasoning:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Reasoning
+        reasoning_effort:
+          anyOf:
+          - enum: [low, medium, high]
+            type: string
+          - {type: 'null'}
+          default: null
+          title: Reasoning Effort
+        temperature:
+          anyOf:
+          - {maximum: 2, minimum: 0, type: number}
+          - {type: 'null'}
+          default: null
+          title: Temperature
+        top_p:
+          anyOf:
+          - {maximum: 1, minimum: 0, type: number}
+          - {type: 'null'}
+          default: null
+          title: Top P
+        top_k:
+          anyOf:
+          - {maximum: 2147483647, minimum: 1, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Top K
+      title: ModelOptions
+      type: object
+    ModelState:
+      additionalProperties: false
+      description: 节点生效的端点引用、生成参数和轮次限制。
+      properties:
+        model_endpoint:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Model Endpoint
+        model_options: {$ref: '#/$defs/ModelOptions'}
+        max_iterations: {title: Max Iterations, type: integer}
+        communication_timeout: {title: Communication Timeout, type: number}
+      required: [model_endpoint, model_options, max_iterations, communication_timeout]
+      title: ModelState
+      type: object
+    State:
+      additionalProperties: false
+      description: node 是查询目标，head_node_id 是通过历史截止位置确定的分支头。
+      properties:
+        agent_id: {title: Agent Id, type: string}
+        branch_id: {title: Branch Id, type: string}
+        through: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Through, type: integer}
+        head_node_id: {title: Head Node Id, type: string}
+        node: {$ref: '#/$defs/ActionNode'}
+        configuration_node_id: {title: Configuration Node Id, type: string}
+        state: {$ref: '#/$defs/AgentState'}
+        attachments: {const: references_only, title: Attachments, type: string}
+      required: [agent_id, branch_id, through, head_node_id, node, configuration_node_id, state, attachments]
+      title: State
+      type: object
+    Summary:
+      additionalProperties: false
+      description: 正式压缩采用的摘要以及被替代的轮次范围。
+      properties:
+        node_id: {title: Node Id, type: string}
+        text: {title: Text, type: string}
+        first_turn_id: {title: First Turn Id, type: string}
+        last_turn_id: {title: Last Turn Id, type: string}
+        through_sequence: {title: Through Sequence, type: integer}
+      required: [node_id, text, first_turn_id, last_turn_id, through_sequence]
+      title: Summary
+      type: object
+    ToolMode:
+      enum: [inherit, override, text_only]
+      type: string
+    ToolRef:
+      additionalProperties: false
+      description: 精确到版本与成员的工具标识。
+      properties:
+        package: {title: Package, type: string}
+        version: {title: Version, type: string}
+        member: {title: Member, type: string}
+      required: [package, version, member]
+      title: ToolRef
+      type: object
+  anyOf:
+  - {$ref: '#/$defs/State'}
+  - {$ref: '#/$defs/Fragment'}
+errors: {ACCESS_DENIED: 未获得动作许可，请核对服务授权。, AGENT_NOT_FOUND: Agent 不存在或不属于调用主体。, STORAGE_UNAVAILABLE: 服务在校验身份或访问存储时失败，待服务恢复后重试。,
+  INVALID_ARGUMENT: 参数类型、标识、上界或偏移非法。非零 offset 须为 16000 的倍数，提供非空 through 且偏移未越界。, BRANCH_NOT_FOUND: 该上界没有可读的分支头，核对分支创建位置。,
+  ACTION_CHAIN_CORRUPT: 父链或派生来源不完整，停止回放并检查存储。, ACTION_CHAIN_ARCHIVE_UNAVAILABLE: 冷节点不可读，先恢复归档。, NODE_NOT_FOUND: 节点不在该分支可见父链上，核对节点身份和上界。,
+  AGENT_STATE_UNAVAILABLE: 历史摘要或节点正文缺失，不能当作空上下文。, BRANCH_CONFIGURATION_UNAVAILABLE: 节点配置版本缺失或无效，不能用当前配置替代。,
+  HISTORY_UNAVAILABLE: 历史记录无法读取，检查存储后再试。}
+idempotency: 只读，效果为 NO_EFFECT。固定 through 后可重读同一历史范围。
+retry: 取得 through 后沿用原条件和偏移重试。未取得上界时从首片重新查询，结果可能已变化。

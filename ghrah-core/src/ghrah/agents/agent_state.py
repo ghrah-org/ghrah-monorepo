@@ -7,7 +7,12 @@ import sqlite3
 from dataclasses import dataclass
 
 from ghrah.ability.records import ToolRef
-from ghrah.agents.branch_configuration import BranchBinding, BranchConfigurations, ToolMode
+from ghrah.agents.branch_configuration import (
+    BranchBinding,
+    BranchConfigurations,
+    ConfigurationSnapshot,
+    ToolMode,
+)
 from ghrah.agents.model_options import ModelOptions
 from ghrah.chat.actor import Message
 from ghrah.chat.content import content_blocks
@@ -244,15 +249,20 @@ def state_at(db: sqlite3.Connection, agent_id: str, node_id: str) -> AgentState:
         if node is None:
             raise CoreError("NODE_NOT_FOUND", "Agent 的状态节点不存在")
         snapshot = BranchConfigurations(db).at_node(node.branch_id, agent_id, node_id)
-        config = snapshot.configuration
-        return AgentState(
-            context_at(db, agent_id, node_id),
-            AbilityState(config.tool_mode, config.abilities, config.bindings, snapshot.defaults),
-            ModelState(
-                config.model_endpoint,
-                config.model_options,
-                config.max_iterations,
-                config.communication_timeout,
-            ),
-            AssemblyRules(config.system_prompt),
-        )
+        return assemble_state(context_at(db, agent_id, node_id), snapshot)
+
+
+def assemble_state(context: Context, snapshot: ConfigurationSnapshot) -> AgentState:
+    """将同一节点的上下文和配置版本合成为可继承状态。"""
+    config = snapshot.configuration
+    return AgentState(
+        context,
+        AbilityState(config.tool_mode, config.abilities, config.bindings, snapshot.defaults),
+        ModelState(
+            config.model_endpoint,
+            config.model_options,
+            config.max_iterations,
+            config.communication_timeout,
+        ),
+        AssemblyRules(config.system_prompt),
+    )

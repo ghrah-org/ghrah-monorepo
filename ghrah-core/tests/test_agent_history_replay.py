@@ -11,6 +11,7 @@ from ghrah.chat.actor import ModelError
 from ghrah.communication.records import BranchTarget
 from ghrah.core import open_core
 from ghrah.errors import CoreError
+from history_protocol_case import validator
 from test_iteration_inputs import CONVERSATION, _extra, _queue, _session
 
 CHECK, RENDER, PREVIEW = (ToolRef("studio", "1.0", key) for key in ("inspect", "render", "preview"))
@@ -153,6 +154,14 @@ async def test_poster_history_is_stable_across_fork_archive_and_restart(tmp_path
         point = core.history.events(agent_id=agent)["through"]
         expected = views(core.history, point)
         current, child, turn, m1, m2, events = expected
+        for action, value in (
+            ("state", current),
+            ("state", child),
+            ("turn", turn),
+            ("iteration", m1),
+            ("iteration", m2),
+        ):
+            validator(f"agent_history_{action}", "output").validate(value)
         _check_replay(events, current, child)
         assert child["head_node_id"] == frozen["anchor"]
         assert child["state"]["model"]["model_endpoint"] == "first"
@@ -182,7 +191,19 @@ async def test_poster_history_is_stable_across_fork_archive_and_restart(tmp_path
             {"role": "user", "text": "只预览，不发布"},
         ]
         assert m2["inputs"][0]["text"] == "新提示"
-        prefix = core.history.iteration(**side, turn_id=original.turn_id, iteration=0)
+        fork_scope = {**side, "turn_id": original.turn_id, "through": point}
+        prefix = core.history.iteration(**fork_scope, iteration=0)
+        side_turn = core.history.turn(**fork_scope)
+        validator("agent_history_turn", "output").validate(side_turn)
+        validator("agent_history_iteration", "output").validate(prefix)
+        _, cutoff, clipped = core.action_chains.inspection.scope(
+            **fork_scope, head_id=child["head_node_id"]
+        )
+        anchor_position = next(e["position"] for e in events if e["node_id"] == frozen["anchor"])
+        assert clipped and side_turn["state"] == "clipped"
+        assert cutoff == anchor_position
+        assert side_turn["visible_through"] == prefix["visible_through"] == cutoff
+        assert side_turn["tools"] == prefix["tools"]
         assert prefix["clipped"] and [c["status"] for c in prefix["tools"]] == [
             "adopted",
             "clipped",

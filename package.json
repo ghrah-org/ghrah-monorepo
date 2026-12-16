@@ -2,5 +2,12 @@
   "name": "ghrah-v03",
   "private": true,
   "packageManager": "pnpm@12.28.0",
-  "engines": { "node": ">=26" }
+  "engines": { "node": ">=26" },
+  "scripts": {
+    "test:history-protocol": "node --test ghrah-core/tests/history_protocol.test.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "yaml": "2.9.1"
+  }
 }

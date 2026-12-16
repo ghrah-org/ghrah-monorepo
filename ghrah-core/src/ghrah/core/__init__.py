@@ -14,7 +14,7 @@ from ghrah.agents.branch_compaction_queue import BranchCompactionLease, recover_
 from ghrah.agents.context_operations import ContextOperations
 from ghrah.agents.directory import AgentDirectory, AgentRun, AgentTemplate, retire_runs
 from ghrah.agents.execution_policy import SlotLimits
-from ghrah.agents.history import AgentHistory
+from ghrah.agents.history import HistoryQueries
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.managed_input import HumanInputPort
 from ghrah.agents.model_usage import ModelUsage
@@ -29,6 +29,7 @@ from ghrah.communication.records import DeliveryClaim, DeliveryRecord, TurnRecor
 from ghrah.communication.service import MessageService
 from ghrah.persistence.action_chain_archives import ActionArchives
 from ghrah.persistence.database import lock_database
+from ghrah.persistence.history import SQLiteHistory, SQLitePayloads
 from ghrah.persistence.schema import initialize_database
 
 
@@ -40,7 +41,7 @@ class Core:
     messages: MessageService
     abilities: AbilityAccess
     usage: ModelUsage
-    history: AgentHistory
+    history: HistoryQueries
     contexts: ContextOperations
     branch_compactions: BranchCompactions
     _executor: TurnExecutor
@@ -195,7 +196,9 @@ def open_core(
                 messages,
                 abilities,
                 usage,
-                AgentHistory(db, messages.action_chains),
+                HistoryQueries(
+                    SQLiteHistory(db, messages.action_chains.nodes), payloads=SQLitePayloads(db)
+                ),
                 contexts,
                 compactions,
                 TurnExecutor(db, messages, abilities, usage, compactions),

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import fields
 from typing import TYPE_CHECKING, Literal
 
+from ghrah.agents.chain_records import AgentEvent as AgentEvent
+from ghrah.agents.chain_records import validate_event_page
 from ghrah.errors import CoreError
 
 if TYPE_CHECKING:
@@ -160,29 +162,7 @@ EVENT_SCHEMA = (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class AgentEvent:
-    """仅采用事件持有新节点，其他事件以基点说明发生位置。"""
-
-    position: int
-    event_id: str
-    batch_id: str
-    version: int
-    recorded_at: str
-    agent_id: str
-    branch_id: str
-    source_branch_id: str | None
-    kind: str
-    cause_id: str | None
-    base_node_id: str | None
-    node_id: str | None
-    delivery_id: str | None
-    turn_id: str | None
-    instance_id: str | None
-    execution_generation: int
-    call_id: str | None
-    tool_name: str | None
-    error_code: str | None
+EVENT_COLUMNS = ", ".join(field.name for field in fields(AgentEvent))
 
 
 def branch_cutoff(db: sqlite3.Connection, branch_id: str, source: str) -> int:
@@ -215,16 +195,10 @@ class AgentEvents:
         self, agent_id: str, *, after: int = 0, through: int = 2**63 - 1, limit: int = 100
     ) -> tuple[AgentEvent, ...]:
         """按位置升序返回左开右闭的有界区间，可固定上界分页重读。"""
-        if (
-            type(after) is not int
-            or type(through) is not int
-            or not 0 <= after <= through < 2**63
-            or type(limit) is not int
-            or not 1 <= limit <= 100
-        ):
-            raise CoreError("INVALID_ARGUMENT", "执行事件分页范围无效")
+        validate_event_page(after, through, limit)
         rows = self._db.execute(
-            """SELECT * FROM agent_events WHERE agent_id=? AND position>? AND position<=?
+            f"""SELECT {EVENT_COLUMNS} FROM agent_events
+               WHERE agent_id=? AND position>? AND position<=?
                ORDER BY position LIMIT ?""",
             (agent_id, after, through, limit),
         )

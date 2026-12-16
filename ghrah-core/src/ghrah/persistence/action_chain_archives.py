@@ -20,7 +20,7 @@ from .action_chain_archive_index import NodePosition
 from .action_chain_archive_indexes import MAX_AGENT_INDEXES, ArchiveIndexes
 from .action_chain_archive_receipts import publish_model_receipts
 from .action_chain_archive_wire import ArchiveError
-from .action_chain_record import ActionNode
+from .action_chain_record import NODE_COLUMNS, ActionNode
 from .database import read_snapshot, transaction
 
 _logger = logging.getLogger(__name__)
@@ -213,8 +213,8 @@ class ActionArchives:
                 return head, []
             ceiling = boundary[0] - 1
         rows = self._db.execute(
-            """
-            SELECT n.* FROM action_chain_nodes n WHERE n.branch_id=? AND n.sequence <= ?
+            f"""
+            SELECT {NODE_COLUMNS} FROM action_chain_nodes n WHERE n.branch_id=? AND n.sequence <= ?
                 AND n.kind NOT IN ('root','configuration_changed','summary_adopted')
                 AND NOT EXISTS (SELECT 1 FROM turn_pauses p WHERE p.head_node_id=n.node_id)
             ORDER BY n.sequence LIMIT ?

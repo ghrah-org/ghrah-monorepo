@@ -1,0 +1,523 @@
+format: ghrah-action/v1
+service: core-abilities
+scheme: agent
+contract: ghrah.core.agent/v1
+action: agent_history_iteration
+kind: query
+description: 固定可见前缀，只返回原请求实际采用的输入和当时的执行进度。
+semantics: 按逻辑请求读取当时固定的模型输入、替换记录、策略和物理尝试。request_id 标识逻辑请求，call_id 标识一次尝试，adopted_call_id 指向实际采用的尝试。
+preconditions: [在主发行版打开 /scheme/agent/default，服务内相对资源为 /。调用主体须拥有动作许可且是该 Agent 的创建者，principal 由内核传入。, 从创建回执取
+    agent_id，从轮次查询取得 branch_id、turn_id 和 iterations 中的 iteration，沿用同一个 through。]
+context: [principal]
+input:
+  additionalProperties: false
+  if:
+    properties:
+      offset: {minimum: 1, type: integer}
+    required: [offset]
+  properties:
+    offset: {default: 0, minimum: 0, multipleOf: 16000, title: Offset, type: integer}
+    agent_id: {pattern: '^[A-Za-z0-9_.-]{1,128}(?![\s\S])', title: Agent Id, type: string}
+    branch_id: {pattern: '^[A-Za-z0-9_.-]{1,128}(?![\s\S])', title: Branch Id, type: string}
+    turn_id: {pattern: '^[A-Za-z0-9_.-]{1,128}(?![\s\S])', title: Turn Id, type: string}
+    iteration: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Iteration, type: integer}
+    through:
+      anyOf:
+      - {exclusiveMaximum: 9223372036854775808, minimum: 0, type: integer}
+      - {type: 'null'}
+      default: null
+      title: Through
+  required: [agent_id, branch_id, turn_id, iteration]
+  then:
+    properties:
+      through: {type: integer}
+    required: [through]
+  title: agent_history_iteration
+  type: object
+constraints: [through 省略或为 null 时取该 Agent 当前末位置。显式值须为 0 或该 Agent 一次提交的末位置。整数请用 JSON 整数字面量，超出安全整数范围时须无损处理或拒绝。,
+  offset 默认 0。按键排序并转义为 ASCII 的 JSON 不超过 32000 个字符时直接返回对象，否则每片最多 16000 个字符。, 收到 json_fragment 时保持查询条件，使用回包的
+    through 和 next_offset 作为下一次的 through 和 offset。直到 next_offset 为 null，依次拼接文本再解析并校验完整对象。, iteration 从
+    0 开始，对应的工具 model_step 从 1 开始。模型输入和声明来自原始快照，不读取当前工具目录。, received 表示已收存，resolved 表示已处理，是否采用看 adopted_call_id。派生分支只看到
+    visible_through 内的记录，clipped 时隐藏未采用回执及未继承的工具结果。续读仍用 through。]
+http: []
+example: {agent_id: 0123456789abcdef0123456789abcdef, branch_id: '11111111111111111111111111111111', turn_id: '22222222222222222222222222222222',
+  iteration: 0}
+output:
+  $defs:
+    AttachmentBlock:
+      additionalProperties: false
+      properties:
+        type:
+          enum: [image, file]
+          title: Type
+          type: string
+        attachment_id: {title: Attachment Id, type: string}
+      required: [type, attachment_id]
+      title: AttachmentBlock
+      type: object
+    AttemptHistory:
+      additionalProperties: false
+      description: 一次物理请求的状态，只有采用过的回执才有节点。
+      properties:
+        call_id: {title: Call Id, type: string}
+        instance_id: {title: Instance Id, type: string}
+        generation: {title: Generation, type: integer}
+        position: {title: Position, type: integer}
+        dispatched:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Dispatched
+        interrupted:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Interrupted
+        received:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Received
+        resolved:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Resolved
+        node_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Node Id
+        error_code:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error Code
+        receipt:
+          anyOf:
+          - {type: string}
+          - {$ref: '#/$defs/ToolCall'}
+          - {$ref: '#/$defs/Reply'}
+          - {type: 'null'}
+          title: Receipt
+        status:
+          enum: [prepared, dispatched, interrupted, received, resolved]
+          title: Status
+          type: string
+      required: [call_id, instance_id, generation, position, dispatched, interrupted, received, resolved,
+        node_id, error_code, receipt, status]
+      title: AttemptHistory
+      type: object
+    BoundTool:
+      additionalProperties: false
+      description: 一个 Agent 可见的工具绑定，保留防止别名复用的绑定身份。
+      properties:
+        binding_id: {title: Binding Id, type: string}
+        name: {title: Name, type: string}
+        ref: {$ref: '#/$defs/ToolRef'}
+        spec: {$ref: '#/$defs/ToolSpec'}
+      required: [binding_id, name, ref, spec]
+      title: BoundTool
+      type: object
+    Call:
+      additionalProperties: false
+      properties:
+        call_id: {title: Call Id, type: string}
+        name: {title: Name, type: string}
+        arguments:
+          additionalProperties: {$ref: '#/$defs/JsonValue'}
+          title: Arguments
+          type: object
+        visible_text: {title: Visible Text, type: string}
+      required: [call_id, name, arguments, visible_text]
+      title: Call
+      type: object
+    CallInput:
+      additionalProperties: false
+      properties:
+        tool_call: {$ref: '#/$defs/Call'}
+      required: [tool_call]
+      title: CallInput
+      type: object
+    Fragment:
+      additionalProperties: false
+      description: 一段 ASCII 转义的 JSON 文本。按 offset 顺序拼接全部片段后只解析一次。
+      properties:
+        through: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Through, type: integer}
+        offset: {minimum: 0, multipleOf: 16000, title: Offset, type: integer}
+        json_fragment: {maxLength: 16000, minLength: 1, title: Json Fragment, type: string}
+        next_offset:
+          anyOf:
+          - {exclusiveMinimum: 0, multipleOf: 16000, type: integer}
+          - {type: 'null'}
+          title: Next Offset
+      required: [through, offset, json_fragment, next_offset]
+      title: Fragment
+      type: object
+    Iteration:
+      additionalProperties: false
+      description: 固定的模型输入及策略，逻辑请求可以有多次物理尝试。
+      properties:
+        agent_id: {title: Agent Id, type: string}
+        branch_id: {title: Branch Id, type: string}
+        through: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Through, type: integer}
+        head_node_id: {title: Head Node Id, type: string}
+        turn_id: {title: Turn Id, type: string}
+        source_branch_id: {title: Source Branch Id, type: string}
+        visible_through: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Visible Through, type: integer}
+        clipped: {title: Clipped, type: boolean}
+        tools:
+          items: {$ref: '#/$defs/ToolHistory'}
+          title: Tools
+          type: array
+        iteration: {exclusiveMaximum: 9223372036854775808, minimum: 0, title: Iteration, type: integer}
+        request_id: {title: Request Id, type: string}
+        base_node_id: {title: Base Node Id, type: string}
+        state_node_id: {title: State Node Id, type: string}
+        configuration_node_id: {title: Configuration Node Id, type: string}
+        delivery_cutoff: {title: Delivery Cutoff, type: integer}
+        configuration_cutoff: {title: Configuration Cutoff, type: integer}
+        delivery_ids:
+          items: {type: string}
+          title: Delivery Ids
+          type: array
+        inputs:
+          items:
+            anyOf:
+            - {$ref: '#/$defs/MessageInput'}
+            - {$ref: '#/$defs/CallInput'}
+            - {$ref: '#/$defs/ResultInput'}
+          title: Inputs
+          type: array
+        replacements:
+          items:
+            maxItems: 3
+            minItems: 3
+            prefixItems:
+            - {type: integer}
+            - {type: integer}
+            - {type: string}
+            type: array
+          title: Replacements
+          type: array
+        managed: {title: Managed, type: boolean}
+        policy: {$ref: '#/$defs/TurnToolPolicy'}
+        attempts:
+          items: {$ref: '#/$defs/AttemptHistory'}
+          minItems: 1
+          title: Attempts
+          type: array
+        adopted_call_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Adopted Call Id
+      required: [agent_id, branch_id, through, head_node_id, turn_id, source_branch_id, visible_through,
+        clipped, tools, iteration, request_id, base_node_id, state_node_id, configuration_node_id, delivery_cutoff,
+        configuration_cutoff, delivery_ids, inputs, replacements, managed, policy, attempts, adopted_call_id]
+      title: Iteration
+      type: object
+    JsonValue:
+      anyOf:
+      - {type: boolean}
+      - {type: integer}
+      - {type: number}
+      - {type: string}
+      - items: {$ref: '#/$defs/JsonValue'}
+        type: array
+      - additionalProperties: {$ref: '#/$defs/JsonValue'}
+        type: object
+      - {type: 'null'}
+    MessageInput:
+      additionalProperties: false
+      properties:
+        role:
+          enum: [system, user, assistant]
+          title: Role
+          type: string
+        text: {title: Text, type: string}
+        blocks:
+          items:
+            anyOf:
+            - {$ref: '#/$defs/TextBlock'}
+            - {$ref: '#/$defs/AttachmentBlock'}
+          title: Blocks
+          type: array
+      required: [role, text]
+      title: MessageInput
+      type: object
+    Reply:
+      additionalProperties: false
+      description: 计量回执的公开字段，内部诊断已移除。
+      properties:
+        call_id: {title: Call Id, type: string}
+        endpoint:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Endpoint
+        model:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Model
+        text:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Text
+        error:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error
+        usage:
+          anyOf:
+          - {$ref: '#/$defs/TokenUsage'}
+          - {type: 'null'}
+        tool_calls:
+          items: {$ref: '#/$defs/ToolCall'}
+          title: Tool Calls
+          type: array
+      required: [call_id, endpoint, model, text, error, usage, tool_calls]
+      title: Reply
+      type: object
+    Result:
+      additionalProperties: false
+      properties:
+        call_id: {title: Call Id, type: string}
+        value: {$ref: '#/$defs/JsonValue'}
+      required: [call_id, value]
+      title: Result
+      type: object
+    ResultInput:
+      additionalProperties: false
+      properties:
+        tool_result: {$ref: '#/$defs/Result'}
+      required: [tool_result]
+      title: ResultInput
+      type: object
+    TextBlock:
+      additionalProperties: false
+      properties:
+        type: {const: text, title: Type, type: string}
+        text: {title: Text, type: string}
+      required: [type, text]
+      title: TextBlock
+      type: object
+    TokenUsage:
+      additionalProperties: false
+      description: 单次调用的计量，缓存字段为输入的拆分。
+      properties:
+        input_tokens: {title: Input Tokens, type: integer}
+        output_tokens: {title: Output Tokens, type: integer}
+        cache_read_tokens:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          default: null
+          title: Cache Read Tokens
+        cache_write_tokens:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          default: null
+          title: Cache Write Tokens
+      required: [input_tokens, output_tokens]
+      title: TokenUsage
+      type: object
+    ToolCall:
+      additionalProperties: false
+      description: 模型请求调用一个当前工具表中的名称。
+      properties:
+        call_id: {title: Call Id, type: string}
+        name: {title: Name, type: string}
+        arguments:
+          additionalProperties: {$ref: '#/$defs/JsonValue'}
+          title: Arguments
+          type: object
+        visible_text: {default: '', title: Visible Text, type: string}
+      required: [call_id, name, arguments]
+      title: ToolCall
+      type: object
+    ToolEffect:
+      enum: [read, skill, script, input, approval, effect, dispatch]
+      type: string
+    ToolHistory:
+      additionalProperties: false
+      description: 被裁剪的调用不返回结果、效果或错误码。
+      properties:
+        model_step: {title: Model Step, type: integer}
+        position: {title: Position, type: integer}
+        decision_node_id: {title: Decision Node Id, type: string}
+        call_id: {title: Call Id, type: string}
+        tool_name: {title: Tool Name, type: string}
+        binding_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Binding Id
+        tool_ref:
+          anyOf:
+          - {$ref: '#/$defs/JsonValue'}
+          - {type: 'null'}
+        target_ref:
+          anyOf:
+          - {$ref: '#/$defs/JsonValue'}
+          - {type: 'null'}
+        dispatched:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Dispatched
+        generation:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Generation
+        received:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Received
+        adopted:
+          anyOf:
+          - {type: integer}
+          - {type: 'null'}
+          title: Adopted
+        node_id:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Node Id
+        error_code:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Error Code
+        effect:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Effect
+        result:
+          anyOf:
+          - {$ref: '#/$defs/JsonValue'}
+          - {type: 'null'}
+        status:
+          enum: [planned, dispatched, received, adopted, clipped]
+          title: Status
+          type: string
+      required: [model_step, position, decision_node_id, call_id, tool_name, binding_id, tool_ref, target_ref,
+        dispatched, generation, received, adopted, node_id, error_code, effect, result, status]
+      title: ToolHistory
+      type: object
+    ToolMode:
+      enum: [inherit, override, text_only]
+      type: string
+    ToolRef:
+      additionalProperties: false
+      description: 精确到版本与成员的工具标识。
+      properties:
+        package: {title: Package, type: string}
+        version: {title: Version, type: string}
+        member: {title: Member, type: string}
+      required: [package, version, member]
+      title: ToolRef
+      type: object
+    ToolSpec:
+      additionalProperties: false
+      description: 一个能力成员在模型工具表里的描述。
+      properties:
+        member: {title: Member, type: string}
+        description: {title: Description, type: string}
+        parameters:
+          additionalProperties: {$ref: '#/$defs/JsonValue'}
+          title: Parameters
+          type: object
+      required: [member, description]
+      title: ToolSpec
+      type: object
+    ToolTarget:
+      additionalProperties: false
+      description: 可调用的精确成员及其由 Core 核定的效果类别。
+      properties:
+        ref: {$ref: '#/$defs/ToolRef'}
+        effect: {$ref: '#/$defs/ToolEffect'}
+        script:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Script
+      required: [ref, effect]
+      title: ToolTarget
+      type: object
+    TurnToolPolicy:
+      additionalProperties: false
+      description: 领取或固定迭代时持久确认的模型声明、目标范围和准入依据。
+      properties:
+        mode: {$ref: '#/$defs/ToolMode'}
+        endpoint:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          title: Endpoint
+        endpoint_revision:
+          anyOf:
+          - {type: string}
+          - {type: 'null'}
+          default: null
+          title: Endpoint Revision
+        supports_tool_calls:
+          anyOf:
+          - {type: boolean}
+          - {type: 'null'}
+          default: null
+          title: Supports Tool Calls
+        supports_large_reply: {default: false, title: Supports Large Reply, type: boolean}
+        payload_fold_bytes:
+          anyOf:
+          - {minimum: 1, type: integer}
+          - {type: 'null'}
+          default: null
+          title: Payload Fold Bytes
+        exclusive: {title: Exclusive, type: boolean}
+        reason: {title: Reason, type: string}
+        conversation:
+          default: []
+          items: {$ref: '#/$defs/ToolRef'}
+          title: Conversation
+          type: array
+        managed:
+          default: []
+          items: {$ref: '#/$defs/BoundTool'}
+          title: Managed
+          type: array
+        legacy:
+          default: []
+          items: {$ref: '#/$defs/BoundTool'}
+          title: Legacy
+          type: array
+        direct_targets:
+          default: []
+          items: {$ref: '#/$defs/ToolTarget'}
+          title: Direct Targets
+          type: array
+        on_demand_targets:
+          default: []
+          items: {$ref: '#/$defs/ToolTarget'}
+          title: On Demand Targets
+          type: array
+      required: [mode, endpoint, exclusive, reason]
+      title: TurnToolPolicy
+      type: object
+  anyOf:
+  - {$ref: '#/$defs/Iteration'}
+  - {$ref: '#/$defs/Fragment'}
+errors: {ACCESS_DENIED: 未获得动作许可，请核对服务授权。, AGENT_NOT_FOUND: Agent 不存在或不属于调用主体。, STORAGE_UNAVAILABLE: 服务在校验身份或访问存储时失败，待服务恢复后重试。,
+  INVALID_ARGUMENT: 参数类型、标识、上界或偏移非法。非零 offset 须为 16000 的倍数，提供非空 through 且偏移未越界。, BRANCH_NOT_FOUND: 该上界没有可读的分支头，核对分支创建位置。,
+  ACTION_CHAIN_CORRUPT: 父链或派生来源不完整，停止回放并检查存储。, ACTION_CHAIN_ARCHIVE_UNAVAILABLE: 冷节点不可读，先恢复归档。, TURN_NOT_FOUND: 轮次不存在、尚未开始或在该分支不可见。,
+  ITERATION_NOT_FOUND: 截止位置内没有该迭代的可见尝试，请核对序号和上界。, HISTORY_UNAVAILABLE: 原请求、回执或策略快照缺失或无效，停止回放并检查存储。}
+idempotency: 只读，效果为 NO_EFFECT。固定 through 后可重读同一历史范围。
+retry: 取得 through 后沿用原条件和偏移重试。未取得上界时从首片重新查询，结果可能已变化。

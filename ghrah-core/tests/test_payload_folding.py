@@ -3,10 +3,14 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 from ghrah.ability.records import encode_payload_json, encode_tool_json
+from ghrah.agents.action_chain import ActionChains
+from ghrah.agents.history import AgentHistory
+from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.model_options import ModelOptions
 from ghrah.agents.model_tool_wire import read_chat_calls
 from ghrah.agents.turn_budget import fold_budget
@@ -59,6 +63,27 @@ def test_arguments_are_accepted_before_projection(tmp_path, size):
             assert len(encode_payload_json(preview).encode()) <= 32768
             with pytest.raises(CoreError):
                 encode_tool_json(arguments)
+
+
+def test_history_payload_page_uses_the_call_branch_and_saved_step_budget(tmp_path):
+    address = ManagedCallAddress("agent", "run", None, "main", "delivery", "turn", 1, 2, 0, "tool")
+    with closing(sqlite3.connect(tmp_path / "core.db")) as db:
+        db.execute("CREATE TABLE turn_tool_snapshots(turn_id TEXT, iteration INTEGER, policy TEXT)")
+        db.execute(
+            "INSERT INTO turn_tool_snapshots VALUES (?, ?, ?)",
+            ("turn", 1, json.dumps({"payload_fold_bytes": 120})),
+        )
+        history = AgentHistory(db, ActionChains(db))
+        raw = encode_payload_json({"text": "正文" * 100})
+        files = PayloadFiles(db, address.agent_id, address.branch_id)
+        name = files.reference(raw.encode())["file_ref"]
+        page = history.payload_page(address, file_ref=name, offset=3, limit=150)
+        assert len(encode_payload_json(page).encode()) <= 120
+        assert 3 < page["next_offset"] < 153
+        assert page["text"] == raw[3 : page["next_offset"]]
+        with pytest.raises(CoreError) as denied:
+            history.payload_page(replace(address, branch_id="other"), file_ref=name)
+        assert denied.value.code == "PAYLOAD_UNAVAILABLE"
 
 
 def test_unicode_projection_survives_restart_and_is_scoped(tmp_path):

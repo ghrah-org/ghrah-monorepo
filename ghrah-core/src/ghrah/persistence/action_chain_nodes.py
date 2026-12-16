@@ -11,8 +11,9 @@ from ghrah.errors import CoreError
 
 from .action_chain_archive_wire import ArchiveError
 from .action_chain_archives import ActionArchives
+from .action_chain_record import NODE_COLUMNS
 from .action_chain_record import ActionNode as ActionNode
-from .agent_events import AgentEvent, AgentEvents, branch_cutoff
+from .agent_events import EVENT_COLUMNS, AgentEvent, AgentEvents, branch_cutoff
 from .agent_events import StepKind as StepKind
 from .branch_configuration_schema import record_message_configuration, record_root_configuration
 from .database import read_snapshot, write_scope
@@ -68,7 +69,7 @@ class ActionNodes:
         """按Agent 和节点 ID 点查。"""
         with read_snapshot(self._db):
             row = self._db.execute(
-                "SELECT * FROM action_chain_nodes WHERE agent_id = ? AND node_id = ?",
+                f"SELECT {NODE_COLUMNS} FROM action_chain_nodes n WHERE agent_id=? AND node_id=?",
                 (agent_id, node_id),
             ).fetchone()
             if row is not None:
@@ -82,10 +83,10 @@ class ActionNodes:
         while head is not None:
             rows = self._db.execute(
                 ANCESTORS
-                + """, page AS MATERIALIZED (
+                + f""", page AS MATERIALIZED (
                     SELECT node_id, sequence FROM ancestors WHERE agent_id=? LIMIT 64
                 )
-                SELECT n.* FROM page p JOIN action_chain_nodes n USING (node_id)
+                SELECT {NODE_COLUMNS} FROM page p JOIN action_chain_nodes n USING (node_id)
                 ORDER BY p.sequence DESC""",
                 (head, agent_id),
             ).fetchall()
@@ -120,7 +121,8 @@ class ActionNodes:
         if node.turn_id is None:
             return None
         row = self._db.execute(
-            "SELECT * FROM turn_ends WHERE turn_id=? AND base_node_id=? AND position<=?",
+            f"""SELECT {EVENT_COLUMNS} FROM turn_ends
+               WHERE turn_id=? AND base_node_id=? AND position<=?""",
             (node.turn_id, node.node_id, branch_cutoff(self._db, branch_id, node.branch_id)),
         ).fetchone()
         return AgentEvent(**row) if row else None
@@ -181,7 +183,8 @@ class ActionNodes:
     def _hot_history(self, branch_id, head, *, main, upper, limit):
         if main:
             rows = self._db.execute(
-                """SELECT * FROM action_chain_nodes WHERE branch_id = ? AND sequence <= ?
+                f"""SELECT {NODE_COLUMNS} FROM action_chain_nodes n
+                   WHERE branch_id = ? AND sequence <= ?
                    ORDER BY sequence DESC LIMIT ?""",
                 (branch_id, upper, limit),
             )
@@ -189,10 +192,10 @@ class ActionNodes:
             # 父边每步只有一条，且序号递减。先取有界页，再给返回行排序。
             rows = self._db.execute(
                 ANCESTORS
-                + """, page AS MATERIALIZED (
+                + f""", page AS MATERIALIZED (
                          SELECT node_id, sequence FROM ancestors WHERE sequence <= ? LIMIT ?
                      )
-                     SELECT n.* FROM page p JOIN action_chain_nodes n USING (node_id)
+                     SELECT {NODE_COLUMNS} FROM page p JOIN action_chain_nodes n USING (node_id)
                      ORDER BY p.sequence DESC""",
                 (head, upper, limit),
             )

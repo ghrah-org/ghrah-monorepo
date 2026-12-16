@@ -1,0 +1,103 @@
+actions:
+  agent_history_events:
+    kind: query
+    context: [principal]
+    semantics: 按位置升序列出单个 Agent 在 (after, through] 内跨分支的事件。event_id 标识事件，cause_id 指向原因，只有采用变化的事件才带新 node_id。
+    preconditions:
+      - 在主发行版打开 /scheme/agent/default，服务内相对资源为 /。调用主体须拥有动作许可且是该 Agent 的创建者，principal 由内核传入。
+      - 从创建回执获取 agent_id。首次省略 after 和 through，后续视图可复用本次返回的 through。
+    constraints:
+      - through 省略或为 null 时取该 Agent 当前末位置。显式值须为 0 或该 Agent 一次提交的末位置。整数请用 JSON 整数字面量，超出安全整数范围时须无损处理或拒绝。
+      - offset 默认 0。按键排序并转义为 ASCII 的 JSON 不超过 32000 个字符时直接返回对象，否则每片最多 16000 个字符。
+      - 收到 json_fragment 时保持查询条件，使用回包的 through 和 next_offset 作为下一次的 through 和 offset。直到 next_offset 为 null，依次拼接文本再解析并校验完整对象。
+      - after 不超过实际 through。位置由全库分配，可能跳号。limit 取 1 至 100，默认 50，允许返回空页。
+      - 先重组当前页，再用 next_after 更新 after 并将 offset 归零。next_after 为 null 时结束。页尾可能处于提交中间，不能将它当作 through。
+    example: {agent_id: "0123456789abcdef0123456789abcdef", limit: 20}
+    errors:
+      ACCESS_DENIED: 未获得动作许可，请核对服务授权。
+      AGENT_NOT_FOUND: Agent 不存在或不属于调用主体。
+      STORAGE_UNAVAILABLE: 服务在校验身份或访问存储时失败，待服务恢复后重试。
+      INVALID_ARGUMENT: 参数类型、标识、上界或偏移非法。非零 offset 须为 16000 的倍数，提供非空 through 且偏移未越界。
+      HISTORY_UNAVAILABLE: 事件记录无法读取，检查存储后再试。
+    idempotency: 只读，效果为 NO_EFFECT。固定 through 后可重读同一历史范围。
+    retry: 取得 through 后沿用原条件和偏移重试。未取得上界时从首片重新查询，结果可能已变化。
+  agent_history_state:
+    kind: query
+    context: [principal]
+    semantics: 还原历史节点的上下文、能力、模型与装配规则。配置来源可以早于目标节点。附件只给出引用，历史能力配置不授予当前执行权。
+    preconditions:
+      - 在主发行版打开 /scheme/agent/default，服务内相对资源为 /。调用主体须拥有动作许可且是该 Agent 的创建者，principal 由内核传入。
+      - 从创建回执获取 agent_id，从事件的 branch_id 和 node_id 选择分支与节点。可用事件页的 through 固定查询范围。
+    constraints:
+      - through 省略或为 null 时取该 Agent 当前末位置。显式值须为 0 或该 Agent 一次提交的末位置。整数请用 JSON 整数字面量，超出安全整数范围时须无损处理或拒绝。
+      - offset 默认 0。按键排序并转义为 ASCII 的 JSON 不超过 32000 个字符时直接返回对象，否则每片最多 16000 个字符。
+      - 收到 json_fragment 时保持查询条件，使用回包的 through 和 next_offset 作为下一次的 through 和 offset。直到 next_offset 为 null，依次拼接文本再解析并校验完整对象。
+      - node_id 省略或为 null 时取该上界的分支头。指定节点必须在该头的父链上。through 为 0 时尚无可见分支头。
+    example: {agent_id: "0123456789abcdef0123456789abcdef", branch_id: "11111111111111111111111111111111"}
+    errors:
+      ACCESS_DENIED: 未获得动作许可，请核对服务授权。
+      AGENT_NOT_FOUND: Agent 不存在或不属于调用主体。
+      STORAGE_UNAVAILABLE: 服务在校验身份或访问存储时失败，待服务恢复后重试。
+      INVALID_ARGUMENT: 参数类型、标识、上界或偏移非法。非零 offset 须为 16000 的倍数，提供非空 through 且偏移未越界。
+      BRANCH_NOT_FOUND: 该上界没有可读的分支头，核对分支创建位置。
+      ACTION_CHAIN_CORRUPT: 父链或派生来源不完整，停止回放并检查存储。
+      ACTION_CHAIN_ARCHIVE_UNAVAILABLE: 冷节点不可读，先恢复归档。
+      NODE_NOT_FOUND: 节点不在该分支可见父链上，核对节点身份和上界。
+      AGENT_STATE_UNAVAILABLE: 历史摘要或节点正文缺失，不能当作空上下文。
+      BRANCH_CONFIGURATION_UNAVAILABLE: 节点配置版本缺失或无效，不能用当前配置替代。
+      HISTORY_UNAVAILABLE: 历史记录无法读取，检查存储后再试。
+    idempotency: 只读，效果为 NO_EFFECT。固定 through 后可重读同一历史范围。
+    retry: 取得 through 后沿用原条件和偏移重试。未取得上界时从首片重新查询，结果可能已变化。
+  agent_history_turn:
+    kind: query
+    context: [principal]
+    semantics: 按轮次实际消费顺序还原投递、逻辑请求、人工等待与工具调用。iterations 中的 iteration 可用于读取单次模型请求。
+    preconditions:
+      - 在主发行版打开 /scheme/agent/default，服务内相对资源为 /。调用主体须拥有动作许可且是该 Agent 的创建者，principal 由内核传入。
+      - 从创建回执取得 agent_id，从事件取得 turn_id 和要观察的 branch_id。跨视图查询沿用事件页的 through。
+    constraints:
+      - through 省略或为 null 时取该 Agent 当前末位置。显式值须为 0 或该 Agent 一次提交的末位置。整数请用 JSON 整数字面量，超出安全整数范围时须无损处理或拒绝。
+      - offset 默认 0。按键排序并转义为 ASCII 的 JSON 不超过 32000 个字符时直接返回对象，否则每片最多 16000 个字符。
+      - 收到 json_fragment 时保持查询条件，使用回包的 through 和 next_offset 作为下一次的 through 和 offset。直到 next_offset 为 null，依次拼接文本再解析并校验完整对象。
+      - source_branch_id 是原轮次分支。visible_through 可能早于 through。clipped 为 true 时只展示派生点可见的前缀，不据此判定原轮次最终状态。
+      - 工具按 model_step 和 position 排列，未继承的工具结果、效果与错误码不公开。续读仍用 through。
+    example: {agent_id: "0123456789abcdef0123456789abcdef", branch_id: "11111111111111111111111111111111", turn_id: "22222222222222222222222222222222"}
+    errors:
+      ACCESS_DENIED: 未获得动作许可，请核对服务授权。
+      AGENT_NOT_FOUND: Agent 不存在或不属于调用主体。
+      STORAGE_UNAVAILABLE: 服务在校验身份或访问存储时失败，待服务恢复后重试。
+      INVALID_ARGUMENT: 参数类型、标识、上界或偏移非法。非零 offset 须为 16000 的倍数，提供非空 through 且偏移未越界。
+      BRANCH_NOT_FOUND: 该上界没有可读的分支头，核对分支创建位置。
+      ACTION_CHAIN_CORRUPT: 父链或派生来源不完整，停止回放并检查存储。
+      ACTION_CHAIN_ARCHIVE_UNAVAILABLE: 冷节点不可读，先恢复归档。
+      TURN_NOT_FOUND: 轮次不存在、尚未开始或在该分支不可见，核对分支和上界。
+      HISTORY_UNAVAILABLE: 轮次进度或派生位置不可用，不能按空轮次处理。
+    idempotency: 只读，效果为 NO_EFFECT。固定 through 后可重读同一历史范围。
+    retry: 取得 through 后沿用原条件和偏移重试。未取得上界时从首片重新查询，结果可能已变化。
+  agent_history_iteration:
+    kind: query
+    context: [principal]
+    semantics: 按逻辑请求读取当时固定的模型输入、替换记录、策略和物理尝试。request_id 标识逻辑请求，call_id 标识一次尝试，adopted_call_id 指向实际采用的尝试。
+    preconditions:
+      - 在主发行版打开 /scheme/agent/default，服务内相对资源为 /。调用主体须拥有动作许可且是该 Agent 的创建者，principal 由内核传入。
+      - 从创建回执取 agent_id，从轮次查询取得 branch_id、turn_id 和 iterations 中的 iteration，沿用同一个 through。
+    constraints:
+      - through 省略或为 null 时取该 Agent 当前末位置。显式值须为 0 或该 Agent 一次提交的末位置。整数请用 JSON 整数字面量，超出安全整数范围时须无损处理或拒绝。
+      - offset 默认 0。按键排序并转义为 ASCII 的 JSON 不超过 32000 个字符时直接返回对象，否则每片最多 16000 个字符。
+      - 收到 json_fragment 时保持查询条件，使用回包的 through 和 next_offset 作为下一次的 through 和 offset。直到 next_offset 为 null，依次拼接文本再解析并校验完整对象。
+      - iteration 从 0 开始，对应的工具 model_step 从 1 开始。模型输入和声明来自原始快照，不读取当前工具目录。
+      - received 表示已收存，resolved 表示已处理，是否采用看 adopted_call_id。派生分支只看到 visible_through 内的记录，clipped 时隐藏未采用回执及未继承的工具结果。续读仍用 through。
+    example: {agent_id: "0123456789abcdef0123456789abcdef", branch_id: "11111111111111111111111111111111", turn_id: "22222222222222222222222222222222", iteration: 0}
+    errors:
+      ACCESS_DENIED: 未获得动作许可，请核对服务授权。
+      AGENT_NOT_FOUND: Agent 不存在或不属于调用主体。
+      STORAGE_UNAVAILABLE: 服务在校验身份或访问存储时失败，待服务恢复后重试。
+      INVALID_ARGUMENT: 参数类型、标识、上界或偏移非法。非零 offset 须为 16000 的倍数，提供非空 through 且偏移未越界。
+      BRANCH_NOT_FOUND: 该上界没有可读的分支头，核对分支创建位置。
+      ACTION_CHAIN_CORRUPT: 父链或派生来源不完整，停止回放并检查存储。
+      ACTION_CHAIN_ARCHIVE_UNAVAILABLE: 冷节点不可读，先恢复归档。
+      TURN_NOT_FOUND: 轮次不存在、尚未开始或在该分支不可见。
+      ITERATION_NOT_FOUND: 截止位置内没有该迭代的可见尝试，请核对序号和上界。
+      HISTORY_UNAVAILABLE: 原请求、回执或策略快照缺失或无效，停止回放并检查存储。
+    idempotency: 只读，效果为 NO_EFFECT。固定 through 后可重读同一历史范围。
+    retry: 取得 through 后沿用原条件和偏移重试。未取得上界时从首片重新查询，结果可能已变化。

@@ -2,12 +2,13 @@
 
 import sqlite3
 
-from ghrah.communication.queries import read_turn
+from ghrah.agents.history.scope import visible_turn
 from ghrah.communication.records import RoomAddress, TurnRecord
 from ghrah.errors import CoreError
 from ghrah.persistence.action_chain_nodes import ActionNodes
 from ghrah.persistence.action_chain_record import ActionNode
-from ghrah.persistence.agent_events import AgentEvent, branch_cutoff
+from ghrah.persistence.agent_events import EVENT_COLUMNS, AgentEvent
+from ghrah.persistence.history import SQLiteHistoryReader
 
 _FAILED = frozenset(("turn_failed", "turn_interrupted"))
 _STEP_LIMIT = 14
@@ -32,34 +33,15 @@ class ChainInspection:
         through: int = 2**63 - 1,
     ) -> tuple[TurnRecord, int, bool]:
         """固定原分支可见位置。派生点以后的回执和结算不能反向补入。"""
-        turn = read_turn(self._db, agent_id, turn_id)
-        delivery = turn.delivery
-        if room is not None and turn.message.room != room:
-            raise CoreError("TURN_NOT_FOUND", "轮次不属于当前渠道")
-        anchor = self._nodes.prefix_heads(agent_id, head_id).get(delivery.branch_id)
-        if anchor is None:
-            raise CoreError("TURN_NOT_FOUND", "轮次不属于该分支的历史")
-        if not self._db.execute(
-            "SELECT 1 FROM agent_events WHERE turn_id=? AND kind='turn_started' AND position<=?",
-            (turn_id, through),
-        ).fetchone():
-            raise CoreError("TURN_NOT_FOUND", "该位置尚未创建轮次")
-        clipped = False
-        cutoff = min(through, branch_cutoff(self._db, branch_id, delivery.branch_id))
-        if delivery.branch_id != branch_id:
-            end = self._db.execute(
-                "SELECT base_node_id FROM turn_ends WHERE turn_id=? AND position<=?",
-                (turn_id, cutoff),
-            ).fetchone()
-            terminal = self._nodes.node(agent_id, end[0]) if end and end[0] else None
-            if not terminal or terminal.turn_id != turn_id or terminal.sequence > anchor.sequence:
-                if anchor.turn_id != turn_id:
-                    raise CoreError("TURN_NOT_FOUND", "轮次不属于该分支的历史")
-                clipped = True
-                cutoff = self._db.execute(
-                    "SELECT position FROM agent_events WHERE event_id=?", (anchor.event_id,)
-                ).fetchone()[0]
-        return turn, cutoff, clipped
+        return visible_turn(
+            SQLiteHistoryReader(self._db, self._nodes),
+            agent_id,
+            branch_id,
+            head_id,
+            turn_id,
+            room,
+            through=through,
+        )
 
     def turn(
         self,
@@ -85,7 +67,7 @@ class ChainInspection:
         steps = tuple(
             AgentEvent(**row)
             for row in self._db.execute(
-                """SELECT * FROM agent_events WHERE turn_id=? AND position<=?
+                f"""SELECT {EVENT_COLUMNS} FROM agent_events WHERE turn_id=? AND position<=?
                ORDER BY position DESC LIMIT ?""",
                 (turn_id, upper, _STEP_LIMIT + 1),
             )

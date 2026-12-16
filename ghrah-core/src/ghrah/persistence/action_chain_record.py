@@ -1,23 +1,8 @@
 """持久化的 ActionChain 节点记录。"""
 
-from dataclasses import dataclass
+from dataclasses import fields
 
+from ghrah.agents.chain_records import ActionNode as ActionNode
 
-@dataclass(frozen=True, slots=True)
-class ActionNode:
-    """不可变的状态变化，事件标识关联采用依据及原始内容。"""
-
-    sequence: int
-    node_id: str
-    agent_id: str
-    branch_id: str
-    parent_node_id: str | None
-    turn_id: str | None
-    instance_id: str | None
-    kind: str
-    recorded_at: str
-    call_id: str | None
-    tool_name: str | None
-    error_code: str | None
-    execution_generation: int
-    event_id: str
+# 父链分页与节点表都有 sequence 和 node_id，统一从节点表 n 取记录列。
+NODE_COLUMNS = ", ".join(f"n.{field.name}" for field in fields(ActionNode))

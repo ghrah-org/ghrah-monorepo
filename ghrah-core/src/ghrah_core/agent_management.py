@@ -9,6 +9,7 @@ from typing import Literal
 
 from ghrah.agents.action_chain import init_id
 from ghrah.agents.directory import AgentRun
+from ghrah.agents.history import HistoryQueries
 from ghrah.agents.managed_effects import ManagedCallAddress
 from ghrah.agents.management import AgentManagement, turn_status
 from ghrah.agents.scheduler import RunExecution
@@ -22,12 +23,15 @@ from ghrah_kernel.provider import ProviderResult
 from .message_management import turn_data
 from .model import ChatExecution, ChatModel
 
-HISTORY = (
-    "agent_history_events",
-    "agent_history_state",
-    "agent_history_turn",
-    "agent_history_iteration",
-)
+HISTORY_HANDLERS = {
+    "agent_history_events": HistoryQueries.events,
+    "agent_history_state": HistoryQueries.state,
+    "agent_history_turn": HistoryQueries.turn,
+    "agent_history_iteration": HistoryQueries.iteration,
+}
+HISTORY = tuple(HISTORY_HANDLERS)
+HISTORY_FRAGMENT_SIZE = 16_000
+HISTORY_INLINE_LIMIT = 32_000
 TURN_CONTROLS = {
     "agent_turn_pause": "pause",
     "agent_turn_resume": "resume",
@@ -54,11 +58,11 @@ CONTROL = ("admit", "withdraw")
 def _history_page(view: dict, offset: int) -> dict:
     # 长输入按 JSON 字符分页，避免隐式裁剪或超过 Kernel 单次载荷。
     content = json.dumps(view, ensure_ascii=True, allow_nan=False, sort_keys=True)
-    if offset == 0 and len(content) <= 32000:
+    if offset == 0 and len(content) <= HISTORY_INLINE_LIMIT:
         return view
-    if offset >= len(content) or offset % 16000:
+    if offset >= len(content) or offset % HISTORY_FRAGMENT_SIZE:
         raise CoreError("INVALID_ARGUMENT", "历史正文偏移无效")
-    end = offset + 16000
+    end = offset + HISTORY_FRAGMENT_SIZE
     return {
         "through": view["through"],
         "offset": offset,
@@ -83,10 +87,10 @@ class AgentProvider:
         self._model_name = model_name
         self._handlers = {
             "agent_get": self._get,
-            "agent_history_events": core.history.events,
-            "agent_history_state": core.history.state,
-            "agent_history_turn": core.history.turn,
-            "agent_history_iteration": core.history.iteration,
+            **{
+                name: getattr(core.history, method.__name__)
+                for name, method in HISTORY_HANDLERS.items()
+            },
             "agent_configure": self._configure,
             "agent_execution_configure": management.configure_execution,
             "agent_branch_create": core.contexts.create_branch,
