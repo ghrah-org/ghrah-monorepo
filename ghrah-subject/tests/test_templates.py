@@ -216,6 +216,30 @@ def test_template_normalizes_members_tags_and_paths(tmp_path):
             assert invalid.value.code == "INVALID_ARGUMENT"
 
 
+def test_template_rejects_two_versions_of_one_package_but_keeps_explicit_members(tmp_path):
+    newer = {**MEMBER, "version": "2.0.0", "member": "example.report.other"}
+    with open_database(tmp_path / "project.sqlite3") as db:
+        store = Templates(db)
+        with pytest.raises(SubjectError) as conflict:
+            store.create(
+                "observer",
+                request_id="two-versions",
+                config=_config(available_members=[MEMBER, newer]),
+            )
+        assert conflict.value.code == "TEMPLATE_VERSION_CONFLICT"
+        saved = store.create(
+            "observer",
+            request_id="one-version",
+            config=_config(
+                available_members=[MEMBER, {**MEMBER, "member": "example.report.other"}]
+            ),
+        ).value
+        assert [(item["member"], item["version"]) for item in saved["available_members"]] == [
+            ("example.report.guide", "1.0.0"),
+            ("example.report.other", "1.0.0"),
+        ]
+
+
 def test_templates_paginates_multiple_revisions_of_same_identity(tmp_path):
     with open_database(tmp_path / "project.sqlite3") as db:
         store = Templates(db)

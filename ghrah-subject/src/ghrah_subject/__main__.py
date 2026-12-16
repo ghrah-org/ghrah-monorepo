@@ -38,6 +38,8 @@ from .protocol import ACTIONS, BROWSER, MOUNT, WORKSPACE_CONFIG, ProjectProtocol
 from .room_chat import ACTIONS as ROOM_CHAT_ACTIONS
 from .room_members import ACTIONS as ROOM_MEMBER_ACTIONS
 from .storage import SubjectError, Write, open_database
+from .template_options import ACTION as TEMPLATE_MEMBER_OPTIONS
+from .template_options import read_member_options
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
 from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
@@ -427,6 +429,14 @@ async def run() -> None:
                     return ProviderResult(storage_report, "NO_EFFECT")
                 if action == ABILITY_CHOICES and ability_catalog:
                     return await read_choices(worker.caller, ability_catalog, context, arguments)
+                if action == TEMPLATE_MEMBER_OPTIONS:
+                    if not ability_catalog:
+                        raise ProviderFault(
+                            "PROVIDER_UNAVAILABLE", "能力和模板目录暂不可用", effect="NO_EFFECT"
+                        )
+                    return await read_member_options(
+                        worker.caller, ability_catalog, context, arguments
+                    )
                 try:
                     if action == BRANCH_CONFIGURE and isinstance(arguments, dict):
                         arguments = {**arguments, "tool_policy_editable": can_bind_tools(context)}

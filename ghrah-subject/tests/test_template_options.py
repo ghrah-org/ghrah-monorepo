@@ -1,0 +1,227 @@
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from ghrah_kernel.context import ProviderContext
+from ghrah_kernel.kernel_client import CallResult
+from ghrah_kernel.provider import ProviderFault
+from ghrah_subject.template_options import FORMAT, read_member_options
+
+CONTEXT = ProviderContext(
+    principal="observer",
+    session_id="session",
+    caller_domain_id=None,
+    resolution_scope=None,
+    scheme_id="scheme",
+    provider_object_id="subject",
+)
+
+
+def _entry(
+    package: str, version: str, member: str, kind: str, ability_type: str, source: str = "builtin"
+):
+    return {
+        "package": package,
+        "version": version,
+        "member": member,
+        "description": f"{member} 说明",
+        "kind": kind,
+        "ability_type": ability_type,
+        "member_source": source,
+    }
+
+
+@dataclass
+class FakeCaller:
+    groups: list[dict[str, Any]]
+    entries: list[dict[str, Any]]
+    failure: str | None = None
+    opened: list[tuple[str, list[str]]] = field(default_factory=list)
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    closed: list[str] = field(default_factory=list)
+
+    async def open(
+        self, path: str, *, base: str | None = None, actions: list[str] | None = None
+    ) -> str:
+        assert path == "/core/abilities"
+        self.opened.append((path, list(actions or [])))
+        return "catalog-handle"
+
+    async def invoke(
+        self, handle: str, action: str, arguments: Any, *, deadline: float | None = None
+    ) -> str:
+        assert handle == "catalog-handle"
+        self.calls.append((action, arguments))
+        return f"{action}:{len(self.calls)}"
+
+    async def wait(self, invocation: str, *, timeout_ms: int = 2000) -> CallResult:
+        action, _, number = invocation.partition(":")
+        arguments = self.calls[int(number) - 1][1]
+        if self.failure == action:
+            from ghrah_kernel.protocol import ErrorRecord
+
+            return CallResult(
+                invocation,
+                "SETTLED",
+                "DISPATCHED",
+                "NO_EFFECT",
+                None,
+                ErrorRecord("PROVIDER_UNAVAILABLE", "目录离线"),
+                "DELIVERED",
+            )
+        if action == "catalog_groups":
+            value = {"groups": self.groups}
+        else:
+            cursor = arguments.get("cursor")
+            start = 0 if cursor is None else cursor["index"]
+            page = self.entries[start : start + 2]
+            end = start + len(page)
+            value = {
+                "items": page,
+                "next_cursor": {"index": end} if end < len(self.entries) else None,
+            }
+        return CallResult(
+            invocation, "SETTLED", "DISPATCHED", "NO_EFFECT", value, None, "DELIVERED"
+        )
+
+    async def close(self, reference: str) -> dict:
+        self.closed.append(reference)
+        return {}
+
+
+def test_projects_kernel_external_mcp_and_unavailable_versions():
+    groups = [
+        {
+            "namespace": "ghrah",
+            "name": "core",
+            "full_name": "ghrah.core",
+            "title": "核心",
+            "ability_type": "kernel",
+            "versions": [
+                {"version": "0.1.0", "origin": "builtin", "problem": None, "is_latest": False},
+            ],
+        },
+        {
+            "namespace": "demo",
+            "name": "report",
+            "full_name": "demo.report",
+            "title": "报告",
+            "ability_type": "external",
+            "versions": [
+                {"version": "1.0.0", "origin": "external", "problem": None, "is_latest": False},
+                {
+                    "version": "2.0.0",
+                    "origin": "external",
+                    "problem": "宿主版本不兼容",
+                    "is_latest": True,
+                },
+            ],
+        },
+    ]
+    entries = [
+        _entry("ghrah.core", "0.1.0", "end_task", "operation", "kernel"),
+        _entry("demo.report", "1.0.0", "fetch", "operation", "external", "mcp"),
+        _entry("demo.report", "1.0.0", "guide", "skill", "external", "external"),
+        _entry("demo.report", "1.0.0", "write", "operation", "external", "external"),
+        _entry("demo.report", "2.0.0", "future", "operation", "external", "external"),
+    ]
+    caller = FakeCaller(groups, entries)
+    result = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
+    assert result["format"] == FORMAT
+    assert result["next_cursor"] is None
+    assert caller.opened == [("/core/abilities", ["catalog_groups", "catalog_list"])]
+    assert [action for action, _ in caller.calls] == [
+        "catalog_groups",
+        "catalog_list",
+        "catalog_list",
+        "catalog_list",
+    ]
+    assert caller.calls[1][1] == {"cursor": None}
+    assert caller.calls[2][1] == {"cursor": {"index": 2}}
+    assert caller.calls[3][1] == {"cursor": {"index": 4}}
+    assert caller.closed == [
+        "catalog_groups:1",
+        "catalog_list:2",
+        "catalog_list:3",
+        "catalog_list:4",
+        "catalog-handle",
+    ]
+
+    kernel, report = result["items"]
+    assert kernel["ability_type"] == "kernel"
+    assert kernel["versions"] == [
+        {
+            "key": "builtin",
+            "label": "发行版内置",
+            "recorded_version": None,
+            "is_latest": True,
+            "selectable": True,
+            "problem": None,
+            "operations": [
+                {
+                    "key": "end_task",
+                    "member": "ghrah.core.end_task",
+                    "type": "operation",
+                    "description": "end_task 说明",
+                }
+            ],
+            "skills": [],
+        }
+    ]
+    assert report["ability_type"] == "external"
+    latest, stable = report["versions"]
+    assert (latest["key"], latest["is_latest"], latest["selectable"], latest["problem"]) == (
+        "2.0.0",
+        True,
+        False,
+        "宿主版本不兼容",
+    )
+    assert [(row["key"], row["type"]) for row in stable["operations"]] == [
+        ("fetch", "mcp"),
+        ("write", "operation"),
+    ]
+    assert [row["key"] for row in stable["skills"]] == ["guide"]
+    assert stable["recorded_version"] == "1.0.0"
+
+
+def test_member_options_paginate_by_package_and_resume_after_cursor():
+    groups = [
+        {
+            "namespace": "demo",
+            "name": f"pkg{index:02}",
+            "full_name": f"demo.pkg{index:02}",
+            "title": None,
+            "ability_type": "external",
+            "versions": [{"version": "1.0.0", "problem": "未安装", "is_latest": True}],
+        }
+        for index in range(23)
+    ]
+    caller = FakeCaller(groups, [])
+    first = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
+    assert len(first["items"]) == 20
+    assert first["next_cursor"] == "demo.pkg19"
+    second = asyncio.run(
+        read_member_options(caller, "/core/abilities", CONTEXT, {"cursor": "demo.pkg19"})
+    )
+    assert [item["name"] for item in second["items"]] == ["pkg20", "pkg21", "pkg22"]
+    assert second["next_cursor"] is None
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"cursor": ""}, {"cursor": 1}, {"core_path": "/core/abilities"}, []]
+)
+def test_rejects_invalid_arguments_before_opening_core(arguments):
+    caller = FakeCaller([], [])
+    with pytest.raises(ProviderFault, match="参数|游标") as error:
+        asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, arguments))
+    assert error.value.code == "INVALID_ARGUMENT"
+    assert caller.opened == []
+
+
+def test_core_read_failure_is_explicit_and_closes_handle():
+    caller = FakeCaller([], [], failure="catalog_list")
+    with pytest.raises(ProviderFault, match="暂不可用") as error:
+        asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))
+    assert error.value.code == "PROVIDER_UNAVAILABLE"
+    assert caller.closed == ["catalog_groups:1", "catalog_list:2", "catalog-handle"]

@@ -23,6 +23,7 @@ ACTIONS = (
     "template_update",
     "template_archive",
     "template_endpoints",
+    "template_member_options",
 )
 HTTP_ROOT = "/api/subject/agent-templates"
 
@@ -105,6 +106,8 @@ class TemplateProtocol:
         if not isinstance(arguments, dict) or action not in self._handlers:
             raise SubjectError("INVALID_ARGUMENT", "模板动作或参数无效")
         call, parameters = self._handlers[action]
+        if action == "template_member_options":
+            raise SubjectError("PROVIDER_UNAVAILABLE", "能力目录暂不可用")
         positional = (principal,) if action == "template_create" else ()
         try:
             parameters.bind(*positional, **arguments)

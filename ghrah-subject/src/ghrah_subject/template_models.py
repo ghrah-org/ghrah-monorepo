@@ -12,6 +12,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 TEMPLATE_FORMAT = "ghrah.agent-templates.v1"
@@ -118,8 +119,10 @@ class AgentTemplateMember(_FrozenModel):
             )
         if self.ability_type == "kernel" and self.version is not None:
             raise ValueError("kernel 成员没有版本层，version 必须为 null")
-        if self.version is not None and not self.version.strip():
-            raise ValueError("external 成员提供 version 时不得为空白")
+        if self.ability_type == "external" and (self.version is None or not self.version.strip()):
+            raise ValueError("external 成员必须明确指定版本")
+        if self.version is not None and self.version != self.version.strip():
+            raise ValueError("成员版本不得包含首尾空白")
         return self
 
 
@@ -187,11 +190,25 @@ class AgentTemplateConfig(_FrozenModel):
     @field_validator("available_members")
     @classmethod
     def normalize_members(cls, value: list[AgentTemplateMember]) -> list[AgentTemplateMember]:
-        """按成员全名排序，并拒绝重复选择同一个成员。"""
+        """按成员全名排序，拒绝重复成员，并限制外部能力包只使用一个版本。"""
         names = [item.member for item in value]
         if len(set(names)) != len(names):
             raise ValueError("模板成员重复")
-        return sorted(value, key=lambda item: item.member)
+        versions: dict[tuple[str, str], str | None] = {}
+        for item in value:
+            if item.ability_type != "external":
+                continue
+            package = item.namespace + "." + item.name
+            if package in versions and versions[package] != item.version:
+                raise PydanticCustomError(
+                    "template_version_conflict",
+                    "同一能力包在模板中只能使用一个版本：{package}",
+                    {"package": package},
+                )
+            versions[package] = item.version
+        return sorted(
+            value, key=lambda item: (item.namespace, item.name, item.member, item.version or "")
+        )
 
     @field_validator("path_request")
     @classmethod

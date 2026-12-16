@@ -70,7 +70,13 @@ def _validated[
 ](model: type[Model], source: dict) -> Model:
     try:
         return model.model_validate(source)
-    except (ValidationError, UnicodeError, TypeError, ValueError) as exc:
+    except ValidationError as exc:
+        if any(error["type"] == "template_version_conflict" for error in exc.errors()):
+            raise SubjectError(
+                "TEMPLATE_VERSION_CONFLICT", "同一能力包在模板中只能使用一个版本"
+            ) from exc
+        raise SubjectError("INVALID_ARGUMENT", "模板身份或配置无效") from exc
+    except (UnicodeError, TypeError, ValueError) as exc:
         raise SubjectError("INVALID_ARGUMENT", "模板身份或配置无效") from exc
 
 
