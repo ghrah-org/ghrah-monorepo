@@ -28,6 +28,11 @@ ACTIONS = (
 HTTP_ROOT = "/api/subject/agent-templates"
 
 
+def template_route_path(action: str) -> str:
+    """返回模板动作对应的浏览器 POST 路由。"""
+    return f"{HTTP_ROOT}/{action.removeprefix('template_').replace('_', '-')}"
+
+
 async def model_endpoint_names(
     caller: KernelClient, target: str, arguments: dict, api_formats: list[str] | None
 ) -> dict:

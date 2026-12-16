@@ -179,6 +179,7 @@ actions = [
     "project_agent_branch_create", "project_agent_branch_directory", "project_agent_branch_transcript",
     "template_list", "template_get", "template_revisions", "template_members",
     "template_create", "template_update", "template_archive", "template_endpoints",
+    "template_member_options",
 ]
 
 [[access]]

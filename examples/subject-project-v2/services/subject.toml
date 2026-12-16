@@ -16,7 +16,7 @@ actions = [
     "workspace_get", "workspace_update", "workspace_detach",
     "ability_choices", "template_list", "template_get",
     "template_revisions", "template_members", "template_create", "template_update",
-    "template_archive", "template_endpoints", "workspace_agent_get",
+    "template_archive", "template_endpoints", "template_member_options", "workspace_agent_get",
     "workspace_agent_configure",
     "project_agent_list",
     "project_agent_create", "project_agent_get", "project_agent_update",
@@ -54,7 +54,7 @@ contract = "ghrah.agent-templates/v1"
 actions = [
     "template_list", "template_get", "template_revisions", "template_members",
     "template_create", "template_update", "template_archive",
-    "template_endpoints",
+    "template_endpoints", "template_member_options",
 ]
 
 [schemes.project-agent-access]
@@ -163,6 +163,7 @@ template-create = { method = "POST", path = "/api/subject/agent-templates/create
 template-update = { method = "POST", path = "/api/subject/agent-templates/update", action = "template_update" }
 template-archive = { method = "POST", path = "/api/subject/agent-templates/archive", action = "template_archive" }
 template-endpoints = { method = "POST", path = "/api/subject/agent-templates/endpoints", action = "template_endpoints" }
+template-member-options = { method = "POST", path = "/api/subject/agent-templates/member-options", action = "template_member_options" }
 room-attachment-reserve = { method = "POST", path = "/api/project-room/attachment-reserve", action = "room_attachment_reserve" }
 room-attachment-read = { method = "POST", path = "/api/project-room/attachment-read", action = "room_attachment_read" }
 room-attachment-begin = { method = "POST", path = "/api/project-room/attachment-upload", action = "room_attachment_begin", upload = { append = "room_attachment_append", finish = "room_attachment_finish", abort = "room_attachment_abort", max_bytes = 8388608, requires_upload_token = true } }

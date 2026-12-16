@@ -42,9 +42,8 @@ from .template_options import ACTION as TEMPLATE_MEMBER_OPTIONS
 from .template_options import read_member_options
 from .template_protocol import ACTIONS as TEMPLATE_ACTIONS
 from .template_protocol import CONTRACT as TEMPLATE_CONTRACT
-from .template_protocol import HTTP_ROOT as TEMPLATE_HTTP_ROOT
 from .template_protocol import RESOURCE as TEMPLATE_RESOURCE
-from .template_protocol import TemplateProtocol, model_endpoint_names
+from .template_protocol import TemplateProtocol, model_endpoint_names, template_route_path
 from .template_store import Templates
 from .workspace_effects import DEFAULT_TIMEOUT
 from .workspace_tools import PUBLISH as PUBLISH_TOOLS
@@ -387,9 +386,7 @@ async def run() -> None:
                                 + [
                                     {
                                         "method": "POST",
-                                        "path": TEMPLATE_HTTP_ROOT
-                                        + "/"
-                                        + name.removeprefix("template_"),
+                                        "path": template_route_path(name),
                                         "action": name,
                                     }
                                     for name in template_routes
