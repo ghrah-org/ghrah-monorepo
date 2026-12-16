@@ -86,6 +86,9 @@ def record_created_instance(
     agent_id: str,
     name: str,
     library: MemberCatalog,
+    *,
+    visible: tuple[ToolRef, ...] | None = None,
+    selected: tuple[ToolRef, ...] | None = None,
 ) -> None:
     """把新建 Agent 的完整配置和冻结成员定义写入实例表。"""
     from ghrah.ability.records import ToolRef
@@ -93,7 +96,7 @@ def record_created_instance(
     row = db.execute("SELECT * FROM agents WHERE agent_id = ?", (agent_id,)).fetchone()
     if row is None:
         raise ValueError("新建 Agent 缺少身份记录")
-    refs = [
+    granted = [
         ToolRef(r["package"], r["version"], r["member"])
         for r in db.execute(
             "SELECT package, version, member FROM allowed_tool_grants "
@@ -101,15 +104,17 @@ def record_created_instance(
             (agent_id,),
         )
     ]
+    refs = list(visible) if visible is not None else granted
     bound = {
         f"{r['package']}.{r['member']}"
         for r in db.execute(
             "SELECT package, member FROM tool_bindings WHERE agent_id = ?", (agent_id,)
         )
     }
+    chosen = None if selected is None else set(selected)
     members = []
     mcp_refs: set[str] = set()
-    for ref in refs:
+    for ref in sorted(refs, key=lambda item: (item.package, item.version, item.member)):
         definition = library.member(ref)
         member = {key: definition[key] for key in _MEMBER_KEYS}
         member["data"] = dict(member["data"])
@@ -122,7 +127,7 @@ def record_created_instance(
                 member["data"]["read_only"] = True
         member["axes"] = {
             "visible": True,
-            "bind": definition["member"] in bound,
+            "bind": (ref in chosen if chosen is not None else definition["member"] in bound),
         }
         members.append(member)
     config = _config(row, agent_id, name)
@@ -183,6 +188,8 @@ def sync_instance_config(db: sqlite3.Connection, agent_id: str) -> None:
 
 def sync_instance_bindings(db: sqlite3.Connection, agent_id: str) -> None:
     """将当前工具绑定投影到实例成员快照的绑定轴。"""
+    from ghrah.ability.system_entries import SYSTEM_ENTRIES
+
     legacy = db.execute(
         "SELECT members FROM agent_instances WHERE agent_id = ?", (agent_id,)
     ).fetchone()
@@ -195,10 +202,24 @@ def sync_instance_bindings(db: sqlite3.Connection, agent_id: str) -> None:
             "SELECT package, member FROM tool_bindings WHERE agent_id = ?", (agent_id,)
         )
     }
+    granted = {
+        f"{r['package']}.{r['member']}"
+        for r in db.execute(
+            "SELECT package, member FROM allowed_tool_grants WHERE agent_id = ?",
+            (agent_id,),
+        )
+    }
     changed = False
     for member in members:
         axes = member.setdefault("axes", {"visible": True, "bind": False})
-        wanted = member["member"] in bound
+        package = f"{member['namespace']}.{member['name']}"
+        member_name = member["member"].rsplit(".", 1)[-1]
+        full = f"{package}.{member_name}"
+        system = any(
+            entry.package == package and entry.member == member_name for entry in SYSTEM_ENTRIES
+        )
+        direct = member["type"] != "skill" and not system and member["member"] != "conversation"
+        wanted = full in bound if direct else full in granted
         changed = changed or axes.get("bind") != wanted
         axes["bind"] = wanted
     if changed:

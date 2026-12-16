@@ -56,24 +56,43 @@ class AgentManagement:
         communication_timeout: float = 300.0,
         model_options: dict | None = None,
         abilities: list | None = None,
+        visible_abilities: list | None = None,
     ) -> tuple[dict, bool]:
-        """将初始配置、能力授予和按调用者隔离的回执一起提交。"""
+        """将初始配置、能力快照与授予、默认绑定和创建回执一起提交。"""
         text_value(name, "Agent 名称", max_length=128)
         template = AgentTemplate(
             "default", model_endpoint, system_prompt, max_iterations, communication_timeout
         )
         options = ModelOptions.validate_wire({} if model_options is None else model_options)
-        policy = CreationPolicy.parse([] if abilities is None else abilities)
-        fingerprint = policy.fingerprint(
-            [
-                name,
-                model_endpoint,
-                system_prompt,
-                max_iterations,
-                float(communication_timeout),
-                options.model_dump(exclude_none=True),
-            ]
+        entries = [] if abilities is None else abilities
+        policy = CreationPolicy.parse(entries)
+        visible_policy = (
+            policy
+            if visible_abilities is None
+            else CreationPolicy.parse(visible_abilities, validate_bindings=False)
         )
+        visible_members = {item.ref: item.kind for item in visible_policy.members}
+        for item in policy.members:
+            if visible_members.get(item.ref) != item.kind:
+                raise CoreError("INVALID_ARGUMENT", "绑定的能力成员必须包含在可见快照中")
+        identity = [
+            name,
+            model_endpoint,
+            system_prompt,
+            max_iterations,
+            float(communication_timeout),
+            options.model_dump(exclude_none=True),
+        ]
+        if visible_abilities is not None:
+            identity.append(
+                {
+                    "visible": [
+                        [item.ref.package, item.ref.version, item.ref.member, item.kind]
+                        for item in visible_policy.members
+                    ]
+                }
+            )
+        fingerprint = policy.fingerprint(identity)
         agent_id, changed = self._core.agents.create_once(
             principal=principal,
             request_id=request_id,
@@ -82,7 +101,13 @@ class AgentManagement:
             template=template,
             model_options=options,
             members=lambda: policy.require_members(self._library),
-            snapshot=partial(record_created_instance, library=self._library),
+            bind=lambda db, agent_id: policy.bind(self._core.abilities, agent_id),
+            snapshot=partial(
+                record_created_instance,
+                library=self._library,
+                visible=visible_policy.tool_refs(),
+                selected=policy.tool_refs(),
+            ),
         )
         return {"agent_id": agent_id, "request_id": request_id}, changed
 

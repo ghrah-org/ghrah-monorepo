@@ -192,6 +192,7 @@ class AgentDirectory:
         template: AgentTemplate,
         members: Callable[[], Iterable[tuple[str, str, str]]] = tuple,
         model_options: ModelOptions = ModelOptions(),
+        bind: Callable[[sqlite3.Connection, str], None] | None = None,
         snapshot: Callable[[sqlite3.Connection, str, str], None] | None = None,
     ) -> tuple[str, bool]:
         """按可信调用者保存创建回执，重试不重复授予已撤销的能力。"""
@@ -222,6 +223,8 @@ class AgentDirectory:
                    VALUES (?, ?, ?, ?, 'template', 1)""",
                 ((agent_id, *ref) for ref in refs),
             )
+            if bind is not None:
+                bind(db, agent_id)
             if snapshot is not None:
                 snapshot(db, agent_id, name)
             seed_agent_configuration(db, agent_id)

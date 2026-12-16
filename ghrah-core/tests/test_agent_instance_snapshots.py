@@ -99,7 +99,7 @@ def test_creation_persists_original_instance_model_without_normalized_fields(tmp
         assert member["version"] is None
         assert member["type"] == "operation"
         assert member["ability_type"] == "kernel"
-        assert member["axes"] == {"visible": True, "bind": False}
+        assert member["axes"] == {"visible": True, "bind": True}
         assert member["data"]
         # 旧运行器只读取老表，不需要理解规范化授权和绑定索引。
         db.execute("DROP TABLE tool_bindings")
@@ -138,12 +138,14 @@ def test_snapshot_tracks_config_bindings_replay_and_retirement(tmp_path):
         assert row["created_at"] == created
         assert config["system_prompt"] == ""
         assert [m["member"] for m in members].count("ghrah.core.branch_info") == 1
-        assert core.abilities.binding_snapshot(agent_id)["bindings"] == []
+        assert core.abilities.binding_snapshot(agent_id)["bindings"][0]["name"] == "branch_info"
 
         info = ToolRef("ghrah.core", "0.1.0", "branch_info")
         core.abilities.bind(agent_id, "info", info)
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
         core.abilities.unbind(agent_id, "info")
+        assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True
+        core.abilities.unbind(agent_id, "branch_info")
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is False
         core.abilities.bind(agent_id, "lookup", info)
         assert snapshot(core, agent_id)[2][0]["axes"]["bind"] is True

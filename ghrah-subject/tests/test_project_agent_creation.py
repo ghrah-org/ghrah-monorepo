@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -17,7 +18,7 @@ from ghrah_subject.storage import SubjectError, open_database
 from ghrah_subject.template_store import Templates
 
 
-def test_template_grants_can_be_narrowed_and_replayed_without_initial_bindings(tmp_path):
+def test_template_snapshot_keeps_all_members_and_binds_only_selected(tmp_path):
     info = {
         "package": "ghrah.core",
         "version": "0.1.0",
@@ -62,8 +63,10 @@ def test_template_grants_can_be_narrowed_and_replayed_without_initial_bindings(t
         args = (project, template["template_id"], 1, "项目 Agent", "")
         complete, _ = store.prepare("creator", "all", *args, None)
         assert complete["abilities"] == [info, ask]
+        assert complete["visible_abilities"] == [info, ask]
         narrowed, _ = store.prepare("creator", "one", *args, [info])
         assert narrowed["abilities"] == [info]
+        assert narrowed["visible_abilities"] == [info, ask]
         assert store.prepare("creator", "all", *args, [ask, info])[0] == complete
         with pytest.raises(SubjectError, match="能力成员引用无效"):
             store.prepare("creator", "rejected", *args, [{**info, "default_binding": "info"}])
@@ -76,7 +79,19 @@ def test_template_grants_can_be_narrowed_and_replayed_without_initial_bindings(t
         assert core.abilities.granted_members(agent) == (
             ToolRef("ghrah.core", "0.1.0", "branch_info"),
         )
-        assert core.abilities.binding_snapshot(agent)["bindings"] == []
+        assert [item["name"] for item in core.abilities.binding_snapshot(agent)["bindings"]] == [
+            "branch_info"
+        ]
+        snapshots = {
+            item["member"]: item
+            for item in json.loads(
+                core.agents._db.execute(
+                    "SELECT members FROM agent_instances WHERE agent_id = ?", (agent,)
+                ).fetchone()[0]
+            )
+        }
+        assert snapshots["ghrah.core.branch_info"]["axes"] == {"visible": True, "bind": True}
+        assert snapshots["ghrah.human_input.ask"]["axes"] == {"visible": True, "bind": False}
         with pytest.raises(CoreError, match="能力成员引用无效"):
             api.create(
                 SUBJECT_PRINCIPAL,
@@ -86,9 +101,9 @@ def test_template_grants_can_be_narrowed_and_replayed_without_initial_bindings(t
         # 原有的工具绑定管理不随创建入口移除。
         branch_ref = ToolRef("ghrah.core", "0.1.0", "branch_info")
         core.abilities.bind(agent, "info", branch_ref)
-        assert [
+        assert {
             binding["name"] for binding in core.abilities.binding_snapshot(agent)["bindings"]
-        ] == ["info"]
+        } == {"info", "branch_info"}
         core.abilities.revoke(agent, branch_ref)
         assert not core.abilities.binding_snapshot(agent)["bindings"]
 
@@ -101,7 +116,10 @@ def test_template_grants_can_be_narrowed_and_replayed_without_initial_bindings(t
         )
         assert created
         assert api.create(SUBJECT_PRINCIPAL, **complete) == (receipt, False)
-        assert core.abilities.binding_snapshot(receipt["agent_id"])["bindings"] == []
+        assert {
+            binding["name"]
+            for binding in core.abilities.binding_snapshot(receipt["agent_id"])["bindings"]
+        } == {"branch_info", "ask"}
         assert len(core.abilities.granted_members(receipt["agent_id"])) == 2
 
 
@@ -147,7 +165,9 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
             "max_iterations",
             "communication_timeout",
             "abilities",
+            "visible_abilities",
         }
+        assert payload["visible_abilities"] == [selected]
         with pytest.raises(SubjectError, match="不属于该模板修订"):
             store.prepare(*(("creator", "bad", *args[2:-1]) + ([{**selected, "version": "9"}],)))
         # The deployment has changed since the template was saved.
@@ -155,7 +175,14 @@ def test_replay_core_receipt_after_subject_registration_rolls_back(tmp_path):
         api = AgentManagement(core, library)
         with pytest.raises(CoreError, match="能力成员版本"):
             api.create(
-                SUBJECT_PRINCIPAL, **(payload | {"abilities": [{**selected, "version": "9"}]})
+                SUBJECT_PRINCIPAL,
+                **(
+                    payload
+                    | {
+                        "abilities": [{**selected, "version": "9"}],
+                        "visible_abilities": [{**selected, "version": "9"}],
+                    }
+                ),
             )
         assert core.agents.list() == ()
         receipt, created = api.create(SUBJECT_PRINCIPAL, **payload)
@@ -296,6 +323,12 @@ def test_system_entry_template_only_grants_selected_operation(tmp_path):
         ref = ToolRef("ghrah.core", "0.2.0", "search_tools")
         assert core.abilities.granted_members(agent) == (ref,)
         assert core.abilities.binding_snapshot(agent)["bindings"] == []
+        snapshots = json.loads(
+            core.agents._db.execute(
+                "SELECT members FROM agent_instances WHERE agent_id = ?", (agent,)
+            ).fetchone()[0]
+        )
+        assert snapshots[0]["axes"] == {"visible": True, "bind": True}
 
 
 def test_project_branch_reads_page_history_and_check_agent_and_room(tmp_path):

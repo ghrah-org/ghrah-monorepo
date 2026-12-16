@@ -69,8 +69,12 @@ class AgentProvider:
             signature(handler).bind(*positional, **arguments)
         except TypeError as exc:
             raise CoreError("INVALID_ARGUMENT", "Agent 请求参数无效") from exc
-        if create and arguments.get("abilities") and "ability_grant" not in permissions:
-            raise CoreError("ACCESS_DENIED", "初始授权需要能力授予权限")
+        if (
+            create
+            and (arguments.get("abilities") or arguments.get("visible_abilities"))
+            and "ability_grant" not in permissions
+        ):
+            raise CoreError("ACCESS_DENIED", "初始授权与能力快照需要能力授予权限")
         if not create:
             self._core.agents.require_owner(principal, arguments["agent_id"])
         if action == "agent_stop":

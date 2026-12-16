@@ -2,10 +2,14 @@
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 
+from ghrah.ability.access import AbilityAccess
+from ghrah.ability.binding_policy import indexed_bindings, validate_alias
 from ghrah.ability.package.library import AbilityLibrary
 from ghrah.ability.records import ToolRef
+from ghrah.ability.system_entries import SYSTEM_ENTRIES
 from ghrah.errors import CoreError
 
 
@@ -16,6 +20,17 @@ class MemberSelection:
     ref: ToolRef
     kind: str
 
+    @property
+    def default_binding(self) -> str | None:
+        """返回普通工具成员创建时自动绑定的默认名称。"""
+        if (
+            self.kind != "operation"
+            or self.ref in SYSTEM_ENTRIES
+            or self.ref.member == "conversation"
+        ):
+            return None
+        return self.ref.member.rsplit(".", 1)[-1]
+
 
 @dataclass(frozen=True, slots=True)
 class CreationPolicy:
@@ -24,8 +39,8 @@ class CreationPolicy:
     members: tuple[MemberSelection, ...]
 
     @classmethod
-    def parse(cls, entries: list) -> CreationPolicy:
-        """校验初始授予的成员引用；工具绑定不随创建请求写入。"""
+    def parse(cls, entries: list, *, validate_bindings: bool = True) -> CreationPolicy:
+        """校验成员引用，并按需检查自动默认工具名之间的冲突。"""
         if not isinstance(entries, list) or len(entries) > 300:
             raise CoreError("INVALID_ARGUMENT", "能力快照无效")
         members = {}
@@ -46,7 +61,7 @@ class CreationPolicy:
             if kind == "mcp":
                 kind = "operation"
             members[ref] = MemberSelection(ref, kind)
-        return cls(
+        policy = cls(
             tuple(
                 sorted(
                     members.values(),
@@ -58,6 +73,65 @@ class CreationPolicy:
                 )
             )
         )
+        if validate_bindings:
+            indexed_bindings(policy.bindings())
+        return policy
+
+    def tool_refs(self) -> tuple[ToolRef, ...]:
+        """返回规范排序后的成员引用。"""
+        return tuple(item.ref for item in self.members)
+
+    def bindings(self) -> tuple[tuple[str, ToolRef], ...]:
+        """返回选中普通工具成员自动派生的、互不冲突的默认绑定。"""
+        result: list[tuple[str, ToolRef]] = []
+        used: set[str] = set()
+        for item in self.members:
+            preferred = item.default_binding
+            if preferred is None:
+                continue
+            ref = item.ref
+            candidates = [preferred]
+            qualified = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ref.package}_{ref.member}").strip("_-")
+            if not qualified:
+                qualified = "tool"
+            if len(qualified) > 64:
+                digest = hashlib.sha1(qualified.encode()).hexdigest()[:8]
+                qualified = f"{qualified[:55]}_{digest}"
+            candidates.append(qualified)
+            chosen = None
+            for base in candidates:
+                suffix = 1
+                while True:
+                    name = base if suffix == 1 else f"{base[:60]}_{suffix}"
+                    if name not in used:
+                        try:
+                            validate_alias(name, ref)
+                        except CoreError:
+                            pass
+                        else:
+                            chosen = name
+                            break
+                    suffix += 1
+                    if suffix > len(self.members) + 1:
+                        break
+                if chosen is not None:
+                    break
+            if chosen is None:
+                raise CoreError("TOOL_NAME_CONFLICT", "无法为选中工具派生默认绑定名")
+            used.add(chosen)
+            result.append((chosen, ref))
+        return tuple(result)
+
+    def bind(self, access: AbilityAccess, agent_id: str) -> None:
+        """在创建事务中绑定全部可持久化的选中工具。"""
+        for name, ref in self.bindings():
+            access.bind_in_transaction(
+                agent_id,
+                name,
+                ref,
+                managed=True,
+                agent_default=True,
+            )
 
     def require_members(self, library: AbilityLibrary) -> tuple[tuple[str, str, str], ...]:
         """用当前 Core 捕获目录核对待授予的精确成员。"""

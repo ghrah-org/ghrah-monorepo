@@ -24,7 +24,32 @@ def test_creation_policy_only_normalizes_exact_grants():
         ("read_file", "operation"),
         ("search_tools", "operation"),
     ]
-    assert not hasattr(policy, "bindings")
+    assert [(name, ref.package, ref.member) for name, ref in policy.bindings()] == [
+        ("read_file", "demo.files", "read_file")
+    ]
+
+
+def test_creation_policy_derives_unique_default_bindings_for_duplicate_members():
+    policy = CreationPolicy.parse(
+        [
+            {
+                "package": "demo.files",
+                "version": "1.0.0",
+                "member": "read_file",
+                "kind": "operation",
+            },
+            {
+                "package": "demo.archive",
+                "version": "2.0.0",
+                "member": "read_file",
+                "kind": "operation",
+            },
+        ]
+    )
+    assert [(name, ref.package) for name, ref in policy.bindings()] == [
+        ("read_file", "demo.archive"),
+        ("read_file_2", "demo.files"),
+    ]
 
 
 @pytest.mark.parametrize(

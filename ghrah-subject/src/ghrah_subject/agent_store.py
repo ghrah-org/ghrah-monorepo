@@ -185,6 +185,7 @@ class AgentStore:
                 require_project(self._db, project_id, writable=True)
             snapshot = self._templates.get(template_id=template_id, revision=template_revision)
             selected = _selected_members(snapshot["available_members"], abilities)
+            visible = _selected_members(snapshot["available_members"], None)
             identity = {
                 "project_id": project_id,
                 "template_id": template_id,
@@ -210,6 +211,7 @@ class AgentStore:
                 "max_iterations": snapshot["context_policy"]["max_iterations"],
                 "communication_timeout": snapshot["context_policy"]["communication_timeout"],
                 "abilities": selected,
+                "visible_abilities": visible,
             }
             self._db.execute(
                 "INSERT INTO agent_creations VALUES (?, ?, ?, ?, ?, NULL)",

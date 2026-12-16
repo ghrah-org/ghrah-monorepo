@@ -123,7 +123,7 @@ export const AgentCreation = defineComponent({
           h("div", { class: "agent-builder-hero-copy" }, [
             h("span", { class: "agent-builder-eyebrow" }, "NEW INSTANCE"),
             h("h4", "创建 Agent 实例"),
-            h("p", "从模板修订生成一份可独立运行的配置。保留需要的能力成员，工具绑定在创建后按需管理。"),
+            h("p", "从模板修订生成一份可独立运行的配置。保留需要的能力成员，创建时按所选成员写入默认工具绑定。"),
           ]),
           h("div", { class: "agent-builder-hero-badges", "aria-label": "实例特性" }, [
             h("span", "模板驱动"),
@@ -172,7 +172,7 @@ export const AgentCreation = defineComponent({
             ]),
           ]),
           h("section", { class: "agent-builder-card agent-builder-members" }, [
-            sectionHeading("03", "可用成员", "模板修订保存的成员快照。可按需取消；创建时只授予所选成员，不写入工具绑定。"),
+            sectionHeading("03", "可用成员", "模板修订保存的成员快照。全部成员保持可见；取消选择后不授予、不绑定，所选成员在创建时绑定为默认工具。"),
             h("div", { class: "agent-builder-metrics", "aria-live": "polite" }, [
               h("span", { class: "agent-builder-metric is-accent" }, [
                 h("strong", String(selectedTotal)),
@@ -234,7 +234,7 @@ export const AgentCreation = defineComponent({
             })),
           ]),
           h("footer", { class: "agent-builder-footer" }, [
-            h("p", { class: "agent-builder-footnote" }, "保存后，实例将沿用所选成员与版本；工具绑定请在实例的可用能力中管理。"),
+            h("p", { class: "agent-builder-footnote" }, "保存后，模板中的全部成员可见，所选成员与版本同时成为初始绑定；后续可在实例的可用能力中调整。"),
             h("div", { class: "agent-builder-actions" }, [
               props.cancel && h("button", {
                 type: "button", class: "agent-builder-cancel", disabled: props.busy, onClick: props.cancel,
