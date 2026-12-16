@@ -299,9 +299,7 @@ export default defineComponent({
         h("button", { type: "button", onClick: props.retry }, "重试目录"),
       ]),
       props.loading && h("p", { class: "template-form-hint", role: "status" }, "正在读取能力包目录…"),
-      // 已添加的包保持在添加工具与选包面板上方，新增项置顶，避免被面板推到折叠区外。
-      h("div", { class: "template-package-list" }, visible.value.map(card)),
-      !props.loading && !props.failure && visible.value.length === 0 && h("p", { class: "template-form-hint" }, query.value ? "已添加的能力包中没有匹配项。" : "还没有添加能力包。点击「添加能力包」，选择版本后再挑选整包或单个成员。"),
+      // 添加工具与选包面板固定在已选能力列表上方；列表按最近添加顺序从上往下动态增长。
       h("div", { class: "template-choice-tools" }, [
         h("input", {
           type: "search", value: query.value, placeholder: "搜索已添加的能力包或说明", "aria-label": "搜索能力包",
@@ -329,6 +327,8 @@ export default defineComponent({
         addable.value.length === 0 && h("p", { class: "template-form-hint" }, addQuery.value ? "没有匹配的可添加能力包。" : props.loading ? "目录仍在读取。" : "没有更多可添加的能力包。"),
         h("button", { type: "button", class: "template-add-cancel", onClick: () => { adding.value = false; addQuery.value = ""; } }, "收起"),
       ]),
+      h("div", { class: "template-package-list" }, visible.value.map(card)),
+      !props.loading && !props.failure && visible.value.length === 0 && h("p", { class: "template-form-hint" }, query.value ? "已添加的能力包中没有匹配项。" : "还没有添加能力包。点击「添加能力包」，选择版本后再挑选整包或单个成员。"),
       h("section", { class: "template-selected", "aria-label": "已选成员快照" }, [
         h("h4", "已选成员快照 " + props.selected.length),
         ...selectedGroups.value.map((group) => h("div", { key: group.pkg + group.version, class: "template-selected-group" }, [
