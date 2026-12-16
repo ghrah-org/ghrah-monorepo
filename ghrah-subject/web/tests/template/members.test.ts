@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OptionMember, TemplateMember } from "../../src/template-client.ts";
+import type { OptionMember, TemplateMember, TemplatePackageOptions } from "../../src/template-client.ts";
 import { distinctMembers, distinctOptionMembers, memberKey } from "../../src/template-client.ts";
+import { orderAddedPackages, withNewestPackage } from "../../src/template-abilities.ts";
 
 function option(key: string, type: OptionMember["type"] = "operation"): OptionMember {
   return { key, member: "ghrah.core." + key, type, description: key + " 说明" };
@@ -36,4 +37,20 @@ test("内核成员以真实版本区分，相同成员名的不同版本不会�
   const rows = distinctMembers([selected("describe_tool", "0.1.0"), selected("describe_tool", "0.2.0")]);
   assert.deepEqual(rows.map((row) => row.version), ["0.1.0", "0.2.0"]);
   assert.equal(new Set(rows.map(memberKey)).size, 2);
+});
+
+function packageOption(fullName: string, title: string): TemplatePackageOptions {
+  const [namespace, name] = fullName.split(".");
+  return { namespace, name, full_name: fullName, title, ability_type: "external", versions: [] };
+}
+
+test("新添加的能力包始终置顶，已有包保持相对顺序且不会重复", () => {
+  assert.deepEqual(withNewestPackage(["ghrah.fs", "ghrah.shell"], "ghrah.core"), ["ghrah.core", "ghrah.fs", "ghrah.shell"]);
+  assert.deepEqual(withNewestPackage(["ghrah.fs", "ghrah.shell"], "ghrah.shell"), ["ghrah.shell", "ghrah.fs"]);
+});
+
+test("能力包列表按最近添加顺序展示，而非目录原始顺序，且搜索后仍保持置顶", () => {
+  const options = [packageOption("ghrah.fs", "Filesystem"), packageOption("ghrah.shell", "Shell"), packageOption("ghrah.core", "Core")];
+  assert.deepEqual(orderAddedPackages(options, ["ghrah.core", "ghrah.fs"], "").map((pkg) => pkg.full_name), ["ghrah.core", "ghrah.fs"]);
+  assert.deepEqual(orderAddedPackages(options, ["ghrah.core", "ghrah.fs"], "file").map((pkg) => pkg.full_name), ["ghrah.fs"]);
 });

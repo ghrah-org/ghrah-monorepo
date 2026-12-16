@@ -10,6 +10,24 @@ interface PendingSwitch {
   count: number;
 }
 
+/** 按添加顺序排列能力包，最近添加的排在前面，并保留搜索过滤。 */
+export function orderAddedPackages(
+  options: TemplatePackageOptions[],
+  order: string[],
+  query: string,
+): TemplatePackageOptions[] {
+  const needle = query.trim().toLowerCase();
+  return order
+    .map((name) => options.find((pkg) => pkg.full_name === name))
+    .filter((pkg): pkg is TemplatePackageOptions => pkg !== undefined)
+    .filter((pkg) => !needle || [pkg.full_name, pkg.namespace, pkg.name, pkg.title].some((value) => value.toLowerCase().includes(needle)));
+}
+
+/** 把新添加的能力包放在首位，同时避免目录重复项产生重复卡片。 */
+export function withNewestPackage(order: string[], fullName: string): string[] {
+  return [fullName, ...order.filter((name) => name !== fullName)];
+}
+
 /** 模板成员选择器：先添加能力包，再选明确版本，以整包或逐成员方式形成显式快照。 */
 export default defineComponent({
   props: {
@@ -26,7 +44,7 @@ export default defineComponent({
     const addQuery = ref("");
     const adding = ref(false);
     const expanded = ref(new Set<string>());
-    const added = ref(new Set<string>(props.selected.map(packageName)));
+    const added = ref<string[]>([...new Set(props.selected.map(packageName))]);
     // 整包是交互快捷状态，不进入保存载荷；打开已有模板时不从成员数量推断它。
     const wholeMode = ref(new Set<string>());
     const versionChoice = reactive<Record<string, string>>({});
@@ -35,14 +53,10 @@ export default defineComponent({
     const selectedKeys = computed(() => new Set(props.selected.map(memberKey)));
     const optionKeys = computed(() => new Set(props.options.flatMap((pkg) => pkg.versions.flatMap((version) =>
       memberList(version).map((row) => memberKey(toMember(pkg, version, row)))))));
-    const visible = computed(() => {
-      const needle = query.value.trim().toLowerCase();
-      return props.options.filter((pkg) => added.value.has(pkg.full_name)).filter((pkg) =>
-        !needle || [pkg.full_name, pkg.namespace, pkg.name, pkg.title].some((value) => value.toLowerCase().includes(needle)));
-    });
+    const visible = computed(() => orderAddedPackages(props.options, added.value, query.value));
     const addable = computed(() => {
       const needle = addQuery.value.trim().toLowerCase();
-      return props.options.filter((pkg) => !added.value.has(pkg.full_name) && pkg.versions.some((version) => version.selectable))
+      return props.options.filter((pkg) => !added.value.includes(pkg.full_name) && pkg.versions.some((version) => version.selectable))
         .filter((pkg) => !needle || [pkg.full_name, pkg.title].some((value) => value.toLowerCase().includes(needle)));
     });
     const selectedGroups = computed(() => {
@@ -107,8 +121,8 @@ export default defineComponent({
       expanded.value = next;
     }
     function addPackage(pkg: TemplatePackageOptions) {
-      if (props.disabled || added.value.has(pkg.full_name) || !pkg.versions.some((version) => version.selectable)) return;
-      added.value = new Set([...added.value, pkg.full_name]);
+      if (props.disabled || added.value.includes(pkg.full_name) || !pkg.versions.some((version) => version.selectable)) return;
+      added.value = withNewestPackage(added.value, pkg.full_name);
       versionChoice[pkg.full_name] = preferred(pkg).key;
       expanded.value = new Set([...expanded.value, pkg.full_name]);
       adding.value = false;
@@ -116,7 +130,7 @@ export default defineComponent({
     }
     function removePackage(pkg: TemplatePackageOptions) {
       if (props.disabled) return;
-      added.value = new Set([...added.value].filter((name) => name !== pkg.full_name));
+      added.value = added.value.filter((name) => name !== pkg.full_name);
       expanded.value = new Set([...expanded.value].filter((name) => name !== pkg.full_name));
       setWhole(pkg, false);
       delete versionChoice[pkg.full_name];
@@ -285,6 +299,9 @@ export default defineComponent({
         h("button", { type: "button", onClick: props.retry }, "重试目录"),
       ]),
       props.loading && h("p", { class: "template-form-hint", role: "status" }, "正在读取能力包目录…"),
+      // 已添加的包保持在添加工具与选包面板上方，新增项置顶，避免被面板推到折叠区外。
+      h("div", { class: "template-package-list" }, visible.value.map(card)),
+      !props.loading && !props.failure && visible.value.length === 0 && h("p", { class: "template-form-hint" }, query.value ? "已添加的能力包中没有匹配项。" : "还没有添加能力包。点击「添加能力包」，选择版本后再挑选整包或单个成员。"),
       h("div", { class: "template-choice-tools" }, [
         h("input", {
           type: "search", value: query.value, placeholder: "搜索已添加的能力包或说明", "aria-label": "搜索能力包",
@@ -294,7 +311,7 @@ export default defineComponent({
           type: "button", class: "template-add-package", disabled: props.disabled || props.loading || !!props.failure || addable.value.length === 0,
           "aria-expanded": adding.value, onClick: () => { adding.value = !adding.value; addQuery.value = ""; },
         }, "＋ 添加能力包"),
-        h("span", { class: "template-form-hint" }, "已添加 " + added.value.size + " 个包 · 已选 " + props.selected.length + " 个成员"),
+        h("span", { class: "template-form-hint" }, "已添加 " + added.value.length + " 个包 · 已选 " + props.selected.length + " 个成员"),
       ]),
       adding.value && h("section", { class: "template-add-picker", "aria-label": "添加能力包" }, [
         h("input", {
@@ -312,8 +329,6 @@ export default defineComponent({
         addable.value.length === 0 && h("p", { class: "template-form-hint" }, addQuery.value ? "没有匹配的可添加能力包。" : props.loading ? "目录仍在读取。" : "没有更多可添加的能力包。"),
         h("button", { type: "button", class: "template-add-cancel", onClick: () => { adding.value = false; addQuery.value = ""; } }, "收起"),
       ]),
-      h("div", { class: "template-package-list" }, visible.value.map(card)),
-      !props.loading && !props.failure && visible.value.length === 0 && h("p", { class: "template-form-hint" }, query.value ? "已添加的能力包中没有匹配项。" : "还没有添加能力包。点击「添加能力包」，选择版本后再挑选整包或单个成员。"),
       h("section", { class: "template-selected", "aria-label": "已选成员快照" }, [
         h("h4", "已选成员快照 " + props.selected.length),
         ...selectedGroups.value.map((group) => h("div", { key: group.pkg + group.version, class: "template-selected-group" }, [
