@@ -18,17 +18,16 @@ CONTEXT = ProviderContext(
 )
 
 
-def _entry(
-    package: str, version: str, member: str, kind: str, ability_type: str, source: str = "builtin"
-):
+def _entry(package: str, version: str, member: str, kind: str, source: str = "builtin"):
+    """贴合 Core catalog_list 的真实条目：候选来自成员运行态，不含包级 ability_type。"""
     return {
         "package": package,
         "version": version,
         "member": member,
         "description": f"{member} 说明",
         "kind": kind,
-        "ability_type": ability_type,
         "member_source": source,
+        "problem": None,
     }
 
 
@@ -120,11 +119,11 @@ def test_projects_kernel_external_mcp_and_unavailable_versions():
         },
     ]
     entries = [
-        _entry("ghrah.core", "0.1.0", "end_task", "operation", "kernel"),
-        _entry("demo.report", "1.0.0", "fetch", "operation", "external", "mcp"),
-        _entry("demo.report", "1.0.0", "guide", "skill", "external", "external"),
-        _entry("demo.report", "1.0.0", "write", "operation", "external", "external"),
-        _entry("demo.report", "2.0.0", "future", "operation", "external", "external"),
+        _entry("ghrah.core", "0.1.0", "end_task", "operation"),
+        _entry("demo.report", "1.0.0", "fetch", "operation", "mcp"),
+        _entry("demo.report", "1.0.0", "guide", "skill", "external"),
+        _entry("demo.report", "1.0.0", "write", "operation", "external"),
+        _entry("demo.report", "2.0.0", "future", "operation", "external"),
     ]
     caller = FakeCaller(groups, entries)
     result = asyncio.run(read_member_options(caller, "/core/abilities", CONTEXT, {}))

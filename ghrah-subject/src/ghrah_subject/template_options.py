@@ -53,7 +53,6 @@ def _candidates(entries: list[Any]) -> dict[tuple[str, str], list[dict[str, Any]
                 for key in ("package", "version", "member", "description")
             )
             and entry.get("kind") in ("operation", "skill")
-            and isinstance(entry.get("ability_type"), str)
         ):
             raise _unavailable("Core 能力成员格式无效")
         full = entry["package"] + "." + entry["member"]

@@ -310,7 +310,7 @@ export function templatesApi(host: ObserverHost) {
       page(await call("endpoints", { cursor: next }, signal), string, string)),
     /** 只经过 Subject 读取模板专属的包、版本和成员选项；不直连 Core 目录。 */
     memberOptions: (signal: AbortSignal) => allPages<TemplatePackageOptions, string>(async (next) => {
-      const data = record(await call("member-options", { cursor: next }, signal));
+      const data = record(await call("member-options", next === null ? {} : { cursor: next }, signal));
       if (data.format !== MEMBER_OPTIONS_FORMAT) throw new TypeError("成员选项响应格式无效");
       return page(data, optionPackage, (value) => {
         const marker = string(value);
