@@ -1,6 +1,6 @@
 import type { ObserverHost, ObserverSettingsPageScope } from "@ghrah/observer-web/host";
 import type { PropType } from "vue";
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from "vue";
 import TemplateAbilities from "./template-abilities.ts";
 import type { AbilityChoice, AbilityRef, Template, TemplateContent } from "./template-client.ts";
 import { errorMessage, memberKey, templatesApi } from "./template-client.ts";
@@ -46,6 +46,8 @@ export default defineComponent({
   },
   setup(props, { emit }) {
     const api = templatesApi(props.host);
+    const formId = useId();
+    const endpointId = formId + "-endpoint";
     const form = reactive(draft(props.template));
     const baseline = ref(JSON.stringify(form));
     const dirty = computed(() => JSON.stringify(form) !== baseline.value);
@@ -189,16 +191,18 @@ export default defineComponent({
 
     type Field = Exclude<keyof typeof form, "abilities" | "deprecated">;
     function field(name: Field, label: string, attrs: Record<string, unknown> = {}, hint?: string, multiline = false) {
-      return h("label", { class: "template-form-field" }, [
-        h("span", label),
+      const id = formId + "-" + name;
+      return h("div", { class: "template-form-field" }, [
+        h("label", { for: id }, label),
         h(multiline ? "textarea" : "input", {
+          id, "aria-describedby": hint ? id + "-hint" : undefined,
           value: form[name], ...attrs,
           onInput: (event: Event) => {
             const input = event.currentTarget;
             if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) form[name] = input.value;
           },
         }),
-        hint ? h("small", hint) : null,
+        hint ? h("small", { id: id + "-hint" }, hint) : null,
       ]);
     }
 
@@ -247,9 +251,10 @@ export default defineComponent({
             ]),
             h("fieldset", { class: "template-form-group" }, [
               h("legend", "模型与上限"),
-              h("label", { class: "template-form-field" }, [
-                h("span", "模型端点"),
+              h("div", { class: "template-form-field" }, [
+                h("label", { for: endpointId }, "模型端点"),
                 h("select", {
+                  id: endpointId, "aria-describedby": endpointId + "-hint",
                   value: endpointMode.value, required: true,
                   onChange: (event: Event) => {
                     if (event.currentTarget instanceof HTMLSelectElement) {
@@ -262,7 +267,7 @@ export default defineComponent({
                   ...endpoints.value.map((name) => h("option", { value: catalogPrefix + name }, name)),
                   h("option", { value: manual }, "手动输入模型名…"),
                 ]),
-                h("small", endpoints.value.length === 0
+                h("small", { id: endpointId + "-hint" }, endpoints.value.length === 0
                   ? "还没有配置 LLM 模型。可以先去「模型与 MCP」添加，或直接手填一个模型名。"
                   : "选项来自「模型与 MCP」里已配置的模型；名字在 Agent 启动时解析。"),
               ]),
